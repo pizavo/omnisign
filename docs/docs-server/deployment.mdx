@@ -56,7 +56,9 @@ docker build -t omnisign-server -f server/Dockerfile .
 
 The image declares three volumes — `/app/config` (operator-supplied `server.yml`, `signing.yml`, and
 source certificate files), `/app/trusted-certs` (the trust store reconciled at boot), and `/app/data`
-(`$HOME`, holding the `sessions.db` refresh-token / PKCE database) — and sets
+(the home of the user the server runs as, holding the `sessions.db` refresh-token / PKCE database and
+the PKCS#11 drop folder `pkcs11` in `.config/omnisign`, and the trusted-list cache in
+`.cache/omnisign`) — and sets
 `OMNISIGN_SERVER_CONFIG=/app/config/server.yml`. It runs as the non-root user `omnisign`, so every
 mounted directory must be readable by that user, and `/app/trusted-certs` and `/app/data` must be
 writable by it. Mount all three, and pass every secret with `-e`, or in a file as shown below:
@@ -74,9 +76,9 @@ docker run -d --name omnisign-server \
   omnisign-server
 ```
 
-Omitting `/app/data` sends the session database to an anonymous volume, so every refresh token is
-lost on `docker rm`. Omitting `OMNISIGN_OAUTH_NONCE_SECRET` while `server.yml` references it fails
-config load at startup.
+Omitting `/app/data` sends that state to an anonymous volume, so `docker rm` loses every refresh token,
+signing everyone out, and the next container downloads the trusted lists again. Omitting
+`OMNISIGN_OAUTH_NONCE_SECRET` while `server.yml` references it fails config load at startup.
 
 `docker inspect` shows every value passed with `-e`, so a secret is safer in a
 [file](configuration#secrets-in-files). Keep one file per secret in a directory owned by the user the
