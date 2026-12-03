@@ -201,9 +201,15 @@ runs:
         fi
 
         # Only render notes when actually releasing; label them with the resolved tag.
+        # A stable release lists everything since the last stable tag, so finalizing
+        # a pre-release series covers the whole series rather than only the commits
+        # since its last pre-release, which may be none. A pre-release lists the
+        # commits since the latest tag of either kind.
+        notes_pattern="$pattern"
+        [ "$is_prerelease" = "true" ] || notes_pattern="$stable_pattern"
         : > release-notes.md
         if [ "$should_release" = "true" ]; then
-          git cliff --tag-pattern "$pattern" "${cliff_args[@]}" --unreleased --tag "$tag" -o release-notes.md
+          git cliff --tag-pattern "$notes_pattern" "${cliff_args[@]}" --unreleased --tag "$tag" -o release-notes.md
         fi
 
         echo "tag=$tag" >> "$GITHUB_OUTPUT"
