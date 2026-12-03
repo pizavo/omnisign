@@ -261,6 +261,14 @@ class ProfileEditTest : FunSpec({
 		updated.timestampServer?.credentialKey shouldBe "tsa-user"
 	}
 
+	test("patches the timestamp hash algorithm and keeps the rest of the block") {
+		val updated = editProfile("--timestamp-hash-algorithm", "SHA256")
+
+		updated.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
+		updated.timestampServer?.url shouldBe "https://tsa.example.com"
+		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+	}
+
 	test("stores a new TSA password under the profile's username") {
 		val updated = editProfile("--timestamp-password", "s3cret")
 

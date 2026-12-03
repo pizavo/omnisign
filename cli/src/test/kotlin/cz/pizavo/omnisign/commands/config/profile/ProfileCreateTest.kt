@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -130,6 +131,17 @@ class ProfileCreateTest : FunSpec({
 
 		profile.timestampServer?.url shouldBe "https://tsa.example.com"
 		profile.timestampServer?.timeout shouldBe 5000
+		profile.timestampServer?.hashAlgorithm shouldBe TimestampServerConfig.DEFAULT_HASH_ALGORITHM
+	}
+
+	test("sets the timestamp hash algorithm from --timestamp-hash-algorithm") {
+		val profile = createProfile(
+			"portuguese",
+			"--timestamp-url", "http://ts.cartaodecidadao.pt/tsa/server",
+			"--timestamp-hash-algorithm", "SHA256",
+		)
+
+		profile.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
 	}
 
 	test("defaults the timestamp url and timeout when only one TSA option is given") {

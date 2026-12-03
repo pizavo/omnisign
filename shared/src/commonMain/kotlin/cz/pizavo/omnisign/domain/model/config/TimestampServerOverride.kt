@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.model.config
 
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 
 /**
@@ -15,10 +16,12 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * @property username The HTTP Basic username, or `null` to keep the stored one.
  * @property runtimePassword The HTTP Basic password for this operation only; never stored.
  * @property timeout The request timeout in milliseconds, or `null` to keep the stored one.
+ * @property hashAlgorithm The message imprint hash algorithm, or `null` to keep the stored one.
  */
 data class TimestampServerOverride(
 	val url: String? = null,
 	val username: String? = null,
 	val runtimePassword: Sensitive<String>? = null,
 	val timeout: Int? = null,
+	val hashAlgorithm: HashAlgorithm? = null,
 )

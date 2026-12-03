@@ -33,6 +33,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -135,7 +136,12 @@ fun ProfileEditPanel(
 
     SectionDivider()
 
-    TimestampSection(state = state, onFieldChange = onFieldChange, readOnly = readOnly)
+    TimestampSection(
+        state = state,
+        onFieldChange = onFieldChange,
+        readOnly = readOnly,
+        globalDisabledHashAlgorithms = globalDisabledHashAlgorithms,
+    )
 
     SectionDivider()
 
@@ -476,6 +482,7 @@ private fun TimestampSection(
     state: ProfileEditState,
     onFieldChange: ((ProfileEditState) -> ProfileEditState) -> Unit,
     readOnly: Boolean,
+    globalDisabledHashAlgorithms: Set<HashAlgorithm>,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -536,6 +543,22 @@ private fun TimestampSection(
             label = { Text(text = stringResource(Res.string.label_timeout_ms)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            enabled = !readOnly,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        DropdownSelector(
+            selected = state.timestampHashAlgorithm,
+            options = HashAlgorithm.entries.toList(),
+            onSelect = { value ->
+                onFieldChange { it.copy(timestampHashAlgorithm = value ?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM) }
+            },
+            label = { Text(text = stringResource(Res.string.label_timestamp_hash_algorithm)) },
+            showNullOption = false,
+            disabledOptions = globalDisabledHashAlgorithms,
+            itemLabel = { it.name },
             enabled = !readOnly,
             modifier = Modifier.fillMaxWidth(),
         )

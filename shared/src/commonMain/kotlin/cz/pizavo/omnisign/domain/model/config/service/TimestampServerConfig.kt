@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.model.config.service
 
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
@@ -29,6 +30,10 @@ import kotlinx.serialization.Transient
  *   the HTTP Basic password. Conventionally set to the [username] value when
  *   credentials are configured. `null` means no authentication is required.
  * @property timeout HTTP request timeout in milliseconds.
+ * @property hashAlgorithm The hash algorithm of the message imprint a request sends: the digest
+ *   of the signature value or document the server timestamps, which its token carries for good.
+ *   Unrelated to the signature's own hash algorithm. A server answers an algorithm it does not
+ *   support with the RFC 3161 failure `badAlg`, so this is set to one the server accepts.
  * @property runtimePassword In-memory password for the current process only.
  *   Never serialized. Takes precedence over [credentialKey] when non-null.
  */
@@ -38,10 +43,18 @@ data class TimestampServerConfig(
     val username: String? = null,
     val credentialKey: String? = null,
     val timeout: Int = DEFAULT_TIMEOUT_MS,
+    val hashAlgorithm: HashAlgorithm = DEFAULT_HASH_ALGORITHM,
     @Transient val runtimePassword: Sensitive<String>? = null
 ) {
     companion object {
         /** The request timeout, in milliseconds, of a timestamp server whose configuration sets none. */
         const val DEFAULT_TIMEOUT_MS = 30000
+
+        /**
+         * The message imprint hash algorithm of a timestamp server whose configuration sets none:
+         * SHA-512, which DSS requests unless told otherwise and which OmniSign therefore used for
+         * every timestamp before the algorithm could be chosen.
+         */
+        val DEFAULT_HASH_ALGORITHM: HashAlgorithm = HashAlgorithm.SHA512
     }
 }

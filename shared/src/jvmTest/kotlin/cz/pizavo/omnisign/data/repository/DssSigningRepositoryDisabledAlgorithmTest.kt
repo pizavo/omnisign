@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenService
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -35,6 +36,7 @@ class DssSigningRepositoryDisabledAlgorithmTest : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(),
 		SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 
 	/**

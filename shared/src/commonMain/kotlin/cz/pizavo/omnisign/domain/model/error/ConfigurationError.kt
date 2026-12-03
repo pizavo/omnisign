@@ -172,6 +172,16 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 				LocalizableText.of(MessageKey.CONFIG_PROFILE_DISABLES_OWN_ENCRYPTION, profileName, algorithm)
 			)
 
+		/** The hash algorithm [algorithm] cannot be disabled while the timestamp server is set to it. */
+		fun cannotDisableTimestampHash(algorithm: String): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_CANNOT_DISABLE_TIMESTAMP_HASH, algorithm))
+
+		/** Profile [profileName] disables [algorithm], the hash algorithm its timestamp server is set to. */
+		fun profileDisablesOwnTimestampHash(profileName: String, algorithm: String): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(MessageKey.CONFIG_PROFILE_DISABLES_OWN_TIMESTAMP_HASH, profileName, algorithm)
+			)
+
 		/**
 		 * The field [field] of the global algorithm constraints holds [text], which is not a date in
 		 * the form `YYYY-MM-DD`. Both come from the document being imported, so the message shows them

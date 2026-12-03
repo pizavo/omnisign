@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.di
 
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.usecase.*
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
@@ -11,6 +12,7 @@ import org.koin.dsl.module
  */
 val appModule = module {
 	singleOf(::AlgorithmExpirationChecker)
+	singleOf(::TimestampHashAlgorithmGuard)
 	singleOf(::ValidateDocumentUseCase)
 	singleOf(::SignDocumentUseCase)
 	singleOf(::ListCertificatesUseCase)

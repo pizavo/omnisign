@@ -36,6 +36,7 @@ import kotlinx.datetime.LocalDate
  *   entered without a [timestampUsername].
  * @property hasStoredPassword Whether a password is already persisted in the OS credential store.
  * @property timestampTimeout TSA request timeout in milliseconds, stored as a string for the text field.
+ * @property timestampHashAlgorithm The hash algorithm timestamp requests digest with.
  * @property ocspTimeout OCSP request timeout in milliseconds, stored as a string.
  * @property crlTimeout CRL request timeout in milliseconds, stored as a string.
  * @property validationPolicyType Validation policy source.
@@ -112,6 +113,7 @@ data class GlobalConfigEditState(
 	val timestampPassword: Sensitive<String> = Sensitive(""),
 	val hasStoredPassword: Boolean = false,
 	val timestampTimeout: String = TimestampServerConfig.DEFAULT_TIMEOUT_MS.toString(),
+	val timestampHashAlgorithm: HashAlgorithm = TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 	val ocspTimeout: String = DEFAULTS.ocsp.timeout.toString(),
 	val crlTimeout: String = DEFAULTS.crl.timeout.toString(),
 	val validationPolicyType: ValidationPolicyType = ValidationPolicyType.DEFAULT_ETSI,
@@ -270,6 +272,7 @@ data class GlobalConfigEditState(
 				timestampPassword == other.timestampPassword &&
 				hasStoredPassword == other.hasStoredPassword &&
 				timestampTimeout == other.timestampTimeout &&
+				timestampHashAlgorithm == other.timestampHashAlgorithm &&
 				ocspTimeout == other.ocspTimeout &&
 				crlTimeout == other.crlTimeout &&
 				validationPolicyType == other.validationPolicyType &&
@@ -343,6 +346,7 @@ data class GlobalConfigEditState(
 						else -> null
 					},
 					timeout = timestampTimeout.toIntOrNull() ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+					hashAlgorithm = timestampHashAlgorithm,
 				)
 			} else {
 				null
@@ -428,6 +432,8 @@ data class GlobalConfigEditState(
 				timestampPassword = Sensitive(""),
 				hasStoredPassword = hasStoredPassword,
 				timestampTimeout = (config.timestampServer?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS).toString(),
+				timestampHashAlgorithm = config.timestampServer?.hashAlgorithm
+					?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 				ocspTimeout = config.ocsp.timeout.toString(),
 				crlTimeout = config.crl.timeout.toString(),
 				validationPolicyType = config.validation.policyType ?: ValidationPolicyType.DEFAULT_ETSI,

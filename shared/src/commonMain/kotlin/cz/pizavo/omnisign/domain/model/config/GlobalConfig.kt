@@ -118,7 +118,9 @@ data class GlobalConfig(
  * A [GlobalConfig.defaultHashAlgorithm] or [GlobalConfig.defaultEncryptionAlgorithm] that is also
  * among the algorithms the configuration disables would make every resolution of it fail, so the
  * use cases that save a global configuration, a change to it and an import alike, refuse one with
- * this error before anything is saved.
+ * this error before anything is saved. The same goes for the hash algorithm the
+ * [GlobalConfig.timestampServer] is set to, which would make every operation that adds a timestamp
+ * fail.
  */
 fun GlobalConfig.disabledDefaultError(): ConfigurationError.InvalidConfiguration? {
 	if (defaultHashAlgorithm in disabledHashAlgorithms) {
@@ -127,6 +129,10 @@ fun GlobalConfig.disabledDefaultError(): ConfigurationError.InvalidConfiguration
 	val encryption = defaultEncryptionAlgorithm
 	if (encryption != null && encryption in disabledEncryptionAlgorithms) {
 		return ConfigurationError.cannotDisableDefaultEncryption(encryption.name)
+	}
+	val timestampHash = timestampServer?.hashAlgorithm
+	if (timestampHash != null && timestampHash in disabledHashAlgorithms) {
+		return ConfigurationError.cannotDisableTimestampHash(timestampHash.name)
 	}
 	return null
 }

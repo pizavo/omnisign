@@ -273,6 +273,12 @@ enum class MessageKey {
 	/** A profile disables its own encryption algorithm override (args: profile name, algorithm). */
 	CONFIG_PROFILE_DISABLES_OWN_ENCRYPTION,
 
+	/** The hash algorithm the timestamp server is set to cannot be disabled (arg: algorithm). */
+	CONFIG_CANNOT_DISABLE_TIMESTAMP_HASH,
+
+	/** A profile disables the hash algorithm its timestamp server is set to (args: profile name, algorithm). */
+	CONFIG_PROFILE_DISABLES_OWN_TIMESTAMP_HASH,
+
 	/** A date of the global algorithm constraints is not in the form YYYY-MM-DD (args: field, text). */
 	CONFIG_ALGORITHM_DATE_INVALID,
 

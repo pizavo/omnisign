@@ -28,6 +28,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.value.DateFormat
@@ -912,6 +913,21 @@ private fun TimestampSection(
 			label = { Text(text = stringResource(Res.string.label_timeout_ms)) },
 			singleLine = true,
 			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+			modifier = Modifier.fillMaxWidth(),
+		)
+
+		Spacer(modifier = Modifier.height(8.dp))
+
+		DropdownSelector(
+			selected = state.timestampHashAlgorithm,
+			options = HashAlgorithm.entries.toList(),
+			onSelect = { value ->
+				onFieldChange { it.copy(timestampHashAlgorithm = value ?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM) }
+			},
+			label = { Text(text = stringResource(Res.string.label_timestamp_hash_algorithm)) },
+			showNullOption = false,
+			disabledOptions = state.disabledHashAlgorithms,
+			itemLabel = { it.name },
 			modifier = Modifier.fillMaxWidth(),
 		)
 	}

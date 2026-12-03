@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.model.config
 
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import arrow.core.getOrElse
@@ -10,8 +11,9 @@ import io.kotest.matchers.shouldBe
  * Verifies how [ResolvedConfig.resolve] merges an operation's timestamp server override onto the
  * stored one, and which stored credentials reach which server: the stored username, credential key
  * and in-memory password go along only while the override names the stored server, the same scheme,
- * host and port. A field the override leaves out keeps the stored value and a field it gives
- * replaces it, a timeout equal to the default included.
+ * host and port, while the timeout and hash algorithm go along to any server. A field the override
+ * leaves out keeps the stored value and a field it gives replaces it, a timeout or hash algorithm
+ * equal to the default included.
  */
 class ResolvedTimestampServerTest : FunSpec({
 
@@ -22,6 +24,7 @@ class ResolvedTimestampServerTest : FunSpec({
 		username = "alice",
 		credentialKey = "alice",
 		timeout = 60000,
+		hashAlgorithm = HashAlgorithm.SHA384,
 		runtimePassword = Sensitive("vendor-a-secret"),
 	)
 
@@ -37,7 +40,8 @@ class ResolvedTimestampServerTest : FunSpec({
 	fun storedAt(url: String) = stored.copy(url = url)
 
 	/** What an override naming only [url] resolves to when none of the stored credentials go along. */
-	fun withoutStoredCredentials(url: String) = TimestampServerConfig(url = url, timeout = 60000)
+	fun withoutStoredCredentials(url: String) =
+		TimestampServerConfig(url = url, timeout = 60000, hashAlgorithm = HashAlgorithm.SHA384)
 
 	test("an override naming another host takes none of the stored credentials") {
 		val url = "http://freetsa.example/tsr"
@@ -111,7 +115,10 @@ class ResolvedTimestampServerTest : FunSpec({
 		val url = "https://tsa.vendor-b.example/tsr"
 		val override = TimestampServerOverride(url = url, username = "bob", runtimePassword = Sensitive("vendor-b-secret"))
 		resolveWith(override) shouldBe
-				TimestampServerConfig(url = url, username = "bob", timeout = 60000, runtimePassword = Sensitive("vendor-b-secret"))
+				TimestampServerConfig(
+					url = url, username = "bob", timeout = 60000, hashAlgorithm = HashAlgorithm.SHA384,
+					runtimePassword = Sensitive("vendor-b-secret"),
+				)
 	}
 
 	test("an override with credentials and no URL keeps the stored server and the stored credentials it does not replace") {
@@ -154,20 +161,35 @@ class ResolvedTimestampServerTest : FunSpec({
 	test("an override naming another server keeps the stored timeout only when it gives none") {
 		val url = "https://tsa.vendor-b.example/tsr"
 		resolveWith(TimestampServerOverride(url = url, timeout = TimestampServerConfig.DEFAULT_TIMEOUT_MS)) shouldBe
-				TimestampServerConfig(url = url, timeout = TimestampServerConfig.DEFAULT_TIMEOUT_MS)
+				withoutStoredCredentials(url).copy(timeout = TimestampServerConfig.DEFAULT_TIMEOUT_MS)
 		resolveWith(TimestampServerOverride(url = url)) shouldBe withoutStoredCredentials(url)
+	}
+
+	test("an override of the hash algorithm alone replaces the stored one, even with the default") {
+		for (hash in listOf(TimestampServerConfig.DEFAULT_HASH_ALGORITHM, HashAlgorithm.SHA256)) {
+			resolveWith(TimestampServerOverride(hashAlgorithm = hash)) shouldBe stored.copy(hashAlgorithm = hash)
+		}
+	}
+
+	test("an override naming another server keeps the stored hash algorithm only when it gives none") {
+		val url = "https://tsa.vendor-b.example/tsr"
+		resolveWith(TimestampServerOverride(url = url, hashAlgorithm = HashAlgorithm.SHA256)) shouldBe
+				withoutStoredCredentials(url).copy(hashAlgorithm = HashAlgorithm.SHA256)
+		resolveWith(TimestampServerOverride(url = url))?.hashAlgorithm shouldBe HashAlgorithm.SHA384
 	}
 
 	test("an override that sets nothing resolves to the stored server unchanged") {
 		resolveWith(TimestampServerOverride()) shouldBe stored
 	}
 
-	test("with no server stored, an override naming one gets the default timeout unless it gives its own, and one naming none resolves to none") {
+	test("with no server stored, an override naming one gets the default timeout and hash algorithm unless it gives its own, and one naming none resolves to none") {
 		val url = "https://tsa.vendor-b.example/tsr"
 		resolveWith(TimestampServerOverride(url = url, username = "bob"), base = null) shouldBe
 				TimestampServerConfig(url = url, username = "bob")
 		resolveWith(TimestampServerOverride(url = url, timeout = 5000), base = null) shouldBe
 				TimestampServerConfig(url = url, timeout = 5000)
+		resolveWith(TimestampServerOverride(url = url, hashAlgorithm = HashAlgorithm.SHA256), base = null) shouldBe
+				TimestampServerConfig(url = url, hashAlgorithm = HashAlgorithm.SHA256)
 		resolveWith(TimestampServerOverride(username = "bob", timeout = 5000), base = null) shouldBe null
 	}
 })

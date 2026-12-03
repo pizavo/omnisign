@@ -348,11 +348,13 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(),
 		SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
 		RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 		mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 
 	/** A [DssValidationRepository] that validates with [verifier], pinning the issuing CA only when [anchored]. */
@@ -465,6 +467,7 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 			configRepository, factory, DssWarningSanitizer(), TspErrorDetector(),
 			RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 			mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 	}
 
@@ -510,6 +513,7 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 			configRepository, factory, DssWarningSanitizer(), TspErrorDetector(),
 			RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 			mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 	}
 

@@ -213,6 +213,12 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_PROFILE_DISABLES_OWN_ENCRYPTION ->
 			"Profile '%1\$s' disables its own encryption algorithm override %2\$s; " +
 				"remove the override or remove it from the disabled set"
+		MessageKey.CONFIG_CANNOT_DISABLE_TIMESTAMP_HASH ->
+			"Cannot disable the hash algorithm %1\$s while the timestamp server is set to it; " +
+				"choose another timestamp hash algorithm first"
+		MessageKey.CONFIG_PROFILE_DISABLES_OWN_TIMESTAMP_HASH ->
+			"Profile '%1\$s' disables %2\$s, the hash algorithm its timestamp server is set to; " +
+				"choose another timestamp hash algorithm or remove it from the disabled set"
 		MessageKey.CONFIG_ALGORITHM_DATE_INVALID ->
 			"The algorithm constraint %1\$s holds '%2\$s', which is not a date in the form " +
 				"YYYY-MM-DD, such as 2027-12-31"

@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -100,9 +101,11 @@ private val logger = KotlinLogging.logger {}
  * Reaching the TSA is the last step of an extension, so without this every document would first parse
  * the archive and collect revocation data, then wait out the connection timeout, before failing.
  *
- * Only failures that would repeat count — the server was unreachable, or answered with something that
- * is not a timestamp token. An RFC 3161 rejection concerns one request and never trips the breaker,
- * and any completed extension resets the count. Skipped documents are recorded as errors rather than
+ * Only failures that would repeat count — the server was unreachable, answered with something that
+ * is not a timestamp token, or refused the hash algorithm it is set to with `badAlg`. Any other RFC
+ * 3161 rejection concerns one request and never trips the breaker, and any completed extension
+ * resets the count. The count is kept per server and hash algorithm, as a server that refuses one
+ * algorithm may accept the one another job sends it. Skipped documents are recorded as errors rather than
  * skips, because a run of skips would report success, reset the last-success timestamp, and hold off
  * the staleness alert over documents nothing renewed.
  *
@@ -478,18 +481,19 @@ class RenewBatchUseCase(
         val jobResults = mutableListOf<RenewJobResult>()
 
         /**
-         * Consecutive server-wide timestamp failures, per TSA URL, within this run. Keyed by URL so
-         * that jobs sharing a timestamp server share the verdict, while a job pointing at a different
-         * server is unaffected. Any completed extension resets the entry.
+         * Consecutive server-wide timestamp failures, per TSA URL and hash algorithm, within this run.
+         * Keyed by URL so that jobs sharing a timestamp server share the verdict, while a job pointing
+         * at a different server is unaffected, and by hash algorithm because a server that refuses one
+         * may accept another. Any completed extension resets the entry.
          */
-        val tsaServerFailures = mutableMapOf<String, Int>()
+        val tsaServerFailures = mutableMapOf<Pair<String, HashAlgorithm>, Int>()
 
         /**
-         * The kind of the most recent server-wide failure, per TSA URL. Kept so the reason recorded
-         * against each skipped document can name what went wrong; the breaker itself treats both kinds
-         * alike, but an operator needs to tell them apart.
+         * The kind of the most recent server-wide failure, per TSA URL and hash algorithm. Kept so the
+         * reason recorded against each skipped document can name what went wrong; the breaker itself
+         * treats all kinds alike, but an operator needs to tell them apart.
          */
-        val tsaFailureKinds = mutableMapOf<String, TimestampFailureKind>()
+        val tsaFailureKinds = mutableMapOf<Pair<String, HashAlgorithm>, TimestampFailureKind>()
 
         for ((_, job) in jobsToRun) {
             val globResult = resolveGlobs(job.globs, job.logFile)
@@ -517,6 +521,7 @@ class RenewBatchUseCase(
             }
             val resolvedConfig = resolvedConfigResult.getOrNull()!!
             val tsaUrl = resolvedConfig.timestampServer?.url
+            val tsaKey = resolvedConfig.timestampServer?.let { it.url to it.hashAlgorithm }
 
             var jobRenewed = 0
             var jobErrors = unreachable.size
@@ -636,13 +641,13 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        if (tsaUrl != null && (tsaServerFailures[tsaUrl] ?: 0) >= TSA_FAILURE_LIMIT) {
+                        if (tsaKey != null && (tsaServerFailures[tsaKey] ?: 0) >= TSA_FAILURE_LIMIT) {
                             totalErrors++
                             jobErrors++
                             val reason = "the timestamp server $tsaUrl " +
-                                "${tsaFailureDescription(tsaFailureKinds[tsaUrl])} on the last " +
+                                "${tsaFailureDescription(tsaFailureKinds[tsaKey], tsaKey.second)} on the last " +
                                 "$TSA_FAILURE_LIMIT attempts, so this run stopped calling it; " +
-                                "the original was left unchanged and the next run will try again"
+                                tsaBreakerOutlook(tsaFailureKinds[tsaKey])
                             logFileError(job.logFile, path, reason)
                             fileStatuses.add(
                                 RenewFileStatus(
@@ -714,9 +719,9 @@ class RenewBatchUseCase(
                         ).fold(
                             ifLeft = { error ->
                                 val failureKind = (error as? ArchivingError.TimestampFailed)?.kind
-                                if (tsaUrl != null && failureKind?.isServerWide == true) {
-                                    tsaServerFailures[tsaUrl] = (tsaServerFailures[tsaUrl] ?: 0) + 1
-                                    tsaFailureKinds[tsaUrl] = failureKind
+                                if (tsaKey != null && failureKind?.isServerWide == true) {
+                                    tsaServerFailures[tsaKey] = (tsaServerFailures[tsaKey] ?: 0) + 1
+                                    tsaFailureKinds[tsaKey] = failureKind
                                 }
                                 totalErrors++
                                 jobErrors++
@@ -730,7 +735,7 @@ class RenewBatchUseCase(
                                 )
                             },
                             ifRight = { result ->
-                                if (tsaUrl != null) tsaServerFailures[tsaUrl] = 0
+                                if (tsaKey != null) tsaServerFailures[tsaKey] = 0
                                 if (result.revocationDataMissing && obtainsMaterial(assessment.reason)) {
                                     val deadline = assessment.dueAt
                                     if (assessment.deadlineIsFinal && deadline != null && deadline <= Clock.System.now()) {
@@ -936,15 +941,35 @@ class RenewBatchUseCase(
     /**
      * How to describe a TSA the breaker has given up on. An unreachable server is an outage to wait
      * out; one that answers without producing a timestamp is usually a URL pointing somewhere that
-     * does not speak RFC 3161, which needs a configuration change instead.
+     * does not speak RFC 3161, and one that refuses the hash algorithm needs another one set for it,
+     * both configuration changes instead.
+     *
+     * @param kind The kind of the most recent failure, or `null` if none was recorded.
+     * @param hashAlgorithm The hash algorithm the requests digested with.
+     */
+    private fun tsaFailureDescription(kind: TimestampFailureKind?, hashAlgorithm: HashAlgorithm): String =
+        when (kind) {
+            TimestampFailureKind.UNREACHABLE -> "could not be reached"
+            TimestampFailureKind.MALFORMED_RESPONSE -> "did not return a valid timestamp"
+            TimestampFailureKind.UNSUPPORTED_ALGORITHM -> "refused the hash algorithm ${hashAlgorithm.name}"
+            else -> "failed"
+        }
+
+    /**
+     * What becomes of a document the breaker passed over. The original is kept and the next run tries
+     * again whatever the failure, but a server that refused the hash algorithm refuses it again until
+     * the timestamp server is set to another, so for that failure the message names the change to make
+     * rather than leave the user to wait.
      *
      * @param kind The kind of the most recent failure, or `null` if none was recorded.
      */
-    private fun tsaFailureDescription(kind: TimestampFailureKind?): String = when (kind) {
-        TimestampFailureKind.UNREACHABLE -> "could not be reached"
-        TimestampFailureKind.MALFORMED_RESPONSE -> "did not return a valid timestamp"
-        else -> "failed"
-    }
+    private fun tsaBreakerOutlook(kind: TimestampFailureKind?): String =
+        if (kind == TimestampFailureKind.UNSUPPORTED_ALGORITHM) {
+            "the original was left unchanged, and the next run will be refused the same way until the " +
+                "timestamp server is set to a hash algorithm it accepts"
+        } else {
+            "the original was left unchanged and the next run will try again"
+        }
 
     /**
      * The [RenewJobResult] reporting [job] as unrunnable because of the configuration problem

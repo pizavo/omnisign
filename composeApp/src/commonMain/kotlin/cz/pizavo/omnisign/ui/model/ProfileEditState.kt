@@ -38,6 +38,7 @@ import cz.pizavo.omnisign.lumo.components.TriToggleState
  * @property timestampPassword HTTP Basic auth password for the current edit session.
  * @property hasStoredPassword Whether a password is already persisted in the OS credential store.
  * @property timestampTimeout HTTP request timeout in milliseconds, stored as a string for the text field.
+ * @property timestampHashAlgorithm The hash algorithm timestamp requests digest with.
  * @property disabledHashAlgorithms Hash algorithms disabled by this profile.
  * @property disabledEncryptionAlgorithms Encryption algorithms disabled by this profile.
  * @property customTrustedLists Custom trusted list sources scoped to this profile.
@@ -70,6 +71,7 @@ data class ProfileEditState(
 	val timestampPassword: Sensitive<String> = Sensitive(""),
 	val hasStoredPassword: Boolean = false,
 	val timestampTimeout: String = TimestampServerConfig.DEFAULT_TIMEOUT_MS.toString(),
+	val timestampHashAlgorithm: HashAlgorithm = TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 	val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
 	val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
 	val customTrustedLists: List<CustomTrustedListConfig> = emptyList(),
@@ -155,6 +157,7 @@ data class ProfileEditState(
 				timestampPassword == other.timestampPassword &&
 				hasStoredPassword == other.hasStoredPassword &&
 				timestampTimeout == other.timestampTimeout &&
+				timestampHashAlgorithm == other.timestampHashAlgorithm &&
 				disabledHashAlgorithms == other.disabledHashAlgorithms &&
 				disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
 				customTrustedLists == other.customTrustedLists &&
@@ -203,6 +206,7 @@ data class ProfileEditState(
 						else -> null
 					},
 					timeout = timestampTimeout.toIntOrNull() ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+					hashAlgorithm = timestampHashAlgorithm,
 				)
 			} else {
 				null
@@ -267,6 +271,8 @@ data class ProfileEditState(
 				timestampUsername = profile.timestampServer?.username.orEmpty(),
 				hasStoredPassword = hasStoredPassword,
 				timestampTimeout = (profile.timestampServer?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS).toString(),
+				timestampHashAlgorithm = profile.timestampServer?.hashAlgorithm
+					?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 				disabledHashAlgorithms = profile.disabledHashAlgorithms,
 				disabledEncryptionAlgorithms = profile.disabledEncryptionAlgorithms,
 				customTrustedLists = profile.validation?.customTrustedLists.orEmpty(),

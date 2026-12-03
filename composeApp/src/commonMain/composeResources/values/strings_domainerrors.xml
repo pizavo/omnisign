@@ -83,6 +83,8 @@
 	<string name="err_config_cannot_disable_default_encryption">Cannot disable the default encryption algorithm %1$s; change the default first</string>
 	<string name="err_config_profile_disables_own_hash">Profile \'%1$s\' disables its own hash algorithm override %2$s; remove the override or remove it from the disabled set</string>
 	<string name="err_config_profile_disables_own_encryption">Profile \'%1$s\' disables its own encryption algorithm override %2$s; remove the override or remove it from the disabled set</string>
+	<string name="err_config_cannot_disable_timestamp_hash">Cannot disable the hash algorithm %1$s while the timestamp server is set to it; choose another timestamp hash algorithm first</string>
+	<string name="err_config_profile_disables_own_timestamp_hash">Profile \'%1$s\' disables %2$s, the hash algorithm its timestamp server is set to; choose another timestamp hash algorithm or remove it from the disabled set</string>
 	<string name="err_config_algorithm_date_invalid">The algorithm constraint %1$s holds \'%2$s\', which is not a date in the form YYYY-MM-DD, such as 2027-12-31</string>
 	<string name="err_config_profile_algorithm_date_invalid">The algorithm constraint %2$s of profile \'%1$s\' holds \'%3$s\', which is not a date in the form YYYY-MM-DD, such as 2027-12-31</string>
 	<string name="err_config_profile_not_found">Profile \'%1$s\' does not exist</string>

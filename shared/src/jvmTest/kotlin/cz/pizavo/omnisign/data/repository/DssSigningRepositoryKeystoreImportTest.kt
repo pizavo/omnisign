@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
@@ -140,6 +141,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			DssTokenService(passwordCallback, pkcs11Discoverer = discoverer), mockk(), mockk(relaxed = true),
 			dssServiceFactory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 		return Fixture(repository, passwordCallback, discoverer)
 	}

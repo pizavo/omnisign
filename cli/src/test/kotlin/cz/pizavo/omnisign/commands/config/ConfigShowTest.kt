@@ -23,6 +23,7 @@ import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -87,6 +88,7 @@ class ConfigShowTest : FunSpec({
 		val output = show(GlobalConfig(timestampServer = null))
 
 		output shouldContain "Timestamp server       : not set"
+		output shouldNotContain "Timestamp hash alg."
 	}
 
 	test("prints the configured timestamp server url") {
@@ -97,6 +99,17 @@ class ConfigShowTest : FunSpec({
 		)
 
 		output shouldContain "Timestamp server       : https://tsa.example.com"
+		output shouldContain "Timestamp hash alg.    : SHA512"
+	}
+
+	test("prints the hash algorithm the timestamp server is set to") {
+		val output = show(
+			GlobalConfig(
+				timestampServer = TimestampServerConfig(url = "https://tsa.example.com", hashAlgorithm = HashAlgorithm.SHA384),
+			),
+		)
+
+		output shouldContain "Timestamp hash alg.    : SHA384"
 	}
 
 	test("names the fallback for an unset algorithm constraint level") {

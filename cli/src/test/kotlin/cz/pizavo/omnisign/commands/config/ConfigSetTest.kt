@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -177,6 +178,26 @@ class ConfigSetTest : FunSpec({
 
 		updated.timestampServer?.url shouldBe "https://tsa.example.com"
 		updated.timestampServer?.username shouldBe "tsa-user"
+	}
+
+	test("--timestamp-hash-algorithm sets the timestamp hash algorithm and keeps the rest of the TSA settings") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "tsa-user", timeout = 60000)
+		)
+
+		val updated = applyConfigSet("--timestamp-hash-algorithm", "SHA256", base = base)
+
+		updated.timestampServer shouldBe base.timestampServer?.copy(hashAlgorithm = HashAlgorithm.SHA256)
+	}
+
+	test("a change to another TSA setting keeps the timestamp hash algorithm") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", hashAlgorithm = HashAlgorithm.SHA384)
+		)
+
+		val updated = applyConfigSet("--timestamp-timeout", "5000", base = base)
+
+		updated.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA384
 	}
 
 	test("saves the expiry overrides it is given, trimmed, with a key size or without one") {

@@ -19,6 +19,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
@@ -155,6 +156,22 @@ class ProfileShowTest : FunSpec({
 		output shouldContain "URL              : https://tsa.example.com"
 		output shouldContain "Auth             : password stored in keychain"
 		output shouldContain "Timeout          : 5000 ms"
+	}
+
+	test("prints the hash algorithm the profile's timestamp server is set to") {
+		val output = show(
+			ProfileConfig(
+				name = "portuguese",
+				timestampServer = TimestampServerConfig(
+					url = "http://ts.cartaodecidadao.pt/tsa/server",
+					hashAlgorithm = HashAlgorithm.SHA256,
+				),
+			),
+		)
+
+		val timestampSection = output.lines().dropWhile { it.trim() != "[Timestamp Server]" }.takeWhile { it.isNotBlank() }
+		timestampSection shouldContain "  Hash algorithm   : SHA256"
+		output shouldContain "Hash algorithm   : inherit from global"
 	}
 
 	test("reports no auth when the TSA block carries no stored credential") {

@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
@@ -354,6 +355,24 @@ class ProfileEditStateTest : FunSpec({
 				}
 			}
 		}
+	}
+
+	test("the timestamp hash algorithm is loaded from the profile's timestamp server and saved back with it") {
+		val profile = ProfileConfig(
+			name = "p",
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", hashAlgorithm = HashAlgorithm.SHA384),
+		)
+
+		val state = ProfileEditState.from(profile)
+		state.timestampHashAlgorithm shouldBe HashAlgorithm.SHA384
+		state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256).toProfileConfig(SignatureLevel.PADES_BASELINE_B)
+			.timestampServer.shouldNotBeNull().hashAlgorithm shouldBe HashAlgorithm.SHA256
+		state.contentEquals(state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256)) shouldBe false
+	}
+
+	test("a profile without a timestamp server shows the default timestamp hash algorithm") {
+		ProfileEditState.from(ProfileConfig(name = "p")).timestampHashAlgorithm shouldBe
+				TimestampServerConfig.DEFAULT_HASH_ALGORITHM
 	}
 
 	test("a kept TSA password keeps the credential key it is stored under, also when the username changes") {

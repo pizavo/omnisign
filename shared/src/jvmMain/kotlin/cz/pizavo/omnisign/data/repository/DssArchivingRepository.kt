@@ -6,6 +6,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.toDomainOrNull
 import cz.pizavo.omnisign.domain.model.config.enums.toDss
@@ -20,6 +21,7 @@ import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import eu.europa.esig.dss.diagnostic.RevocationWrapper
 import eu.europa.esig.dss.diagnostic.SignatureWrapper
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
@@ -76,6 +78,7 @@ class DssArchivingRepository(
 	private val renewalCheckCache: RenewalCheckCache,
 	private val signatureSpaceErrorDetector: SignatureSpaceErrorDetector,
 	private val logCapture: DssLogCapture,
+	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 ) : ArchivingRepository {
 	
 	private val adesPolicy = AdESPolicy()
@@ -92,6 +95,7 @@ class DssArchivingRepository(
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
 		var tsaUrl: String? = null
+		var tsaHashAlgorithm: HashAlgorithm? = null
 		return try {
 			val config = configRepository.getCurrentConfig()
 			val resolvedConfig = parameters.resolvedConfig ?: ResolvedConfig.resolve(
@@ -109,6 +113,9 @@ class DssArchivingRepository(
 			val tsConfig = resolvedConfig.timestampServer
 				?: return ArchivingError.timestampServerRequired(parameters.targetLevel.name).left()
 			tsaUrl = tsConfig.url
+			tsaHashAlgorithm = tsConfig.hashAlgorithm
+			val hashWarnings = mutableListOf<String>()
+			timestampHashAlgorithmGuard.refusal(resolvedConfig, hashWarnings)?.let { return it.left() }
 
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
 				return ArchivingError.malformedPdf(details = "input has no %PDF- header").left()
@@ -120,6 +127,7 @@ class DssArchivingRepository(
 			val extendParams = PAdESSignatureParameters().apply {
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
+				dssServiceFactory.applyTimestampHashAlgorithm(this, tsConfig.hashAlgorithm)
 			}
 			val logSession = logCapture.start()
 			try {
@@ -127,7 +135,7 @@ class DssArchivingRepository(
 					InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams,
 				)
 
-				val warnings = tlWarnings + statusAlert.drain() + logSession.stop()
+				val warnings = hashWarnings + tlWarnings + statusAlert.drain() + logSession.stop()
 
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
@@ -169,7 +177,7 @@ class DssArchivingRepository(
 		} catch (e: Exception) {
 			if (tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, tsaUrl)) {
 				return ArchivingError.TimestampFailed(
-					LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl)),
+					LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl, tsaHashAlgorithm)),
 					details = e.message,
 					cause = e,
 					kind = tspErrorDetector.classify(e, tsaUrl),

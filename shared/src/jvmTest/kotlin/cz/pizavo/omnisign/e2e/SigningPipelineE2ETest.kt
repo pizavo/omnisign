@@ -244,11 +244,13 @@ class SigningPipelineE2ETest : FunSpec({
 		tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
 		RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 		mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 
 	fun plainPdf(): ByteArray {
@@ -462,6 +464,7 @@ class SigningPipelineE2ETest : FunSpec({
 			config, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
 			RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 			cache, SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 
 	/** A freshly sealed B-LTA document, written to [name] under the spec's directory. */
@@ -628,6 +631,7 @@ class SigningPipelineE2ETest : FunSpec({
 			configRepository, factory, DssWarningSanitizer(), TspErrorDetector(),
 			RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 			mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 	}
 

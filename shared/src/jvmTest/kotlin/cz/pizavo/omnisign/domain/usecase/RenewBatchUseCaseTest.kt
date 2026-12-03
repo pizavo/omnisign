@@ -2192,6 +2192,82 @@ class RenewBatchUseCaseTest : FunSpec({
         result.errors shouldBe 5
     }
 
+    test("a timestamp server that refuses the hash algorithm it is set to trips the breaker, which names the change to make") {
+        val dir = subDir("tsa-bad-alg")
+        listOf("a", "b", "c", "d", "e").forEach { name ->
+            val file = File(dir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.Literal("Timestamp server rejected the request: badAlg"),
+            kind = TimestampFailureKind.UNSUPPORTED_ALGORITHM,
+        ).left()
+
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+        val result = uc()
+
+        result.shouldNotBeNull()
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 5
+        result.jobs.single().files.last().message shouldBe
+            "the timestamp server https://tsa.example.com refused the hash algorithm SHA512 on the last 3 " +
+            "attempts, so this run stopped calling it; the original was left unchanged, and the next run " +
+            "will be refused the same way until the timestamp server is set to a hash algorithm it accepts"
+    }
+
+    test("a job that sets another hash algorithm for the same timestamp server is not stopped by the breaker another job tripped") {
+        val refusedDir = subDir("tsa-alg-refused")
+        val acceptedDir = subDir("tsa-alg-accepted")
+        listOf("a", "b", "c", "d").forEach { name ->
+            val file = File(refusedDir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        val accepted = File(acceptedDir, "accepted.pdf").also { it.createNewFile() }
+        coEvery {
+            archivingRepository.needsArchivalRenewal(accepted.absolutePath, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.inputName != "accepted.pdf" })
+        } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.Literal("Timestamp server rejected the request: badAlg"),
+            kind = TimestampFailureKind.UNSUPPORTED_ALGORITHM,
+        ).left()
+        coEvery {
+            archivingRepository.extendDocument(match { it.inputName == "accepted.pdf" })
+        } returns ArchivingResult(
+            outputBytes = ByteArray(0),
+            outputName = "accepted.pdf",
+            newSignatureLevel = "PAdES-BASELINE-LTA",
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+
+        val config = baseConfig.copy(
+            profiles = mapOf(
+                "sha256" to ProfileConfig(
+                    name = "sha256",
+                    timestampServer = TimestampServerConfig(url = "https://tsa.example.com", hashAlgorithm = HashAlgorithm.SHA256),
+                )
+            ),
+            renewalJobs = mapOf(
+                "refused" to RenewalJob(name = "refused", globs = listOf(globDir(refusedDir))),
+                "accepted" to RenewalJob(
+                    name = "accepted", globs = listOf(globDir(acceptedDir)), profile = "sha256", backupRetention = 0,
+                ),
+            ),
+        )
+        val result = useCaseWith(config)()
+
+        result.shouldNotBeNull()
+        result.jobs.single { it.name == "refused" }.files.last().message.shouldNotBeNull() shouldContain "stopped calling it"
+        result.renewed shouldBe 1
+        result.jobs.single { it.name == "accepted" }.files.single().status shouldBe RenewFileStatus.Status.RENEWED
+    }
+
     test("a job pointing at a healthy timestamp server is unaffected by another job's dead one") {
         val deadDir = subDir("tsa-dead")
         val liveDir = subDir("tsa-live")

@@ -81,7 +81,9 @@ data class ProfileConfig(
  * A [ProfileConfig.hashAlgorithm] or [ProfileConfig.encryptionAlgorithm] override that is also
  * among the algorithms the profile disables would make every resolution through the profile fail,
  * so the use cases that save a profile, an upsert and an import alike, refuse one with this error
- * before anything is saved.
+ * before anything is saved. The same goes for the hash algorithm the profile's
+ * [ProfileConfig.timestampServer] is set to, which would make every operation through the profile
+ * that adds a timestamp fail.
  */
 fun ProfileConfig.disabledOverrideError(): ConfigurationError.InvalidConfiguration? {
 	val hash = hashAlgorithm
@@ -91,6 +93,10 @@ fun ProfileConfig.disabledOverrideError(): ConfigurationError.InvalidConfigurati
 	val encryption = encryptionAlgorithm
 	if (encryption != null && encryption in disabledEncryptionAlgorithms) {
 		return ConfigurationError.profileDisablesOwnEncryption(name, encryption.name)
+	}
+	val timestampHash = timestampServer?.hashAlgorithm
+	if (timestampHash != null && timestampHash in disabledHashAlgorithms) {
+		return ConfigurationError.profileDisablesOwnTimestampHash(name, timestampHash.name)
 	}
 	return null
 }

@@ -351,6 +351,31 @@ class SignTest : FunSpec({
 		timeoutWith("--timestamp-timeout", "5000") shouldBe 5000
 	}
 
+	test("sign keeps the stored timestamp hash algorithm unless --timestamp-hash-algorithm gives one, the default included") {
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				timestampServer = TimestampServerConfig(url = "https://tsa.example.test", hashAlgorithm = HashAlgorithm.SHA384)
+			)
+		)
+		val captured = signsSuccessfully()
+
+		/** Sign with [options] added to the command and return the timestamp hash algorithm the signer was given. */
+		fun timestampHashWith(vararg options: String): HashAlgorithm? {
+			val result = Omnisign().test(
+				listOf("sign", "-c", "my-cert", "-f", tmpFile("tshash-input.pdf").absolutePath, "-o", tmpFile("tshash-output.pdf").absolutePath) +
+						options
+			)
+			result.statusCode shouldBe 0
+			return captured.captured.resolvedConfig?.timestampServer?.hashAlgorithm
+		}
+
+		timestampHashWith() shouldBe HashAlgorithm.SHA384
+		timestampHashWith("--timestamp-timeout", "5000") shouldBe HashAlgorithm.SHA384
+		timestampHashWith("--timestamp-hash-algorithm", "SHA512") shouldBe HashAlgorithm.SHA512
+		timestampHashWith("--timestamp-hash-algorithm", "SHA256") shouldBe HashAlgorithm.SHA256
+		timestampHashWith("--hash-algorithm", "SHA512") shouldBe HashAlgorithm.SHA384
+	}
+
 	test("sign reads the keystore password from the file OMNISIGN_KEYSTORE_PASSWORD_FILE names") {
 		val captured = signsSuccessfully()
 		val passwordFile = tmpFile("keystore-password").also { it.writeText("file-secret\n") }

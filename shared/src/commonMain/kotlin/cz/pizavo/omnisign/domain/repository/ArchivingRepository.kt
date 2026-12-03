@@ -25,7 +25,11 @@ interface ArchivingRepository {
 	 * - B-LTA → B-LTA (archival renewal — re-timestamp before expiry)
 	 *
 	 * A TSA endpoint must be configured in [ArchivingParameters.resolvedConfig] for any
-	 * target level of B-T or above.
+	 * target level of B-T or above. The timestamps requested from it digest with the hash algorithm
+	 * it is set to, which the extension refuses with a
+	 * [cz.pizavo.omnisign.domain.model.error.ConfigurationError.InvalidConfiguration] when
+	 * [cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard] does: it is disabled, or past
+	 * its expiration date under a FAIL level.
 	 *
 	 * @param parameters Extension parameters including the target level.
 	 * @return Result with the output path and applied level, or an [cz.pizavo.omnisign.domain.model.error.ArchivingError].

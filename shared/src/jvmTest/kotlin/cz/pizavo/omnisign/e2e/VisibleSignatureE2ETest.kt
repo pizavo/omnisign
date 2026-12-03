@@ -167,6 +167,7 @@ class VisibleSignatureE2ETest : FunSpec({
 			tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(), trustStore,
 			DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 		val level = SignatureLevel.PADES_BASELINE_B
 		return repository.signDocument(

@@ -73,6 +73,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		help = "Default timestamp server request timeout in milliseconds"
 	).int()
 	
+	private val timestampHashAlgorithm by option(
+		"--timestamp-hash-algorithm",
+		help = "Hash algorithm timestamp requests digest with (${HashAlgorithm.entries.joinToString { it.name }}); " +
+				"SHA512 when never set. Set SHA256 for a server that refuses SHA512 with badAlg."
+	).enum<HashAlgorithm>()
+	
 	private val validationPolicy by option(
 		"--validation-policy",
 		help = "Default validation policy (${ValidationPolicyType.entries.joinToString { it.name }})"
@@ -146,7 +152,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	override fun run(): Unit = runBlocking {
 		if (listOf(
 				hashAlgorithm, encryptionAlgorithm, signatureLevel, timestampUrl, timestampUsername,
-				timestampPassword, timestampTimeout, validationPolicy, checkRevocation, useEuLotl,
+				timestampPassword, timestampTimeout, timestampHashAlgorithm, validationPolicy, checkRevocation, useEuLotl,
 				algoExpirationLevel, algoExpirationLevelAfterUpdate, pkcs11ProbeTimeout,
 				trustedListRefreshInterval
 			)
@@ -210,7 +216,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private fun buildTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasUpdate = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null
+				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (!hasUpdate) return existing
 
 		val base = existing ?: TimestampServerConfig(url = "")
@@ -226,7 +232,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			url = timestampUrl ?: base.url,
 			username = effectiveUsername,
 			credentialKey = effectiveCredentialKey,
-			timeout = timestampTimeout ?: base.timeout
+			timeout = timestampTimeout ?: base.timeout,
+			hashAlgorithm = timestampHashAlgorithm ?: base.hashAlgorithm,
 		)
 	}
 	
