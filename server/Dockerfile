@@ -23,11 +23,12 @@ ENV OMNISIGN_SERVER_CONFIG=/app/config/server.yml
 
 # The server's per-user state — the refresh-token / PKCE SQLite database, the PKCS#11 drop
 # directory and the trusted-list cache — resolves under the JVM's user.home
-# (~/.config/omnisign/..., ~/.cache/omnisign/...). Java takes user.home from the user's passwd
-# entry and falls back to $HOME only when there is no entry, as for a UID given with
-# `docker run --user`, or its home is shorter than two characters. The omnisign user is
-# therefore created with /app/data as its home, and HOME names it for any other UID, so the
-# state lands on a writable, persistent volume and survives container recreation.
+# (~/.config/omnisign/..., ~/.cache/omnisign/...). Java takes user.home from the passwd entry
+# of the UID it runs as, and falls back to $HOME only when that UID has no entry or the
+# entry's home is shorter than two characters. The omnisign user is therefore created with
+# /app/data as its home, and HOME names the same directory for a UID without an entry, such
+# as most given with `docker run --user`, so the state lands on a writable, persistent volume
+# and survives container recreation.
 ENV HOME=/app/data
 
 # Persist operator config, the reconciled trust store, and per-user state across restarts.
