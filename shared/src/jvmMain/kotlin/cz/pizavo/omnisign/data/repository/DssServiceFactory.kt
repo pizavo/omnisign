@@ -79,6 +79,9 @@ class DssServiceFactory(
 	/**
 	 * Build an [OnlineTSPSource] for [tsConfig], resolving the HTTP Basic password from
 	 * the injected [CredentialStore] when a credential key is configured on the server.
+	 *
+	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
+	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword?.value
@@ -86,6 +89,7 @@ class DssServiceFactory(
 		
 		val dataLoader = TimestampDataLoader().apply {
 			applyTimeout(this, tsConfig.timeout)
+			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
 				val uri = java.net.URI.create(tsConfig.url)
 				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
