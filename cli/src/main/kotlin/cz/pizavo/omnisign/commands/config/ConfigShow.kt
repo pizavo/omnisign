@@ -38,6 +38,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				echo("  Default signature level     : ${config.global.defaultSignatureLevel}")
 				val tsp = config.global.timestampServer
 				echo("  Timestamp server       : ${tsp?.url ?: "not set"}")
+				tsp?.let { echo("  Timestamp hash alg.    : ${it.hashAlgorithm}") }
 				echo("  Check revocation       : ${config.global.validation.checkRevocation ?: "default (true)"}")
 				echo("  Validation policy      : ${config.global.validation.policyType ?: "default (${ValidationPolicyType.DEFAULT_ETSI})"}")
 				echo("  Use EU LOTL            : ${config.global.validation.useEuLotl ?: "default (true)"}")

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -82,6 +83,36 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 		}.shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
 			.message shouldContain "RSA"
+	}
+
+	test("invoke rejects update that disables the hash algorithm the timestamp server is set to") {
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+
+		useCase {
+			copy(
+				timestampServer = TimestampServerConfig(url = "https://tsa.example/tsr"),
+				disabledHashAlgorithms = setOf(HashAlgorithm.SHA512),
+			)
+		}.shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+			.message shouldContain "SHA512"
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("invoke allows disabling the default timestamp hash algorithm once the timestamp server is set to another") {
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase {
+			copy(
+				timestampServer = TimestampServerConfig(url = "https://tsa.example/tsr", hashAlgorithm = HashAlgorithm.SHA256),
+				disabledHashAlgorithms = setOf(HashAlgorithm.SHA512),
+			)
+		}.shouldBeRight()
+
+		saved.captured.global.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
 	}
 
 	test("invoke allows disabling non-default algorithms") {

@@ -257,6 +257,23 @@ first bit of each byte as its most significant one, so RFC 3161's bit 0, `badAlg
 not `0x1`, and bit 25, `systemFailure`, as `0x40000000`. The detector decodes the code with
 BouncyCastle's own constants and names every failure whose bit is set.
 
+Some timestamp authorities send their refusal with an HTTP error status rather than 200, such as the
+Portuguese Cartão de Cidadão server, which answers a request it cannot digest with HTTP 400. DSS's
+`CommonsHttpClientResponseHandler` drops the body of every answer but 200, so the refusal would reach
+the user only as a status code. `DssServiceFactory.buildTspSource` therefore gives the data loader a
+`TimestampReplyResponseHandler`, which hands DSS the body of any answer labelled
+`application/timestamp-reply` (or the draft name `application/timestamp-response`), whatever its
+status. Any other answer fails as before, with its status in the message.
+
+`badAlg` is the one failure worth acting on rather than retrying. DSS digests the timestamp request
+with SHA-512 unless told otherwise, and `TimestampServerConfig.hashAlgorithm` tells it otherwise:
+`DssServiceFactory.applyTimestampHashAlgorithm` sets it on the signature, archive and content
+timestamp parameters alike. `TspErrorDetector.buildUserMessage` adds the algorithm that was refused
+and the remedy to a `badAlg` message, and `classify` makes it `TimestampFailureKind.UNSUPPORTED_ALGORITHM`,
+which trips the renewal breaker, since every later request to that server with that algorithm would be
+refused too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list
+and the expiration dates, as the signature's is held.
+
 A TSP failure can be non-fatal: DSS may retry and succeed, in which case the failure survives only as
 a logged warning that `DssLogCapture` picks up. That is why `TSP_FAILURE` exists as a warning category
 *and* as a dedicated error — the operation's outcome decides which one the user sees.

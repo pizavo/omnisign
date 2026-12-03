@@ -88,6 +88,9 @@ global:
   #   username: "omnisign"
   #   password: "${OMNISIGN_TSA_PASSWORD}"
   #   timeout: 30000
+  #   # Hash algorithm the timestamp request digests with; SHA512 when left out. Set SHA256
+  #   # for a TSA that refuses SHA512 with the RFC 3161 failure badAlg.
+  #   hashAlgorithm: SHA512
 
   # How existing signatures are validated.
   validation:

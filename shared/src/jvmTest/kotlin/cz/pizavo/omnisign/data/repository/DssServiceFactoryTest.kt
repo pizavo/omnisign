@@ -18,7 +18,9 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.model.job.DownloadInfoRecord
+import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.model.tsl.LOTLInfo
 import eu.europa.esig.dss.model.tsl.TLInfo
 import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
@@ -165,6 +167,20 @@ class DssServiceFactoryTest : FunSpec({
 		}
 		
 		warnings.shouldBeEmpty()
+	}
+	
+	test("applyTimestampHashAlgorithm sets every hash algorithm on each timestamp the parameters can ask for") {
+		for (hash in HashAlgorithm.entries) {
+			val parameters = PAdESSignatureParameters()
+			factory.applyTimestampHashAlgorithm(parameters, hash)
+			
+			val expected = DigestAlgorithm.forName(hash.dssName)
+			withClue(hash) {
+				parameters.signatureTimestampParameters.digestAlgorithm shouldBe expected
+				parameters.archiveTimestampParameters.digestAlgorithm shouldBe expected
+				parameters.contentTimestampParameters.digestAlgorithm shouldBe expected
+			}
+		}
 	}
 	
 	// ── buildSigningCertificateVerifier ───────────────────────────────────────

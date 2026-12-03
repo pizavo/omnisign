@@ -23,6 +23,7 @@
 	<string name="label_disabled_hash_algorithms">Disabled hash algorithms</string>
 	<string name="label_encryption_algorithm">Encryption algorithm</string>
 	<string name="label_hash_algorithm">Hash algorithm</string>
+	<string name="label_timestamp_hash_algorithm">Timestamp hash algorithm</string>
 	<string name="label_job_name">Job name</string>
 	<string name="label_log_file_optional">Log file (optional)</string>
 	<string name="label_optional">Optional</string>

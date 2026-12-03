@@ -87,6 +87,17 @@ class OperationConfigOptions : OptionGroup(
 		help = "Timestamp server request timeout override in milliseconds"
 	).int()
 	
+	/**
+	 * Override the hash algorithm of the message imprint a timestamp request sends, for this
+	 * operation. Separate from [hashAlgorithm], which the signature digests with.
+	 */
+	val timestampHashAlgorithm by option(
+		"--timestamp-hash-algorithm",
+		help = "Hash algorithm the timestamp request digests with, for this operation " +
+				"(${HashAlgorithm.entries.joinToString { it.name }}). Set SHA256 for a server that refuses " +
+				"the default SHA512 with badAlg."
+	).enum<HashAlgorithm>()
+	
 	/** Override the validation policy type for this operation. */
 	val validationPolicy by option(
 		"--validation-policy",
@@ -119,7 +130,7 @@ class OperationConfigOptions : OptionGroup(
 	 * Build an [OperationConfig] from the provided CLI options.
 	 * Only non-null values are included; null means "use the resolved default".
 	 * When any timestamp option is supplied a [TimestampServerOverride] is constructed, holding
-	 * only the options given, so that every option left out, the URL and the timeout included,
+	 * only the options given, so that every option left out, the URL, timeout and hash algorithm included,
 	 * keeps its stored value during [cz.pizavo.omnisign.domain.model.config.ResolvedConfig.resolve].
 	 * The runtime password, from [timestampPassword] or else the environment (see
 	 * [resolveSecretOption]), is carried in the override object but is never written to any
@@ -144,14 +155,15 @@ class OperationConfigOptions : OptionGroup(
 		prompt = "Timestamp server password",
 	).map { resolvedPassword ->
 		val hasTimestampOverride = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null
+				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		
 		val tsOverride = if (hasTimestampOverride) {
 			TimestampServerOverride(
 				url = timestampUrl,
 				username = timestampUsername,
 				runtimePassword = resolvedPassword,
-				timeout = timestampTimeout
+				timeout = timestampTimeout,
+				hashAlgorithm = timestampHashAlgorithm,
 			)
 		} else null
 		

@@ -137,12 +137,17 @@ it, and reports the rest immediately:
         unchanged and the next run will try again
 ```
 
-Only failures that would repeat count towards those three — the server could not be reached, or it
-answered with something that is not a timestamp token. A server that answers and *rejects* a request
-(an RFC 3161 `PKIFailureInfo`) says nothing about the next document, so it never stops the run, and
-any document that does get timestamped resets the count. The message names which of the two it was,
-because they call for opposite responses: an outage is waited out, while an endpoint that answers
-without producing a timestamp is usually a URL that does not point at an RFC 3161 service.
+Only failures that would repeat count towards those three — the server could not be reached, it
+answered with something that is not a timestamp token, or it refused the hash algorithm the timestamp
+server is set to (the RFC 3161 failure `badAlg`). Any other refusal (an RFC 3161 `PKIFailureInfo`)
+says nothing about the next document, so it never stops the run, and any document that does get
+timestamped resets the count. The message names which it was, because each calls for its own
+response: an outage is waited out, an endpoint that answers without producing a timestamp is usually
+a URL that does not point at an RFC 3161 service, and a refused hash algorithm is refused on every
+run until the timestamp server is set to
+[one the server accepts](../configuration/overview#timestamp-hash-algorithm). The count is kept for
+each server and hash algorithm, so a job whose profile sets another algorithm for the same server
+still runs.
 
 The skipped documents are reported as errors, not as skips. They are retried in full on the next run.
 

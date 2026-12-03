@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.e2e.TestPki
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -115,6 +116,7 @@ class SoftHsmPkcs11Test : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(),
 		DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 
 	lateinit var tokens: Map<String, TokenInfo>

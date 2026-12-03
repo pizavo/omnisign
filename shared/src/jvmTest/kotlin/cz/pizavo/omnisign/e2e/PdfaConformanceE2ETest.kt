@@ -195,11 +195,13 @@ class PdfaConformanceE2ETest : FunSpec({
 		DocumentInputErrorDetector(),
 		Pkcs11SessionCache(),
 		SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
 		RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
 		mockk<RenewalCheckCache>(relaxed = true), SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 	
 	/**

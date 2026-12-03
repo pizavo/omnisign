@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import java.io.InterruptedIOException
@@ -157,17 +158,20 @@ class TspErrorDetector {
 	/**
 	 * Classify how a timestamp request failed.
 	 *
-	 * The three kinds answer two different questions about one exception. A batch asks whether calling
+	 * The kinds answer two different questions about one exception. A batch asks whether calling
 	 * the server again is worth anything, which
 	 * [TimestampFailureKind.isServerWide][cz.pizavo.omnisign.domain.model.error.isServerWide] answers.
 	 * An operator asks which problem it was, since [TimestampFailureKind.UNREACHABLE] is an outage to
 	 * wait out while [TimestampFailureKind.MALFORMED_RESPONSE] is usually a URL that does not point at
-	 * an RFC 3161 endpoint.
+	 * an RFC 3161 endpoint, and [TimestampFailureKind.UNSUPPORTED_ALGORITHM] a hash algorithm the
+	 * server does not support.
 	 *
 	 * [TimestampFailureKind.MALFORMED_RESPONSE] additionally requires wording from
 	 * [TSP_SOURCE_MARKERS], so that an ASN.1 parse failure coming from a revocation response is not
-	 * blamed on the TSA. Everything else is [TimestampFailureKind.REJECTED], which is the safe default
-	 * because it is the one kind that does not stop a batch.
+	 * blamed on the TSA. A refusal whose failure code names `badAlg` is
+	 * [TimestampFailureKind.UNSUPPORTED_ALGORITHM]. Everything else is
+	 * [TimestampFailureKind.REJECTED], which is the safe default because it is the one kind that does
+	 * not stop a batch.
 	 *
 	 * @param exception The caught exception (the whole cause chain is inspected).
 	 * @param tsaUrl The configured TSA endpoint, used to attribute a transport failure.
@@ -178,6 +182,7 @@ class TspErrorDetector {
 		isMalformedResponse(exception) && isAttributableToTsp(exception) ->
 			TimestampFailureKind.MALFORMED_RESPONSE
 
+		rejectsHashAlgorithm(exception) -> TimestampFailureKind.UNSUPPORTED_ALGORITHM
 		else -> TimestampFailureKind.REJECTED
 	}
 
@@ -206,11 +211,17 @@ class TspErrorDetector {
 	 * PKIFailureInfo reason when present. When the response is malformed (e.g., the TSA
 	 * returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
 	 *
+	 * A refusal that names `badAlg` gets the remedy along: the server does not support
+	 * [hashAlgorithm], the hash algorithm set for the timestamp server, so another one is to be set,
+	 * SHA-256 unless it was SHA-256 already, as that is the one nearly every server supports.
+	 *
 	 * @param exception The caught exception (cause chain is inspected).
 	 * @param tsaUrl The TSA endpoint URL to include in the message for diagnostics.
+	 * @param hashAlgorithm The hash algorithm the request digested with, or `null` when unknown,
+	 *   which leaves the remedy out.
 	 * @return A concise, actionable message suitable for CLI / UI display.
 	 */
-	fun buildUserMessage(exception: Throwable, tsaUrl: String?): String {
+	fun buildUserMessage(exception: Throwable, tsaUrl: String?, hashAlgorithm: HashAlgorithm? = null): String {
 		val tsaPart = tsaUrl?.let { " ($it)" } ?: ""
 
 		if (isServerUnreachable(exception, tsaUrl)) {
@@ -226,13 +237,33 @@ class TspErrorDetector {
 		}
 		
 		val reason = parsePkiFailureReason(exception)
-		return if (reason != null) {
-			"Timestamp server$tsaPart rejected the request: $reason"
-		} else {
-			"Timestamp server$tsaPart failed to produce a timestamp token"
+		return when {
+			reason == null -> "Timestamp server$tsaPart failed to produce a timestamp token"
+			hashAlgorithm != null && rejectsHashAlgorithm(exception) ->
+				"Timestamp server$tsaPart rejected the request: $reason. " + unsupportedHashRemedy(hashAlgorithm)
+
+			else -> "Timestamp server$tsaPart rejected the request: $reason"
 		}
 	}
 	
+	/**
+	 * Whether the first PKIFailureInfo code in the [exception]'s cause chain names `badAlg`: the
+	 * server does not support the hash algorithm the request digested with.
+	 */
+	fun rejectsHashAlgorithm(exception: Throwable): Boolean =
+		failureCode(exception)?.let { code -> (code and PKIFailureInfo.badAlg) != 0 } == true
+
+	/**
+	 * What to do about a server that does not support [hashAlgorithm]: set another hash algorithm
+	 * for it, SHA-256 unless [hashAlgorithm] is SHA-256 already.
+	 */
+	private fun unsupportedHashRemedy(hashAlgorithm: HashAlgorithm): String {
+		val another = if (hashAlgorithm == HashAlgorithm.SHA256) "another one it supports"
+		else "one it supports, such as ${HashAlgorithm.SHA256.name}"
+		return "The server does not accept ${hashAlgorithm.name}, the hash algorithm set for the " +
+				"timestamp server; set $another."
+	}
+
 	/**
 	 * Decodes the first PKIFailureInfo code in the [exception]'s cause chain into the failures it
 	 * names.
@@ -246,17 +277,31 @@ class TspErrorDetector {
 	 * @return The description, or `null` when the chain carries no code or the code sets no bit.
 	 */
 	fun parsePkiFailureReason(exception: Throwable): String? {
-		val allMessages = generateSequence(exception) { it.cause }
-			.mapNotNull { it.message }
-			.joinToString(" ")
-
-		val hex = PKI_FAILURE_REGEX.find(allMessages)?.groupValues?.get(1) ?: return null
-		val code = hex.toUIntOrNull(16)?.toInt() ?: return "unknown failure code 0x$hex"
+		val hex = failureCodeHex(exception) ?: return null
+		val code = failureCode(exception) ?: return "unknown failure code 0x$hex"
 		val named = PKI_FAILURE_REASONS.filterKeys { bit -> (code and bit) != 0 }
 		val unnamed = named.keys.fold(code) { rest, bit -> rest and bit.inv() }
 		val unknown = if (unnamed == 0) emptyList() else listOf("unknown failure code 0x${unnamed.toUInt().toString(16)}")
 		return (named.values + unknown).joinToString("; ").ifEmpty { null }
 	}
+
+	/**
+	 * The hexadecimal digits of the first PKIFailureInfo code in the [exception]'s cause chain, as
+	 * DSS prints it, or `null` when the chain carries none.
+	 */
+	private fun failureCodeHex(exception: Throwable): String? {
+		val allMessages = generateSequence(exception) { it.cause }
+			.mapNotNull { it.message }
+			.joinToString(" ")
+		return PKI_FAILURE_REGEX.find(allMessages)?.groupValues?.get(1)
+	}
+
+	/**
+	 * The first PKIFailureInfo code in the [exception]'s cause chain, or `null` when the chain
+	 * carries none or one too long to be a code BouncyCastle printed.
+	 */
+	private fun failureCode(exception: Throwable): Int? =
+		failureCodeHex(exception)?.toUIntOrNull(16)?.toInt()
 }
 
 

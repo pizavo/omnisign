@@ -21,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.SigningToken
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
 import eu.europa.esig.dss.enumerations.SignatureAlgorithm
@@ -163,6 +164,7 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 			tokenService, mockk(), mockk(relaxed = true), dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 	}
 
@@ -347,6 +349,7 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 			mockk(), mockk(), mockk(relaxed = true), dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
 
 		val error = sign(strictTokens, resolved(hash = HashAlgorithm.RIPEMD160)).shouldBeLeft()

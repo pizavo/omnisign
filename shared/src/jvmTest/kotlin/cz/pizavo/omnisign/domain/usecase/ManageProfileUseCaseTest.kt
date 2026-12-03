@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -132,6 +133,16 @@ class ManageProfileUseCaseTest : FunSpec({
 		).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
 			.message shouldContain "SHA384"
+	}
+
+	test("upsert rejects profile that disables the hash algorithm its timestamp server is set to") {
+		useCase.upsert(
+			profile("bad", disabledHash = setOf(HashAlgorithm.SHA512)).copy(
+				timestampServer = TimestampServerConfig(url = "https://tsa.example/tsr"),
+			)
+		).shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+			.message shouldContain "SHA512"
 	}
 
 	test("upsert rejects profile that disables its own encryption algorithm override") {

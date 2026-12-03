@@ -11,6 +11,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import org.bouncycastle.asn1.DERBitString
@@ -134,6 +135,45 @@ class TspErrorDetectorTest : FunSpec({
 	test("a code with the highest bit BouncyCastle packs into it is decoded, that bit not read as a sign") {
 		detector.parsePkiFailureReason(refusal(24, 25)) shouldBe
 				"systemFailure — internal TSA error; unknown failure code 0x80000000"
+	}
+
+	test("a badAlg refusal names the hash algorithm the request digested with and suggests SHA-256") {
+		detector.buildUserMessage(refusal(0), tsa, HashAlgorithm.SHA512) shouldBe
+				"Timestamp server ($tsa) rejected the request: badAlg — unrecognized or unsupported algorithm. " +
+				"The server does not accept SHA512, the hash algorithm set for the timestamp server; " +
+				"set one it supports, such as SHA256."
+	}
+
+	test("a badAlg refusal of SHA-256 asks for another algorithm rather than SHA-256 again") {
+		detector.buildUserMessage(refusal(0), tsa, HashAlgorithm.SHA256) shouldBe
+				"Timestamp server ($tsa) rejected the request: badAlg — unrecognized or unsupported algorithm. " +
+				"The server does not accept SHA256, the hash algorithm set for the timestamp server; " +
+				"set another one it supports."
+	}
+
+	test("a badAlg refusal that names another failure too still gets the remedy") {
+		detector.buildUserMessage(refusal(0, 15), tsa, HashAlgorithm.SHA384) shouldContain
+				"unacceptedPolicy — requested TSA policy not supported. The server does not accept SHA384"
+	}
+
+	test("a refusal without badAlg gets no remedy, whatever hash algorithm the request digested with") {
+		detector.buildUserMessage(refusal(25), tsa, HashAlgorithm.SHA512) shouldBe
+				"Timestamp server ($tsa) rejected the request: systemFailure — internal TSA error"
+	}
+
+	test("rejectsHashAlgorithm is true only when the failure code sets badAlg") {
+		detector.rejectsHashAlgorithm(refusal(0)) shouldBe true
+		detector.rejectsHashAlgorithm(refusal(0, 25)) shouldBe true
+		detector.rejectsHashAlgorithm(refusal(2)) shouldBe false
+		detector.rejectsHashAlgorithm(RuntimeException("No timestamp token has been retrieved")) shouldBe false
+		detector.rejectsHashAlgorithm(RuntimeException("PKIFailureInfo: 0x123456789")) shouldBe false
+	}
+
+	test("classify calls a badAlg refusal an unsupported algorithm, which stops a batch") {
+		detector.classify(refusal(0), tsa) shouldBe TimestampFailureKind.UNSUPPORTED_ALGORITHM
+		detector.classify(refusal(0), tsa).isServerWide shouldBe true
+		detector.classify(refusal(0, 15), tsa) shouldBe TimestampFailureKind.UNSUPPORTED_ALGORITHM
+		detector.classify(refusal(15), tsa) shouldBe TimestampFailureKind.REJECTED
 	}
 
 	test("a failure info that sets no bit names no failure") {

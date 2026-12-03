@@ -23,6 +23,7 @@
 	<string name="label_disabled_hash_algorithms">Zakázané hašovacie algoritmy</string>
 	<string name="label_encryption_algorithm">Šifrovací algoritmus</string>
 	<string name="label_hash_algorithm">Hašovací algoritmus</string>
+	<string name="label_timestamp_hash_algorithm">Hašovací algoritmus časovej pečiatky</string>
 	<string name="label_job_name">Názov úlohy</string>
 	<string name="label_log_file_optional">Súbor protokolu (voliteľné)</string>
 	<string name="label_optional">Voliteľné</string>

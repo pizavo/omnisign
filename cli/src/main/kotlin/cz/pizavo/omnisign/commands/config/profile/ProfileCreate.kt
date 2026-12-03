@@ -64,6 +64,10 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		"--timestamp-timeout",
 		help = "Timestamp server request timeout in milliseconds"
 	).int()
+	private val timestampHashAlgorithm by option(
+		"--timestamp-hash-algorithm",
+		help = "Hash algorithm timestamp requests digest with; SHA512 when not given"
+	).enum<HashAlgorithm>()
 	private val validationPolicy by option(
 		"--validation-policy",
 		help = "Validation policy type override"
@@ -104,7 +108,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		get() = description != null ||
 				hashAlgorithm != null || encryptionAlgorithm != null || signatureLevel != null ||
 				timestampUrl != null || timestampUsername != null ||
-				timestampPassword != null || timestampTimeout != null ||
+				timestampPassword != null || timestampTimeout != null || timestampHashAlgorithm != null ||
 				validationPolicy != null ||
 				algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
 				algoExpiryOverride.isNotEmpty() ||
@@ -173,7 +177,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	private fun buildTimestampConfig(): TimestampServerConfig? {
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasTs = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null
+				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (!hasTs) return null
 		
 		val effectiveUsername = timestampUsername
@@ -186,7 +190,8 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 			url = timestampUrl ?: "",
 			username = effectiveUsername,
 			credentialKey = effectiveCredentialKey,
-			timeout = timestampTimeout ?: 30000
+			timeout = timestampTimeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+			hashAlgorithm = timestampHashAlgorithm ?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 		)
 	}
 }

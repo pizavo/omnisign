@@ -58,6 +58,7 @@ class ProfileShow : CliktCommand(name = "show"), KoinComponent {
 					echo("  Username         : ${tsp.username ?: "(none)"}")
 					echo("  Auth             : ${if (tsp.credentialKey != null) "password stored in keychain" else "none"}")
 					echo("  Timeout          : ${tsp.timeout} ms")
+					echo("  Hash algorithm   : ${tsp.hashAlgorithm}")
 				}
 				
 				echo("\n[Validation]")

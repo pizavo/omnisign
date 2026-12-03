@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.TL_TRANSPO
 import cz.pizavo.omnisign.data.repository.DssServiceFactory.Companion.tlTransportTrustStore
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -14,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.alert.LogOnStatusAlert
 import eu.europa.esig.dss.alert.StatusAlert
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.model.DSSDocument
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.tsl.LOTLInfo
@@ -79,6 +81,9 @@ class DssServiceFactory(
 	/**
 	 * Build an [OnlineTSPSource] for [tsConfig], resolving the HTTP Basic password from
 	 * the injected [CredentialStore] when a credential key is configured on the server.
+	 *
+	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
+	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword?.value
@@ -86,6 +91,7 @@ class DssServiceFactory(
 		
 		val dataLoader = TimestampDataLoader().apply {
 			applyTimeout(this, tsConfig.timeout)
+			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
 				val uri = java.net.URI.create(tsConfig.url)
 				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
@@ -498,6 +504,21 @@ class DssServiceFactory(
 		parameters.archiveTimestampParameters.contentSize = TIMESTAMP_CONTENT_SIZE
 		parameters.signatureTimestampParameters.contentSize = TIMESTAMP_CONTENT_SIZE
 		parameters.contentTimestampParameters.contentSize = TIMESTAMP_CONTENT_SIZE
+	}
+
+	/**
+	 * Have every timestamp [parameters] may request — the signature timestamp of B-T, the document
+	 * timestamp of an extension and the archive timestamp of B-LTA — digest what it timestamps with
+	 * [hashAlgorithm], the [TimestampServerConfig.hashAlgorithm] of the server that will answer.
+	 *
+	 * DSS digests with SHA-512 unless told otherwise, whatever hash algorithm the signature uses, and
+	 * a server that does not support the algorithm refuses the request with `badAlg`.
+	 */
+	fun applyTimestampHashAlgorithm(parameters: PAdESSignatureParameters, hashAlgorithm: HashAlgorithm) {
+		val digestAlgorithm = DigestAlgorithm.forName(hashAlgorithm.dssName)
+		parameters.archiveTimestampParameters.digestAlgorithm = digestAlgorithm
+		parameters.signatureTimestampParameters.digestAlgorithm = digestAlgorithm
+		parameters.contentTimestampParameters.digestAlgorithm = digestAlgorithm
 	}
 	
 	/**

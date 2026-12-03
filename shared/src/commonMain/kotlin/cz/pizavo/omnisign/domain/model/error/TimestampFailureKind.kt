@@ -31,6 +31,14 @@ enum class TimestampFailureKind {
      * default, being the one kind that does not stop a batch from calling the server again.
      */
     REJECTED,
+
+    /**
+     * The server refused the request with the RFC 3161 failure `badAlg`: it does not support the hash
+     * algorithm the timestamp server is set to. Every request made with that setting digests with the
+     * same algorithm, so unlike [REJECTED] this says the next one will be refused too, until the
+     * setting changes.
+     */
+    UNSUPPORTED_ALGORITHM,
 }
 
 /**
@@ -39,7 +47,9 @@ enum class TimestampFailureKind {
  *
  * A batch uses this to decide whether calling the same server again is worth anything.
  * [TimestampFailureKind.REJECTED] is excluded: the server is working and declining this request,
- * which says nothing about the next one.
+ * which says nothing about the next one. [TimestampFailureKind.UNSUPPORTED_ALGORITHM] is a property
+ * of the server and the hash algorithm together, so a batch that sends another algorithm to the same
+ * server is to call it again.
  */
 val TimestampFailureKind.isServerWide: Boolean
-    get() = this == TimestampFailureKind.UNREACHABLE || this == TimestampFailureKind.MALFORMED_RESPONSE
+    get() = this != TimestampFailureKind.REJECTED

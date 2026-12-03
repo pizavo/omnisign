@@ -135,15 +135,16 @@ data class ResolvedConfig(
 		 * Merge an operation-level timestamp [override] onto the stored [base] config.
 		 * A field the override sets takes precedence and a field it leaves `null` keeps the
 		 * [base] value: an override without a URL keeps the stored server, one without a timeout
-		 * keeps the stored timeout, and a timeout it gives replaces the stored one even when it
-		 * equals [TimestampServerConfig.DEFAULT_TIMEOUT_MS]. The override's in-memory password
-		 * is kept so that a password given for this operation is not silently dropped.
+		 * or hash algorithm keeps the stored one, and a timeout or hash algorithm it gives replaces
+		 * the stored one even when it equals the default. The override's in-memory password is kept
+		 * so that a password given for this operation is not silently dropped.
 		 *
 		 * The credentials of [base], its username, credential key and in-memory password, carry
 		 * over only while the override stays with the [base] server: its URL is blank or names the
 		 * same server ([sameServer]). An override that points at another server takes only the
 		 * credentials given with it, so a password stored for one server is never sent to another.
-		 * Without a [base], an override that names no server resolves to none.
+		 * The timeout and hash algorithm carry over to another server as well, as they are no
+		 * secret. Without a [base], an override that names no server resolves to none.
 		 */
 		private fun mergeTimestampConfig(
 			base: TimestampServerConfig?,
@@ -156,6 +157,7 @@ data class ResolvedConfig(
 					url = url ?: base.url,
 					username = override.username ?: base.username,
 					timeout = override.timeout ?: base.timeout,
+					hashAlgorithm = override.hashAlgorithm ?: base.hashAlgorithm,
 					runtimePassword = override.runtimePassword ?: base.runtimePassword
 				)
 			}
@@ -164,6 +166,8 @@ data class ResolvedConfig(
 					url = it,
 					username = override.username,
 					timeout = override.timeout ?: base?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+					hashAlgorithm = override.hashAlgorithm ?: base?.hashAlgorithm
+						?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 					runtimePassword = override.runtimePassword
 				)
 			}

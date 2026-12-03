@@ -34,6 +34,20 @@ The hash algorithm controls the digest computed over the signed portion of the d
 - **RIPEMD-160** has only 160-bit output, offering lower collision resistance than SHA-256.
   Use only when interoperability requires it.
 
+### Timestamp requests
+
+A timestamp server is not sent the document, only a hash of it, computed with an algorithm of its
+own: the **Timestamp hash algorithm** under **Settings → Services → Timestamp Server**, or in a
+profile's timestamp server. It is SHA-512 unless set, the default of the EU DSS library OmniSign is
+built on. A server that supports only SHA-256 refuses any other with the RFC 3161 failure `badAlg`,
+as the Portuguese Cartão de Cidadão server does; OmniSign then says the server does not accept the
+hash algorithm set for it, and setting SHA-256 for that server resolves it.
+
+Any algorithm in the table above can be set, and the same rules apply as to the signature's: a
+disabled algorithm cannot be chosen, and one that has expired, below, refuses the timestamp unless
+its expiration level is WARN. OmniSign computes this hash itself, so the Windows Certificate Store's
+limits do not apply to it.
+
 ### ETSI expiration dates
 
 Some algorithms are considered expired under the DSS default ETSI validation policy

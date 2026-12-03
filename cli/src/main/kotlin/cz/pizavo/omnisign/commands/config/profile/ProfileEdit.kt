@@ -88,6 +88,10 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 		"--timestamp-timeout",
 		help = "New timestamp server request timeout in milliseconds"
 	).int()
+	private val timestampHashAlgorithm by option(
+		"--timestamp-hash-algorithm",
+		help = "New hash algorithm timestamp requests digest with"
+	).enum<HashAlgorithm>()
 	private val clearTimestamp by option(
 		"--clear-timestamp",
 		help = "Remove the entire timestamp server configuration from this profile"
@@ -154,7 +158,8 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 				encryptionAlgorithm != null || clearEncryptionAlgorithm ||
 				signatureLevel != null || clearSignatureLevel ||
 				timestampUrl != null || timestampUsername != null ||
-				timestampPassword != null || timestampTimeout != null || clearTimestamp ||
+				timestampPassword != null || timestampTimeout != null || timestampHashAlgorithm != null ||
+				clearTimestamp ||
 				validationPolicy != null || clearValidationPolicy ||
 				algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
 				clearAlgoConstraints || algoExpiryOverride.isNotEmpty() || clearAlgoExpiryOverrides ||
@@ -298,7 +303,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	private fun buildPatchedTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val anyTsOption = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null
+				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (clearTimestamp || (!anyTsOption && existing == null)) return null
 		if (!anyTsOption) return existing
 		
@@ -315,7 +320,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 			url = baseUrl,
 			username = effectiveUsername,
 			credentialKey = effectiveCredentialKey,
-			timeout = timestampTimeout ?: existing?.timeout ?: 30000
+			timeout = timestampTimeout ?: existing?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+			hashAlgorithm = timestampHashAlgorithm ?: existing?.hashAlgorithm
+				?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 		)
 	}
 }

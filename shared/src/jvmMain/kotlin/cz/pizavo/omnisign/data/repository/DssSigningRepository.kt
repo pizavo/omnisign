@@ -81,6 +81,7 @@ class DssSigningRepository(
 	private val sessionCache: Pkcs11SessionCache,
 	private val signatureSpaceErrorDetector: SignatureSpaceErrorDetector,
 	private val logCapture: DssLogCapture,
+	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -114,6 +115,12 @@ class DssSigningRepository(
 	 * is past its expiration date under a FAIL level, and once the key is known when the hash an
 	 * EdDSA key's curve fixes is; under a WARN level, either signs with a warning instead.
 	 *
+	 * Fails with [ConfigurationError.InvalidConfiguration] before any key is looked up when a
+	 * timestamp is to be added and [TimestampHashAlgorithmGuard] refuses the hash algorithm the
+	 * timestamp server is set to: it is disabled, or past its expiration date under a FAIL level.
+	 * Under a WARN level the document is signed with a warning instead. Every timestamp the signature
+	 * gets digests with that algorithm.
+	 *
 	 * Fails with [SigningError.CertificateRevoked] before the key signs when the revocation data
 	 * fetched for the signing certificate's chain shows the certificate, or one above it, revoked or
 	 * suspended; see [signingChainRevocation]. The check is skipped when the resolved configuration
@@ -126,11 +133,13 @@ class DssSigningRepository(
 	 * Fails with [SigningError.TimestampError] when the timestamp server, which signing at B-T and
 	 * above calls, cannot be reached, refuses the request, an HTTP error status included, or answers
 	 * with something other than a timestamp token. [TspErrorDetector] attributes the failure to the
-	 * server whose URL the resolved configuration gives, and its message names that server.
+	 * server whose URL the resolved configuration gives, and its message names that server, and the
+	 * remedy when the server refused the hash algorithm it is set to.
 	 */
 	@Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> {
 		var tsaUrl: String? = null
+		var tsaHashAlgorithm: HashAlgorithm? = null
 		return try {
 			val document = InMemoryDocument(parameters.inputBytes, parameters.inputName)
 			
@@ -138,6 +147,7 @@ class DssSigningRepository(
 			if (resolvedConfigResult.isLeft()) return resolvedConfigResult.leftOrNull()!!.left()
 			val resolvedConfig = resolvedConfigResult.getOrNull()!!
 			tsaUrl = resolvedConfig.timestampServer?.url
+			tsaHashAlgorithm = resolvedConfig.timestampServer?.hashAlgorithm
 			val effectiveLevel = parameters.signatureLevel ?: resolvedConfig.signatureLevel
 			val effectiveHash = parameters.hashAlgorithm ?: resolvedConfig.hashAlgorithm
 			val effectiveEncryption = parameters.encryptionAlgorithm ?: resolvedConfig.encryptionAlgorithm
@@ -164,6 +174,9 @@ class DssSigningRepository(
 								"Use 'omnisign config set --timestamp-url <url>' or supply '--timestamp-url' for this operation."
 					)
 				).left()
+			}
+			if (requiresTimestamp) {
+				timestampHashAlgorithmGuard.refusal(resolvedConfig, signingWarnings)?.let { return it.left() }
 			}
 			
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
@@ -202,7 +215,9 @@ class DssSigningRepository(
 					statusAlert
 				)
 				signingWarnings += tlWarnings
-				val signatureParams = buildSignatureParameters(privateKey, signatureAlgorithm, dssSignatureLevel, parameters)
+				val signatureParams = buildSignatureParameters(
+					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
+				)
 				if (resolvedConfig.validation.checkRevocation != false) {
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
@@ -245,7 +260,7 @@ class DssSigningRepository(
 		} catch (e: Exception) {
 			if (tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, tsaUrl)) {
 				SigningError.TimestampError(
-					text = LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl)),
+					text = LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl, tsaHashAlgorithm)),
 					details = e.message,
 					cause = e,
 				).left()
@@ -957,7 +972,8 @@ class DssSigningRepository(
 	 * Build [PAdESSignatureParameters] that sign with [signatureAlgorithm] at [dssLevel], with the
 	 * key in [privateKey] and the reason, location, contact and appearance in [parameters]. A box
 	 * given neither text nor an image names the signer and shows the signing time these parameters
-	 * claim, as [visibleSignatureText] describes.
+	 * claim, as [visibleSignatureText] describes. The timestamps they request digest with
+	 * [timestampHashAlgorithm], or with DSS's default when it is `null` and no timestamp server is set.
 	 *
 	 * The signing certificate is set before the algorithms: setting it resets the encryption
 	 * algorithm to the one the certificate's key implies, which would undo a choice such as RSA-PSS
@@ -967,7 +983,8 @@ class DssSigningRepository(
 		privateKey: DSSPrivateKeyEntry,
 		signatureAlgorithm: SignatureAlgorithm,
 		dssLevel: DssSignatureLevel,
-		parameters: SigningParameters
+		parameters: SigningParameters,
+		timestampHashAlgorithm: HashAlgorithm?,
 	): PAdESSignatureParameters = PAdESSignatureParameters().apply {
 		setSignatureLevel(dssLevel)
 		signaturePackaging = SignaturePackaging.ENVELOPED
@@ -977,6 +994,7 @@ class DssSigningRepository(
 		certificateChain = privateKey.certificateChain.toMutableList()
 		contentSize = contentSizeForLevel(dssLevel)
 		dssServiceFactory.applyTimestampContentSize(this)
+		timestampHashAlgorithm?.let { dssServiceFactory.applyTimestampHashAlgorithm(this, it) }
 
 		parameters.reason?.let { reason = it }
 		parameters.location?.let { location = it }

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -94,6 +95,24 @@ class GlobalConfigEditStateTest : FunSpec({
 		state.addSignatureTimestamp shouldBe false
 		state.addArchivalTimestamp shouldBe false
 		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+	}
+
+	test("the timestamp hash algorithm is loaded from the timestamp server and saved back with it") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", hashAlgorithm = HashAlgorithm.SHA384),
+		)
+
+		val state = GlobalConfigEditState.from(base)
+		state.timestampHashAlgorithm shouldBe HashAlgorithm.SHA384
+		state.appliedTo(base, today).timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA384
+		state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256).appliedTo(base, today)
+			.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
+		state.contentEquals(state.copy(timestampHashAlgorithm = HashAlgorithm.SHA256)) shouldBe false
+	}
+
+	test("a configuration without a timestamp server shows the default timestamp hash algorithm") {
+		GlobalConfigEditState.from(GlobalConfig()).timestampHashAlgorithm shouldBe
+				TimestampServerConfig.DEFAULT_HASH_ALGORITHM
 	}
 
 	test("appliedTo saves the level the checkboxes show once they are changed") {
