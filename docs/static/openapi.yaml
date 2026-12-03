@@ -1949,7 +1949,7 @@ components:
     TimestampServerSummary:
       type: object
       description: TSA summary with credential material stripped.
-      required: [url, hasCredentials, timeout]
+      required: [url, hasCredentials, timeout, hashAlgorithm]
       properties:
         url:
           type: string
@@ -1961,6 +1961,10 @@ components:
         timeout:
           type: integer
           description: Timeout in milliseconds.
+        hashAlgorithm:
+          allOf:
+            - $ref: '#/components/schemas/HashAlgorithm'
+          description: Hash algorithm the timestamp request digests with; `SHA512` unless the policy sets another.
 
     OcspConfig:
       type: object

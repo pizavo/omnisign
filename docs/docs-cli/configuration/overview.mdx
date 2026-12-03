@@ -78,6 +78,7 @@ omnisign config set [options]
 | `--timestamp-username <user>`                  | Default TSA HTTP Basic username                                 |
 | `--timestamp-password <pass>`                  | Default TSA password (stored in OS keychain; use `-` to prompt) |
 | `--timestamp-timeout <ms>`                     | Default TSA request timeout in milliseconds                     |
+| `--timestamp-hash-algorithm <alg>`             | Hash algorithm of timestamp requests (default `SHA512`); see [below](#timestamp-hash-algorithm) |
 | `--validation-policy <type>`                   | Default validation policy (`DEFAULT_ETSI` or `CUSTOM_FILE`)     |
 | `--check-revocation <bool>`                    | Enable/disable certificate revocation checking                  |
 | `--use-eu-lotl <bool>`                         | Enable/disable the EU List of Trusted Lists                     |
@@ -131,6 +132,33 @@ omnisign config set \
   --algo-expiry-override RSA:1900=2030-12-31 \
   --algo-expiry-override RIPEMD160=2030-01-01
 ```
+
+### Timestamp hash algorithm
+
+A timestamp request does not carry the document to the timestamp server, only a hash of it, and
+`--timestamp-hash-algorithm` sets the algorithm of that hash. It is apart from `--hash-algorithm`,
+the algorithm of the signature itself, and from the algorithms the server signs its timestamp and the
+HTTPS connection with, which are the server's to choose.
+
+It is `SHA512` unless set, the default of the EU DSS library OmniSign is built on. Most servers
+accept it, but a server that supports only `SHA256` refuses any other with the RFC 3161 failure
+`badAlg`, as the Portuguese Cartão de Cidadão server does. OmniSign then reports that the server
+does not accept the hash algorithm set for it, and the remedy is to set one it does:
+
+```bash
+omnisign config set \
+  --timestamp-url http://ts.cartaodecidadao.pt/tsa/server \
+  --timestamp-hash-algorithm SHA256
+```
+
+Every hash algorithm `--hash-algorithm` offers can be set, and before a timestamp is requested it is
+checked as the signature's algorithm is. A disabled one refuses the operation, and so does one the
+validation policy has expired, as it has `RIPEMD160` and `WHIRLPOOL`, while the expiration level is
+`FAIL`, unless an [expiration date override](#expiration-date-overrides) moves its date; under `WARN`
+it is used with a warning. `config set` refuses to disable the algorithm the timestamp server is set
+to, so to disable `SHA512`, set another one for the timestamp server first, or in the same command.
+A profile sets the algorithm for its own timestamp server, and `--timestamp-hash-algorithm` on
+`sign` or `timestamp` sets it for one operation.
 
 ## `config export`
 

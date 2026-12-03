@@ -64,6 +64,7 @@ Configure the RFC 3161 timestamp server (TSA) used for B-T, B-LT, and B-LTA sign
 | Username                | HTTP Basic authentication username (if required)                                                                                                |
 | Password                | HTTP Basic authentication password                                                                                                              |
 | Timeout                 | Request timeout in milliseconds (default: 30,000)                                                                                               |
+| Timestamp hash algorithm | Hash algorithm of the request sent to the server (default: SHA-512). Set SHA-256 for a server that refuses SHA-512 with the RFC 3161 failure `badAlg`. See [Algorithms](../algorithms.mdx#timestamp-requests) |
 
 :::note
 The TSA password is stored in the operating system's native credential store

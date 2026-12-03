@@ -9,7 +9,8 @@ List supported cryptographic algorithms with metadata.
 ## `algorithms hash list`
 
 Lists all supported hash algorithms with their ETSI TS 119 312 expiration dates and usage notes.
-The algorithm name shown here is the value accepted by `--hash-algorithm` throughout the CLI.
+The algorithm name shown here is the value accepted by `--hash-algorithm` and
+[`--timestamp-hash-algorithm`](../configuration/overview#timestamp-hash-algorithm) throughout the CLI.
 
 ```bash
 omnisign algorithms hash list
@@ -19,9 +20,9 @@ omnisign algorithms hash list
 
 | Algorithm   | Notes                                                                  |
 |-------------|------------------------------------------------------------------------|
-| `SHA256`    | Default. Widely supported, recommended for general use.                |
+| `SHA256`    | Default for signatures. Widely supported, recommended for general use. |
 | `SHA384`    | Stronger variant of SHA-2.                                             |
-| `SHA512`    | Strongest SHA-2 variant. Recommended for long-lived signatures.        |
+| `SHA512`    | Strongest SHA-2 variant. Default for timestamp requests.               |
 | `SHA3_256`  | SHA-3 family. Not yet universally supported by all TSAs.               |
 | `SHA3_384`  | SHA-3 family.                                                          |
 | `SHA3_512`  | SHA-3 family.                                                          |
