@@ -329,16 +329,16 @@ class Pkcs11ReportRedactor(
 
 		/**
 		 * Account names that are also the names of folders in system paths, such as `/root`, `/run/user`, `/dev`, the
-		 * `/app` of a Flatpak or a container image, or `C:\Windows\System`: such a name identifies no one, and hiding
-		 * it would garble those paths.
+		 * `/app` of a Flatpak or a container image, `C:\Windows\System` or `C:\Windows\Temp`: such a name identifies
+		 * no one, and hiding it would garble those paths.
 		 */
 		val SYSTEM_FOLDER_NAMES = setOf(
 			"app", "bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "libexec", "local", "media", "mnt",
-			"opt", "proc", "public", "root", "run", "sbin", "share", "snap", "srv", "sys", "system", "tmp", "user",
-			"users", "usr", "var", "windows",
+			"opt", "proc", "public", "root", "run", "sbin", "share", "snap", "srv", "sys", "system", "temp", "tmp",
+			"user", "users", "usr", "var", "windows",
 		)
 		val PROFILE_SHORT_NAME = Regex(
-			"""(?<=[\\/](?:(?:Users|Profiles|Homes?)\$?|Documents and Settings|DOCUME~\d)[\\/]{1,2})""" +
+			"""(?<=[\\/](?:(?:Users|Profiles?|Homes?)\$?|Documents and Settings|DOCUME~\d)[\\/]{1,2})""" +
 				"""[^\\/\s~.]{1,6}~\d{1,6}(?:\.[^\\/\s~.]{1,3})?""" + NOT_FOLLOWED_BY_A_NAME_CHARACTER,
 			RegexOption.IGNORE_CASE,
 		)

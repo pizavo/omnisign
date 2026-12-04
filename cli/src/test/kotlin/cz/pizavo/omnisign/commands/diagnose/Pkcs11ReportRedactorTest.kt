@@ -280,6 +280,7 @@ class Pkcs11ReportRedactorTest : FunSpec({
 				Candidate("i.dll", """C:\\Users\\JANANO~1\\i.dll""", true, 1),
 				Candidate("j.dll", """\\server\homes\JANANO~1.V6\j.dll""", true, 1),
 				Candidate("k.dll", """D:\Tools\JANANO~1\k.dll""", true, 1),
+				Candidate("l.dll", """\\server\Profile$\JANANO~1\l.dll""", true, 1),
 			),
 		)
 
@@ -295,6 +296,7 @@ class Pkcs11ReportRedactorTest : FunSpec({
 			"""C:\\Users\\[user]\\i.dll""",
 			"""\\server\homes\[user]\j.dll""",
 			"""D:\Tools\JANANO~1\k.dll""",
+			"""\\server\Profile$\[user]\l.dll""",
 		)
 	}
 
@@ -306,10 +308,11 @@ class Pkcs11ReportRedactorTest : FunSpec({
 				Candidate("c.so", "/root/.local/lib/c.so", true, 1),
 				Candidate("d.so", "/dev/bus/usb/d.so", true, 1),
 				Candidate("e.dll", """C:\Windows\System\e.dll""", true, 1),
+				Candidate("f.dll", """C:\Windows\Temp\f.dll""", true, 1),
 			),
 		)
 
-		listOf("user", "App", "root", "dev", "SYSTEM").forEach { account ->
+		listOf("user", "App", "root", "dev", "SYSTEM", "Temp").forEach { account ->
 			val named = Pkcs11ReportRedactor("/home/$account", account) { null }
 			named.redact(report).mergedCandidates.map { it.path } shouldBe report.mergedCandidates.map { it.path }
 		}
