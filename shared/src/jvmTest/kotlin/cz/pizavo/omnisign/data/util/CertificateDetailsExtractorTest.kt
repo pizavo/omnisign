@@ -9,9 +9,12 @@ import io.kotest.matchers.string.shouldNotContain
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.DERIA5String
+import org.bouncycastle.asn1.DEROctetString
 import org.bouncycastle.asn1.DERPrintableString
 import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERSet
 import org.bouncycastle.asn1.DERTaggedObject
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.x500.X500NameBuilder
@@ -265,6 +268,53 @@ class CertificateDetailsExtractorTest : FunSpec({
         dump.lines() shouldHaveSize 4
         dump shouldContain "Integer(100)"
         dump shouldNotContain "\r"
+    }
+
+    /**
+     * DER encoding of a self-signed certificate with an extension the extractor does not decode, under
+     * the OID `1.2.3.4.8`. Its value is a SEQUENCE of a UTF8String that holds a terminal's escape
+     * sequence, a mark that reverses the text after it, line separators and line breaks before text
+     * that reads like a line of its own; an IA5String tagged `[0]` that holds a sequence setting a
+     * terminal's title; an OCTET STRING tagged `[1]` implicitly, whose bytes hold a line feed and an
+     * escape; and a SET of a BIT STRING whose bytes hold a carriage return.
+     */
+    fun undecodedExtensionCertificateDer(): ByteArray {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val name = X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, "Undecoded extension").build()
+        val value = DERSequence(
+            arrayOf<ASN1Encodable>(
+                DERUTF8String("a\u001B[2Kb‮c d\u0085e\u009Bf\nForged: yes\r\ng"),
+                DERTaggedObject(true, 0, DERIA5String("note\u001B]0;pwned\u0007")),
+                DERTaggedObject(false, 1, DEROctetString(byteArrayOf(0x41, 0x0A, 0x1B))),
+                DERSet(DERBitString(byteArrayOf(0x42, 0x0D))),
+            ),
+        )
+        val builder = JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.ONE,
+            Date(1_700_000_000_000),
+            Date(1_900_000_000_000),
+            name,
+            keyPair.public,
+        ).addExtension(ASN1ObjectIdentifier("1.2.3.4.8"), false, value)
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+    }
+
+    test("keeps each string in an ASN.1 dump on its element's line, writing its control characters as escapes") {
+        val lines = extensionValue(undecodedExtensionCertificateDer(), "1.2.3.4.8").lines()
+
+        lines shouldHaveSize 10
+        lines[0] shouldBe "Sequence"
+        lines[1] shouldBe
+            "    UTF8String(a\\u001b[2Kb\\u202ec\\u2028d\\u0085e\\u009bf\\u000aForged: yes\\u000d\\u000ag) "
+        lines[2] shouldBe "    Tagged [CONTEXT 0]"
+        lines[3] shouldBe "        IA5String(note\\u001b]0;pwned\\u0007) "
+        lines[4] shouldBe "    Tagged [CONTEXT 1] IMPLICIT"
+        lines[5] shouldBe "        DER Octet String[3]"
+        lines[6] shouldBe "            410a1b" + " ".repeat(62) + "A"
+        lines[7] shouldBe "    Set"
+        lines[8] shouldContain Regex("^        \\w+ Bit String\\[2, 0]$")
+        lines[9] shouldBe "            420d" + " ".repeat(64) + "B"
     }
 
     /**

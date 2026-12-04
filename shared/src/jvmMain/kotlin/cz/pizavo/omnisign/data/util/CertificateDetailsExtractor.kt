@@ -3,13 +3,16 @@ package cz.pizavo.omnisign.data.util
 import cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection
 import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.text.shownInReport
+import org.bouncycastle.asn1.ASN1BitString
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1OctetString
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
+import org.bouncycastle.asn1.ASN1Set
 import org.bouncycastle.asn1.ASN1String
 import org.bouncycastle.asn1.ASN1TaggedObject
+import org.bouncycastle.asn1.ASN1Util
 import org.bouncycastle.asn1.util.ASN1Dump
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.IETFUtils
@@ -25,6 +28,7 @@ import org.bouncycastle.asn1.x509.PolicyQualifierInfo
 import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
 import org.bouncycastle.asn1.x509.UserNotice
 import org.bouncycastle.asn1.x509.qualified.QCStatement
+import org.bouncycastle.util.Strings
 import java.math.BigInteger
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
@@ -39,10 +43,11 @@ import java.security.interfaces.RSAPublicKey
  * its dotted OID with a structured ASN.1 dump of its value, so nothing the certificate carries is
  * hidden.
  *
- * Each string the certificate carries, such as a name, an address or a policy notice, is written
- * with [shownInReport], so a line break or another control character in it shows as a `\u` escape.
- * A value therefore spans lines only where it lists one entry per line, as the alternative names
- * do, or where it is an ASN.1 dump, and a report can show each further line as part of its field.
+ * Each string the certificate carries, such as a name, an address, a policy notice or a string in
+ * an ASN.1 dump, is written with [shownInReport], so a line break or another control character in it
+ * shows as a `\u` escape. A value therefore spans lines only where it lists one entry per line, as
+ * the alternative names and an ASN.1 dump do, and a report can show each further line as part of its
+ * field.
  * Its lines are separated by `\n` alone on every platform.
  *
  * JVM-only: uses `java.security` plus the BouncyCastle ASN.1 layer (already on the classpath via
@@ -193,15 +198,54 @@ private fun otherNameText(der: ByteArray): String =
 
 /**
  * The ASN.1 dump of the extension value [rawExtensionValue], the DER of its `extnValue` OCTET STRING,
- * with the dump's lines separated by `\n`, where BouncyCastle separates them with the platform's line
- * separator; the bytes in hexadecimal when they cannot be parsed, and an empty text without a value.
+ * as [asn1DumpLines] writes it, with its lines separated by `\n`; the bytes in hexadecimal when they
+ * cannot be parsed, and an empty text without a value.
  */
 private fun asn1DumpText(rawExtensionValue: ByteArray?): String {
     if (rawExtensionValue == null) return ""
     return runCatching {
         val octets = (ASN1Primitive.fromByteArray(rawExtensionValue) as ASN1OctetString).octets
-        ASN1Dump.dumpAsString(ASN1Primitive.fromByteArray(octets), true).trim().lines().joinToString("\n")
+        asn1DumpLines(ASN1Primitive.fromByteArray(octets), indent = "").joinToString("\n").trimEnd()
     }.getOrElse { rawExtensionValue.toHex() }
+}
+
+/** Indentation [asn1DumpLines] gives the elements of a structure beneath it, as [ASN1Dump] does. */
+private val DumpIndent = " ".repeat(4)
+
+/**
+ * The lines of the ASN.1 dump of [primitive], each starting with [indent], in the form [ASN1Dump]
+ * gives them. A SEQUENCE, a SET or a tagged object takes a line of its own, with its elements on the
+ * lines beneath it, indented by [DumpIndent] more. An OCTET STRING or a BIT STRING takes the lines
+ * [ASN1Dump] writes for it: its length, then its bytes in hexadecimal beside those of them that are
+ * printable ASCII, with no other character. Any other element takes the one line [ASN1Dump] writes for
+ * it, with [shownInReport] applied, so that a line break or another control character in a string it
+ * holds shows as a `\u` escape. [ASN1Dump] writes such a character as it is and ends each of its
+ * lines with the platform's line separator, so a dump of the whole value could not tell a line break
+ * in a string from one of its own.
+ */
+private fun asn1DumpLines(primitive: ASN1Primitive, indent: String): List<String> {
+    val elementIndent = indent + DumpIndent
+    return when (primitive) {
+        is ASN1Sequence ->
+            listOf("${indent}Sequence") + primitive.flatMap { asn1DumpLines(it.toASN1Primitive(), elementIndent) }
+
+        is ASN1Set -> listOf("${indent}Set") + primitive.flatMap { asn1DumpLines(it.toASN1Primitive(), elementIndent) }
+
+        is ASN1TaggedObject -> {
+            val tagging = if (primitive.isExplicit) "" else " IMPLICIT"
+            listOf("${indent}Tagged ${ASN1Util.getTagText(primitive)}$tagging") +
+                asn1DumpLines(primitive.baseObject.toASN1Primitive(), elementIndent)
+        }
+
+        else -> {
+            val dumped = ASN1Dump.dumpAsString(primitive, true).removeSuffix(Strings.lineSeparator())
+            if (primitive is ASN1OctetString || primitive is ASN1BitString) {
+                dumped.lines().map { indent + it }
+            } else {
+                listOf(indent + shownInReport(dumped))
+            }
+        }
+    }
 }
 
 /** Indentation for the qualifier lines nested under a certificate policy. */
