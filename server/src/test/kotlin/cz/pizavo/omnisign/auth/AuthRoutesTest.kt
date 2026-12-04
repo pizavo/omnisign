@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.sun.net.httpserver.HttpServer
@@ -47,6 +51,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.math.BigInteger
 import java.net.InetAddress
@@ -618,7 +623,7 @@ class AuthRoutesTest : FunSpec({
 	 * itself instead of starting the login at `/auth/redirect`.
 	 */
 	fun HttpRequestBuilder.loginCookie(state: String) {
-		header(HttpHeaders.Cookie, "${loginFlowCookieName(state)}=1")
+		header(HttpHeaders.Cookie, "${loginFlowCookieName(state, secure = false)}=1")
 	}
 
 	test("OIDC /auth/redirect appends code_challenge and code_challenge_method=S256 when PKCE is enabled") {
@@ -1065,7 +1070,20 @@ class AuthRoutesTest : FunSpec({
 			}
 		}
 
-	test("OIDC /auth/redirect sets a cookie for its state, scoped to the callback and as long-lived as the state") {
+	/**
+	 * Return to `/auth/callback/github` from [client] with [state] and a code the mocked IdP accepts,
+	 * sending a cookie named [cookieName] as the only login cookie.
+	 */
+	suspend fun finishLoginWithCookie(client: HttpClient, state: String, cookieName: String): HttpResponse =
+		client.get("/auth/callback/github") {
+			url {
+				parameters.append("code", "authorization-code-from-idp")
+				parameters.append("state", state)
+			}
+			header(HttpHeaders.Cookie, "$cookieName=1")
+		}
+
+	test("OIDC /auth/redirect sets a cookie for its state, on the root path and as long-lived as the state") {
 		withTempSessionsDb {
 			testApplication {
 				application {
@@ -1077,8 +1095,8 @@ class AuthRoutesTest : FunSpec({
 				state.shouldNotBeNull()
 
 				val cookie = redirect.headers.getAll(HttpHeaders.SetCookie).orEmpty()
-					.single { it.startsWith("${loginFlowCookieName(state)}=") }
-				cookie shouldContain "Path=/auth/callback/github"
+					.single { it.startsWith("${loginFlowCookieName(state, secure = false)}=") }
+				cookie shouldContain Regex("(^|; )Path=/(;|$)")
 				cookie shouldContain "Max-Age=${LOGIN_FLOW_TTL.inWholeSeconds}"
 				cookie shouldContain "HttpOnly"
 				cookie shouldContain "SameSite=Lax"
@@ -1087,7 +1105,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("OIDC /auth/redirect marks the login cookie Secure behind a TLS-terminating proxy") {
+	test("OIDC /auth/redirect names the login cookie __Host- and marks it Secure behind a TLS-terminating proxy") {
 		withTempSessionsDb {
 			testApplication {
 				application {
@@ -1103,8 +1121,38 @@ class AuthRoutesTest : FunSpec({
 				val state = Url(redirect.headers["Location"]!!).parameters["state"]
 				state.shouldNotBeNull()
 
-				redirect.headers.getAll(HttpHeaders.SetCookie).orEmpty()
-					.single { it.startsWith("${loginFlowCookieName(state)}=") } shouldContain "Secure"
+				val cookie = redirect.headers.getAll(HttpHeaders.SetCookie).orEmpty()
+					.single { it.startsWith("${loginFlowCookieName(state, secure = true)}=") }
+				cookie shouldStartWith "__Host-"
+				cookie shouldContain "Secure"
+				cookie shouldContain Regex("(^|; )Path=/(;|$)")
+			}
+		}
+	}
+
+	test("behind a TLS-terminating proxy the callback takes only the __Host- login cookie") {
+		withTempSessionsDb {
+			testApplication {
+				val tokenRequests = mutableListOf<Parameters>()
+				application {
+					module(
+						authTestConfig(callbackAuthConfig()).copy(
+							proxy = ProxyConfig(enabled = true, trusted = listOf("127.0.0.1")),
+						),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(OCTOCAT_USER_INFO, tokenRequests),
+					)
+				}
+				val client = createClient { followRedirects = false }
+				val state = startLogin(client)
+
+				finishLoginWithCookie(client, state, loginFlowCookieName(state, secure = false))
+					.status shouldBe HttpStatusCode.Unauthorized
+				tokenRequests.shouldBeEmpty()
+
+				finishLoginWithCookie(client, state, loginFlowCookieName(state, secure = true))
+					.status shouldBe HttpStatusCode.OK
+				tokenRequests.size shouldBe 1
 			}
 		}
 	}
@@ -1130,6 +1178,34 @@ class AuthRoutesTest : FunSpec({
 				val verifiers = ExposedPkceVerifierStore(database).also { it.initSchema() }
 				PkceService(verifiers).consume(state).shouldNotBeNull()
 			}
+		}
+	}
+
+	test("OIDC callback refused for a missing login cookie logs a warning naming the provider") {
+		withTempSessionsDb {
+			val appender = ListAppender<ILoggingEvent>().apply { start() }
+			val plugins = LoggerFactory.getLogger("cz.pizavo.omnisign.plugins") as Logger
+			plugins.addAppender(appender)
+			try {
+				testApplication {
+					application {
+						module(
+							authTestConfig(callbackAuthConfig()),
+							authTestSecrets(mapOf("github" to githubClientSecret)),
+							githubIdpMockEngine(OCTOCAT_USER_INFO),
+						)
+					}
+					val state = startLogin(browser())
+
+					finishLogin(browser(), state).status shouldBe HttpStatusCode.Unauthorized
+				}
+			} finally {
+				plugins.detachAppender(appender)
+			}
+
+			val warning = appender.list.single { "lacks the cookie set when the login started" in it.formattedMessage }
+			warning.level shouldBe Level.WARN
+			warning.formattedMessage shouldContain "provider 'github'"
 		}
 	}
 
@@ -1173,9 +1249,9 @@ class AuthRoutesTest : FunSpec({
 
 				callback.status shouldBe HttpStatusCode.OK
 				val cleared = callback.headers.getAll(HttpHeaders.SetCookie).orEmpty()
-					.single { it.startsWith("${loginFlowCookieName(state)}=") }
+					.single { it.startsWith("${loginFlowCookieName(state, secure = false)}=") }
 				cleared shouldContain "Max-Age=0"
-				cleared shouldContain "Path=/auth/callback/github"
+				cleared shouldContain Regex("(^|; )Path=/(;|$)")
 			}
 		}
 	}

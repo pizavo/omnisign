@@ -86,7 +86,7 @@ The `server` module is a Ktor/Netty HTTP server backed by the `shared` JVM data 
   - `HandoffCodeStore` / `ExposedHandoffCodeStore` — single-use, PKCE-bound hand-off code (30 s TTL) redeemed by `POST /auth/exchange`, so the SPA never has to read tokens out of a URL.
   - `RedirectUriFilter` — `isRedirectUriAllowed()` exact-matches the requested `returnTo` against `auth.allowedRedirectUris`.
   - `RefreshCookie` — `REFRESH_TOKEN_COOKIE` helpers (`setRefreshCookie` / `clearRefreshCookie` / `refreshCookie()`); the cookie is scoped to `/auth/refresh`.
-  - `LoginFlowCookie` — `setLoginFlowCookie` / `clearLoginFlowCookie` / `hasLoginFlowCookie`: one `HttpOnly` cookie per login, named `omnisign_login_` plus the SHA-256 of its OAuth2 `state` and scoped to the provider's callback path, which ties the login to the browser that started it.
+  - `LoginFlowCookie` — `setLoginFlowCookie` / `clearLoginFlowCookie` / `hasLoginFlowCookie`: one `HttpOnly` cookie per login on `/`, named `omnisign_login_` plus the SHA-256 of its OAuth2 `state` (with the `__Host-` prefix when it is `Secure`, so no other host can plant it), which ties the login to the browser that started it.
   - `SessionsDbPath` — resolves the SQLite file (`<appDataDir>/omnisign/sessions.db`); the `omnisign.sessions.dbFile` system property overrides it. Both Exposed-backed stores above persist here.
   - `EmailDomainFilter` — `isEmailDomainAllowed()` checks the user's email domain against `OidcProviderConfig.allowedEmailDomains`.
   - `OidcClaimsFilter` — `areRequiredClaimsSatisfied()` validates raw IdP claims against `OidcProviderConfig.requiredClaims` (supports single-valued and multi-valued array claims).

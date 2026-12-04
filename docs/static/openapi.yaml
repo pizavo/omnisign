@@ -773,8 +773,9 @@ paths:
       summary: Start the OIDC authorization-code + PKCE flow
       description: |
         Issues a `302` to the identity provider's authorization endpoint, and sets an `HttpOnly`,
-        `SameSite=Lax` cookie named `omnisign_login_…` after the login's `state`, scoped to the
-        provider's callback path and kept for five minutes, which `/auth/callback` requires. A
+        `SameSite=Lax` cookie named `omnisign_login_…` after the login's `state` (over TLS
+        `__Host-omnisign_login_…`, and `Secure`), on `/` and kept for five minutes, which
+        `/auth/callback` requires. A
         browser app may add `returnTo` and `handoffChallenge` query parameters to request a login
         hand-off (see `/auth/callback` and `/auth/exchange`). Only mounted for configured OIDC
         providers.

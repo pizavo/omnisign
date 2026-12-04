@@ -15,18 +15,20 @@ import java.security.MessageDigest
 import java.util.Base64
 
 /**
- * Verifies the cookie that ties a login to the browser that started it: its name, its path, the
- * attributes it is set and cleared with, and how a request is checked for it.
+ * Verifies the cookie that ties a login to the browser that started it: its name, with the
+ * `__Host-` prefix when it is `Secure`, the attributes it is set and cleared with, and how a request
+ * is checked for it.
  *
  * `AuthRoutesTest` shows the cookie at work in whole logins. The attributes are pinned here, since
- * each fails quietly if it regresses: `SameSite=Strict` or a wrong `Path` keeps the browser from
- * sending the cookie back with the identity provider's redirect, refusing every login, while a
- * missing `HttpOnly`, `Secure` or `Max-Age` fails no request at all.
+ * each fails quietly if it regresses: `SameSite=Strict` keeps the browser from sending the cookie
+ * back with the identity provider's redirect, refusing every login, and a browser drops a `__Host-`
+ * cookie set on another path than `/`, while a missing `HttpOnly`, `Secure` or `Max-Age` fails no
+ * request at all.
  */
 class LoginFlowCookieTest : FunSpec({
 
 	val state = "loginstatenonce+000000000000002a+0123456789abcdef"
-	val path = "/auth/callback/github"
+	val rootPath = Regex("(^|; )Path=/(;|$)")
 
 	/**
 	 * Issue a request against a route that sets the cookie for [state], and return the rendered
@@ -40,7 +42,7 @@ class LoginFlowCookieTest : FunSpec({
 			application {
 				routing {
 					get("/set") {
-						call.response.setLoginFlowCookie(state, path, secure)
+						call.response.setLoginFlowCookie(state, secure)
 						call.respondText("ok")
 					}
 				}
@@ -61,7 +63,7 @@ class LoginFlowCookieTest : FunSpec({
 			application {
 				routing {
 					get("/clear") {
-						call.response.clearLoginFlowCookie(state, path, secure)
+						call.response.clearLoginFlowCookie(state, secure)
 						call.respondText("ok")
 					}
 				}
@@ -76,14 +78,15 @@ class LoginFlowCookieTest : FunSpec({
 	 * [cookieHeader].
 	 *
 	 * @param cookieHeader The request's `Cookie` header, or `null` to send none.
+	 * @param secure The flag under test, passed through to [hasLoginFlowCookie].
 	 */
-	suspend fun foundWith(cookieHeader: String?): Boolean {
+	suspend fun foundWith(cookieHeader: String?, secure: Boolean = false): Boolean {
 		var found = false
 		testApplication {
 			application {
 				routing {
 					get("/check") {
-						found = call.request.hasLoginFlowCookie(state)
+						found = call.request.hasLoginFlowCookie(state, secure)
 						call.respondText("ok")
 					}
 				}
@@ -96,24 +99,25 @@ class LoginFlowCookieTest : FunSpec({
 	test("the cookie is named after the SHA-256 digest of the state in unpadded base64url") {
 		val digest = MessageDigest.getInstance("SHA-256").digest(state.toByteArray(Charsets.UTF_8))
 		val expected = "omnisign_login_" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
-		loginFlowCookieName(state) shouldBe expected
+		loginFlowCookieName(state, secure = false) shouldBe expected
+	}
+
+	test("a Secure cookie's name starts with __Host-, so that no other host can set it") {
+		loginFlowCookieName(state, secure = true) shouldBe "__Host-" + loginFlowCookieName(state, secure = false)
 	}
 
 	test("two states give cookies of different names") {
-		loginFlowCookieName(state) shouldNotBe loginFlowCookieName(state + "x")
+		loginFlowCookieName(state, secure = false) shouldNotBe loginFlowCookieName(state + "x", secure = false)
+		loginFlowCookieName(state, secure = true) shouldNotBe loginFlowCookieName(state + "x", secure = true)
 	}
 
-	test("the cookie path is the callback URL's path, with the prefix of a server reached under one") {
-		loginFlowCookiePath("http://127.0.0.1:8080/auth/callback/github") shouldBe "/auth/callback/github"
-		loginFlowCookiePath("https://sign.example.org/omnisign/auth/callback/eduid") shouldBe
-			"/omnisign/auth/callback/eduid"
-	}
-
-	test("the cookie is set under its name with a value, on the callback path, for the login flow's lifetime") {
-		val header = setCookieHeader(secure = true)
-		header shouldStartWith "${loginFlowCookieName(state)}=1;"
-		header shouldContain "Path=$path"
-		header shouldContain "Max-Age=${LOGIN_FLOW_TTL.inWholeSeconds}"
+	test("the cookie is set under its name with a value, on the root path, for the login flow's lifetime") {
+		listOf(true, false).forEach { secure ->
+			val header = setCookieHeader(secure)
+			header shouldStartWith "${loginFlowCookieName(state, secure)}=1;"
+			header shouldContain rootPath
+			header shouldContain "Max-Age=${LOGIN_FLOW_TTL.inWholeSeconds}"
+		}
 	}
 
 	test("the cookie is HttpOnly and SameSite=Lax, host-only, and carries no encoding marker") {
@@ -129,22 +133,30 @@ class LoginFlowCookieTest : FunSpec({
 		setCookieHeader(secure = false) shouldNotContain "Secure"
 	}
 
-	test("clearing writes the name with no value and Max-Age=0 on the same path, Secure when asked") {
+	test("clearing writes the name with no value and Max-Age=0 on the root path, Secure when asked") {
 		val cleared = clearCookieHeader(secure = true)
-		cleared shouldStartWith "${loginFlowCookieName(state)}=;"
+		cleared shouldStartWith "${loginFlowCookieName(state, secure = true)}=;"
 		cleared shouldContain "Max-Age=0"
-		cleared shouldContain "Path=$path"
+		cleared shouldContain rootPath
 		cleared shouldContain "HttpOnly"
 		cleared shouldContain "SameSite=Lax"
 		cleared shouldContain "Secure"
-		clearCookieHeader(secure = false) shouldNotContain "Secure"
+		val clearedPlain = clearCookieHeader(secure = false)
+		clearedPlain shouldStartWith "${loginFlowCookieName(state, secure = false)}=;"
+		clearedPlain shouldNotContain "Secure"
 	}
 
 	test("a request carries the cookie only when one of its name has a value") {
-		foundWith("${loginFlowCookieName(state)}=1") shouldBe true
-		foundWith("other=1; ${loginFlowCookieName(state)}=1") shouldBe true
+		foundWith("${loginFlowCookieName(state, secure = false)}=1") shouldBe true
+		foundWith("other=1; ${loginFlowCookieName(state, secure = false)}=1") shouldBe true
 		foundWith(null) shouldBe false
-		foundWith("${loginFlowCookieName(state + "x")}=1") shouldBe false
-		foundWith("${loginFlowCookieName(state)}=") shouldBe false
+		foundWith("${loginFlowCookieName(state + "x", secure = false)}=1") shouldBe false
+		foundWith("${loginFlowCookieName(state, secure = false)}=") shouldBe false
+	}
+
+	test("a Secure cookie counts only under its __Host- name") {
+		foundWith("${loginFlowCookieName(state, secure = true)}=1", secure = true) shouldBe true
+		foundWith("${loginFlowCookieName(state, secure = false)}=1", secure = true) shouldBe false
+		foundWith("${loginFlowCookieName(state, secure = true)}=1", secure = false) shouldBe false
 	}
 })

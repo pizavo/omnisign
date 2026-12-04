@@ -9,7 +9,6 @@ import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.clearLoginFlowCookie
 import cz.pizavo.omnisign.auth.hasLoginFlowCookie
-import cz.pizavo.omnisign.auth.loginFlowCookiePath
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
 import cz.pizavo.omnisign.auth.setLoginFlowCookie
 import cz.pizavo.omnisign.config.AuthConfig
@@ -88,9 +87,9 @@ private val logger = KotlinLogging.logger {}
  *    - `extraTokenParametersProvider` runs on the callback leg only after `verifyState` has
  *      accepted the `state`, and takes the verifier for the token-exchange POST. A forged or
  *      expired `state`, or one the browser holds no cookie for, therefore spends no verifier.
- *      A valid `state` with no verifier left (one used
- *      already, which the stateless nonce manager cannot tell, or one issued before a reboot,
- *      see [serverModule][cz.pizavo.omnisign.di.serverModule]) is refused rather than exchanged
+ *      A valid `state` with no verifier left (one used already, which the stateless nonce
+ *      manager cannot tell, or one issued before a reboot, see
+ *      [serverModule][cz.pizavo.omnisign.di.serverModule]) is refused rather than exchanged
  *      without one, since an identity provider accepts a code requested without a challenge
  *      when no verifier comes with it. The hook can only refuse by throwing; Ktor answers the
  *      callback `401`, as it does for an expired `state`.
@@ -101,8 +100,8 @@ private val logger = KotlinLogging.logger {}
  * @param config Root authentication configuration, or `null` when auth is disabled.
  * @param externalUrl Base public URL of the server used to build OAuth2 redirect URIs.
  *   Ignored when [config] is `null`.
- * @param secureCookies Whether the login cookies carry `Secure`; `true` whenever the deployment
- *   terminates TLS itself or sits behind a proxy that does.
+ * @param secureCookies Whether the login cookies carry `Secure` and the `__Host-` prefix; `true`
+ *   whenever the deployment terminates TLS itself or sits behind a proxy that does.
  */
 fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String = "", secureCookies: Boolean = false) {
     val jwtService by inject<JwtSessionService>()
@@ -123,7 +122,6 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
         config?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
             val authName = "${JwtSessionService.AUTH_NAME_OIDC_PREFIX}${provider.name}"
             val redirectUrl = "$externalUrl/auth/callback/${provider.name}"
-            val loginCookiePath = loginFlowCookiePath(redirectUrl)
 
             val (authUrl, tokenUrl) = resolveEndpoints(provider, discoveryService)
             val clientSecret = checkNotNull(serverSecrets.oidcClientSecrets[provider.name]) {
@@ -144,13 +142,13 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     defaultScopes = provider.scopes,
                     nonceManager = oauthNonceManager,
                     onStateCreated = { call, state ->
-                        call.response.setLoginFlowCookie(state, loginCookiePath, secureCookies)
+                        call.response.setLoginFlowCookie(state, secureCookies)
                         if (provider.pkce) call.attributes.put(PKCE_CHALLENGE, pkceService.begin(state))
                         call.requestedLoginHandoff()?.let { loginRequestStore.put(state, it, LOGIN_FLOW_TTL) }
                     },
                     verifyState = { call, state ->
                         state != null && oauthNonceManager.verifyNonce(state) &&
-                            call.spendLoginFlowCookie(state, provider.name, loginCookiePath, secureCookies)
+                            call.spendLoginFlowCookie(state, provider.name, secureCookies)
                     },
                     authorizeUrlInterceptor = { request ->
                         request.call.attributes.getOrNull(PKCE_CHALLENGE)?.let { challenge ->
@@ -194,17 +192,11 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
  *
  * @param state The `state` the callback returned, which the nonce manager has accepted.
  * @param providerName The provider's configured name, for the log.
- * @param path The path the cookie was set with.
- * @param secure Whether the cookie was set with `Secure`.
+ * @param secure Whether the cookie was set with `Secure` and so named with the `__Host-` prefix.
  * @return `true` when the browser held the cookie.
  */
-private fun ApplicationCall.spendLoginFlowCookie(
-    state: String,
-    providerName: String,
-    path: String,
-    secure: Boolean,
-): Boolean {
-    if (!request.hasLoginFlowCookie(state)) {
+private fun ApplicationCall.spendLoginFlowCookie(state: String, providerName: String, secure: Boolean): Boolean {
+    if (!request.hasLoginFlowCookie(state, secure)) {
         logger.warn {
             "Refused a login callback for provider '$providerName': the browser lacks the cookie set when " +
                 "the login started, so it is not the browser that started it. The login was started in " +
@@ -213,7 +205,7 @@ private fun ApplicationCall.spendLoginFlowCookie(
         }
         return false
     }
-    response.clearLoginFlowCookie(state, path, secure)
+    response.clearLoginFlowCookie(state, secure)
     return true
 }
 
