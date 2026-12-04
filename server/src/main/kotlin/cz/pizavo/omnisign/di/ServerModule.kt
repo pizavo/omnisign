@@ -83,8 +83,10 @@ import java.nio.file.Path
  *   otherwise. When `auth.enabled` is `false` the env var may be omitted;
  *   [JwtSessionService] becomes inert (`verify` returns `null` for every token,
  *   `issue` throws if called).
- * - [NonceManager] for OAuth2 `state`-parameter CSRF protection on the authorization-code
- *   callback. Implemented as [StatelessHmacNonceManager], which accepts a `state` for
+ * - [NonceManager], which signs the OAuth2 `state` parameter and verifies it on the
+ *   authorization-code callback, so the callback accepts only a `state` this server issued; the
+ *   login cookie of [cz.pizavo.omnisign.auth.setLoginFlowCookie] ties that `state` to the browser
+ *   that started the login. Implemented as [StatelessHmacNonceManager], which accepts a `state` for
  *   [LOGIN_FLOW_TTL] after issuing it rather than for its own default of one minute. It stamps
  *   the `state` with `System.nanoTime()`, which each host counts from its own origin, typically
  *   its boot. A `state` therefore survives a restart of the server process but would not carry
@@ -187,7 +189,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 	single<NonceManager> {
 		val key = requireNotNull(serverConfig.auth?.oauthStateSecret) {
 			"auth.oauthStateSecret is required when OIDC providers are configured " +
-					"(used to verify the OAuth2 `state` parameter against login CSRF). " +
+					"(used to sign and verify the OAuth2 `state` parameter). " +
 					"Declare it in server.yml — typically via env-var substitution: " +
 					"`oauthStateSecret: \"\${OMNISIGN_OAUTH_NONCE_SECRET}\"`."
 		}

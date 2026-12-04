@@ -7,7 +7,10 @@ import cz.pizavo.omnisign.auth.LoginRequestStore
 import cz.pizavo.omnisign.auth.OidcDiscoveryService
 import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
+import cz.pizavo.omnisign.auth.clearLoginFlowCookie
+import cz.pizavo.omnisign.auth.hasLoginFlowCookie
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
+import cz.pizavo.omnisign.auth.setLoginFlowCookie
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.ServerSecrets
@@ -56,40 +59,51 @@ private val logger = KotlinLogging.logger {}
  *    constructing one here) keeps a single configured outbound client for all IdP traffic
  *    and lets tests substitute a `MockEngine` for the IdP.
  *
- *    Each `oauth { … }` block is configured with the injected [NonceManager] so the
- *    OAuth2 `state` parameter is verified on the authorization-code callback. Ktor's
- *    default `nonceManager` is `GenerateOnlyNonceManager` whose `verifyNonce()` returns
- *    `true` unconditionally — accepting any state value and exposing the flow to
- *    login-CSRF / account-fixation attacks. Wiring a [StatelessHmacNonceManager] here
- *    closes that gap; the HMAC key comes from `OMNISIGN_OAUTH_NONCE_SECRET` (see
- *    [serverModule][cz.pizavo.omnisign.di.serverModule]).
+ *    Each `oauth { … }` block is configured with the injected [NonceManager], a
+ *    [StatelessHmacNonceManager][io.ktor.util.StatelessHmacNonceManager] keyed with
+ *    `auth.oauthStateSecret` (see [serverModule][cz.pizavo.omnisign.di.serverModule]), so the
+ *    callback accepts only a `state` this server issued within [LOGIN_FLOW_TTL]. Ktor's
+ *    default `nonceManager`, `GenerateOnlyNonceManager`, accepts any `state` at all.
+ *
+ *    That alone does not stop login CSRF: anyone can start a login, sign in as themselves,
+ *    stop before the callback and lead another person's browser to it, where the `state` is
+ *    just as valid. The callback therefore also requires the cookie the redirect leg sets for
+ *    its `state` (see [setLoginFlowCookie]), which only the browser that started the login
+ *    holds.
  *
  *    Each `oauth { … }` block also performs PKCE (RFC 7636) via [PkceService] when
  *    [OidcProviderConfig.pkce] is `true` (the default), binding the authorization code to
  *    the login that requested it ([PkceService] explains why a confidential client needs
- *    that). Three of Ktor's hooks share the work, keyed by the OAuth `state`:
+ *    that). Four of Ktor's hooks share the work, keyed by the OAuth `state`:
  *    - `onStateCreated` runs on the redirect leg as soon as Ktor has generated the `state`.
- *      It stores a fresh verifier, keeps the matching challenge in the call's attributes, and
- *      parks any [LoginRequest] the caller asked for into [LoginRequestStore]. It suspends,
- *      so these database writes do not hold a call thread.
+ *      It sets the login cookie, stores a fresh verifier, keeps the matching challenge in the
+ *      call's attributes, and parks any [LoginRequest] the caller asked for into
+ *      [LoginRequestStore]. It suspends, so these database writes do not hold a call thread.
  *    - `authorizeUrlInterceptor` appends that challenge to the authorize URL as
  *      `code_challenge` + `code_challenge_method=S256`.
- *    - `extraTokenParametersProvider` runs on the callback leg only after Ktor has verified
- *      the `state`, and takes the verifier for the token-exchange POST. A forged or expired
- *      `state` therefore spends no verifier. A valid `state` with no verifier left (one used
- *      already, which the stateless nonce manager cannot tell, or one issued before a reboot,
- *      see [serverModule][cz.pizavo.omnisign.di.serverModule]) is refused rather than exchanged
+ *    - `verifyState` runs first on the callback leg. It hands the `state` to the nonce
+ *      manager, then requires the login cookie and clears it (see `spendLoginFlowCookie`).
+ *      When it refuses, Ktor answers the callback `401` without exchanging the code.
+ *    - `extraTokenParametersProvider` runs on the callback leg only after `verifyState` has
+ *      accepted the `state`, and takes the verifier for the token-exchange POST. A forged or
+ *      expired `state`, or one the browser holds no cookie for, therefore spends no verifier.
+ *      A valid `state` with no verifier left (one used already, which the stateless nonce
+ *      manager cannot tell, or one issued before a reboot, see
+ *      [serverModule][cz.pizavo.omnisign.di.serverModule]) is refused rather than exchanged
  *      without one, since an identity provider accepts a code requested without a challenge
  *      when no verifier comes with it. The hook can only refuse by throwing; Ktor answers the
  *      callback `401`, as it does for an expired `state`.
  *
- *    The `state`, the verifier and the parked request all live for [LOGIN_FLOW_TTL].
+ *    The `state`, the login cookie, the verifier and the parked request all live for
+ *    [LOGIN_FLOW_TTL].
  *
  * @param config Root authentication configuration, or `null` when auth is disabled.
  * @param externalUrl Base public URL of the server used to build OAuth2 redirect URIs.
  *   Ignored when [config] is `null`.
+ * @param secureCookies Whether the login cookies carry `Secure` and the `__Host-` prefix; `true`
+ *   whenever the deployment terminates TLS itself or sits behind a proxy that does.
  */
-fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String = "") {
+fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String = "", secureCookies: Boolean = false) {
     val jwtService by inject<JwtSessionService>()
     val discoveryService by inject<OidcDiscoveryService>()
     val oauthNonceManager by inject<NonceManager>()
@@ -128,8 +142,13 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     defaultScopes = provider.scopes,
                     nonceManager = oauthNonceManager,
                     onStateCreated = { call, state ->
+                        call.response.setLoginFlowCookie(state, secureCookies)
                         if (provider.pkce) call.attributes.put(PKCE_CHALLENGE, pkceService.begin(state))
                         call.requestedLoginHandoff()?.let { loginRequestStore.put(state, it, LOGIN_FLOW_TTL) }
+                    },
+                    verifyState = { call, state ->
+                        state != null && oauthNonceManager.verifyNonce(state) &&
+                            call.spendLoginFlowCookie(state, provider.name, secureCookies)
                     },
                     authorizeUrlInterceptor = { request ->
                         request.call.attributes.getOrNull(PKCE_CHALLENGE)?.let { challenge ->
@@ -160,6 +179,34 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
             logger.info { "Registered OIDC provider '${provider.name}' (${provider.displayName}) — redirect: $redirectUrl$pkceLabel" }
         }
     }
+}
+
+/**
+ * Spend the cookie that ties the login with [state] to this browser, as `verifyState` does once the
+ * nonce manager has accepted [state]: clear the cookie when the browser holds it, and refuse the
+ * login when it does not.
+ *
+ * A browser without the cookie is not the one that started the login: the login was started in
+ * another browser or with cookies blocked, or someone is leading this browser through a login of
+ * their own (see [setLoginFlowCookie]).
+ *
+ * @param state The `state` the callback returned, which the nonce manager has accepted.
+ * @param providerName The provider's configured name, for the log.
+ * @param secure Whether the cookie was set with `Secure` and so named with the `__Host-` prefix.
+ * @return `true` when the browser held the cookie.
+ */
+private fun ApplicationCall.spendLoginFlowCookie(state: String, providerName: String, secure: Boolean): Boolean {
+    if (!request.hasLoginFlowCookie(state, secure)) {
+        logger.warn {
+            "Refused a login callback for provider '$providerName': the browser lacks the cookie set when " +
+                "the login started, so it is not the browser that started it. The login was started in " +
+                "another browser or with cookies blocked, or someone tried to complete their own login in " +
+                "this browser. The code was not exchanged."
+        }
+        return false
+    }
+    response.clearLoginFlowCookie(state, secure)
+    return true
 }
 
 /**

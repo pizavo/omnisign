@@ -107,7 +107,10 @@ as it always has.
 The browser never handles the identity provider's tokens itself. Clicking a provider sends it to the
 server's `/auth/redirect/{provider}`, which bounces to the IdP (Google, Microsoft Entra, eduID.cz, …);
 once the user authenticates, the server redirects back to the app with a **one-time hand-off code**,
-which the app exchanges for a short-lived session. The access token lives only in the tab's memory,
+which the app exchanges for a short-lived session. The server accepts the IdP's answer only from the
+browser that started the sign-in, which it recognizes by a cookie it sets at `/auth/redirect/{provider}`
+for five minutes, so a sign-in has to start and finish in the same browser, with cookies allowed for
+the server. The access token lives only in the tab's memory,
 and an `HttpOnly` refresh cookie scoped to `/auth/refresh` lets a page reload resume the session
 without another trip to the IdP. Closing the **browser** ends the session: the refresh cookie carries
 no `Max-Age`, so it is dropped when the browser exits. Closing just the tab does not — reopening the
@@ -115,7 +118,7 @@ app in the same browser resumes silently from the cookie. Every tab shares that 
 reloading the app in one tab does not sign it out in the others. The server caps a session at
 `auth.session.maxSessionSeconds` (8 hours by default) regardless.
 
-Two server settings make this work:
+Three server settings make this work:
 
 - **`auth.allowedRedirectUris`** must list the exact URL the web app is served from — scheme, host,
   and path, **including the trailing slash**. The app asks to return to its own `origin + pathname`
@@ -130,6 +133,11 @@ Two server settings make this work:
   (a redirect the user does not see). The server rejects it in combination with an entry of
   `cors.allowedOrigins` that allows any origin, `"*"` or the same written as a URL, such as
   `"https://*"` — list the app's origin explicitly. On a same-origin deployment you do not need it.
+- **`OMNISIGN_EXTERNAL_URL`** must name the host the app sends a sign-in to: the host of `serverUrl`
+  in `web-config.json`, or the app's own when that is blank. The identity provider returns the
+  browser to that URL, and the cookie set when the sign-in started goes back only to the host that
+  set it, so a sign-in started under another name for the server is refused on its way back. See
+  [Server → Authentication](/server/authentication#login-flow-and-tokens).
 
 ## Choosing what users can do
 
@@ -170,5 +178,6 @@ combined, most-local first, always ending in `OmniSign` — for example
 3. Allow the web origin in the server's `cors.allowedOrigins`.
 4. Confirm the server's `operations.allowed` matches what you want users to see.
 5. If the server enables authentication, list the web app's exact URL (with its trailing slash) in
-   `auth.allowedRedirectUris`, and set `cors.allowCredentials: true` when the app and API are on
-   different origins.
+   `auth.allowedRedirectUris`, set `cors.allowCredentials: true` when the app and API are on
+   different origins, and check that the server's `OMNISIGN_EXTERNAL_URL` names the host of
+   `serverUrl`.

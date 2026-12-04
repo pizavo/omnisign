@@ -82,6 +82,7 @@ a different browser, device, or private window starts fresh:
 
 No IndexedDB is used, and there are no cookies or `sessionStorage` entries unless the server requires
 sign-in: in that case the [SSO login](../deployment.mdx#authentication) writes a short-lived verifier to
-`sessionStorage` during the redirect and the server sets an `HttpOnly` refresh cookie scoped to
-`/auth/refresh` (which scripts cannot read). The open document, the current page, and the zoom level
+`sessionStorage` during the redirect, and the server sets two `HttpOnly` cookies, which scripts cannot
+read: one that marks a sign-in under way and lasts five minutes at most, and a refresh cookie scoped
+to `/auth/refresh`. The open document, the current page, and the zoom level
 live in memory only and are gone when you reload the tab.

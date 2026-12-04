@@ -54,7 +54,7 @@ YAML field that must carry a `${VAR}` reference rather than a literal.
 | Environment variable                | Purpose                                                            |
 |-------------------------------------|--------------------------------------------------------------------|
 | `OMNISIGN_JWT_SECRET`               | HMAC signing secret for session JWTs (required when auth enabled; ≥64 bytes) |
-| `OMNISIGN_OAUTH_NONCE_SECRET`       | HMAC key protecting the OAuth2 `state` parameter against login CSRF. Required whenever OIDC providers are configured; ≥64 bytes. Referenced *from* YAML as `auth.oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"` |
+| `OMNISIGN_OAUTH_NONCE_SECRET`       | HMAC key with which the server signs the OAuth2 `state` parameter, so that the login callback accepts only a `state` this server issued. Required whenever OIDC providers are configured; ≥64 bytes. Referenced *from* YAML as `auth.oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"` |
 | `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET`| Per-OIDC-provider `client_secret` (`<NAME>` = provider `name`, uppercased, non-alphanumerics → `_`) |
 | `OMNISIGN_TLS_KEYSTORE_PASSWORD`    | TLS keystore password (required when `tls:` is set)                |
 | `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD` | TLS private-key password (optional; falls back to the keystore password) |
