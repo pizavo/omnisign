@@ -29,8 +29,8 @@ import org.koin.dsl.module
  * Behavioral tests for the non-interactive `tl build tsp add` command: how it assembles the address options
  * ETSI TS 119612 requires of every provider, and how it completes a provider the draft already has.
  *
- * A draft is routinely built up across several invocations, so supplying no address at all must
- * leave the field genuinely unset rather than storing a hollow one — otherwise the compiler's
+ * A draft is routinely built up across several invocations, so supplying no address at all, or only empty values
+ * for one, must leave the field genuinely unset rather than storing a hollow one — otherwise the compiler's
  * "which fields are missing" report would describe an address that exists but says nothing. For the same reason,
  * running the command again for a stored provider must keep its services and every field whose option is left out.
  */
@@ -94,7 +94,7 @@ class TrustedListBuildTspAddTest : FunSpec({
 		providers: List<TrustServiceProviderDraft> = emptyList(),
 	): TrustServiceProviderDraft {
 		val tsp = slot<TrustServiceProviderDraft>()
-		coEvery { manageTl.upsertTsp(any(), capture(tsp)) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("draft", capture(tsp)) } returns Unit.right()
 
 		val result = runAdd(providers, *args)
 
@@ -213,6 +213,21 @@ class TrustedListBuildTspAddTest : FunSpec({
 			tradeName = null,
 			address = storedAddress.copy(stateOrProvince = null, postalCode = null),
 		)
+	}
+
+	test("adds no address when the only address options given are empty, since there is nothing to clear") {
+		addTsp("--name", "TSP", "--state", "", "--postal-code", "").address shouldBe null
+
+		val tsp = addTsp("--name", "TSP", "--state", "", providers = listOf(stored.copy(address = null)))
+
+		tsp shouldBe stored.copy(address = null)
+	}
+
+	test("says in its help that it also updates a provider the draft already has") {
+		val result = Omnisign().test(listOf("config", "tl", "build", "tsp", "add", "--help"))
+
+		result.stdout.replace(Regex("\\s+"), " ") shouldContain
+			"or update the one of that name; options left out keep their values"
 	}
 
 	test("says whether the provider was added or updated, and how many services an updated one keeps") {

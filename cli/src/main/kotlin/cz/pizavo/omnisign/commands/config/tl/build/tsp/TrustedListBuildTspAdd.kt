@@ -42,16 +42,17 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 		"Add a Trust Service Provider to a draft, or update the one of that name; options left out keep their values"
 
 	/**
-	 * Assemble the supplied address options over [existing], the address the provider already has, or return
-	 * [existing] as it is when no address option was given at all.
+	 * Assemble the supplied address options over [existing], the address the provider already has. [existing] stays
+	 * as it is when no address option was given, and also when the provider has no address and every option given is
+	 * empty, since there is then nothing to set or clear.
 	 *
 	 * A partially supplied address is kept rather than rejected here: the draft is an in-progress
 	 * definition, and [cz.pizavo.omnisign.domain.port.TrustedListCompilerPort] names every gap when
 	 * the list is eventually compiled.
 	 */
 	private fun address(existing: TrustedListAddress?): TrustedListAddress? {
-		val supplied = listOfNotNull(street, locality, country, stateOrProvince, postalCode, electronicAddress)
-		if (supplied.isEmpty()) return existing
+		val given = listOfNotNull(street, locality, country, stateOrProvince, postalCode, electronicAddress)
+		if (given.isEmpty() || (existing == null && given.all { it.isBlank() })) return existing
 		return TrustedListAddress(
 			streetAddress = street ?: existing?.streetAddress ?: "",
 			locality = locality ?: existing?.locality ?: "",
