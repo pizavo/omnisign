@@ -30,14 +30,15 @@ private val logger = KotlinLogging.logger {}
  * of the old form, and nothing is moved while it keeps passwords in memory only, as it then holds none from earlier
  * runs. A password the store cannot read, or will not take under its new key, stays where it is, still named, and
  * the next start tries again. The configuration is read again just before it is saved, and a timestamp server that
- * changed meanwhile is left as it now is. An old entry is deleted once the saved configuration no longer names it.
+ * changed meanwhile is left as it now is. An entry it moved is deleted once the saved configuration no longer names
+ * its old key; one it did not move is never deleted.
  *
  * @property configRepository Reads the configuration and saves the moved keys.
- * @property credentialStore Opens the credential store; called only when there is a key to move.
+ * @property credentialStore The credential store, resolved only when there is a key to move.
  */
 class MigrateTsaCredentialKeysUseCase(
 	private val configRepository: ConfigRepository,
-	private val credentialStore: () -> CredentialStore,
+	private val credentialStore: Lazy<CredentialStore>,
 ) {
 	/**
 	 * Move every timestamp server password named by a username alone to the key of its server and username.
@@ -52,7 +53,7 @@ class MigrateTsaCredentialKeysUseCase(
 			named.server.credentialKey?.takeIf { it == named.server.username }
 		}
 		if (oldKeys.isEmpty()) return 0.right()
-		val store = credentialStore()
+		val store = credentialStore.value
 		if (!store.isPersistent) return 0.right()
 
 		val changes = LinkedHashMap<NamedServer, String?>()

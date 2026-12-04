@@ -118,10 +118,13 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		 * Run the migration once against this host.
 		 */
 		suspend fun migrate(): OperationResult<Int> {
-			val migration = MigrateTsaCredentialKeysUseCase(repository) {
-				storeOpened++
-				store
-			}
+			val migration = MigrateTsaCredentialKeysUseCase(
+				repository,
+				lazy {
+					storeOpened++
+					store
+				},
+			)
 			return migration()
 		}
 	}

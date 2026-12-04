@@ -150,7 +150,7 @@ val jvmRepositoryModule = module {
 	single { RenewBatchUseCase(get(), get(), get(), get(), get(), getOrNull()) }
 	single { RenewalNotifier(get()) } bind RenewalAlertSink::class
 	single { MigrateTrustedCertificatesUseCase(get(), get()) }
-	single { MigrateTsaCredentialKeysUseCase(get()) { get<CredentialStore>() } }
+	single { MigrateTsaCredentialKeysUseCase(get(), inject()) }
 	singleOf(::ThirdPartyCreditsReader)
 
 	single<OsSchedulerService> {
