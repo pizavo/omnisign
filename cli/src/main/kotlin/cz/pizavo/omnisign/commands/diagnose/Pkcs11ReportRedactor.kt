@@ -24,15 +24,19 @@ import java.net.URLDecoder
  * case, apart from library names, which the user may have chosen from everyday words. The name of the provider a
  * failed enumeration names, which carries its token's label in another form, ends in that token's placeholder
  * instead. The user's home folder becomes `~` wherever a path starts with it, whatever its case and whichever
- * separators the path uses, and the folder that `APPDATA`, `LOCALAPPDATA`, `TEMP` or `TMP` names in the [environment]
- * outside it, such as an `APPDATA` that a roaming profile keeps on a file server, becomes the name of its variable,
- * such as `%APPDATA%`. Elsewhere in a path, a Windows profile folder's 8.3 short name, such as `JANANO~1` under
- * `Users`, and the account name, as in a folder a roaming profile redirects to a file server, become `[user]`. Other
- * library names, reader names, slots and timings are kept.
+ * separators the path uses, doubled ones included, and the folder that `APPDATA`, `LOCALAPPDATA`, `TEMP` or `TMP`
+ * names in the [environment] outside it, such as an `APPDATA` that a roaming profile keeps on a file server, becomes
+ * the name of its variable, such as `%APPDATA%`. Elsewhere in a path, a Windows profile folder's 8.3 short name, such
+ * as `JANANO~1`, in `Users`, `Documents and Settings` or a share of profiles or home folders, and the account name,
+ * as in a folder a roaming profile redirects to a file server, become `[user]`. An account named like a system
+ * folder, such as `root`, `user` or `app`, identifies no one and is kept, so that paths such as `/run/user` stay
+ * readable. Free text has its folders hidden before its values, so that a value that is part of the account name
+ * cannot keep it from being found. Other library names, reader names, slots and timings are kept.
  *
  * @param homeDirectory The home folder to hide; one of fewer than two folder names, such as a drive or the root,
  *   hides nothing.
- * @param userName The account name to hide where it is a folder name in a path; a blank one hides nothing.
+ * @param userName The account name to hide where it is a folder name in a path; a blank one, or one named like a
+ *   system folder, hides nothing.
  * @param environment Gives the value of an environment variable, or `null` for one that is not set. A folder it
  *   gives inside the home folder is shown as part of it, and one of fewer than two folder names hides nothing.
  */
@@ -53,9 +57,11 @@ class Pkcs11ReportRedactor(
 		all.sortedByDescending { it.first }.map { it.second }
 	}
 
-	private val accountName: Regex? = userName.takeIf { it.isNotBlank() }?.let { name ->
-		Regex(AFTER_A_SEPARATOR + Regex.escape(name) + NOT_FOLLOWED_BY_A_NAME_CHARACTER, RegexOption.IGNORE_CASE)
-	}
+	private val accountName: Regex? = userName
+		.takeIf { it.isNotBlank() && it.lowercase() !in SYSTEM_FOLDER_NAMES }
+		?.let { name ->
+			Regex(AFTER_A_SEPARATOR + Regex.escape(name) + NOT_FOLLOWED_BY_A_NAME_CHARACTER, RegexOption.IGNORE_CASE)
+		}
 
 	/**
 	 * A copy of [report] with the values the class description names replaced. Each call numbers its placeholders
@@ -120,8 +126,9 @@ class Pkcs11ReportRedactor(
 	/**
 	 * [text] with the home folder replaced by `~` and each folder of the environment by its variable, wherever it
 	 * occurs, and then a Windows profile folder's 8.3 short name and the account name by `[user]`: the short name
-	 * where it is a whole folder name under `Users`, the account name where it is a folder name in a path or the part
-	 * of one before a `.` or `~`, as in the profile folder `jnovak.DOMAIN`.
+	 * where it is a whole folder name in `Users`, `Documents and Settings` or a share of profiles or home folders, the
+	 * account name where it is a folder name in a path or the part of one before a `.` or `~`, as in the profile
+	 * folder `jnovak.DOMAIN`.
 	 */
 	private fun hideFolders(text: String): String {
 		val withoutFolders = folders.fold(text) { hidden, (folder, name) -> folder.replace(hidden) { name } }
@@ -259,9 +266,11 @@ class Pkcs11ReportRedactor(
 		runCatching { URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(value)
 
 	/**
-	 * Free [text] with every value a placeholder stands for replaced by it, and the folders by `~` or their variables.
+	 * Free [text] with its folders hidden, and then every value a placeholder stands for replaced by it, in that order
+	 * so that a value that is part of a folder's name, such as a token label that starts the account name, cannot
+	 * break that name before it is hidden.
 	 */
-	private fun freeText(text: String, placeholders: Placeholders): String = hideFolders(placeholders.scrub(text))
+	private fun freeText(text: String, placeholders: Placeholders): String = placeholders.scrub(hideFolders(text))
 
 	/**
 	 * The placeholders of one report: the first value of a kind becomes `[kind 1]`, the next different one
@@ -312,13 +321,25 @@ class Pkcs11ReportRedactor(
 		const val NO_LOGIN_PROVIDER_PREFIX = "OmniSignNoLogin-"
 		const val MIN_FOLDER_NAMES = 2
 		const val MIN_SCRUBBED_LENGTH = 4
-		const val SEPARATOR = """[\\/]"""
+		const val SEPARATOR = """[\\/]+"""
 		const val NOT_FOLLOWED_BY_A_NAME_CHARACTER = """(?![\p{L}\p{N}_-])"""
 		const val AT_THE_END_OF_A_FOLDER_NAME = """(?![\p{L}\p{N}_~-]|\.[\p{L}\p{N}_~-])"""
 		const val AFTER_A_SEPARATOR = """(?<=[\\/])"""
 		val ENVIRONMENT_FOLDERS = listOf("APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
+
+		/**
+		 * Account names that are also the names of folders in system paths, such as `/root`, `/run/user`, `/dev`, the
+		 * `/app` of a Flatpak or a container image, or `C:\Windows\System`: such a name identifies no one, and hiding
+		 * it would garble those paths.
+		 */
+		val SYSTEM_FOLDER_NAMES = setOf(
+			"app", "bin", "boot", "dev", "etc", "home", "lib", "lib32", "lib64", "libexec", "local", "media", "mnt",
+			"opt", "proc", "public", "root", "run", "sbin", "share", "snap", "srv", "sys", "system", "tmp", "user",
+			"users", "usr", "var", "windows",
+		)
 		val PROFILE_SHORT_NAME = Regex(
-			"""(?<=[\\/]Users[\\/])[^\\/\s~.]{1,6}~\d{1,6}(?:\.[^\\/\s~.]{1,3})?""" + NOT_FOLLOWED_BY_A_NAME_CHARACTER,
+			"""(?<=[\\/](?:(?:Users|Profiles|Homes?)\$?|Documents and Settings|DOCUME~\d)[\\/]{1,2})""" +
+				"""[^\\/\s~.]{1,6}~\d{1,6}(?:\.[^\\/\s~.]{1,3})?""" + NOT_FOLLOWED_BY_A_NAME_CHARACTER,
 			RegexOption.IGNORE_CASE,
 		)
 		val P11KIT_TOKEN_FIELD = Regex("""(\s*)(token|serial-number):\s*(.*)""")
