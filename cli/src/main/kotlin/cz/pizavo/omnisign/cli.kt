@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.mordant.terminal.Terminal
 import cz.pizavo.omnisign.cli.CliPasswordCallback
+import cz.pizavo.omnisign.commands.diagnose.Pkcs11ReportRedactor
 import cz.pizavo.omnisign.data.service.Pkcs11WarmupService
 import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.jvmRepositoryModule
@@ -102,6 +103,7 @@ fun main(args: Array<String>) {
 			module {
 				if (needsWarmup) single { MutableStateFlow(false) }
 				single<PasswordCallback> { CliPasswordCallback(terminal) }
+				single { Pkcs11ReportRedactor() }
 			},
 		)
 	}

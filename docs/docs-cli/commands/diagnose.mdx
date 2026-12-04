@@ -17,8 +17,12 @@ across machines.
 omnisign diagnose pkcs11
 ```
 
-The command takes no options. It is strictly read-only: it does not trigger application warmup, does
-not touch the keystore, and never calls `C_Login` (no PIN is requested).
+| Option         | Description                                                               |
+|----------------|---------------------------------------------------------------------------|
+| `--unredacted` | Print the values shown as placeholders, for your own troubleshooting only |
+
+The command is strictly read-only: it does not trigger application warmup, does not touch the
+keystore, and never calls `C_Login` (no PIN is requested).
 
 ### What the report covers
 
@@ -46,6 +50,27 @@ archive when reporting a token-discovery problem:
 ```bash
 omnisign diagnose pkcs11 > pkcs11-diagnostic.txt
 ```
+
+So that you can post the report publicly, it shows what could identify you or your card as
+placeholders such as `[subject 1]`: the subjects, serial numbers, `CKA_ID`s and labels of
+certificates, the labels and serial numbers of tokens and the token ids made from them, and the
+names you gave libraries with `config pkcs11 add`. Equal values share a placeholder, so the report
+still shows which entries belong together. Your home folder becomes `~` in paths. On Windows, a
+folder that `APPDATA`, `LOCALAPPDATA`, `TEMP` or `TMP` names outside your home folder, as a
+roaming profile keeps `APPDATA` on a file server, becomes `%APPDATA%` and so on. Elsewhere in a
+path, your account name, as in a folder redirected to a file server, and the short name Windows
+gives your profile folder, such as `JANANO~1`, become `[user]`; an account named like a system
+folder, such as `root` or `user`, identifies no one and stays, so that paths such as `/run/user`
+stay readable. A certificate's issuer stays, since it names the certificate authority, unless the
+certificate is self-signed. Other library names, card readers, slots and timings stay as well.
+
+Error output that a library prints is quoted as it is, apart from the values above, which are
+replaced whatever their case, library names excepted. It can name what the report does not know,
+such as the token of a library whose probe crashed. Paths keep their other folders, so a folder
+named after you outside the folders above stays as well. Read the report before you post it.
+
+`--unredacted` prints the values themselves, such as the token ids, for your own troubleshooting.
+Keep that output out of public reports.
 
 :::tip
 If a candidate library is listed but its probe shows `CRASHED` or `TIMED OUT`, the middleware is

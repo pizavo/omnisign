@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.commands.diagnose
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import kotlinx.coroutines.runBlocking
@@ -17,25 +19,42 @@ import org.koin.core.component.inject
  * subprocess probe outcomes with wall-clock timings.  The report is intentionally
  * verbose: it is meant to be copy-pasted into bug reports or compared across machines.
  *
+ * So that it can go into a public bug report, the report shows what could identify the
+ * user or their card, such as certificate subjects, serial numbers and labels, token labels
+ * and serial numbers, the names the user gave libraries, and the home folder and account name
+ * in paths, as placeholders (see [Pkcs11ReportRedactor]); `--unredacted` prints them, for the
+ * user's own troubleshooting.
+ *
  * The subcommand never modifies any state — it does not trigger application warmup,
  * does not touch the keystore, and does not call `C_Login`.
  */
 class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 	private val service: Pkcs11DiagnosticsService by inject()
+	private val redactor: Pkcs11ReportRedactor by inject()
+
+	private val unredacted by option(
+		"--unredacted",
+		help = "Also print certificate subjects, serial numbers and labels, token labels and serial numbers, the " +
+			"names you gave libraries, and your home folder and account name in paths, shown as placeholders " +
+			"otherwise; for your own use, not for a public bug report",
+	).flag()
 
 	override fun help(context: Context): String =
 		"Print a structured PKCS#11 discovery diagnostic for the current host"
 
 	override fun run(): Unit = runBlocking {
 		val report = service.runDiagnostics()
-		echo(formatReport(report))
+		val printed = if (unredacted) report else redactor.redact(report)
+		echo(formatReport(printed, redacted = !unredacted))
 	}
 
 	/**
-	 * Pretty-print [report] to a single multi-line string suitable for console output.
+	 * Pretty-print [report] to a single multi-line string suitable for console output; when the report is [redacted],
+	 * a note under the header says what its placeholders stand for.
 	 */
-	private fun formatReport(report: Pkcs11DiagnosticsReport): String = buildString {
+	private fun formatReport(report: Pkcs11DiagnosticsReport, redacted: Boolean): String = buildString {
 		appendHeader()
+		if (redacted) appendRedactionNote()
 		appendEnvironment(report.environment)
 		appendCandidatesByLayer(report.candidatesByLayer)
 		appendMergedCandidates(report.mergedCandidates)
@@ -54,6 +73,19 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine(SEPARATOR)
 	}
 
+	/**
+	 * Say that the placeholders in the report, such as `[subject 1]`, stand for values hidden from it, and how to see
+	 * them.
+	 */
+	private fun StringBuilder.appendRedactionNote() {
+		appendLine("  What could identify you or your card is shown as placeholders such as [subject 1];")
+		appendLine("  equal values share one. --unredacted prints the values; keep that output to yourself.")
+	}
+
+	/**
+	 * Append the Environment section: the operating system, the JVM's bitness, version and home, the classpath size,
+	 * and whether native access is enabled.
+	 */
 	private fun StringBuilder.appendEnvironment(env: Pkcs11DiagnosticsReport.Environment) {
 		appendLine()
 		appendLine("Environment")

@@ -824,11 +824,19 @@ any state — they do not warm up the application, touch the keystore, or call `
 Print a verbose, ground-truth PKCS#11 discovery report for the current host: the JVM environment,
 candidate library paths grouped by discovery layer, connected PC/SC readers, per-candidate
 subprocess probe outcomes with timings, and a no-login certificate enumeration. The report is
-intentionally verbose so it can be copy-pasted into a bug report or compared across machines.
+intentionally verbose so it can be copy-pasted into a bug report or compared across machines. So
+that it can be posted publicly, it shows what could identify you or your card, such as certificate
+subjects and serial numbers, token labels and serial numbers, and the names you gave libraries, as
+placeholders such as `[subject 1]`; equal values share one. Your home folder becomes `~` in paths,
+and your account name `[user]`.
 
 ```shell
 omnisign diagnose pkcs11
 ```
+
+| Option         | Description                                                               |
+|----------------|---------------------------------------------------------------------------|
+| `--unredacted` | Print the values shown as placeholders, for your own troubleshooting only |
 
 ---
 
