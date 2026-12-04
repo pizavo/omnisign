@@ -271,19 +271,20 @@ class CertificateDetailsExtractorTest : FunSpec({
     }
 
     /**
-     * DER encoding of a self-signed certificate with an extension the extractor does not decode, under
-     * the OID `1.2.3.4.8`. Its value is a SEQUENCE of a UTF8String that holds a terminal's escape
-     * sequence, a mark that reverses the text after it, line separators and line breaks before text
-     * that reads like a line of its own; an IA5String tagged `[0]` that holds a sequence setting a
+     * DER encoding of a self-signed certificate with two extensions the extractor does not decode. The
+     * value of the one under the OID `1.2.3.4.8` is a SEQUENCE of a UTF8String that holds a terminal's
+     * escape sequence, a mark that reverses the text after it, line separators and line breaks before
+     * text that reads like a line of its own; an IA5String tagged `[0]` that holds a sequence setting a
      * terminal's title; an OCTET STRING tagged `[1]` implicitly, whose bytes hold a line feed and an
-     * escape; and a SET of a BIT STRING whose bytes hold a carriage return.
+     * escape; and a SET of a BIT STRING whose bytes hold a carriage return. The value of the one under
+     * `1.2.3.4.9` is the UTF8String `plain` alone.
      */
     fun undecodedExtensionCertificateDer(): ByteArray {
         val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
         val name = X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, "Undecoded extension").build()
         val value = DERSequence(
             arrayOf<ASN1Encodable>(
-                DERUTF8String("a\u001B[2Kb‮c d\u0085e\u009Bf\nForged: yes\r\ng"),
+                DERUTF8String("a\u001B[2Kb\u202Ec\u2028d\u0085e\u009Bf\nForged: yes\r\ng"),
                 DERTaggedObject(true, 0, DERIA5String("note\u001B]0;pwned\u0007")),
                 DERTaggedObject(false, 1, DEROctetString(byteArrayOf(0x41, 0x0A, 0x1B))),
                 DERSet(DERBitString(byteArrayOf(0x42, 0x0D))),
@@ -297,6 +298,7 @@ class CertificateDetailsExtractorTest : FunSpec({
             name,
             keyPair.public,
         ).addExtension(ASN1ObjectIdentifier("1.2.3.4.8"), false, value)
+            .addExtension(ASN1ObjectIdentifier("1.2.3.4.9"), false, DERUTF8String("plain"))
         return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
     }
 
@@ -315,6 +317,10 @@ class CertificateDetailsExtractorTest : FunSpec({
         lines[7] shouldBe "    Set"
         lines[8] shouldContain Regex("^        \\w+ Bit String\\[2, 0]$")
         lines[9] shouldBe "            420d" + " ".repeat(64) + "B"
+    }
+
+    test("ends an ASN.1 dump whose last element is a string without the space BouncyCastle writes after it") {
+        extensionValue(undecodedExtensionCertificateDer(), "1.2.3.4.9") shouldBe "UTF8String(plain)"
     }
 
     /**

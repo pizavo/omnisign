@@ -50,11 +50,11 @@ class ShownTextTest : FunSpec({
 	}
 
 	test("writes a format character outside the Basic Multilingual Plane in a report value as two escapes") {
-		shownInReport("a󠀁b") shouldBe "a\\udb40\\udc01b"
-		shownInReport("x󠀠󠁿y") shouldBe "x\\udb40\\udc20\\udb40\\udc7fy"
-		shownInReport("𑂽𝅳𝅺") shouldBe "\\ud804\\udcbd\\ud834\\udd73\\ud834\\udd7a"
-		shownInReport("󠀀󠀟󠂀𝅲") shouldBe
-			"󠀀󠀟󠂀𝅲"
+		shownInReport("a\uDB40\uDC01b") shouldBe "a\\udb40\\udc01b"
+		shownInReport("x\uDB40\uDC20\uDB40\uDC7Fy") shouldBe "x\\udb40\\udc20\\udb40\\udc7fy"
+		shownInReport("\uD804\uDCBD\uD834\uDD73\uD834\uDD7A") shouldBe "\\ud804\\udcbd\\ud834\\udd73\\ud834\\udd7a"
+		shownInReport("\uDB40\uDC00\uDB40\uDC1F\uDB40\uDC80\uD834\uDD72") shouldBe
+			"\uDB40\uDC00\uDB40\uDC1F\uDB40\uDC80\uD834\uDD72"
 	}
 
 	test("writes half of a character in a report value as an escape") {
