@@ -55,14 +55,11 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
 
-  build-and-release:
-    name: Build, Dockerize & Release
+  build:
+    name: Test & Build
     needs: prepare
     if: ${{ needs.prepare.outputs.should_release == 'true' && github.event.inputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      packages: write
 
     steps:
       - uses: actions/checkout@v7
@@ -74,6 +71,37 @@ jobs:
 
       - name: Build fat JAR
         run: ./gradlew :server:buildFatJar -PreleaseVersion=${{ needs.prepare.outputs.version }}
+
+      - name: Upload fat JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-jar
+          path: server/build/libs/*-all.jar
+          if-no-files-found: error
+
+  # The only job that may write, so it runs none of the build's code: the plugins, dependencies
+  # and tests that Gradle runs in the job above never see a token that can tag, release or push
+  # an image. The checkout supplies only the Dockerfile and the build context, so it keeps no
+  # credentials in the repository's git configuration.
+  release:
+    name: Dockerize & Release
+    needs: [prepare, build]
+    if: ${{ needs.prepare.outputs.should_release == 'true' && github.event.inputs.dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download fat JAR
+        uses: actions/download-artifact@v8
+        with:
+          name: server-jar
+          path: server/build/libs/
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
