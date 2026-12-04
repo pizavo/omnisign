@@ -177,7 +177,8 @@ class ManageTrustedListsUseCase(
 	
 	/**
 	 * Add or replace a [TrustServiceProviderDraft] inside an existing draft.
-	 * If a TSP with the same [TrustServiceProviderDraft.name] already exists it is replaced.
+	 * If a TSP with the same [TrustServiceProviderDraft.name] already exists it is replaced, services included, in its
+	 * place among the draft's providers; a new one is added after them.
 	 *
 	 * @param draftName Name of the parent draft.
 	 * @param tsp The TSP to add or replace.
@@ -186,9 +187,11 @@ class ManageTrustedListsUseCase(
 		getDraft(draftName).fold(
 			ifLeft = { it.left() },
 			ifRight = { draft ->
-				draft.trustServiceProviders.filter { it.name != tsp.name }.let {
-					upsertDraft(draft.copy(trustServiceProviders = it + tsp))
-				}
+				val providers = draft.trustServiceProviders
+				val index = providers.indexOfFirst { it.name == tsp.name }
+				val others = providers.filter { it.name != tsp.name }
+				val updated = if (index < 0) others + tsp else others.take(index) + tsp + others.drop(index)
+				upsertDraft(draft.copy(trustServiceProviders = updated))
 			}
 		)
 	

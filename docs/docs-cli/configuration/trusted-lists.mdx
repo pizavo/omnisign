@@ -88,7 +88,7 @@ useful for organisations that need to trust internal CAs.
 | `config tl build create <name>`                                    | Guided interactive wizard to build a complete trusted list |
 | `config tl build list`                                             | List all stored TL builder drafts                          |
 | `config tl build show <name>`                                      | Show the contents of an existing draft                     |
-| `config tl build tsp add <draft> --name <tsp-name>`                | Add a Trust Service Provider to a draft                    |
+| `config tl build tsp add <draft> --name <tsp-name>`                | Add a Trust Service Provider to a draft, or update one     |
 | `config tl build tsp remove <draft> <tsp-name>`                    | Remove a TSP from a draft                                  |
 | `config tl build service add <draft> <tsp-name> --name <svc> ...`  | Add a trust service to a TSP in a draft                    |
 | `config tl build service remove <draft> <tsp-name> <service-name>` | Remove a service from a TSP                                |
@@ -153,7 +153,10 @@ or amend the rest non-interactively.
 
 Only `--name` is enforced by the command itself; the rest are checked at compile time, so a
 partially filled provider can be saved and completed later by running `tsp add` again with the
-same `--name`.
+same `--name`. Run for a provider the draft already has, `tsp add` changes only the fields whose
+options you give: the provider keeps its services, its place among the draft's providers and
+every other field. An empty value, such as `--trade-name ""`, clears an optional field: the trade
+name, the state or the postal code.
 
 ### `service add` options
 
