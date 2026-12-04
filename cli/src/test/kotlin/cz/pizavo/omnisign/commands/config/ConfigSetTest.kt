@@ -20,6 +20,7 @@ import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -33,8 +34,10 @@ import org.koin.dsl.module
  * Behavioral tests for the [ConfigSet] command, guarding the validation-related options against
  * silently becoming no-ops: both `--validation-policy` and `--check-revocation` were once declared
  * and reported as saved while never reaching the persisted [ValidationConfig]. The TSA password
- * tests pin that it goes to the keyring, that it is refused rather than saved where no keyring
- * could keep it, and that nothing is saved when the keyring does not keep it. A configuration that
+ * tests pin that it goes to the keyring under a key naming the server and the user, that a stored
+ * one is kept on the same server and left behind, with a warning, on another, that it is refused
+ * rather than saved where no keyring could keep it, and that nothing is saved when the keyring does
+ * not keep it. A configuration that
  * cannot be saved ends the command with status 1, and so does an expiry override whose date is not in
  * the form `YYYY-MM-DD` or that names no algorithm, before anything is saved.
  */
@@ -107,23 +110,73 @@ class ConfigSetTest : FunSpec({
 		updated.validation.useEuLotl shouldBe false
 	}
 
-	test("stores the TSA password in the keyring, keyed by the username") {
-		val updated = applyConfigSet("--timestamp-username", "tsa-user", "--timestamp-password", "s3cret")
+	test("stores the TSA password in the keyring, keyed by the server's URL and the username") {
+		val key = "tsa-user@https://tsa.example.com"
 
-		verify { credentialStore.setPassword(ConfigSet.TSA_CREDENTIAL_SERVICE, "tsa-user", "s3cret") }
-		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+		val updated = applyConfigSet(
+			"--timestamp-url", "https://tsa.example.com",
+			"--timestamp-username", "tsa-user",
+			"--timestamp-password", "s3cret",
+		)
+
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		updated.timestampServer?.credentialKey shouldBe key
 	}
 
-	test("keys the TSA password by the username already saved when none is given") {
+	test("keys the TSA password by the URL and username already saved when neither is given") {
+		val key = "tsa-user@https://tsa.example.com"
 		val base = GlobalConfig(
 			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "tsa-user")
 		)
 
 		val updated = applyConfigSet("--timestamp-password", "s3cret", base = base)
 
-		verify { credentialStore.setPassword(ConfigSet.TSA_CREDENTIAL_SERVICE, "tsa-user", "s3cret") }
-		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		updated.timestampServer?.credentialKey shouldBe key
 		updated.timestampServer?.url shouldBe "https://tsa.example.com"
+	}
+
+	test("keeps the stored TSA password's key on the same server and for a renamed user, without a word") {
+		val stored = TimestampServerConfig(
+			url = "https://tsa.example.com/tsr",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://tsa.example.com/tsr",
+		)
+		val base = GlobalConfig(timestampServer = stored)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "set",
+				"--timestamp-url", "https://TSA.example.com:443/other",
+				"--timestamp-username", "renamed",
+			)
+		)
+
+		result.statusCode shouldBe 0
+		update.captured(base).timestampServer?.credentialKey shouldBe stored.credentialKey
+		result.stderr shouldNotContain "is not sent to"
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("leaves the stored TSA password behind, and says so, when the URL moves to another server") {
+		val stored = TimestampServerConfig(
+			url = "https://tsa.example.com/tsr",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://tsa.example.com/tsr",
+		)
+		val base = GlobalConfig(timestampServer = stored)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "set", "--timestamp-url", "https://other.example.com"))
+
+		result.statusCode shouldBe 0
+		update.captured(base).timestampServer?.credentialKey shouldBe null
+		result.stderr shouldContain "stored for https://tsa.example.com/tsr is not sent to https://other.example.com"
 	}
 
 	test("saves nothing, not even the other settings, when the keyring does not keep the TSA password") {

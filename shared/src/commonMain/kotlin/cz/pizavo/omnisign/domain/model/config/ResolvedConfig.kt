@@ -141,10 +141,10 @@ data class ResolvedConfig(
 		 *
 		 * The credentials of [base], its username, credential key and in-memory password, carry
 		 * over only while the override stays with the [base] server: its URL is blank or names the
-		 * same server ([sameServer]). An override that points at another server takes only the
-		 * credentials given with it, so a password stored for one server is never sent to another.
-		 * The timeout and hash algorithm carry over to another server as well, as they are no
-		 * secret. Without a [base], an override that names no server resolves to none.
+		 * same server ([TimestampServerConfig.sameServer]). An override that points at another
+		 * server takes only the credentials given with it, so a password stored for one server is
+		 * never sent to another. The timeout and hash algorithm carry over to another server as
+		 * well, as they are no secret. Without a [base], an override that names no server resolves to none.
 		 */
 		private fun mergeTimestampConfig(
 			base: TimestampServerConfig?,
@@ -152,7 +152,7 @@ data class ResolvedConfig(
 		): TimestampServerConfig? {
 			if (override == null) return base
 			val url = override.url?.takeIf { it.isNotBlank() }
-			if (base != null && (url == null || sameServer(url, base.url))) {
+			if (base != null && (url == null || TimestampServerConfig.sameServer(url, base.url))) {
 				return base.copy(
 					url = url ?: base.url,
 					username = override.username ?: base.username,
@@ -171,28 +171,6 @@ data class ResolvedConfig(
 					runtimePassword = override.runtimePassword
 				)
 			}
-		}
-
-		/**
-		 * Whether the URLs [first] and [second] point at the same server: they are equal, or
-		 * [originOf] reads the same origin from both. A URL it cannot read matches no other.
-		 */
-		private fun sameServer(first: String, second: String): Boolean =
-			first == second || originOf(first)?.let { it == originOf(second) } == true
-
-		/**
-		 * The origin of [url], its scheme, host and port, as `scheme://host:port` in lower case,
-		 * with the default port of `http` or `https` when [url] gives none. `null` when [url] is
-		 * not of that plain form: user information outside the characters RFC 3986 allows, so
-		 * that it cannot hide a second `@` or a backslash; a host other than a name of letters,
-		 * digits, dots and hyphens or a bracketed IPv6 address; or no port and a scheme whose
-		 * default is not known.
-		 */
-		private fun originOf(url: String): String? {
-			val (scheme, host, port) = ORIGIN_PATTERN.matchEntire(url)?.destructured ?: return null
-			val lowerScheme = scheme.lowercase()
-			val portNumber = port.toIntOrNull() ?: DEFAULT_PORTS[lowerScheme] ?: return null
-			return "$lowerScheme://${host.lowercase()}:$portNumber"
 		}
 
 		/**
@@ -343,16 +321,5 @@ data class ResolvedConfig(
 						+ (operation?.expirationDateOverrides ?: emptyMap())
 			)
 		}
-
-		/**
-		 * A URL's scheme, optional user information, host and optional port, followed by nothing or
-		 * by a path, query or fragment. [originOf] reads the scheme, host and port from its groups.
-		 */
-		private val ORIGIN_PATTERN = Regex(
-			"""([A-Za-z][A-Za-z0-9+.-]*)://(?:[A-Za-z0-9._~%!$&'()*+,;=:-]*@)?([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?(?:[/?#].*)?"""
-		)
-
-		/** The port a URL of each scheme [originOf] knows connects to when it names none. */
-		private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
 	}
 }

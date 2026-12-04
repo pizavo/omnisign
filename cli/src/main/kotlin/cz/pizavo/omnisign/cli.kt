@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.jvmRepositoryModule
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.MigrateTrustedCertificatesUseCase
+import cz.pizavo.omnisign.domain.usecase.MigrateTsaCredentialKeysUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
@@ -109,9 +110,16 @@ fun main(args: Array<String>) {
 	}
 
 	runBlocking {
-		getKoin().get<MigrateTrustedCertificatesUseCase>()().fold(
+		val koin = getKoin()
+		koin.get<MigrateTrustedCertificatesUseCase>()().fold(
 			ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
 			ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
+		)
+		koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
+			ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
+			ifRight = { moved ->
+				if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
+			},
 		)
 	}
 

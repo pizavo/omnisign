@@ -1,0 +1,293 @@
+package cz.pizavo.omnisign.domain.usecase
+
+import arrow.core.left
+import arrow.core.right
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.service.CredentialStore
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import org.slf4j.LoggerFactory
+
+/**
+ * Behavioral tests for [MigrateTsaCredentialKeysUseCase], which moves timestamp server passwords that earlier
+ * versions stored under the username alone to the key of their server and username.
+ *
+ * Each test runs the migration against a configuration repository and a credential store that are mocks backed by a
+ * configuration and a map of entries, and reads what the migration saved and stored. A password moves, and its old
+ * entry is deleted, only once a saved configuration names the new key and none names the old; a password that
+ * configurations on different servers share is named by none of them any more, and a warning lists them; an entry
+ * the migration did not move is never deleted; and the credential store is opened only when a configuration names a
+ * key of the old form.
+ */
+class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
+
+	val tsa = "https://tsa.example.com/tsr"
+	val sameServer = "https://TSA.example.com:443/other"
+	val otherServer = "https://other.example.com/tsr"
+
+	/**
+	 * A timestamp server at [url] whose password [username] stored under [key], by default the username alone, as
+	 * earlier versions did.
+	 */
+	fun server(url: String, username: String = "u", key: String? = username): TimestampServerConfig =
+		TimestampServerConfig(url = url, username = username, credentialKey = key)
+
+	/**
+	 * The configuration and credential store one test runs the migration against: mocks backed by [config] and
+	 * [entries], so that the test reads what the migration saved and stored.
+	 *
+	 * @property config The configuration the repository holds; a save replaces it.
+	 * @property entries The passwords the credential store holds under the timestamp server service, by account.
+	 */
+	class Host(var config: AppConfig, val entries: MutableMap<String, String> = mutableMapOf()) {
+		/** How many times the migration opened the credential store. */
+		var storeOpened = 0
+
+		/** What the credential store answers when asked whether it keeps passwords beyond the process. */
+		var persistent = true
+
+		/** Whether the credential store refuses every password, as a keyring that stays locked does. */
+		var refusesPasswords = false
+
+		/** The accounts whose password the credential store does not give back, though it holds one. */
+		var unreadableKeys = emptySet<String>()
+
+		/** The accounts the credential store refuses to store a password under. */
+		var refusedKeys = emptySet<String>()
+
+		/** Whether a save of the configuration fails. */
+		var saveFails = false
+
+		/** The configuration every read after the first gives, as one the CLI saved while the migration ran. */
+		var changedMeanwhile: AppConfig? = null
+
+		private var reads = 0
+
+		private val repository: ConfigRepository = mockk {
+			coEvery { getCurrentConfig() } answers {
+				reads++
+				changedMeanwhile?.takeIf { reads > 1 } ?: config
+			}
+			coEvery { saveConfig(any()) } answers {
+				if (saveFails) {
+					ConfigurationError.saveFailed(details = "disk full").left()
+				} else {
+					config = firstArg()
+					Unit.right()
+				}
+			}
+		}
+
+		private val store: CredentialStore = mockk {
+			every { isPersistent } answers { persistent }
+			every { getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } answers {
+				secondArg<String>().takeIf { it !in unreadableKeys }?.let { entries[it] }
+			}
+			every { setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any(), any()) } answers {
+				if (refusesPasswords || secondArg<String>() in refusedKeys) {
+					ConfigurationError.passwordStoreFailed("The keyring is locked").left()
+				} else {
+					entries[secondArg()] = thirdArg()
+					Unit.right()
+				}
+			}
+			every { deletePassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } answers {
+				entries.remove(secondArg<String>())
+				Unit
+			}
+		}
+
+		/**
+		 * Run the migration once against this host.
+		 */
+		suspend fun migrate(): OperationResult<Int> {
+			val migration = MigrateTsaCredentialKeysUseCase(repository) {
+				storeOpened++
+				store
+			}
+			return migration()
+		}
+	}
+
+	/** Run [block] and return the messages the migration logged meanwhile, down to DEBUG, each with its level. */
+	suspend fun loggedDuring(block: suspend () -> Unit): List<Pair<Level, String>> {
+		val logger = LoggerFactory.getLogger(MigrateTsaCredentialKeysUseCase::class.java.name) as Logger
+		val previousLevel = logger.level
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		logger.level = Level.DEBUG
+		try {
+			block()
+		} finally {
+			logger.level = previousLevel
+			logger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.map { it.level to it.formattedMessage }
+	}
+
+	test("moves a password stored under the username alone to the key of its server and username") {
+		val host = Host(AppConfig(global = GlobalConfig(timestampServer = server(tsa))), mutableMapOf("u" to "pw"))
+
+		host.migrate().shouldBeRight() shouldBe 1
+
+		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
+		host.entries shouldBe mapOf("u@$tsa" to "pw")
+	}
+
+	test("gives each configuration on the same server a key of its own, a profile's included") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf("work" to ProfileConfig(name = "work", timestampServer = server(sameServer))),
+			),
+			mutableMapOf("u" to "pw"),
+		)
+
+		host.migrate().shouldBeRight() shouldBe 2
+
+		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
+		host.config.profiles.getValue("work").timestampServer?.credentialKey shouldBe "u@$sameServer"
+		host.entries shouldBe mapOf("u@$tsa" to "pw", "u@$sameServer" to "pw")
+	}
+
+	test("names a password that configurations on different servers share in none of them, keeps it, and says so") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf("work" to ProfileConfig(name = "work", timestampServer = server(otherServer))),
+			),
+			mutableMapOf("u" to "pw"),
+		)
+
+		val logged = loggedDuring { host.migrate().shouldBeRight() shouldBe 0 }
+
+		host.config.global.timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
+		host.entries shouldBe mapOf("u" to "pw")
+		val (level, message) = logged.single()
+		level shouldBe Level.WARN
+		message shouldContain "shared the password stored for 'u': the global configuration ($tsa), " +
+			"profile 'work' ($otherServer). As it cannot be told whose it is, none of them uses it any more"
+	}
+
+	test("opens no credential store when no configuration names a key of the old form") {
+		val config = AppConfig(
+			global = GlobalConfig(timestampServer = server(tsa, key = "u@$tsa")),
+			profiles = mapOf(
+				"custom" to ProfileConfig(name = "custom", timestampServer = server(tsa, key = "custom")),
+				"open" to ProfileConfig(name = "open", timestampServer = server(tsa, key = null)),
+			),
+		)
+		val host = Host(config)
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.storeOpened shouldBe 0
+		host.config shouldBe config
+	}
+
+	test("moves nothing while the credential store keeps passwords in memory only") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)))
+		val host = Host(config, mutableMapOf("u" to "pw")).apply { persistent = false }
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.config shouldBe config
+		host.entries shouldBe mapOf("u" to "pw")
+	}
+
+	test("leaves a key in place, still named, when its password cannot be read or stored under the new key") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)))
+		val unreadable = Host(config)
+		val refused = Host(config, mutableMapOf("u" to "pw")).apply { refusesPasswords = true }
+
+		val unreadableLogged = loggedDuring { unreadable.migrate().shouldBeRight() shouldBe 0 }
+		val refusedLogged = loggedDuring { refused.migrate().shouldBeRight() shouldBe 0 }
+
+		unreadable.config shouldBe config
+		refused.config shouldBe config
+		refused.entries shouldBe mapOf("u" to "pw")
+		unreadableLogged.single() shouldBe
+			(Level.INFO to "The timestamp server password stored for 'u' could not be read; it is moved later")
+		val (level, message) = refusedLogged.single()
+		level shouldBe Level.WARN
+		message shouldContain "stored for 'u' stays there, as it could not be stored for 'u@$tsa': "
+		message shouldContain " (The keyring is locked)"
+	}
+
+	test("deletes only the entries it moved, not one it could not move that a change made meanwhile left unnamed") {
+		val config = AppConfig(
+			global = GlobalConfig(timestampServer = server(tsa)),
+			profiles = mapOf(
+				"unreadable" to ProfileConfig(name = "unreadable", timestampServer = server(otherServer, "v")),
+				"refused" to ProfileConfig(name = "refused", timestampServer = server(otherServer, "w")),
+			),
+		)
+		val host = Host(config, mutableMapOf("u" to "pu", "v" to "pv", "w" to "pw")).apply {
+			unreadableKeys = setOf("v")
+			refusedKeys = setOf("w@$otherServer")
+			changedMeanwhile = config.copy(profiles = emptyMap())
+		}
+
+		host.migrate().shouldBeRight() shouldBe 1
+
+		host.config shouldBe AppConfig(global = GlobalConfig(timestampServer = server(tsa, key = "u@$tsa")))
+		host.entries shouldBe mapOf("u@$tsa" to "pu", "v" to "pv", "w" to "pw")
+	}
+
+	test("leaves a timestamp server that changed while the migration ran as it now is") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)))
+		val changed = AppConfig(global = GlobalConfig(timestampServer = server(tsa).copy(timeout = 5000)))
+		val host = Host(config, mutableMapOf("u" to "pw")).apply { changedMeanwhile = changed }
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.config shouldBe config
+		host.entries["u"] shouldBe "pw"
+	}
+
+	test("keeps an old entry that a configuration changed meanwhile still names") {
+		val work = ProfileConfig(name = "work", timestampServer = server(sameServer))
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)), profiles = mapOf("work" to work))
+		val changed = config.copy(
+			profiles = mapOf("work" to work.copy(timestampServer = server(sameServer).copy(timeout = 5000))),
+		)
+		val host = Host(config, mutableMapOf("u" to "pw")).apply { changedMeanwhile = changed }
+
+		host.migrate().shouldBeRight() shouldBe 1
+
+		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
+		host.config.profiles.getValue("work").timestampServer?.credentialKey shouldBe "u"
+		host.entries["u"] shouldBe "pw"
+	}
+
+	test("gives the save's error and keeps every old entry when the configuration cannot be saved") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)))
+		val host = Host(config, mutableMapOf("u" to "pw")).apply { saveFails = true }
+
+		host.migrate().shouldBeLeft()
+
+		host.config shouldBe config
+		host.entries["u"] shouldBe "pw"
+	}
+})

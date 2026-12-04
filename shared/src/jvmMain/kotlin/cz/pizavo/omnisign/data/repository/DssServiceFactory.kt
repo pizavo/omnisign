@@ -110,7 +110,7 @@ class DssServiceFactory(
 	 * request then goes out without credentials, and the TSA's refusal would come unexplained.
 	 */
 	private fun storedTsaPassword(key: String): String? {
-		val password = credentialStore.getPassword(TSA_CREDENTIAL_SERVICE, key)
+		val password = credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key)
 		if (password == null && missingTsaPasswordKeys.add(key)) {
 			val noKeyring = if (credentialStore.isPersistent) "" else
 				" No keyring service was found, so a password saved in an earlier session cannot be read."
@@ -958,7 +958,6 @@ class DssServiceFactory(
 		private fun extractTlHost(url: String): String =
 			runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
 		
-		private const val TSA_CREDENTIAL_SERVICE = "omnisign-tsa"
 		private const val HTTPS_PORT = 443
 		private const val HTTP_PORT = 80
 		private const val MEMORY_LIMIT_BYTES = 32L * 1024 * 1024

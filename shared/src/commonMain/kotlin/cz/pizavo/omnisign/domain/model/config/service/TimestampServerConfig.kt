@@ -26,9 +26,11 @@ import kotlinx.serialization.Transient
  * @property url TSA endpoint URL (RFC 3161).
  * @property username HTTP Basic auth username; stored in the config file because
  *   it is not considered secret.
- * @property credentialKey Stable lookup key for the OS keychain entry that holds
- *   the HTTP Basic password. Conventionally set to the [username] value when
- *   credentials are configured. `null` means no authentication is required.
+ * @property credentialKey Stable lookup key, the account under [CREDENTIAL_SERVICE], of the OS
+ *   keychain entry that holds the HTTP Basic password. A password stored now is keyed by the
+ *   server's URL and the [username] together ([credentialKeyFor]); earlier versions keyed it by the
+ *   username alone, until the desktop app or the CLI moves it at startup. `null` means no
+ *   authentication is required.
  * @property timeout HTTP request timeout in milliseconds.
  * @property hashAlgorithm The hash algorithm of the message imprint a request sends: the digest
  *   of the signature value or document the server timestamps, which its token carries for good.
@@ -46,6 +48,13 @@ data class TimestampServerConfig(
     val hashAlgorithm: HashAlgorithm = DEFAULT_HASH_ALGORITHM,
     @Transient val runtimePassword: Sensitive<String>? = null
 ) {
+    /**
+     * The [credentialKey] a configuration saved with [newUrl] and no new password keeps: this one,
+     * while [newUrl] points at the same server as [url] ([sameServer]), otherwise `null`, so that a
+     * password stored for one server is never sent to another.
+     */
+    fun credentialKeyKeptFor(newUrl: String): String? = credentialKey?.takeIf { sameServer(newUrl, url) }
+
     companion object {
         /** The request timeout, in milliseconds, of a timestamp server whose configuration sets none. */
         const val DEFAULT_TIMEOUT_MS = 30000
@@ -56,5 +65,49 @@ data class TimestampServerConfig(
          * every timestamp before the algorithm could be chosen.
          */
         val DEFAULT_HASH_ALGORITHM: HashAlgorithm = HashAlgorithm.SHA512
+
+        /** The keychain service under which every timestamp server password is stored. */
+        const val CREDENTIAL_SERVICE = "omnisign-tsa"
+
+        /**
+         * The [credentialKey], and keychain account, of the password that [username] uses at the
+         * timestamp server at [url]: `username@url`. Keyed by both, two servers that share a username
+         * keep separate passwords, so saving one never replaces the other's.
+         */
+        fun credentialKeyFor(url: String, username: String): String = "$username@$url"
+
+        /**
+         * Whether the URLs [first] and [second] point at the same server: they are equal, or
+         * [originOf] reads the same origin from both. A URL it cannot read matches no other.
+         */
+        fun sameServer(first: String, second: String): Boolean =
+            first == second || originOf(first)?.let { it == originOf(second) } == true
+
+        /**
+         * The origin of [url], its scheme, host and port, as `scheme://host:port` in lower case,
+         * with the default port of `http` or `https` when [url] gives none. `null` when [url] is
+         * not of that plain form: user information outside the characters RFC 3986 allows, so
+         * that it cannot hide a second `@` or a backslash; a host other than a name of letters,
+         * digits, dots and hyphens or a bracketed IPv6 address; or no port and a scheme whose
+         * default is not known.
+         */
+        private fun originOf(url: String): String? {
+            val (scheme, host, port) = ORIGIN_PATTERN.matchEntire(url)?.destructured ?: return null
+            val lowerScheme = scheme.lowercase()
+            val portNumber = port.toIntOrNull() ?: DEFAULT_PORTS[lowerScheme] ?: return null
+            return "$lowerScheme://${host.lowercase()}:$portNumber"
+        }
+
+        /**
+         * A URL's scheme, optional user information, host and optional port, followed by nothing or
+         * by a path, query or fragment. [originOf] reads the scheme, host and port from its groups.
+         */
+        private val ORIGIN_PATTERN = Regex(
+            """([A-Za-z][A-Za-z0-9+.-]*)://(?:[A-Za-z0-9._~%!$&'()*+,;=:-]*@)?""" +
+                """([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{1,5}))?(?:[/?#].*)?"""
+        )
+
+        /** The port a URL of each scheme [originOf] knows connects to when it names none. */
+        private val DEFAULT_PORTS = mapOf("http" to 80, "https" to 443)
     }
 }

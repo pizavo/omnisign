@@ -13,7 +13,6 @@ import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
-import cz.pizavo.omnisign.commands.config.ConfigSet
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -169,7 +168,8 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	/**
 	 * Build a [TimestampServerConfig] from the provided options.
 	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * [ConfigSet.TSA_CREDENTIAL_SERVICE] with the effective username as the account key.
+	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the URL and username together
+	 * (see [storeTimestampPassword]).
 	 * The password itself is never written to the config file.
 	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
 	 * A password the keychain does not keep stops the command before the profile is saved.
@@ -179,15 +179,15 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		val hasTs = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (!hasTs) return null
-		
+
+		val effectiveUrl = timestampUrl ?: ""
 		val effectiveUsername = timestampUsername
 		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, effectiveUsername, resolvedPassword)
-			effectiveUsername
+			storeTimestampPassword(credentialStore, effectiveUrl, effectiveUsername, resolvedPassword)
 		} else null
-		
+
 		return TimestampServerConfig(
-			url = timestampUrl ?: "",
+			url = effectiveUrl,
 			username = effectiveUsername,
 			credentialKey = effectiveCredentialKey,
 			timeout = timestampTimeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,

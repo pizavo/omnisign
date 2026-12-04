@@ -22,6 +22,15 @@ TSA passwords are **never** stored in the configuration file — they are persis
 in the OS-native credential store (Windows Credential Manager, macOS Keychain, or on Linux a
 Secret Service provider such as GNOME Keyring, KWallet or KeePassXC).
 
+Each password is stored for its username and server together, so two servers that share a
+username keep separate passwords. A later `config set` or `config profile edit` keeps using the
+stored password when it renames the user or changes the URL's path, but not when the URL points at
+another server: a password is never sent to a server it was not stored for, so the command warns,
+and the new server needs `--timestamp-password`. Passwords that earlier versions stored under the
+username alone move to their new place when OmniSign starts. One that configurations on different
+servers shared is used by none of them any more, and OmniSign logs a warning naming them; give each
+its password again.
+
 Where there is no credential store — typically a container, a CI runner, or a server without a
 desktop session — `config set` and `config profile create`/`edit` refuse `--timestamp-password`
 rather than save a reference to a password that would be gone when the command exits. Save the

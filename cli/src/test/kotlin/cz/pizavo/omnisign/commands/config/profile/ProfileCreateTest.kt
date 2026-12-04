@@ -4,7 +4,6 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
-import cz.pizavo.omnisign.commands.config.ConfigSet
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
@@ -160,10 +159,9 @@ class ProfileCreateTest : FunSpec({
 			"--timestamp-password", "s3cret",
 		)
 
-		verify {
-			credentialStore.setPassword(ConfigSet.TSA_CREDENTIAL_SERVICE, "tsa-user", "s3cret")
-		}
-		profile.timestampServer?.credentialKey shouldBe "tsa-user"
+		val key = "tsa-user@https://tsa.example.com"
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		profile.timestampServer?.credentialKey shouldBe key
 	}
 
 	test("keeps the password out of the keychain when there is no username to key it by") {

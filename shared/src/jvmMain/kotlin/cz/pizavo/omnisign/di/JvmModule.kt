@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.MigrateTrustedCertificatesUseCase
+import cz.pizavo.omnisign.domain.usecase.MigrateTsaCredentialKeysUseCase
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.legal.ThirdPartyCreditsReader
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,6 +150,7 @@ val jvmRepositoryModule = module {
 	single { RenewBatchUseCase(get(), get(), get(), get(), get(), getOrNull()) }
 	single { RenewalNotifier(get()) } bind RenewalAlertSink::class
 	single { MigrateTrustedCertificatesUseCase(get(), get()) }
+	single { MigrateTsaCredentialKeysUseCase(get()) { get<CredentialStore>() } }
 	singleOf(::ThirdPartyCreditsReader)
 
 	single<OsSchedulerService> {

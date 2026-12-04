@@ -35,7 +35,11 @@ import kotlinx.datetime.LocalDate
  *   [Sensitive] so the state's string form never shows it, and cleared once a save that stored it in
  *   the credential store completes. While the timestamp server section is on, a save refuses one
  *   entered without a [timestampUsername].
- * @property hasStoredPassword Whether a password is already persisted in the OS credential store.
+ * @property hasStoredPassword Whether the OS credential store holds a password under the credential key of
+ *   [loadedTimestampServer].
+ * @property loadedTimestampServer The timestamp server as the configuration named it when the dialog loaded it, or
+ *   as the last save wrote it; a save without a new [timestampPassword] keeps its credential key while the form
+ *   stays on its server (see [savedTimestampServer]).
  * @property timestampTimeout TSA request timeout in milliseconds, stored as a string for the text field.
  * @property timestampHashAlgorithm The hash algorithm timestamp requests digest with.
  * @property ocspTimeout OCSP request timeout in milliseconds, stored as a string.
@@ -113,6 +117,7 @@ data class GlobalConfigEditState(
 	val timestampUsername: String = "",
 	val timestampPassword: Sensitive<String> = Sensitive(""),
 	val hasStoredPassword: Boolean = false,
+	val loadedTimestampServer: TimestampServerConfig? = null,
 	val timestampTimeout: String = TimestampServerConfig.DEFAULT_TIMEOUT_MS.toString(),
 	val timestampHashAlgorithm: HashAlgorithm = TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 	val ocspTimeout: String = DEFAULTS.ocsp.timeout.toString(),
@@ -231,19 +236,73 @@ data class GlobalConfigEditState(
 
 	/**
 	 * Whether a save stores the [timestampPassword] in the credential store: one was entered, with
-	 * the [timestampUsername] the store keeps it under, for a timestamp server the save writes, whose
-	 * credential key then names it. A password entered for a timestamp server the save leaves out is
+	 * the [timestampUsername] its key names ([newPasswordKey]), for a timestamp server the save writes,
+	 * whose credential key then names it. A password entered for a timestamp server the save leaves out is
 	 * dropped with the rest of its section, as nothing would refer to it.
 	 */
 	val storesTimestampPassword: Boolean
 		get() = savesTimestampServer && timestampPassword.value.isNotEmpty() && timestampUsername.isNotBlank()
 
 	/**
+	 * The credential key a save stores a newly entered [timestampPassword] under, which names the
+	 * [timestampUsername] and the timestamp server, as [TimestampServerConfig.credentialKeyFor] builds it.
+	 */
+	val newPasswordKey: String
+		get() = TimestampServerConfig.credentialKeyFor(timestampUrl.trim(), timestampUsername)
+
+	/**
+	 * The credential key of [loadedTimestampServer] while the form's [timestampUrl] stays on its server, as
+	 * [TimestampServerConfig.credentialKeyKeptFor] tells, otherwise `null`, so that a password stored for one
+	 * server is never sent to another.
+	 */
+	private val keptPasswordKey: String?
+		get() = loadedTimestampServer?.credentialKeyKeptFor(timestampUrl.trim())
+
+	/**
+	 * Whether a save without a new [timestampPassword] keeps using the password stored earlier: one is stored
+	 * ([hasStoredPassword]), and the save writes a timestamp server with a username on the server it was stored for.
+	 */
+	val keepsStoredPassword: Boolean
+		get() = hasStoredPassword && savesTimestampServer && timestampUsername.isNotBlank() && keptPasswordKey != null
+
+	/**
+	 * Whether a save without a new [timestampPassword] stops using the password stored earlier because the form's
+	 * [timestampUrl] names another server than the one it was stored for.
+	 */
+	val leavesStoredPasswordBehind: Boolean
+		get() = hasStoredPassword && savesTimestampServer && timestampUsername.isNotBlank() && keptPasswordKey == null
+
+	/**
+	 * The timestamp server a save writes, or `null` when it leaves it out (see [savesTimestampServer]). Its
+	 * credential key is [newPasswordKey] when a new [timestampPassword] is entered, as the save stores the password
+	 * there, the key of [loadedTimestampServer] while the form stays on its server, also after the user was renamed,
+	 * so the password stored earlier is still found, and none without a username or on another server. The key does
+	 * not depend on [hasStoredPassword], so a credential store that could not be read when the dialog loaded does not
+	 * cost the configuration its key.
+	 */
+	val savedTimestampServer: TimestampServerConfig?
+		get() {
+			if (!savesTimestampServer) return null
+			val effectiveUsername = timestampUsername.ifBlank { null }
+			return TimestampServerConfig(
+				url = timestampUrl.trim(),
+				username = effectiveUsername,
+				credentialKey = when {
+					effectiveUsername == null -> null
+					timestampPassword.value.isNotEmpty() -> newPasswordKey
+					else -> keptPasswordKey
+				},
+				timeout = timestampTimeout.toIntOrNull() ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
+				hashAlgorithm = timestampHashAlgorithm,
+			)
+		}
+
+	/**
 	 * The error a save reports for the first field whose value is out of its range, or `null` when
 	 * every field can be saved as entered. The staleness threshold counts only while its warning is
 	 * on, as the field is hidden otherwise. A TSA password entered without a username counts too,
-	 * while the timestamp server section is on: the credential store keeps the password under the
-	 * username, so a save would otherwise drop it without a word.
+	 * while the timestamp server section is on: the credential store keeps the password under a key
+	 * that names the username, so a save would otherwise drop it without a word.
 	 */
 	val invalidFieldError: SettingsError?
 		get() = when {
@@ -309,14 +368,12 @@ data class GlobalConfigEditState(
 	 * level, compared with what [base] resolves to, stamps the policy update date with [today], as
 	 * [AlgorithmConstraintsConfig.stampedToday] asks of every constraint change.
 	 *
-	 * Two settings the form shows only in part are kept the same way. A default signature level the
-	 * two timestamp checkboxes cannot express, B-T, shows as the signature timestamp ticked, as B-LT
-	 * does, and is kept unless the boxes are changed. The credential key the TSA password is stored
-	 * under becomes the username when a new password is stored, as the save stores it there. While a
-	 * password stored earlier is kept, it stays the key [base] names, as the CLI keeps it, so that
-	 * renaming the user without typing the password again still finds the password; only when [base]
-	 * names no key, as after a save that left the timestamp server out, does it fall back to the
-	 * username.
+	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
+	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
+	 * changed. The timestamp server is [savedTimestampServer], whose credential key comes from the form
+	 * and [loadedTimestampServer] rather than from [base], since [hasStoredPassword] was checked against
+	 * the key loaded, so a key the CLI saved while the dialog was open cannot pair the form's username
+	 * with a password stored for another.
 	 *
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
@@ -336,23 +393,7 @@ data class GlobalConfigEditState(
 			},
 			disabledHashAlgorithms = disabledHashAlgorithms,
 			disabledEncryptionAlgorithms = disabledEncryptionAlgorithms,
-			timestampServer = if (savesTimestampServer) {
-				val effectiveUsername = timestampUsername.ifBlank { null }
-				TimestampServerConfig(
-					url = timestampUrl.trim(),
-					username = effectiveUsername,
-					credentialKey = when {
-						effectiveUsername == null -> null
-						timestampPassword.value.isNotEmpty() -> effectiveUsername
-						hasStoredPassword -> base.timestampServer?.credentialKey ?: effectiveUsername
-						else -> null
-					},
-					timeout = timestampTimeout.toIntOrNull() ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
-					hashAlgorithm = timestampHashAlgorithm,
-				)
-			} else {
-				null
-			},
+			timestampServer = savedTimestampServer,
 			ocsp = base.ocsp.copy(timeout = ocspTimeout.toIntOrNull() ?: DEFAULTS.ocsp.timeout),
 			crl = base.crl.copy(timeout = crlTimeout.toIntOrNull() ?: DEFAULTS.crl.timeout),
 			validation = base.validation.copy(
@@ -432,6 +473,7 @@ data class GlobalConfigEditState(
 				timestampUsername = config.timestampServer?.username.orEmpty(),
 				timestampPassword = Sensitive(""),
 				hasStoredPassword = hasStoredPassword,
+				loadedTimestampServer = config.timestampServer,
 				timestampTimeout = (config.timestampServer?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS).toString(),
 				timestampHashAlgorithm = config.timestampServer?.hashAlgorithm
 					?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,

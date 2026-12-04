@@ -898,7 +898,8 @@ private fun TimestampSection(
 		SettingsPasswordField(
 			value = state.timestampPassword.value,
 			onValueChange = { value -> onFieldChange { it.copy(timestampPassword = Sensitive(value)) } },
-			hasStoredPassword = state.hasStoredPassword,
+			keepsStoredPassword = state.keepsStoredPassword,
+			leavesStoredPasswordBehind = state.leavesStoredPasswordBehind,
 		)
 
 		Spacer(modifier = Modifier.height(8.dp))
@@ -1570,36 +1571,45 @@ private fun Pkcs11AddRow(onAdd: (name: String, path: String, protectedPinPad: Bo
 /**
  * Password text field with a trailing visibility toggle icon.
  *
- * When [hasStoredPassword] is true and the field is empty, a dot placeholder indicates
+ * When [keepsStoredPassword] is true and the field is empty, a dot placeholder indicates
  * that a password is already stored in the OS credential store. Entering a new
- * value will replace the stored password on save.
+ * value will replace the stored password on save. When [leavesStoredPasswordBehind]
+ * is true and the field is empty, a hint says the stored password is for another server.
  *
  * @param value The current password text.
  * @param onValueChange Called when the password text changes.
- * @param hasStoredPassword Whether a password is already persisted in the credential store.
+ * @param keepsStoredPassword Whether a save without a new password keeps using the stored one.
+ * @param leavesStoredPasswordBehind Whether the stored password is for another server than the
+ *   one the form names, so a save without a new password sends none.
  */
 @Composable
 private fun SettingsPasswordField(
 	value: String,
 	onValueChange: (String) -> Unit,
-	hasStoredPassword: Boolean,
+	keepsStoredPassword: Boolean,
+	leavesStoredPasswordBehind: Boolean,
 ) {
 	var visible by remember { mutableStateOf(false) }
-	
+
 	UnderlinedTextField(
 		value = value,
 		onValueChange = onValueChange,
 		label = { Text(text = stringResource(Res.string.label_password)) },
 		placeholder = {
 			Text(
-				text = if (hasStoredPassword) "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
+				text = if (keepsStoredPassword) "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"
 				else stringResource(Res.string.label_optional),
 			)
 		},
-		supportingText = if (hasStoredPassword && value.isEmpty()) {
-			{ Text(text = stringResource(Res.string.hint_password_stored)) }
-		} else {
-			null
+		supportingText = when {
+			value.isNotEmpty() -> null
+			keepsStoredPassword -> {
+				{ Text(text = stringResource(Res.string.hint_password_stored)) }
+			}
+			leavesStoredPasswordBehind -> {
+				{ Text(text = stringResource(Res.string.hint_password_stored_for_other_server)) }
+			}
+			else -> null
 		},
 		singleLine = true,
 		visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
