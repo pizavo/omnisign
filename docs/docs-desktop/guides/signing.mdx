@@ -138,11 +138,15 @@ The signature level is controlled by two checkboxes rather than a dropdown:
 Checking the archival timestamp automatically enables the signature timestamp.
 
 :::note
-The signing dialog does not offer **B-T** as a standalone option. Enabling the signature
-timestamp always targets **B-LT** (timestamp plus embedded revocation data). B-T can only
-be reached as a fallback when B-LT is requested, but revocation data cannot be obtained —
-in that case the [timestamping dialog](timestamping.mdx) can later add the revocation data to
-the resulting B-T document as a separate operation.
+The signing dialog does not offer **B-T** as a standalone option. Ticking the signature
+timestamp targets **B-LT** (timestamp plus embedded revocation data). B-T is otherwise reached
+as a fallback when B-LT is requested, but revocation data cannot be obtained — in that case the
+[timestamping dialog](timestamping.mdx) can later add the revocation data to the resulting B-T
+document as a separate operation.
+
+A **B-T** level the configuration sets, as the CLI or a server profile can, opens the dialog with
+the signature timestamp ticked, like B-LT, and the document is signed at B-T until you change one
+of the checkboxes.
 :::
 
 ### Hash algorithm

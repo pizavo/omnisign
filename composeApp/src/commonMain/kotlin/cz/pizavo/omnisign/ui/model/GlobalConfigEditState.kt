@@ -23,7 +23,8 @@ import kotlinx.datetime.LocalDate
  *
  * @property defaultHashAlgorithm Default hash algorithm for signing.
  * @property defaultEncryptionAlgorithm Default encryption algorithm, or `null` for auto-detect.
- * @property addSignatureTimestamp Whether the default level includes a signature timestamp and revocation data (B-LT).
+ * @property addSignatureTimestamp Whether the default level includes a signature timestamp and revocation data (B-LT),
+ *   or the signature timestamp alone while a B-T default is kept (see [appliedTo]).
  * @property addArchivalTimestamp Whether the default level includes an archival document timestamp (B-LTA).
  * @property disabledHashAlgorithms Hash algorithms disabled globally.
  * @property disabledEncryptionAlgorithms Encryption algorithms disabled globally.
@@ -309,12 +310,13 @@ data class GlobalConfigEditState(
 	 * [AlgorithmConstraintsConfig.stampedToday] asks of every constraint change.
 	 *
 	 * Two settings the form shows only in part are kept the same way. A default signature level the
-	 * two timestamp checkboxes cannot express, B-T, shows as neither box ticked and is kept unless the
-	 * boxes are changed. The credential key the TSA password is stored under becomes the username
-	 * when a new password is stored, as the save stores it there. While a password stored earlier
-	 * is kept, it stays the key [base] names, as the CLI keeps it, so that renaming the user without
-	 * typing the password again still finds the password; only when [base] names no key, as after a
-	 * save that left the timestamp server out, does it fall back to the username.
+	 * two timestamp checkboxes cannot express, B-T, shows as the signature timestamp ticked, as B-LT
+	 * does, and is kept unless the boxes are changed. The credential key the TSA password is stored
+	 * under becomes the username when a new password is stored, as the save stores it there. While a
+	 * password stored earlier is kept, it stays the key [base] names, as the CLI keeps it, so that
+	 * renaming the user without typing the password again still finds the password; only when [base]
+	 * names no key, as after a save that left the timestamp server out, does it fall back to the
+	 * username.
 	 *
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
@@ -383,13 +385,13 @@ data class GlobalConfigEditState(
 		private val SCHEDULER_DEFAULTS = SchedulerConfig()
 
 		/**
-		 * The level the two timestamp checkboxes show for [level]: B-LTA and B-LT as themselves, and
-		 * any other level, B-T included, as B-B, with neither box ticked, as [from] sets them.
+		 * The level the two timestamp checkboxes show for [level], as [from] sets them: B-B and B-LTA
+		 * as themselves, and B-T and B-LT as B-LT, with only the signature timestamp ticked.
 		 */
 		private fun checkboxLevel(level: SignatureLevel): SignatureLevel = when (level) {
+			SignatureLevel.PADES_BASELINE_B -> SignatureLevel.PADES_BASELINE_B
+			SignatureLevel.PADES_BASELINE_T, SignatureLevel.PADES_BASELINE_LT -> SignatureLevel.PADES_BASELINE_LT
 			SignatureLevel.PADES_BASELINE_LTA -> SignatureLevel.PADES_BASELINE_LTA
-			SignatureLevel.PADES_BASELINE_LT -> SignatureLevel.PADES_BASELINE_LT
-			else -> SignatureLevel.PADES_BASELINE_B
 		}
 
 		/**
@@ -421,8 +423,7 @@ data class GlobalConfigEditState(
 			return GlobalConfigEditState(
 				defaultHashAlgorithm = config.defaultHashAlgorithm,
 				defaultEncryptionAlgorithm = config.defaultEncryptionAlgorithm,
-				addSignatureTimestamp = level == SignatureLevel.PADES_BASELINE_LT ||
-						level == SignatureLevel.PADES_BASELINE_LTA,
+				addSignatureTimestamp = level != SignatureLevel.PADES_BASELINE_B,
 				addArchivalTimestamp = level == SignatureLevel.PADES_BASELINE_LTA,
 				disabledHashAlgorithms = config.disabledHashAlgorithms,
 				disabledEncryptionAlgorithms = config.disabledEncryptionAlgorithms,

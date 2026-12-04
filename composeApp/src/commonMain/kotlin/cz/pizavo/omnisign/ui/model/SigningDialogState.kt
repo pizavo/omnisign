@@ -62,7 +62,9 @@ sealed interface SigningDialogState {
 	 *   [cz.pizavo.omnisign.ui.viewmodel.SigningViewModel.loadPkcs12File] came from, keyed by its alias, so
 	 *   that signing with one of them signs from its file rather than searching the tokens.
 	 * @property hashAlgorithm Hash algorithm override, or `null` to use the resolved config default.
-	 * @property addSignatureTimestamp Whether to include a signature timestamp and revocation data (B-LT).
+	 * @property addSignatureTimestamp Whether to include a signature timestamp and revocation data (B-LT),
+	 *   or the signature timestamp alone while a B-T level of the configuration is kept (see
+	 *   [effectiveSignatureLevel]).
 	 * @property addArchivalTimestamp Whether to include an archival document timestamp (B-LTA).
 	 * @property reason Reason for signing.
 	 * @property location Location of signing.
@@ -72,6 +74,9 @@ sealed interface SigningDialogState {
 	 * @property configHashAlgorithm Default hash algorithm from the resolved configuration.
 	 * @property configAddSignatureTimestamp Whether the resolved config enables signature timestamps.
 	 * @property configAddArchivalTimestamp Whether the resolved config enables archival timestamps.
+	 * @property configSignatureLevel The signature level of the resolved configuration, which
+	 *   [effectiveSignatureLevel] keeps while both checkboxes are as [configAddSignatureTimestamp]
+	 *   and [configAddArchivalTimestamp] set them, or `null` when the checkboxes alone decide.
 	 * @property disabledHashAlgorithms Hash algorithms that are disabled in the current config.
 	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job after a successful LTA signing.
 	 * @property refreshing `true` while a background PKCS#11 discovery cycle is in flight after the
@@ -97,20 +102,29 @@ sealed interface SigningDialogState {
 		val configHashAlgorithm: HashAlgorithm = HashAlgorithm.SHA256,
 		val configAddSignatureTimestamp: Boolean = false,
 		val configAddArchivalTimestamp: Boolean = false,
+		val configSignatureLevel: SignatureLevel? = null,
 		val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
 		val addToRenewalJob: Boolean = false,
 		val refreshing: Boolean = false,
 	) : SigningDialogState {
 
 		/**
-		 * Derive the PAdES [SignatureLevel] from the current checkbox state.
+		 * The PAdES [SignatureLevel] the signature is made at.
+		 *
+		 * While both checkboxes are as the configuration set them, this is [configSignatureLevel],
+		 * so that a B-T level, which ticks the signature timestamp as B-LT does, is signed at B-T
+		 * rather than at the level the checkbox alone would give. Otherwise, or without a
+		 * [configSignatureLevel], the checkboxes decide:
 		 *
 		 * - Both timestamps → B-LTA
 		 * - Signature timestamp only → B-LT
 		 * - Neither → B-B
 		 */
 		val effectiveSignatureLevel: SignatureLevel
-			get() = when {
+			get() = configSignatureLevel?.takeIf {
+				addSignatureTimestamp == configAddSignatureTimestamp &&
+						addArchivalTimestamp == configAddArchivalTimestamp
+			} ?: when {
 				addArchivalTimestamp -> SignatureLevel.PADES_BASELINE_LTA
 				addSignatureTimestamp -> SignatureLevel.PADES_BASELINE_LT
 				else -> SignatureLevel.PADES_BASELINE_B
