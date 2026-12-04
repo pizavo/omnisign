@@ -16,12 +16,14 @@ import io.kotest.matchers.string.shouldNotContain
  * [SensitivePkcs11Report] puts a made-up qualified certificate, a self-signed one and the PIV card that carries them
  * into every section of the report. The values that identify them must be gone from the redacted report, while equal
  * values still share a placeholder, the issuing certificate authority stays readable, and what troubleshooting needs,
- * such as library names, readers, slots and timings, is kept.
+ * such as the names of libraries the user did not name, readers, slots and timings, is kept. Folders the environment
+ * names outside the home folder are tested with a redactor given them, the others with one given none, so that the
+ * folders of the machine that runs the tests change nothing.
  */
 class Pkcs11ReportRedactorTest : FunSpec({
 
 	val fixture = SensitivePkcs11Report()
-	val redactor = Pkcs11ReportRedactor(fixture.home)
+	val redactor = Pkcs11ReportRedactor(fixture.home, emptyMap())
 	val redacted = redactor.redact(fixture.report)
 	val entry = redacted.noLoginEnumeration.first().entries.single()
 	val (signing, selfSigned) = redacted.rawNoLoginCertificates.single().certificates
@@ -136,8 +138,102 @@ class Pkcs11ReportRedactorTest : FunSpec({
 			listOf("[subject 1]", "[subject 2]")
 	}
 
+	test("shows the names the user gave libraries as placeholders wherever the library appears, but not in free text") {
+		val probe = fixture.report.probes.single()
+		val layers = fixture.report.candidatesByLayer
+		val report = fixture.report.copy(
+			candidatesByLayer = layers.copy(userSupplied = listOf(Candidate("Token", fixture.library, true, 1))),
+			probes = listOf(probe.copy(stderrSnippet = "Token not present")),
+		)
+
+		redacted.candidatesByLayer.userSupplied.single().name shouldBe "[library 1]"
+		redacted.mergedCandidates.single().name shouldBe "[library 1]"
+		redacted.probes.single().name shouldBe "[library 1]"
+		redactor.redact(report).probes.single().stderrSnippet shouldBe "Token not present"
+	}
+
+	test("replaces the hidden values in error output whatever their case") {
+		val probe = fixture.report.probes.single()
+		val report = fixture.report.copy(
+			probes = listOf(probe.copy(stderrSnippet = "object A1B2C3D4E5 on JANA NOVÁKOVÁ (PIV)")),
+		)
+
+		redactor.redact(report).probes.single().stderrSnippet shouldBe "object [CKA_ID 1] on [token 1]"
+	}
+
+	test("replaces a longer value before a shorter one it starts with, whichever the report names first") {
+		val probe = fixture.report.probes.single()
+		val report = fixture.report.copy(
+			probes = listOf(
+				probe.copy(
+					identities = listOf(Identity("Jana", fixture.tokenSerial, 1)),
+					stderrSnippet = "holder Jana Nováková, card Jana",
+				),
+			),
+		)
+
+		redactor.redact(report).probes.single().stderrSnippet shouldBe "holder [label 1], card [token 1]"
+	}
+
+	test("shows a folder the environment names outside the home folder by its variable, as on a roaming profile") {
+		val windows = Pkcs11ReportRedactor(
+			"""C:\Users\jnovak""",
+			mapOf(
+				"APPDATA" to """\\fileserver\profiles\jnovak\AppData\Roaming""",
+				"LOCALAPPDATA" to """C:\Users\jnovak\AppData\Local""",
+				"TEMP" to """C:\Users\JANANO~1\AppData\Local\Temp""",
+				"TMP" to """C:\""",
+			),
+		)
+		val probe = fixture.report.probes.single()
+		val roaming = """\\fileserver\profiles\jnovak\AppData\Roaming\omnisign\vendor.dll"""
+		val temp = """C:\Users\JANANO~1\AppData\Local\Temp\p11\x.dll"""
+		val report = fixture.report.copy(
+			mergedCandidates = listOf(
+				Candidate("vendor.dll", roaming, true, 1),
+				Candidate("local.dll", """C:\Users\jnovak\AppData\Local\local.dll""", true, 1),
+				Candidate("system.dll", """C:\Program Files\system.dll""", true, 1),
+			),
+			probes = listOf(probe.copy(stderrSnippet = "cannot load $temp")),
+		)
+
+		val hidden = windows.redact(report)
+
+		hidden.mergedCandidates.map { it.path } shouldBe listOf(
+			"""%APPDATA%\omnisign\vendor.dll""",
+			"""~\AppData\Local\local.dll""",
+			"""C:\Program Files\system.dll""",
+		)
+		hidden.probes.single().stderrSnippet shouldBe """cannot load %TEMP%\p11\x.dll"""
+	}
+
+	test("hides the home folder first when a folder the environment names holds it, so no part of it is left") {
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", mapOf("TEMP" to """C:\Users"""))
+		val report = fixture.report.copy(
+			mergedCandidates = listOf(
+				Candidate("a.dll", """C:\Users\jnovak\a.dll""", true, 1),
+				Candidate("b.dll", """C:\Users\Public\b.dll""", true, 1),
+			),
+		)
+
+		windows.redact(report).mergedCandidates.map { it.path } shouldBe
+			listOf("""~\a.dll""", """%TEMP%\Public\b.dll""")
+	}
+
+	test("shows the provider a failed enumeration names by its token's placeholder, not by the label it carries") {
+		val result = fixture.report.noLoginEnumeration.first()
+		val provider = "SunPKCS11-OmniSignNoLogin-Jana_Nov_kov___PIV_-7f3a2b1c"
+		val error = "no such algorithm: PKCS11 for provider $provider"
+		val report = fixture.report.copy(
+			noLoginEnumeration = listOf(result.copy(loaded = false, entries = emptyList(), error = error)),
+		)
+
+		redactor.redact(report).noLoginEnumeration.single().error shouldBe
+			"no such algorithm: PKCS11 for provider SunPKCS11-OmniSignNoLogin-[token 1]"
+	}
+
 	test("hides a Windows home folder whatever its case and separators, but not a longer name it begins") {
-		val windows = Pkcs11ReportRedactor("""C:\Users\JNovak\""")
+		val windows = Pkcs11ReportRedactor("""C:\Users\JNovak\""", emptyMap())
 		val report = fixture.report.copy(
 			environment = fixture.report.environment.copy(javaHome = """c:/users/jnovak\.jdks\jbr-25"""),
 			mergedCandidates = listOf(
@@ -159,9 +255,9 @@ class Pkcs11ReportRedactorTest : FunSpec({
 			mergedCandidates = listOf(Candidate("a.dll", """C:\Program Files\a.dll""", true, 1)),
 		)
 
-		Pkcs11ReportRedactor("/").redact(report).environment.javaHome shouldBe "/root/jdk"
-		Pkcs11ReportRedactor("/root").redact(report).environment.javaHome shouldBe "/root/jdk"
-		Pkcs11ReportRedactor("""C:\""").redact(report).mergedCandidates.single().path shouldBe
+		Pkcs11ReportRedactor("/", emptyMap()).redact(report).environment.javaHome shouldBe "/root/jdk"
+		Pkcs11ReportRedactor("/root", emptyMap()).redact(report).environment.javaHome shouldBe "/root/jdk"
+		Pkcs11ReportRedactor("""C:\""", emptyMap()).redact(report).mergedCandidates.single().path shouldBe
 			"""C:\Program Files\a.dll"""
 	}
 
@@ -172,10 +268,11 @@ class Pkcs11ReportRedactorTest : FunSpec({
 		Pkcs11ReportRedactor().redact(report).environment.javaHome shouldBe "~/jdk"
 	}
 
-	test("keeps library names, readers, slots, outcomes and timings") {
+	test("keeps the names of libraries the user did not name, readers, slots, outcomes and timings") {
 		val probe = redacted.probes.single()
 
-		redacted.mergedCandidates.single().name shouldBe "opensc-pkcs11.so"
+		redacted.candidatesByLayer.osNative.single().name shouldBe "opensc-pkcs11.so"
+		redacted.candidatesByLayer.dropDir.single().name shouldBe "vendor-pkcs11.so"
 		redacted.pcscReaders shouldBe listOf("Alcor Micro AU9540 00 00")
 		probe.outcome shouldBe ProbeOutcome.Outcome.SUCCESS
 		probe.totalMillis shouldBe 120L

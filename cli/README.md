@@ -826,8 +826,8 @@ candidate library paths grouped by discovery layer, connected PC/SC readers, per
 subprocess probe outcomes with timings, and a no-login certificate enumeration. The report is
 intentionally verbose so it can be copy-pasted into a bug report or compared across machines. So
 that it can be posted publicly, it shows what could identify you or your card, such as certificate
-subjects and serial numbers, token labels and serial numbers, and your home folder in paths, as
-placeholders such as `[subject 1]`; equal values share one.
+subjects and serial numbers, token labels and serial numbers, and the names you gave libraries, as
+placeholders such as `[subject 1]`; equal values share one. Your home folder becomes `~` in paths.
 
 ```shell
 omnisign diagnose pkcs11

@@ -29,7 +29,7 @@ class DiagnosePkcs11Test : FunSpec({
 		KoinExtension(
 			module {
 				single { service }
-				single { Pkcs11ReportRedactor(fixture.home) }
+				single { Pkcs11ReportRedactor(fixture.home, emptyMap()) }
 			},
 			mode = KoinLifecycleMode.Test,
 		),

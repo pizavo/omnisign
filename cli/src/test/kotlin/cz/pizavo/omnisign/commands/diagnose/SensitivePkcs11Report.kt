@@ -21,6 +21,8 @@ import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.TokenSummary
  * The certificate's label is the start of the token's label, so that the token's label, printed in a probe's error
  * output, shows whether the longer value is replaced first. The self-signed certificate's serial number has four
  * characters, the fewest a value replaced in error output may have, and its `CKA_ID` two, which error output keeps.
+ * The library the user added with `config pkcs11 add` carries the name they gave it, [libraryName], into the merged
+ * candidates and its probe, as the diagnostics service passes it on.
  *
  * @param home The home folder the report's paths start with.
  */
@@ -34,12 +36,13 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 	val selfSignedSerial = "0a1f"
 	val ckaId = "a1b2c3d4e5"
 	val certificateLabel = "Jana Nováková"
+	val libraryName = "Card of J. Novak"
 	val library = "$home/.local/lib/opensc-pkcs11.so"
 	val vendorLibrary = "$home/.local/lib/vendor-pkcs11.so"
 
 	val hidden = listOf(
 		"jnovak", "Jana", "Nováková", "Nov%C3%A1kov%C3%A1", "PNOCZ-8001011234", "Test Root",
-		tokenSerial, certificateSerial, selfSignedSerial, ckaId,
+		tokenSerial, certificateSerial, selfSignedSerial, ckaId, libraryName,
 	)
 
 	val report = Pkcs11DiagnosticsReport(
@@ -58,9 +61,9 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 			dropDir = listOf(
 				Candidate("vendor-pkcs11.so", "$home/.local/share/omnisign/pkcs11/vendor-pkcs11.so", true, 2048),
 			),
-			userSupplied = listOf(Candidate("opensc-pkcs11.so", library, true, 1024)),
+			userSupplied = listOf(Candidate(libraryName, library, true, 1024)),
 		),
-		mergedCandidates = listOf(Candidate("opensc-pkcs11.so", library, true, 1024)),
+		mergedCandidates = listOf(Candidate(libraryName, library, true, 1024)),
 		p11Kit = P11KitTruth(
 			version = "0.25.5",
 			pkgConfigProxyPath = "/usr/lib/x86_64-linux-gnu/p11-kit-proxy.so",
@@ -78,7 +81,7 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 		pcscReaders = listOf("Alcor Micro AU9540 00 00"),
 		probes = listOf(
 			ProbeOutcome(
-				name = "opensc-pkcs11.so",
+				name = libraryName,
 				path = library,
 				outcome = ProbeOutcome.Outcome.SUCCESS,
 				totalMillis = 120,

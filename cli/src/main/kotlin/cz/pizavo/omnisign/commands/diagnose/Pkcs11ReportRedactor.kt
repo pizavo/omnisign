@@ -13,26 +13,42 @@ import java.net.URLDecoder
  * Hides, in a [Pkcs11DiagnosticsReport], what could identify the person who runs the diagnostic or their card, so that
  * the printed report can go into a public bug report.
  *
- * The subjects, serial numbers, `CKA_ID`s and labels of certificates, and the labels and serial numbers of tokens, a
- * PKCS#11 token's id included, become numbered placeholders such as `[subject 1]`. Equal values share a placeholder,
- * so the report still shows which entries belong together. A certificate's issuer is kept, since it names the
- * certificate authority, unless the certificate is self-signed and the issuer is therefore its holder. In the `p11-kit`
- * listings, the value of each `token:` and `serial-number:` line and each `token=` and `serial=` attribute of a
- * PKCS#11 URI is replaced the same way. The free text of the report, the rest of those listings, a probe's error
- * output and the error of a failed enumeration, has every value a placeholder replaces elsewhere replaced as well. The
- * user's home folder becomes `~` wherever a path starts with it, whatever its case and whichever separators the path
- * uses. Library names, reader names, slots and timings are kept.
+ * The subjects, serial numbers, `CKA_ID`s and labels of certificates, the labels and serial numbers of tokens, a
+ * PKCS#11 token's id included, and the names the user gave libraries with `config pkcs11 add`, wherever such a
+ * library appears, become numbered placeholders such as `[subject 1]`. Equal values share a placeholder, so the
+ * report still shows which entries belong together. A certificate's issuer is kept, since it names the certificate
+ * authority, unless the certificate is self-signed and the issuer is therefore its holder. In the `p11-kit` listings,
+ * the value of each `token:` and `serial-number:` line and each `token=` and `serial=` attribute of a PKCS#11 URI is
+ * replaced the same way. The free text of the report, the rest of those listings, a probe's error output and the
+ * error of a failed enumeration, has every value a placeholder replaces elsewhere replaced as well, whatever its
+ * case, apart from library names, which the user may have chosen from everyday words. The name of the provider a
+ * failed enumeration names, which carries its token's label in another form, ends in that token's placeholder
+ * instead. The user's home folder becomes `~` wherever a path starts with it, whatever its case and whichever
+ * separators the path uses, and each of the [environmentFolders] outside it, such as an `APPDATA` that a roaming
+ * profile keeps on a file server, becomes the name of its variable, such as `%APPDATA%`. Other library names, reader
+ * names, slots and timings are kept.
  *
  * @param homeDirectory The home folder to hide; one of fewer than two folder names, such as a drive or the root,
  *   hides nothing.
+ * @param environmentFolders The folders, by the name of the environment variable that gives each, to hide outside
+ *   the home folder: by default those of `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` that are set. One inside the
+ *   home folder is shown as part of it, and one of fewer than two folder names hides nothing.
  */
-class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home").orEmpty()) {
-	private val home: Regex? = homeDirectory.trimEnd('/', '\\').split('/', '\\')
-		.takeIf { names -> names.count { it.isNotEmpty() } >= MIN_HOME_NAMES }
-		?.let { names ->
-			val pattern = names.joinToString(SEPARATOR) { Regex.escape(it) } + NOT_FOLLOWED_BY_A_NAME_CHARACTER
-			Regex(pattern, RegexOption.IGNORE_CASE)
+class Pkcs11ReportRedactor(
+	homeDirectory: String = System.getProperty("user.home").orEmpty(),
+	environmentFolders: Map<String, String> =
+		ENVIRONMENT_FOLDERS.mapNotNull { name -> System.getenv(name)?.let { name to it } }.toMap(),
+) {
+	private val folders: List<Pair<Regex, String>> = run {
+		val home = folderPattern(homeDirectory)
+		val outsideHome = environmentFolders.mapNotNull { (name, folder) ->
+			folderPattern(folder)
+				?.takeUnless { home?.find(folder)?.range?.first == 0 }
+				?.let { folder.length to (it to "%$name%") }
 		}
+		val all = outsideHome + listOfNotNull(home?.let { homeDirectory.length to (it to HOME) })
+		all.sortedByDescending { it.first }.map { it.second }
+	}
 
 	/**
 	 * A copy of [report] with the values the class description names replaced. Each call numbers its placeholders
@@ -41,17 +57,19 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 	fun redact(report: Pkcs11DiagnosticsReport): Pkcs11DiagnosticsReport {
 		val placeholders = Placeholders()
 		val layers = report.candidatesByLayer
+		val ownNames = layers.userSupplied.mapTo(HashSet()) { it.name.trim() }
 		val structured = report.copy(
-			environment = report.environment.copy(javaHome = hideHome(report.environment.javaHome)),
+			environment = report.environment.copy(javaHome = hideFolders(report.environment.javaHome)),
 			candidatesByLayer = layers.copy(
-				osNative = layers.osNative.map(::candidate),
-				dropDir = layers.dropDir.map(::candidate),
-				userSupplied = layers.userSupplied.map(::candidate),
+				osNative = layers.osNative.map { candidate(it, ownNames, placeholders) },
+				dropDir = layers.dropDir.map { candidate(it, ownNames, placeholders) },
+				userSupplied = layers.userSupplied.map { candidate(it, ownNames, placeholders) },
 			),
-			mergedCandidates = report.mergedCandidates.map(::candidate),
+			mergedCandidates = report.mergedCandidates.map { candidate(it, ownNames, placeholders) },
 			probes = report.probes.map { probe ->
 				probe.copy(
-					path = hideHome(probe.path),
+					name = libraryName(probe.name, ownNames, placeholders),
+					path = hideFolders(probe.path),
 					identities = probe.identities.map { identity(it, placeholders) },
 				)
 			},
@@ -65,20 +83,54 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 				probe.copy(stderrSnippet = probe.stderrSnippet?.let { freeText(it, placeholders) })
 			},
 			noLoginEnumeration = structured.noLoginEnumeration.map { result ->
-				result.copy(error = result.error?.let { freeText(it, placeholders) })
+				val error = result.error?.let { providerNameHidden(it, result.tokenName) }
+				result.copy(error = error?.let { freeText(it, placeholders) })
 			},
 		)
 	}
 
 	/**
-	 * [text] with the home folder replaced by `~` wherever it occurs.
+	 * [error] with the name of each SunPKCS11 provider the no-login enumeration creates, which carries its token's
+	 * label with every character but an ASCII letter, a digit, `_` and `-` turned into `_`, and a hash of its
+	 * library's path, ending in [token], the placeholder of that token, instead. The Java runtime prints that name
+	 * when, for one, the token is gone by the time the enumeration opens it.
 	 */
-	private fun hideHome(text: String): String = home?.replace(text) { HOME } ?: text
+	private fun providerNameHidden(error: String, token: String): String =
+		NO_LOGIN_PROVIDER_NAME.replace(error) { NO_LOGIN_PROVIDER_PREFIX + token }
 
 	/**
-	 * [candidate] with the home folder in its path replaced.
+	 * A pattern that finds [folder] at the start of a path, whatever its case and separators, but not as the start of
+	 * a longer folder name; `null` for a folder of fewer than two names.
 	 */
-	private fun candidate(candidate: Candidate): Candidate = candidate.copy(path = hideHome(candidate.path))
+	private fun folderPattern(folder: String): Regex? = folder.trimEnd('/', '\\').split('/', '\\')
+		.takeIf { names -> names.count { it.isNotEmpty() } >= MIN_FOLDER_NAMES }
+		?.let { names ->
+			val pattern = names.joinToString(SEPARATOR) { Regex.escape(it) } + NOT_FOLLOWED_BY_A_NAME_CHARACTER
+			Regex(pattern, RegexOption.IGNORE_CASE)
+		}
+
+	/**
+	 * [text] with the home folder replaced by `~`, and each folder of the environment by its variable, wherever it
+	 * occurs.
+	 */
+	private fun hideFolders(text: String): String =
+		folders.fold(text) { hidden, (folder, replacement) -> folder.replace(hidden) { replacement } }
+
+	/**
+	 * [candidate] with the home folder in its path replaced, and its name when the user gave it, as one of [ownNames].
+	 */
+	private fun candidate(candidate: Candidate, ownNames: Set<String>, placeholders: Placeholders): Candidate =
+		candidate.copy(
+			name = libraryName(candidate.name, ownNames, placeholders),
+			path = hideFolders(candidate.path),
+		)
+
+	/**
+	 * The placeholder of the library name [name] when it is one of [ownNames], the names the user gave libraries,
+	 * otherwise [name] itself, as one the library's file or the operating system gives identifies no one.
+	 */
+	private fun libraryName(name: String, ownNames: Set<String>, placeholders: Placeholders): String =
+		if (name.trim() in ownNames) placeholders.of(LIBRARY, name) else name
 
 	/**
 	 * [identity] with its token's label and serial number replaced.
@@ -95,10 +147,10 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 		id = if (token.id.startsWith(PKCS11_TOKEN_ID_PREFIX)) {
 			PKCS11_TOKEN_ID_PREFIX + placeholders.of(TOKEN_SERIAL, token.id.removePrefix(PKCS11_TOKEN_ID_PREFIX))
 		} else {
-			hideHome(token.id)
+			hideFolders(token.id)
 		},
 		name = placeholders.of(TOKEN, token.name),
-		path = token.path?.let(::hideHome),
+		path = token.path?.let(::hideFolders),
 	)
 
 	/**
@@ -107,7 +159,7 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 	 */
 	private fun noLogin(result: NoLoginEnumeration, placeholders: Placeholders): NoLoginEnumeration = result.copy(
 		tokenName = placeholders.of(TOKEN, result.tokenName),
-		libraryPath = hideHome(result.libraryPath),
+		libraryPath = hideFolders(result.libraryPath),
 		entries = result.entries.map { entry ->
 			entry.copy(
 				alias = placeholders.of(LABEL, entry.alias),
@@ -122,7 +174,7 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 	 * [scan] with the identifying values of its certificates and the home folder in its library path replaced.
 	 */
 	private fun rawScan(scan: RawNoLoginCertScan, placeholders: Placeholders): RawNoLoginCertScan = scan.copy(
-		libraryPath = hideHome(scan.libraryPath),
+		libraryPath = hideFolders(scan.libraryPath),
 		certificates = scan.certificates.map { certificate ->
 			certificate.copy(
 				subjectDN = placeholders.of(SUBJECT, certificate.subjectDN),
@@ -145,7 +197,7 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 	 * [truth] with the labels and serial numbers of the tokens its listings name, and the home folder, replaced.
 	 */
 	private fun p11Kit(truth: P11KitTruth, placeholders: Placeholders): P11KitTruth = truth.copy(
-		pkgConfigProxyPath = truth.pkgConfigProxyPath?.let(::hideHome),
+		pkgConfigProxyPath = truth.pkgConfigProxyPath?.let(::hideFolders),
 		listModulesOutput = truth.listModulesOutput?.let { p11KitListing(it, placeholders) },
 		listTokensOutput = truth.listTokensOutput?.let { p11KitListing(it, placeholders) },
 	)
@@ -163,7 +215,7 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 					"$indent$name: ${placeholders.of(kindOf(name), value)}"
 				}
 
-				PKCS11_URI_TOKEN_ATTRIBUTE.containsMatchIn(line) -> hideHome(
+				PKCS11_URI_TOKEN_ATTRIBUTE.containsMatchIn(line) -> hideFolders(
 					PKCS11_URI_TOKEN_ATTRIBUTE.replace(line) { match ->
 						val (name, value) = match.destructured
 						"$name=${placeholders.of(kindOf(name), percentDecoded(value))}"
@@ -188,9 +240,9 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 		runCatching { URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8) }.getOrDefault(value)
 
 	/**
-	 * Free [text] with every value a placeholder stands for replaced by it, and the home folder by `~`.
+	 * Free [text] with every value a placeholder stands for replaced by it, and the folders by `~` or their variables.
 	 */
-	private fun freeText(text: String, placeholders: Placeholders): String = hideHome(placeholders.scrub(text))
+	private fun freeText(text: String, placeholders: Placeholders): String = hideFolders(placeholders.scrub(text))
 
 	/**
 	 * The placeholders of one report: the first value of a kind becomes `[kind 1]`, the next different one
@@ -210,17 +262,19 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 		}
 
 		/**
-		 * [text] with every value a placeholder stands for replaced by it, in one pass that prefers the longer of two
-		 * overlapping values. A value shorter than [MIN_SCRUBBED_LENGTH] characters is left alone, since in free text
-		 * it would mostly match something else.
+		 * [text] with every value a placeholder stands for replaced by it, whatever its case, as tools print serial
+		 * numbers and `CKA_ID`s in either, in one pass that prefers the longer of two overlapping values. A value
+		 * shorter than [MIN_SCRUBBED_LENGTH] characters is left alone, since in free text it would mostly match
+		 * something else, and so is a library name, which the user may have chosen from everyday words.
 		 */
 		fun scrub(text: String): String {
-			val replacements = byKind.values.flatMap { it.entries }
+			val replacements = sortedMapOf<String, String>(String.CASE_INSENSITIVE_ORDER)
+			byKind.filterKeys { it != LIBRARY }.values.flatMap { it.entries }
 				.filter { it.key.length >= MIN_SCRUBBED_LENGTH }
-				.associate { it.key to it.value }
+				.forEach { replacements[it.key] = it.value }
 			if (replacements.isEmpty()) return text
 			val longestFirst = replacements.keys.sortedByDescending { it.length }
-			val values = Regex(longestFirst.joinToString("|") { Regex.escape(it) })
+			val values = Regex(longestFirst.joinToString("|") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
 			return values.replace(text) { replacements.getValue(it.value) }
 		}
 	}
@@ -232,13 +286,17 @@ class Pkcs11ReportRedactor(homeDirectory: String = System.getProperty("user.home
 		const val CERTIFICATE_SERIAL = "certificate serial"
 		const val CKA_ID = "CKA_ID"
 		const val LABEL = "label"
+		const val LIBRARY = "library"
 		const val HOME = "~"
 		const val PKCS11_TOKEN_ID_PREFIX = "pkcs11-"
-		const val MIN_HOME_NAMES = 2
+		const val NO_LOGIN_PROVIDER_PREFIX = "OmniSignNoLogin-"
+		const val MIN_FOLDER_NAMES = 2
 		const val MIN_SCRUBBED_LENGTH = 4
 		const val SEPARATOR = """[\\/]"""
 		const val NOT_FOLLOWED_BY_A_NAME_CHARACTER = """(?![\p{L}\p{N}_-])"""
+		val ENVIRONMENT_FOLDERS = listOf("APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
 		val P11KIT_TOKEN_FIELD = Regex("""(\s*)(token|serial-number):\s*(.*)""")
 		val PKCS11_URI_TOKEN_ATTRIBUTE = Regex("""\b(token|serial)=([^;\s]*)""")
+		val NO_LOGIN_PROVIDER_NAME = Regex(Regex.escape(NO_LOGIN_PROVIDER_PREFIX) + "[A-Za-z0-9_-]*")
 	}
 }
