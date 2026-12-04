@@ -10,7 +10,6 @@ function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/Con
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/profile/ProfileImport.kt ProfileImport.resolveFormat
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendCandidate
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendCandidatesByLayer
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendEnvironment
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendFooter
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendHeader
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendIndentedBlock

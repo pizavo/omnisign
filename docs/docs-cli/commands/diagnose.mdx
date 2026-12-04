@@ -17,8 +17,12 @@ across machines.
 omnisign diagnose pkcs11
 ```
 
-The command takes no options. It is strictly read-only: it does not trigger application warmup, does
-not touch the keystore, and never calls `C_Login` (no PIN is requested).
+| Option         | Description                                                               |
+|----------------|---------------------------------------------------------------------------|
+| `--unredacted` | Print the values shown as placeholders, for your own troubleshooting only |
+
+The command is strictly read-only: it does not trigger application warmup, does not touch the
+keystore, and never calls `C_Login` (no PIN is requested).
 
 ### What the report covers
 
@@ -46,6 +50,18 @@ archive when reporting a token-discovery problem:
 ```bash
 omnisign diagnose pkcs11 > pkcs11-diagnostic.txt
 ```
+
+So that you can post the report publicly, it shows what could identify you or your card as
+placeholders such as `[subject 1]`: the subjects, serial numbers, `CKA_ID`s and labels of
+certificates, the labels and serial numbers of tokens and the token ids made from them, and your
+home folder, which becomes `~` in paths. Equal values share a placeholder, so the report still
+shows which entries belong together. A certificate's issuer stays, since it names the certificate
+authority, unless the certificate is self-signed. Library names, card readers, slots and timings
+stay as well. Error output that a library prints is quoted as it is, apart from the values above,
+so read it before you post the report.
+
+`--unredacted` prints the values themselves, such as the token ids, for your own troubleshooting.
+Keep that output out of public reports.
 
 :::tip
 If a candidate library is listed but its probe shows `CRASHED` or `TIMED OUT`, the middleware is
