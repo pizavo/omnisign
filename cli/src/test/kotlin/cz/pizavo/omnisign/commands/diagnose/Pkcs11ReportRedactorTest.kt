@@ -16,14 +16,14 @@ import io.kotest.matchers.string.shouldNotContain
  * [SensitivePkcs11Report] puts a made-up qualified certificate, a self-signed one and the PIV card that carries them
  * into every section of the report. The values that identify them must be gone from the redacted report, while equal
  * values still share a placeholder, the issuing certificate authority stays readable, and what troubleshooting needs,
- * such as the names of libraries the user did not name, readers, slots and timings, is kept. Folders the environment
- * names outside the home folder are tested with a redactor given them, the others with one given none, so that the
- * folders of the machine that runs the tests change nothing.
+ * such as the names of libraries the user did not name, readers, slots and timings, is kept. Each redactor is given
+ * the home folder, the account name and the environment it hides, so that the machine that runs the tests changes
+ * nothing, except in the one test of what the redactor hides by default.
  */
 class Pkcs11ReportRedactorTest : FunSpec({
 
 	val fixture = SensitivePkcs11Report()
-	val redactor = Pkcs11ReportRedactor(fixture.home, emptyMap())
+	val redactor = Pkcs11ReportRedactor(fixture.home, fixture.userName) { null }
 	val redacted = redactor.redact(fixture.report)
 	val entry = redacted.noLoginEnumeration.first().entries.single()
 	val (signing, selfSigned) = redacted.rawNoLoginCertificates.single().certificates
@@ -81,8 +81,8 @@ class Pkcs11ReportRedactorTest : FunSpec({
 		redactor.redact(report).probes.single().stderrSnippet shouldBe "C_Initialize failed: 0x00000005"
 	}
 
-	test("shows the home folder as ~ in every path and keeps the paths outside it") {
-		val library = "~/.local/lib/opensc-pkcs11.so"
+	test("shows the home folder as ~ and the account name as [user] in every path, and keeps the rest of it") {
+		val library = "/media/[user]/TOKENS/opensc-pkcs11.so"
 
 		redacted.environment.javaHome shouldBe "~/.jdks/jbr-25.0.1"
 		redacted.candidatesByLayer.osNative.single().path shouldBe "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so"
@@ -100,7 +100,7 @@ class Pkcs11ReportRedactorTest : FunSpec({
 
 		p11Kit.listModulesOutput shouldBe listOf(
 			"module: opensc",
-			"    path: ~/.local/lib/opensc-pkcs11.so",
+			"    path: /media/[user]/TOKENS/opensc-pkcs11.so",
 			"    token: [token 1]",
 			"        uri: pkcs11:model=PKCS%2315%20emulated;manufacturer=piv_II;" +
 				"serial=[token serial 1];token=[token 1]",
@@ -152,6 +152,25 @@ class Pkcs11ReportRedactorTest : FunSpec({
 		redactor.redact(report).probes.single().stderrSnippet shouldBe "Token not present"
 	}
 
+	test("keeps the name the system gives a library, even when the user gave another library that name") {
+		val system = Candidate("OpenSC", "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", true, 1024)
+		val own = Candidate("OpenSC", fixture.library, true, 1024)
+		val layers = fixture.report.candidatesByLayer
+		val probe = fixture.report.probes.single()
+		val report = fixture.report.copy(
+			candidatesByLayer = layers.copy(osNative = listOf(system), userSupplied = listOf(own)),
+			mergedCandidates = listOf(system, own),
+			probes = listOf(probe.copy(name = system.name, path = system.path), probe.copy(name = own.name)),
+		)
+
+		val hidden = redactor.redact(report)
+
+		hidden.candidatesByLayer.osNative.single().name shouldBe "OpenSC"
+		hidden.candidatesByLayer.userSupplied.single().name shouldBe "[library 1]"
+		hidden.mergedCandidates.map { it.name } shouldBe listOf("OpenSC", "[library 1]")
+		hidden.probes.map { it.name } shouldBe listOf("OpenSC", "[library 1]")
+	}
+
 	test("replaces the hidden values in error output whatever their case") {
 		val probe = fixture.report.probes.single()
 		val report = fixture.report.copy(
@@ -176,15 +195,13 @@ class Pkcs11ReportRedactorTest : FunSpec({
 	}
 
 	test("shows a folder the environment names outside the home folder by its variable, as on a roaming profile") {
-		val windows = Pkcs11ReportRedactor(
-			"""C:\Users\jnovak""",
-			mapOf(
-				"APPDATA" to """\\fileserver\profiles\jnovak\AppData\Roaming""",
-				"LOCALAPPDATA" to """C:\Users\jnovak\AppData\Local""",
-				"TEMP" to """C:\Users\JANANO~1\AppData\Local\Temp""",
-				"TMP" to """C:\""",
-			),
+		val environment = mapOf(
+			"APPDATA" to """\\fileserver\profiles\jnovak\AppData\Roaming""",
+			"LOCALAPPDATA" to """C:\Users\jnovak\AppData\Local""",
+			"TEMP" to """C:\Users\JANANO~1\AppData\Local\Temp""",
+			"TMP" to """C:\""",
 		)
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", "jnovak", environment::get)
 		val probe = fixture.report.probes.single()
 		val roaming = """\\fileserver\profiles\jnovak\AppData\Roaming\omnisign\vendor.dll"""
 		val temp = """C:\Users\JANANO~1\AppData\Local\Temp\p11\x.dll"""
@@ -207,8 +224,71 @@ class Pkcs11ReportRedactorTest : FunSpec({
 		hidden.probes.single().stderrSnippet shouldBe """cannot load %TEMP%\p11\x.dll"""
 	}
 
+	test("hides the folders of APPDATA, LOCALAPPDATA, TEMP and TMP, and of no other variable") {
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", "jnovak") { name -> """D:\env\$name""" }
+		val names = listOf("APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "USERPROFILE", "ProgramFiles")
+		val report = fixture.report.copy(
+			mergedCandidates = names.map { Candidate("a.dll", """D:\env\$it\a.dll""", true, 1) },
+		)
+
+		windows.redact(report).mergedCandidates.map { it.path } shouldBe listOf(
+			"""%APPDATA%\a.dll""",
+			"""%LOCALAPPDATA%\a.dll""",
+			"""%TEMP%\a.dll""",
+			"""%TMP%\a.dll""",
+			"""D:\env\USERPROFILE\a.dll""",
+			"""D:\env\ProgramFiles\a.dll""",
+		)
+	}
+
+	test("shows the account name as [user] wherever it is a whole folder name in a path, as in a redirected folder") {
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", "jnovak") { null }
+		val probe = fixture.report.probes.single()
+		val redirected = """\\fileserver\profiles\JNovak\Documents\tools\lib.dll"""
+		val report = fixture.report.copy(
+			mergedCandidates = listOf(
+				Candidate("lib.dll", redirected, true, 1),
+				Candidate("b.dll", """\\fileserver\profiles\jnovakova\b.dll""", true, 1),
+				Candidate("c.dll", """C:\Users\jnovak.DOMAIN\c.dll""", true, 1),
+			),
+			probes = listOf(probe.copy(stderrSnippet = "cannot load $redirected")),
+		)
+
+		val hidden = windows.redact(report)
+
+		hidden.mergedCandidates.map { it.path } shouldBe listOf(
+			"""\\fileserver\profiles\[user]\Documents\tools\lib.dll""",
+			"""\\fileserver\profiles\jnovakova\b.dll""",
+			"""C:\Users\[user].DOMAIN\c.dll""",
+		)
+		hidden.probes.single().stderrSnippet shouldBe
+			"""cannot load \\fileserver\profiles\[user]\Documents\tools\lib.dll"""
+	}
+
+	test("shows the 8.3 short name of a Windows profile folder as [user], but keeps other short names") {
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", "jnovak") { null }
+		val report = fixture.report.copy(
+			mergedCandidates = listOf(
+				Candidate("a.dll", """C:\Users\JANANO~1\Documents\a.dll""", true, 1),
+				Candidate("b.dll", """c:/users/janan~12/b.dll""", true, 1),
+				Candidate("c.dll", """C:\Users\JNOVAK~1.DOM\c.dll""", true, 1),
+				Candidate("d.dll", """C:\PROGRA~1\OpenSC Project\d.dll""", true, 1),
+				Candidate("e.dll", """C:\Users\Public\e.dll""", true, 1),
+			),
+		)
+
+		windows.redact(report).mergedCandidates.map { it.path } shouldBe listOf(
+			"""C:\Users\[user]\Documents\a.dll""",
+			"""c:/users/[user]/b.dll""",
+			"""C:\Users\[user]\c.dll""",
+			"""C:\PROGRA~1\OpenSC Project\d.dll""",
+			"""C:\Users\Public\e.dll""",
+		)
+	}
+
 	test("hides the home folder first when a folder the environment names holds it, so no part of it is left") {
-		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", mapOf("TEMP" to """C:\Users"""))
+		val environment = mapOf("TEMP" to """C:\Users""")
+		val windows = Pkcs11ReportRedactor("""C:\Users\jnovak""", "jnovak", environment::get)
 		val report = fixture.report.copy(
 			mergedCandidates = listOf(
 				Candidate("a.dll", """C:\Users\jnovak\a.dll""", true, 1),
@@ -233,7 +313,7 @@ class Pkcs11ReportRedactorTest : FunSpec({
 	}
 
 	test("hides a Windows home folder whatever its case and separators, but not a longer name it begins") {
-		val windows = Pkcs11ReportRedactor("""C:\Users\JNovak\""", emptyMap())
+		val windows = Pkcs11ReportRedactor("""C:\Users\JNovak\""", "JNovak") { null }
 		val report = fixture.report.copy(
 			environment = fixture.report.environment.copy(javaHome = """c:/users/jnovak\.jdks\jbr-25"""),
 			mergedCandidates = listOf(
@@ -255,17 +335,35 @@ class Pkcs11ReportRedactorTest : FunSpec({
 			mergedCandidates = listOf(Candidate("a.dll", """C:\Program Files\a.dll""", true, 1)),
 		)
 
-		Pkcs11ReportRedactor("/", emptyMap()).redact(report).environment.javaHome shouldBe "/root/jdk"
-		Pkcs11ReportRedactor("/root", emptyMap()).redact(report).environment.javaHome shouldBe "/root/jdk"
-		Pkcs11ReportRedactor("""C:\""", emptyMap()).redact(report).mergedCandidates.single().path shouldBe
+		Pkcs11ReportRedactor("/", "") { null }.redact(report).environment.javaHome shouldBe "/root/jdk"
+		Pkcs11ReportRedactor("/root", "") { null }.redact(report).environment.javaHome shouldBe "/root/jdk"
+		Pkcs11ReportRedactor("""C:\""", "") { null }.redact(report).mergedCandidates.single().path shouldBe
 			"""C:\Program Files\a.dll"""
 	}
 
-	test("by default hides the home folder of whoever runs it") {
-		val home = System.getProperty("user.home")
-		val report = fixture.report.copy(environment = fixture.report.environment.copy(javaHome = "$home/jdk"))
+	test("hides no account name when it is blank") {
+		val report = fixture.report.copy(
+			mergedCandidates = listOf(Candidate("a.dll", """\\fileserver\ \share\a.dll""", true, 1)),
+		)
 
-		Pkcs11ReportRedactor().redact(report).environment.javaHome shouldBe "~/jdk"
+		listOf("", " ").forEach { blank ->
+			Pkcs11ReportRedactor(fixture.home, blank) { null }.redact(report).mergedCandidates.single().path shouldBe
+				"""\\fileserver\ \share\a.dll"""
+		}
+	}
+
+	test("by default hides the home folder and the account name of whoever runs it") {
+		val home = System.getProperty("user.home")
+		val user = System.getProperty("user.name")
+		val report = fixture.report.copy(
+			environment = fixture.report.environment.copy(javaHome = "$home/jdk"),
+			mergedCandidates = listOf(Candidate("a.dll", "/media/$user/a.dll", true, 1)),
+		)
+
+		val hidden = Pkcs11ReportRedactor().redact(report)
+
+		hidden.environment.javaHome shouldBe "~/jdk"
+		hidden.mergedCandidates.single().path shouldBe "/media/[user]/a.dll"
 	}
 
 	test("keeps the names of libraries the user did not name, readers, slots, outcomes and timings") {

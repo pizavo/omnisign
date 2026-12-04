@@ -24,30 +24,37 @@ import java.net.URLDecoder
  * case, apart from library names, which the user may have chosen from everyday words. The name of the provider a
  * failed enumeration names, which carries its token's label in another form, ends in that token's placeholder
  * instead. The user's home folder becomes `~` wherever a path starts with it, whatever its case and whichever
- * separators the path uses, and each of the [environmentFolders] outside it, such as an `APPDATA` that a roaming
- * profile keeps on a file server, becomes the name of its variable, such as `%APPDATA%`. Other library names, reader
- * names, slots and timings are kept.
+ * separators the path uses, and the folder that `APPDATA`, `LOCALAPPDATA`, `TEMP` or `TMP` names in the [environment]
+ * outside it, such as an `APPDATA` that a roaming profile keeps on a file server, becomes the name of its variable,
+ * such as `%APPDATA%`. Elsewhere in a path, a Windows profile folder's 8.3 short name, such as `JANANO~1` under
+ * `Users`, and the account name, as in a folder a roaming profile redirects to a file server, become `[user]`. Other
+ * library names, reader names, slots and timings are kept.
  *
  * @param homeDirectory The home folder to hide; one of fewer than two folder names, such as a drive or the root,
  *   hides nothing.
- * @param environmentFolders The folders, by the name of the environment variable that gives each, to hide outside
- *   the home folder: by default those of `APPDATA`, `LOCALAPPDATA`, `TEMP` and `TMP` that are set. One inside the
- *   home folder is shown as part of it, and one of fewer than two folder names hides nothing.
+ * @param userName The account name to hide where it is a folder name in a path; a blank one hides nothing.
+ * @param environment Gives the value of an environment variable, or `null` for one that is not set. A folder it
+ *   gives inside the home folder is shown as part of it, and one of fewer than two folder names hides nothing.
  */
 class Pkcs11ReportRedactor(
 	homeDirectory: String = System.getProperty("user.home").orEmpty(),
-	environmentFolders: Map<String, String> =
-		ENVIRONMENT_FOLDERS.mapNotNull { name -> System.getenv(name)?.let { name to it } }.toMap(),
+	userName: String = System.getProperty("user.name").orEmpty(),
+	environment: (String) -> String? = System::getenv,
 ) {
 	private val folders: List<Pair<Regex, String>> = run {
 		val home = folderPattern(homeDirectory)
-		val outsideHome = environmentFolders.mapNotNull { (name, folder) ->
+		val outsideHome = ENVIRONMENT_FOLDERS.mapNotNull { name ->
+			val folder = environment(name) ?: return@mapNotNull null
 			folderPattern(folder)
 				?.takeUnless { home?.find(folder)?.range?.first == 0 }
 				?.let { folder.length to (it to "%$name%") }
 		}
 		val all = outsideHome + listOfNotNull(home?.let { homeDirectory.length to (it to HOME) })
 		all.sortedByDescending { it.first }.map { it.second }
+	}
+
+	private val accountName: Regex? = userName.takeIf { it.isNotBlank() }?.let { name ->
+		Regex(AFTER_A_SEPARATOR + Regex.escape(name) + NOT_FOLLOWED_BY_A_NAME_CHARACTER, RegexOption.IGNORE_CASE)
 	}
 
 	/**
@@ -57,18 +64,18 @@ class Pkcs11ReportRedactor(
 	fun redact(report: Pkcs11DiagnosticsReport): Pkcs11DiagnosticsReport {
 		val placeholders = Placeholders()
 		val layers = report.candidatesByLayer
-		val ownNames = layers.userSupplied.mapTo(HashSet()) { it.name.trim() }
+		val own = layers.userSupplied.mapTo(HashSet()) { it.name.trim() to it.path }
 		val structured = report.copy(
 			environment = report.environment.copy(javaHome = hideFolders(report.environment.javaHome)),
 			candidatesByLayer = layers.copy(
-				osNative = layers.osNative.map { candidate(it, ownNames, placeholders) },
-				dropDir = layers.dropDir.map { candidate(it, ownNames, placeholders) },
-				userSupplied = layers.userSupplied.map { candidate(it, ownNames, placeholders) },
+				osNative = layers.osNative.map { candidate(it, own, placeholders) },
+				dropDir = layers.dropDir.map { candidate(it, own, placeholders) },
+				userSupplied = layers.userSupplied.map { candidate(it, own, placeholders) },
 			),
-			mergedCandidates = report.mergedCandidates.map { candidate(it, ownNames, placeholders) },
+			mergedCandidates = report.mergedCandidates.map { candidate(it, own, placeholders) },
 			probes = report.probes.map { probe ->
 				probe.copy(
-					name = libraryName(probe.name, ownNames, placeholders),
+					name = libraryName(probe.name, probe.path, own, placeholders),
 					path = hideFolders(probe.path),
 					identities = probe.identities.map { identity(it, placeholders) },
 				)
@@ -100,37 +107,49 @@ class Pkcs11ReportRedactor(
 
 	/**
 	 * A pattern that finds [folder] at the start of a path, whatever its case and separators, but not as the start of
-	 * a longer folder name; `null` for a folder of fewer than two names.
+	 * a longer folder name, such as `jnovak.DOMAIN` or the short name `JNOVAK~1`; `null` for a folder of fewer than
+	 * two names.
 	 */
 	private fun folderPattern(folder: String): Regex? = folder.trimEnd('/', '\\').split('/', '\\')
 		.takeIf { names -> names.count { it.isNotEmpty() } >= MIN_FOLDER_NAMES }
 		?.let { names ->
-			val pattern = names.joinToString(SEPARATOR) { Regex.escape(it) } + NOT_FOLLOWED_BY_A_NAME_CHARACTER
+			val pattern = names.joinToString(SEPARATOR) { Regex.escape(it) } + AT_THE_END_OF_A_FOLDER_NAME
 			Regex(pattern, RegexOption.IGNORE_CASE)
 		}
 
 	/**
-	 * [text] with the home folder replaced by `~`, and each folder of the environment by its variable, wherever it
-	 * occurs.
+	 * [text] with the home folder replaced by `~` and each folder of the environment by its variable, wherever it
+	 * occurs, and then a Windows profile folder's 8.3 short name and the account name by `[user]`: the short name
+	 * where it is a whole folder name under `Users`, the account name where it is a folder name in a path or the part
+	 * of one before a `.` or `~`, as in the profile folder `jnovak.DOMAIN`.
 	 */
-	private fun hideFolders(text: String): String =
-		folders.fold(text) { hidden, (folder, replacement) -> folder.replace(hidden) { replacement } }
+	private fun hideFolders(text: String): String {
+		val withoutFolders = folders.fold(text) { hidden, (folder, name) -> folder.replace(hidden) { name } }
+		val withoutShortNames = PROFILE_SHORT_NAME.replace(withoutFolders) { USER }
+		return accountName?.replace(withoutShortNames) { USER } ?: withoutShortNames
+	}
 
 	/**
-	 * [candidate] with the home folder in its path replaced, and its name when the user gave it, as one of [ownNames].
+	 * [candidate] with the folders in its path replaced, and its name when the user gave it to this library, as one
+	 * of the name and path pairs in [own] tells.
 	 */
-	private fun candidate(candidate: Candidate, ownNames: Set<String>, placeholders: Placeholders): Candidate =
+	private fun candidate(candidate: Candidate, own: Set<Pair<String, String>>, placeholders: Placeholders): Candidate =
 		candidate.copy(
-			name = libraryName(candidate.name, ownNames, placeholders),
+			name = libraryName(candidate.name, candidate.path, own, placeholders),
 			path = hideFolders(candidate.path),
 		)
 
 	/**
-	 * The placeholder of the library name [name] when it is one of [ownNames], the names the user gave libraries,
-	 * otherwise [name] itself, as one the library's file or the operating system gives identifies no one.
+	 * The placeholder of the library name [name] when the user gave it to the library at [path], as one of the name
+	 * and path pairs in [own] tells, otherwise [name] itself, as one the library's file or the operating system gives
+	 * identifies no one, even when the user gave another library the same name.
 	 */
-	private fun libraryName(name: String, ownNames: Set<String>, placeholders: Placeholders): String =
-		if (name.trim() in ownNames) placeholders.of(LIBRARY, name) else name
+	private fun libraryName(
+		name: String,
+		path: String,
+		own: Set<Pair<String, String>>,
+		placeholders: Placeholders,
+	): String = if ((name.trim() to path) in own) placeholders.of(LIBRARY, name) else name
 
 	/**
 	 * [identity] with its token's label and serial number replaced.
@@ -288,13 +307,20 @@ class Pkcs11ReportRedactor(
 		const val LABEL = "label"
 		const val LIBRARY = "library"
 		const val HOME = "~"
+		const val USER = "[user]"
 		const val PKCS11_TOKEN_ID_PREFIX = "pkcs11-"
 		const val NO_LOGIN_PROVIDER_PREFIX = "OmniSignNoLogin-"
 		const val MIN_FOLDER_NAMES = 2
 		const val MIN_SCRUBBED_LENGTH = 4
 		const val SEPARATOR = """[\\/]"""
 		const val NOT_FOLLOWED_BY_A_NAME_CHARACTER = """(?![\p{L}\p{N}_-])"""
+		const val AT_THE_END_OF_A_FOLDER_NAME = """(?![\p{L}\p{N}_~-]|\.[\p{L}\p{N}_~-])"""
+		const val AFTER_A_SEPARATOR = """(?<=[\\/])"""
 		val ENVIRONMENT_FOLDERS = listOf("APPDATA", "LOCALAPPDATA", "TEMP", "TMP")
+		val PROFILE_SHORT_NAME = Regex(
+			"""(?<=[\\/]Users[\\/])[^\\/\s~.]{1,6}~\d{1,6}(?:\.[^\\/\s~.]{1,3})?""" + NOT_FOLLOWED_BY_A_NAME_CHARACTER,
+			RegexOption.IGNORE_CASE,
+		)
 		val P11KIT_TOKEN_FIELD = Regex("""(\s*)(token|serial-number):\s*(.*)""")
 		val PKCS11_URI_TOKEN_ATTRIBUTE = Regex("""\b(token|serial)=([^;\s]*)""")
 		val NO_LOGIN_PROVIDER_NAME = Regex(Regex.escape(NO_LOGIN_PROVIDER_PREFIX) + "[A-Za-z0-9_-]*")

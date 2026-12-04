@@ -21,8 +21,9 @@ import org.koin.core.component.inject
  *
  * So that it can go into a public bug report, the report shows what could identify the
  * user or their card, such as certificate subjects, serial numbers and labels, token labels
- * and serial numbers, and the home folder in paths, as placeholders (see
- * [Pkcs11ReportRedactor]); `--unredacted` prints them, for the user's own troubleshooting.
+ * and serial numbers, the names the user gave libraries, and the home folder and account name
+ * in paths, as placeholders (see [Pkcs11ReportRedactor]); `--unredacted` prints them, for the
+ * user's own troubleshooting.
  *
  * The subcommand never modifies any state — it does not trigger application warmup,
  * does not touch the keystore, and does not call `C_Login`.
@@ -33,8 +34,9 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 
 	private val unredacted by option(
 		"--unredacted",
-		help = "Also print certificate subjects, serial numbers and labels, token labels and serial numbers, and " +
-			"your home folder, shown as placeholders otherwise; for your own use, not for a public bug report",
+		help = "Also print certificate subjects, serial numbers and labels, token labels and serial numbers, the " +
+			"names you gave libraries, and your home folder and account name in paths, shown as placeholders " +
+			"otherwise; for your own use, not for a public bug report",
 	).flag()
 
 	override fun help(context: Context): String =

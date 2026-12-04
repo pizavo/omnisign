@@ -22,9 +22,10 @@ import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.TokenSummary
  * output, shows whether the longer value is replaced first. The self-signed certificate's serial number has four
  * characters, the fewest a value replaced in error output may have, and its `CKA_ID` two, which error output keeps.
  * The library the user added with `config pkcs11 add` carries the name they gave it, [libraryName], into the merged
- * candidates and its probe, as the diagnostics service passes it on.
+ * candidates and its probe, as the diagnostics service passes it on, and lies on a removable medium, which Linux
+ * mounts in a folder named after the account, [userName], outside the home folder.
  *
- * @param home The home folder the report's paths start with.
+ * @param home The home folder most of the report's paths start with.
  */
 class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 	val subject = "CN=Jana Nováková, SERIALNUMBER=PNOCZ-8001011234, O=Example s.r.o., C=CZ"
@@ -36,8 +37,9 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 	val selfSignedSerial = "0a1f"
 	val ckaId = "a1b2c3d4e5"
 	val certificateLabel = "Jana Nováková"
+	val userName = "jnovak"
 	val libraryName = "Card of J. Novak"
-	val library = "$home/.local/lib/opensc-pkcs11.so"
+	val library = "/media/$userName/TOKENS/opensc-pkcs11.so"
 	val vendorLibrary = "$home/.local/lib/vendor-pkcs11.so"
 
 	val hidden = listOf(

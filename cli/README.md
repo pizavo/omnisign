@@ -827,7 +827,8 @@ subprocess probe outcomes with timings, and a no-login certificate enumeration. 
 intentionally verbose so it can be copy-pasted into a bug report or compared across machines. So
 that it can be posted publicly, it shows what could identify you or your card, such as certificate
 subjects and serial numbers, token labels and serial numbers, and the names you gave libraries, as
-placeholders such as `[subject 1]`; equal values share one. Your home folder becomes `~` in paths.
+placeholders such as `[subject 1]`; equal values share one. Your home folder becomes `~` in paths,
+and your account name `[user]`.
 
 ```shell
 omnisign diagnose pkcs11
