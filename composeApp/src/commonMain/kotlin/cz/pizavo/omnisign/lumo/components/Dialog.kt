@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -21,7 +23,7 @@ import androidx.compose.ui.window.Dialog as ComposeDialog
  * Lumo-styled modal dialog primitive shared by every full-screen dialog in the app.
  *
  * Behaves as a thin wrapper around [androidx.compose.ui.window.Dialog] plus a [Surface] in
- * the standard lumo dialog shape (16dp corners, surface colour, 8dp elevation), with two
+ * the standard lumo dialog shape (16dp corners, surface colour, 8dp elevation), with three
  * goals:
  *
  * 1. **Collapses the boilerplate** that every dialog in `ui/layout/` was repeating —
@@ -39,6 +41,11 @@ import androidx.compose.ui.window.Dialog as ComposeDialog
  *    same payload — no re-animation, no duration reset, no flicker.  Dialogs used without
  *    a `LocalToastService` provided (previews, isolated tests) degrade silently — the
  *    toast slot simply doesn't render.
+ *
+ * 3. **Hands the caller's [LocalUriHandler] on to [content].** Compose provides its own
+ *    platform handler again in every dialog it shows, which on the web opens any URL and
+ *    gives the page it opens `window.opener`. Without this, a link in a dialog, such as
+ *    those of the credits, would bypass the handler the web entry point provides.
  *
  * Shadows [androidx.compose.ui.window.Dialog]; callers import this `Dialog` from
  * `cz.pizavo.omnisign.lumo.components` and stop needing the `Surface`+`DialogProperties`
@@ -77,30 +84,33 @@ fun Dialog(
 	showToast: Boolean = true,
 	content: @Composable () -> Unit,
 ) {
+	val uriHandler = LocalUriHandler.current
 	ComposeDialog(
 		onDismissRequest = onDismissRequest,
 		properties = properties,
 	) {
-		Surface(
-			modifier = modifier,
-			shape = shape,
-			color = containerColor,
-			shadowElevation = shadowElevation,
-		) {
-			Box {
-				content()
-				val toastService = LocalToastService.current
-				if (showToast && toastService != null) {
-					DisposableEffect(toastService) {
-						toastService.incrementOpenDialogs()
-						onDispose { toastService.decrementOpenDialogs() }
+		CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+			Surface(
+				modifier = modifier,
+				shape = shape,
+				color = containerColor,
+				shadowElevation = shadowElevation,
+			) {
+				Box {
+					content()
+					val toastService = LocalToastService.current
+					if (showToast && toastService != null) {
+						DisposableEffect(toastService) {
+							toastService.incrementOpenDialogs()
+							onDispose { toastService.decrementOpenDialogs() }
+						}
+						ToastHost(
+							service = toastService,
+							modifier = Modifier
+								.align(Alignment.BottomEnd)
+								.padding(16.dp),
+						)
 					}
-					ToastHost(
-						service = toastService,
-						modifier = Modifier
-							.align(Alignment.BottomEnd)
-							.padding(16.dp),
-					)
 				}
 			}
 		}

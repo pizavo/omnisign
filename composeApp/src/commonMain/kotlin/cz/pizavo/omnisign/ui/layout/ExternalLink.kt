@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Icon
 import cz.pizavo.omnisign.lumo.components.Text
+import cz.pizavo.omnisign.ui.platform.isWebUrl
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -26,9 +27,13 @@ import org.jetbrains.compose.resources.stringResource
  * (JVM) and web (Wasm) targets. Reusable anywhere an outbound web link needs the
  * standard "opens in browser" affordance.
  *
+ * Only a web address that [isWebUrl] accepts becomes a link. Any other [url], such
+ * as a `javascript:` one a server sent, is never opened: [text] is then shown as
+ * plain text, without the underline and the glyph.
+ *
  * @param text The visible link label.
- * @param url Absolute URL opened in the system browser when the link is clicked.
- * @param modifier Optional [Modifier] applied to the link row.
+ * @param url Absolute `http` or `https` URL opened in the system browser when the link is clicked.
+ * @param modifier Optional [Modifier] applied to the link row, or to the plain text.
  * @param contentDescription Accessibility description for the external-link icon.
  */
 @Composable
@@ -38,6 +43,15 @@ fun ExternalLink(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
 ) {
+    if (!isWebUrl(url)) {
+        Text(
+            text = text,
+            style = LumoTheme.typography.body2,
+            color = LumoTheme.colors.textSecondary,
+            modifier = modifier,
+        )
+        return
+    }
     val uriHandler = LocalUriHandler.current
     val resolvedContentDescription = contentDescription ?: stringResource(Res.string.externallink_content_description)
 

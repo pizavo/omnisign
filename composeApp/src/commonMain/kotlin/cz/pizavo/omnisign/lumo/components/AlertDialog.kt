@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
@@ -90,6 +91,18 @@ fun AlertDialog(
     )
 }
 
+/**
+ * Shows [content] in a dialog of the lumo alert width, which [AlertDialog] fills with its title, text and buttons.
+ *
+ * The caller's [LocalUriHandler] is handed on to [content]: Compose provides its own platform handler again in every
+ * dialog it shows, which on the web opens any URL and gives the page it opens `window.opener`, so without this a link
+ * in the dialog would bypass the handler the web entry point provides.
+ *
+ * @param onDismissRequest Invoked when the user attempts to dismiss the dialog.
+ * @param modifier Modifier applied to the box that holds [content].
+ * @param properties Properties of the underlying Compose dialog.
+ * @param content The dialog's body.
+ */
 @Composable
 fun BasicAlertDialog(
     onDismissRequest: () -> Unit,
@@ -97,19 +110,22 @@ fun BasicAlertDialog(
     properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit,
 ) {
+    val uriHandler = LocalUriHandler.current
     Dialog(
         onDismissRequest = onDismissRequest,
         properties = properties,
     ) {
-        val dialogPaneDescription = "dialog"
-        Box(
-            modifier =
-                modifier
-                    .sizeIn(minWidth = DialogMinWidth, maxWidth = DialogMaxWidth)
-                    .then(Modifier.semantics { paneTitle = dialogPaneDescription }),
-            propagateMinConstraints = true,
-        ) {
-            content()
+        CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+            val dialogPaneDescription = "dialog"
+            Box(
+                modifier =
+                    modifier
+                        .sizeIn(minWidth = DialogMinWidth, maxWidth = DialogMaxWidth)
+                        .then(Modifier.semantics { paneTitle = dialogPaneDescription }),
+                propagateMinConstraints = true,
+            ) {
+                content()
+            }
         }
     }
 }

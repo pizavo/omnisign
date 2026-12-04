@@ -1,8 +1,11 @@
 package cz.pizavo.omnisign
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.window.ComposeViewport
 import cz.pizavo.omnisign.data.remote.BrowserProfileSelectionStore
 import cz.pizavo.omnisign.di.appModule
@@ -11,6 +14,7 @@ import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.ui.branding.brandedTitle
 import cz.pizavo.omnisign.ui.platform.LocalStorageProfileSelectionStore
 import cz.pizavo.omnisign.ui.platform.MuPdfShim
+import cz.pizavo.omnisign.ui.platform.NewTabUriHandler
 import cz.pizavo.omnisign.ui.platform.applyWebLocale
 import cz.pizavo.omnisign.ui.platform.loadUiPreferences
 import cz.pizavo.omnisign.web.auth.LoginScreen
@@ -30,6 +34,11 @@ import org.koin.mp.KoinPlatform
 
 /**
  * Web (Wasm) entry point for the OmniSign Compose Multiplatform UI.
+ *
+ * It provides [NewTabUriHandler] as the [LocalUriHandler] of what it renders, so that links open only web addresses,
+ * in a tab that gets no hold on this one, instead of through Compose's own handler, which opens any URL and hands the
+ * page it opens `window.opener`. Compose provides its own handler again in every dialog and popup it shows, so lumo's
+ * `Dialog` and `BasicAlertDialog` hand this one on to their content.
  *
  * Boot sequence:
  *  1. Touch [MuPdfShim.init] so the MuPDF WebAssembly module's top-level await
@@ -95,16 +104,19 @@ fun main() {
         }
 
         ComposeViewport {
-            val authenticated by sessionState.authenticated.collectAsState()
-            if (authenticated) {
-                App(organizationName = runtimeConfig.organizationName, onLogout = onLogout)
-            } else {
-                LoginScreen(
-                    authApi = koin.get(),
-                    serverBaseUrl = runtimeConfig.url,
-                    organizationName = runtimeConfig.organizationName,
-                    loginFailed = session.afterFailedExchange,
-                )
+            val uriHandler = remember { NewTabUriHandler() }
+            CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+                val authenticated by sessionState.authenticated.collectAsState()
+                if (authenticated) {
+                    App(organizationName = runtimeConfig.organizationName, onLogout = onLogout)
+                } else {
+                    LoginScreen(
+                        authApi = koin.get(),
+                        serverBaseUrl = runtimeConfig.url,
+                        organizationName = runtimeConfig.organizationName,
+                        loginFailed = session.afterFailedExchange,
+                    )
+                }
             }
         }
     }
