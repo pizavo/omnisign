@@ -211,12 +211,20 @@ supports:
 ```
 
 The CLI uses its own per-format tasks (`:cli:jpackageDeb`, `:cli:jpackageWinMsi`, `:cli:jpackageDmg`,
-and so on). The server and web releases each need only one Linux runner: `release-server.yml` runs
+and so on). The server and web releases need only Linux runners: `release-server.yml` runs
 `:server:buildFatJar`, attaches `server/build/libs/*-all.jar` to the release, **and** builds
 `server/Dockerfile` and pushes it to `ghcr.io/<owner>/omnisign-server`, tagged with the version plus
 `latest` for non-pre-releases; `release-web.yml` runs `:composeApp:wasmJsBrowserDistribution` and
 attaches the zipped `productionExecutable/` as `web-dist.zip`. See
 [Building and running](building.mdx#producing-artifacts).
+
+In all four workflows, Gradle runs only in jobs whose token can read and nothing more. They upload
+what they build as workflow artifacts, and a separate `release` job, the only one allowed to write,
+downloads them, tags the release and uploads its files; the server's also pushes the image. That job
+runs none of the build's code, so the Gradle plugins, dependencies and tests a release builds with
+never hold a token that could tag, release, or overwrite an image. The server's `release` job checks
+out the repository only for the Dockerfile and its build context, and with
+`persist-credentials: false`, so the token is not left in the checkout's git configuration either.
 
 :::note[Why the Wasm npm package version is pinned]
 `composeApp/build.gradle.kts` pins the Wasm npm workspace version to a constant:
