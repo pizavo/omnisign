@@ -26,6 +26,12 @@ val pitestClasspath = configurations.resolvable("pitestClasspath") {
  */
 val catalog: VersionCatalog = extensions.getByType<VersionCatalogsExtension>().named("libs")
 
+/**
+ * The most heap Gradle gives a test JVM when its task sets no `maxHeapSize`, and so the most a JVM PIT starts may
+ * take when the module's unit tests set none either.
+ */
+val defaultTestHeap = "512m"
+
 dependencies {
 	add(pitestDependencies.name, catalog.findLibrary("pitest-command-line").get())
 	addProvider<MinimalExternalModuleDependency, ExternalModuleDependency>(
@@ -47,7 +53,12 @@ dependencies {
  *     -PpitTests=cz.pizavo.omnisign.data.repository.TspErrorDetectorTest
  * ```
  *
- * The task runs on the module's unit test classpath, Java launcher and JVM arguments. Kotlin adds code of its own
+ * The task runs on the module's unit test classpath and Java launcher, and each JVM PIT starts to run the specs gets
+ * the unit tests' JVM arguments, system properties, environment and heap limit, so that a spec runs there as it does
+ * under the module's test task. Gradle keeps `-D` arguments apart from the other JVM arguments, and gives a test JVM
+ * 512 MiB of heap unless its task sets another limit; a JVM that Gradle does not start gets neither by itself.
+ * Without them, a spec that starts the server ran it with its background services on, which fetch and parse the EU
+ * trusted lists with every start, in a JVM allowed a quarter of the machine's memory. Kotlin adds code of its own
  * that a mutant in is no finding: null checks on parameters, platform types and `!!`; code inlined from other files,
  * such as the standard library's collection functions, which keeps line numbers past the end of the file; and the
  * state machine of a suspend function, which checks each resumption and returns early when the function suspends,
@@ -81,7 +92,9 @@ tasks.register<JavaExec>("pitest") {
 	val repositoryRoot = rootDir
 	val targetClasses = providers.gradleProperty("pitClasses")
 	val targetTests = providers.gradleProperty("pitTests")
-	val minionJvmArgs = unitTests.jvmArgs.orEmpty()
+	val minionJvmArgs = unitTests.jvmArgs.orEmpty() +
+		unitTests.systemProperties.map { (name, value) -> "-D$name=$value" } +
+		"-Xmx${unitTests.maxHeapSize ?: defaultTestHeap}"
 	val threads = providers.gradleProperty("pitThreads")
 		.map { text ->
 			text.toIntOrNull()?.takeIf { it > 0 }
@@ -93,6 +106,7 @@ tasks.register<JavaExec>("pitest") {
 	val classpathFile = layout.buildDirectory.file("tmp/pitest/classpath.txt")
 
 	javaLauncher.set(unitTests.javaLauncher)
+	environment(unitTests.environment)
 	classpath(pitestClasspath)
 	inputs.files(moduleClasspath).withPropertyName("moduleClasspath").withNormalizer(ClasspathNormalizer::class.java)
 	mainClass.set("org.pitest.mutationtest.commandline.MutationCoverageReport")
