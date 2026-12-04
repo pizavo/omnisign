@@ -219,7 +219,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	val authConfig = serverConfig.auth
 	val externalUrl = if (authConfig != null) resolveExternalUrl(serverConfig) else ""
 	val secureCookies = serverConfig.tls != null || parsedProxy.enabled
-	configureAuthentication(authConfig, externalUrl)
+	configureAuthentication(authConfig, externalUrl, secureCookies)
 	configureRouting(authConfig, serverConfig.rateLimiting, secureCookies)
 
 	if (authConfig?.enabled == true) {

@@ -772,9 +772,12 @@ paths:
       tags: [Authentication]
       summary: Start the OIDC authorization-code + PKCE flow
       description: |
-        Issues a `302` to the identity provider's authorization endpoint. A browser app may add
-        `returnTo` and `handoffChallenge` query parameters to request a login hand-off (see
-        `/auth/callback` and `/auth/exchange`). Only mounted for configured OIDC providers.
+        Issues a `302` to the identity provider's authorization endpoint, and sets an `HttpOnly`,
+        `SameSite=Lax` cookie named `omnisign_login_…` after the login's `state`, scoped to the
+        provider's callback path and kept for five minutes, which `/auth/callback` requires. A
+        browser app may add `returnTo` and `handoffChallenge` query parameters to request a login
+        hand-off (see `/auth/callback` and `/auth/exchange`). Only mounted for configured OIDC
+        providers.
       operationId: startOidcRedirect
       security: []
       parameters:
@@ -804,9 +807,11 @@ paths:
       tags: [Authentication]
       summary: OAuth2 authorization-code callback
       description: |
-        Completes the OAuth2 code exchange and mints a token pair. A plain hit returns
-        `TokenResponse` as JSON; a hit that began with `returnTo` is answered with a `302` back to
-        that page carrying a single-use hand-off code (redeemed at `/auth/exchange`).
+        Completes the OAuth2 code exchange and mints a token pair. The browser must be the one that
+        started the login at `/auth/redirect`: it has to send the cookie set there for this `state`,
+        which the callback then clears. A plain hit returns `TokenResponse` as JSON and sets no
+        cookie; a hit that began with `returnTo` is answered with a `302` back to that page carrying
+        a single-use hand-off code (redeemed at `/auth/exchange`).
       operationId: oidcCallback
       security: []
       parameters:
@@ -827,7 +832,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '401':
-          description: OAuth2 failed, or id_token verification / UserInfo resolution failed.
+          description: |
+            The `state` was not issued by this server within the last five minutes, or the browser
+            lacks the cookie `/auth/redirect` set for it (the login was started in another browser,
+            or cookies are blocked); both are refused before any code exchange. Otherwise OAuth2
+            failed, or id_token verification / UserInfo resolution failed.
           content:
             application/json:
               schema:
@@ -924,7 +933,10 @@ paths:
     post:
       tags: [Authentication]
       summary: Redeem a login hand-off code
-      description: Trades a single-use hand-off code (plus its PKCE verifier) for a real session, as the callback's JSON branch would.
+      description: |
+        Trades a single-use hand-off code (plus its PKCE verifier) for a real session, returned as
+        the callback's JSON branch returns it, and also sets the `HttpOnly` refresh cookie scoped to
+        `/auth/refresh`.
       operationId: exchangeHandoffCode
       security: []
       requestBody:

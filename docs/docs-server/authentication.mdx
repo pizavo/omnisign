@@ -15,7 +15,7 @@ deployment).
 ```yaml
 auth:
   enabled: true
-  # HMAC key for the OAuth2 `state` parameter (login-CSRF defence).
+  # HMAC key with which the server signs the OAuth2 `state` parameter.
   # Required whenever an OIDC provider is configured; must be >= 64 bytes.
   oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"
   # Exact URLs a finished browser login may be handed back to. Empty by default,
@@ -141,8 +141,13 @@ its users are refused with `403 EMAIL_NOT_VERIFIED`, it sends no flag; set
 2. The client sends the user to that URL; OmniSign runs the OAuth2 **authorization-code flow with
    PKCE** (RFC 7636, `S256`) and signs the `state` parameter with an HMAC keyed from
    `auth.oauthStateSecret`, verifying it on the callback — Ktor's default nonce manager accepts any
-   `state`. The user has **five minutes** at the IdP: then the `state`, the PKCE verifier and any
-   hand-off request expire together, and the callback answers `401`.
+   `state`. It also sets an `HttpOnly` cookie for that `state`, named `omnisign_login_…` and scoped
+   to the provider's callback path, and the callback answers `401` without exchanging the code when
+   the browser returning from the IdP lacks it. A login therefore completes only in the browser that
+   started it, so nobody can lead another person's browser through a login of their own and sign
+   that person in under their account (login CSRF). The user has **five minutes** at the IdP: then
+   the `state`, the cookie, the PKCE verifier and any hand-off request expire together, and the
+   callback answers `401`.
 3. On the callback, OmniSign verifies the **id_token** signature against the IdP's JWKS plus its
    `iss`, `aud`, `azp`, `exp` and `iat` (through Microsoft's multi-tenant endpoints, `common` and
    `organizations`, the issuer must name the user's own tenant, the token's `tid`), and rejects
@@ -151,8 +156,9 @@ its users are refused with `403 EMAIL_NOT_VERIFIED`, it sends no flag; set
    names one, and with the [verified-address](#verified-addresses) requirement) and `requiredClaims`.
    (Verification is skipped for OAuth2-only providers such as `GITHUB`.)
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
-   `POST /auth/refresh`, bounded by `maxSessionSeconds`). The refresh token also goes out as an
-   `HttpOnly` cookie scoped to `/auth/refresh`.
+   `POST /auth/refresh`, bounded by `maxSessionSeconds`). A plain callback returns both as JSON.
+   The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
+   `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
 5. A browser app that passed `?returnTo=…&handoffChallenge=…` to `/auth/redirect/{provider}` instead
    gets a `302` back to `returnTo` carrying a single-use, PKCE-bound hand-off code valid for
    **30 seconds**, which it trades for tokens at `POST /auth/exchange`. `returnTo` must appear

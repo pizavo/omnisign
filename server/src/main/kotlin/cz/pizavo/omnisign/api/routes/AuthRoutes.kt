@@ -35,14 +35,19 @@ private val logger = KotlinLogging.logger {}
  * - `GET /auth/redirect/{provider}` — OIDC providers only. Carries no handler body: the
  *   enclosing `authenticate("oidc-{provider}") { }` block makes Ktor's OAuth provider issue
  *   a `302` to the IdP's authorization endpoint, appending `state` and (when
- *   [OidcProviderConfig.pkce] is enabled) the PKCE `code_challenge`.
+ *   [OidcProviderConfig.pkce] is enabled) the PKCE `code_challenge`, and setting the cookie that
+ *   ties the login to this browser (see [cz.pizavo.omnisign.auth.setLoginFlowCookie]).
  *
  *   A browser app additionally passes `?returnTo=…&handoffChallenge=…` here to ask for the
  *   hand-off described below; [cz.pizavo.omnisign.plugins.configureAuthentication] parks them
  *   against this flow's `state`.
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
- *   Resolves the user identity, preferring the address the verified id_token names (see
+ *   Ktor answers `401` before this handler runs, without exchanging the code, when the `state`
+ *   is not one this server issued within the login flow's lifetime or the browser lacks the
+ *   cookie the redirect set for it, so a login completes only in the browser that started it
+ *   (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
+ *   identity, preferring the address the verified id_token names (see
  *   [withIdToken]), and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
  *   for an address outside `allowedEmailDomains`, `403 EMAIL_NOT_VERIFIED` under a concrete
  *   list for one the IdP does not vouch for (see [isEmailVerificationAccepted]), and
@@ -51,7 +56,9 @@ private val logger = KotlinLogging.logger {}
  *   [RefreshTokenStore]).
  *
  *   How it answers depends on who asked. A plain hit — an API client or an operator testing
- *   the flow by hand — gets [TokenResponse] as JSON. A hit that
+ *   the flow by hand — gets [TokenResponse] as JSON, and no refresh cookie: a browser gets that
+ *   cookie only from `/auth/exchange` and `/auth/refresh`, which the app calls with script, and
+ *   never from an address a link can lead it to. A hit that
  *   began with a `returnTo` gets a `302` back to that page carrying a single-use hand-off
  *   code, because a single-page app cannot read a JSON body the browser navigated to. The
  *   tokens themselves are deliberately not what travels: a URL is logged, remembered, and
@@ -68,7 +75,8 @@ private val logger = KotlinLogging.logger {}
  *   principal and reject every login with `401 OAUTH_FAILED`.
  *
  * - `POST /auth/exchange` — accepts an [ExchangeCodeRequest] and redeems a hand-off code for
- *   a real session, answering exactly as the callback's JSON branch would. Rejects with
+ *   a real session, answering with the same [TokenResponse] as the callback's JSON branch and
+ *   setting the refresh cookie as well. Rejects with
  *   `401 INVALID_HANDOFF_CODE` when the code is unknown / expired / already-redeemed / not
  *   bound to the presented verifier, `400 MISSING_HANDOFF_CODE` on a malformed body, and
  *   `503 AUTH_NOT_CONFIGURED` when the server configuration has no `auth` section.
@@ -270,7 +278,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     if (loginRequest == null) {
                         respondWithTokens(
                             call, identity.principal, jwtService, refreshTokenStore,
-                            config.session, secureCookies,
+                            config.session, refreshCookie = false, secureCookies = secureCookies,
                         )
                         return@get
                     }
@@ -382,7 +390,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            respondWithTokens(call, principal, jwtService, refreshTokenStore, config.session, secureCookies)
+            respondWithTokens(
+                call, principal, jwtService, refreshTokenStore, config.session,
+                refreshCookie = true, secureCookies = secureCookies,
+            )
         }
 
         post("/exchange") {
@@ -423,7 +434,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            respondWithTokens(call, principal, jwtService, refreshTokenStore, config.session, secureCookies)
+            respondWithTokens(
+                call, principal, jwtService, refreshTokenStore, config.session,
+                refreshCookie = true, secureCookies = secureCookies,
+            )
         }
 
         post("/logout") {
@@ -519,8 +533,8 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
 }
 
 /**
- * Mint a fresh access + refresh token pair for [principal], set the refresh cookie, and write
- * a [TokenResponse] JSON body to [call].
+ * Mint a fresh access + refresh token pair for [principal], set the refresh cookie when
+ * [refreshCookie] asks for it, and write a [TokenResponse] JSON body to [call].
  *
  * The refresh token is persisted in [refreshTokenStore] with TTL
  * [cz.pizavo.omnisign.config.SessionConfig.refreshTokenLifetimeSeconds]; the access token
@@ -530,8 +544,9 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * [RefreshTokenStore.consume], whose `authTime` is the original SSO authentication instant
  * (preserved across rotation).
  *
- * The refresh token goes out through **both** channels, every time, and that is load-bearing
- * rather than belt-and-braces. The two channels serve different clients and different moments:
+ * Wherever a browser app may be the caller, the refresh token goes out through **both**
+ * channels, and that is load-bearing rather than belt-and-braces. The two channels serve
+ * different clients and different moments:
  *
  * - The **body** is what a non-browser client reads, and what a browser app holds in memory to
  *   refresh with while the page is alive. It is also the only channel that works at all for an
@@ -547,6 +562,13 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * copy held by the tab that refreshed last. That tab's web client then refreshes once more without
  * a body, so this route reads the cookie (see `WebAuthApi.refresh` in the web client).
  *
+ * The callback's JSON answer is the exception and carries the body alone. No browser app reads
+ * it, since the app logs in through the hand-off, and a session cookie set on an address a
+ * browser can be led to is what login CSRF plants.
+ *
+ * @param refreshCookie Whether to set the refresh cookie as well: `true` for `/auth/exchange`
+ *   and `/auth/refresh`, which the app calls with script, and `false` for the callback's JSON
+ *   answer.
  * @param secureCookies Whether the refresh cookie carries `Secure` — see [setRefreshCookie].
  */
 private suspend fun respondWithTokens(
@@ -555,11 +577,12 @@ private suspend fun respondWithTokens(
     jwtService: JwtSessionService,
     refreshTokenStore: RefreshTokenStore,
     sessionConfig: cz.pizavo.omnisign.config.SessionConfig,
+    refreshCookie: Boolean,
     secureCookies: Boolean,
 ) {
     val jwt = jwtService.issue(principal)
     val refresh = refreshTokenStore.issue(principal, sessionConfig.refreshTokenLifetimeSeconds.seconds)
-    call.response.setRefreshCookie(refresh.token, secureCookies)
+    if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(
             token = jwt,

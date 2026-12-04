@@ -107,7 +107,10 @@ as it always has.
 The browser never handles the identity provider's tokens itself. Clicking a provider sends it to the
 server's `/auth/redirect/{provider}`, which bounces to the IdP (Google, Microsoft Entra, eduID.cz, …);
 once the user authenticates, the server redirects back to the app with a **one-time hand-off code**,
-which the app exchanges for a short-lived session. The access token lives only in the tab's memory,
+which the app exchanges for a short-lived session. The server accepts the IdP's answer only from the
+browser that started the sign-in, which it recognizes by a cookie it sets at `/auth/redirect/{provider}`
+and lets the browser send to that provider's callback alone, so a sign-in has to start and finish in
+the same browser, with cookies allowed for the server. The access token lives only in the tab's memory,
 and an `HttpOnly` refresh cookie scoped to `/auth/refresh` lets a page reload resume the session
 without another trip to the IdP. Closing the **browser** ends the session: the refresh cookie carries
 no `Max-Age`, so it is dropped when the browser exits. Closing just the tab does not — reopening the

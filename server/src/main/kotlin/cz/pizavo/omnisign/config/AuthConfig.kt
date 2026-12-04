@@ -57,7 +57,8 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *   only for loopback hosts, so a development origin works and a production one cannot be
  *   downgraded by a typo. Rejected at startup otherwise ([validateAuthConfig]).
  * @property oauthStateSecret HMAC key used to sign and verify the OAuth2 `state` parameter
- *   on the authorization-code callback (CSRF protection for the login flow). Must be at
+ *   on the authorization-code callback, so that the callback accepts only a `state` this server
+ *   issued (a login cookie ties it to the browser, see `configureAuthentication`). Must be at
  *   least 64 bytes (512 bits). Typically declared via env-var substitution:
  *   `oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"`. It is required whenever an OIDC
  *   provider is configured: the `NonceManager` binding resolves it with `requireNotNull` and
