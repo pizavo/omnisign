@@ -26,7 +26,10 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 	
 	private val draftName by argument(help = "Draft name")
 	private val tspName by option("--name", "-n", help = "Official name of the TSP").required()
-	private val tradeName by option("--trade-name", help = "Optional trade/brand name of the TSP; an empty value clears it")
+	private val tradeName by option(
+		"--trade-name",
+		help = "Optional trade/brand name of the TSP; an empty value clears it",
+	)
 	private val infoUrl by option("--info-url", help = "URL pointing to the TSP's information page or registration")
 	private val street by option("--street", help = "TSP street address (ETSI TS 119612 clause 5.4.4)")
 	private val locality by option("--locality", help = "TSP town or city")
