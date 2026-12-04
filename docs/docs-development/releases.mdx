@@ -211,7 +211,7 @@ supports:
 ```
 
 The CLI uses its own per-format tasks (`:cli:jpackageDeb`, `:cli:jpackageWinMsi`, `:cli:jpackageDmg`,
-and so on). The server and web releases each need only one Linux runner: `release-server.yml` runs
+and so on). The server and web releases need only Linux runners: `release-server.yml` runs
 `:server:buildFatJar`, attaches `server/build/libs/*-all.jar` to the release, **and** builds
 `server/Dockerfile` and pushes it to `ghcr.io/<owner>/omnisign-server`, tagged with the version plus
 `latest` for non-pre-releases; `release-web.yml` runs `:composeApp:wasmJsBrowserDistribution` and
