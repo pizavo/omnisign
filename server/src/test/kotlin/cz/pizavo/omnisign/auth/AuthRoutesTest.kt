@@ -1157,6 +1157,34 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	test("behind a TLS-terminating proxy the callback clears the __Host- cookie of the login it accepts") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig()).copy(
+							proxy = ProxyConfig(enabled = true, trusted = listOf("127.0.0.1")),
+						),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(OCTOCAT_USER_INFO),
+					)
+				}
+				val client = createClient { followRedirects = false }
+				val state = startLogin(client)
+				val cookieName = loginFlowCookieName(state, secure = true)
+
+				val callback = finishLoginWithCookie(client, state, cookieName)
+
+				callback.status shouldBe HttpStatusCode.OK
+				val cleared = callback.headers.getAll(HttpHeaders.SetCookie).orEmpty()
+					.single { it.startsWith("$cookieName=") }
+				cleared shouldContain "Max-Age=0"
+				cleared shouldContain "Secure"
+				cleared shouldContain Regex("(^|; )Path=/(;|$)")
+			}
+		}
+	}
+
 	test("OIDC callback refuses a state from a login another browser started, before exchanging its code") {
 		withTempSessionsDb { tempDb ->
 			testApplication {
