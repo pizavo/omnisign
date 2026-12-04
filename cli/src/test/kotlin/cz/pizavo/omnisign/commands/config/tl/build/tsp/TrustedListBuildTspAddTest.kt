@@ -223,6 +223,32 @@ class TrustedListBuildTspAddTest : FunSpec({
 		tsp shouldBe stored.copy(address = null)
 	}
 
+	test("drops a stored address once the options given empty every part of it, rather than keep a hollow one") {
+		val streetOnly = TrustedListAddress(
+			streetAddress = "Technicka 2",
+			locality = "",
+			countryName = "",
+			electronicAddress = "",
+		)
+
+		val tsp = addTsp("--name", "TSP", "--street", "", providers = listOf(stored.copy(address = streetOnly)))
+
+		tsp.address shouldBe null
+
+		val emptied = addTsp(
+			"--name", "TSP",
+			"--street", "",
+			"--locality", "",
+			"--country", "",
+			"--state", "",
+			"--postal-code", "",
+			"--electronic-address", "",
+			providers = listOf(stored),
+		)
+
+		emptied shouldBe stored.copy(address = null)
+	}
+
 	test("says in its help that it also updates a provider the draft already has") {
 		val result = Omnisign().test(listOf("config", "tl", "build", "tsp", "add", "--help"))
 

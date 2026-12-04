@@ -45,9 +45,10 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 		"Add a Trust Service Provider to a draft, or update the one of that name; options left out keep their values"
 
 	/**
-	 * Assemble the supplied address options over [existing], the address the provider already has. [existing] stays
-	 * as it is when no address option was given, and also when the provider has no address and every option given is
-	 * empty, since there is then nothing to set or clear.
+	 * Assemble the supplied address options over [existing], the address the provider already has, or return
+	 * [existing] as it is when no address option was given. An address whose every part is left empty is no address,
+	 * so the result is then `null` rather than a hollow address, whether the provider had none and was given only
+	 * empty values or the values given emptied every part it had.
 	 *
 	 * A partially supplied address is kept rather than rejected here: the draft is an in-progress
 	 * definition, and [cz.pizavo.omnisign.domain.port.TrustedListCompilerPort] names every gap when
@@ -55,8 +56,8 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 	 */
 	private fun address(existing: TrustedListAddress?): TrustedListAddress? {
 		val given = listOfNotNull(street, locality, country, stateOrProvince, postalCode, electronicAddress)
-		if (given.isEmpty() || (existing == null && given.all { it.isBlank() })) return existing
-		return TrustedListAddress(
+		if (given.isEmpty()) return existing
+		val address = TrustedListAddress(
 			streetAddress = street ?: existing?.streetAddress ?: "",
 			locality = locality ?: existing?.locality ?: "",
 			countryName = country ?: existing?.countryName ?: "",
@@ -64,6 +65,10 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 			postalCode = optional(postalCode, existing?.postalCode),
 			electronicAddress = electronicAddress ?: existing?.electronicAddress ?: "",
 		)
+		val parts = with(address) {
+			listOfNotNull(streetAddress, locality, countryName, stateOrProvince, postalCode, electronicAddress)
+		}
+		return address.takeIf { parts.any { it.isNotBlank() } }
 	}
 
 	/**
