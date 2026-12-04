@@ -725,7 +725,7 @@ Register custom ETSI Trusted List sources for signature validation.
 | `config tl build create <name>`                                      | Guided interactive wizard to build a complete trusted list draft |
 | `config tl build list`                                               | List all stored TL builder drafts                                |
 | `config tl build show <name>`                                        | Show the contents of an existing draft                           |
-| `config tl build tsp add <draft> <tsp-name>`                         | Add a Trust Service Provider to a draft                          |
+| `config tl build tsp add <draft> <tsp-name>`                         | Add a Trust Service Provider to a draft, or update one           |
 | `config tl build tsp remove <draft> <tsp-name>`                      | Remove a TSP from a draft                                        |
 | `config tl build service add <draft> <tsp-name>`                     | Add a trust service to a TSP in a draft                          |
 | `config tl build service remove <draft> <tsp-name> <service-name>`   | Remove a service from a TSP                                      |

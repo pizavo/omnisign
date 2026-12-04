@@ -323,6 +323,27 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		saved.captured.tlDrafts["d1"]?.trustServiceProviders?.first()?.services?.shouldBeEmpty()
 	}
 
+	test("upsertTsp replaces a TSP in its place among the draft's providers and adds a new one after them") {
+		val existing = baseConfig.copy(
+			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"), tsp("tsp-b"), tsp("tsp-c"))))
+		)
+		coEvery { configRepository.getCurrentConfig() } returns existing
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsertTsp("d1", tsp("tsp-b", listOf(service("s1")))).shouldBeRight()
+		saved.captured.tlDrafts["d1"]?.trustServiceProviders shouldBe
+				listOf(tsp("tsp-a"), tsp("tsp-b", listOf(service("s1"))), tsp("tsp-c"))
+
+		useCase.upsertTsp("d1", tsp("tsp-a", listOf(service("s1")))).shouldBeRight()
+		saved.captured.tlDrafts["d1"]?.trustServiceProviders shouldBe
+				listOf(tsp("tsp-a", listOf(service("s1"))), tsp("tsp-b"), tsp("tsp-c"))
+
+		useCase.upsertTsp("d1", tsp("tsp-d")).shouldBeRight()
+		saved.captured.tlDrafts["d1"]?.trustServiceProviders?.map { it.name } shouldBe
+				listOf("tsp-a", "tsp-b", "tsp-c", "tsp-d")
+	}
+
 	test("upsertTsp returns error for unknown draft") {
 		coEvery { configRepository.getCurrentConfig() } returns baseConfig
 
