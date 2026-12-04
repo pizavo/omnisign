@@ -2,10 +2,43 @@ package cz.pizavo.omnisign.data.util
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DERBitString
+import org.bouncycastle.asn1.DERIA5String
+import org.bouncycastle.asn1.DEROctetString
+import org.bouncycastle.asn1.DERPrintableString
+import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERSet
+import org.bouncycastle.asn1.DERTaggedObject
+import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.x500.X500NameBuilder
+import org.bouncycastle.asn1.x500.style.BCStyle
+import org.bouncycastle.asn1.x509.CRLDistPoint
+import org.bouncycastle.asn1.x509.CertificatePolicies
+import org.bouncycastle.asn1.x509.DisplayText
+import org.bouncycastle.asn1.x509.DistributionPoint
+import org.bouncycastle.asn1.x509.DistributionPointName
+import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.PolicyInformation
+import org.bouncycastle.asn1.x509.PolicyQualifierId
+import org.bouncycastle.asn1.x509.PolicyQualifierInfo
+import org.bouncycastle.asn1.x509.UserNotice
+import org.bouncycastle.asn1.x509.qualified.QCStatement
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.math.BigInteger
+import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.util.Base64
+import java.util.Date
 
 /**
  * Verifies [extractCertificateDetails] against a self-signed certificate carrying
@@ -14,7 +47,11 @@ import java.util.Base64
  * against a second certificate whose common name contains a comma, covering RFC 4514 unescaping,
  * and against the e2e test PKI's CA-issued signer certificate, covering the Authority Key
  * Identifier. The first certificate's SHA-256 fingerprint is the one `openssl x509 -fingerprint
- * -sha256` prints for it.
+ * -sha256` prints for it. A certificate the spec builds, whose strings hold line breaks, covers
+ * that each such string stays on the line of its entry, and that the lines of the ASN.1 dump of an
+ * extension the extractor does not decode are separated by `\n` alone. Another, whose subject
+ * attribute and CPS qualifier hold an INTEGER where a string is expected, covers how a value that
+ * is not a string is shown.
  */
 class CertificateDetailsExtractorTest : FunSpec({
 
@@ -125,5 +162,197 @@ class CertificateDetailsExtractorTest : FunSpec({
     test("decodes the authority key identifier to the issuer's subject key identifier") {
         val authorityKeyId = extensionValue(e2eCertificateDer("signer.test.p12"), "Authority Key Identifier")
         authorityKeyId shouldBe extensionValue(e2eCertificateDer("ca.test.p12"), "Subject Key Identifier")
+    }
+
+    /**
+     * DER encoding of a self-signed certificate whose strings each hold a line break followed by text
+     * that reads like another entry: the common name, a User Principal Name `otherName` alternative
+     * name, the directory name of a CRL distribution point, the CPS and notice qualifiers of a
+     * policy, the location of a QC PDS statement, and the information of a QC type statement that is
+     * a string rather than a list of types. It also carries an extension the extractor does not
+     * decode, a SEQUENCE under the certificate-template OID `1.3.6.1.4.1.311.21.7`, which it shows as
+     * an ASN.1 dump.
+     */
+    fun craftedCertificateDer(): ByteArray {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val name = X500NameBuilder(BCStyle.INSTANCE)
+            .addRDN(BCStyle.CN, "Jan Novák\nOrganization (O): Fake Ministry")
+            .addRDN(BCStyle.C, "CZ")
+            .build()
+        val principalName = DERSequence(
+            arrayOf<ASN1Encodable>(
+                ASN1ObjectIdentifier("1.3.6.1.4.1.311.20.2.3"),
+                DERTaggedObject(true, 0, DERUTF8String("user@example.org\nDNS: bank.example")),
+            ),
+        )
+        val alternativeName = GeneralName(GeneralName.otherName, principalName)
+        val crlName = X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, "Fake CRL\nURI: http://crl.example").build()
+        val qualifiers = DERSequence(
+            arrayOf<ASN1Encodable>(
+                PolicyQualifierInfo(PolicyQualifierId.id_qt_cps, DERIA5String("https://cps.example\nNotice: Fake")),
+                PolicyQualifierInfo(
+                    PolicyQualifierId.id_qt_unotice,
+                    UserNotice(
+                        null,
+                        DisplayText(DisplayText.CONTENT_TYPE_UTF8STRING, "Line one\nCPS: https://fake.example"),
+                    ),
+                ),
+            ),
+        )
+        val pdsLocation = DERSequence(
+            arrayOf<ASN1Encodable>(
+                DERIA5String("https://pds.example\nQcType: Electronic Seal"),
+                DERPrintableString("en"),
+            ),
+        )
+        val qcStatements = DERSequence(
+            arrayOf<ASN1Encodable>(
+                QCStatement(ASN1ObjectIdentifier("0.4.0.1862.1.5"), DERSequence(pdsLocation)),
+                QCStatement(ASN1ObjectIdentifier("0.4.0.1862.1.6"), DERUTF8String("Electronic Seal\nQC: yes")),
+            ),
+        )
+        val template = DERSequence(
+            arrayOf<ASN1Encodable>(ASN1ObjectIdentifier("1.2.3.4.5"), ASN1Integer(100), ASN1Integer(0)),
+        )
+        val builder = JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.ONE,
+            Date(1_700_000_000_000),
+            Date(1_900_000_000_000),
+            name,
+            keyPair.public,
+        )
+            .addExtension(Extension.subjectAlternativeName, false, GeneralNames(alternativeName))
+            .addExtension(
+                Extension.cRLDistributionPoints,
+                false,
+                CRLDistPoint(
+                    arrayOf(
+                        DistributionPoint(
+                            DistributionPointName(GeneralNames(GeneralName(GeneralName.directoryName, crlName))),
+                            null,
+                            null,
+                        ),
+                    ),
+                ),
+            )
+            .addExtension(
+                Extension.certificatePolicies,
+                false,
+                CertificatePolicies(PolicyInformation(ASN1ObjectIdentifier("1.2.3.4"), qualifiers)),
+            )
+            .addExtension(Extension.qCStatements, false, qcStatements)
+            .addExtension(ASN1ObjectIdentifier("1.3.6.1.4.1.311.21.7"), false, template)
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+    }
+
+    test("keeps each string a certificate carries on the line of its entry, writing a line break in it as an escape") {
+        val sections = extractCertificateDetails(craftedCertificateDer())
+        val commonName = sections.first { it.title == "Subject" }.fields.first { it.label == "Common Name (CN)" }.value
+        commonName shouldBe "Jan Novák\\u000aOrganization (O): Fake Ministry"
+
+        val extensions = sections.first { it.title == "Extensions" }.fields.associate { it.label to it.value }
+        extensions["Subject Alternative Name"] shouldBe
+            "Other Name: User Principal Name: user@example.org\\u000aDNS: bank.example"
+        extensions["CRL Distribution Points"] shouldBe "CN=Fake CRL\\u000aURI: http://crl.example"
+        extensions["Certificate Policies"] shouldBe
+            "1.2.3.4\n  CPS: https://cps.example\\u000aNotice: Fake\n  Notice: Line one\\u000aCPS: https://fake.example"
+        extensions["QC Statements"] shouldBe
+            "QcPDS: https://pds.example\\u000aQcType: Electronic Seal (en)\nQcType: Electronic Seal\\u000aQC: yes"
+    }
+
+    test("separates the lines of an extension's ASN.1 dump with a line feed alone, whatever the platform's separator") {
+        val extensions = extractCertificateDetails(craftedCertificateDer())
+            .first { it.title == "Extensions" }.fields.associate { it.label to it.value }
+        val dump = extensions.getValue("1.3.6.1.4.1.311.21.7")
+        dump.lines() shouldHaveSize 4
+        dump shouldContain "Integer(100)"
+        dump shouldNotContain "\r"
+    }
+
+    /**
+     * DER encoding of a self-signed certificate with two extensions the extractor does not decode. The
+     * value of the one under the OID `1.2.3.4.8` is a SEQUENCE of a UTF8String that holds a terminal's
+     * escape sequence, a mark that reverses the text after it, line separators and line breaks before
+     * text that reads like a line of its own; an IA5String tagged `[0]` that holds a sequence setting a
+     * terminal's title; an OCTET STRING tagged `[1]` implicitly, whose bytes hold a line feed and an
+     * escape; and a SET of a BIT STRING whose bytes hold a carriage return. The value of the one under
+     * `1.2.3.4.9` is the UTF8String `plain` alone.
+     */
+    fun undecodedExtensionCertificateDer(): ByteArray {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val name = X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, "Undecoded extension").build()
+        val value = DERSequence(
+            arrayOf<ASN1Encodable>(
+                DERUTF8String("a\u001B[2Kb\u202Ec\u2028d\u0085e\u009Bf\nForged: yes\r\ng"),
+                DERTaggedObject(true, 0, DERIA5String("note\u001B]0;pwned\u0007")),
+                DERTaggedObject(false, 1, DEROctetString(byteArrayOf(0x41, 0x0A, 0x1B))),
+                DERSet(DERBitString(byteArrayOf(0x42, 0x0D))),
+            ),
+        )
+        val builder = JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.ONE,
+            Date(1_700_000_000_000),
+            Date(1_900_000_000_000),
+            name,
+            keyPair.public,
+        ).addExtension(ASN1ObjectIdentifier("1.2.3.4.8"), false, value)
+            .addExtension(ASN1ObjectIdentifier("1.2.3.4.9"), false, DERUTF8String("plain"))
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+    }
+
+    test("keeps each string in an ASN.1 dump on its element's line, writing its control characters as escapes") {
+        val lines = extensionValue(undecodedExtensionCertificateDer(), "1.2.3.4.8").lines()
+
+        lines shouldHaveSize 10
+        lines[0] shouldBe "Sequence"
+        lines[1] shouldBe
+            "    UTF8String(a\\u001b[2Kb\\u202ec\\u2028d\\u0085e\\u009bf\\u000aForged: yes\\u000d\\u000ag) "
+        lines[2] shouldBe "    Tagged [CONTEXT 0]"
+        lines[3] shouldBe "        IA5String(note\\u001b]0;pwned\\u0007) "
+        lines[4] shouldBe "    Tagged [CONTEXT 1] IMPLICIT"
+        lines[5] shouldBe "        DER Octet String[3]"
+        lines[6] shouldBe "            410a1b" + " ".repeat(62) + "A"
+        lines[7] shouldBe "    Set"
+        lines[8] shouldContain Regex("^        \\w+ Bit String\\[2, 0]$")
+        lines[9] shouldBe "            420d" + " ".repeat(64) + "B"
+    }
+
+    test("ends an ASN.1 dump whose last element is a string without the space BouncyCastle writes after it") {
+        extensionValue(undecodedExtensionCertificateDer(), "1.2.3.4.9") shouldBe "UTF8String(plain)"
+    }
+
+    /**
+     * DER encoding of a self-signed certificate whose subject holds, beside its common name, an
+     * attribute of type `1.2.3.4.6` with the INTEGER 7 as its value, and whose policy `1.2.3.4` has
+     * a CPS qualifier that is the INTEGER 7 rather than the IA5String RFC 5280 asks for.
+     */
+    fun nonStringValuesCertificateDer(): ByteArray {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val name = X500NameBuilder(BCStyle.INSTANCE)
+            .addRDN(BCStyle.CN, "Non-string values")
+            .addRDN(ASN1ObjectIdentifier("1.2.3.4.6"), ASN1Integer(7))
+            .build()
+        val policy = PolicyInformation(
+            ASN1ObjectIdentifier("1.2.3.4"),
+            DERSequence(PolicyQualifierInfo(PolicyQualifierId.id_qt_cps, ASN1Integer(7))),
+        )
+        val builder = JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.ONE,
+            Date(1_700_000_000_000),
+            Date(1_900_000_000_000),
+            name,
+            keyPair.public,
+        ).addExtension(Extension.certificatePolicies, false, CertificatePolicies(policy))
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+    }
+
+    test("shows a distinguished-name value or a CPS qualifier that is not a string as BouncyCastle writes it") {
+        val certificate = nonStringValuesCertificateDer()
+        extractCertificateDetails(certificate).first { it.title == "Subject" }.fields
+            .single { it.label == "1.2.3.4.6" }.value shouldBe "#020107"
+        extensionValue(certificate, "Certificate Policies") shouldBe "1.2.3.4\n  CPS: 7"
     }
 })

@@ -117,6 +117,14 @@ signing certificate's chain reaches no trusted list (hence the error). Pass `--d
 every certificate into its complete parsed dump — every distinguished-name component and extension —
 the terminal equivalent of the desktop app's full-certificate view.
 
+A value the report takes from the document or a certificate, such as the signer's name, a
+distinguished name, a policy notice or a message, is printed as it is, except that a line break, a
+terminal escape sequence or another control or formatting character in it is printed as a `\u`
+escape: a line break as `\u000a`. Such a character could otherwise start a line that reads like one
+of the report's own, such as a `Trust tier:` line the signature does not have, or have the terminal
+rewrite what it has already printed. With `--detailed`, a field whose value spans lines, such as the
+ASN.1 dump of an extension OmniSign does not decode, still prints each further line indented beneath it.
+
 ### Trusted list notices
 
 If one or more EU member-state trusted lists cannot be reached at validation time (e.g., due to
@@ -177,7 +185,10 @@ ran; the verdict is the report's `overallResult`, and the [exit status](#exit-co
 The `report` is the same shape the desktop and web clients produce, so a pipeline can consume any of
 them identically. Each signature carries its signing-certificate `chain` — every entry with its
 parsed `details` and `trustedVia` trust sources — and its `revocations`; each signature and timestamp
-carries `euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. When the
+carries `euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. A chain
+entry's `details` hold the text the full-certificate view shows, so a control character in a value
+the certificate holds appears there as a `\u` escape, as in the text report; every other string
+holds its value as it is. When the
 operation fails, `report` is null and `error` holds `message`, `details`, and `cause`:
 
 ```json

@@ -133,7 +133,9 @@ bottom — joined by a dashed connector and marked by role:
 
 Selecting a row shows that certificate's full parsed dump in the right pane — every field and
 extension, with readable distinguished names, key usages, certificate policies, and AIA/CRL
-distribution points. The pane is selectable, so any value can be copied.
+distribution points. The pane is selectable, so any value can be copied. A line break or another
+control character in a value the certificate holds, such as a name, shows as a `\u` escape (a line
+break as `\u000a`), so each value stays on the line of its field.
 
 #### Which certificates are already trusted
 
@@ -226,7 +228,10 @@ For `contract.pdf` the defaults are:
 The Plain Text report renders each signature's embedded signature and archival timestamps inline,
 followed by a separate **Document Timestamps** block. Both the text and JSON reports record EU-LOTL
 membership (an `EU LOTL: Yes` line, or `euLotlBacked` in JSON) on every signature and timestamp that
-has it. After selecting a format, a save dialog lets you choose the output location.
+has it. In the Plain Text report, a line break or another control character in a value taken from
+the document or a certificate, such as the signer's name, is written as a `\u` escape too, so no
+value starts a line that reads like one of the report's own. After selecting a format, a save dialog
+lets you choose the output location.
 
 ## Understanding results
 
