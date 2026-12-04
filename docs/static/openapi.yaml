@@ -983,8 +983,8 @@ paths:
       description: >-
         Revokes the presented refresh token server-side and clears the refresh cookie. Idempotent.
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
-        block it. Only a `204` means the session has ended: after a `429`, any other answer, or none,
-        the token and the cookie may still be valid, so a client should keep them and try again.
+        block it. Only a `204` means the token has been revoked and the cookie cleared: after a `429`,
+        any other answer, or none, both may still be valid, so a client should keep them and try again.
       operationId: logout
       security: []
       requestBody:

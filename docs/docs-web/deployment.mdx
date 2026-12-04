@@ -118,11 +118,11 @@ app in the same browser resumes silently from the cookie. Every tab shares that 
 reloading the app in one tab does not sign it out in the others. The server caps a session at
 `auth.session.maxSessionSeconds` (8 hours by default) regardless.
 
-Signing out ends the session on the server as well. The app waits for the server to confirm it,
-showing that the sign-out is under way, and only then returns to the sign-in screen. When the server
-cannot be reached or does not confirm it, the app says so and keeps the user signed in, because the
-refresh cookie would otherwise resume the session the next time the app opens in this browser; the
-user can try again, or close the message and carry on.
+Signing out also has the server revoke the refresh token and clear the refresh cookie. The app waits
+for the server to confirm this, showing that the sign-out is under way, and only then returns to the
+sign-in screen. When the server cannot be reached or does not confirm it, the app says so and keeps
+the user signed in, because the refresh cookie would otherwise resume the session the next time the
+app opens in this browser; the user can try again, or close the message and carry on.
 
 Three server settings make this work:
 
