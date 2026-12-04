@@ -10,14 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
  * The boot sequence seeds it once with the resolved session outcome; thereafter it is the single
  * switch that swaps the composition between the [App][cz.pizavo.omnisign.App] and the login screen
  * **in place, without a page reload**. Two paths flip it to `false`: the reactive-refresh
- * interceptor when a mid-session refresh comes back [RefreshOutcome.SessionOver], and an explicit
- * sign-out. Because the switch is a [StateFlow] the running composition reacts on the spot, so
- * neither path has to reload the page to reach the login screen.
+ * interceptor when a mid-session refresh comes back [RefreshOutcome.SessionOver], and a sign-out
+ * the server has confirmed. Because the switch is a [StateFlow] the running composition reacts on
+ * the spot, so neither path has to reload the page to reach the login screen.
  *
  * Token lifecycle is deliberately *not* this class's concern: [WebAuthState] owns the tokens, and
  * whoever flips the flag also disposes of them as its case requires — the interceptor drops the
- * now-dead pair, while sign-out leaves them in place for the background `/auth/logout` call to
- * revoke server-side and clear.
+ * now-dead pair, while a sign-out flips it only after [WebAuthApi.logout] has had the server revoke
+ * the session and has cleared them.
  */
 class WebSessionState {
 

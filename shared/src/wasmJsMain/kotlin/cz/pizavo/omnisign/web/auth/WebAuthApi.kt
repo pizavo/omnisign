@@ -15,6 +15,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
@@ -33,7 +35,7 @@ import kotlin.time.Duration.Companion.seconds
  * client is configured to hand back the response instead of throwing.
  *
  * Every successful call writes the fresh token pair, and the user it belongs to, into
- * [authState]; [logout] clears it.
+ * [authState]; [logout] clears it once the server has confirmed the sign-out.
  *
  * @param client A bare Ktor client anchored at the server base URL with JSON negotiation, no
  *   `Authorization` default, and `expectSuccess = false`.
@@ -51,6 +53,12 @@ class WebAuthApi(
      * cookie straight away instead of spending a request on an answer already known.
      */
     private var refusedToken: String? = null
+
+    /**
+     * Held by a refresh or a sign-out while it talks to the server, so that the two never run at
+     * the same time.
+     */
+    private val sessionLock = Mutex()
 
     /**
      * List the identity providers the server offers for login.
@@ -110,85 +118,97 @@ class WebAuthApi(
      * The refresh runs to the end even when the calling coroutine is cancelled: once the server
      * has rotated the token, dropping its answer would leave this tab holding a spent one. Each
      * request gives up after `requestTimeout` instead, because a refresh that cannot be cancelled
-     * holds back every other refresh while it runs.
+     * holds back every other refresh, and any sign-out, while it runs.
      *
-     * An answer is adopted only while this tab still holds the token the refresh started from.
-     * A tab signed out in the meantime ([logout] clears the tokens first) keeps nothing and does
-     * not try the cookie; the session the server issued anyway is revoked, since its cookie could
-     * otherwise outlive the sign-out and resume the session at the next reload.
+     * A refresh and a sign-out never talk to the server at the same time: whichever comes second
+     * waits for the first to finish, and a refresh that waited goes by what the tab holds when its
+     * turn comes. When a sign-out has cleared the tokens it started from, it ends the session
+     * without a request, rather than resume from the cookie whatever session another tab may have
+     * started since; when the tab holds other tokens by then, such as those another refresh
+     * obtained, it counts as refreshed.
      *
      * @return [RefreshOutcome.Refreshed] with [authState] repopulated on success;
      *   [RefreshOutcome.SessionOver] when the server answers `401` (unknown / expired / rotated-away
      *   token, or the session cap is exceeded) and the cookie holds no session of the same user, when
-     *   a refresh without a body finds no cookie (`400`), or when the tab was signed out meanwhile;
-     *   [RefreshOutcome.TransientError] when the server is unreachable, answers too late or answers
-     *   otherwise — the session may still be valid, so the caller should surface a retryable error
-     *   rather than sign the user out.
+     *   a refresh without a body finds no cookie (`400`), or when the tab was signed out while the
+     *   refresh waited; [RefreshOutcome.TransientError] when the server is unreachable, answers too
+     *   late or answers otherwise — the session may still be valid, so the caller should surface a
+     *   retryable error rather than sign the user out.
      */
     suspend fun refresh(): RefreshOutcome = withContext(NonCancellable) {
         val heldToken = authState.refreshToken
         val heldUser = authState.user
-        val outcome = if (heldToken != null && heldToken == refusedToken) {
-            RefreshOutcome.SessionOver
-        } else {
-            refreshOnce(heldToken, heldToken) { true }
-        }
-        when {
-            heldToken == null || outcome != RefreshOutcome.SessionOver -> outcome
-            authState.refreshToken != heldToken -> RefreshOutcome.SessionOver
-            else -> {
-                refusedToken = heldToken
-                refreshOnce(token = null, heldToken) { user -> heldUser != null && user.isSameUserAs(heldUser) }
+        sessionLock.withLock {
+            when (authState.refreshToken) {
+                heldToken -> refreshFrom(heldToken, heldUser)
+                null -> RefreshOutcome.SessionOver
+                else -> RefreshOutcome.Refreshed
             }
         }
     }
 
     /**
-     * Revoke the session server-side and clear the local tokens.
+     * Revoke the session server-side and, once the server has confirmed it, clear the local tokens.
      *
-     * The local [authState] is cleared first, before the server is told, so that no refresh can
-     * start from it meanwhile and one already running does not adopt its answer (see [refresh]).
-     * The network call is best-effort: the UI returns to the login screen regardless. Sends the
-     * refresh token in the body because the cookie is not scoped to `/auth/logout`.
+     * Sends the refresh token in the body because the cookie is not scoped to `/auth/logout`. Only
+     * the server's `204` confirms the sign-out: by then it has deleted the refresh token and cleared
+     * the refresh cookie. Any other answer, such as a `429` from its rate limiter, or none at all may
+     * leave both alive, and the cookie would then resume the session the next time the app is opened
+     * in this browser. The tab therefore keeps its tokens until the server has confirmed: a sign-out
+     * that fails leaves it signed in, as it still is on the server, and free to try again.
+     *
+     * A sign-out that starts while a refresh is under way waits for it (see [refresh]), and then
+     * revokes the session the refresh left this tab holding. Like a refresh, it runs to the end even
+     * when the calling coroutine is cancelled, and gives up after `requestTimeout`.
+     *
+     * @return `true` when the server confirmed the sign-out and the tokens are cleared; `false` when
+     *   it did not, and the tab is still signed in.
      */
-    suspend fun logout() {
-        val token = authState.refreshToken
-        authState.clear()
-        postToken("auth/logout", token)
+    suspend fun logout(): Boolean = withContext(NonCancellable) {
+        sessionLock.withLock {
+            val confirmed = postToken("auth/logout", authState.refreshToken)?.status == HttpStatusCode.NoContent
+            if (confirmed) authState.clear()
+            confirmed
+        }
     }
 
     /**
-     * Post one refresh and store the pair it returns when [accept] takes the user it names and
-     * this tab still holds [heldToken].
+     * Refresh the session this tab holds, as [refresh] describes, while holding [sessionLock].
+     *
+     * @param heldToken The refresh token this tab holds, or `null` to resume the cookie's session.
+     * @param heldUser The user [heldToken] belongs to, the only one whose session the cookie may
+     *   resume when the server refuses [heldToken].
+     */
+    private suspend fun refreshFrom(heldToken: String?, heldUser: SessionResponse?): RefreshOutcome {
+        val outcome = if (heldToken != null && heldToken == refusedToken) {
+            RefreshOutcome.SessionOver
+        } else {
+            refreshOnce(heldToken) { true }
+        }
+        if (heldToken == null || outcome != RefreshOutcome.SessionOver) return outcome
+        refusedToken = heldToken
+        return refreshOnce(token = null) { user -> heldUser != null && user.isSameUserAs(heldUser) }
+    }
+
+    /**
+     * Post one refresh and store the pair it returns when [accept] takes the user it names.
      *
      * @param token The refresh token to send in the body, or `null` to send none, so the server
      *   reads the cookie.
-     * @param heldToken The refresh token this tab held when the refresh began. A pair that comes
-     *   back once the tab holds another, or none, is revoked rather than stored.
      * @param accept Whether the session the server hands back may replace the one this tab holds.
      * @return What this attempt alone says about the session; a `400` counts as the end of it only
      *   without a body, since only then does it mean the server found no cookie either.
      */
-    private suspend fun refreshOnce(
-        token: String?,
-        heldToken: String?,
-        accept: (SessionResponse) -> Boolean,
-    ): RefreshOutcome {
+    private suspend fun refreshOnce(token: String?, accept: (SessionResponse) -> Boolean): RefreshOutcome {
         val response = postToken("auth/refresh", token) ?: return RefreshOutcome.TransientError
         return when (response.status) {
             HttpStatusCode.OK -> {
                 val tokens = readTokens(response) ?: return RefreshOutcome.TransientError
-                when {
-                    !accept(tokens.user) -> RefreshOutcome.SessionOver
-                    authState.refreshToken != heldToken -> {
-                        postToken("auth/logout", tokens.refreshToken)
-                        RefreshOutcome.SessionOver
-                    }
-
-                    else -> {
-                        store(tokens)
-                        RefreshOutcome.Refreshed
-                    }
+                if (accept(tokens.user)) {
+                    store(tokens)
+                    RefreshOutcome.Refreshed
+                } else {
+                    RefreshOutcome.SessionOver
                 }
             }
 

@@ -4,4 +4,8 @@
 	<string name="login_no_providers">This server has no interactive sign-in method configured. Contact the operator.</string>
 	<string name="login_failed">Sign-in could not be completed. Please try again.</string>
 	<string name="logout_button">Sign out</string>
+	<string name="logout_in_progress">Signing out…</string>
+	<string name="logout_failed_title">Sign-out failed</string>
+	<string name="logout_failed_text">The server did not confirm the sign-out, so you are still signed in, and the app opened again in this browser would carry on with your session. Try again in a moment.</string>
+	<string name="logout_retry">Try again</string>
 </resources>

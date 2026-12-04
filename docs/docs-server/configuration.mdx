@@ -226,8 +226,8 @@ response reflects the caller's own `Origin` back instead of emitting a literal `
 
 ### `rateLimiting`
 
-Per-IP token-bucket limits for `/auth/*` and the API routes. Omit to disable. See
-[Security → Rate limiting](security#rate-limiting).
+Per-IP token-bucket limits for `/auth/*` (`auth`) and for the API routes and sign-out (`api`). Omit
+to disable. See [Security → Rate limiting](security#rate-limiting).
 
 ```yaml
 rateLimiting:

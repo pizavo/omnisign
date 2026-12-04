@@ -9,9 +9,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.branding.LocalOrganizationName
 import cz.pizavo.omnisign.ui.layout.IslandLayout
+import cz.pizavo.omnisign.ui.layout.SignOutDialog
 import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import cz.pizavo.omnisign.ui.platform.LocalTitleBarDarkControls
@@ -19,6 +21,7 @@ import cz.pizavo.omnisign.ui.platform.loadUiPreferences
 import cz.pizavo.omnisign.ui.platform.saveFormatPreference
 import cz.pizavo.omnisign.ui.platform.saveLanguagePreference
 import cz.pizavo.omnisign.ui.platform.saveThemePreference
+import cz.pizavo.omnisign.ui.viewmodel.SignOutViewModel
 
 /**
  * Root composable for the OmniSign application.
@@ -51,12 +54,15 @@ import cz.pizavo.omnisign.ui.platform.saveThemePreference
  *   only; `null` on desktop), provided through [LocalOrganizationName]. It is combined with the server
  *   operator's label (from the capabilities) and the fixed OmniSign name to compose the title, so the
  *   toolbar logo tooltip and the no-document branding block read the same de-duplicated chain.
- * @param onLogout Sign-out action wired to the toolbar's sign-out button (web only, and only when the
- *   server has auth enabled). `null` — the default and the desktop value — hides the button.
+ * @param onLogout Signs the user out, returning `true` once the server has ended the session, by which
+ *   time the caller has taken the user out of the app, and `false` when the server did not confirm
+ *   it and the user is still signed in. It backs the toolbar's sign-out button (web only, and only
+ *   when the server has auth enabled), and a [SignOutDialog] shows it under way and any failure.
+ *   `null` — the default and the desktop value — hides the button.
  */
 @Composable
 @Preview
-fun App(organizationName: String? = null, onLogout: (() -> Unit)? = null) {
+fun App(organizationName: String? = null, onLogout: (suspend () -> Boolean)? = null) {
     val systemDark = isSystemInDarkTheme()
     val initialPreferences = remember { loadUiPreferences() }
     var isDarkTheme by remember { mutableStateOf(initialPreferences.isDark ?: systemDark) }
@@ -74,6 +80,7 @@ fun App(organizationName: String? = null, onLogout: (() -> Unit)? = null) {
         LocalOrganizationName provides organizationName,
     ) {
         LumoTheme(isDarkTheme = isDarkTheme) {
+            val signOutViewModel = onLogout?.let { signOut -> viewModel { SignOutViewModel(signOut) } }
             IslandLayout(
                 isDarkTheme = isDarkTheme,
                 onToggleTheme = {
@@ -88,12 +95,20 @@ fun App(organizationName: String? = null, onLogout: (() -> Unit)? = null) {
                     saveLanguagePreference(tag)
                     saveFormatPreference(fmt)
                 },
-                onLogout = onLogout,
+                onLogout = signOutViewModel?.let { it::start },
                 modifier = Modifier
                     .fillMaxSize()
                     .background(LumoTheme.colors.background)
                     .safeContentPadding(),
             )
+            if (signOutViewModel != null) {
+                val signOutStatus by signOutViewModel.status.collectAsState()
+                SignOutDialog(
+                    status = signOutStatus,
+                    onRetry = signOutViewModel::start,
+                    onDismiss = signOutViewModel::dismiss,
+                )
+            }
         }
     }
 }

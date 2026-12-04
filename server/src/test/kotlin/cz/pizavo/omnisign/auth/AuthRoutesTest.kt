@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ProxyConfig
+import cz.pizavo.omnisign.config.RateLimitConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
@@ -2115,6 +2116,25 @@ class AuthRoutesTest : FunSpec({
 				setCookie.shouldNotBeNull()
 				setCookie shouldContain "omnisign_refresh="
 				setCookie shouldContain "Max-Age=0"
+			}
+		}
+	}
+
+	test("POST /auth/logout counts against the api rate-limit zone, so a spent auth zone does not block it") {
+		withTempSessionsDb {
+			testApplication {
+				val limits = RateLimitConfig(
+					auth = RateLimitConfig.Zone(limit = 1, refillPeriodSeconds = 3600),
+					api = RateLimitConfig.Zone(limit = 2, refillPeriodSeconds = 3600),
+				)
+				application { module(authTestConfig(authConfig).copy(rateLimiting = limits), authTestSecrets()) }
+
+				client.post("/auth/refresh").status shouldBe HttpStatusCode.BadRequest
+				client.post("/auth/refresh").status shouldBe HttpStatusCode.TooManyRequests
+
+				client.post("/auth/logout").status shouldBe HttpStatusCode.NoContent
+				client.post("/auth/logout").status shouldBe HttpStatusCode.NoContent
+				client.post("/auth/logout").status shouldBe HttpStatusCode.TooManyRequests
 			}
 		}
 	}

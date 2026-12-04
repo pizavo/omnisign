@@ -58,10 +58,11 @@ import org.koin.mp.KoinPlatform
  *     [cz.pizavo.omnisign.ui.viewmodel.CapabilitiesViewModel] re-fetches capabilities to narrow the
  *     visible affordances (hiding Sign / Timestamp or the validation panel) to what the server
  *     allows and to pick up the now-authenticated profile list. Because the switch is reactive, both
- *     an explicit sign-out and a mid-session refresh that returns
+ *     a sign-out and a mid-session refresh that returns
  *     [cz.pizavo.omnisign.web.auth.RefreshOutcome.SessionOver] fall back to the login screen in
- *     place, with no page reload; sign-out flips the state at once and revokes server-side in the
- *     background.
+ *     place, with no page reload. A sign-out does so only once the server has confirmed it; until
+ *     then the app shows it under way, and when the server does not confirm, the user stays signed
+ *     in and can try again.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
@@ -89,11 +90,8 @@ fun main() {
         val sessionState = koin.get<WebSessionState>()
         val session = if (webAuthApi != null) establishSession(webAuthApi) else SessionOutcome(authenticated = true)
         sessionState.set(session.authenticated)
-        val onLogout: (() -> Unit)? = webAuthApi?.let { api ->
-            {
-                sessionState.set(false)
-                CoroutineScope(Dispatchers.Default).launch { api.logout() }
-            }
+        val onLogout: (suspend () -> Boolean)? = webAuthApi?.let { api ->
+            suspend { api.logout().also { confirmed -> if (confirmed) sessionState.set(false) } }
         }
 
         ComposeViewport {

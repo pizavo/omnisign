@@ -46,10 +46,11 @@ Set this to your web frontend's origin(s) before deployment.
 ## Rate limiting
 
 `rateLimiting` applies per-IP token buckets to the `/auth/*` routes (`auth`) and the operational API
-(`api`); system routes are never limited. Defaults are 20 requests / 60 s for `auth` and 200 / 60 s
-for `api`; over-quota requests get `429 Too Many Requests` with `Retry-After`. Omit the block to
-disable. Behind a proxy, client IPs are taken from `X-Forwarded-For` only for connections from a
-[trusted proxy](#reverse-proxy).
+(`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`, so
+sign-ins that use up the `auth` quota of an address cannot keep its users from signing out. Defaults
+are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
+`429 Too Many Requests` with `Retry-After`. Omit the block to disable. Behind a proxy, client IPs
+are taken from `X-Forwarded-For` only for connections from a [trusted proxy](#reverse-proxy).
 
 ## Reverse proxy
 

@@ -95,21 +95,13 @@ private val logger = KotlinLogging.logger {}
  *   neither channel carries one, `503 AUTH_NOT_CONFIGURED` when the server configuration has
  *   no `auth` section.
  *
- * - `POST /auth/logout` — accepts a [RefreshTokenRequest] body, deletes that token from the
- *   store, and clears the refresh cookie. Idempotent — always returns `204 No Content`.
- *   Takes the token from the body, not the cookie: the cookie is scoped to `/auth/refresh`, so
- *   the browser does not send it here. A client still holding its refresh token — an API client,
- *   or a browser tab that has not been reloaded since its last issue/refresh — revokes
- *   server-side and clears its cookie in one call. A browser reloaded since its last refresh has
- *   lost the in-memory token and can only clear its own cookie; that session's refresh-token row
- *   then lingers until it expires or [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds]
- *   elapses. Closing that gap is a client concern (refresh first, then log out with the fresh
- *   token), not a server one — widening the cookie's path to reach `/auth/logout` would hand the
- *   credential to more endpoints than need it, which is the opposite of what the scope is for.
+ * `POST /auth/logout` is mounted by [logoutRoute] instead, so that the routing can count it against
+ * another rate-limit zone.
  *
- * `/auth/login`, `/auth/refresh`, `/auth/exchange`, `/auth/logout`, and the callbacks are
- * mounted unconditionally so clients can authenticate (or end their session) without a JWT.
- * `/auth/session` is the only route that requires a valid Bearer JWT.
+ * `/auth/login`, `/auth/refresh`, `/auth/exchange`, and the callbacks are mounted
+ * unconditionally so clients can authenticate without a JWT, as is [logoutRoute]'s
+ * `/auth/logout`, so that they can end their session without one. `/auth/session` is the only
+ * route that requires a valid Bearer JWT.
  *
  * @param config Root authentication configuration, or `null` when auth is disabled.
  * @param secureCookies Whether the refresh cookie is marked `Secure`; `true` whenever the
@@ -439,15 +431,43 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 refreshCookie = true, secureCookies = secureCookies,
             )
         }
+    }
+}
 
-        post("/logout") {
-            val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-            if (request != null && request.refreshToken.isNotBlank()) {
-                refreshTokenStore.delete(request.refreshToken)
-            }
-            call.response.clearRefreshCookie(secureCookies)
-            call.respond(HttpStatusCode.NoContent)
+/**
+ * Mount `POST /auth/logout`, which [authRoutes] leaves out so that the routing can count it against
+ * the `api` rate-limit zone rather than `auth`.
+ *
+ * Accepts a [RefreshTokenRequest] body, deletes that token from the store, and clears the refresh
+ * cookie. Idempotent — always returns `204 No Content`. Takes the token from the body, not the
+ * cookie: the cookie is scoped to `/auth/refresh`, so the browser does not send it here. A client
+ * still holding its refresh token — an API client, or a browser tab that has not been reloaded since
+ * its last issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded
+ * since its last refresh has lost the in-memory token and can only clear its own cookie; that
+ * session's refresh-token row then lingers until it expires or
+ * [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds] elapses. Closing that gap is a client
+ * concern (refresh first, then log out with the fresh token), not a server one — widening the
+ * cookie's path to reach `/auth/logout` would hand the credential to more endpoints than need it,
+ * which is the opposite of what the scope is for.
+ *
+ * No JWT is required, so that a client whose access token has expired can still end its session.
+ * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
+ * behind one address, so a sign-out counted against it could be turned away with `429`, leaving
+ * alive a session its user meant to end.
+ *
+ * @param secureCookies Whether the refresh cookie is marked `Secure`, as [authRoutes] sets it; the
+ *   cookie that clears it has to match.
+ */
+fun Route.logoutRoute(secureCookies: Boolean = false) {
+    val refreshTokenStore by inject<RefreshTokenStore>()
+
+    post("/auth/logout") {
+        val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
+        if (request != null && request.refreshToken.isNotBlank()) {
+            refreshTokenStore.delete(request.refreshToken)
         }
+        call.response.clearRefreshCookie(secureCookies)
+        call.respond(HttpStatusCode.NoContent)
     }
 }
 

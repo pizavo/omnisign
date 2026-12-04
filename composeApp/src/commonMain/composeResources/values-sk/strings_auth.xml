@@ -4,4 +4,8 @@
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žiadny spôsob interaktívneho prihlásenia. Obráťte sa na prevádzkovateľa.</string>
 	<string name="login_failed">Prihlásenie sa nepodarilo dokončiť. Skúste to znova.</string>
 	<string name="logout_button">Odhlásiť sa</string>
+	<string name="logout_in_progress">Odhlasovanie…</string>
+	<string name="logout_failed_title">Odhlásenie sa nepodarilo</string>
+	<string name="logout_failed_text">Server odhlásenie nepotvrdil, takže ste stále prihlásení a aplikácia znova otvorená v tomto prehliadači by vo vašej relácii pokračovala. Skúste to o chvíľu znova.</string>
+	<string name="logout_retry">Skúsiť znova</string>
 </resources>
