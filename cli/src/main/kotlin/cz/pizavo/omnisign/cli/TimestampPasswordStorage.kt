@@ -17,15 +17,17 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
  *
  * The saved configuration names the stored password by a `credentialKey` only. Saved after the store
  * failed, that key would point at no password, or at one stored there before, so the command stops
- * here instead, having saved nothing — not even the other settings it was given.
+ * here instead, having saved nothing — not even the other settings it was given. It stops the same
+ * way when no URL is set yet: the key would name no server, and setting the URL later would leave
+ * the password behind.
  *
  * @param credentialStore The store to save the password to.
  * @param url The URL of the timestamp server the password belongs to.
  * @param username The timestamp server username the password belongs to.
  * @param password The password to store.
  * @return The `credentialKey` the password is stored under.
- * @throws ProgramResult with status 1, after printing why and what to do instead, when the store
- *   does not keep the password.
+ * @throws ProgramResult with status 1, after printing why and what to do instead, when [url] is
+ *   blank or the store does not keep the password.
  */
 fun CliktCommand.storeTimestampPassword(
 	credentialStore: CredentialStore,
@@ -33,6 +35,14 @@ fun CliktCommand.storeTimestampPassword(
 	username: String,
 	password: String,
 ): String {
+	if (url.isBlank()) {
+		echo(
+			"❌ A timestamp server password is stored for its server, and no timestamp server URL is set, so " +
+					"nothing was saved. Give the URL with --timestamp-url, in the same command or an earlier one.",
+			err = true
+		)
+		throw ProgramResult(1)
+	}
 	val key = TimestampServerConfig.credentialKeyFor(url, username)
 	credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->
 		echo("❌ ${error.message}, so nothing was saved.", err = true)
@@ -55,6 +65,7 @@ fun CliktCommand.storeTimestampPassword(
  * Warn, after a save, that the timestamp server password [before] named is no longer used, because the saved
  * configuration, [after], points at another server: a password stored for one server is never sent to another
  * ([TimestampServerConfig.credentialKeyKeptFor]), so the user gives the new server's with `--timestamp-password`.
+ * A password that an earlier version stored while no URL was set is left behind the same way once one is set.
  *
  * @param before The timestamp server configuration as it was before the save.
  * @param after The timestamp server configuration the save wrote.
@@ -62,9 +73,14 @@ fun CliktCommand.storeTimestampPassword(
 fun CliktCommand.warnIfTimestampPasswordLeftBehind(before: TimestampServerConfig?, after: TimestampServerConfig?) {
 	if (before?.credentialKey == null || after == null || after.credentialKey != null) return
 	if (TimestampServerConfig.sameServer(after.url, before.url)) return
+	val leftBehind = if (before.url.isBlank()) {
+		"stored while no server URL was set is not sent to ${after.url}"
+	} else {
+		"stored for ${before.url} is not sent to ${after.url}, which is another server"
+	}
 	echo(
-		"⚠️ The timestamp server password stored for ${before.url} is not sent to ${after.url}, which is another " +
-				"server. To use one there, run the command again with --timestamp-password.",
+		"⚠️ The timestamp server password $leftBehind. To use one there, run the command again with " +
+				"--timestamp-password.",
 		err = true
 	)
 }

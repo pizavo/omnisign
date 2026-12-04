@@ -183,6 +183,7 @@ class ProfileCreateTest : FunSpec({
 		val result = Omnisign().test(
 			listOf(
 				"config", "profile", "create", "qualified",
+				"--timestamp-url", "https://tsa.example.com",
 				"--timestamp-username", "tsa-user",
 				"--timestamp-password", "s3cret",
 			)

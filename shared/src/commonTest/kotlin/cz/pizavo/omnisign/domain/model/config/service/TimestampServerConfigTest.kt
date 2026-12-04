@@ -30,7 +30,14 @@ class TimestampServerConfigTest : FunSpec({
 	test("sameServer matches a URL it cannot read only to the same text") {
 		TimestampServerConfig.sameServer("tsa.example.com", "tsa.example.com") shouldBe true
 		TimestampServerConfig.sameServer("tsa.example.com", "https://tsa.example.com") shouldBe false
+		TimestampServerConfig.sameServer("tsa.example.com", "other.example.com") shouldBe false
 		TimestampServerConfig.sameServer("""https://a\@tsa.example.com""", "https://tsa.example.com") shouldBe false
+	}
+
+	test("sameServer reads an origin from a scheme with no known default port only where the URL names its port") {
+		TimestampServerConfig.sameServer("ftp://tsa.example.com:21/a", "FTP://TSA.example.com:21/b") shouldBe true
+		TimestampServerConfig.sameServer("ftp://tsa.example.com/a", "ftp://tsa.example.com/b") shouldBe false
+		TimestampServerConfig.sameServer("ftp://tsa.example.com/a", "ftp://tsa.example.com:21/a") shouldBe false
 	}
 
 	test("credentialKeyKeptFor keeps the key while the URL stays on its server, and drops it on another") {

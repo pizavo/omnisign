@@ -185,7 +185,7 @@ class ConfigSetTest : FunSpec({
 
 		val result = Omnisign().test(
 			listOf(
-				"config", "set", "--hash-algorithm", "SHA512",
+				"config", "set", "--hash-algorithm", "SHA512", "--timestamp-url", "https://tsa.example.com",
 				"--timestamp-username", "tsa-user", "--timestamp-password", "s3cret",
 			)
 		)
@@ -196,6 +196,20 @@ class ConfigSetTest : FunSpec({
 		result.stderr shouldContain "Error code 1312"
 		result.stderr shouldContain "OMNISIGN_TIMESTAMP_PASSWORD"
 		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
+	test("saves nothing, and stores no TSA password, while no timestamp server URL is set") {
+		val result = Omnisign().test(
+			listOf(
+				"config", "set", "--hash-algorithm", "SHA512",
+				"--timestamp-username", "tsa-user", "--timestamp-password", "s3cret",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
 	test("refuses to store the TSA password when no keyring can keep it") {

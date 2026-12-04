@@ -49,6 +49,24 @@ private val logger = run {
 private val WARMUP_SUBCOMMANDS = setOf("sign", "certificates")
 
 /**
+ * Subcommand names that send a timestamp server password: `sign`, `timestamp` and `renew`.
+ *
+ * Only these move timestamp server passwords stored under a username alone to the key of their
+ * server ([MigrateTsaCredentialKeysUseCase]) before they run, as moving one may wait for the
+ * keyring to be unlocked, which no other subcommand needs.
+ */
+private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew")
+
+/**
+ * The subcommand [args] invoke: the first argument that is neither an option nor the value of the
+ * root command's `--log-file`, or `null` when there is none.
+ */
+internal fun invokedSubcommand(args: Array<String>): String? =
+	args.withIndex().firstOrNull { (index, arg) ->
+		!arg.startsWith("-") && args.getOrNull(index - 1) != "--log-file"
+	}?.value
+
+/**
  * Main entry point for the CLI application.
  *
  * Starts Koin DI, runs the root [Omnisign] command, and converts
@@ -58,6 +76,10 @@ private val WARMUP_SUBCOMMANDS = setOf("sign", "certificates")
  * locale-independent tool: its own output and any locale-driven text it surfaces (the DSS
  * validation report, renewal notifications) stay English regardless of the host's system locale.
  * The desktop app honors the user's chosen UI language separately.
+ *
+ * Before the command runs, inline trusted certificates move into the trust store, and for the
+ * subcommands that send a timestamp server password ([TSA_PASSWORD_SUBCOMMANDS]), passwords stored
+ * under a username alone move to the key of their server.
  *
  * When the invoked subcommand needs PKCS#11 token discovery (`sign` or `certificates`),
  * a background warmup cycle is launched immediately after Koin starts so that
@@ -95,7 +117,8 @@ fun main(args: Array<String>) {
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
 
 	val terminal = Terminal()
-	val needsWarmup = args.firstOrNull { !it.startsWith("-") } in WARMUP_SUBCOMMANDS
+	val subcommand = invokedSubcommand(args)
+	val needsWarmup = subcommand in WARMUP_SUBCOMMANDS
 
 	startKoin {
 		modules(
@@ -115,12 +138,14 @@ fun main(args: Array<String>) {
 			ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
 			ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
 		)
-		koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
-			ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
-			ifRight = { moved ->
-				if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
-			},
-		)
+		if (subcommand in TSA_PASSWORD_SUBCOMMANDS) {
+			koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
+				ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
+				ifRight = { moved ->
+					if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
+				},
+			)
+		}
 	}
 
 	if (needsWarmup) {
