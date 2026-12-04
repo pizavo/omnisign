@@ -35,9 +35,10 @@ import org.koin.mp.KoinPlatform
 /**
  * Web (Wasm) entry point for the OmniSign Compose Multiplatform UI.
  *
- * Whatever it renders opens links through [NewTabUriHandler], which opens only web addresses, in a tab that gets no
- * hold on this one, instead of Compose's own handler, which opens any URL and hands the page it opens
- * `window.opener`.
+ * It provides [NewTabUriHandler] as the [LocalUriHandler] of what it renders, so that links open only web addresses,
+ * in a tab that gets no hold on this one, instead of through Compose's own handler, which opens any URL and hands the
+ * page it opens `window.opener`. Compose provides its own handler again in every dialog and popup it shows, so lumo's
+ * `Dialog` and `BasicAlertDialog` hand this one on to their content.
  *
  * Boot sequence:
  *  1. Touch [MuPdfShim.init] so the MuPDF WebAssembly module's top-level await
