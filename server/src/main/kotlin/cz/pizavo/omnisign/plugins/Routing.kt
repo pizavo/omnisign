@@ -18,8 +18,10 @@ import io.ktor.server.routing.*
  * without a token regardless, except `GET /auth/session`, which always requires one.
  *
  * When [rateLimitConfig] is non-null (i.e. [configureRateLimiting] has been installed),
- * auth routes are wrapped in [AUTH_RATE_LIMIT_NAME] and operational routes in
- * [API_RATE_LIMIT_NAME]. System routes are not rate-limited.
+ * auth routes are wrapped in [AUTH_RATE_LIMIT_NAME], and the sign-out route ([logoutRoute]) and
+ * operational routes in [API_RATE_LIMIT_NAME]: sign-ins and refreshes spend the `auth` zone's
+ * small quota, and a sign-out it turned away would leave alive a session its user meant to end.
+ * System routes are not rate-limited.
  *
  * @param authConfig Root authentication configuration, or `null` when auth is disabled.
  * @param rateLimitConfig Rate limit configuration, or `null` when rate limiting is disabled.
@@ -42,6 +44,7 @@ fun Application.configureRouting(
 		}
 
 		rateLimitedIf(API_RATE_LIMIT_NAME, rateLimitEnabled) {
+			logoutRoute(secureCookies)
 			if (authConfig?.enabled == true) {
 				authenticate(JwtSessionService.AUTH_NAME_JWT) {
 					configRoutes()

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.testing.sessionUser
 import cz.pizavo.omnisign.testing.tokenResponseJson
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.ktor.client.engine.mock.respond
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.milliseconds
@@ -30,8 +32,9 @@ import kotlin.time.Duration.Companion.seconds
  * it runs on a bare client — and in particular that it tells the three refresh outcomes apart, since
  * conflating an unreachable server with a dead session would sign users out on a network blip. It
  * also checks that a tab whose refresh token another tab has spent carries on with the cookie's, but
- * only as the same user, and that a refresh which outlives a sign-out or a silent server leaves
- * nothing behind.
+ * only as the same user, that a refresh which outlives a silent server leaves nothing behind, and
+ * that a sign-out waits for a refresh under way and clears the tokens only once the server has
+ * confirmed it.
  */
 class WebAuthApiTest : FunSpec({
 
@@ -393,7 +396,7 @@ class WebAuthApiTest : FunSpec({
 		state.refreshToken shouldBe "refresh-1"
 	}
 
-	test("a refresh answered after the tab signed out keeps nothing and revokes the session it obtained") {
+	test("a sign-out started during a refresh waits for it and revokes the session it obtained") {
 		val state = WebAuthState()
 		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
 		val refreshArrived = CompletableDeferred<Unit>()
@@ -416,20 +419,22 @@ class WebAuthApiTest : FunSpec({
 		coroutineScope {
 			val refresh = async { api.refresh() }
 			refreshArrived.await()
-			api.logout()
+			val logout = async { api.logout() }
+			delay(50.milliseconds)
+			val revokedDuringRefresh = revoked.toList()
 			answer.complete(Unit)
-			refresh.await() shouldBe RefreshOutcome.SessionOver
+			revokedDuringRefresh.shouldBeEmpty()
+			refresh.await() shouldBe RefreshOutcome.Refreshed
+			logout.await() shouldBe true
 		}
 
+		revoked.single() shouldContain "refresh-2"
 		state.accessToken shouldBe null
 		state.refreshToken shouldBe null
 		state.user shouldBe null
-		revoked.size shouldBe 2
-		revoked[0] shouldContain "refresh-1"
-		revoked[1] shouldContain "refresh-2"
 	}
 
-	test("does not fall back to the cookie once the tab has signed out") {
+	test("a refresh that waited for a confirmed sign-out ends the session without a request") {
 		val state = WebAuthState()
 		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
 		val refreshArrived = CompletableDeferred<Unit>()
@@ -443,30 +448,66 @@ class WebAuthApiTest : FunSpec({
 					refreshes++
 					refreshArrived.complete(Unit)
 					answer.await()
-					respond(content = "", status = HttpStatusCode.Unauthorized)
+					respond(content = tokenResponseJson("access-2", "refresh-2"), headers = jsonHeaders)
 				}
 			},
 			state,
 		)
 
 		coroutineScope {
-			val refresh = async { api.refresh() }
+			val first = async { api.refresh() }
 			refreshArrived.await()
-			api.logout()
+			val logout = async { api.logout() }
+			delay(50.milliseconds)
+			val second = async { api.refresh() }
+			delay(50.milliseconds)
 			answer.complete(Unit)
-			refresh.await() shouldBe RefreshOutcome.SessionOver
+			first.await() shouldBe RefreshOutcome.Refreshed
+			logout.await() shouldBe true
+			second.await() shouldBe RefreshOutcome.SessionOver
 		}
 
 		refreshes shouldBe 1
 		state.refreshToken shouldBe null
 	}
 
-	test("clears the tokens before revoking the session server-side") {
+	test("a refresh that waited for another one takes the session it obtained without a request") {
+		val state = WebAuthState()
+		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
+		val refreshArrived = CompletableDeferred<Unit>()
+		val answer = CompletableDeferred<Unit>()
+		var refreshes = 0
+		val api = WebAuthApi(
+			mockApiClient(expectSuccess = false) {
+				refreshes++
+				refreshArrived.complete(Unit)
+				answer.await()
+				respond(content = tokenResponseJson("access-2", "refresh-2"), headers = jsonHeaders)
+			},
+			state,
+		)
+
+		coroutineScope {
+			val first = async { api.refresh() }
+			refreshArrived.await()
+			val second = async { api.refresh() }
+			delay(50.milliseconds)
+			answer.complete(Unit)
+			first.await() shouldBe RefreshOutcome.Refreshed
+			second.await() shouldBe RefreshOutcome.Refreshed
+		}
+
+		refreshes shouldBe 1
+		state.accessToken shouldBe "access-2"
+		state.refreshToken shouldBe "refresh-2"
+	}
+
+	test("keeps the tokens until the server confirms the sign-out, then clears them") {
 		val state = WebAuthState()
 		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
 		var url = ""
 		var body = ""
-		var heldWhileRevoking: String? = "unset"
+		var heldWhileRevoking: String? = null
 		val api = WebAuthApi(
 			mockApiClient(expectSuccess = false) { request ->
 				url = request.url.toString()
@@ -477,16 +518,17 @@ class WebAuthApiTest : FunSpec({
 			state,
 		)
 
-		api.logout()
+		api.logout() shouldBe true
 
 		url shouldContain "auth/logout"
 		body shouldContain "refresh-1"
-		heldWhileRevoking shouldBe null
+		heldWhileRevoking shouldBe "refresh-1"
 		state.accessToken shouldBe null
 		state.refreshToken shouldBe null
+		state.user shouldBe null
 	}
 
-	test("clears the tokens even when the revocation call fails") {
+	test("stays signed in when the server cannot be reached to sign out") {
 		val state = WebAuthState()
 		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
 		val api = WebAuthApi(
@@ -494,9 +536,73 @@ class WebAuthApiTest : FunSpec({
 			state,
 		)
 
-		api.logout()
+		api.logout() shouldBe false
 
-		state.accessToken shouldBe null
+		state.accessToken shouldBe "access-1"
+		state.refreshToken shouldBe "refresh-1"
+		state.user shouldBe sessionUser()
+	}
+
+	test("stays signed in when the server answers a sign-out with anything but 204") {
+		listOf(
+			HttpStatusCode.TooManyRequests,
+			HttpStatusCode.InternalServerError,
+			HttpStatusCode.OK,
+		).forEach { status ->
+			withClue(status) {
+				val state = WebAuthState()
+				state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
+				val api = WebAuthApi(
+					mockApiClient(expectSuccess = false) { respond(content = "", status = status) },
+					state,
+				)
+
+				api.logout() shouldBe false
+
+				state.accessToken shouldBe "access-1"
+				state.refreshToken shouldBe "refresh-1"
+			}
+		}
+	}
+
+	test("stays signed in when the server does not answer a sign-out in time") {
+		val state = WebAuthState()
+		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
+		val api = WebAuthApi(
+			mockApiClient(expectSuccess = false) { awaitCancellation() },
+			state,
+			requestTimeout = 50.milliseconds,
+		)
+
+		val logout = CoroutineScope(Dispatchers.Default).async { api.logout() }
+
+		withTimeoutOrNull(5.seconds) { logout.await() } shouldBe false
+		state.refreshToken shouldBe "refresh-1"
+	}
+
+	test("a sign-out the caller abandons still finishes and clears the tokens") {
+		val state = WebAuthState()
+		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
+		val arrived = CompletableDeferred<Unit>()
+		val answer = CompletableDeferred<Unit>()
+		var answered = false
+		val api = WebAuthApi(
+			mockApiClient(expectSuccess = false) {
+				arrived.complete(Unit)
+				answer.await()
+				answered = true
+				respond(content = "", status = HttpStatusCode.NoContent)
+			},
+			state,
+		)
+
+		val caller = CoroutineScope(Dispatchers.Default).launch { api.logout() }
+		arrived.await()
+		caller.cancel()
+		answer.complete(Unit)
+		caller.join()
+
+		answered shouldBe true
 		state.refreshToken shouldBe null
 	}
 })

@@ -7,18 +7,19 @@ import io.ktor.server.plugins.ratelimit.*
 import io.ktor.server.routing.*
 import kotlin.time.Duration.Companion.seconds
 
-/** Named rate limit zone applied to all `/auth/​**` routes. */
+/** Named rate limit zone applied to the `/auth/​**` routes, except `POST /auth/logout`. */
 val AUTH_RATE_LIMIT_NAME = RateLimitName("auth")
 
-/** Named rate limit zone applied to all operational API routes. */
+/** Named rate limit zone applied to all operational API routes, and to `POST /auth/logout`. */
 val API_RATE_LIMIT_NAME = RateLimitName("api")
 
 /**
  * Install Ktor's [RateLimit] plugin with two named zones when [config] is non-null.
  *
- * - [AUTH_RATE_LIMIT_NAME] (`auth`) — applied to `/auth/​**` routes. Configured via
- *   [RateLimitConfig.auth].
- * - [API_RATE_LIMIT_NAME] (`api`) — applied to all operational API routes. Configured
+ * - [AUTH_RATE_LIMIT_NAME] (`auth`) — applied to `/auth/​**` routes, except
+ *   `POST /auth/logout`. Configured via [RateLimitConfig.auth].
+ * - [API_RATE_LIMIT_NAME] (`api`) — applied to all operational API routes, and to
+ *   `POST /auth/logout`, so that sign-ins cannot spend the quota a sign-out needs. Configured
  *   via [RateLimitConfig.api].
  *
  * When [config] is `null` the plugin is not installed and rate limiting is disabled.
