@@ -88,12 +88,21 @@ class GlobalConfigEditStateTest : FunSpec({
 		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
 	}
 
-	test("round-trip from and appliedTo keeps a B-T level, which the checkboxes show as neither ticked") {
+	test("round-trip from and appliedTo keeps a B-T level, which the checkboxes show as the signature timestamp") {
 		val original = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_T)
 		val state = GlobalConfigEditState.from(original)
 
-		state.addSignatureTimestamp shouldBe false
+		state.addSignatureTimestamp shouldBe true
 		state.addArchivalTimestamp shouldBe false
+		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+	}
+
+	test("a B-T level that is unticked and ticked again before the save is kept") {
+		val original = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_T)
+		val state = GlobalConfigEditState.from(original)
+			.copy(addSignatureTimestamp = false)
+			.copy(addSignatureTimestamp = true)
+
 		state.appliedTo(original, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
 	}
 
@@ -120,8 +129,10 @@ class GlobalConfigEditStateTest : FunSpec({
 		val lt = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LT)
 		val lta = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA)
 
-		GlobalConfigEditState.from(bt).copy(addSignatureTimestamp = true).appliedTo(bt, today)
-			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
+		GlobalConfigEditState.from(bt).copy(addSignatureTimestamp = false).appliedTo(bt, today)
+			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
+		GlobalConfigEditState.from(bt).copy(addArchivalTimestamp = true).appliedTo(bt, today)
+			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
 		GlobalConfigEditState.from(lt).copy(addSignatureTimestamp = false).appliedTo(lt, today)
 			.defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
 		GlobalConfigEditState.from(lta).copy(addArchivalTimestamp = false).appliedTo(lta, today)

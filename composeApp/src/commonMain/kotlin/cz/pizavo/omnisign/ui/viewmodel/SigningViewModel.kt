@@ -263,8 +263,7 @@ class SigningViewModel(
 								},
 								ifRight = { discovery ->
 									val level = config.signatureLevel
-									val addSigTs = allowTimestamping && (level == SignatureLevel.PADES_BASELINE_LT ||
-											level == SignatureLevel.PADES_BASELINE_LTA)
+									val addSigTs = allowTimestamping && level != SignatureLevel.PADES_BASELINE_B
 									val addArchTs = allowTimestamping && level == SignatureLevel.PADES_BASELINE_LTA
 
 									val sourceName = document.filePath ?: document.name
@@ -281,6 +280,7 @@ class SigningViewModel(
 										configHashAlgorithm = config.hashAlgorithm,
 										configAddSignatureTimestamp = addSigTs,
 										configAddArchivalTimestamp = addArchTs,
+										configSignatureLevel = level,
 										disabledHashAlgorithms = config.disabledHashAlgorithms,
 										suggestedName = suggestedSaveName(sourceName, "-signed"),
 										inputDirectory = document.filePath?.let { parentDirectory(it) },

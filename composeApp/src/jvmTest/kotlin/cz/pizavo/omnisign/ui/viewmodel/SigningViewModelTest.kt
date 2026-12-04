@@ -618,6 +618,47 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("a profile at B-T opens with the signature timestamp ticked and signs at B-T") {
+		runTest(testDispatcher) {
+			coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+				global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_B),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", signatureLevel = SignatureLevel.PADES_BASELINE_T),
+				),
+				activeProfile = "work",
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			val parameters = slot<SigningParameters>()
+			coEvery { signingRepository.signDocument(capture(parameters)) } returns
+					SigningResult(
+						outputBytes = ByteArray(0),
+						outputName = "test-signed.pdf",
+						signatureId = "sig-1",
+						signatureLevel = "PAdES-BASELINE-T",
+					).right()
+
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase,
+				configRepository, tokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			val ready = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			ready.addSignatureTimestamp shouldBe true
+			ready.addArchivalTimestamp shouldBe false
+			ready.effectiveSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+			vm.sign()
+			advanceUntilIdle()
+
+			parameters.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
+			parameters.captured.addTimestamp shouldBe true
+		}
+	}
+
 	test("pendingRenewalOffer is null when addToRenewalJob is not checked") {
 		runTest(testDispatcher) {
 			coEvery { signingRepository.listAvailableCertificates(false) } returns
