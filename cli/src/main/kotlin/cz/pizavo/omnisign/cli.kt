@@ -49,13 +49,24 @@ private val logger = run {
 private val WARMUP_SUBCOMMANDS = setOf("sign", "certificates")
 
 /**
- * Subcommand names that send a timestamp server password: `sign`, `timestamp` and `renew`.
+ * Subcommand names before which timestamp server passwords stored under a username alone move to
+ * the key of their server ([MigrateTsaCredentialKeysUseCase]): `sign`, `timestamp` and `renew`,
+ * which send a password, and `config`, whose subcommands change the configurations that name one.
  *
- * Only these move timestamp server passwords stored under a username alone to the key of their
- * server ([MigrateTsaCredentialKeysUseCase]) before they run, as moving one may wait for the
- * keyring to be unlocked, which no other subcommand needs.
+ * No other subcommand moves them, as moving one may wait for the keyring to be unlocked. A `config`
+ * subcommand has to: run before the move, it could give one of two configurations on different
+ * servers that still share a password a key of its own, and the move would then keep the shared
+ * password, which may be the first one's, for the other's server.
  */
-private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew")
+private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew", "config")
+
+/**
+ * Whether timestamp server passwords stored under a username alone move to the key of their server
+ * before the subcommand [args] invoke ([invokedSubcommand]) runs, as they do before those in
+ * [TSA_PASSWORD_SUBCOMMANDS].
+ */
+internal fun movesTsaPasswordsFirst(args: Array<String>): Boolean =
+	invokedSubcommand(args) in TSA_PASSWORD_SUBCOMMANDS
 
 /**
  * The subcommand [args] invoke: the first argument that is neither an option nor the value of the
@@ -78,8 +89,8 @@ internal fun invokedSubcommand(args: Array<String>): String? =
  * The desktop app honors the user's chosen UI language separately.
  *
  * Before the command runs, inline trusted certificates move into the trust store, and for the
- * subcommands that send a timestamp server password ([TSA_PASSWORD_SUBCOMMANDS]), passwords stored
- * under a username alone move to the key of their server.
+ * subcommands that send a timestamp server password or change the configurations that name one
+ * ([movesTsaPasswordsFirst]), passwords stored under a username alone move to the key of their server.
  *
  * When the invoked subcommand needs PKCS#11 token discovery (`sign` or `certificates`),
  * a background warmup cycle is launched immediately after Koin starts so that
@@ -138,7 +149,7 @@ fun main(args: Array<String>) {
 			ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
 			ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
 		)
-		if (subcommand in TSA_PASSWORD_SUBCOMMANDS) {
+		if (movesTsaPasswordsFirst(args)) {
 			koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
 				ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
 				ifRight = { moved ->

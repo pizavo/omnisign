@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
+import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
@@ -301,18 +302,22 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	 * (see [storeTimestampPassword]). Without a new password the stored one is kept while the URL points
 	 * at the same server, and left behind once it points at another
 	 * ([TimestampServerConfig.credentialKeyKeptFor]).
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback],
+	 * after the command has checked that a URL is set ([requireTimestampServerUrl]).
 	 * A password the keychain does not keep stops the command before the profile is saved.
 	 */
 	private fun buildPatchedTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
+		val baseUrl = timestampUrl ?: existing?.url ?: ""
+		val effectiveUsername = timestampUsername ?: existing?.username
+		if (!clearTimestamp && timestampPassword != null && effectiveUsername != null) {
+			requireTimestampServerUrl(baseUrl)
+		}
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val anyTsOption = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (clearTimestamp || (!anyTsOption && existing == null)) return null
 		if (!anyTsOption) return existing
 
-		val baseUrl = timestampUrl ?: existing?.url ?: ""
-		val effectiveUsername = timestampUsername ?: existing?.username
 		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
 			storeTimestampPassword(credentialStore, baseUrl, effectiveUsername, resolvedPassword)
 		} else {

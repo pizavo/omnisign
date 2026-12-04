@@ -19,9 +19,10 @@ private val logger = KotlinLogging.logger {}
  * saving the one replaced the other's, which was then sent to the wrong server. A password is now stored under
  * [TimestampServerConfig.credentialKeyFor], the server's URL and the username together. This use case moves every
  * password a configuration, the global one or a profile's, still names by its own username, the key earlier
- * versions gave it, there, and points the configuration at it. A key that is not the configuration's username, as
- * one written by hand or one kept while the username changed later, is left as it is, as nothing tells which server
- * its password was stored for.
+ * versions gave it, there, and points the configuration at it. Another configuration that names the same key, as one
+ * whose username changed after its password was stored, moves with it, to the key of its own username. A key that no
+ * configuration has as its username, as one written by hand or one that every configuration naming it kept while
+ * its username changed, is left as it is, as nothing tells which server its password was stored for.
  *
  * A key is moved only while every configuration that names it points at the same server
  * ([TimestampServerConfig.sameServer]), as the password is then that server's. Named by configurations on different

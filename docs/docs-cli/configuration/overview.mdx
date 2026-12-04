@@ -28,9 +28,9 @@ password when it renames the user or changes the URL's path, but not when the UR
 server, so that the password stored for one server is not sent to another: the command warns, and
 the new server needs `--timestamp-password`. A password is stored only with the server's URL, given
 in the same command or an earlier one. Passwords that earlier versions stored under the username
-alone move to their new place the next time `sign`, `timestamp` or `renew` runs, or the desktop app
-starts. One that configurations on different servers shared is used by none of them any more, and
-OmniSign logs a warning naming them; give each its password again.
+alone move to their new place the next time `sign`, `timestamp`, `renew` or a `config` command runs,
+or the desktop app starts. One that configurations on different servers shared is used by none of
+them any more, and OmniSign logs a warning naming them; give each its password again.
 
 Where there is no credential store — typically a container, a CI runner, or a server without a
 desktop session — `config set` and `config profile create`/`edit` refuse `--timestamp-password`

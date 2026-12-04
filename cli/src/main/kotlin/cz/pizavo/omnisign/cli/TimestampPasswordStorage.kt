@@ -18,8 +18,7 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
  * The saved configuration names the stored password by a `credentialKey` only. Saved after the store
  * failed, that key would point at no password, or at one stored there before, so the command stops
  * here instead, having saved nothing — not even the other settings it was given. It stops the same
- * way when no URL is set yet: the key would name no server, and setting the URL later would leave
- * the password behind.
+ * way when no URL is set yet ([requireTimestampServerUrl]).
  *
  * @param credentialStore The store to save the password to.
  * @param url The URL of the timestamp server the password belongs to.
@@ -35,14 +34,7 @@ fun CliktCommand.storeTimestampPassword(
 	username: String,
 	password: String,
 ): String {
-	if (url.isBlank()) {
-		echo(
-			"❌ A timestamp server password is stored for its server, and no timestamp server URL is set, so " +
-					"nothing was saved. Give the URL with --timestamp-url, in the same command or an earlier one.",
-			err = true
-		)
-		throw ProgramResult(1)
-	}
+	requireTimestampServerUrl(url)
 	val key = TimestampServerConfig.credentialKeyFor(url, username)
 	credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->
 		echo("❌ ${error.message}, so nothing was saved.", err = true)
@@ -59,6 +51,27 @@ fun CliktCommand.storeTimestampPassword(
 		throw ProgramResult(1)
 	}
 	return key
+}
+
+/**
+ * Stop the command, having saved nothing, when a timestamp server password would be stored while no timestamp
+ * server URL is set: the password is stored for its server ([TimestampServerConfig.credentialKeyFor]), so its key
+ * would name none, and setting the URL later would leave the password behind.
+ *
+ * [storeTimestampPassword] calls it before it stores a password, and a command calls it before it asks for one
+ * given as `-`, so that nobody types a password the command then refuses.
+ *
+ * @param url The URL of the timestamp server the password would be stored for.
+ * @throws ProgramResult with status 1, after printing why and what to do instead, when [url] is blank.
+ */
+fun CliktCommand.requireTimestampServerUrl(url: String) {
+	if (url.isNotBlank()) return
+	echo(
+		"❌ A timestamp server password is stored for its server, and no timestamp server URL is set, so " +
+				"nothing was saved. Give the URL with --timestamp-url, in the same command or an earlier one.",
+		err = true
+	)
+	throw ProgramResult(1)
 }
 
 /**

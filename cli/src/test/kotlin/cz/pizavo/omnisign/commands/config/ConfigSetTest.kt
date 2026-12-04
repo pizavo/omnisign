@@ -212,6 +212,17 @@ class ConfigSetTest : FunSpec({
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
+	test("asks for no TSA password it would refuse, while no timestamp server URL is set") {
+		val result = Omnisign().test(
+			listOf("config", "set", "--timestamp-username", "tsa-user", "--timestamp-password", "-")
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
 	test("refuses to store the TSA password when no keyring can keep it") {
 		every { credentialStore.isPersistent } returns false
 

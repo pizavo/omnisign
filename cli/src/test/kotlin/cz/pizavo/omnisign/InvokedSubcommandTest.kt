@@ -15,6 +15,7 @@ class InvokedSubcommandTest : FunSpec({
 		invokedSubcommand(arrayOf("--json", "--verbose", "renew", "--all")) shouldBe "renew"
 		invokedSubcommand(arrayOf("--log-file", "run.log", "timestamp", "in.pdf")) shouldBe "timestamp"
 		invokedSubcommand(arrayOf("--log-file=run.log", "validate", "in.pdf")) shouldBe "validate"
+		invokedSubcommand(arrayOf("--log-file", "sign", "renew", "--all")) shouldBe "renew"
 	}
 
 	test("finds none when the arguments name no subcommand") {

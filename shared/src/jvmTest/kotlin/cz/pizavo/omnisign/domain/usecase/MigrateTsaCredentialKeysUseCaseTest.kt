@@ -173,6 +173,24 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		host.entries shouldBe mapOf("u@$tsa" to "pw", "u@$sameServer" to "pw")
 	}
 
+	test("moves a configuration that names another's username as its key with it, to the key of its own username") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf(
+					"renamed" to ProfileConfig(name = "renamed", timestampServer = server(sameServer, "v", key = "u")),
+				),
+			),
+			mutableMapOf("u" to "pw"),
+		)
+
+		host.migrate().shouldBeRight() shouldBe 2
+
+		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
+		host.config.profiles.getValue("renamed").timestampServer?.credentialKey shouldBe "v@$sameServer"
+		host.entries shouldBe mapOf("u@$tsa" to "pw", "v@$sameServer" to "pw")
+	}
+
 	test("names a password that configurations on different servers share in none of them, keeps it, and says so") {
 		val host = Host(
 			AppConfig(

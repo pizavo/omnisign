@@ -213,6 +213,24 @@ class ProfileCreateTest : FunSpec({
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
+	test("asks for no TSA password it would refuse, and creates nothing, when no timestamp server URL is given") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "create", "qualified",
+				"--timestamp-username", "tsa-user",
+				"--timestamp-password", "-",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
 	test("leaves validation unset so the profile inherits the global settings") {
 		val profile = createProfile("qualified", "--hash-algorithm", "SHA512")
 

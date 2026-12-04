@@ -132,6 +132,26 @@ class ProfileEditTest : FunSpec({
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
+	test("asks for no TSA password it would refuse, and saves nothing, while the profile has no timestamp server URL") {
+		val withoutUrl = existing.copy(timestampServer = null)
+		coEvery { manageProfile.get(withoutUrl.name) } returns withoutUrl.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "edit", "qualified",
+				"--timestamp-username", "tsa-user",
+				"--timestamp-password", "-",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
 	test("saves nothing when the keyring does not keep the TSA password") {
 		every { credentialStore.setPassword(any(), any(), any()) } returns
 			ConfigurationError.passwordStoreFailed("Error code 1312").left()
