@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.koin.core.Koin
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
@@ -51,14 +52,10 @@ private val WARMUP_SUBCOMMANDS = setOf("sign", "certificates")
 /**
  * Subcommand names before which timestamp server passwords stored under a username alone move to
  * the key of their server ([MigrateTsaCredentialKeysUseCase]): `sign`, `timestamp` and `renew`,
- * which send a password, and `config`, whose subcommands change the configurations that name one.
- *
- * No other subcommand moves them, as moving one may wait for the keyring to be unlocked. A `config`
- * subcommand has to: run before the move, it could give one of two configurations on different
- * servers that still share a password a key of its own, and the move would then keep the shared
- * password, which may be the first one's, for the other's server.
+ * which send a password. No other subcommand moves them, as moving one may wait for the keyring to
+ * be unlocked.
  */
-private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew", "config")
+private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew")
 
 /**
  * Whether timestamp server passwords stored under a username alone move to the key of their server
@@ -67,6 +64,40 @@ private val TSA_PASSWORD_SUBCOMMANDS = setOf("sign", "timestamp", "renew", "conf
  */
 internal fun movesTsaPasswordsFirst(args: Array<String>): Boolean =
 	invokedSubcommand(args) in TSA_PASSWORD_SUBCOMMANDS
+
+/**
+ * Run the migrations due before the subcommand [args] invoke: inline trusted certificates move
+ * into the trust store before every one, and timestamp server passwords stored under a username
+ * alone move to the key of their server before those [movesTsaPasswordsFirst] accepts.
+ *
+ * Before a `config` subcommand, a password that configurations on different servers share is named
+ * by none of them any more ([MigrateTsaCredentialKeysUseCase.unshare]), which needs no credential
+ * store. Run first, the subcommand could leave only one of them naming it, and a later move would
+ * then keep the shared password, which may be another's, for that one's server.
+ *
+ * A migration that fails is logged, and the subcommand runs all the same.
+ *
+ * @param args The command-line arguments.
+ * @param koin The container that holds the migrations.
+ */
+internal suspend fun migrateBeforeRun(args: Array<String>, koin: Koin) {
+	koin.get<MigrateTrustedCertificatesUseCase>()().fold(
+		ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
+		ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
+	)
+	if (movesTsaPasswordsFirst(args)) {
+		koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
+			ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
+			ifRight = { moved ->
+				if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
+			},
+		)
+	} else if (invokedSubcommand(args) == "config") {
+		koin.get<MigrateTsaCredentialKeysUseCase>().unshare().onLeft {
+			logger.warn { "Clearing timestamp server passwords shared across servers failed: ${it.message}" }
+		}
+	}
+}
 
 /**
  * The subcommand [args] invoke: the first argument that is neither an option nor the value of the
@@ -88,9 +119,10 @@ internal fun invokedSubcommand(args: Array<String>): String? =
  * validation report, renewal notifications) stay English regardless of the host's system locale.
  * The desktop app honors the user's chosen UI language separately.
  *
- * Before the command runs, inline trusted certificates move into the trust store, and for the
- * subcommands that send a timestamp server password or change the configurations that name one
- * ([movesTsaPasswordsFirst]), passwords stored under a username alone move to the key of their server.
+ * Before the command runs, [migrateBeforeRun] moves inline trusted certificates into the trust
+ * store and, before the subcommands that send a timestamp server password
+ * ([movesTsaPasswordsFirst]), passwords stored under a username alone to the key of their server;
+ * before a `config` subcommand, it only stops configurations on different servers from sharing one.
  *
  * When the invoked subcommand needs PKCS#11 token discovery (`sign` or `certificates`),
  * a background warmup cycle is launched immediately after Koin starts so that
@@ -143,21 +175,7 @@ fun main(args: Array<String>) {
 		)
 	}
 
-	runBlocking {
-		val koin = getKoin()
-		koin.get<MigrateTrustedCertificatesUseCase>()().fold(
-			ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
-			ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
-		)
-		if (movesTsaPasswordsFirst(args)) {
-			koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
-				ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
-				ifRight = { moved ->
-					if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
-				},
-			)
-		}
-	}
+	runBlocking { migrateBeforeRun(args, getKoin()) }
 
 	if (needsWarmup) {
 		val koin = getKoin()

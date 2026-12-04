@@ -31,10 +31,10 @@ import org.slf4j.LoggerFactory
  *
  * Each test runs the migration against a configuration repository and a credential store that are mocks backed by a
  * configuration and a map of entries, and reads what the migration saved and stored. A password moves, and its old
- * entry is deleted, only once a saved configuration names the new key and none names the old; a password that
- * configurations on different servers share is named by none of them any more, and a warning lists them; an entry
- * the migration did not move is never deleted; and the credential store is opened only when a configuration names a
- * key of the old form.
+ * entry is deleted, only once a saved configuration names the new key and none names the old; a key that
+ * configurations on different servers share, whatever its form, is named by none of them any more, with no credential
+ * store opened, and a warning lists them; an entry the migration did not move is never deleted; and the credential
+ * store is opened only when there is a password to move.
  */
 class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 
@@ -117,16 +117,23 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		/**
 		 * Run the migration once against this host.
 		 */
-		suspend fun migrate(): OperationResult<Int> {
-			val migration = MigrateTsaCredentialKeysUseCase(
-				repository,
-				lazy {
-					storeOpened++
-					store
-				},
-			)
-			return migration()
-		}
+		suspend fun migrate(): OperationResult<Int> = migration()()
+
+		/**
+		 * Run [MigrateTsaCredentialKeysUseCase.unshare] once against this host.
+		 */
+		suspend fun unshare(): OperationResult<Unit> = migration().unshare()
+
+		/**
+		 * A migration over this host's repository and a credential store that counts how often it is opened.
+		 */
+		private fun migration() = MigrateTsaCredentialKeysUseCase(
+			repository,
+			lazy {
+				storeOpened++
+				store
+			},
+		)
 	}
 
 	/** Run [block] and return the messages the migration logged meanwhile, down to DEBUG, each with its level. */
@@ -205,10 +212,83 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		host.config.global.timestampServer?.credentialKey.shouldBeNull()
 		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
 		host.entries shouldBe mapOf("u" to "pw")
+		host.storeOpened shouldBe 0
 		val (level, message) = logged.single()
 		level shouldBe Level.WARN
 		message shouldContain "shared the password stored for 'u': the global configuration ($tsa), " +
 			"profile 'work' ($otherServer). As it cannot be told whose it is, none of them uses it any more"
+	}
+
+	test("names a key that configurations on different servers share in none of them, whoever's username it is") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa, "a", key = "old")),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", timestampServer = server(otherServer, "b", "old")),
+				),
+			),
+			mutableMapOf("old" to "pw"),
+		)
+
+		val logged = loggedDuring { host.migrate().shouldBeRight() shouldBe 0 }
+
+		host.config.global.timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
+		host.entries shouldBe mapOf("old" to "pw")
+		host.storeOpened shouldBe 0
+		logged.single().second shouldContain "shared the password stored for 'old'"
+	}
+
+	test("names a password shared across servers in none of them while the store keeps passwords in memory only") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", timestampServer = server(otherServer)),
+					"solo" to ProfileConfig(name = "solo", timestampServer = server(tsa, "v")),
+				),
+			),
+			mutableMapOf("u" to "pw", "v" to "pv"),
+		).apply { persistent = false }
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.config.global.timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("solo").timestampServer?.credentialKey shouldBe "v"
+		host.entries shouldBe mapOf("u" to "pw", "v" to "pv")
+	}
+
+	test("unshare names a password shared across servers in none of them, and moves no other, opening no store") {
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", timestampServer = server(otherServer)),
+					"solo" to ProfileConfig(name = "solo", timestampServer = server(tsa, "v")),
+				),
+			),
+			mutableMapOf("u" to "pw", "v" to "pv"),
+		)
+
+		val logged = loggedDuring { host.unshare().shouldBeRight() }
+
+		host.config.global.timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("solo").timestampServer?.credentialKey shouldBe "v"
+		host.entries shouldBe mapOf("u" to "pw", "v" to "pv")
+		host.storeOpened shouldBe 0
+		logged.single().second shouldContain "shared the password stored for 'u'"
+	}
+
+	test("unshare saves nothing when no password is shared across servers") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)))
+		val host = Host(config, mutableMapOf("u" to "pw")).apply { saveFails = true }
+
+		host.unshare().shouldBeRight()
+
+		host.config shouldBe config
+		host.storeOpened shouldBe 0
 	}
 
 	test("opens no credential store when no configuration names a key of the old form") {

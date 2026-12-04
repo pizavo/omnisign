@@ -212,6 +212,20 @@ class ConfigSetTest : FunSpec({
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
+	test("keeps the stored timestamp server as it is when no TSA option is given") {
+		val stored = TimestampServerConfig(
+			url = "https://tsa.example.com",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://tsa.example.com",
+			timeout = 5000,
+		)
+
+		val updated = applyConfigSet("--hash-algorithm", "SHA512", base = GlobalConfig(timestampServer = stored))
+
+		updated.timestampServer shouldBe stored
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
 	test("asks for no TSA password it would refuse, while no timestamp server URL is set") {
 		val result = Omnisign().test(
 			listOf("config", "set", "--timestamp-username", "tsa-user", "--timestamp-password", "-")

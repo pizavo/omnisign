@@ -7,10 +7,9 @@ import io.kotest.matchers.shouldBe
  * Verifies the subcommands before which [movesTsaPasswordsFirst] has the CLI move timestamp server passwords stored
  * under a username alone to the key of their server.
  *
- * Those that send a password move them first, and so does every `config` subcommand: run before the move, one that
- * changed a configuration sharing a password with another on a different server could leave the other the only one
- * naming it, and the move would then keep that password for the other's server. No other subcommand moves them, as
- * moving one may wait for the keyring to be unlocked.
+ * Only those that send a password move them first, as moving one may wait for the keyring to be unlocked. A `config`
+ * subcommand only stops configurations on different servers from sharing one, which [migrateBeforeRun] does without
+ * the keyring, as [MigrateBeforeRunTest] verifies.
  */
 class MovesTsaPasswordsFirstTest : FunSpec({
 
@@ -21,11 +20,10 @@ class MovesTsaPasswordsFirstTest : FunSpec({
 		movesTsaPasswordsFirst(arrayOf("--log-file", "sign", "renew", "--all")) shouldBe true
 	}
 
-	test("moves them before every config subcommand, which can change the configurations that name a password") {
-		movesTsaPasswordsFirst(arrayOf("config", "profile", "edit", "b", "--timestamp-password", "-")) shouldBe true
-		movesTsaPasswordsFirst(arrayOf("config", "profile", "remove", "b")) shouldBe true
-		movesTsaPasswordsFirst(arrayOf("config", "set", "--timestamp-url", "https://tsa.example.com")) shouldBe true
-		movesTsaPasswordsFirst(arrayOf("--log-file=run.log", "config", "import", "config.json")) shouldBe true
+	test("moves none before a config subcommand, which may not need the keyring at all") {
+		movesTsaPasswordsFirst(arrayOf("config", "profile", "edit", "b", "--timestamp-password", "-")) shouldBe false
+		movesTsaPasswordsFirst(arrayOf("config", "profile", "show", "b")) shouldBe false
+		movesTsaPasswordsFirst(arrayOf("--log-file=run.log", "config", "import", "config.json")) shouldBe false
 	}
 
 	test("moves none before any other subcommand, or when none is invoked") {
