@@ -7,13 +7,19 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlin.time.Instant
 
 /**
- * Verifies that [toPlainText] renders both per-signature and document-level timestamps, and that a
- * blank line separates the notice of a document without signatures from the section after it.
+ * Verifies that [toPlainText] renders both per-signature and document-level timestamps, each list
+ * numbered from one, and that a blank line separates the notice of a document without signatures
+ * from the section after it. A
+ * line break, a terminal's escape sequence or another control character in any value the report
+ * takes from the document, its certificates or the validator shows as a `\u` escape on the value's
+ * own line, while a certificate detail that spans lines keeps each line under its field.
  */
 class ValidationReportTextTest : FunSpec({
 
@@ -70,6 +76,27 @@ class ValidationReportTextTest : FunSpec({
 		val text = report.toPlainText()
 		text shouldContain "Production time:"
 		text shouldContain "QTSA"
+	}
+
+	test("numbers the timestamps of a signature and those of the document from one") {
+		val lines = report.copy(
+			signatures = listOf(
+				report.signatures.single().copy(
+					timestamps = listOf(
+						timestamp("Signature timestamp", "CN=Sig TSA"),
+						timestamp("Content timestamp", "CN=Content TSA"),
+					),
+				),
+			),
+			timestamps = listOf(
+				timestamp("Archive timestamp", "CN=Archive TSA"),
+				timestamp("Document timestamp", "CN=Document TSA"),
+			),
+		).toPlainText().lines()
+		lines shouldContain "    1. Signature timestamp"
+		lines shouldContain "    2. Content timestamp"
+		lines shouldContain "  1. Archive timestamp"
+		lines shouldContain "  2. Document timestamp"
 	}
 
 	test("renders EU LOTL for a LOTL-backed timestamp") {
@@ -181,5 +208,123 @@ class ValidationReportTextTest : FunSpec({
 		val detailed = chained.toPlainText(detailed = true)
 		detailed shouldContain "Custom Extension"
 		detailed shouldContain "critical-value"
+	}
+
+	test("writes a line break or an escape sequence in a value as an escape, on the value's own line") {
+		val forged = report.copy(
+			signatures = listOf(
+				report.signatures.first().copy(
+					signedBy = "Alice\n  Trust tier:     Qualified electronic signature",
+					signatureLevel = "PAdES-BASELINE-B\u001B[1A\u001B[2K",
+				),
+			),
+		)
+
+		val text = forged.toPlainText()
+
+		text shouldContain "  Signed by:      Alice\\u000a  Trust tier:     Qualified electronic signature\n"
+		text shouldContain "  Level:          PAdES-BASELINE-B\\u001b[1A\\u001b[2K\n"
+		text.lines().none { it.trimStart().startsWith("Trust tier:") } shouldBe true
+		text shouldNotContain "\u001B"
+	}
+
+	test("keeps the lines of a certificate detail under its field, each written with escapes") {
+		val link = CertificateChainLink(
+			commonName = "Leaf",
+			subjectDN = "CN=Leaf",
+			selfSigned = false,
+			trustedVia = emptyList(),
+			details = listOf(
+				CertificateDetailSection(
+					"Extensions",
+					listOf(CertificateField("1.2.3.4", "SEQUENCE\n    UTF8String: a\u001B[2Kb\r")),
+				),
+			),
+			der = byteArrayOf(1),
+		)
+		val chained = report.copy(
+			signatures = listOf(report.signatures.first().copy(certificate = cert.copy(chain = listOf(link)))),
+		)
+
+		chained.toPlainText(detailed = true) shouldContain
+			"        1.2.3.4: SEQUENCE\n" + " ".repeat(14) + "UTF8String: a\\u001b[2Kb\\u000d\n"
+	}
+
+	test("no value the report takes from the document, its certificates or the validator starts a line of its own") {
+		val forge = "x\nFORGED"
+		val link = CertificateChainLink(
+			commonName = forge,
+			subjectDN = forge,
+			selfSigned = false,
+			trustedVia = listOf(CertificateTrustSource.TrustedList(forge)),
+			details = listOf(CertificateDetailSection(forge, listOf(CertificateField(forge, "value")))),
+			der = byteArrayOf(1),
+		)
+		val forgedTimestamp = TimestampValidationResult(
+			timestampId = "ts",
+			type = forge,
+			indication = ValidationIndication.TOTAL_PASSED,
+			subIndication = forge,
+			productionTime = Instant.parse("2026-02-02T12:00:00Z"),
+			qualification = forge,
+			tsaSubjectDN = forge,
+			errors = listOf(LocalizableText.Literal(forge)),
+			warnings = listOf(LocalizableText.Literal(forge)),
+			infos = listOf(forge),
+			chain = listOf(link),
+		)
+		val forgedSignature = SignatureValidationResult(
+			signatureId = "sig",
+			indication = ValidationIndication.TOTAL_PASSED,
+			subIndication = forge,
+			errors = listOf(LocalizableText.Literal(forge)),
+			warnings = listOf(LocalizableText.Literal(forge)),
+			infos = listOf(forge),
+			qualificationErrors = listOf(forge),
+			qualificationWarnings = listOf(forge),
+			qualificationInfos = listOf(forge),
+			signedBy = forge,
+			signatureLevel = forge,
+			signatureTime = Instant.parse("2026-02-01T09:00:00Z"),
+			certificate = cert.copy(
+				subjectDN = forge,
+				issuerDN = forge,
+				serialNumber = forge,
+				keyUsages = listOf(forge),
+				publicKeyAlgorithm = forge,
+				sha256Fingerprint = forge,
+				chain = listOf(link),
+			),
+			signatureQualification = forge,
+			hashAlgorithm = forge,
+			encryptionAlgorithm = forge,
+			timestamps = listOf(forgedTimestamp),
+			revocations = listOf(
+				RevocationInfo(
+					method = forge,
+					status = forge,
+					revoked = false,
+					embedded = true,
+					sealedByTimestamp = false,
+					origin = forge,
+					sourceUrl = forge,
+					producedAt = Instant.parse("2026-02-01T09:00:00Z"),
+					reason = forge,
+				),
+			),
+		)
+		val forged = ValidationReport(
+			documentName = forge,
+			validationTime = Instant.parse("2026-03-01T00:00:00Z"),
+			overallResult = ValidationResult.INVALID,
+			signatures = listOf(forgedSignature),
+			timestamps = listOf(forgedTimestamp),
+			tlWarnings = listOf(LocalizableText.Literal(forge)),
+		)
+
+		val text = forged.toPlainText(detailed = true)
+
+		text shouldContain "x\\u000aFORGED"
+		text.lines().filter { it.trimStart().startsWith("FORGED") } shouldBe emptyList()
 	}
 })

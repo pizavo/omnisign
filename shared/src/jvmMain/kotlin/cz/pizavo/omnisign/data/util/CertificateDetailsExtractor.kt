@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.util
 
 import cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection
 import cz.pizavo.omnisign.domain.model.signature.CertificateField
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1OctetString
@@ -37,6 +38,12 @@ import java.security.interfaces.RSAPublicKey
  * readable text; anything else (a non-standard DN attribute, an unrecognised extension) is kept by
  * its dotted OID with a structured ASN.1 dump of its value, so nothing the certificate carries is
  * hidden.
+ *
+ * Each string the certificate carries, such as a name, an address or a policy notice, is written
+ * with [shownInReport], so a line break or another control character in it shows as a `\u` escape.
+ * A value therefore spans lines only where it lists one entry per line, as the alternative names
+ * do, or where it is an ASN.1 dump, and a report can show each further line as part of its field.
+ * Its lines are separated by `\n` alone on every platform.
  *
  * JVM-only: uses `java.security` plus the BouncyCastle ASN.1 layer (already on the classpath via
  * DSS). Returns an empty list when [der] cannot be parsed as a certificate.
@@ -82,11 +89,13 @@ private fun distinguishedNameFields(encodedName: ByteArray): List<CertificateFie
  * The plain text of a distinguished-name attribute value. Returns the raw string for the common
  * string-typed values, so an in-value comma reads as `Name, Ph.D.` rather than the RFC 4514-escaped
  * `Name\, Ph.D.` that [IETFUtils.valueToString] produces for embedding inside a full DN string.
- * Falls back to that escaped representation for any non-string value type.
+ * Falls back to that escaped representation for any non-string value type. Either way the text is
+ * written with [shownInReport], so it stays on one line.
  */
-private fun attributeValueText(value: ASN1Encodable): String =
+private fun attributeValueText(value: ASN1Encodable): String = shownInReport(
     (value as? ASN1String)?.string
-        ?: runCatching { IETFUtils.valueToString(value) }.getOrDefault(value.toString())
+        ?: runCatching { IETFUtils.valueToString(value) }.getOrDefault(value.toString()),
+)
 
 private fun validityFields(certificate: X509Certificate): List<CertificateField> = listOf(
     CertificateField("Not Before", certificate.notBefore.toInstant().toString()),
@@ -150,6 +159,10 @@ private fun basicConstraintsText(certificate: X509Certificate): String = when (v
     else -> "CA: true, path length: $pathLen"
 }
 
+/**
+ * One "type: value" line per entry of a Subject or Issuer Alternative Name extension, each value
+ * written with [shownInReport]; `(none)` when [names] holds no entry.
+ */
 private fun alternativeNamesText(names: Collection<List<*>>?): String {
     if (names.isNullOrEmpty()) return "(none)"
     return names.joinToString("\n") { entry ->
@@ -157,7 +170,7 @@ private fun alternativeNamesText(names: Collection<List<*>>?): String {
         val typeName = GENERAL_NAME_TYPES[type] ?: "Type $type"
         val rawValue = entry.getOrNull(1)
         val valueText = if (type == 0 && rawValue is ByteArray) otherNameText(rawValue) else rawValue?.toString().orEmpty()
-        "$typeName: $valueText"
+        "$typeName: ${shownInReport(valueText)}"
     }
 }
 
@@ -178,11 +191,16 @@ private fun otherNameText(der: ByteArray): String =
         if (value != null) "$name: $value" else name
     }.getOrDefault("(unrecognised)")
 
+/**
+ * The ASN.1 dump of the extension value [rawExtensionValue], the DER of its `extnValue` OCTET STRING,
+ * with the dump's lines separated by `\n`, where BouncyCastle separates them with the platform's line
+ * separator; the bytes in hexadecimal when they cannot be parsed, and an empty text without a value.
+ */
 private fun asn1DumpText(rawExtensionValue: ByteArray?): String {
     if (rawExtensionValue == null) return ""
     return runCatching {
         val octets = (ASN1Primitive.fromByteArray(rawExtensionValue) as ASN1OctetString).octets
-        ASN1Dump.dumpAsString(ASN1Primitive.fromByteArray(octets), true).trim()
+        ASN1Dump.dumpAsString(ASN1Primitive.fromByteArray(octets), true).trim().lines().joinToString("\n")
     }.getOrElse { rawExtensionValue.toHex() }
 }
 
@@ -243,15 +261,20 @@ private fun certificatePoliciesText(certificate: X509Certificate): String =
             .joinToString("\n") { policyInformationText(it) }
     }.getOrElse { asn1DumpText(certificate.getExtensionValue("2.5.29.32")) }
 
+/**
+ * The OID of the certificate policy [info], followed by each of its CPS and user-notice qualifiers
+ * on an indented line of its own, the qualifier's text written with [shownInReport].
+ */
 private fun policyInformationText(info: PolicyInformation): String = buildString {
     append(info.policyIdentifier.id)
     info.policyQualifiers?.toArray()?.forEach { qualifier ->
         val qualifierInfo = PolicyQualifierInfo.getInstance(qualifier)
         when (qualifierInfo.policyQualifierId.id) {
-            "1.3.6.1.5.5.7.2.1" -> append("\n").append(ExtIndent).append("CPS: ")
-                .append((qualifierInfo.qualifier as? ASN1String)?.string ?: qualifierInfo.qualifier.toString())
+            "1.3.6.1.5.5.7.2.1" -> append("\n").append(ExtIndent).append("CPS: ").append(
+                shownInReport((qualifierInfo.qualifier as? ASN1String)?.string ?: qualifierInfo.qualifier.toString()),
+            )
             "1.3.6.1.5.5.7.2.2" -> append("\n").append(ExtIndent).append("Notice: ")
-                .append(userNoticeText(qualifierInfo.qualifier))
+                .append(shownInReport(userNoticeText(qualifierInfo.qualifier)))
         }
     }
 }
@@ -267,12 +290,17 @@ private fun qcStatementsText(certificate: X509Certificate): String =
             .joinToString("\n") { qcStatementText(QCStatement.getInstance(it)) }
     }.getOrElse { asn1DumpText(certificate.getExtensionValue("1.3.6.1.5.5.7.1.3")) }
 
+/**
+ * The QC statement [statement] by its ETSI EN 319 412-5 name, or its OID when it has none, followed
+ * for a PDS statement by its locations and for a QC type statement by its types, written with
+ * [shownInReport].
+ */
 private fun qcStatementText(statement: QCStatement): String {
     val id = statement.statementId.id
     val name = QC_STATEMENT_NAMES[id] ?: id
     return when (id) {
-        "0.4.0.1862.1.5" -> "$name: ${qcPdsText(statement.statementInfo)}"
-        "0.4.0.1862.1.6" -> "$name: ${qcTypeText(statement.statementInfo)}"
+        "0.4.0.1862.1.5" -> "$name: ${shownInReport(qcPdsText(statement.statementInfo))}"
+        "0.4.0.1862.1.6" -> "$name: ${shownInReport(qcTypeText(statement.statementInfo))}"
         else -> name
     }
 }
@@ -295,9 +323,12 @@ private fun qcTypeText(info: ASN1Encodable?): String =
         }
     }.getOrDefault(info?.toString().orEmpty())
 
-/** Plain string of a general name (URI, email, DNS, …) for the access/CRL decoders. */
+/**
+ * Plain string of a general name (URI, email, DNS, …) for the access/CRL decoders, written with
+ * [shownInReport] so that it stays on one line.
+ */
 private fun generalNameText(name: GeneralName): String =
-    (name.name as? ASN1String)?.string ?: name.name.toString()
+    shownInReport((name.name as? ASN1String)?.string ?: name.name.toString())
 
 /** The SHA-1 and SHA-256 fingerprints of the certificate encoded as [der], for the "Fingerprints" section. */
 private fun fingerprintFields(der: ByteArray): List<CertificateField> = listOf(

@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.signature.displayLabel
 import cz.pizavo.omnisign.domain.model.signature.roleLabel
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.model.value.formatDateTime
 
@@ -19,6 +20,13 @@ import cz.pizavo.omnisign.domain.model.value.formatDateTime
  * Kotlin target and is the natural pairing of [cz.pizavo.omnisign.domain.model.validation.json.toJsonReport]
  * for callers that want a text equivalent.
  *
+ * Every value the report takes from the document, its certificates or the validator, such as the
+ * signer's name, a distinguished name or a message, is written with [shownInReport]. A line break,
+ * a terminal's escape sequence or a mark that turns the direction of text in such a value therefore
+ * shows as a `\u` escape rather than starting a line that reads like one of the report's own. Only
+ * a certificate detail whose value spans lines, such as an ASN.1 dump, keeps its line breaks, with
+ * each further line indented beneath its field.
+ *
  * @param detailed When `true`, every certificate in a chain is followed by its full parsed dump —
  *   each [cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection] and field; when
  *   `false`, the chain is a one-line-per-certificate summary (role, common name, trust source).
@@ -26,37 +34,45 @@ import cz.pizavo.omnisign.domain.model.value.formatDateTime
  *   platform.
  */
 fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildString {
+	/**
+	 * Append the details of the timestamp [ts], each line indented by [pad]: its indication,
+	 * production time, qualification and TSA, its certificate chain, and its messages.
+	 */
 	fun StringBuilder.appendTimestampDetails(ts: TimestampValidationResult, pad: String) {
 		appendLine("${pad}Indication:      ${ts.indication}")
-		ts.subIndication?.let { appendLine("${pad}Sub-indication:  $it") }
+		ts.subIndication?.let { appendLine("${pad}Sub-indication:  ${it.shown()}") }
 		appendLine("${pad}Production time: ${ts.productionTime.formatDateTime()}")
-		ts.qualification?.let { appendLine("${pad}Qualification:   $it") }
-		ts.tsaSubjectDN?.let { appendLine("${pad}TSA:             $it") }
+		ts.qualification?.let { appendLine("${pad}Qualification:   ${it.shown()}") }
+		ts.tsaSubjectDN?.let { appendLine("${pad}TSA:             ${it.shown()}") }
 		if (ts.euLotlBacked) appendLine("${pad}EU LOTL:         Yes")
 		appendCertificateChain(ts.chain, TrustedCertificateType.TSA, pad, detailed)
 		if (ts.errors.isNotEmpty()) {
 			appendLine("${pad}Errors:")
-			ts.errors.forEach { appendLine("$pad  • ${it.english()}") }
+			ts.errors.forEach { appendLine("$pad  • ${it.english().shown()}") }
 		}
 		if (ts.warnings.isNotEmpty()) {
 			appendLine("${pad}Warnings:")
-			ts.warnings.forEach { appendLine("$pad  • ${it.english()}") }
+			ts.warnings.forEach { appendLine("$pad  • ${it.english().shown()}") }
 		}
 		if (ts.infos.isNotEmpty()) {
 			appendLine("${pad}Information:")
-			ts.infos.forEach { appendLine("$pad  • $it") }
+			ts.infos.forEach { appendLine("$pad  • ${it.shown()}") }
 		}
 	}
 
+	/**
+	 * Append a signature's [messages] under the heading [title], one bulleted line each, or nothing
+	 * when there are none.
+	 */
 	fun StringBuilder.appendMessages(title: String, messages: List<String>) {
 		if (messages.isEmpty()) return
 		appendLine("  $title:")
-		messages.forEach { appendLine("    • $it") }
+		messages.forEach { appendLine("    • ${it.shown()}") }
 	}
 
 	appendLine("OmniSign — Validation Report")
 	appendLine("════════════════════════════════════════")
-	appendLine("Document:        $documentName")
+	appendLine("Document:        ${documentName.shown()}")
 	appendLine("Validation time: ${validationTime.formatDateTime()}")
 	appendLine("Overall result:  $overallResult")
 	if (overallTrustTier != SignatureTrustTier.NOT_QUALIFIED) {
@@ -71,19 +87,19 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 		signatures.forEachIndexed { index, sig ->
 			appendLine("── Signature ${index + 1} of ${signatures.size} ──")
 			appendLine("  Indication:     ${sig.indication}")
-			sig.subIndication?.let { appendLine("  Sub-indication: $it") }
-			appendLine("  Signed by:      ${sig.signedBy}")
-			appendLine("  Level:          ${sig.signatureLevel}")
+			sig.subIndication?.let { appendLine("  Sub-indication: ${it.shown()}") }
+			appendLine("  Signed by:      ${sig.signedBy.shown()}")
+			appendLine("  Level:          ${sig.signatureLevel.shown()}")
 			appendLine("  Time:           ${sig.signatureTime.formatDateTime()}")
-			sig.signatureQualification?.let { appendLine("  Qualification:  $it") }
+			sig.signatureQualification?.let { appendLine("  Qualification:  ${it.shown()}") }
 			if (sig.trustTier != SignatureTrustTier.NOT_QUALIFIED) {
 				appendLine("  Trust tier:     ${sig.trustTier.label().english()}")
 			}
 			if (sig.euLotlBacked) {
 				appendLine("  EU LOTL:        Yes")
 			}
-			sig.hashAlgorithm?.let { appendLine("  Hash algorithm: $it") }
-			sig.encryptionAlgorithm?.let { appendLine("  Encryption:     $it") }
+			sig.hashAlgorithm?.let { appendLine("  Hash algorithm: ${it.shown()}") }
+			sig.encryptionAlgorithm?.let { appendLine("  Encryption:     ${it.shown()}") }
 			appendMessages("Errors", sig.errors.map { it.english() })
 			appendMessages("Warnings", sig.warnings.map { it.english() })
 			appendMessages("Qualification Errors", sig.qualificationErrors)
@@ -92,26 +108,28 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 			appendMessages("Qualification Information", sig.qualificationInfos + (sig.trustTier.qscdResidenceInfo()?.let { listOf(it.english()) } ?: emptyList()))
 			appendLine()
 			appendLine("  Certificate:")
-			appendLine("    Subject:      ${sig.certificate.subjectDN}")
-			appendLine("    Issuer:       ${sig.certificate.issuerDN}")
-			appendLine("    Serial:       ${sig.certificate.serialNumber}")
+			appendLine("    Subject:      ${sig.certificate.subjectDN.shown()}")
+			appendLine("    Issuer:       ${sig.certificate.issuerDN.shown()}")
+			appendLine("    Serial:       ${sig.certificate.serialNumber.shown()}")
 			appendLine("    Valid from:   ${sig.certificate.validFrom.formatDate()}")
 			appendLine("    Valid to:     ${sig.certificate.validTo.formatDate()}")
 			if (sig.certificate.keyUsages.isNotEmpty()) {
-				appendLine("    Key usages:   ${sig.certificate.keyUsages.joinToString()}")
+				appendLine("    Key usages:   ${sig.certificate.keyUsages.joinToString().shown()}")
 			}
-			sig.certificate.publicKeyAlgorithm?.let { appendLine("    Public key:   $it") }
-			sig.certificate.sha256Fingerprint?.let { appendLine("    SHA-256:      $it") }
+			sig.certificate.publicKeyAlgorithm?.let { appendLine("    Public key:   ${it.shown()}") }
+			sig.certificate.sha256Fingerprint?.let { appendLine("    SHA-256:      ${it.shown()}") }
 			appendCertificateChain(sig.certificate.chain, TrustedCertificateType.CA, "  ", detailed)
 			if (sig.revocations.isNotEmpty()) {
 				appendLine()
 				appendLine("  Revocation:")
-				sig.revocations.revocationConclusion(sig.signatureTime)?.let { appendLine("    ${it.english()}") }
+				sig.revocations.revocationConclusion(sig.signatureTime)?.let {
+					appendLine("    ${it.english().shown()}")
+				}
 				val labelWidth = sig.revocations.flatMap { it.displayRows() }.maxOf { it.first.english().length } + 1
 				sig.revocations.forEach { revocation ->
 					appendLine()
 					revocation.displayRows().forEach { (label, value) ->
-						appendLine("    ${"${label.english()}:".padEnd(labelWidth)} ${value.english()}")
+						appendLine("    ${"${label.english()}:".padEnd(labelWidth)} ${value.english().shown()}")
 					}
 				}
 			}
@@ -119,7 +137,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 				appendLine()
 				appendLine("  Timestamps (${sig.timestamps.size}):")
 				sig.timestamps.forEachIndexed { tsIndex, ts ->
-					appendLine("    ${tsIndex + 1}. ${ts.type}")
+					appendLine("    ${tsIndex + 1}. ${ts.type.shown()}")
 					appendTimestampDetails(ts, "      ")
 				}
 			}
@@ -130,7 +148,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 	if (timestamps.isNotEmpty()) {
 		appendLine("── Document Timestamps ──")
 		timestamps.forEachIndexed { index, ts ->
-			appendLine("  ${index + 1}. ${ts.type}")
+			appendLine("  ${index + 1}. ${ts.type.shown()}")
 			appendTimestampDetails(ts, "    ")
 			appendLine()
 		}
@@ -138,7 +156,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 
 	if (tlWarnings.isNotEmpty()) {
 		appendLine("── Trusted List Warnings ──")
-		tlWarnings.forEach { appendLine("  ⚠ ${it.english()}") }
+		tlWarnings.forEach { appendLine("  ⚠ ${it.english().shown()}") }
 	}
 }
 
@@ -171,18 +189,23 @@ private fun StringBuilder.appendCertificateChain(
 		val trust = if (link.trustedVia.isEmpty()) {
 			""
 		} else {
-			" [trusted via ${link.trustedVia.joinToString(", ") { it.displayLabel().english() }}]"
+			" [trusted via ${link.trustedVia.joinToString(", ") { it.displayLabel().english().shown() }}]"
 		}
-		appendLine("$entryPad${role}: ${link.commonName ?: link.subjectDN}$trust")
+		appendLine("$entryPad${role}: ${(link.commonName ?: link.subjectDN).shown()}$trust")
 		if (detailed) {
 			link.details.forEach { section ->
-				appendLine("$sectionPad${section.title}:")
+				appendLine("$sectionPad${section.title.shown()}:")
 				section.fields.forEach { field ->
-					val valueLines = field.value.split("\n")
-					appendLine("$fieldPad${field.label}: ${valueLines.first()}")
+					val valueLines = field.value.split("\n").map { it.shown() }
+					appendLine("$fieldPad${field.label.shown()}: ${valueLines.first()}")
 					valueLines.drop(1).forEach { appendLine("$fieldPad  $it") }
 				}
 			}
 		}
 	}
 }
+
+/**
+ * This value as the report writes it, on the line it shares with its label: see [shownInReport].
+ */
+private fun String.shown(): String = shownInReport(this)
