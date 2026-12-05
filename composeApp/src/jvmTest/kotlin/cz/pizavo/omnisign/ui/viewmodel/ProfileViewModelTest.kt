@@ -763,6 +763,54 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("saveEdit saves the rest of the profile once a refused TSA password is cleared, as the refusal advises") {
+        runTest(testDispatcher) {
+            var currentConfig = AppConfig(profiles = mapOf("dev" to profile("dev")))
+            coEvery { configRepository.loadConfig() } answers { currentConfig.right() }
+            coEvery { configRepository.getCurrentConfig() } answers { currentConfig }
+            val saved = slot<AppConfig>()
+            coEvery { configRepository.saveConfig(capture(saved)) } answers {
+                currentConfig = saved.captured
+                Unit.right()
+            }
+
+            val credStore: CredentialStore = mockk()
+            io.mockk.every { credStore.isPersistent } returns false
+            io.mockk.every { credStore.getPassword(any(), any()) } returns null
+
+            val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startEdit("dev")
+            advanceUntilIdle()
+
+            vm.updateEditState {
+                it.copy(
+                    description = "edited",
+                    timestampEnabled = true,
+                    timestampUrl = "https://tsa.example.com",
+                    timestampUsername = "admin",
+                    timestampPassword = Sensitive("s3cret"),
+                )
+            }
+            vm.saveEdit()
+            advanceUntilIdle()
+            vm.state.value.editState?.error shouldBe ProfileError.TsaPasswordNotKept
+
+            vm.updateEditState { it.copy(timestampPassword = Sensitive("")) }
+            vm.saveEdit()
+            advanceUntilIdle()
+
+            io.mockk.verify(exactly = 0) { credStore.setPassword(any(), any(), any()) }
+            coVerify(exactly = 1) { configRepository.saveConfig(any()) }
+            val stored = saved.captured.profiles.getValue("dev")
+            stored.description shouldBe "edited"
+            stored.timestampServer?.url shouldBe "https://tsa.example.com"
+            stored.timestampServer?.username shouldBe "admin"
+            stored.timestampServer?.credentialKey.shouldBeNull()
+            vm.state.value.mode shouldBe ProfilePanelMode.Listing
+        }
+    }
+
     test("startEdit reads the stored TSA password on the IO dispatcher") {
         runTest(testDispatcher) {
             val tsaProfile = ProfileConfig(
