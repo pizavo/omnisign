@@ -28,12 +28,18 @@ import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.SignatureValue
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
+import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
+import eu.europa.esig.dss.tsl.job.TLValidationJob
+import eu.europa.esig.dss.tsl.source.LOTLSource
+import eu.europa.esig.dss.tsl.source.TLSource
 import eu.europa.esig.dss.xades.XAdESSignatureParameters
 import eu.europa.esig.dss.xades.signature.XAdESService
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -62,9 +68,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * direct-trusted-anchor composition contract, per-call isolation (no trust
  * bleed between configurations sharing one registry), and that the warmup /
  * refresh / shutdown entry points are safe no-ops — recording neither success
- * nor failure on the refresh signal — when no trusted lists are configured. EU
- * LOTL paths are intentionally not exercised here because they require network
- * access.
+ * nor failure on the refresh signal — when no trusted lists are configured. The
+ * EU LOTL itself is not loaded, as that needs network access; where a test needs a
+ * source of several lists, as the EU LOTL's is, two lists of its own stand in for
+ * those the EU LOTL points to.
  *
  * It also verifies that a custom list whose signing certificate cannot be read fails on its own:
  * composition goes on with the other sources and says why, warm-up and both refreshes count the
@@ -83,7 +90,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * interval is replaced when its source can be read and still served, with a warning, when it
  * cannot, and a younger copy is served without reading the source. Trust served from a copy that
  * could not be refreshed, at a start or by a scheduled refresh, counts as incomplete until a
- * refresh downloads the list, so the refresh scheduler tries again soon. These lists are compiled by
+ * refresh downloads the list, so the refresh scheduler tries again soon. A hard refresh that cannot
+ * download one of a source's lists while it downloads the others keeps the trust that list supplied,
+ * from its cached copy, and says the list could not be refreshed. These lists are compiled by
  * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs and cached in
  * directories of the spec's own, so they reach no network either.
  */
@@ -688,6 +697,65 @@ class TrustedSourceRegistryTest : FunSpec({
 		source.writeText(compiled)
 		registry.refreshAll()
 		registry.hasIncompleteTrust() shouldBe false
+	}
+
+	test("a hard refresh that cannot download one of the EU LOTL's lists keeps the trust it supplied") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val first = generateSelfSignedCert()
+		val second = generateSelfSignedCert()
+		val renewed = generateSelfSignedCert()
+		val firstFile = File(listDir, "member-first.xml").apply {
+			writeText(signed(compiledList(first), signer, signerCertificate))
+		}
+		val secondFile = File(listDir, "member-second.xml").apply {
+			writeText(signed(compiledList(second), signer, signerCertificate))
+		}
+		val secondUrl = secondFile.toURI().toString()
+		val cacheDir = cacheDirNamed("member-lists")
+		val registry = TrustedSourceRegistry(cacheDirectory = { cacheDir }, euLotlLists = { job ->
+			job.setTrustedListSources(
+				*listOf(firstFile, secondFile).map { file ->
+					TLSource().apply {
+						url = file.toURI().toString()
+						certificateSource = CommonTrustedCertificateSource().apply {
+							addCertificate(CertificateToken(signerCertificate))
+						}
+					}
+				}.toTypedArray()
+			)
+		})
+		val config = configWith(ValidationConfig(useEuLotl = true))
+		certificatesUsed(registry, config) shouldContainExactlyInAnyOrder
+			listOf(CertificateToken(first), CertificateToken(second))
+
+		secondFile.delete()
+		firstFile.writeText(signed(compiledList(renewed), signer, signerCertificate))
+		registry.forceRefreshAll() shouldBe null
+
+		val cv = CommonCertificateVerifier()
+		registry.composeInto(cv, config) shouldBe listOf(
+			LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "1 trusted list", secondUrl)
+		)
+		cv.trustedCertSources.certificates shouldContainExactlyInAnyOrder
+			listOf(CertificateToken(renewed), CertificateToken(second))
+		registry.hasIncompleteTrust() shouldBe true
+	}
+
+	test("points the EU LOTL's source at the EU LOTL, with the Official Journal certificates and pivots") {
+		var sources = emptyList<LOTLSource>()
+		val job = object : TLValidationJob() {
+			override fun setListOfTrustedListSources(vararg listOfTrustedListSources: LOTLSource) {
+				sources = listOfTrustedListSources.toList()
+			}
+		}
+
+		TrustedSourceRegistry.pointAtEuLotl(job)
+
+		val source = sources.single()
+		source.url shouldBe DssServiceFactory.EU_LOTL_URL
+		source.isPivotSupport shouldBe true
+		source.certificateSource.certificates.shouldNotBeEmpty()
 	}
 }) {
 	companion object {

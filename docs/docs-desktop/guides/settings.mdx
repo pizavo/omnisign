@@ -133,7 +133,8 @@ connection and then stays silent is given up on once the timeout has passed.
   interval. The freshness check counts from when a list was last loaded, so it does not flag such a
   copy; the warning does.
 - **Refresh now** — a refresh button, with a "Last refreshed" indicator, forces an immediate
-  online refresh of the EU LOTL and every custom list into the shared cache. While the refresh
+  online refresh of the EU LOTL and every custom list into the shared cache. A list it cannot
+  download is used from its cached copy, as with the automatic refresh. While the refresh
   runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
   member-state and custom lists are known, then a determinate *"loaded of N"* count.
 
