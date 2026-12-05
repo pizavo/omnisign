@@ -60,11 +60,15 @@ private val logger = KotlinLogging.logger {}
  *   unless a test needs a cache of its own.
  * @param fetchTimeoutMillis How long a list's download may wait to connect and for each part of
  *   the answer, [DssServiceFactory.TL_FETCH_TIMEOUT_MS] unless a test needs a shorter wait.
+ * @param euLotlLists Points a job of the EU LOTL's source at the lists it loads: the EU LOTL,
+ *   verified against the bundled Official Journal certificates, and the lists it points to
+ *   ([pointAtEuLotl]), unless a test needs lists of its own.
  */
 class TrustedSourceRegistry(
 	private val signal: TrustedListRefreshSignal = TrustedListRefreshSignal(),
 	private val cacheDirectory: () -> File = { DssServiceFactory.tlCacheDir() },
 	private val fetchTimeoutMillis: Int = DssServiceFactory.TL_FETCH_TIMEOUT_MS,
+	private val euLotlLists: (TLValidationJob) -> Unit = ::pointAtEuLotl,
 ) {
 
 	/**
@@ -327,6 +331,12 @@ class TrustedSourceRegistry(
 	 * list, then synchronize the result into the entry's stable source. Genuinely
 	 * heavy by design; that is what the user asked for.
 	 *
+	 * DSS rebuilds the source from the lists the job parsed, so a list the fresh job
+	 * could not download, while it downloaded others, would drop out of the source with
+	 * the trust it supplied, though the warnings say an older copy still supplies it.
+	 * Such lists are therefore loaded from their cached copies afterwards
+	 * ([loadUndownloadedFromCache]), as a start loads them.
+	 *
 	 * When its refresh completed and downloaded a list, the fresh job then becomes
 	 * the retained one, with a cache-gated loader again, because the source now
 	 * holds what it loaded. The old job never saw the copies this refresh
@@ -367,6 +377,7 @@ class TrustedSourceRegistry(
 					}
 					val completed = freshJob != null && refreshOnline(entry, freshJob)
 					if (completed && freshJob != null && DssServiceFactory.downloadedAnyList(freshJob.summary)) {
+						if (entry.refreshIncomplete) loadUndownloadedFromCache(entry, freshJob)
 						freshJob.setOnlineDataLoader(newOnlineLoader())
 						retainUnlessEmpty(entry, freshJob)
 					}
@@ -424,15 +435,7 @@ class TrustedSourceRegistry(
 	/** Acquire the shared EU LOTL entry, building + offline-first warming once. */
 	private fun acquireLotl(): RetainedTl =
 		acquire(TrustedSourceId.EuLotl, displayName = null, signingCertPath = null) { source, onlineLoader, _ ->
-			newJob(source, onlineLoader, countingExecutor).apply {
-				setListOfTrustedListSources(
-					LOTLSource().apply {
-						url = DssServiceFactory.EU_LOTL_URL
-						certificateSource = DssServiceFactory.buildOjCertificateSource()
-						isPivotSupport = true
-					}
-				)
-			}
+			newJob(source, onlineLoader, countingExecutor).apply(euLotlLists)
 		}
 
 	/** Acquire the retained entry for a custom trusted list by its identity. */
@@ -667,6 +670,23 @@ class TrustedSourceRegistry(
 	}
 
 	/**
+	 * Load the lists that the hard refresh [job] just ran could not download from their cached
+	 * copies, so that the lists it downloaded do not push them out of the source of [entry].
+	 *
+	 * DSS rebuilds a source from every list its job has parsed whenever one of them changes, and
+	 * the fresh job of a hard refresh has parsed only the lists it downloaded. Its offline pass
+	 * reads the cached copy of each list, however old: that of a list it downloaded is the copy
+	 * it has just cached and parsed, which it leaves as it is, and that of a list it could not
+	 * download is the copy an earlier refresh cached, which it parses and verifies, as a start
+	 * does. The warnings of [entry], recorded from the download, still name the lists that could
+	 * not be downloaded, so the refresh scheduler tries them again soon.
+	 */
+	private fun loadUndownloadedFromCache(entry: RetainedTl, job: TLValidationJob) {
+		runCatching { job.offlineRefresh() }
+			.onFailure { logger.warn(it) { "Loading the cached copies of the lists of ${entry.id} failed" } }
+	}
+
+	/**
 	 * Keep [job] as the retained job of [entry], unless the refresh it just ran left the source
 	 * without certificates. Such a job is dropped, so the next refresh builds a new one, which
 	 * parses and verifies every list again.
@@ -705,13 +725,27 @@ class TrustedSourceRegistry(
 		entry.warnings = warnings
 	}
 
-	/** Registry constants. */
-	private companion object {
+	/** Registry constants, and the lists the EU LOTL's source loads. */
+	internal companion object {
 		/**
 		 * Cache-expiration value that forces [FileCacheDataLoader] to treat every
 		 * cached file as expired (`now - lastModified >= 0` always holds), so a
 		 * hard refresh always re-downloads.
 		 */
-		const val FORCE_REFRESH_EXPIRATION_MS = 0L
+		private const val FORCE_REFRESH_EXPIRATION_MS = 0L
+
+		/**
+		 * Point [job] at the EU LOTL, verified against the bundled Official Journal certificates,
+		 * with the pivots that carry it from one set of those certificates to the next.
+		 */
+		fun pointAtEuLotl(job: TLValidationJob) {
+			job.setListOfTrustedListSources(
+				LOTLSource().apply {
+					url = DssServiceFactory.EU_LOTL_URL
+					certificateSource = DssServiceFactory.buildOjCertificateSource()
+					isPivotSupport = true
+				}
+			)
+		}
 	}
 }
