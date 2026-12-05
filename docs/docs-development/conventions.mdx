@@ -130,8 +130,10 @@ Reserve `try`/`finally` for cleanup of things that are not `Closeable`, such as 
 
 DSS's `AbstractSignatureTokenConnection` is the deliberate exception: an unlocked PKCS#11 session
 outlives the operation that opened it, so it is pooled process-wide in `Pkcs11SessionCache` and closed
-on card removal or shutdown — never by a `use` block. One PIN-pad login therefore serves the
-signatures that follow.
+once it has gone unused for five minutes, on card removal or at shutdown — never by a `use` block.
+A signature borrows the session (`borrow`) and hands it back (`release`) in a `finally`, so that it
+is not closed while in use. One PIN-pad login therefore serves the signatures that follow it within
+that time.
 
 ## Wrap credentials in `Sensitive<T>`
 

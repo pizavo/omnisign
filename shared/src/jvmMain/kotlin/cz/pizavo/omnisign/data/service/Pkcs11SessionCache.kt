@@ -3,8 +3,19 @@ package cz.pizavo.omnisign.data.service
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import eu.europa.esig.dss.token.DSSPrivateKeyEntry
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Process-wide cache of **unlocked** PKCS#11 signing sessions, keyed by the stable token id
@@ -15,45 +26,101 @@ import kotlinx.coroutines.sync.withLock
  * `keyStore.load()`.  On middleware that drives its own secure PIN pad, each login is a
  * separate pad prompt.  When the user deliberately **unlocks** such a token, this cache holds
  * the opened [AbstractSignatureTokenConnection] together with the keys enumerated in that one
- * login, so the immediately-following signature (and any later one on the same inserted card)
- * reuses them instead of re-authenticating.
+ * login, so the signatures that follow reuse them instead of re-authenticating.
  *
- * What is **not** cached: the signing PIN. A held session only carries the user-PIN
- * authentication (certificate read); the signature itself runs through `C_Sign`, which the card
- * re-authenticates per operation for `CKA_ALWAYS_AUTHENTICATE` keys. So a cached session can
- * never be abused to produce a signature without the per-operation signing PIN.
+ * While a session is held, the token stays logged in, and a signature with one of its keys needs
+ * no PIN; the PIN itself is not kept, as the unlock wipes it once the keys are read. A session is
+ * therefore held only while it is in use: once it has gone unused for [idleTimeout], it is closed,
+ * which logs the token out, and the next signature asks for the PIN again. Every [get] counts as a
+ * use, and a session a signature has borrowed ([borrow]) is not closed for idleness before the
+ * signature hands it back ([release]), from when its idle time counts.
  *
- * Lifetime: an entry lives until the card is removed / the reader is unplugged (the
- * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes) or the process
- * exits ([close]). There is intentionally no idle relock — the cached material is the
- * certificate, which is public.
+ * A session is also closed when the card is removed or the reader is unplugged (the
+ * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes), when a fresh
+ * unlock of the same token replaces it ([put]), and when the process exits ([close]).
  *
- * Thread-safety: all map mutations are guarded by [mutex]. [close] runs a best-effort,
- * unsynchronised drain because it is only invoked at shutdown.
+ * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is
+ * only ever stopped with it held, so a countdown that has run out closes its session only while it
+ * is still the session's current one. [close] runs a best-effort, unsynchronised drain because it
+ * is only invoked at shutdown.
+ *
+ * @param idleTimeout How long a session may go unused before it is closed.
+ * @param scope Where the countdowns that close idle sessions run.
  */
-class Pkcs11SessionCache : AutoCloseable {
+class Pkcs11SessionCache(
+	private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
+	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+) : AutoCloseable {
 
 	private val mutex = Mutex()
-	private val sessions = mutableMapOf<String, CachedSession>()
+	private val sessions = mutableMapOf<String, HeldSession>()
 
 	/**
-	 * Return the unlocked session held for [tokenId], or null when the token is not unlocked.
+	 * Return the unlocked session held for [tokenId], or null when the token is not unlocked. A
+	 * session found counts as used now.
 	 */
-	suspend fun get(tokenId: String): CachedSession? = mutex.withLock { sessions[tokenId] }
+	suspend fun get(tokenId: String): CachedSession? = mutex.withLock {
+		sessions[tokenId]?.also { restartCountdown(tokenId, it) }?.session
+	}
+
+	/**
+	 * Lend the unlocked session held for [tokenId] to one signature, or return null when the token
+	 * is not unlocked.
+	 *
+	 * The session is not closed for idleness until the signature hands it back with [release], which
+	 * it must do once it no longer uses the session, whether it signed or not.
+	 */
+	suspend fun borrow(tokenId: String): CachedSession? = mutex.withLock {
+		sessions[tokenId]?.also {
+			it.borrowers++
+			restartCountdown(tokenId, it)
+		}?.session
+	}
+
+	/**
+	 * Hand back the session of [tokenId] that [borrow] lent, whose connection is [token]; its idle
+	 * time counts from now once no signature still borrows it. Nothing happens when that session was
+	 * closed or replaced meanwhile.
+	 *
+	 * It completes even when the calling coroutine is cancelled, as a session never handed back would
+	 * never be closed for idleness.
+	 */
+	suspend fun release(tokenId: String, token: AbstractSignatureTokenConnection) {
+		withContext(NonCancellable) {
+			mutex.withLock {
+				val held = sessions[tokenId]?.takeIf { it.session.token === token && it.borrowers > 0 }
+				if (held != null) {
+					held.borrowers--
+					restartCountdown(tokenId, held)
+				}
+			}
+		}
+	}
 
 	/**
 	 * Store [session] under [tokenId], closing and replacing any session previously held for
 	 * that id (a fresh unlock supersedes a stale one).
+	 *
+	 * It completes even when the calling coroutine is cancelled, as a logged-in session that is not
+	 * stored would never be closed.
 	 */
 	suspend fun put(tokenId: String, session: CachedSession) {
-		mutex.withLock { sessions.put(tokenId, session) }?.let { closeQuietly(it.token) }
+		val replaced = withContext(NonCancellable) {
+			mutex.withLock {
+				val held = HeldSession(session)
+				restartCountdown(tokenId, held)
+				sessions.put(tokenId, held)?.also { it.stopCountdown() }
+			}
+		}
+		replaced?.let { closeQuietly(it.session.token) }
 	}
 
 	/**
 	 * Drop and close the session held for [tokenId], if any. No-op when nothing is cached.
 	 */
 	suspend fun invalidate(tokenId: String) {
-		mutex.withLock { sessions.remove(tokenId) }?.let { closeQuietly(it.token) }
+		mutex.withLock { sessions.remove(tokenId)?.also { it.stopCountdown() } }
+			?.let { closeQuietly(it.session.token) }
 	}
 
 	/**
@@ -64,9 +131,9 @@ class Pkcs11SessionCache : AutoCloseable {
 		val drained = mutex.withLock {
 			val copy = sessions.values.toList()
 			sessions.clear()
-			copy
+			copy.onEach { it.stopCountdown() }
 		}
-		drained.forEach { closeQuietly(it.token) }
+		drained.forEach { closeQuietly(it.session.token) }
 	}
 
 	/**
@@ -74,10 +141,37 @@ class Pkcs11SessionCache : AutoCloseable {
 	 * is only invoked when the owning Koin scope is torn down and no operations are in flight.
 	 */
 	override fun close() {
-		sessions.values.forEach { closeQuietly(it.token) }
+		sessions.values.forEach {
+			it.stopCountdown()
+			closeQuietly(it.session.token)
+		}
 		sessions.clear()
 	}
 
+	/**
+	 * Stop the idle countdown of [held], the session of [tokenId], and start a new one unless a
+	 * signature borrows the session. Called with [mutex] held.
+	 */
+	private fun restartCountdown(tokenId: String, held: HeldSession) {
+		held.stopCountdown()
+		if (held.borrowers > 0) return
+		held.countdown = scope.launch {
+			delay(idleTimeout)
+			val idle = mutex.withLock {
+				ensureActive()
+				sessions.remove(tokenId, held)
+			}
+			if (idle) {
+				logger.debug { "Closing the PKCS#11 session of '$tokenId', unused for $idleTimeout" }
+				closeQuietly(held.session.token)
+			}
+		}
+	}
+
+	/**
+	 * Close [token], logging rather than throwing when it fails, as a failed close leaves nothing
+	 * the caller could act on.
+	 */
 	private fun closeQuietly(token: AbstractSignatureTokenConnection) {
 		try {
 			token.close()
@@ -99,7 +193,31 @@ class Pkcs11SessionCache : AutoCloseable {
 		val keys: List<DSSPrivateKeyEntry>,
 	)
 
-	private companion object {
-		val logger = KotlinLogging.logger {}
+	/**
+	 * A [session] the cache holds, with how many signatures borrow it and the countdown that closes
+	 * it once it has gone unused.
+	 *
+	 * @property session The unlocked session.
+	 */
+	private class HeldSession(val session: CachedSession) {
+		/** How many signatures have borrowed the session and not handed it back yet. */
+		var borrowers = 0
+
+		/** The countdown that closes the session once it has gone unused, or null while none runs. */
+		var countdown: Job? = null
+
+		/** Stop the [countdown], if one runs. */
+		fun stopCountdown() {
+			countdown?.cancel()
+			countdown = null
+		}
+	}
+
+	/** The default [idleTimeout] and the cache's logger. */
+	companion object {
+		/** How long a session may go unused, by default, before it is closed: five minutes. */
+		val DEFAULT_IDLE_TIMEOUT: Duration = 5.minutes
+
+		private val logger = KotlinLogging.logger {}
 	}
 }
