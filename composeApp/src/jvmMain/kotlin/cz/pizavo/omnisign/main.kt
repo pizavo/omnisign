@@ -25,8 +25,6 @@ import cz.pizavo.omnisign.data.service.TrustedListRefreshScheduler
 import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.jvmRepositoryModule
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
-import cz.pizavo.omnisign.domain.usecase.MigrateTrustedCertificatesUseCase
-import cz.pizavo.omnisign.domain.usecase.MigrateTsaCredentialKeysUseCase
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import cz.pizavo.omnisign.ui.platform.*
@@ -310,18 +308,7 @@ fun main(args: Array<String> = emptyArray()) {
 		logger.info { "OmniSign desktop started — log directory: $LOG_DIR" }
 
 		val koin = getKoin()
-		runBlocking {
-			koin.get<MigrateTrustedCertificatesUseCase>()().fold(
-				ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
-				ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
-			)
-			koin.get<MigrateTsaCredentialKeysUseCase>()().fold(
-				ifLeft = { logger.warn { "Moving timestamp server passwords to new keys failed: ${it.message}" } },
-				ifRight = { moved ->
-					if (moved > 0) logger.info { "Gave $moved timestamp server password(s) a key naming the server" }
-				},
-			)
-		}
+		runBlocking { migrateConfiguration(koin, headless = false) }
 		val warmupService = koin.get<Pkcs11WarmupService>()
 		val warmupConfigRepo = koin.get<ConfigRepository>()
 
@@ -370,7 +357,8 @@ fun main(args: Array<String> = emptyArray()) {
  * Headless renewal mode invoked by the OS scheduler.
  *
  * Bootstraps Koin with a no-op [PasswordCallback] (renewal never needs
- * interactive authentication), runs all configured renewal jobs via
+ * interactive authentication), runs the migrations a headless run owes the configuration
+ * ([migrateConfiguration]), runs all configured renewal jobs via
  * [RenewBatchUseCase], sends OS notifications for completed jobs, and
  * exits with code 0 on success or 1 if any errors occurred.
  *
@@ -402,10 +390,7 @@ private fun runHeadlessRenewal() {
 	val renewalNotifier = koin.get<RenewalNotifier>()
 
 	val result = runBlocking {
-		koin.get<MigrateTrustedCertificatesUseCase>()().fold(
-			ifLeft = { logger.warn { "Trusted-certificate migration failed: ${it.message}" } },
-			ifRight = { if (it > 0) logger.info { "Migrated $it inline trusted certificate(s) into the trust store" } },
-		)
+		migrateConfiguration(koin, headless = true)
 		renewBatch()
 	}
 	stopKoin()

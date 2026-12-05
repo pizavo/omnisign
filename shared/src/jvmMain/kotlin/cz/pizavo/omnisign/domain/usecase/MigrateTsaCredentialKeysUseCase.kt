@@ -28,8 +28,9 @@ private val logger = KotlinLogging.logger {}
  * Every other password that a configuration, the global one or a profile's, names by its own username, the key
  * earlier versions gave it, moves to the key of its server and username, and the configuration is pointed at it.
  * Another configuration that names the same key, as one whose username changed after its password was stored, moves
- * with it, to the key of its own username. A key that no configuration on its server has as its username, as one
- * written by hand, is left as it is, as nothing tells which user its password was stored for.
+ * with it, to the key of its own username; one with no username keeps the old key, whose entry then stays. A key that
+ * no configuration on its server has as its username, as one written by hand, is left as it is, as nothing tells
+ * which user its password was stored for.
  *
  * The credential store, which may wait for a keyring to be unlocked, is opened only when there is such a password to
  * move, and nothing is moved while it keeps passwords in memory only, as it then holds none from earlier runs. A

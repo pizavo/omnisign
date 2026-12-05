@@ -30,8 +30,8 @@ the new server needs `--timestamp-password`. A password is stored only with the 
 in the same command or an earlier one. Passwords that earlier versions stored under the username
 alone move to their new place the next time `sign`, `timestamp` or `renew` runs, or the desktop app
 starts. One that configurations on different servers shared is used by none of them any more from
-then, or from the first `config` command if that comes sooner, and OmniSign logs a warning naming
-them; give each its password again.
+then, or from the first `config` command or the desktop app's first scheduled renewal if either
+comes sooner, and OmniSign logs a warning naming them; give each its password again.
 
 Where there is no credential store — typically a container, a CI runner, or a server without a
 desktop session — `config set` and `config profile create`/`edit` refuse `--timestamp-password`
