@@ -77,7 +77,11 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 		val malformed = resolvedGlobs.filterNot { isParseableGlob(it) }
 		if (malformed.isNotEmpty()) {
 			echo("❌ Renewal globs must be valid glob patterns; rejected: ${malformed.joinToString()}", err = true)
-			echo("Check that every '[' and '{' is closed. Example: ${absoluteGlobExample()}", err = true)
+			echo(
+				"Check that every '[' and '{' is closed, or write '[[]' or '[{]' for one that is part of a name. " +
+					"Example: ${absoluteGlobExample()}",
+				err = true,
+			)
 			throw ProgramResult(1)
 		}
 		globs.zip(resolvedGlobs)

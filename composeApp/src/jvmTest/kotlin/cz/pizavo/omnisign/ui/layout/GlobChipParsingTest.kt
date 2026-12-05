@@ -14,7 +14,8 @@ import io.kotest.matchers.shouldBe
 /**
  * Verifies [parseGlobChips] splits on `,`/`;`, rejects non-absolute globs and bare directories,
  * flags missing target directories and non-PDF-extension globs, and de-duplicates against existing
- * chips.
+ * chips, and that [pickedFileGlob] and [pickedFolderGlob] write a picked path as a glob that the
+ * form accepts, whatever brackets its names hold.
  */
 class GlobChipParsingTest : FunSpec({
 
@@ -69,6 +70,28 @@ class GlobChipParsingTest : FunSpec({
 	test("accepts a literal existing file, as produced by the file picker") {
 		val (chips, invalid) = addGlobChips(listOf(existingFile), emptyList())
 		chips.single().glob shouldBe existingFile
+		chips.single().warning.shouldBeNull()
+		invalid.shouldBeEmpty()
+	}
+
+	test("writes a picked file's or folder's path as a glob, so that a bracket in a name is no wildcard") {
+		pickedFileGlob("C:\\Docs\\Faktura [2024-01].pdf") shouldBe "C:/Docs/Faktura [[]2024-01].pdf"
+		pickedFolderGlob("C:\\Contracts {2026}\\") shouldBe "C:/Contracts [{]2026}/**/*.pdf"
+		pickedFolderGlob("/srv/docs") shouldBe "/srv/docs/**/*.pdf"
+	}
+
+	test("accepts a picked file whose name holds brackets, as a glob that names it alone") {
+		val glob = pickedFileGlob(java.io.File(existingDir, "Faktura [2024-01] {x}.pdf").apply { writeText("x") }.path)
+		val (chips, invalid) = addGlobChips(listOf(glob), emptyList())
+		chips.single().glob shouldBe glob
+		chips.single().warning.shouldBeNull()
+		invalid.shouldBeEmpty()
+	}
+
+	test("accepts a picked folder whose name holds brackets, with the PDFs in it and below it as the pattern") {
+		val glob = pickedFolderGlob(java.io.File(existingDir, "Contracts [2026]").apply { mkdirs() }.path)
+		val (chips, invalid) = parseGlobChips(glob, emptyList())
+		chips.single().glob shouldBe glob
 		chips.single().warning.shouldBeNull()
 		invalid.shouldBeEmpty()
 	}

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.ui.model.RenewalJobOfferState
@@ -61,7 +62,8 @@ class RenewalJobAssigner(
 	}
 
 	/**
-	 * Add the output file as a literal glob to an existing renewal job and persist.
+	 * Add the output file to an existing renewal job and persist, written as a glob that names that file
+	 * alone ([literalRenewalGlob]), so that a `[` or `{` in its path is not read as a wildcard.
 	 *
 	 * @param jobName Name of the existing job.
 	 * @param outputFile Absolute path to the file to add.
@@ -70,7 +72,7 @@ class RenewalJobAssigner(
 	suspend fun assignToExistingJob(jobName: String, outputFile: String): String? {
 		val appConfig = configRepository.getCurrentConfig()
 		val job = appConfig.renewalJobs[jobName] ?: return null
-		val updatedJob = job.copy(globs = job.globs + outputFile)
+		val updatedJob = job.copy(globs = job.globs + literalRenewalGlob(outputFile))
 		val updatedJobs = appConfig.renewalJobs + (jobName to updatedJob)
 		configRepository.saveConfig(appConfig.copy(renewalJobs = updatedJobs))
 		ensureSchedulerInstalled(appConfig.schedulerConfig)

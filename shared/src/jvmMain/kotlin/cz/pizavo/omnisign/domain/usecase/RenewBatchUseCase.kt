@@ -5,6 +5,7 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.util.globRootAndTail
+import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
@@ -12,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.renewalGlobLiteralPath
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
@@ -1078,7 +1080,12 @@ class RenewBatchUseCase(
      *
      * Wildcard matches are restricted to `.pdf` files (case-insensitive), since renewal handles PDFs
      * only; any non-PDF files a wildcard happens to match are counted and logged rather than silently
-     * dropped. A literal (wildcard-free) path is taken as-is.
+     * dropped. A literal (wildcard-free) path is taken as-is, and so is one written as
+     * [cz.pizavo.omnisign.domain.model.config.literalRenewalGlob] writes the path of a file whose name
+     * holds a wildcard character, such as `Faktura [[]2024-01].pdf`, whose one-character classes are
+     * read back as the characters they match, so that it names that file and no other, without a walk.
+     * A pattern the platform cannot parse that, as written, names an existing file is taken as that
+     * file too, as earlier versions added such a file to a job without writing it so.
      *
      * The walk is fault-tolerant: a directory below the root that cannot be read is skipped rather
      * than aborting the whole batch, so a single permission problem cannot stop every job from
@@ -1092,8 +1099,8 @@ class RenewBatchUseCase(
      * caller counts these rows as errors, so a job that could not look at its documents never lets
      * the run report success.
      *
-     * A pattern the platform cannot parse at all is reported as a configuration error for the job,
-     * which the caller surfaces like an unresolvable profile. Both the root ([Paths.get], which
+     * Any other pattern the platform cannot parse at all is reported as a configuration error for the
+     * job, which the caller surfaces like an unresolvable profile. Both the root ([Paths.get], which
      * rejects characters illegal in a path) and the wildcard tail
      * ([java.nio.file.FileSystem.getPathMatcher], which rejects an unclosed `[` or `{`) raise
      * unchecked exceptions, while add-time validation inspects only the root. A root relative to a
@@ -1112,8 +1119,8 @@ class RenewBatchUseCase(
 
         for (glob in globs) {
             val split = globRootAndTail(glob)
-            if (split == null) {
-                val file = File(glob).absoluteFile
+            if (split == null || (!isParseableGlob(glob) && File(glob).isFile)) {
+                val file = File(if (split == null) renewalGlobLiteralPath(glob) else glob).absoluteFile
                 if (!file.isFile) {
                     unreachable += unreachableGlobPath(
                         file.path,

@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
@@ -26,6 +27,9 @@ import org.jetbrains.compose.resources.stringResource
  * via the "Add to renewal job" checkbox. The dialog lets the user either:
  * - Select an existing renewal job to add the file to, or
  * - Create a new renewal job with the file as its initial glob pattern.
+ *
+ * Either way the file's path becomes a glob that names that file alone ([literalRenewalGlob]), so
+ * that a `[` or `{` in it is not read as a wildcard.
  *
  * When an existing job already covers the file (a glob pattern matches the
  * output path), an informational message is shown instead of the assignment form.
@@ -336,7 +340,7 @@ private fun RenewalOfferFormContent(
 						onCreateNew(
 							RenewalJob(
 								name = newJobName.trim(),
-								globs = listOf(state.outputFile),
+								globs = listOf(literalRenewalGlob(state.outputFile)),
 								renewalBufferDays = parsedBuffer,
 								profile = newJobProfile,
 								logFile = newJobLogFile.trim().ifBlank { null },
