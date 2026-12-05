@@ -220,7 +220,7 @@ paths:
           description: The signed PDF.
           headers:
             X-OmniSign-Result:
-              description: '`SigningResultMeta` serialized as JSON.'
+              description: '`SigningResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
               schema:
                 $ref: '#/components/schemas/SigningResultMeta'
           content:
@@ -437,7 +437,7 @@ paths:
           description: The extended PDF.
           headers:
             X-OmniSign-Result:
-              description: '`TimestampResultMeta` serialized as JSON.'
+              description: '`TimestampResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
               schema:
                 $ref: '#/components/schemas/TimestampResultMeta'
           content:

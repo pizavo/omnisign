@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.api.routes
 
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
+import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.deleteFileParts
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
@@ -86,7 +87,8 @@ import org.koin.ktor.ext.inject
  * The file is read and signed through the [DocumentOperationLimiter], off the engine's call threads.
  *
  * On success the response is the signed PDF with `application/pdf` content type.
- * A `X-OmniSign-Result` header carries [SigningResultMeta] as JSON.
+ * A `X-OmniSign-Result` header carries [SigningResultMeta] as JSON, with the characters outside ASCII
+ * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back.
  */
 fun Route.signingRoutes() {
 	val signUseCase by inject<SignDocumentUseCase>()
@@ -225,7 +227,7 @@ fun Route.signingRoutes() {
 						annotatedWarnings = result.annotatedWarnings,
 						hasRevocationWarnings = result.hasRevocationWarnings,
 					)
-					call.response.header("X-OmniSign-Result", serverJson.encodeToString(meta))
+					call.response.header("X-OmniSign-Result", asciiJson(serverJson.encodeToString(meta)))
 					call.respondBytes(result.outputBytes, ContentType.Application.Pdf)
 				},
 			)

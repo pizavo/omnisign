@@ -1,11 +1,13 @@
 package cz.pizavo.omnisign.data.remote
 
+import cz.pizavo.omnisign.api.model.responses.TimestampResultMeta
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -62,6 +64,29 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		result.outputBytes.decodeToString() shouldBe "%PDF-extended"
 		result.outputName shouldBe "signed.pdf"
 		result.newSignatureLevel shouldBe "PADES_BASELINE_LTA"
+	}
+
+	test("reads back the letters the server writes as escapes in the metadata header") {
+		val warning = AnnotatedWarning(
+			summary = LocalizableText.Literal("Certifikát Jiřího Dvořáka brzy vyprší"),
+			affectedIds = listOf("C-1"),
+			idNames = mapOf("C-1" to "Jiří Dvořák"),
+		)
+		val header = Json.encodeToString(
+			TimestampResultMeta(newLevel = "PADES_BASELINE_T", annotatedWarnings = listOf(warning)),
+		).replace("ř", "\\u0159").replace("á", "\\u00e1").replace("š", "\\u0161").replace("í", "\\u00ed")
+		header.all { it.code < 0x7F } shouldBe true
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(content = "%PDF-extended".encodeToByteArray(), headers = headersOf("X-OmniSign-Result", header))
+			},
+		)
+
+		val result = repository.extendDocument(
+			ArchivingParameters(inputBytes = "%PDF-1.7".encodeToByteArray(), inputName = "přihláška.pdf"),
+		).shouldBeRight()
+
+		result.annotatedWarnings shouldBe listOf(warning)
 	}
 
 	test("fails when the server omits the result metadata header") {

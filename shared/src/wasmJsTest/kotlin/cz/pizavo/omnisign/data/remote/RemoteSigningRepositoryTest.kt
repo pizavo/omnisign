@@ -1,9 +1,11 @@
 package cz.pizavo.omnisign.data.remote
 
+import cz.pizavo.omnisign.api.model.responses.SigningResultMeta
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -76,6 +78,34 @@ class RemoteSigningRepositoryTest : FunSpec({
 		result.signatureId shouldBe "sig-1"
 		result.signatureLevel shouldBe "PADES_BASELINE_T"
 		result.hasRevocationWarnings shouldBe false
+	}
+
+	test("reads back the letters the server writes as escapes in the metadata header") {
+		val warning = AnnotatedWarning(
+			summary = LocalizableText.Literal("Certifikát Jiřího Dvořáka brzy vyprší"),
+			affectedIds = listOf("C-1"),
+			idNames = mapOf("C-1" to "Jiří Dvořák"),
+		)
+		val header = Json.encodeToString(
+			SigningResultMeta(
+				signatureId = "sig-přihláška",
+				signatureLevel = "PADES_BASELINE_B",
+				annotatedWarnings = listOf(warning),
+			),
+		).replace("ř", "\\u0159").replace("á", "\\u00e1").replace("š", "\\u0161").replace("í", "\\u00ed")
+		header.all { it.code < 0x7F } shouldBe true
+		val repository = RemoteSigningRepository(
+			mockApiClient {
+				respond(content = "%PDF-signed".encodeToByteArray(), headers = headersOf("X-OmniSign-Result", header))
+			},
+		)
+
+		val result = repository.signDocument(
+			SigningParameters(inputBytes = "%PDF-1.7".encodeToByteArray(), inputName = "přihláška.pdf"),
+		).shouldBeRight()
+
+		result.signatureId shouldBe "sig-přihláška"
+		result.annotatedWarnings shouldBe listOf(warning)
 	}
 
 	test("sends noTimestamp only when the caller opted out") {
