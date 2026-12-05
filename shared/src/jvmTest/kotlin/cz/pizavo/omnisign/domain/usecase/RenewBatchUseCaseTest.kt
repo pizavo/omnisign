@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -1122,6 +1123,75 @@ class RenewBatchUseCaseTest : FunSpec({
         val files = uc.resolveGlobs(listOf(glob)).shouldBeRight().files
 
         files.map { it.name } shouldContainExactly listOf("a.pdf")
+    }
+
+    test("resolveGlobs takes a path written as a glob as that file alone, whatever brackets its name holds") {
+        val dir = subDir("bracketed-literal")
+        val file = File(dir, "Faktura [2024-01] {x}.pdf").also { it.createNewFile() }
+        File(dir, "Faktura 2 x.pdf").createNewFile()
+        val uc = useCaseWith(baseConfig)
+
+        val resolved = uc.resolveGlobs(listOf(literalRenewalGlob(file.absolutePath))).shouldBeRight()
+
+        resolved.files shouldContainExactly listOf(file.absoluteFile)
+        resolved.unreachable.shouldBeEmpty()
+    }
+
+    test("resolveGlobs reports a path written as a glob whose file no longer exists") {
+        val gone = File(subDir("bracketed-gone"), "Faktura [2024-01].pdf")
+        val uc = useCaseWith(baseConfig)
+
+        val resolved = uc.resolveGlobs(listOf(literalRenewalGlob(gone.absolutePath))).shouldBeRight()
+
+        resolved.files.shouldBeEmpty()
+        val row = resolved.unreachable.single()
+        row.path shouldBe gone.absolutePath
+        row.message shouldBe "the file does not exist or cannot be reached, so it was not checked"
+    }
+
+    test("resolveGlobs takes only the file named with a star and a question mark through its path written as a glob")
+        .config(enabledIf = { !System.getProperty("os.name", "").startsWith("Windows") }) {
+            val dir = subDir("starred-literal")
+            val file = File(dir, "a*b?.pdf").also { it.createNewFile() }
+            File(dir, "axbc.pdf").createNewFile()
+            File(dir, "a-b-.pdf").createNewFile()
+            val uc = useCaseWith(baseConfig)
+
+            val resolved = uc.resolveGlobs(listOf(literalRenewalGlob(file.absolutePath))).shouldBeRight()
+
+            resolved.files shouldContainExactly listOf(file.absoluteFile)
+            resolved.unreachable.shouldBeEmpty()
+        }
+
+    test("resolveGlobs takes the PDFs in a folder whose name holds brackets through a glob rooted in it") {
+        val folder = subDir("Contracts [2026]")
+        val inside = File(folder, "nda.pdf").also { it.createNewFile() }
+        File(subDir("Contracts 2"), "nda.pdf").createNewFile()
+        val uc = useCaseWith(baseConfig)
+        val glob = literalRenewalGlob(folder.absolutePath.replace('\\', '/')) + "/**/*.pdf"
+
+        uc.resolveGlobs(listOf(glob)).shouldBeRight().files.map { it.absolutePath } shouldContainExactly
+            listOf(inside.absolutePath)
+    }
+
+    test("resolveGlobs takes a pattern it cannot parse as the file it names as written, where that file exists") {
+        val file = File(subDir("raw-bracketed"), "Faktura [2024-01]-signed.pdf").also { it.createNewFile() }
+        val uc = useCaseWith(baseConfig)
+
+        val resolved = uc.resolveGlobs(listOf(file.absolutePath)).shouldBeRight()
+
+        resolved.files shouldContainExactly listOf(file.absoluteFile)
+        resolved.unreachable.shouldBeEmpty()
+    }
+
+    test("resolveGlobs reads a pattern it can parse as a pattern, even where it also names a file as written") {
+        val dir = subDir("raw-balanced")
+        val named = File(dir, "report [1].pdf").also { it.createNewFile() }
+        File(dir, "report 1.pdf").createNewFile()
+        val uc = useCaseWith(baseConfig)
+
+        uc.resolveGlobs(listOf(named.absolutePath)).shouldBeRight().files.map { it.name } shouldContainExactly
+            listOf("report 1.pdf")
     }
 
     test("probeDirectoryWritable returns null and leaves no probe file for a writable directory") {

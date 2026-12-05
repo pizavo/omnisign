@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.core.spec.style.FunSpec
@@ -81,6 +82,11 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("findCoveringJob does not cover a file through a pattern the platform cannot parse") {
 		covers("/tmp/[.pdf", "/tmp/[.pdf") shouldBe false
+	}
+
+	test("findCoveringJob covers the file a glob written from its path names, whatever brackets the path holds") {
+		covers(literalRenewalGlob("/tmp/[2024]/doc {1}.pdf"), "/tmp/[2024]/doc {1}.pdf") shouldBe true
+		covers(literalRenewalGlob("/tmp/[2024]/doc {1}.pdf"), "/tmp/2/doc {1}.pdf") shouldBe false
 	}
 
 	test("findCoveringJob returns the first job any of whose globs covers the file") {
@@ -217,6 +223,21 @@ class RenewalJobAssignerTest : FunSpec({
 			result shouldBe "myjob"
 			saved.captured.renewalJobs["myjob"]!!.globs shouldBe listOf("/old/*.pdf", "/new/doc.pdf")
 			coVerify(exactly = 1) { configRepository.saveConfig(any()) }
+		}
+	}
+
+	test("assignToExistingJob adds a file whose path holds brackets as a glob that names that file alone") {
+		runTest {
+			val job = RenewalJob(name = "myjob", globs = listOf("/old/*.pdf"))
+			val appConfig = AppConfig(global = GlobalConfig(), renewalJobs = mapOf("myjob" to job))
+			coEvery { configRepository.getCurrentConfig() } returns appConfig
+			val saved = slot<AppConfig>()
+			coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+			RenewalJobAssigner(configRepository).assignToExistingJob("myjob", "/new/Faktura [2024-01] {x}.pdf")
+
+			saved.captured.renewalJobs.getValue("myjob").globs shouldBe
+				listOf("/old/*.pdf", "/new/Faktura [[]2024-01] [{]x}.pdf")
 		}
 	}
 

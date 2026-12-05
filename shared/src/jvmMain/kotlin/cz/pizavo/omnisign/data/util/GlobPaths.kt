@@ -1,5 +1,8 @@
 package cz.pizavo.omnisign.data.util
 
+import cz.pizavo.omnisign.domain.model.config.firstRenewalGlobWildcard
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
+import cz.pizavo.omnisign.domain.model.config.renewalGlobLiteralPath
 import java.nio.file.FileSystem
 import java.nio.file.FileSystems
 import java.nio.file.LinkOption
@@ -14,7 +17,9 @@ import kotlin.io.path.isRegularFile
 
 /**
  * Whether [glob]'s root — the literal prefix before its first wildcard (`*`, `?`, `[`, `{`), or the
- * whole pattern when it has none — is an absolute path on the current platform.
+ * whole pattern when it has none — is an absolute path on the current platform. A one-character
+ * class that [literalRenewalGlob] writes, such as `[[]`, is no wildcard there but the character it
+ * matches ([firstRenewalGlobWildcard], [renewalGlobLiteralPath]).
  *
  * Renewal globs must be absolute: a scheduled run's working directory is set by the OS scheduler
  * (cron, Task Scheduler, launchd), not by where the user added the job, so a relative — or, on
@@ -22,8 +27,8 @@ import kotlin.io.path.isRegularFile
  * matches the wrong tree or nothing.
  */
 fun isAbsoluteGlobRoot(glob: String): Boolean {
-	val wildcardIndex = glob.indexOfFirst { it == '*' || it == '?' || it == '[' || it == '{' }
-	val root = if (wildcardIndex == -1) glob else glob.substring(0, wildcardIndex)
+	val wildcardIndex = firstRenewalGlobWildcard(glob)
+	val root = renewalGlobLiteralPath(if (wildcardIndex == -1) glob else glob.substring(0, wildcardIndex))
 	return runCatching { Path(root).isAbsolute }.getOrDefault(false)
 }
 
@@ -36,7 +41,8 @@ fun isAbsoluteGlobRoot(glob: String): Boolean {
  * record. Callers validate here so the pattern is rejected while the user can still fix it; the batch
  * guards the same calls again, since a job may also come from a hand-edited configuration file.
  *
- * A wildcard-free pattern is a literal path, and always parseable.
+ * A pattern with no wildcard, or none but the classes [literalRenewalGlob] writes, is a literal
+ * path, and always parseable.
  */
 fun isParseableGlob(glob: String): Boolean {
 	val (_, tail) = globRootAndTail(glob) ?: return true
@@ -49,18 +55,24 @@ fun isParseableGlob(glob: String): Boolean {
  * none), and the wildcard tail after that separator; `null` for a literal pattern, which has no
  * wildcard.
  *
+ * A one-character class that [literalRenewalGlob] writes, such as `[[]`, is not taken for a
+ * wildcard ([firstRenewalGlobWildcard]): a glob whose only wildcards are such classes is a literal
+ * pattern, and in the directory each of them is read back as the character it matches
+ * ([renewalGlobLiteralPath]), so that a glob in a folder whose name holds `[` or `{` is rooted in
+ * that folder, not in the one above it. The tail keeps them, as the matcher reads them.
+ *
  * Where that separator is the root's own, as in `C:\**\*.pdf` or `\**\*.pdf`, the directory keeps
  * it: cut off, it would leave the bare drive `C:` or an empty path, which both name the working
  * directory, so a glob meant for a whole drive would search the folder the process was started in.
  */
 fun globRootAndTail(glob: String): Pair<String, String>? {
 	val normalised = glob.replace('\\', '/')
-	val wildcardIndex = normalised.indexOfFirst { it == '*' || it == '?' || it == '[' || it == '{' }
+	val wildcardIndex = firstRenewalGlobWildcard(normalised)
 	if (wildcardIndex == -1) return null
 	val lastSlash = normalised.substring(0, wildcardIndex).lastIndexOf('/')
 	val tail = normalised.substring(lastSlash + 1)
 	if (lastSlash == -1) return "." to tail
-	val parent = normalised.substring(0, lastSlash)
+	val parent = renewalGlobLiteralPath(normalised.substring(0, lastSlash))
 	return (if (parent.isEmpty() || parent.matches(driveSpecifier)) "$parent/" else parent) to tail
 }
 
@@ -111,8 +123,11 @@ fun renewalGlobMatcher(fileSystem: FileSystem, tail: String): PathMatcher {
  * Whether a renewal run selects the file at [filePath] through [glob], judged as
  * [cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase] judges the files it finds: a wildcard
  * pattern selects a PDF under the directory it is rooted in whose path from there its
- * [renewalGlobMatcher] matches, and a literal pattern selects the file it names. The desktop's
- * renewal offer uses it, so that it calls a file covered by a job only when a run would renew it.
+ * [renewalGlobMatcher] matches, and a literal pattern selects the file it names. A pattern whose
+ * only wildcards are the classes [literalRenewalGlob] writes is a literal one, naming the path they
+ * spell, and a pattern the platform cannot parse selects the file it names as written, if that file
+ * exists, as a run takes it. The desktop's renewal offer uses it, so that it calls a file covered
+ * by a job only when a run would renew it.
  *
  * Paths are compared as the file system stores them, since the run reaches files through it. Where
  * a pattern's directory, or a literal pattern, is spelled as the file's path is but for letter case,
@@ -121,8 +136,8 @@ fun renewalGlobMatcher(fileSystem: FileSystem, tail: String): PathMatcher {
  * matcher reads the names as stored, comparing them under the platform's rules, case-insensitively
  * on Windows and case-sensitively elsewhere, as the run's matcher does. Symbolic links on either
  * path are read as plain names. Only paths spelled like the file's own are looked up, so the check
- * never waits on another volume, such as a network share that has gone away. A pattern or path the
- * platform cannot parse selects nothing.
+ * never waits on another volume, such as a network share that has gone away. A path the platform
+ * cannot parse selects nothing.
  */
 fun globSelects(glob: String, filePath: String): Boolean = globSelects(glob, filePath) { it.storedPath() }
 
@@ -134,20 +149,21 @@ fun globSelects(glob: String, filePath: String): Boolean = globSelects(glob, fil
 internal fun globSelects(glob: String, filePath: String, stored: (Path) -> Path): Boolean = runCatching {
 	val spelled = Path(filePath).toAbsolutePath().normalize()
 	val split = globRootAndTail(glob)
-	if (split == null) {
-		val literal = Path(glob).toAbsolutePath().normalize()
+	val matcher = split?.let { runCatching { renewalGlobMatcher(spelled.fileSystem, it.second) }.getOrNull() }
+	if (split == null || matcher == null) {
+		val literal = Path(if (split == null) renewalGlobLiteralPath(glob) else glob).toAbsolutePath().normalize()
 		return@runCatching literal.toString().equals(spelled.toString(), ignoreCase = true) &&
+			(split == null || spelled.isRegularFile()) &&
 			stored(literal) == stored(spelled)
 	}
-	val (rootPart, tail) = split
-	val root = Path(rootPart).toAbsolutePath().normalize()
+	val root = Path(split.first).toAbsolutePath().normalize()
 	val ancestors = generateSequence(spelled.parent) { it.parent }
 	if (ancestors.none { it.toString().equals(root.toString(), ignoreCase = true) }) return@runCatching false
 	val storedRoot = stored(root)
 	val target = stored(spelled)
 	target.startsWith(storedRoot) &&
 		target.fileName.toString().endsWith(".pdf", ignoreCase = true) &&
-		renewalGlobMatcher(root.fileSystem, tail).matches(storedRoot.relativize(target))
+		matcher.matches(storedRoot.relativize(target))
 }.getOrDefault(false)
 
 /**
@@ -177,8 +193,10 @@ private fun Path.storedPath(): Path = generateSequence(this) { it.parent }
  * [base] and normalised, and the wildcard tail is re-appended. A pattern that starts with a
  * separator, such as `\**\*.pdf` on Windows, thus starts at the root of [base]'s drive. The result
  * uses forward slashes (accepted on every platform), since a wildcard tail cannot pass through the
- * path APIs that would otherwise choose the native separator. A glob that cannot be parsed is
- * returned unchanged, so the caller's absolute-path check still rejects it.
+ * path APIs that would otherwise choose the native separator. The resolved directory, or path, is
+ * written as [literalRenewalGlob] writes a path, so that a `[` or `{` in the name of [base] or of a
+ * folder above it is not read as a wildcard. A glob that cannot be parsed is returned unchanged, so
+ * the caller's absolute-path check still rejects it.
  *
  * @param glob The possibly-relative glob the user typed.
  * @param base The directory relative globs resolve against; the process working directory by default.
@@ -188,9 +206,11 @@ fun absolutizeGlob(glob: String, base: Path = Path("").absolute()): String =
 	runCatching {
 		if (isAbsoluteGlobRoot(glob)) return@runCatching glob
 		val (rootStr, tail) = globRootAndTail(glob)
-			?: return@runCatching (base / glob.replace('\\', '/')).normalize().toString().replace('\\', '/')
+			?: return@runCatching literalRenewalGlob(
+				(base / renewalGlobLiteralPath(glob.replace('\\', '/'))).normalize().toString().replace('\\', '/'),
+			)
 		val root = (base / rootStr).normalize().toString().replace('\\', '/').trimEnd('/')
-		"$root/$tail"
+		"${literalRenewalGlob(root)}/$tail"
 	}.getOrDefault(glob)
 
 /**
@@ -207,15 +227,17 @@ fun absoluteGlobExample(): String =
  * Whether [glob]'s target currently exists: for a wildcard pattern, the directory it is rooted in
  * (the prefix up to the last separator before the first wildcard); for a literal path, the file
  * itself. Best-effort — used only to warn, never to block — so a malformed path resolves to `false`.
+ * The classes [literalRenewalGlob] writes are read as the characters they match, as
+ * [globRootAndTail] reads them.
  */
 fun globRootExists(glob: String): Boolean {
-	val wildcardIndex = glob.indexOfFirst { it == '*' || it == '?' || it == '[' || it == '{' }
+	val wildcardIndex = firstRenewalGlobWildcard(glob)
 	if (wildcardIndex == -1) {
-		return runCatching { Path(glob).exists() }.getOrDefault(false)
+		return runCatching { Path(renewalGlobLiteralPath(glob)).exists() }.getOrDefault(false)
 	}
 	val prefix = glob.substring(0, wildcardIndex)
 	val lastSeparator = prefix.indexOfLast { it == '/' || it == '\\' }
-	val directory = if (lastSeparator == -1) prefix else prefix.substring(0, lastSeparator)
+	val directory = renewalGlobLiteralPath(if (lastSeparator == -1) prefix else prefix.substring(0, lastSeparator))
 	return runCatching { Path(directory).isDirectory() }.getOrDefault(false)
 }
 
@@ -223,10 +245,10 @@ fun globRootExists(glob: String): Boolean {
  * Whether [glob] still needs a file pattern: it has no wildcard and is not an existing file (so it is
  * a directory or a non-existent path). Such a pattern matches no files — a renewal glob must be a
  * concrete file or end in a pattern (e.g. a recursive PDF glob) — so callers reject it rather than
- * create a chip that silently never matches.
+ * create a chip that silently never matches. The classes [literalRenewalGlob] writes are no
+ * wildcards here but the characters they match, so a path written as a glob is checked as the path.
  */
 fun globNeedsFilePattern(glob: String): Boolean {
-	val hasWildcard = glob.any { it == '*' || it == '?' || it == '[' || it == '{' }
-	if (hasWildcard) return false
-	return runCatching { !Path(glob).isRegularFile() }.getOrDefault(true)
+	if (firstRenewalGlobWildcard(glob) != -1) return false
+	return runCatching { !Path(renewalGlobLiteralPath(glob)).isRegularFile() }.getOrDefault(true)
 }
