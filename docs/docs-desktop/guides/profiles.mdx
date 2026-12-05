@@ -101,7 +101,10 @@ the profile's username and server. Renaming the user keeps it; when the URL poin
 server, the field asks for the password of the new one, so that the password stored for the old
 server is not sent to the new one.
 The password is stored before the profile is saved; if the credential store does not keep it,
-the editor shows an error and saves nothing.
+the editor shows an error and saves nothing. Where no credential store is available at all, as on
+Linux without a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC, a password
+would last only until OmniSign closes, so Save refuses it too; clear the password to save the rest
+of the profile, or start a provider and restart OmniSign.
 :::
 
 ### Disabled algorithms
