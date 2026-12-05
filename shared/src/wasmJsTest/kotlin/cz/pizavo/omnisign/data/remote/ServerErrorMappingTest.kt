@@ -50,6 +50,15 @@ class ServerErrorMappingTest : FunSpec({
 		exception.serverErrorCode().shouldBeNull()
 	}
 
+	test("serverErrorText names the profile a request named that the server does not have") {
+		serverErrorText("PROFILE_NOT_FOUND", "qualifed") shouldBe
+			LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, "qualifed")
+	}
+
+	test("serverErrorText leaves a missing profile to the caller's own message when the request named none") {
+		serverErrorText("PROFILE_NOT_FOUND").shouldBeNull()
+	}
+
 	test("serverErrorText keys the three server rejections a user can act on") {
 		serverErrorText("INVALID_CONFIGURATION") shouldBe
 			LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)

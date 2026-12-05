@@ -72,15 +72,16 @@ class RemoteValidationRepository(
                     }
                 },
             ).body<ValidationReport>()
-        }.mapLeftSuspend { exception -> validationError(exception) }
+        }.mapLeftSuspend { exception -> validationError(exception, parameters.profileName) }
 
     /**
      * Map a failed [validateDocument] request to a localizable [ValidationError]: a keyed message for a
-     * recognized server gating code, otherwise the generic remote-validation message. The server's raw
-     * text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
+     * recognized server gating code or for a [profileName] the server has no profile for, otherwise the
+     * generic remote-validation message. The server's raw text is never propagated (no `details`), so
+     * no JSON or DSS reason reaches the user.
      */
-    private suspend fun validationError(exception: Throwable): ValidationError =
-        serverErrorText(exception.serverErrorCode())
+    private suspend fun validationError(exception: Throwable, profileName: String?): ValidationError =
+        serverErrorText(exception.serverErrorCode(), profileName)
             ?.let { ValidationError.ValidationFailed(text = it, cause = exception) }
             ?: ValidationError.remoteValidationFailed(cause = exception)
 }

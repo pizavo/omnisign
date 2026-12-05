@@ -88,7 +88,9 @@ class RemoteArchivingRepository(
                 revocationDataMissing = meta.revocationDataMissing,
                 achievedLevel = SignatureLevel.entries.firstOrNull { it.name == meta.newLevel },
             )
-        }.mapLeftSuspend { exception -> requestError(exception) { ArchivingError.remoteExtensionFailed(cause = it) } }
+        }.mapLeftSuspend { exception ->
+            requestError(exception, parameters.profileName) { ArchivingError.remoteExtensionFailed(cause = it) }
+        }
 
     override suspend fun needsArchivalRenewal(
         filePath: String,
@@ -124,19 +126,26 @@ class RemoteArchivingRepository(
                     resolvedConfig?.profileName?.let { append("profile", it) }
                 },
             ).body<DocumentTimestampInfo>()
-        }.mapLeftSuspend { exception -> requestError(exception) { ArchivingError.remoteInspectFailed(cause = it) } }
+        }.mapLeftSuspend { exception ->
+            requestError(exception, resolvedConfig?.profileName) { ArchivingError.remoteInspectFailed(cause = it) }
+        }
 
     /**
      * Map a failed request to a localizable [ArchivingError]: a keyed message for a recognized server
-     * gating code, otherwise the request's own [fallback] message. The server's raw text is never
-     * propagated (no `details`), so no JSON or DSS reason reaches the user.
+     * gating code or for a [profileName] the server has no profile for, otherwise the request's own
+     * [fallback] message. The server's raw text is never propagated (no `details`), so no JSON or DSS
+     * reason reaches the user.
      *
      * The inspection and the extension share the mapping because the timestamp dialog sends the
      * inspection first: a rejection the user can act on, such as an invalid server configuration,
      * must read the same whichever of the two requests meets it.
      */
-    private suspend fun requestError(exception: Throwable, fallback: (Throwable) -> ArchivingError): ArchivingError =
-        serverErrorText(exception.serverErrorCode())
+    private suspend fun requestError(
+        exception: Throwable,
+        profileName: String?,
+        fallback: (Throwable) -> ArchivingError,
+    ): ArchivingError =
+        serverErrorText(exception.serverErrorCode(), profileName)
             ?.let { ArchivingError.ExtensionFailed(text = it, cause = exception) }
             ?: fallback(exception)
 }

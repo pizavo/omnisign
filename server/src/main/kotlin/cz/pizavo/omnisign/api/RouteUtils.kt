@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.api.model.FormFieldData
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import io.ktor.http.*
 import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.PayloadTooLargeException
@@ -129,6 +130,48 @@ suspend fun RoutingCall.requireOperation(
 		ApiError(
 			error = "OPERATION_DISABLED",
 			message = "The ${operation.name} operation is disabled on this server",
+		),
+	)
+	return false
+}
+
+/**
+ * Check that [profileName] names a profile of [appConfig] and, if not, respond with
+ * `404 Not Found` and an [ApiError] with code `PROFILE_NOT_FOUND`, as
+ * `GET /api/v1/config/resolved` does, so that an operation never runs on the global defaults in
+ * place of a profile the caller asked for.
+ *
+ * @param profileName The profile the request names, or `null` when it names none.
+ * @param appConfig The server's configuration, whose profiles the name is looked up in.
+ * @return `true` if the request names no profile or one that exists, and the handler may proceed;
+ *   `false` if the response has already been sent and the handler must return immediately.
+ */
+suspend fun RoutingCall.requireKnownProfile(profileName: String?, appConfig: AppConfig): Boolean {
+	if (profileName == null || profileName in appConfig.profiles) return true
+	respond(
+		HttpStatusCode.NotFound,
+		ApiError(error = "PROFILE_NOT_FOUND", message = "Profile '$profileName' does not exist"),
+	)
+	return false
+}
+
+/**
+ * Check that the request does not name a profile in its query string and, if it does, respond with
+ * `400 Bad Request` and an [ApiError] with code `PROFILE_IN_QUERY`. An operation reads its profile
+ * only from the `profile` form field, so it would otherwise leave such a profile out and run on the
+ * global defaults. The check reads no body, so an operation makes it before [receiveParts], and the
+ * upload of a refused request is never stored.
+ *
+ * @return `true` if the query string names no profile, and the handler may proceed; `false` if the
+ *   response has already been sent and the handler must return immediately.
+ */
+suspend fun RoutingCall.requireNoQueryProfile(): Boolean {
+	if ("profile" !in request.queryParameters) return true
+	respond(
+		HttpStatusCode.BadRequest,
+		ApiError(
+			error = "PROFILE_IN_QUERY",
+			message = "The profile is read from the multipart field 'profile', not from the query string",
 		),
 	)
 	return false

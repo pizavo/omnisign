@@ -102,7 +102,7 @@ class RemoteSigningRepository(
                 rawWarnings = meta.annotatedWarnings.map { it.summary.english() },
                 hasRevocationWarnings = meta.hasRevocationWarnings,
             )
-        }.mapLeftSuspend { exception -> signingError(exception) }
+        }.mapLeftSuspend { exception -> signingError(exception, parameters.profileName) }
 
     override suspend fun listAvailableCertificates(
         promptForLocked: Boolean,
@@ -134,11 +134,12 @@ class RemoteSigningRepository(
 
     /**
      * Map a failed [signDocument] request to a localizable [SigningError]: a keyed message for a
-     * recognized server gating code, otherwise the generic remote-signing message. The server's raw
-     * text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
+     * recognized server gating code or for a [profileName] the server has no profile for, otherwise
+     * the generic remote-signing message. The server's raw text is never propagated (no `details`),
+     * so no JSON or DSS reason reaches the user.
      */
-    private suspend fun signingError(exception: Throwable): SigningError =
-        serverErrorText(exception.serverErrorCode())
+    private suspend fun signingError(exception: Throwable, profileName: String?): SigningError =
+        serverErrorText(exception.serverErrorCode(), profileName)
             ?.let { SigningError.SigningFailed(text = it, cause = exception) }
             ?: SigningError.remoteSigningFailed(cause = exception)
 }

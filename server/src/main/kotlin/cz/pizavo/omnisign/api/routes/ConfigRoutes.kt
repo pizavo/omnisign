@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.api.routes
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.toResponse
+import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
@@ -82,13 +83,7 @@ fun Route.configRoutes() {
 		val profileName = call.request.queryParameters["profile"]
 		val appConfig = configRepository.getCurrentConfig()
 
-		if (profileName != null && !appConfig.profiles.containsKey(profileName)) {
-			call.respond(
-				HttpStatusCode.NotFound,
-				ApiError(error = "PROFILE_NOT_FOUND", message = "Profile '$profileName' does not exist"),
-			)
-			return@get
-		}
+		if (!call.requireKnownProfile(profileName, appConfig)) return@get
 
 		val profileConfig = profileName?.let { appConfig.profiles[it] }
 

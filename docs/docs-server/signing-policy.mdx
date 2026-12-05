@@ -155,11 +155,13 @@ scope, and a profile removed from the policy has its scope cleared at the next b
 ## `profiles`
 
 Named overrides selected per request via the `profile` **multipart form field** — a `profile=archival`
-part sent alongside `file`. There is no query-string form. A profile's identity is its inner `name`; a
-name appearing in more than one source fails startup. Every per-profile field is optional and
-overrides the matching `global` value. That holds inside `validation` too: a profile that sets only some
-of its keys, such as `trustedCertificates`, keeps the global `policyType`, `checkRevocation` and
-`useEuLotl`.
+part sent alongside `file`. A request without the field runs on `global`. There is no query-string
+form: an operation answers a `profile` query parameter with `400 PROFILE_IN_QUERY`, and a name the
+policy has no profile for with `404 PROFILE_NOT_FOUND`, rather than running on `global`. A profile's
+identity is its inner `name`; a name appearing in more than one source fails startup. Every
+per-profile field is optional and overrides the matching `global` value. That holds inside
+`validation` too: a profile that sets only some of its keys, such as `trustedCertificates`, keeps
+the global `policyType`, `checkRevocation` and `useEuLotl`.
 
 Profiles come from any combination of three sources:
 

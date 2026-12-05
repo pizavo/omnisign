@@ -29,14 +29,20 @@ suspend fun Throwable.serverErrorCode(): String? {
 
 /**
  * A keyed, client-localized message for a server rejection [code] that has no local-operation
- * analogue — the deliberate server-side gating rejections a user can act on. Returns `null` for every
- * other code (unclassified server or DSS failures, transport errors), signalling the caller to use its
- * own generic remote-failure message; either way the server's free-form text is never surfaced.
+ * analogue — the deliberate server-side gating rejections a user can act on, and a [profileName] the
+ * server has no profile for. Returns `null` for every other code (unclassified server or DSS failures,
+ * transport errors), signalling the caller to use its own generic remote-failure message; either way
+ * the server's free-form text is never surfaced.
+ *
+ * @param code The server's error code, as [serverErrorCode] reads it.
+ * @param profileName The profile the failed request named, which a `PROFILE_NOT_FOUND` rejection
+ *   is about, or `null` when it named none.
  */
-fun serverErrorText(code: String?): LocalizableText? = when (code) {
+fun serverErrorText(code: String?, profileName: String? = null): LocalizableText? = when (code) {
     "INVALID_CONFIGURATION" -> LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)
     "TIMESTAMP_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED)
     "CERTIFICATE_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
+    "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }
     else -> null
 }
 

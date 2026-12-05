@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.module
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -88,6 +89,32 @@ class OperationGatingTest : FunSpec({
 			response.status shouldBe HttpStatusCode.Forbidden
 			val body = json.decodeFromString<ApiError>(response.bodyAsText())
 			body.error shouldBe "OPERATION_DISABLED"
+		}
+	}
+
+	test("a disabled operation answers 403 even when the query string names a profile") {
+		listOf(
+			"/api/v1/sign" to setOf(AllowedOperation.VALIDATE, AllowedOperation.TIMESTAMP),
+			"/api/v1/validate" to setOf(AllowedOperation.TIMESTAMP),
+			"/api/v1/timestamp" to setOf(AllowedOperation.VALIDATE),
+			"/api/v1/timestamp/inspect" to setOf(AllowedOperation.VALIDATE),
+		).forEach { (path, allowed) ->
+			testApplication {
+				application {
+					module(
+						ServerConfig(
+							listen = ListenConfig(host = "127.0.0.1"),
+							operations = OperationsConfig(allowed = allowed),
+							cors = CorsConfig(allowedOrigins = listOf("*")),
+						),
+					)
+				}
+				val response = client.post("$path?profile=qualified")
+				withClue(path) {
+					response.status shouldBe HttpStatusCode.Forbidden
+					json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe "OPERATION_DISABLED"
+				}
+			}
 		}
 	}
 
