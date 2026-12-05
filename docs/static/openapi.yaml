@@ -203,7 +203,9 @@ paths:
                   type: string
                   description: >
                     Named configuration profile. When omitted, global defaults apply. A name the
-                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`.
+                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile
+                    is read from this field only: a `profile` query parameter is refused with
+                    `400 PROFILE_IN_QUERY`.
                 disableHashAlgorithm:
                   type: string
                   description: Comma-separated `HashAlgorithm` names to additionally disable (strictly tightening).
@@ -232,7 +234,8 @@ paths:
             (non-PDF) document, an invalid algorithm name, more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
-            (`MALFORMED_MULTIPART`), or a `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
+            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -333,7 +336,9 @@ paths:
                   type: string
                   description: >
                     Named configuration profile. When omitted, global defaults apply. A name the
-                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`.
+                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile
+                    is read from this field only: a `profile` query parameter is refused with
+                    `400 PROFILE_IN_QUERY`.
                 formats:
                   type: string
                   description: >
@@ -364,7 +369,8 @@ paths:
             Missing file, an invalid `formats`/algorithm name, more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
-            (`MALFORMED_MULTIPART`), or a `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
+            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -414,7 +420,9 @@ paths:
                   type: string
                   description: >
                     Named configuration profile. When omitted, global defaults apply. A name the
-                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`.
+                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile
+                    is read from this field only: a `profile` query parameter is refused with
+                    `400 PROFILE_IN_QUERY`.
                 disableHashAlgorithm:
                   type: string
                   description: Comma-separated `HashAlgorithm` names to additionally disable (strictly tightening).
@@ -442,7 +450,8 @@ paths:
             Missing file, malformed (non-PDF) document, an invalid algorithm name, more than one
             file part (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is
             not well-formed multipart or has a part header line longer than 8 KiB
-            (`MALFORMED_MULTIPART`), or a `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
+            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -513,7 +522,9 @@ paths:
                   description: >
                     Named configuration profile whose trust anchors judge the level, resolved as
                     for `POST /api/v1/timestamp`. When omitted, global defaults apply. A name the
-                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`.
+                    server has no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile
+                    is read from this field only: a `profile` query parameter is refused with
+                    `400 PROFILE_IN_QUERY`.
       security:
         - bearerAuth: []
         - {}
@@ -528,8 +539,8 @@ paths:
           description: >
             Missing file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
-            longer than 8 KiB (`MALFORMED_MULTIPART`), or a `Content-Type` that cannot be parsed
-            (`BAD_REQUEST`).
+            longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
+            (`PROFILE_IN_QUERY`), or a `Content-Type` that cannot be parsed (`BAD_REQUEST`).
           content:
             application/json:
               schema:

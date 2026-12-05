@@ -20,7 +20,10 @@ import cz.pizavo.omnisign.domain.usecase.GetDocumentTimestampInfoUseCase
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.module
+import io.kotest.assertions.nondeterministic.eventually
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.ktor.client.request.*
@@ -35,11 +38,18 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
+import kotlin.io.path.Path
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readBytes
+import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that the operation routes refuse a profile the server does not have with
- * `404 PROFILE_NOT_FOUND`, as `GET /api/v1/config/resolved` does, instead of running on the global
- * defaults, and that an operation still runs under a profile the server has.
+ * `404 PROFILE_NOT_FOUND`, as `GET /api/v1/config/resolved` does, and a profile named in the query
+ * string, which they do not read, with `400 PROFILE_IN_QUERY`, instead of running on the global
+ * defaults, that a refused request leaves no upload behind, and that an operation still runs under a
+ * profile the server has.
  */
 class UnknownProfileTest : FunSpec({
 
@@ -65,10 +75,15 @@ class UnknownProfileTest : FunSpec({
 	beforeTest { clearMocks(signingRepository, validationRepository, archivingRepository) }
 
 	/**
-	 * Run the server over the repository mocks and [signingConfig], post a small file to [path] with
-	 * [profile] as its `profile` field when given, and hand the response to [check].
+	 * Run the server over the repository mocks and [signingConfig], post [content] as the file to
+	 * [path] with [profile] as its `profile` field when given, and hand the response to [check].
 	 */
-	fun post(path: String, profile: String?, check: suspend (HttpResponse) -> Unit) = testApplication {
+	fun post(
+		path: String,
+		profile: String?,
+		content: ByteArray = ByteArray(64),
+		check: suspend (HttpResponse) -> Unit,
+	) = testApplication {
 		application {
 			module(serverConfig)
 			getKoin().loadModules(
@@ -87,7 +102,7 @@ class UnknownProfileTest : FunSpec({
 			setBody(
 				MultiPartFormDataContent(
 					formData {
-						append("file", ByteArray(64), Headers.build {
+						append("file", content, Headers.build {
 							append(HttpHeaders.ContentDisposition, "filename=\"a.pdf\"")
 							append(HttpHeaders.ContentType, ContentType.Application.Pdf.toString())
 						})
@@ -134,6 +149,44 @@ class UnknownProfileTest : FunSpec({
 		post("/api/v1/validate", profile = "") { shouldRefuseProfile(it, "") }
 
 		coVerify(exactly = 0) { validationRepository.validateDocument(any()) }
+	}
+
+	test("each operation refuses a profile named in the query string, even one the server has, and runs nothing") {
+		listOf("/api/v1/sign", "/api/v1/validate", "/api/v1/timestamp", "/api/v1/timestamp/inspect").forEach { path ->
+			post("$path?profile=qualified", profile = null) { response ->
+				withClue(path) {
+					response.status shouldBe HttpStatusCode.BadRequest
+					json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe "PROFILE_IN_QUERY"
+				}
+			}
+		}
+
+		coVerify(exactly = 0) { signingRepository.signDocument(any()) }
+		coVerify(exactly = 0) { validationRepository.validateDocument(any()) }
+		coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+		coVerify(exactly = 0) { archivingRepository.getDocumentTimestampInfo(any(), any()) }
+	}
+
+	test("a refused request leaves no upload behind in the temporary directory") {
+		val temporaryDirectory = Path(System.getProperty("java.io.tmpdir"))
+		val operations = listOf("/api/v1/sign", "/api/v1/validate", "/api/v1/timestamp", "/api/v1/timestamp/inspect")
+		operations.forEach { path ->
+			listOf(
+				Triple(path, "qualifed", HttpStatusCode.NotFound),
+				Triple("$path?profile=qualified", null, HttpStatusCode.BadRequest),
+			).forEach { (target, profile, refusal) ->
+				val content = "omnisign-spec-${Random.nextLong().toULong()}".encodeToByteArray()
+				post(target, profile, content) { response -> withClue(target) { response.status shouldBe refusal } }
+
+				eventually(5.seconds) {
+					withClue(target) {
+						temporaryDirectory.listDirectoryEntries("omnisign-upload-*")
+							.filter { runCatching { it.readBytes() contentEquals content }.getOrDefault(false) }
+							.shouldBeEmpty()
+					}
+				}
+			}
+		}
 	}
 
 	test("validation still runs under a profile the server has") {

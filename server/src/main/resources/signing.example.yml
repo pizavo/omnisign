@@ -155,7 +155,7 @@ global:
 # Named profiles, supplied via any combination of three sources (inline / files /
 # directories). A profile's identity is its inner `name`; a name appearing in more than one
 # source fails startup. Every per-profile field is optional and overrides the matching
-# `global` value for requests that select the profile (?profile=<name> / the `profile` field).
+# `global` value for requests that select the profile (the `profile` form field).
 # ----------------------------------------------------------------------------------------
 profiles:
 

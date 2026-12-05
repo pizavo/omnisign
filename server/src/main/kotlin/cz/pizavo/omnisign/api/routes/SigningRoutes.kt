@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.api.model.responses.SigningResultMeta
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
+import cz.pizavo.omnisign.api.requireNoQueryProfile
 import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -44,7 +45,9 @@ import org.koin.ktor.ext.inject
  * - `noTimestamp` — set to `true` to omit the RFC 3161 timestamp.
  * - `profile` — named configuration profile to use (optional). When omitted, global
  *   defaults apply. No server-side active profile is used as a fallback. A name the server has
- *   no profile for is refused with `404 PROFILE_NOT_FOUND`.
+ *   no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile is taken from this field
+ *   only: a `profile` query parameter is refused with `400 PROFILE_IN_QUERY` before the body is
+ *   read.
  * - `disableHashAlgorithm` — comma-separated list of [HashAlgorithm] names to additionally
  *   disable for this request (optional). Union-merged with the global and profile disabled
  *   sets via [OperationConfig]; the request is rejected with `422` if the resolved hash
@@ -94,6 +97,7 @@ fun Route.signingRoutes() {
 
 	post("/api/v1/sign") {
 		if (!call.requireOperation(AllowedOperation.SIGN, serverConfig)) return@post
+		if (!call.requireNoQueryProfile()) return@post
 
 		val parts = call.receiveParts(serverConfig.maxFileSize)
 

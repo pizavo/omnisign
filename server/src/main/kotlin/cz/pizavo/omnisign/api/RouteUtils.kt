@@ -156,6 +156,28 @@ suspend fun RoutingCall.requireKnownProfile(profileName: String?, appConfig: App
 }
 
 /**
+ * Check that the request does not name a profile in its query string and, if it does, respond with
+ * `400 Bad Request` and an [ApiError] with code `PROFILE_IN_QUERY`. An operation reads its profile
+ * only from the `profile` form field, so it would otherwise leave such a profile out and run on the
+ * global defaults. The check reads no body, so an operation makes it before [receiveParts], and the
+ * upload of a refused request is never stored.
+ *
+ * @return `true` if the query string names no profile, and the handler may proceed; `false` if the
+ *   response has already been sent and the handler must return immediately.
+ */
+suspend fun RoutingCall.requireNoQueryProfile(): Boolean {
+	if ("profile" !in request.queryParameters) return true
+	respond(
+		HttpStatusCode.BadRequest,
+		ApiError(
+			error = "PROFILE_IN_QUERY",
+			message = "The profile is read from the multipart field 'profile', not from the query string",
+		),
+	)
+	return false
+}
+
+/**
  * Extract a text form field value from collected multipart parts.
  *
  * @param parts Collected multipart parts from [receiveParts].
