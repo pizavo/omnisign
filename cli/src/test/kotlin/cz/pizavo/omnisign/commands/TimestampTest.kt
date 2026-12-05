@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.data.secret.SecretFileFacts
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -228,5 +229,64 @@ class TimestampTest : FunSpec({
 		result.stderr shouldContain "Configuration Error: Both OMNISIGN_TIMESTAMP_PASSWORD and " +
 				"OMNISIGN_TIMESTAMP_PASSWORD_FILE are set. Set only one of them."
 	}
-})
 
+	test("timestamp refuses a profile the configuration does not have before it asks for the timestamp password") {
+		val input = tmpFile("unknown-profile-input.pdf")
+		val output = tmpFile("unknown-profile-output.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		val result = Omnisign().test(
+			listOf(
+				"timestamp", "-f", input.absolutePath, "-o", output.absolutePath, "--profile", "univeristy",
+				"--timestamp-url", "https://tsa.example.test", "--timestamp-username", "tsa-user",
+				"--timestamp-password", "-",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		captured.isCaptured shouldBe false
+	}
+
+	test("timestamp --profile extends under the profile it names") {
+		val input = tmpFile("known-profile-input.pdf")
+		val output = tmpFile("known-profile-output.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			profiles = mapOf("university" to ProfileConfig(name = "university")),
+		).right()
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		val result = Omnisign().test(
+			listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath, "--profile", "university")
+		)
+
+		result.statusCode shouldBe 0
+		captured.captured.resolvedConfig?.profileName shouldBe "university"
+	}
+
+	test("timestamp refuses an active profile the configuration does not have, and extends nothing") {
+		val input = tmpFile("removed-profile-input.pdf")
+		val output = tmpFile("removed-profile-output.pdf")
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(activeProfile = "removed")
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		val result = Omnisign().test(listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'removed' does not exist"
+		captured.isCaptured shouldBe false
+	}
+})

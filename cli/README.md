@@ -563,6 +563,8 @@ key never becomes acceptable again.
 #### `config profile` — Manage named profiles
 
 Profiles let you store sets of configuration values that can be activated per-operation with `--profile <name>`.
+`sign`, `validate` and `timestamp` exit with status 1 on a profile that does not exist, whether
+`--profile` names it or it is the active profile, instead of running on the global settings alone.
 
 | Subcommand                               | Description                                                     |
 |------------------------------------------|-----------------------------------------------------------------|

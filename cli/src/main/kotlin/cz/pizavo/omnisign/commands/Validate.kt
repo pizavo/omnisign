@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonValidationResult
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
+import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
@@ -84,19 +85,18 @@ class Validate : CliktCommand(
 		"Validate a signed PDF document"
 
 	override fun run(): Unit = runBlocking {
-		val appConfig = configRepository.getCurrentConfig()
-		val activeProfile = profile
-			?: appConfig.activeProfile
-		val profileConfig = activeProfile?.let { appConfig.profiles[it] }
-		val resolvedConfigResult = configOverrides
-			.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
-			.flatMap { operationConfig ->
-				ResolvedConfig.resolve(
-					global = appConfig.global,
-					profile = profileConfig,
-					operationOverrides = operationConfig,
-					excludeGlobalTls = configOverrides.noGlobalTls
-				)
+		val resolvedConfigResult = configRepository.profileForRun(profile)
+			.flatMap { (global, profileConfig) ->
+				configOverrides
+					.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
+					.flatMap { operationConfig ->
+						ResolvedConfig.resolve(
+							global = global,
+							profile = profileConfig,
+							operationOverrides = operationConfig,
+							excludeGlobalTls = configOverrides.noGlobalTls
+						)
+					}
 			}
 		if (resolvedConfigResult.isLeft()) {
 			val error = resolvedConfigResult.leftOrNull()!!

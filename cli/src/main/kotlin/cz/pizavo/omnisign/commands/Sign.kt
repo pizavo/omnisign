@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonSigningResult
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
+import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.cli.resolveSecretOption
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
@@ -41,7 +42,8 @@ import org.koin.core.component.inject
  * CLI command for signing PDF documents with a PAdES digital signature.
  *
  * The active profile and global configuration are resolved at runtime and can be
- * overridden per-execution with the shared [OperationConfigOptions] group.
+ * overridden per-execution with the shared [OperationConfigOptions] group. A profile the
+ * configuration does not have ends the command before anything is signed, as [profileForRun] says.
  */
 class Sign : CliktCommand(name = "sign"), KoinComponent {
 	
@@ -153,17 +155,17 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		}
 		val visibleSignatureParameters = buildVisibleSignatureParameters()
 
-		val appConfig = configRepository.getCurrentConfig()
-		val activeProfile = profile ?: appConfig.activeProfile
-		val profileConfig = activeProfile?.let { appConfig.profiles[it] }
-		val resolvedConfig = configOverrides
-			.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
-			.flatMap { operationConfig ->
-				ResolvedConfig.resolve(
-					global = appConfig.global,
-					profile = profileConfig,
-					operationOverrides = operationConfig
-				)
+		val resolvedConfig = configRepository.profileForRun(profile)
+			.flatMap { (global, profileConfig) ->
+				configOverrides
+					.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
+					.flatMap { operationConfig ->
+						ResolvedConfig.resolve(
+							global = global,
+							profile = profileConfig,
+							operationOverrides = operationConfig
+						)
+					}
 			}
 			.getOrElse { failWithConfigurationError(it) }
 			.let {

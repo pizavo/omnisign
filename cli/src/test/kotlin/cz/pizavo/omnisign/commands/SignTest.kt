@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.data.secret.SecretFileFacts
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -534,5 +535,53 @@ class SignTest : FunSpec({
 		result.stderr shouldContain "Missing: --vis-y, --vis-width, --vis-height."
 		captured.isCaptured shouldBe false
 	}
-})
 
+	test("sign --profile naming a profile the configuration does not have fails and signs nothing") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+
+		val result = Omnisign().test(keystoreSigning("unknown-profile") + listOf("--profile", "univeristy"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		captured.isCaptured shouldBe false
+	}
+
+	test("sign --profile signs with the settings of the profile it names") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			profiles = mapOf("university" to ProfileConfig(name = "university", hashAlgorithm = HashAlgorithm.SHA512)),
+		).right()
+
+		val result = Omnisign().test(keystoreSigning("known-profile") + listOf("--profile", "university"))
+
+		result.statusCode shouldBe 0
+		captured.captured.hashAlgorithm shouldBe HashAlgorithm.SHA512
+	}
+
+	test("sign refuses an active profile the configuration does not have, and says how to choose another") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(activeProfile = "removed")
+
+		val result = Omnisign().test(keystoreSigning("removed-profile"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'removed' does not exist"
+		result.stderr shouldContain "Details: It is the active profile."
+		captured.isCaptured shouldBe false
+	}
+
+	test("sign with --json reports a profile the configuration does not have as JSON") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+
+		val result = Omnisign().test(
+			listOf("--json") + keystoreSigning("unknown-profile-json") + listOf("--profile", "univeristy")
+		)
+
+		result.statusCode shouldBe 1
+		result.output shouldContain "\"success\":false"
+		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		captured.isCaptured shouldBe false
+	}
+})
