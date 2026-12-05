@@ -1,10 +1,7 @@
 package cz.pizavo.omnisign.ui.platform
 
-import io.github.vinceglb.filekit.FileKit
-import io.github.vinceglb.filekit.download
-
 /**
- * Wasm/JS actual: hand the report text to FileKit's browser download flow.
+ * Wasm/JS actual: hand the report text to FileKit's browser download flow via [downloadBytes].
  *
  * The browser has no filesystem to write to, so [suggestedName] and [extension] are combined
  * into the download's `fileName`; FileKit wraps the UTF-8 bytes in a Blob and triggers a
@@ -15,10 +12,8 @@ import io.github.vinceglb.filekit.download
  * @param text The text content to save (e.g. a validation report).
  * @param suggestedName Default file name (without extension).
  * @param extension File extension without the dot (e.g. `"txt"`, `"json"`).
+ * @return [SaveOutcome.SavedNameUnknown] once the download is triggered, [SaveOutcome.Failed] if the
+ *   browser rejects it.
  */
-actual suspend fun exportTextToFile(text: String, suggestedName: String, extension: String) {
-    FileKit.download(
-        bytes = text.encodeToByteArray(),
-        fileName = "$suggestedName.$extension",
-    )
-}
+actual suspend fun exportTextToFile(text: String, suggestedName: String, extension: String): SaveOutcome =
+    downloadBytes(text.encodeToByteArray(), "$suggestedName.$extension")

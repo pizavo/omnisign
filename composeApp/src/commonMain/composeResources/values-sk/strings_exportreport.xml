@@ -2,4 +2,5 @@
 	<string name="exportreport_tooltip">Exportovať správu</string>
 	<string name="exportreport_icon_content_description">Exportovať validačnú správu</string>
 	<string name="exportreport_section_label">Formát exportu</string>
+	<string name="exportreport_failed">Správu sa nepodarilo uložiť: %1$s</string>
 </resources>

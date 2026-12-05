@@ -28,6 +28,8 @@ import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.SettingsError
 import kotlin.time.Instant
+import cz.pizavo.omnisign.ui.platform.ReadOutcome
+import cz.pizavo.omnisign.ui.platform.SaveOutcome
 import cz.pizavo.omnisign.ui.platform.loadUseNativeTitleBar
 import cz.pizavo.omnisign.ui.platform.saveUseNativeTitleBar
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -2170,6 +2172,80 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldNotBeNull()
+        }
+    }
+
+    test("onArchiveSaved shows an archive that could not be saved in the error banner") {
+        runTest(testDispatcher) {
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, ioDispatcher = testDispatcher)
+
+            vm.onArchiveSaved(SaveOutcome.Failed("Access is denied"))
+
+            vm.state.value.error shouldBe SettingsError.ArchiveNotSaved("Access is denied")
+        }
+    }
+
+    test("onArchiveSaved changes nothing for an archive saved, downloaded, or not saved at all") {
+        runTest(testDispatcher) {
+            val vm = SettingsViewModel(getConfig, setGlobalConfig, ioDispatcher = testDispatcher)
+            val before = vm.state.value
+
+            vm.onArchiveSaved(SaveOutcome.Saved("C:/backup/omnisign-config.zip"))
+            vm.onArchiveSaved(SaveOutcome.SavedNameUnknown("omnisign-config.zip"))
+            vm.onArchiveSaved(SaveOutcome.Cancelled)
+
+            vm.state.value shouldBe before
+        }
+    }
+
+    test("onArchiveChosen imports the archive read") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configArchive = archive,
+                ioDispatcher = UnconfinedTestDispatcher(testDispatcher.scheduler),
+            )
+
+            vm.onArchiveChosen(ReadOutcome.Read(byteArrayOf(7)))
+            advanceUntilIdle()
+
+            coVerify(exactly = 1) { archive.importFullConfig(byteArrayOf(7)) }
+            vm.state.value.error.shouldBeNull()
+        }
+    }
+
+    test("onArchiveChosen shows an archive that could not be read in the error banner, and imports nothing") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configArchive = archive,
+                ioDispatcher = UnconfinedTestDispatcher(testDispatcher.scheduler),
+            )
+
+            vm.onArchiveChosen(ReadOutcome.Failed("The cloud file provider is not running"))
+            advanceUntilIdle()
+
+            vm.state.value.error shouldBe SettingsError.ArchiveNotRead("The cloud file provider is not running")
+            coVerify(exactly = 0) { archive.importFullConfig(any()) }
+        }
+    }
+
+    test("onArchiveChosen changes nothing when the dialog was dismissed") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configArchive = archive,
+                ioDispatcher = UnconfinedTestDispatcher(testDispatcher.scheduler),
+            )
+            val before = vm.state.value
+
+            vm.onArchiveChosen(ReadOutcome.Cancelled)
+            advanceUntilIdle()
+
+            vm.state.value shouldBe before
+            coVerify(exactly = 0) { archive.importFullConfig(any()) }
         }
     }
 

@@ -1,8 +1,9 @@
 package cz.pizavo.omnisign.ui.platform
 
 /**
- * Outcome of persisting produced bytes (a signed / extended document) to a user-chosen destination
- * via [saveDocument].
+ * Outcome of persisting produced bytes to a user-chosen destination: a signed / extended document
+ * via [saveDocument], a configuration archive via [exportConfigArchive], or a report via
+ * [exportTextToFile].
  *
  * The distinction between [Saved] and [SavedNameUnknown] drives whether the app can reopen the
  * result: desktop and the web File System Access API report the final name, whereas a plain browser
@@ -32,7 +33,7 @@ sealed interface SaveOutcome {
 	data object Cancelled : SaveOutcome
 
 	/**
-	 * Saving failed.
+	 * Saving failed: the dialog, the write, or the browser download.
 	 *
 	 * @property reason Short human-readable failure description.
 	 */

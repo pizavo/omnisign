@@ -1,6 +1,9 @@
 package cz.pizavo.omnisign.ui.platform
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * JVM actual that writes [bytes] to disk at [path], creating parent directories as needed.
@@ -16,6 +19,13 @@ actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? {
         file.writeBytes(bytes)
         null
     } catch (e: Throwable) {
-        e.message ?: e::class.simpleName ?: "Unknown error"
+        logger.warn(e) { "Writing the chosen file failed" }
+        e.failureReason()
     }
 }
+
+/**
+ * A short description of this failure for the user: its message, or its type's name when it has
+ * none.
+ */
+internal fun Throwable.failureReason(): String = message ?: this::class.simpleName ?: "Unknown error"

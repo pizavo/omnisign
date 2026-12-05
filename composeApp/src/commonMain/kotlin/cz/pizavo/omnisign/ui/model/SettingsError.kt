@@ -34,6 +34,12 @@ sealed interface SettingsError {
 	/** Installing the OS scheduler failed; [reason] is the underlying cause, or `null` when it gave none. */
 	data class SchedulerInstallFailed(val reason: String?) : SettingsError
 
+	/** The exported configuration archive could not be saved; [reason] is the underlying cause. */
+	data class ArchiveNotSaved(val reason: String) : SettingsError
+
+	/** The configuration archive chosen for import could not be read; [reason] is the underlying cause. */
+	data class ArchiveNotRead(val reason: String) : SettingsError
+
 	/** A domain error carried as localizable [text] (resolved to the active locale by the UI). */
 	data class Domain(val text: LocalizableText) : SettingsError
 }
@@ -55,5 +61,7 @@ fun SettingsError.resolve(): String = when (this) {
 		Res.string.settings_error_scheduler_install_failed,
 		reason ?: stringResource(Res.string.settings_error_reason_unknown),
 	)
+	is SettingsError.ArchiveNotSaved -> stringResource(Res.string.settings_error_archive_not_saved, reason)
+	is SettingsError.ArchiveNotRead -> stringResource(Res.string.settings_error_archive_not_read, reason)
 	is SettingsError.Domain -> text.localized()
 }
