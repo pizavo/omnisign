@@ -16,7 +16,7 @@ different signature levels, or organization-specific validation policies.
 | `config profile show [name]`             | Show all settings of a profile (defaults to the active profile) |
 | `config profile create <name> [options]` | Create or replace a profile                                     |
 | `config profile edit <name> [options]`   | Update specific fields of an existing profile                   |
-| `config profile use <name>`              | Set a profile as the default active profile                     |
+| `config profile use <name>`              | Set a profile as the default active profile; `none` clears it   |
 | `config profile remove <name>`           | Delete a profile and its trusted certificates                   |
 | `config profile export <name> <file>`    | Export a profile to a file                                      |
 | `config profile import <file> [options]` | Import a profile from a file                                    |
@@ -24,6 +24,11 @@ different signature levels, or organization-specific validation policies.
 A subcommand that fails says why on stderr and exits with status 1, whether the profile does not
 exist, `create` or `edit` was given no options, or the configuration could not be saved. A script
 can therefore stop instead of signing with settings that never took effect.
+
+`sign`, `validate` and `timestamp` refuse a profile that does not exist the same way, whether
+`--profile` names it or it is the active profile, which a hand edit of the configuration file can
+leave behind. They exit with status 1 before they read the document, instead of running on the
+global settings alone; `config profile use none` clears the active profile.
 
 ## Create and edit options
 

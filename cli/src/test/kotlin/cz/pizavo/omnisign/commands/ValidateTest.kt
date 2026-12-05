@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -451,5 +452,58 @@ class ValidateTest : FunSpec({
 		result.stdout shouldContain "Revocation: Disabled"
 		result.stdout shouldContain "EU LOTL: Disabled"
 	}
-})
 
+	test("validate --profile naming a profile the configuration does not have fails and validates nothing") {
+		val input = tmpFile("unknown-profile.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns sampleReport.right()
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath, "--profile", "univeristy"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		parameters.isCaptured shouldBe false
+	}
+
+	test("validate --profile validates under the profile it names") {
+		val input = tmpFile("known-profile.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			profiles = mapOf("university" to ProfileConfig(name = "university")),
+		).right()
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns sampleReport.right()
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath, "--profile", "university"))
+
+		result.statusCode shouldBe 0
+		parameters.captured.resolvedConfig.shouldNotBeNull().profileName shouldBe "university"
+	}
+
+	test("validate refuses an active profile the configuration does not have, and validates nothing") {
+		val input = tmpFile("removed-profile.pdf")
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(activeProfile = "removed")
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns sampleReport.right()
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Configuration Error: Profile 'removed' does not exist"
+		parameters.isCaptured shouldBe false
+	}
+
+	test("validate --json reports a profile the configuration does not have as JSON") {
+		val input = tmpFile("unknown-profile-json.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns sampleReport.right()
+
+		val result = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath, "--profile", "univeristy"))
+
+		result.statusCode shouldBe 1
+		result.output shouldContain "\"success\":false"
+		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		parameters.isCaptured shouldBe false
+	}
+})
