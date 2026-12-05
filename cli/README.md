@@ -206,7 +206,7 @@ omnisign validate -f <file> [options]
 |----------------------------|--------------------------------------------------------------------------------------------------------------------------------------|
 | `-f, --file <path>`        | **(Required)** Path to the PDF file to validate                                                                                      |
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
-| `--profile <name>`         | Use a named configuration profile for this operation                                                                                 |
+| `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
 | `-d, --detailed`           | Show detailed output including DSS IDs, key usages, timestamp IDs, and resolved configuration                                        |
 | `--report-out <path>`      | Write the raw DSS validation report to this file                                                                                     |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
@@ -339,7 +339,7 @@ omnisign sign -f <input> -o <output> [options]
 | `--contact <text>`            | Contact information of the signer (embedded in the signature)                                |
 | `--no-timestamp`              | Skip the RFC 3161 timestamp. Only has an effect when the resolved level is `PADES_BASELINE_B`, where it lifts the need for a configured TSA; at B-T or above the level itself mandates the timestamp |
 | `--allow-expired-certificate` | Allow signing with an expired certificate (such signatures fail validation)                  |
-| `--profile <name>`            | Use a named configuration profile for this operation                                         |
+| `--profile <name>`            | Use a named configuration profile for this operation; one that does not exist is refused     |
 | `--visible`                   | Add a visible signature appearance                                                           |
 | `--vis-page <n>`              | Page for the visible signature (default: `1`)                                                |
 | `--vis-x <n>`                 | X position in PDF user units (required with `--visible`)                                     |
@@ -387,7 +387,7 @@ Supported promotion paths: **B-B → B-T → B-LT → B-LTA → B-LTA** (archiva
 | `-f, --file <path>`   | **(Required)** Path to the signed input PDF                                                                     |
 | `-o, --output <path>` | **(Required)** Path for the extended output PDF                                                                 |
 | `-l, --level <level>` | Target PAdES level: `PADES_BASELINE_T`, `PADES_BASELINE_LT`, `PADES_BASELINE_LTA` (default: `PADES_BASELINE_T`) |
-| `--profile <name>`    | Use a named configuration profile for this operation                                                            |
+| `--profile <name>`    | Use a named configuration profile for this operation; one that does not exist is refused                        |
 
 Supports all [config overrides](#config-overrides).
 
@@ -572,7 +572,7 @@ Profiles let you store sets of configuration values that can be activated per-op
 | `config profile show [name]`             | Show all settings of a profile (defaults to the active profile) |
 | `config profile create <name> [options]` | Create or replace a profile                                     |
 | `config profile edit <name> [options]`   | Update specific fields of an existing profile                   |
-| `config profile use <name>`              | Set a profile as the default active profile                     |
+| `config profile use <name>`              | Set a profile as the default active profile; `none` clears it   |
 | `config profile remove <name>`           | Delete a profile                                                |
 | `config profile export <name> <file>`    | Export a profile to a file                                      |
 | `config profile import <file> [options]` | Import a profile from a file                                    |

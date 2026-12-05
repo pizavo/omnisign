@@ -26,7 +26,7 @@ omnisign timestamp -f <input> -o <output> [options]
 | `-f, --file <path>`   | **(Required)** Path to the signed input PDF                                                                     |
 | `-o, --output <path>` | **(Required)** Path for the extended output PDF                                                                 |
 | `-l, --level <level>` | Target PAdES level: `PADES_BASELINE_T`, `PADES_BASELINE_LT`, `PADES_BASELINE_LTA` (default: `PADES_BASELINE_T`) |
-| `--profile <name>`    | Use a named configuration profile for this operation                                                            |
+| `--profile <name>`    | Use a named configuration profile for this operation; one that does not exist is refused                        |
 
 All [config overrides](../configuration/config-overrides) are supported.
 

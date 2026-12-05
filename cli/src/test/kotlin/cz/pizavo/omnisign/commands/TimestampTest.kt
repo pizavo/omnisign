@@ -289,4 +289,27 @@ class TimestampTest : FunSpec({
 		result.stderr shouldContain "Configuration Error: Profile 'removed' does not exist"
 		captured.isCaptured shouldBe false
 	}
+
+	test("timestamp --json reports a profile the configuration does not have as JSON") {
+		val input = tmpFile("unknown-profile-json-input.pdf")
+		val output = tmpFile("unknown-profile-json-output.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		val result = Omnisign().test(
+			listOf(
+				"--json", "timestamp", "-f", input.absolutePath, "-o", output.absolutePath,
+				"--profile", "univeristy",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.output shouldContain "\"success\":false"
+		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
+		captured.isCaptured shouldBe false
+	}
 })
