@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.api.routes
 
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
+import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.deleteFileParts
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
@@ -58,7 +59,8 @@ import org.koin.ktor.ext.inject
  * settings. Clients cannot supply their own TSA credentials.
  *
  * On success the response is the extended PDF with `application/pdf` content type.
- * A `X-OmniSign-Result` header carries [TimestampResultMeta] as JSON.
+ * A `X-OmniSign-Result` header carries [TimestampResultMeta] as JSON, with the characters outside ASCII
+ * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back.
  *
  * `POST /api/v1/timestamp/inspect` performs a lightweight pre-flight inspection of a signed
  * PDF and returns a [cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo] JSON body.
@@ -151,7 +153,7 @@ fun Route.timestampRoutes() {
 						annotatedWarnings = result.annotatedWarnings,
 						revocationDataMissing = result.revocationDataMissing,
 					)
-					call.response.header("X-OmniSign-Result", serverJson.encodeToString(meta))
+					call.response.header("X-OmniSign-Result", asciiJson(serverJson.encodeToString(meta)))
 					call.respondBytes(result.outputBytes, ContentType.Application.Pdf)
 				},
 			)
