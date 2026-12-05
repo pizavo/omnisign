@@ -863,7 +863,7 @@ class DssSigningRepositoryTest : FunSpec({
 					certificateAlias = "User-7@pkcs11-BADKEY",
 					addTimestamp = false,
 				)
-			).shouldBeLeft()
+			).shouldBeLeft().details shouldBe "The certificate could not be read"
 
 			advanceTimeBy(5.minutes)
 			runCurrent()

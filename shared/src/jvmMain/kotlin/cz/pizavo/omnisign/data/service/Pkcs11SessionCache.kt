@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,8 +42,8 @@ import kotlin.time.Duration.Companion.minutes
  *
  * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is
  * only ever stopped with it held, so a countdown that has run out closes its session only while it
- * is still the session's current one. [close] runs a best-effort, unsynchronised drain because it
- * is only invoked at shutdown.
+ * is still the session's current one. [close] drains the sessions under [mutex] too, as a countdown
+ * may run out while the process shuts down.
  *
  * @param idleTimeout How long a session may go unused before it is closed.
  * @param scope Where the countdowns that close idle sessions run.
@@ -137,16 +138,10 @@ class Pkcs11SessionCache(
 	}
 
 	/**
-	 * Best-effort close of all held sessions at process shutdown. Unsynchronised by design — it
-	 * is only invoked when the owning Koin scope is torn down and no operations are in flight.
+	 * Close every held session at process shutdown, when the owning Koin scope is torn down, as
+	 * [invalidateAll] does, waiting for any countdown that holds [mutex] meanwhile.
 	 */
-	override fun close() {
-		sessions.values.forEach {
-			it.stopCountdown()
-			closeQuietly(it.session.token)
-		}
-		sessions.clear()
-	}
+	override fun close() = runBlocking { invalidateAll() }
 
 	/**
 	 * Stop the idle countdown of [held], the session of [tokenId], and start a new one unless a

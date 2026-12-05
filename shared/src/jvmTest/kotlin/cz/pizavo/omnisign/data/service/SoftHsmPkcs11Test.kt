@@ -57,11 +57,12 @@ import kotlin.time.Duration.Companion.days
  * certificate, so the aliases of their certificates differ only in the token id they end with.
  *
  * The mock-based specs fake the module; this one covers what they cannot: the out-of-process probe and the
- * no-login certificate listing against a real module, logins with right and wrong PINs, and a PAdES signature made
- * by a key that never leaves its token. The tests run only where [SoftHsm.locate] finds SoftHSM2, OpenSC and the
- * configuration file the `jvmTest` task sets aside, such as on the Linux CI runner; elsewhere they are reported as
- * skipped. Where the environment variable `OMNISIGN_SOFTHSM2_REQUIRED` is `true`, as on that runner, a missing
- * SoftHSM2 fails the spec instead, so the tests cannot be skipped there unnoticed.
+ * no-login certificate listing against a real module, logins with right and wrong PINs, and PAdES signatures made
+ * by a key that never leaves its token, both through a token opened for the signature and through the session of one
+ * unlocked beforehand, which signs once its PIN has been wiped. The tests run only where [SoftHsm.locate] finds
+ * SoftHSM2, OpenSC and the configuration file the `jvmTest` task sets aside, such as on the Linux CI runner; elsewhere
+ * they are reported as skipped. Where the environment variable `OMNISIGN_SOFTHSM2_REQUIRED` is `true`, as on that
+ * runner, a missing SoftHSM2 fails the spec instead, so the tests cannot be skipped there unnoticed.
  *
  * The tests share the tokens and one test JVM, whose PKCS#11 module keeps a token logged in once any test has
  * logged in to it, so each token has one role: `omnisign-a` and `omnisign-b` hold the shared certificate, and
@@ -120,6 +121,33 @@ class SoftHsmPkcs11Test : FunSpec({
 	)
 
 	lateinit var tokens: Map<String, TokenInfo>
+
+	/** Sign a one-page PDF at PAdES B-B, with no timestamp, with the certificate [token] holds, chosen by its alias. */
+	suspend fun signBlankPdf(token: TokenInfo): ByteArray {
+		val input = ByteArrayOutputStream().also { out -> PDDocument().use { it.addPage(PDPage()); it.save(out) } }
+		return signingRepository.signDocument(
+			SigningParameters(
+				inputBytes = input.toByteArray(),
+				inputName = "input.pdf",
+				certificateAlias = pkcs11CertAlias(leaf.certificate, token),
+				signatureLevel = SignatureLevel.PADES_BASELINE_B,
+				addTimestamp = false,
+				resolvedConfig = ResolvedConfig.resolve(
+					global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_B),
+					profile = null,
+					operationOverrides = null,
+				).shouldBeRight(),
+			),
+		).shouldBeRight().outputBytes
+	}
+
+	/** The one signature of the signed PDF [signed], as DSS validates it with the certificates the PDF holds. */
+	fun signatureOf(signed: ByteArray) = PDFDocumentValidator(InMemoryDocument(signed))
+		.apply {
+			setCertificateVerifier(CommonCertificateVerifier())
+			setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
+		}
+		.validateDocument().diagnosticData.signatures.single()
 
 	beforeSpec {
 		if (softHsm == null) return@beforeSpec
@@ -182,33 +210,29 @@ class SoftHsmPkcs11Test : FunSpec({
 	test("signing by alias logs in only to the token the alias names, and signs with the key it holds").config(enabledIf = { softHsm != null }) {
 		clearMocks(passwordCallback, answers = false)
 		val token = tokens.getValue("omnisign-b")
-		val input = ByteArrayOutputStream().also { out -> PDDocument().use { it.addPage(PDPage()); it.save(out) } }
 
-		val result = signingRepository.signDocument(
-			SigningParameters(
-				inputBytes = input.toByteArray(),
-				inputName = "input.pdf",
-				certificateAlias = pkcs11CertAlias(leaf.certificate, token),
-				signatureLevel = SignatureLevel.PADES_BASELINE_B,
-				addTimestamp = false,
-				resolvedConfig = ResolvedConfig.resolve(
-					global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_B),
-					profile = null,
-					operationOverrides = null,
-				).shouldBeRight(),
-			),
-		).shouldBeRight()
+		val signature = signatureOf(signBlankPdf(token))
 
 		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
 		verify { passwordCallback.requestPassword("Enter PIN for omnisign-b", any()) }
-		val signature = PDFDocumentValidator(InMemoryDocument(result.outputBytes))
-			.apply {
-				setCertificateVerifier(CommonCertificateVerifier())
-				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
-			}
-			.validateDocument().diagnosticData.signatures.single()
 		signature.isSignatureIntact shouldBe true
 		signature.isSignatureValid shouldBe true
 		signature.signingCertificate.binaries shouldBe leaf.certificate.encoded
 	}
+
+	test("a token unlocked beforehand signs from the session it holds, with its PIN wiped and none asked for")
+		.config(enabledIf = { softHsm != null }) {
+			val token = tokens.getValue("omnisign-a")
+			tokenService.loadCertificates(token, pins.getValue("omnisign-a")).shouldBeRight()
+			sessionCache.get(token.id).shouldNotBeNull()
+			clearMocks(passwordCallback, answers = false)
+
+			val signature = signatureOf(signBlankPdf(token))
+
+			verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+			signature.isSignatureIntact shouldBe true
+			signature.isSignatureValid shouldBe true
+			signature.signingCertificate.binaries shouldBe leaf.certificate.encoded
+			sessionCache.get(token.id).shouldNotBeNull()
+		}
 })

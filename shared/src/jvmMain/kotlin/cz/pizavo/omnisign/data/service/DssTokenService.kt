@@ -135,10 +135,14 @@ class DssTokenService(
 	}
 
 	override suspend fun requestPin(tokenInfo: TokenInfo): String? =
-		passwordCallback.requestPassword(
-			"Enter PIN for ${tokenInfo.name}",
-			"PKCS#11 PIN Required",
-		)
+		if (isProtectedAuthPathLibrary(tokenInfo)) {
+			""
+		} else {
+			passwordCallback.requestPassword(
+				"Enter PIN for ${tokenInfo.name}",
+				"PKCS#11 PIN Required",
+			)
+		}
 
 	/**
 	 * Check physical token presence without supplying a PIN.

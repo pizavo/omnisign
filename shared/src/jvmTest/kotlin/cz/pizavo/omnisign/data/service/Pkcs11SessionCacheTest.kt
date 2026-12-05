@@ -4,8 +4,10 @@ import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -19,7 +21,9 @@ import kotlin.time.Duration.Companion.minutes
  * Verifies [Pkcs11SessionCache] storage, close-on-eviction semantics and the closing of a session
  * that has gone unused: a session is closed once it has gone unused for the idle time, each use
  * counts it again from then, and a session a signature has borrowed is not closed before the
- * signature hands it back. The held tokens are relaxed MockK [AbstractSignatureTokenConnection]s so
+ * signature hands it back; no countdown runs on for a session the cache no longer holds, and
+ * shutting down takes the sessions from their countdowns before closing them, so a countdown that
+ * runs out meanwhile closes none again. The held tokens are relaxed MockK [AbstractSignatureTokenConnection]s so
  * `close()` can be verified without real PKCS#11 hardware, and the idle countdowns run in virtual
  * time.
  */
@@ -37,6 +41,9 @@ class Pkcs11SessionCacheTest : FunSpec({
 		advanceTimeBy(duration)
 		runCurrent()
 	}
+
+	/** How many idle countdowns still run in the background scope of this test. */
+	fun TestScope.countdowns() = backgroundScope.coroutineContext.job.children.count { it.isActive }
 
 	test("a session may go unused for five minutes by default") {
 		Pkcs11SessionCache.DEFAULT_IDLE_TIMEOUT shouldBe 5.minutes
@@ -200,6 +207,45 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 			pass(1.minutes)
 			verify(exactly = 1) { third.close() }
+		}
+	}
+
+	test("close takes the sessions from their countdowns first, so one running out meanwhile closes none again") {
+		runTest {
+			val cache = idleCache()
+			val first = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			val second = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			every { first.close() } answers { pass(5.minutes) }
+			cache.put("t1", session(first))
+			cache.put("t2", session(second))
+
+			cache.close()
+
+			verify(exactly = 1) { first.close() }
+			verify(exactly = 1) { second.close() }
+			cache.get("t2").shouldBeNull()
+		}
+	}
+
+	test("leaves no countdown running for a session it no longer holds") {
+		runTest {
+			val cache = idleCache()
+
+			cache.put("t1", session(mockk(relaxed = true)))
+			cache.put("t1", session(mockk(relaxed = true)))
+			countdowns() shouldBe 1
+
+			cache.put("t2", session(mockk(relaxed = true)))
+			cache.invalidate("t1")
+			countdowns() shouldBe 1
+
+			cache.put("t3", session(mockk(relaxed = true)))
+			cache.invalidateAll()
+			countdowns() shouldBe 0
+
+			cache.put("t4", session(mockk(relaxed = true)))
+			cache.close()
+			countdowns() shouldBe 0
 		}
 	}
 })
