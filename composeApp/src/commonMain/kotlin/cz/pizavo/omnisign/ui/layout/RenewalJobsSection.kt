@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
@@ -541,6 +542,21 @@ internal fun globTargetsNonPdf(glob: String): Boolean {
 }
 
 /**
+ * The renewal glob of a file the file picker returned at [path]: the path with forward slashes,
+ * written as [literalRenewalGlob] writes it, so that a `[` or `{` in a name is not read as a
+ * wildcard and the glob names that file alone.
+ */
+internal fun pickedFileGlob(path: String): String = literalRenewalGlob(path.replace('\\', '/'))
+
+/**
+ * The renewal glob of a folder the folder picker returned at [path]: every PDF in it and below it,
+ * with the folder's path written as [literalRenewalGlob] writes it, so that a `[` or `{` in a name
+ * is not read as a wildcard.
+ */
+internal fun pickedFolderGlob(path: String): String =
+	literalRenewalGlob(path.replace('\\', '/').trimEnd('/')) + "/**/*.pdf"
+
+/**
  * Editable list of renewal globs: committed globs render as removable [GlobChip]s (amber when their
  * target directory is missing), and the field below commits its text on Enter or a `,`/`;`
  * delimiter. Non-absolute globs are rejected via [error]; missing-directory globs are accepted but
@@ -552,6 +568,10 @@ internal fun globTargetsNonPdf(glob: String): Boolean {
  * @param onInputChange Called with the raw field text on every keystroke.
  * @param onCommit Called when the user presses Enter, to commit the current [input].
  * @param onRemove Called with the index of a chip to remove.
+ * @param onAddGlobs Called with the globs of the files the file picker returned, each naming one
+ *   file ([pickedFileGlob]).
+ * @param onFolderPicked Called with the glob of the folder the folder picker returned
+ *   ([pickedFolderGlob]), for the field to show.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -569,12 +589,12 @@ private fun GlobChipField(
 		type = FileKitType.File(extensions = listOf("pdf")),
 		mode = FileKitMode.Multiple(),
 	) { files: List<PlatformFile>? ->
-		val paths = files?.mapNotNull { platformFilePath(it)?.replace('\\', '/') }.orEmpty()
-		if (paths.isNotEmpty()) onAddGlobs(paths)
+		val globs = files?.mapNotNull { platformFilePath(it)?.let(::pickedFileGlob) }.orEmpty()
+		if (globs.isNotEmpty()) onAddGlobs(globs)
 	}
 	val folderPicker = rememberDirectoryPickerLauncher { directory: PlatformFile? ->
-		val path = directory?.let { platformFilePath(it) }?.replace('\\', '/')?.trimEnd('/')
-		if (path != null) onFolderPicked("$path/**/*.pdf")
+		val path = directory?.let { platformFilePath(it) }
+		if (path != null) onFolderPicked(pickedFolderGlob(path))
 	}
 
 	if (chips.isNotEmpty()) {

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.util
 
+import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -22,7 +23,10 @@ import kotlin.io.path.exists
  * [globRootAndTail] keeps the separator of a drive or file system root a glob starts from, that
  * [absolutizeGlob] resolves a relative glob against a base directory while leaving the wildcard tail
  * intact, and that [renewalGlobMatcher] and [globSelects] let a recursive segment match no
- * directory, as the renewal run and the desktop's renewal offer both rely on. Uses the current
+ * directory, as the renewal run and the desktop's renewal offer both rely on. Each of them reads a
+ * path written as a glob ([literalRenewalGlob]) as that path, whatever brackets its names hold, and
+ * [globSelects] takes a pattern the platform cannot parse as the existing file it names, as a run
+ * does. Uses the current
  * platform's notion of "absolute" and its case rules (via the JDK), and asks the file system first
  * whether it ignores letter case, whether it may create symbolic links and whether it gives folders
  * Windows short names, so the assertions hold on any OS; a test that needs a link, a short name or
@@ -297,8 +301,57 @@ class GlobPathsTest : FunSpec({
 		globSelects("$baseSlash/docs/**/*.pdf", "$baseSlash/docs/a.pdf", keepsElsewhere).shouldBeFalse()
 	}
 
-	test("selects nothing through a pattern or a path the platform cannot parse") {
+	test("selects nothing through a path the platform cannot parse, or an unparseable pattern naming no file") {
 		globSelects("$baseSlash/[.pdf", "$baseSlash/[.pdf").shouldBeFalse()
 		globSelects("$baseSlash/*.pdf", "$baseSlash/a\u0000.pdf").shouldBeFalse()
+	}
+
+	test("selects through a pattern it cannot parse the existing file it names as written, as a run does") {
+		val file = ((base / "raw").createDirectories() / "Faktura [2024-01].pdf").createFile()
+		globSelects(file.toString(), file.toString()).shouldBeTrue()
+		globSelects(file.toString(), (base / "raw" / "Faktura 2.pdf").toString()).shouldBeFalse()
+	}
+
+	test("reads a path written as a glob as that path, and roots a glob in a bracketed folder there") {
+		globRootAndTail("$baseSlash/Faktura [[]2024-01].pdf").shouldBeNull()
+		globRootAndTail("$baseSlash/Contracts [[]2026]/**/*.pdf") shouldBe ("$baseSlash/Contracts [2026]" to "**/*.pdf")
+		globRootAndTail("$baseSlash/a [[]x]/b[[]*.pdf") shouldBe ("$baseSlash/a [x]" to "b[[]*.pdf")
+	}
+
+	test("accepts an absolute path written as a glob as absolute, whatever brackets its names hold") {
+		isAbsoluteGlobRoot(literalRenewalGlob("$baseSlash/Faktura [2024-01] {x}.pdf")).shouldBeTrue()
+		isAbsoluteGlobRoot(literalRenewalGlob("$baseSlash/Contracts [2026]") + "/**/*.pdf").shouldBeTrue()
+		isAbsoluteGlobRoot(literalRenewalGlob("Contracts [2026]") + "/**/*.pdf").shouldBeFalse()
+	}
+
+	test("selects a file whose name holds brackets through its path written as a glob, or a glob of its folder") {
+		val folder = (base / "Contracts [2026]").createDirectories()
+		val file = (folder / "Faktura [2024-01] {x}.pdf").createFile()
+		val lookalike = ((base / "Contracts 2").createDirectories() / "Faktura 2 x.pdf").createFile()
+		globSelects(literalRenewalGlob(file.toString()), file.toString()).shouldBeTrue()
+		globSelects(literalRenewalGlob(file.toString()), lookalike.toString()).shouldBeFalse()
+		val folderGlob = literalRenewalGlob(folder.toString().replace('\\', '/')) + "/**/*.pdf"
+		globSelects(folderGlob, file.toString()).shouldBeTrue()
+		globSelects(folderGlob, lookalike.toString()).shouldBeFalse()
+	}
+
+	test("checks a path written as a glob as the path, whatever brackets its names hold") {
+		val folder = (base / "checked [1]").createDirectories()
+		val file = (folder / "a {b}.pdf").createFile()
+		globRootExists(literalRenewalGlob(file.toString())).shouldBeTrue()
+		globNeedsFilePattern(literalRenewalGlob(file.toString())).shouldBeFalse()
+		globNeedsFilePattern(literalRenewalGlob(folder.toString())).shouldBeTrue()
+		globRootExists(literalRenewalGlob(folder.toString()) + "/*.pdf").shouldBeTrue()
+		globRootExists(literalRenewalGlob(folder.toString()) + "/report-*.pdf").shouldBeTrue()
+		globRootExists(literalRenewalGlob("$baseSlash/missing [1]") + "/*.pdf").shouldBeFalse()
+		globRootExists(literalRenewalGlob("$baseSlash/missing [1]/a.pdf")).shouldBeFalse()
+		globNeedsFilePattern(literalRenewalGlob(folder.toString()) + "/*.pdf").shouldBeFalse()
+	}
+
+	test("writes the folders a relative glob is resolved in as a glob writes a path, whatever brackets they hold") {
+		val bracketed = (base / "Docs [2026]").createDirectories()
+		val written = literalRenewalGlob(bracketed.toString().replace('\\', '/'))
+		absolutizeGlob("*.pdf", bracketed) shouldBe "$written/*.pdf"
+		absolutizeGlob("report [[]1].pdf", bracketed) shouldBe "$written/report [[]1].pdf"
 	}
 })
