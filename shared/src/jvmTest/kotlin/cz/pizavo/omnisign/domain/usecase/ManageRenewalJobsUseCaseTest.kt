@@ -2,7 +2,9 @@ package cz.pizavo.omnisign.domain.usecase
 
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -18,7 +20,9 @@ import io.mockk.slot
 
 /**
  * Verifies [ManageRenewalJobsUseCase] CRUD operations and error handling
- * using Arrow-specific Kotest matchers.
+ * using Arrow-specific Kotest matchers, and that upsert refuses, saving nothing, a job that no run could use as
+ * meant: one with a blank name, a renewal buffer under a day, a negative number of backups, or a profile that does
+ * not exist.
  */
 class ManageRenewalJobsUseCaseTest : FunSpec({
 	
@@ -50,10 +54,60 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		
 		useCase.upsert(job("j1", listOf("/new/**"))).shouldBeRight()
-		
+
 		saved.captured.renewalJobs["j1"]?.globs shouldBe listOf("/new/**")
 	}
-	
+
+	test("upsert stores a job under its name without the whitespace around it") {
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsert(job("  j1\t")).shouldBeRight()
+
+		saved.captured.renewalJobs.keys shouldBe setOf("j1")
+		saved.captured.renewalJobs.getValue("j1").name shouldBe "j1"
+	}
+
+	test("upsert refuses a blank name, a buffer under a day and a negative number of backups, saving nothing") {
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+
+		useCase.upsert(job(" ")).shouldBeLeft() shouldBe ConfigurationError.renewalJobNameBlank()
+		useCase.upsert(job("j1").copy(renewalBufferDays = 0)).shouldBeLeft() shouldBe
+			ConfigurationError.renewalJobBufferDaysInvalid("j1", 0)
+		useCase.upsert(job(" j1 ").copy(renewalBufferDays = -30)).shouldBeLeft() shouldBe
+			ConfigurationError.renewalJobBufferDaysInvalid("j1", -30)
+		useCase.upsert(job("j1").copy(backupRetention = -1)).shouldBeLeft() shouldBe
+			ConfigurationError.renewalJobBackupsInvalid("j1", -1)
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("upsert takes a buffer of one day and no backups") {
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsert(job("j1").copy(renewalBufferDays = 1, backupRetention = 0)).shouldBeRight()
+
+		saved.captured.renewalJobs.getValue("j1").renewalBufferDays shouldBe 1
+		saved.captured.renewalJobs.getValue("j1").backupRetention shouldBe 0
+	}
+
+	test("upsert refuses a profile that does not exist, saving nothing, and takes one that does") {
+		val config = baseConfig.copy(profiles = mapOf("corp" to ProfileConfig(name = "corp")))
+		coEvery { configRepository.getCurrentConfig() } returns config
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsert(job("j1").copy(profile = "corpp")).shouldBeLeft() shouldBe
+			ConfigurationError.profileNotFound("corpp")
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+
+		useCase.upsert(job("j1").copy(profile = "corp")).shouldBeRight()
+		saved.captured.renewalJobs.getValue("j1").profile shouldBe "corp"
+	}
+
 	test("remove deletes existing job") {
 		val existing = baseConfig.copy(renewalJobs = mapOf("j1" to job("j1")))
 		coEvery { configRepository.getCurrentConfig() } returns existing

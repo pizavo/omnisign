@@ -95,6 +95,9 @@
 	<string name="err_config_service_not_found">Služba s názvem \'%1$s\' u poskytovatele \'%2$s\' neexistuje</string>
 	<string name="err_config_draft_not_found">Koncept důvěryhodného seznamu s názvem \'%1$s\' nebyl nalezen</string>
 	<string name="err_config_renewal_job_not_found">Úloha obnovení \'%1$s\' neexistuje</string>
+	<string name="err_config_renewal_job_name_blank">Úloha obnovení potřebuje název</string>
+	<string name="err_config_renewal_job_buffer_days_invalid">Úloha obnovení \'%1$s\' potřebuje alespoň 1 den rezervy, ne %2$s</string>
+	<string name="err_config_renewal_job_backups_invalid">Úloha obnovení \'%1$s\' potřebuje 0 nebo více záloh, ne %2$s</string>
 	<string name="err_config_pkcs11_library_not_found">Knihovna PKCS#11 s názvem \'%1$s\' není registrována</string>
 	<string name="err_config_no_serializer_for_format">Pro formát %1$s není registrován žádný serializér</string>
 </resources>

@@ -95,6 +95,9 @@
 	<string name="err_config_service_not_found">No service named \'%1$s\' in TSP \'%2$s\'</string>
 	<string name="err_config_draft_not_found">No TL draft named \'%1$s\' found</string>
 	<string name="err_config_renewal_job_not_found">Renewal job \'%1$s\' does not exist</string>
+	<string name="err_config_renewal_job_name_blank">A renewal job needs a name</string>
+	<string name="err_config_renewal_job_buffer_days_invalid">Renewal job \'%1$s\' needs at least 1 buffer day, not %2$s</string>
+	<string name="err_config_renewal_job_backups_invalid">Renewal job \'%1$s\' needs 0 or more backups, not %2$s</string>
 	<string name="err_config_pkcs11_library_not_found">No PKCS#11 library named \'%1$s\' is registered</string>
 	<string name="err_config_no_serializer_for_format">No serializer registered for format %1$s</string>
 </resources>

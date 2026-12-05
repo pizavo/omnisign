@@ -241,6 +241,12 @@ internal object EnglishMessages {
 			"No TL draft named '%1\$s' found"
 		MessageKey.CONFIG_RENEWAL_JOB_NOT_FOUND ->
 			"Renewal job '%1\$s' does not exist"
+		MessageKey.CONFIG_RENEWAL_JOB_NAME_BLANK ->
+			"A renewal job needs a name"
+		MessageKey.CONFIG_RENEWAL_JOB_BUFFER_DAYS_INVALID ->
+			"Renewal job '%1\$s' needs at least 1 buffer day, not %2\$s"
+		MessageKey.CONFIG_RENEWAL_JOB_BACKUPS_INVALID ->
+			"Renewal job '%1\$s' needs 0 or more backups, not %2\$s"
 		MessageKey.CONFIG_PKCS11_LIBRARY_NOT_FOUND ->
 			"No PKCS#11 library named '%1\$s' is registered"
 		MessageKey.CONFIG_NO_SERIALIZER_FOR_FORMAT ->

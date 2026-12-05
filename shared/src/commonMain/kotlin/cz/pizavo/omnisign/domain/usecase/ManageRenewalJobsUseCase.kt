@@ -14,14 +14,29 @@ class ManageRenewalJobsUseCase(
 	private val configRepository: ConfigRepository,
 ) {
 	/**
-	 * Insert or replace a renewal job.
+	 * Insert or replace a renewal job, named by its name without the whitespace around it.
+	 *
+	 * The job is refused, and nothing saved, when that name is blank; when its renewal buffer is under a day, as
+	 * a run would then renew a document only once the certificate of its last timestamp had expired, too late to
+	 * extend its archive; when it keeps a negative number of backups; or when it names a profile that does not
+	 * exist, as each of its runs would then fail.
 	 *
 	 * @param job The job to add or update.
-	 * @return Unit on success or a [ConfigurationError].
+	 * @return Unit on success, or a [ConfigurationError]: [ConfigurationError.InvalidConfiguration] for a job it
+	 *   refuses, or the error of a save that failed.
 	 */
 	suspend fun upsert(job: RenewalJob): OperationResult<Unit> {
+		val name = job.name.trim()
 		val current = configRepository.getCurrentConfig()
-		val updated = current.copy(renewalJobs = current.renewalJobs + (job.name to job))
+		val refusal = when {
+			name.isEmpty() -> ConfigurationError.renewalJobNameBlank()
+			job.renewalBufferDays < 1 -> ConfigurationError.renewalJobBufferDaysInvalid(name, job.renewalBufferDays)
+			job.backupRetention < 0 -> ConfigurationError.renewalJobBackupsInvalid(name, job.backupRetention)
+			job.profile != null && job.profile !in current.profiles -> ConfigurationError.profileNotFound(job.profile)
+			else -> null
+		}
+		if (refusal != null) return refusal.left()
+		val updated = current.copy(renewalJobs = current.renewalJobs + (name to job.copy(name = name)))
 		return configRepository.saveConfig(updated)
 	}
 	
