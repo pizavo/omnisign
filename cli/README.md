@@ -337,7 +337,7 @@ omnisign sign -f <input> -o <output> [options]
 | `-r, --reason <text>`         | Reason for signing (embedded in the signature)                                               |
 | `--location <text>`           | Location of signing (embedded in the signature)                                              |
 | `--contact <text>`            | Contact information of the signer (embedded in the signature)                                |
-| `--no-timestamp`              | Skip the RFC 3161 timestamp. Only has an effect when the resolved level is `PADES_BASELINE_B`, where it lifts the need for a configured TSA; at B-T or above the level itself mandates the timestamp |
+| `--no-timestamp`              | Sign without an RFC 3161 timestamp, at `PADES_BASELINE_B` whatever level the configuration names; refused with a `--signature-level` above `PADES_BASELINE_B` |
 | `--allow-expired-certificate` | Allow signing with an expired certificate (such signatures fail validation)                  |
 | `--profile <name>`            | Use a named configuration profile for this operation; one that does not exist is refused     |
 | `--visible`                   | Add a visible signature appearance                                                           |
@@ -368,7 +368,7 @@ omnisign sign -f thesis.pdf -o thesis-signed.pdf \
 # (--keystore-password - prompts for the password with hidden input)
 omnisign sign -f thesis.pdf -o thesis-signed.pdf --keystore my-cert.p12 --keystore-password -
 
-# Sign without a timestamp (B-B only)
+# Sign without a timestamp, at B-B
 omnisign sign -f doc.pdf -o doc-signed.pdf --no-timestamp
 ```
 

@@ -324,7 +324,6 @@ class DssSigningRepositoryRevokedCertificateTest : FunSpec({
 			inputName = "input.pdf",
 			certificateAlias = aliasOf(leaf),
 			signatureLevel = level,
-			addTimestamp = false,
 			resolvedConfig = resolved(global),
 		)
 	)

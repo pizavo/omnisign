@@ -62,6 +62,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import org.bouncycastle.cert.X509v2CRLBuilder
@@ -723,5 +724,29 @@ class SigningPipelineE2ETest : FunSpec({
 		signingRepository.signDocument(
 			baselineTSigning(tsa.url).copy(inputBytes = certifiedPdf(CertificationPermission.MINIMAL_CHANGES_PERMITTED)),
 		).shouldBeRight()
+	}
+
+	/** The parameters that sign a plain PDF at the level [global] names, with the timestamp left at its default. */
+	fun signingUnder(global: GlobalConfig): SigningParameters =
+		SigningParameters(
+			inputBytes = plainPdf(),
+			inputName = "input.pdf",
+			certificateAlias = certEntry.alias,
+			resolvedConfig = resolvedConfig(global),
+		)
+
+	test("a B-B signing needs no timestamp server") {
+		signingRepository.signDocument(signingUnder(GlobalConfig()))
+			.shouldBeRight().signatureLevel shouldBe SignatureLevel.PADES_BASELINE_B.name
+	}
+
+	test("a B-B signing leaves the configured timestamp server alone") {
+		val neverAsked = "http://127.0.0.1:1/never-asked"
+
+		signingRepository.signDocument(
+			signingUnder(GlobalConfig(timestampServer = TimestampServerConfig(url = neverAsked))),
+		).shouldBeRight().signatureLevel shouldBe SignatureLevel.PADES_BASELINE_B.name
+
+		verify(exactly = 0) { dssServiceFactory.buildTspSource(match { it.url == neverAsked }) }
 	}
 })

@@ -115,8 +115,14 @@ class DssSigningRepository(
 	 * is past its expiration date under a FAIL level, and once the key is known when the hash an
 	 * EdDSA key's curve fixes is; under a WARN level, either signs with a warning instead.
 	 *
-	 * Fails with [ConfigurationError.InvalidConfiguration] before any key is looked up when a
-	 * timestamp is to be added and [TimestampHashAlgorithmGuard] refuses the hash algorithm the
+	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
+	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
+	 * sets one up, and every higher level carries one. At such a level, signing fails with
+	 * [SigningError.InvalidParameters] before any key is looked up when [SigningParameters.addTimestamp]
+	 * is `false`, and with [SigningError.TimestampError] when no timestamp server is configured.
+	 *
+	 * Fails with [ConfigurationError.InvalidConfiguration] before any key is looked up when the
+	 * level carries a timestamp and [TimestampHashAlgorithmGuard] refuses the hash algorithm the
 	 * timestamp server is set to: it is disabled, or past its expiration date under a FAIL level.
 	 * Under a WARN level the document is signed with a warning instead. Every timestamp the signature
 	 * gets digests with that algorithm.
@@ -166,7 +172,15 @@ class DssSigningRepository(
 			val signingWarnings = mutableListOf<String>()
 			expiredHashError(effectiveHash, resolvedConfig, signingWarnings)?.let { return it.left() }
 
-			val requiresTimestamp = parameters.addTimestamp || effectiveLevel != SignatureLevel.PADES_BASELINE_B
+			val requiresTimestamp = effectiveLevel != SignatureLevel.PADES_BASELINE_B
+			if (requiresTimestamp && !parameters.addTimestamp) {
+				return SigningError.InvalidParameters(
+					text = LocalizableText.Literal(
+						"A signature at level ${effectiveLevel.name} carries an RFC 3161 timestamp, so it cannot be " +
+								"made without one. Sign at level PADES_BASELINE_B to leave the timestamp out."
+					)
+				).left()
+			}
 			if (requiresTimestamp && resolvedConfig.timestampServer == null) {
 				return SigningError.TimestampError(
 					text = LocalizableText.Literal(
@@ -211,7 +225,6 @@ class DssSigningRepository(
 				val (service, verifier, tlWarnings) = buildSigningService(
 					resolvedConfig,
 					dssSignatureLevel,
-					parameters.addTimestamp,
 					statusAlert
 				)
 				signingWarnings += tlWarnings
@@ -552,6 +565,9 @@ class DssSigningRepository(
 	/**
 	 * Build a [PAdESService] wired with a certificate verifier, PDF factory, and optional TSA.
 	 *
+	 * The TSA is wired in only above PAdES-BASELINE-B: a B-B signature carries no timestamp, so DSS
+	 * would never contact it.
+	 *
 	 * Uses [DssServiceFactory.buildSigningCertificateVerifier], which loads EU LOTL and custom
 	 * trusted-list sources together with the directly-trusted certificates resolved from the
 	 * [TrustStore] for the active scope, so that TSA and certificate chains are properly trusted.
@@ -563,7 +579,6 @@ class DssSigningRepository(
 	private suspend fun buildSigningService(
 		resolvedConfig: ResolvedConfig,
 		signatureLevel: DssSignatureLevel,
-		addTimestamp: Boolean,
 		statusAlert: CollectingStatusAlert,
 	): SigningService {
 		val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { emptyList() }
@@ -574,7 +589,7 @@ class DssSigningRepository(
 		val service = PAdESService(cv).apply {
 			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 			resolvedConfig.timestampServer
-				?.takeIf { addTimestamp || signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
+				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { setTspSource(dssServiceFactory.buildTspSource(it)) }
 		}
 		return SigningService(service, cv, tlWarnings.map { it.english() })

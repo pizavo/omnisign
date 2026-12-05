@@ -46,7 +46,9 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * @property reason Optional reason for signing embedded in the PDF signature dictionary.
  * @property location Optional signing location embedded in the PDF signature dictionary.
  * @property contactInfo Optional contact information embedded in the PDF signature dictionary.
- * @property addTimestamp Whether to include an RFC 3161 timestamp in the signature.
+ * @property addTimestamp Whether the signature may carry an RFC 3161 timestamp. The level decides
+ *   whether it does: [SignatureLevel.PADES_BASELINE_B] carries none and needs no timestamp server,
+ *   and every higher level carries one, so `false` is refused at those levels rather than ignored.
  * @property visibleSignature Optional visible signature appearance parameters. JVM-only;
  *   the web target ignores this field.
  * @property resolvedConfig Pre-resolved configuration for the JVM in-process flow. The web

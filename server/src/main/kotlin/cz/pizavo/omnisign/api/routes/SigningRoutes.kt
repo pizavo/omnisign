@@ -43,7 +43,10 @@ import org.koin.ktor.ext.inject
  *   disables it.
  * - `signatureLevel` — PAdES level (optional, e.g. `PADES_BASELINE_T`).
  * - `reason`, `location`, `contactInfo` — optional signature metadata.
- * - `noTimestamp` — set to `true` to omit the RFC 3161 timestamp.
+ * - `noTimestamp` — set to `true` to sign without an RFC 3161 timestamp, which only
+ *   `PADES_BASELINE_B` does. Refused with `400 LEVEL_REQUIRES_TIMESTAMP` when the effective level,
+ *   requested or configured, carries a timestamp: the server signs no lower than that level unless
+ *   `signatureLevel` asks for `PADES_BASELINE_B`.
  * - `profile` — named configuration profile to use (optional). When omitted, global
  *   defaults apply. No server-side active profile is used as a fallback. A name the server has
  *   no profile for is refused with `404 PROFILE_NOT_FOUND`. The profile is taken from this field
@@ -79,8 +82,8 @@ import org.koin.ktor.ext.inject
  * then selects the entry within it.
  *
  * A request whose effective signature level embeds an RFC 3161 timestamp (any level above
- * `PADES_BASELINE_B`, or any request that does not opt out via `noTimestamp`) is rejected with
- * `422 TIMESTAMP_NOT_ALLOWED` when [AllowedOperation.TIMESTAMP] is not enabled. This keeps a
+ * `PADES_BASELINE_B`) is rejected with `422 TIMESTAMP_NOT_ALLOWED` when [AllowedOperation.TIMESTAMP]
+ * is not enabled; a `PADES_BASELINE_B` signature contacts no timestamp server and is not. This keeps a
  * timestamping-disabled provider from handing callers the opaque "no timestamp server configured"
  * failure deeper in the signing pipeline when no TSA was set up alongside the disabled operation.
  *
@@ -153,6 +156,20 @@ fun Route.signingRoutes() {
 
 			val noTimestamp = extractTextField(parts, "noTimestamp")?.toBoolean() == true
 
+			val effectiveLevel = signatureLevel ?: resolvedConfig.signatureLevel
+			if (noTimestamp && effectiveLevel != SignatureLevel.PADES_BASELINE_B) {
+				call.respond(
+					HttpStatusCode.BadRequest,
+					ApiError(
+						error = "LEVEL_REQUIRES_TIMESTAMP",
+						message = "Signing at $effectiveLevel embeds an RFC 3161 timestamp, which noTimestamp " +
+							"asks to leave out. Request PADES_BASELINE_B to sign without a timestamp, " +
+							"or drop noTimestamp.",
+					),
+				)
+				return@post
+			}
+
 			val requestedAlias = extractTextField(parts, "certificateAlias")
 			val allowedAliases = serverConfig.operations.certificateAliases
 			val certificateAlias = when {
@@ -181,15 +198,14 @@ fun Route.signingRoutes() {
 				}
 			}
 
-			val effectiveLevel = signatureLevel ?: resolvedConfig.signatureLevel
-			val requiresTimestamp = !noTimestamp || effectiveLevel != SignatureLevel.PADES_BASELINE_B
+			val requiresTimestamp = effectiveLevel != SignatureLevel.PADES_BASELINE_B
 			if (requiresTimestamp && AllowedOperation.TIMESTAMP !in serverConfig.operations.allowed) {
 				call.respond(
 					HttpStatusCode.UnprocessableEntity,
 					ApiError(
 						error = "TIMESTAMP_NOT_ALLOWED",
 						message = "Signing at $effectiveLevel embeds an RFC 3161 timestamp, but the TIMESTAMP " +
-							"operation is not enabled on this server. Request PADES_BASELINE_B without a timestamp, " +
+							"operation is not enabled on this server. Request PADES_BASELINE_B, " +
 							"or ask the administrator to enable TIMESTAMP.",
 					),
 				)

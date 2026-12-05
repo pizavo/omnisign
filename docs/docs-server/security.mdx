@@ -89,7 +89,10 @@ operations:
   `certificateAlias` uses the only listed alias, and when the list holds several, the request has
   to name one.
 - **`TIMESTAMP`** exposes the server's pre-configured TSA via `POST /api/v1/timestamp` and
-  `POST /api/v1/timestamp/inspect`.
+  `POST /api/v1/timestamp/inspect`. Signing above `PADES_BASELINE_B` calls that TSA too, so without
+  `TIMESTAMP` the server signs only at `PADES_BASELINE_B` and refuses a higher level with
+  `422 TIMESTAMP_NOT_ALLOWED`. A request that also sends `noTimestamp`, which no level above
+  `PADES_BASELINE_B` allows, is refused before that, with `400 LEVEL_REQUIRES_TIMESTAMP`.
 
 Combine the allowlist with [authentication](authentication) for any internet-facing `SIGN` deployment.
 

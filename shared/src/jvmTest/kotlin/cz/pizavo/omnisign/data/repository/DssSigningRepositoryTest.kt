@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -22,6 +23,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -277,7 +279,7 @@ class DssSigningRepositoryTest : FunSpec({
 			.shouldBeInstanceOf<SigningError.TokenAccessError>()
 	}
 	
-	test("signDocument returns TimestampError when addTimestamp is true but no TSA is configured") {
+	test("signDocument returns TimestampError when the level carries a timestamp but no TSA is configured") {
 		val tokenInfo = TokenInfo(id = "t1", name = "Test Token", type = TokenType.FILE, requiresPin = false)
 		val certEntry = CertificateEntry(
 			alias = "my-cert", subjectDN = "CN=Test", issuerDN = "CN=CA",
@@ -293,12 +295,53 @@ class DssSigningRepositoryTest : FunSpec({
 		val params = SigningParameters(
 			inputBytes = tmpFile("input5.pdf").readBytes(),
 			inputName = "input5.pdf",
+			signatureLevel = SignatureLevel.PADES_BASELINE_T,
 			addTimestamp = true
 		)
 
 		repository.signDocument(params)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.TimestampError>()
+	}
+
+	test("signDocument asks for no TSA at PADES_BASELINE_B, even when addTimestamp is true") {
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+
+		val params = SigningParameters(
+			inputBytes = "not a PDF".encodeToByteArray(),
+			inputName = "input5b.pdf",
+			addTimestamp = true,
+		)
+
+		repository.signDocument(params)
+			.shouldBeLeft()
+			.shouldBeInstanceOf<SigningError.MalformedDocument>()
+	}
+
+	test("signDocument refuses to leave the timestamp out at a level that carries one, requested or configured") {
+		val withTsa = defaultConfig().global.copy(
+			timestampServer = TimestampServerConfig(url = "http://127.0.0.1:1/tsa"),
+		)
+		val notPdf = "not a PDF".encodeToByteArray()
+
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = withTsa)
+		val requested = repository.signDocument(
+			SigningParameters(
+				inputBytes = notPdf,
+				inputName = "requested.pdf",
+				signatureLevel = SignatureLevel.PADES_BASELINE_LTA,
+				addTimestamp = false,
+			)
+		).shouldBeLeft().shouldBeInstanceOf<SigningError.InvalidParameters>()
+		requested.message shouldContain "PADES_BASELINE_LTA"
+
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = withTsa.copy(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_T),
+		)
+		val configured = repository.signDocument(
+			SigningParameters(inputBytes = notPdf, inputName = "configured.pdf", addTimestamp = false)
+		).shouldBeLeft().shouldBeInstanceOf<SigningError.InvalidParameters>()
+		configured.message shouldContain "PADES_BASELINE_T"
 	}
 	
 	test("signDocument returns InvalidParameters when encryption and hash algorithms are incompatible") {

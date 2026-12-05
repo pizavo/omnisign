@@ -584,4 +584,75 @@ class SignTest : FunSpec({
 		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
 		captured.isCaptured shouldBe false
 	}
+
+	/** The test configuration, signing at [level] by default with a timestamp server configured. */
+	fun configuredAt(level: SignatureLevel) = defaultConfig.copy(
+		global = defaultConfig.global.copy(
+			defaultSignatureLevel = level,
+			timestampServer = TimestampServerConfig(url = "http://127.0.0.1:1/tsa"),
+		),
+	)
+
+	test("sign --no-timestamp signs at PADES_BASELINE_B, whatever level the configuration names") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.getCurrentConfig() } returns configuredAt(SignatureLevel.PADES_BASELINE_LTA)
+
+		val result = Omnisign().test(keystoreSigning("no-timestamp-lta") + "--no-timestamp")
+
+		result.statusCode shouldBe 0
+		captured.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
+		captured.captured.addTimestamp shouldBe false
+	}
+
+	test("sign without --no-timestamp signs at the level the configuration names, with a timestamp") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.getCurrentConfig() } returns configuredAt(SignatureLevel.PADES_BASELINE_LTA)
+
+		val result = Omnisign().test(keystoreSigning("timestamp-lta"))
+
+		result.statusCode shouldBe 0
+		captured.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
+		captured.captured.addTimestamp shouldBe true
+	}
+
+	test("sign --no-timestamp with --signature-level PADES_BASELINE_B signs at PADES_BASELINE_B") {
+		val captured = signsSuccessfully()
+		coEvery { configRepository.getCurrentConfig() } returns configuredAt(SignatureLevel.PADES_BASELINE_LTA)
+
+		val result = Omnisign().test(
+			keystoreSigning("no-timestamp-b") + listOf("--signature-level", "PADES_BASELINE_B", "--no-timestamp")
+		)
+
+		result.statusCode shouldBe 0
+		captured.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
+		captured.captured.addTimestamp shouldBe false
+	}
+
+	test("sign refuses --no-timestamp with a --signature-level that carries a timestamp, and signs nothing") {
+		val captured = signsSuccessfully()
+
+		val result = Omnisign().test(
+			keystoreSigning("no-timestamp-explicit-lta") +
+					listOf("--signature-level", "PADES_BASELINE_LTA", "--no-timestamp")
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "--no-timestamp signs at PADES_BASELINE_B"
+		result.stderr shouldContain "cannot be combined with --signature-level PADES_BASELINE_LTA"
+		captured.isCaptured shouldBe false
+	}
+
+	test("sign --json reports --no-timestamp with a --signature-level that carries a timestamp as JSON") {
+		val captured = signsSuccessfully()
+
+		val result = Omnisign().test(
+			listOf("--json") + keystoreSigning("no-timestamp-explicit-t-json") +
+					listOf("--signature-level", "PADES_BASELINE_T", "--no-timestamp")
+		)
+
+		result.statusCode shouldBe 1
+		result.output shouldContain "\"success\":false"
+		result.output shouldContain "cannot be combined with --signature-level PADES_BASELINE_T"
+		captured.isCaptured shouldBe false
+	}
 })
