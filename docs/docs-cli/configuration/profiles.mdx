@@ -47,9 +47,10 @@ can therefore stop instead of signing with settings that never took effect.
 | `--disable-hash-algorithm <alg>`               | Disable a hash algorithm in this profile (repeatable)        |
 | `--disable-encryption-algorithm <alg>`         | Disable an encryption algorithm in this profile (repeatable) |
 
-The TSA password goes to the OS credential store, never into the profile. Where there is no
-credential store, `--timestamp-password` is refused, and where the store does not keep the password,
-the command saves no profile — see the [Overview](overview).
+The TSA password goes to the OS credential store, never into the profile. It is stored for the
+profile's username and server, and an `edit` that points the URL at another server leaves it behind,
+with a warning. Where there is no credential store, `--timestamp-password` is refused, and where the
+store does not keep the password, the command saves no profile — see the [Overview](overview).
 
 `--algo-expiry-override` takes the same forms as in `config set`, including `ALGORITHM:KEY_SIZE=DATE`
 for one key-size entry, and refuses a date that is not written as `YYYY-MM-DD` in the same way — see

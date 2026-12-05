@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
@@ -399,12 +400,13 @@ class ProfileViewModel(
      */
     private fun hasStoredTsaPassword(profile: ProfileConfig): Boolean {
         val key = profile.timestampServer?.credentialKey ?: return false
-        return credentialStore?.getPassword(TSA_CREDENTIAL_SERVICE, key) != null
+        return credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key) != null
     }
 
     /**
-     * Persist the TSA password from [editState] into the OS credential store
-     * when a new password was entered and a username is present.
+     * Persist the TSA password from [editState] into the OS credential store under
+     * [ProfileEditState.newPasswordKey], which names the user and the timestamp server, when the save
+     * stores one, as [ProfileEditState.storesTimestampPassword] tells.
      *
      * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
      *
@@ -412,13 +414,11 @@ class ProfileViewModel(
      *   store's error.
      */
     private fun storeTsaPasswordIfNeeded(editState: ProfileEditState): OperationResult<Unit> {
-        val password = editState.timestampPassword.value.ifEmpty { return Unit.right() }
-        val username = editState.timestampUsername.ifBlank { return Unit.right() }
-        return credentialStore?.setPassword(TSA_CREDENTIAL_SERVICE, username, password)
-            ?: Unit.right()
-    }
-
-    companion object {
-        private const val TSA_CREDENTIAL_SERVICE = "omnisign-tsa"
+        if (!editState.storesTimestampPassword) return Unit.right()
+        return credentialStore?.setPassword(
+            TimestampServerConfig.CREDENTIAL_SERVICE,
+            editState.newPasswordKey,
+            editState.timestampPassword.value,
+        ) ?: Unit.right()
     }
 }

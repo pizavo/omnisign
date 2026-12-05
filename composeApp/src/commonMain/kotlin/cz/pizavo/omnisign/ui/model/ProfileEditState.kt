@@ -36,7 +36,8 @@ import cz.pizavo.omnisign.lumo.components.TriToggleState
  * @property timestampUrl TSA endpoint URL.
  * @property timestampUsername HTTP Basic auth username for the TSA.
  * @property timestampPassword HTTP Basic auth password for the current edit session.
- * @property hasStoredPassword Whether a password is already persisted in the OS credential store.
+ * @property hasStoredPassword Whether the OS credential store holds a password under the credential key the
+ *   timestamp server of [loadedProfile] names.
  * @property timestampTimeout HTTP request timeout in milliseconds, stored as a string for the text field.
  * @property timestampHashAlgorithm The hash algorithm timestamp requests digest with.
  * @property disabledHashAlgorithms Hash algorithms disabled by this profile.
@@ -139,6 +140,51 @@ data class ProfileEditState(
 		(effectiveSignatureLevel(globalLevel) ?: globalLevel) == SignatureLevel.PADES_BASELINE_LTA
 
 	/**
+	 * Whether a save writes a timestamp server: its section is on and names a URL. A save with the
+	 * section off, or without a URL, leaves the timestamp server out of the profile.
+	 */
+	private val savesTimestampServer: Boolean
+		get() = timestampEnabled && timestampUrl.isNotBlank()
+
+	/**
+	 * Whether a save stores the [timestampPassword] in the credential store: one was entered, with
+	 * the [timestampUsername] its key names ([newPasswordKey]), for a timestamp server the save writes,
+	 * whose credential key then names it. A password entered for a timestamp server the save leaves out
+	 * is dropped with the rest of its section, as nothing would refer to it.
+	 */
+	val storesTimestampPassword: Boolean
+		get() = savesTimestampServer && timestampPassword.value.isNotEmpty() && timestampUsername.isNotBlank()
+
+	/**
+	 * The credential key a save stores a newly entered [timestampPassword] under, which names the
+	 * [timestampUsername] and the timestamp server, as [TimestampServerConfig.credentialKeyFor] builds it.
+	 */
+	val newPasswordKey: String
+		get() = TimestampServerConfig.credentialKeyFor(timestampUrl.trim(), timestampUsername)
+
+	/**
+	 * The credential key the timestamp server of [loadedProfile] names while the form's [timestampUrl] stays on
+	 * its server, as [TimestampServerConfig.credentialKeyKeptFor] tells, otherwise `null`, so that a password
+	 * stored for one server is never sent to another.
+	 */
+	private val keptPasswordKey: String?
+		get() = loadedProfile?.timestampServer?.credentialKeyKeptFor(timestampUrl.trim())
+
+	/**
+	 * Whether a save without a new [timestampPassword] keeps using the password stored earlier: one is stored
+	 * ([hasStoredPassword]), and the save writes a timestamp server with a username on the server it was stored for.
+	 */
+	val keepsStoredPassword: Boolean
+		get() = hasStoredPassword && savesTimestampServer && timestampUsername.isNotBlank() && keptPasswordKey != null
+
+	/**
+	 * Whether a save without a new [timestampPassword] stops using the password stored earlier because the form's
+	 * [timestampUrl] names another server than the one it was stored for.
+	 */
+	val leavesStoredPasswordBehind: Boolean
+		get() = hasStoredPassword && savesTimestampServer && timestampUsername.isNotBlank() && keptPasswordKey == null
+
+	/**
 	 * Compare only the persistable content fields of two states, ignoring
 	 * transient UI properties like [saving], [error], and [tlAddError].
 	 */
@@ -176,12 +222,14 @@ data class ProfileEditState(
 	 *
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
-	 * The [TimestampServerConfig.credentialKey] names the entry the password is stored under: the
-	 * username when a new password has been entered, the key [loadedProfile] names when the stored
-	 * password is kept (the username when it names none), and none without a username or a password.
-	 * A kept password keeps the key from [loadedProfile] rather than from [base] because that is the
-	 * entry [hasStoredPassword] was checked against, so a key the CLI saved while the form was open
-	 * cannot pair the form's username with a password stored for another.
+	 * The [TimestampServerConfig.credentialKey] names the entry the password is stored under:
+	 * [newPasswordKey] when a new password has been entered, otherwise the key [loadedProfile] names
+	 * while the form stays on its server, also after the user was renamed, so the password stored
+	 * earlier is still found, and none without a username or on another server. It does not depend
+	 * on [hasStoredPassword], so a credential store that could not be read when the form loaded does
+	 * not cost the profile its key. A kept key comes from [loadedProfile] rather than from [base]
+	 * because that is the entry [hasStoredPassword] was checked against, so a key the CLI saved while
+	 * the form was open cannot pair the form's username with a password stored for another.
 	 *
 	 * @param globalLevel The global default signature level, which a timestamp toggle left on
 	 *   [TriToggleState.INHERIT] takes its part of (see [effectiveSignatureLevel]).
@@ -194,16 +242,15 @@ data class ProfileEditState(
 			hashAlgorithm = hashAlgorithm,
 			encryptionAlgorithm = encryptionAlgorithm,
 			signatureLevel = effectiveSignatureLevel(globalLevel),
-			timestampServer = if (timestampEnabled && timestampUrl.isNotBlank()) {
+			timestampServer = if (savesTimestampServer) {
 				val effectiveUsername = timestampUsername.ifBlank { null }
 				TimestampServerConfig(
 					url = timestampUrl.trim(),
 					username = effectiveUsername,
 					credentialKey = when {
 						effectiveUsername == null -> null
-						timestampPassword.value.isNotEmpty() -> effectiveUsername
-						hasStoredPassword -> loadedProfile?.timestampServer?.credentialKey ?: effectiveUsername
-						else -> null
+						timestampPassword.value.isNotEmpty() -> newPasswordKey
+						else -> keptPasswordKey
 					},
 					timeout = timestampTimeout.toIntOrNull() ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
 					hashAlgorithm = timestampHashAlgorithm,

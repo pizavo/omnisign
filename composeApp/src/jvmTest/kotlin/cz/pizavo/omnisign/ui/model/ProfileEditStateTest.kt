@@ -375,16 +375,40 @@ class ProfileEditStateTest : FunSpec({
 				TimestampServerConfig.DEFAULT_HASH_ALGORITHM
 	}
 
-	test("a kept TSA password keeps the credential key it is stored under, also when the username changes") {
+	test("a kept TSA password keeps its credential key while the URL stays on its server, the user renamed or not") {
+		val key = "alice@https://tsa.example.com/tsr"
 		val profile = ProfileConfig(
 			name = "p",
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "alice", credentialKey = "alice-key"),
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com/tsr", username = "alice", credentialKey = key,
+			),
+		)
+		val stored = ProfileEditState.from(profile, hasStoredPassword = true)
+
+		listOf(
+			stored,
+			stored.copy(timestampUsername = "bob"),
+			stored.copy(timestampUrl = "https://TSA.example.com:443/other"),
+			ProfileEditState.from(profile, hasStoredPassword = false),
+		).forEach { form ->
+			val tsa = form.toProfileConfig(SignatureLevel.PADES_BASELINE_B).timestampServer.shouldNotBeNull()
+			tsa.credentialKey shouldBe key
+		}
+	}
+
+	test("a TSA section moved to another server names no key for the password stored for the first one") {
+		val profile = ProfileConfig(
+			name = "p",
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "alice", credentialKey = "k",
+			),
 		)
 
-		val saved = ProfileEditState.from(profile, hasStoredPassword = true).copy(timestampUsername = "bob")
-			.toProfileConfig(SignatureLevel.PADES_BASELINE_B)
+		val stored = ProfileEditState.from(profile, hasStoredPassword = true)
+		val moved = stored.copy(timestampUrl = "https://other.example.com")
+		val tsa = moved.toProfileConfig(SignatureLevel.PADES_BASELINE_B).timestampServer.shouldNotBeNull()
 
-		saved.timestampServer.shouldNotBeNull().credentialKey shouldBe "alice-key"
+		tsa.credentialKey.shouldBeNull()
 	}
 
 	test("a kept TSA password keeps the credential key the form was loaded with, whatever key the profile stored at the save names") {
@@ -404,36 +428,78 @@ class ProfileEditStateTest : FunSpec({
 		tsa.credentialKey shouldBe "alice-key"
 	}
 
-	test("a new TSA password is stored under the username, and a kept one the profile names no key for is looked up by it") {
+	test("a new TSA password is stored under the username at the profile's URL") {
 		val profile = ProfileConfig(
 			name = "p",
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "alice", credentialKey = "alice"),
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "alice", credentialKey = "k",
+			),
+		)
+		val state = ProfileEditState.from(profile, hasStoredPassword = true).copy(
+			timestampUrl = " https://other.example.com/tsr ",
+			timestampUsername = "bob",
+			timestampPassword = Sensitive("new"),
 		)
 
-		ProfileEditState.from(profile, hasStoredPassword = true)
-			.copy(timestampUsername = "bob", timestampPassword = Sensitive("new"))
-			.toProfileConfig(SignatureLevel.PADES_BASELINE_B)
-			.timestampServer.shouldNotBeNull().credentialKey shouldBe "bob"
-		ProfileEditState(
+		state.newPasswordKey shouldBe "bob@https://other.example.com/tsr"
+		state.toProfileConfig(SignatureLevel.PADES_BASELINE_B).timestampServer.shouldNotBeNull().credentialKey shouldBe
+			"bob@https://other.example.com/tsr"
+	}
+
+	test("a TSA section without a username names no credential key, a password entered or not") {
+		val profile = ProfileConfig(
+			name = "p",
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "alice", credentialKey = "k",
+			),
+		)
+		val unnamed = ProfileEditState.from(profile, hasStoredPassword = true).copy(timestampUsername = " ")
+
+		listOf(unnamed, unnamed.copy(timestampPassword = Sensitive("new"))).forEach { form ->
+			val tsa = form.toProfileConfig(SignatureLevel.PADES_BASELINE_B).timestampServer.shouldNotBeNull()
+			tsa.credentialKey.shouldBeNull()
+		}
+	}
+
+	test("storesTimestampPassword holds only for a password with a username, for a timestamp server the save writes") {
+		val entered = ProfileEditState(
 			profileName = "p",
 			timestampEnabled = true,
 			timestampUrl = "https://tsa.example.com",
-			timestampUsername = "bob",
-			hasStoredPassword = true,
-		).toProfileConfig(SignatureLevel.PADES_BASELINE_B).timestampServer.shouldNotBeNull().credentialKey shouldBe "bob"
-	}
-
-	test("a TSA section without a password, or without a username, names no credential key") {
-		val profile = ProfileConfig(
-			name = "p",
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "alice", credentialKey = "alice"),
+			timestampUsername = "u",
+			timestampPassword = Sensitive("secret"),
 		)
 
-		ProfileEditState.from(profile, hasStoredPassword = false).toProfileConfig(SignatureLevel.PADES_BASELINE_B)
-			.timestampServer.shouldNotBeNull().credentialKey.shouldBeNull()
-		ProfileEditState.from(profile, hasStoredPassword = true).copy(timestampUsername = " ")
-			.toProfileConfig(SignatureLevel.PADES_BASELINE_B)
-			.timestampServer.shouldNotBeNull().credentialKey.shouldBeNull()
+		entered.storesTimestampPassword shouldBe true
+		entered.copy(timestampPassword = Sensitive("")).storesTimestampPassword shouldBe false
+		entered.copy(timestampUsername = " ").storesTimestampPassword shouldBe false
+		entered.copy(timestampEnabled = false).storesTimestampPassword shouldBe false
+		entered.copy(timestampUrl = " ").storesTimestampPassword shouldBe false
+	}
+
+	test("keepsStoredPassword and leavesStoredPasswordBehind tell whether the stored password goes with the save") {
+		val profile = ProfileConfig(
+			name = "p",
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "u", credentialKey = "k",
+			),
+		)
+		val stored = ProfileEditState.from(profile, hasStoredPassword = true)
+		val moved = stored.copy(timestampUrl = "https://other.example.com")
+
+		stored.keepsStoredPassword shouldBe true
+		stored.leavesStoredPasswordBehind shouldBe false
+		moved.keepsStoredPassword shouldBe false
+		moved.leavesStoredPasswordBehind shouldBe true
+		listOf(
+			ProfileEditState.from(profile, hasStoredPassword = false),
+			moved.copy(timestampUsername = " "),
+			moved.copy(timestampEnabled = false),
+			moved.copy(timestampUrl = " "),
+		).forEach { form ->
+			form.keepsStoredPassword shouldBe false
+			form.leavesStoredPasswordBehind shouldBe false
+		}
 	}
 
 	test("toString hides the TSA password") {

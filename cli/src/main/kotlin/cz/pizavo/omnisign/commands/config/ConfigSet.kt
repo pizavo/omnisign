@@ -9,8 +9,10 @@ import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
+import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -164,7 +166,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			return@runBlocking
 		}
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
-		val updatedTimestampServer = buildTimestampConfig(configRepository.getCurrentConfig().global.timestampServer)
+		val storedTimestampServer = configRepository.getCurrentConfig().global.timestampServer
+		val updatedTimestampServer = buildTimestampConfig(storedTimestampServer)
 
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val result = setGlobalConfig {
@@ -199,6 +202,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			ifLeft = { failWith(it, "Failed to save configuration") },
 			ifRight = {
 				echo("✅ Global configuration updated.")
+				warnIfTimestampPasswordLeftBehind(storedTimestampServer, updatedTimestampServer)
 			}
 		)
 	}
@@ -206,40 +210,39 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	/**
 	 * Build the updated [TimestampServerConfig], merging CLI options onto [existing].
 	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * the service name [TSA_CREDENTIAL_SERVICE] and the effective username as account.
-	 * The password itself is never written to the config file.
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
+	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the effective URL and username
+	 * together (see [storeTimestampPassword]). The password itself is never written to the config file.
+	 * Without a new password the stored one is kept while the URL points at the same server, and left
+	 * behind once it points at another ([TimestampServerConfig.credentialKeyKeptFor]).
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback],
+	 * after the command has checked that a URL is set ([requireTimestampServerUrl]).
 	 *
 	 * [run] builds it before the update, from the same current configuration the update is applied to,
 	 * so that a password the keychain does not keep stops the command before anything is saved.
 	 */
 	private fun buildTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
+		val base = existing ?: TimestampServerConfig(url = "")
+		val effectiveUrl = timestampUrl ?: base.url
+		val effectiveUsername = timestampUsername ?: base.username
+		if (timestampPassword != null && effectiveUsername != null) requireTimestampServerUrl(effectiveUrl)
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasUpdate = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (!hasUpdate) return existing
 
-		val base = existing ?: TimestampServerConfig(url = "")
-		val effectiveUsername = timestampUsername ?: base.username
 		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, effectiveUsername, resolvedPassword)
-			effectiveUsername
+			storeTimestampPassword(credentialStore, effectiveUrl, effectiveUsername, resolvedPassword)
 		} else {
-			base.credentialKey
+			base.credentialKeyKeptFor(effectiveUrl)
 		}
-		
+
 		return base.copy(
-			url = timestampUrl ?: base.url,
+			url = effectiveUrl,
 			username = effectiveUsername,
 			credentialKey = effectiveCredentialKey,
 			timeout = timestampTimeout ?: base.timeout,
 			hashAlgorithm = timestampHashAlgorithm ?: base.hashAlgorithm,
 		)
-	}
-	
-	companion object {
-		/** Keychain service name used as the namespace for all TSA passwords. */
-		const val TSA_CREDENTIAL_SERVICE = "omnisign-tsa"
 	}
 }
 

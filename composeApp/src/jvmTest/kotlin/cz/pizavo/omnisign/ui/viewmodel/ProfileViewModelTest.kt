@@ -605,7 +605,44 @@ class ProfileViewModelTest : FunSpec({
             vm.saveEdit()
             advanceUntilIdle()
 
-            io.mockk.verify { credStore.setPassword("omnisign-tsa", "admin", "s3cret") }
+            val key = "admin@https://tsa.example.com"
+            io.mockk.verify { credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+            vm.state.value.mode shouldBe ProfilePanelMode.Listing
+        }
+    }
+
+    test("saveEdit stores no TSA password entered for a timestamp server the save leaves out") {
+        runTest(testDispatcher) {
+            var currentConfig = AppConfig(profiles = mapOf("dev" to profile("dev")))
+            coEvery { configRepository.loadConfig() } answers { currentConfig.right() }
+            coEvery { configRepository.getCurrentConfig() } answers { currentConfig }
+            val saved = slot<AppConfig>()
+            coEvery { configRepository.saveConfig(capture(saved)) } answers {
+                currentConfig = saved.captured
+                Unit.right()
+            }
+
+            val credStore: CredentialStore = mockk(relaxed = true)
+            io.mockk.every { credStore.getPassword(any(), any()) } returns null
+
+            val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startEdit("dev")
+            advanceUntilIdle()
+
+            vm.updateEditState {
+                it.copy(
+                    timestampEnabled = false,
+                    timestampUrl = "https://tsa.example.com",
+                    timestampUsername = "admin",
+                    timestampPassword = Sensitive("s3cret"),
+                )
+            }
+            vm.saveEdit()
+            advanceUntilIdle()
+
+            io.mockk.verify(exactly = 0) { credStore.setPassword(any(), any(), any()) }
+            saved.captured.profiles["dev"]?.timestampServer.shouldBeNull()
             vm.state.value.mode shouldBe ProfilePanelMode.Listing
         }
     }
@@ -722,8 +759,9 @@ class ProfileViewModelTest : FunSpec({
             keyringDispatcher.scheduler.advanceUntilIdle()
             advanceUntilIdle()
 
-            io.mockk.verify { credStore.setPassword("omnisign-tsa", "admin", "s3cret") }
-            saved.captured.profiles["dev"]?.timestampServer?.credentialKey shouldBe "admin"
+            val key = "admin@https://tsa.example.com"
+            io.mockk.verify { credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+            saved.captured.profiles["dev"]?.timestampServer?.credentialKey shouldBe key
             vm.state.value.mode shouldBe ProfilePanelMode.Listing
         }
     }

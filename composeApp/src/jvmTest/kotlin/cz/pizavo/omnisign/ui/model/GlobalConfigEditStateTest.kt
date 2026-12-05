@@ -124,6 +124,18 @@ class GlobalConfigEditStateTest : FunSpec({
 				TimestampServerConfig.DEFAULT_HASH_ALGORITHM
 	}
 
+	test("the TSA timeout is loaded from the timestamp server and saved back with it, a blank one as the default") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", timeout = 5000),
+		)
+
+		val state = GlobalConfigEditState.from(base)
+		state.timestampTimeout shouldBe "5000"
+		state.appliedTo(base, today).timestampServer?.timeout shouldBe 5000
+		state.copy(timestampTimeout = "").appliedTo(base, today).timestampServer?.timeout shouldBe
+				TimestampServerConfig.DEFAULT_TIMEOUT_MS
+	}
+
 	test("appliedTo saves the level the checkboxes show once they are changed") {
 		val bt = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_T)
 		val lt = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LT)
@@ -141,46 +153,103 @@ class GlobalConfigEditStateTest : FunSpec({
 			.appliedTo(lta, today).defaultSignatureLevel shouldBe SignatureLevel.PADES_BASELINE_B
 	}
 
-	test("appliedTo keeps the credential key the configuration names while no new password is entered, as the CLI does") {
+	test("appliedTo keeps the stored password's key without a new password while the URL stays on its server") {
+		val key = "b@https://tsa.example.com/tsr"
 		val base = GlobalConfig(
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "b", credentialKey = "a"),
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com/tsr", username = "b", credentialKey = key,
+			),
 		)
-		val state = GlobalConfigEditState.from(base, hasStoredPassword = true)
+		val stored = GlobalConfigEditState.from(base, hasStoredPassword = true)
 
-		state.appliedTo(base, today).timestampServer?.credentialKey shouldBe "a"
-		state.copy(timestampUsername = "c").appliedTo(base, today).timestampServer?.credentialKey shouldBe "a"
+		listOf(
+			stored,
+			stored.copy(timestampUsername = "c"),
+			stored.copy(timestampUrl = "https://TSA.example.com:443/other"),
+			GlobalConfigEditState.from(base, hasStoredPassword = false),
+		).forEach { form ->
+			form.appliedTo(base, today).timestampServer?.credentialKey shouldBe key
+		}
 	}
 
-	test("appliedTo names the username as the credential key when a new password is entered") {
+	test("appliedTo names no key once the URL moves to another server without a new password") {
 		val base = GlobalConfig(
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "b", credentialKey = "a"),
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "b", credentialKey = "k",
+			),
 		)
 
-		GlobalConfigEditState.from(base, hasStoredPassword = true)
-			.copy(timestampUsername = "c", timestampPassword = Sensitive("secret"))
-			.appliedTo(base, today).timestampServer?.credentialKey shouldBe "c"
-	}
-
-	test("appliedTo falls back to the username as the credential key when the configuration names none") {
-		val state = GlobalConfigEditState(
-			timestampEnabled = true,
-			timestampUrl = "https://tsa.example.com",
-			timestampUsername = "u",
-			hasStoredPassword = true,
-		)
-
-		state.appliedTo(GlobalConfig(), today).timestampServer?.credentialKey shouldBe "u"
-	}
-
-	test("appliedTo names no credential key without a username, or without a password stored or entered") {
-		val base = GlobalConfig(
-			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "u", credentialKey = "u"),
-		)
-
-		GlobalConfigEditState.from(base, hasStoredPassword = true).copy(timestampUsername = "")
+		GlobalConfigEditState.from(base, hasStoredPassword = true).copy(timestampUrl = "https://other.example.com")
 			.appliedTo(base, today).timestampServer?.credentialKey.shouldBeNull()
-		GlobalConfigEditState.from(base, hasStoredPassword = false)
-			.appliedTo(base, today).timestampServer?.credentialKey.shouldBeNull()
+	}
+
+	test("appliedTo names the new password's key, the username at the URL, when a new password is entered") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "b", credentialKey = "k",
+			),
+		)
+		val state = GlobalConfigEditState.from(base, hasStoredPassword = true).copy(
+			timestampUrl = " https://other.example.com/tsr ",
+			timestampUsername = "c",
+			timestampPassword = Sensitive("secret"),
+		)
+
+		state.newPasswordKey shouldBe "c@https://other.example.com/tsr"
+		state.appliedTo(base, today).timestampServer?.credentialKey shouldBe "c@https://other.example.com/tsr"
+	}
+
+	test("appliedTo keeps the key of the timestamp server the settings were loaded with, not of the one saved over") {
+		val loaded = GlobalConfig(
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "u", credentialKey = "a",
+			),
+		)
+		val current = GlobalConfig(
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "u", credentialKey = "b",
+			),
+		)
+
+		GlobalConfigEditState.from(loaded, hasStoredPassword = true).appliedTo(current, today)
+			.timestampServer?.credentialKey shouldBe "a"
+	}
+
+	test("appliedTo names no credential key without a username, a password entered or not") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "u", credentialKey = "k",
+			),
+		)
+		val unnamed = GlobalConfigEditState.from(base, hasStoredPassword = true).copy(timestampUsername = " ")
+
+		listOf(unnamed, unnamed.copy(timestampPassword = Sensitive("secret"))).forEach { form ->
+			form.appliedTo(base, today).timestampServer?.credentialKey.shouldBeNull()
+		}
+	}
+
+	test("keepsStoredPassword and leavesStoredPasswordBehind tell whether the stored password goes with the save") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "u", credentialKey = "k",
+			),
+		)
+		val stored = GlobalConfigEditState.from(base, hasStoredPassword = true)
+		val moved = stored.copy(timestampUrl = "https://other.example.com")
+
+		stored.keepsStoredPassword shouldBe true
+		stored.leavesStoredPasswordBehind shouldBe false
+		moved.keepsStoredPassword shouldBe false
+		moved.leavesStoredPasswordBehind shouldBe true
+		listOf(
+			GlobalConfigEditState.from(base, hasStoredPassword = false),
+			moved.copy(timestampUsername = " "),
+			moved.copy(timestampEnabled = false),
+			moved.copy(timestampUrl = " "),
+		).forEach { form ->
+			form.keepsStoredPassword shouldBe false
+			form.leavesStoredPasswordBehind shouldBe false
+		}
 	}
 
 	test("storesTimestampPassword holds only for a password with a username, for a timestamp server the save writes") {

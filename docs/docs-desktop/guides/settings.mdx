@@ -72,15 +72,22 @@ The TSA password is stored in the operating system's native credential store
 GNOME Keyring, KWallet or KeePassXC) — it is never written to the configuration file. When a
 password has been previously stored, the field shows a placeholder indicator.
 
-The password is stored under the username before the settings are saved, so Save refuses a
-password entered without a username. If the credential store does not keep it — a keyring left
-locked because its unlock prompt was dismissed, or a keychain that refuses the write — the dialog
-shows an error and saves nothing, so that the configuration never refers to a password that is not
-there. Where no credential store is available at all, as on Linux without a Secret Service
+The password is stored for the username and the server before the settings are saved, so Save
+refuses a password entered without a username. If the credential store does not keep it — a keyring
+left locked because its unlock prompt was dismissed, or a keychain that refuses the write — the
+dialog shows an error and saves nothing, so that the configuration never refers to a password that
+is not there. Where no credential store is available at all, as on Linux without a Secret Service
 provider, a password would last only until OmniSign closes, so Save refuses it too; clear the
-password to save the other settings, or start a provider and restart OmniSign. Once the store
-keeps it, the field is cleared and shows the stored-password indicator, and renaming the user
-afterwards keeps using the stored password.
+password to save the other settings, or start a provider and restart OmniSign. Once the store keeps
+it, the field is cleared and shows the stored-password indicator. Renaming the user, or changing
+the URL's path, keeps using the stored password. A URL that points at another server does not,
+so that the password stored for one server is not sent to another: the field then says that the
+stored password is for another server, so enter the password for the new one.
+
+Passwords that earlier versions stored under the username alone move to their new place when
+OmniSign starts. If configurations on different servers shared one, none of them uses it any more
+from then, or from the first scheduled renewal if that runs sooner, so enter each one's password
+again here and in [Profiles](profiles).
 :::
 
 #### OCSP & CRL

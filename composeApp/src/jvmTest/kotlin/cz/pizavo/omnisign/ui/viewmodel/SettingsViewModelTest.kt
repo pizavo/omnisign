@@ -65,6 +65,7 @@ class SettingsViewModelTest : FunSpec({
         defaultSignatureLevel = SignatureLevel.PADES_BASELINE_B,
     )
     val baseConfig = AppConfig(global = baseGlobal)
+    val user1Key = "user1@https://tsa.example.com"
 
     val configDir = tempdir()
 
@@ -280,7 +281,7 @@ class SettingsViewModelTest : FunSpec({
             vm.save()
             advanceUntilIdle()
 
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
         }
     }
 
@@ -407,7 +408,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe false
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
             vm.state.value.timestampUsername shouldBe "user2"
             vm.state.value.timestampPassword shouldBe Sensitive("secret123")
             vm.hasChanges.value shouldBe true
@@ -522,7 +523,7 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe false
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
             vm.state.value.timestampPassword shouldBe Sensitive("secret456")
             vm.state.value.hasStoredPassword shouldBe true
             vm.hasChanges.value shouldBe true
@@ -619,7 +620,7 @@ class SettingsViewModelTest : FunSpec({
             keyringDispatcher.scheduler.advanceUntilIdle()
             advanceUntilIdle()
 
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
             coVerify { configRepository.saveConfig(any()) }
         }
     }
@@ -780,9 +781,83 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             verify(exactly = 1) { credentialStore.setPassword(any(), any(), any()) }
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
             stored.global.timestampServer?.username shouldBe "user2"
-            stored.global.timestampServer?.credentialKey shouldBe "user1"
+            stored.global.timestampServer?.credentialKey shouldBe user1Key
+        }
+    }
+
+    test("a save that moves the timestamp server to another server stops naming the first one's password") {
+        runTest(testDispatcher) {
+            var stored = baseConfig.copy(
+                global = baseGlobal.copy(
+                    timestampServer = TimestampServerConfig(
+                        url = "https://tsa.example.com",
+                        username = "user1",
+                        credentialKey = user1Key,
+                    ),
+                ),
+            )
+            coEvery { configRepository.loadConfig() } answers { stored.right() }
+            coEvery { configRepository.getCurrentConfig() } answers { stored }
+            coEvery { configRepository.saveConfig(any()) } answers {
+                stored = firstArg()
+                Unit.right()
+            }
+            every { credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } returns "secret123"
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.state.value.keepsStoredPassword shouldBe true
+
+            vm.updateState { it.copy(timestampUrl = "https://other.example.com") }
+            vm.state.value.leavesStoredPasswordBehind shouldBe true
+            vm.save()
+            advanceUntilIdle()
+
+            verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+            stored.global.timestampServer?.url shouldBe "https://other.example.com"
+            stored.global.timestampServer?.credentialKey.shouldBeNull()
+            vm.state.value.hasStoredPassword shouldBe false
+            vm.state.value.leavesStoredPasswordBehind shouldBe false
+        }
+    }
+
+    test("save keeps the TSA password's key when the credential store could not be read as the settings opened") {
+        runTest(testDispatcher) {
+            var stored = baseConfig.copy(
+                global = baseGlobal.copy(
+                    timestampServer = TimestampServerConfig(
+                        url = "https://tsa.example.com",
+                        username = "user1",
+                        credentialKey = user1Key,
+                    ),
+                ),
+            )
+            coEvery { configRepository.loadConfig() } answers { stored.right() }
+            coEvery { configRepository.getCurrentConfig() } answers { stored }
+            coEvery { configRepository.saveConfig(any()) } answers {
+                stored = firstArg()
+                Unit.right()
+            }
+            every { credentialStore.getPassword(any(), any()) } returns null
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.state.value.hasStoredPassword shouldBe false
+
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }
+            vm.save()
+            advanceUntilIdle()
+
+            stored.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+            stored.global.timestampServer?.credentialKey shouldBe user1Key
         }
     }
 
@@ -888,10 +963,10 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldBeNull()
-            verify { credentialStore.setPassword("omnisign-tsa", "user1", "secret123") }
+            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
             val onDisk = FileConfigRepository(configFile, testDispatcher).loadConfig().shouldBeRight()
             onDisk.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
-            onDisk.global.timestampServer?.credentialKey shouldBe "user1"
+            onDisk.global.timestampServer?.credentialKey shouldBe user1Key
             onDisk.profiles.keys shouldBe setOf("work")
         }
     }

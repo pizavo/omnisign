@@ -12,9 +12,10 @@ import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
+import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
-import cz.pizavo.omnisign.commands.config.ConfigSet
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -186,6 +187,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 					ifLeft = { failWith(it, "Failed to save profile") },
 					ifRight = {
 						echo("✅ Profile '$name' updated.")
+						warnIfTimestampPasswordLeftBehind(existing.timestampServer, updated.timestampServer)
 					}
 				)
 			}
@@ -296,24 +298,30 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	 * Patch [existing] timestamp config with the supplied options.
 	 * When [clearTimestamp] is set the entire TSA block is removed.
 	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * [ConfigSet.TSA_CREDENTIAL_SERVICE] with the effective username as the account key.
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
+	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the effective URL and username together
+	 * (see [storeTimestampPassword]). Without a new password the stored one is kept while the URL points
+	 * at the same server, and left behind once it points at another
+	 * ([TimestampServerConfig.credentialKeyKeptFor]).
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback],
+	 * after the command has checked that a URL is set ([requireTimestampServerUrl]).
 	 * A password the keychain does not keep stops the command before the profile is saved.
 	 */
 	private fun buildPatchedTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
+		val baseUrl = timestampUrl ?: existing?.url ?: ""
+		val effectiveUsername = timestampUsername ?: existing?.username
+		if (!clearTimestamp && timestampPassword != null && effectiveUsername != null) {
+			requireTimestampServerUrl(baseUrl)
+		}
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val anyTsOption = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
 		if (clearTimestamp || (!anyTsOption && existing == null)) return null
 		if (!anyTsOption) return existing
-		
-		val baseUrl = timestampUrl ?: existing?.url ?: ""
-		val effectiveUsername = timestampUsername ?: existing?.username
+
 		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, effectiveUsername, resolvedPassword)
-			effectiveUsername
+			storeTimestampPassword(credentialStore, baseUrl, effectiveUsername, resolvedPassword)
 		} else {
-			existing?.credentialKey
+			existing?.credentialKeyKeptFor(baseUrl)
 		}
 		
 		return TimestampServerConfig(

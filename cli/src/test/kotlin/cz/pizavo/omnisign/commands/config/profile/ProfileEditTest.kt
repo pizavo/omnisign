@@ -4,7 +4,6 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
-import cz.pizavo.omnisign.commands.config.ConfigSet
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -45,7 +44,8 @@ import org.koin.dsl.module
  * field the user never mentioned — both report the same cheerful "updated" line either way. The
  * clear-versus-set precedence and the add/remove arithmetic on the disabled-algorithm sets are
  * pinned for the same reason, and so is an edit stopping, with nothing saved, when the keychain does
- * not keep a new TSA password.
+ * not keep a new TSA password. A stored TSA password stays named while the URL stays on its server,
+ * the user renamed or not, and is left behind with a warning once the URL names another server.
  *
  * Every refusal and failure exits with status 1, so a script never takes an edit that saved nothing
  * for one that did.
@@ -84,7 +84,7 @@ class ProfileEditTest : FunSpec({
 		timestampServer = TimestampServerConfig(
 			url = "https://tsa.example.com",
 			username = "tsa-user",
-			credentialKey = "tsa-user",
+			credentialKey = "tsa-user@https://tsa.example.com",
 			timeout = 5000,
 		),
 		validation = ValidationConfig(
@@ -129,6 +129,26 @@ class ProfileEditTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "no keyring is available"
 		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("asks for no TSA password it would refuse, and saves nothing, while the profile has no timestamp server URL") {
+		val withoutUrl = existing.copy(timestampServer = null)
+		coEvery { manageProfile.get(withoutUrl.name) } returns withoutUrl.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "edit", "qualified",
+				"--timestamp-username", "tsa-user",
+				"--timestamp-password", "-",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
@@ -258,7 +278,7 @@ class ProfileEditTest : FunSpec({
 		updated.timestampServer?.timeout shouldBe 9000
 		updated.timestampServer?.url shouldBe "https://tsa.example.com"
 		updated.timestampServer?.username shouldBe "tsa-user"
-		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+		updated.timestampServer?.credentialKey shouldBe "tsa-user@https://tsa.example.com"
 	}
 
 	test("patches the timestamp hash algorithm and keeps the rest of the block") {
@@ -266,14 +286,48 @@ class ProfileEditTest : FunSpec({
 
 		updated.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
 		updated.timestampServer?.url shouldBe "https://tsa.example.com"
-		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+		updated.timestampServer?.credentialKey shouldBe "tsa-user@https://tsa.example.com"
 	}
 
-	test("stores a new TSA password under the profile's username") {
-		val updated = editProfile("--timestamp-password", "s3cret")
+	test("stores a new TSA password under the profile's URL and username") {
+		val key = "tsa-user@https://tsa.example.com/tsr"
 
-		verify { credentialStore.setPassword(ConfigSet.TSA_CREDENTIAL_SERVICE, "tsa-user", "s3cret") }
-		updated.timestampServer?.credentialKey shouldBe "tsa-user"
+		val updated = editProfile("--timestamp-url", "https://tsa.example.com/tsr", "--timestamp-password", "s3cret")
+
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		updated.timestampServer?.credentialKey shouldBe key
+	}
+
+	test("keeps the stored TSA password's key on the same server and for a renamed user, without a word") {
+		val updated = slot<ProfileConfig>()
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(capture(updated)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "edit", existing.name,
+				"--timestamp-url", "https://TSA.example.com:443/other",
+				"--timestamp-username", "renamed",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		updated.captured.timestampServer?.credentialKey shouldBe existing.timestampServer?.credentialKey
+		result.stderr shouldNotContain "is not sent to"
+	}
+
+	test("leaves the stored TSA password behind, and says so, when the URL moves to another server") {
+		val updated = slot<ProfileConfig>()
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(capture(updated)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--timestamp-url", "https://other.example.com"),
+		)
+
+		result.statusCode shouldBe 0
+		updated.captured.timestampServer?.credentialKey shouldBe null
+		result.stderr shouldContain "stored for https://tsa.example.com is not sent to https://other.example.com"
 	}
 
 	test("removes the whole timestamp block on request") {

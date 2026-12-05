@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -322,7 +323,9 @@ class SettingsViewModel(
      * Finish a save of [saved], the edit state as it was when Save was clicked, once the
      * configuration is written: sync the OS scheduler, apply the staged certificate changes, and
      * make [saved] the new baseline, with a TSA password the credential store now keeps cleared from
-     * it and from the form, unless the form's password was changed meanwhile. Edits made while the
+     * it and from the form, unless the form's password was changed meanwhile. Both take the timestamp
+     * server the save wrote as [GlobalConfigEditState.loadedTimestampServer], and whether the store
+     * holds a password under its key as [GlobalConfigEditState.hasStoredPassword]. Edits made while the
      * save ran stay in the form, unsaved, and keep the dialog open, so they are neither lost nor
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
@@ -365,21 +368,27 @@ class SettingsViewModel(
             ?.let { withContext(ioDispatcher) { it.list(TrustScope.Global) } }
             ?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty()
         val passwordKept = credentialStore != null && saved.storesTimestampPassword
+        val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
+        val savedServer = saved.savedTimestampServer
         val baseline = saved.copy(
             saving = false,
             error = schedulerError,
             schedulerInstalled = installed,
+            hasStoredPassword = passwordStored,
+            loadedTimestampServer = savedServer,
             trustedCertificates = newBaseline,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
-        ).let { if (passwordKept) it.copy(timestampPassword = Sensitive(""), hasStoredPassword = true) else it }
+        ).let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
         _state.update { live ->
             live.copy(
                 saving = false,
                 error = schedulerError,
                 schedulerInstalled = installed,
                 schedulerInstallPending = schedulerInstallPending,
+                hasStoredPassword = passwordStored,
+                loadedTimestampServer = savedServer,
                 trustedCertificates = newBaseline,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
@@ -390,7 +399,6 @@ class SettingsViewModel(
                         timestampPassword = it.timestampPassword.takeUnless { password ->
                             password == saved.timestampPassword
                         } ?: Sensitive(""),
-                        hasStoredPassword = true,
                     )
                 } else {
                     it
@@ -408,12 +416,13 @@ class SettingsViewModel(
      */
     private fun hasStoredTsaPassword(config: GlobalConfig): Boolean {
         val key = config.timestampServer?.credentialKey ?: return false
-        return credentialStore?.getPassword(TSA_CREDENTIAL_SERVICE, key) != null
+        return credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key) != null
     }
 
     /**
-     * Persist the TSA password from [editState] into the OS credential store under its username,
-     * when the save stores one, as [GlobalConfigEditState.storesTimestampPassword] tells.
+     * Persist the TSA password from [editState] into the OS credential store under
+     * [GlobalConfigEditState.newPasswordKey], which names the user and the timestamp server, when the
+     * save stores one, as [GlobalConfigEditState.storesTimestampPassword] tells.
      *
      * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
      *
@@ -423,8 +432,8 @@ class SettingsViewModel(
     private fun storeTsaPasswordIfNeeded(editState: GlobalConfigEditState): OperationResult<Unit> {
         if (!editState.storesTimestampPassword) return Unit.right()
         return credentialStore?.setPassword(
-            TSA_CREDENTIAL_SERVICE,
-            editState.timestampUsername,
+            TimestampServerConfig.CREDENTIAL_SERVICE,
+            editState.newPasswordKey,
             editState.timestampPassword.value,
         ) ?: Unit.right()
     }
@@ -538,10 +547,6 @@ class SettingsViewModel(
                 ifRight = { load() },
             )
         }
-    }
-
-    companion object {
-        private const val TSA_CREDENTIAL_SERVICE = "omnisign-tsa"
     }
 }
 
