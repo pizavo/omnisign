@@ -130,10 +130,12 @@ interface TokenService {
      * Prompt the user for a PIN for the given token.
      *
      * Delegates to the platform's [cz.pizavo.omnisign.platform.PasswordCallback].
-     * Returns null when the user cancels the prompt or no callback is available.
+     * Returns null when the user cancels the prompt or no callback is available. A PKCS#11 token
+     * whose library the user registered as having its own PIN pad gets an empty PIN, with no
+     * prompt, as the login asks for the PIN on that pad.
      *
      * @param tokenInfo Token that requires a PIN
-     * @return Entered PIN string, or null if cancelled
+     * @return Entered PIN string, an empty one for a token with its own PIN pad, or null if cancelled
      */
     suspend fun requestPin(tokenInfo: TokenInfo): String?
 

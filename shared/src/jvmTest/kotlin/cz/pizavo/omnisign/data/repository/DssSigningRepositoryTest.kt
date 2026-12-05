@@ -27,6 +27,11 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
@@ -42,13 +47,18 @@ class DssSigningRepositoryTest : FunSpec({
 	val credentialStore: CredentialStore = mockk()
 	val dssServiceFactory: DssServiceFactory = mockk(relaxed = true)
 	val sessionCache = Pkcs11SessionCache()
+	val trustStore = FileTrustStore(tempdir().toPath())
+	val logCapture = DssLogCapture()
 
-	val repository = DssSigningRepository(
+	/** A repository over this spec's mocks that holds unlocked PKCS#11 sessions in [cache]. */
+	fun repositoryWith(cache: Pkcs11SessionCache) = DssSigningRepository(
 		tokenService, configRepository, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
-		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
+		trustStore, DocumentInputErrorDetector(), cache, SignatureSpaceErrorDetector(), logCapture,
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
+
+	val repository = repositoryWith(sessionCache)
 
 	beforeTest { sessionCache.invalidateAll() }
 	
@@ -760,5 +770,139 @@ class DssSigningRepositoryTest : FunSpec({
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(card, any()) }
 		io.mockk.coVerify(exactly = 0) { tokenService.requestPin(card) }
 		io.mockk.verify(exactly = 0) { cachedToken.close() }
+	}
+
+	test("signDocument hands an unlocked session back once it has signed, so the session closes after going unused") {
+		runTest {
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
+			val card = TokenInfo(
+				id = "pkcs11-HANDBACK", name = "Card", type = TokenType.PKCS11,
+				path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 3L,
+			)
+			val key = dssKey(subjectDN = "CN=Cached User", issuerDN = "CN=CA", serial = "171")
+			val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put(card.id, Pkcs11SessionCache.CachedSession(cachedToken, listOf(key)))
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+			coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+			coEvery { tokenService.probeTokenPresent(card) } returns true
+
+			repositoryWith(cache).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("handback.pdf").readBytes(),
+					inputName = "handback.pdf",
+					certificateAlias = "Cached User-ab@pkcs11-HANDBACK",
+					certificateSlotId = 3L,
+					addTimestamp = false,
+				)
+			)
+
+			io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(card, any()) }
+			advanceTimeBy(5.minutes - 1.milliseconds)
+			runCurrent()
+			io.mockk.verify(exactly = 0) { cachedToken.close() }
+			advanceTimeBy(1.milliseconds)
+			runCurrent()
+			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
+	}
+
+	test("signDocument borrows the unlocked session it signs with, and hands it back after signing") {
+		val cache = mockk<Pkcs11SessionCache>()
+		val card = TokenInfo(
+			id = "pkcs11-BORROW", name = "Card", type = TokenType.PKCS11,
+			path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 3L,
+		)
+		val key = dssKey(subjectDN = "CN=Cached User", issuerDN = "CN=CA", serial = "171")
+		val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+		val session = Pkcs11SessionCache.CachedSession(cachedToken, listOf(key))
+		coEvery { cache.get(card.id) } returns session
+		coEvery { cache.borrow(card.id) } returns session
+		coEvery { cache.release(any(), any()) } returns Unit
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+		coEvery { tokenService.probeTokenPresent(card) } returns true
+
+		repositoryWith(cache).signDocument(
+			SigningParameters(
+				inputBytes = tmpFile("borrow.pdf").readBytes(),
+				inputName = "borrow.pdf",
+				certificateAlias = "Cached User-ab@pkcs11-BORROW",
+				certificateSlotId = 3L,
+				addTimestamp = false,
+			)
+		)
+
+		io.mockk.coVerifyOrder {
+			cache.borrow(card.id)
+			cache.release(card.id, cachedToken)
+		}
+		io.mockk.coVerify(exactly = 1) { cache.release(any(), any()) }
+		io.mockk.verify(exactly = 0) { cachedToken.close() }
+	}
+
+	test("signDocument hands back an unlocked session whose keys cannot be matched, and reports the failure") {
+		runTest {
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
+			val card = TokenInfo(
+				id = "pkcs11-BADKEY", name = "Card", type = TokenType.PKCS11,
+				path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
+			)
+			val unreadable = mockk<eu.europa.esig.dss.token.DSSPrivateKeyEntry> {
+				every { certificate } throws IllegalStateException("The certificate could not be read")
+			}
+			val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put(card.id, Pkcs11SessionCache.CachedSession(cachedToken, listOf(unreadable)))
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+			coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+			coEvery { tokenService.probeTokenPresent(card) } returns true
+
+			repositoryWith(cache).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("bad-key.pdf").readBytes(),
+					inputName = "bad-key.pdf",
+					certificateAlias = "User-7@pkcs11-BADKEY",
+					addTimestamp = false,
+				)
+			).shouldBeLeft().details shouldBe "The certificate could not be read"
+
+			advanceTimeBy(5.minutes)
+			runCurrent()
+			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
+	}
+
+	test("signDocument hands back an unlocked session that holds no key for the alias, and opens the token instead") {
+		runTest {
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
+			val card = TokenInfo(
+				id = "pkcs11-NOKEY", name = "Card", type = TokenType.PKCS11,
+				path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
+			)
+			val certificate = userCertificateOf(card)
+			val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+			val otherKey = dssKey(subjectDN = "CN=Other User", issuerDN = "CN=CA", serial = "5")
+			cache.put(card.id, Pkcs11SessionCache.CachedSession(cachedToken, listOf(otherKey)))
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+			coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+			coEvery { tokenService.probeTokenPresent(card) } returns true
+			val opened = signingTokenFor(certificate)
+			val openedToken = opened.getDssToken() as eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+			coEvery { tokenService.openSigningToken(card, any()) } returns opened.right()
+
+			repositoryWith(cache).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("no-key.pdf").readBytes(),
+					inputName = "no-key.pdf",
+					certificateAlias = certificate.alias,
+					addTimestamp = false,
+				)
+			)
+
+			io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(card, any()) }
+			io.mockk.verify(exactly = 1) { openedToken.close() }
+			advanceTimeBy(5.minutes)
+			runCurrent()
+			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
 	}
 })

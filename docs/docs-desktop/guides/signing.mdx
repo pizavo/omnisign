@@ -70,8 +70,10 @@ A token appears in a separate **Locked tokens** section only when it will **not*
 certificates without a login. Each locked token has an **Unlock** button that opens a secure PIN
 dialog; after unlocking, that token's certificates are added to the dropdown. The unlocked session is
 reused for signing, so you are **not** prompted for the PIN a second time when you sign with a
-certificate from a token you already unlocked. (The PIN itself is never cached, and the session is
-dropped if the card or reader is removed.)
+certificate from a token you already unlocked. While the session is open, the token signs without
+its PIN, so OmniSign closes it once it has gone unused for five minutes, and when the card or reader
+is removed; the next signature then asks for the PIN again, on the token's own pad for a library set
+to **Has its own PIN pad**. The PIN itself is not kept once the token is unlocked.
 
 ### Discovery warnings
 

@@ -255,7 +255,12 @@ class DssSigningRepository(
 					logSession.stop()
 				}
 			} finally {
-				if (!resolvedKey.cached) tokenConnection.close()
+				val borrowedFrom = resolvedKey.borrowedFrom
+				if (borrowedFrom == null) {
+					tokenConnection.close()
+				} else {
+					sessionCache.release(borrowedFrom, tokenConnection)
+				}
 			}
 		} catch (e: Exception) {
 			if (tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, tsaUrl)) {
@@ -716,9 +721,11 @@ class DssSigningRepository(
 	/**
 	 * Resolve a signing key for [tokenInfo] at whatever slot it is pinned to, matching [parameters].
 	 *
-	 * For a PKCS#11 token already **unlocked** in [sessionCache], the held session's keys are
-	 * reused with no further `C_Login` (no secure-pad prompt) and the returned [ResolvedKey] is
-	 * marked `cached` so the cache keeps owning the token.  Otherwise the token is opened by
+	 * For a PKCS#11 token already **unlocked** in [sessionCache], the held session is borrowed
+	 * ([Pkcs11SessionCache.borrow]) and its keys are reused with no further `C_Login` (no
+	 * secure-pad prompt); the returned [ResolvedKey] names the token it was borrowed from, so that
+	 * the signature hands the session back to the cache, which keeps owning it, and a session that
+	 * holds no matching key is handed back at once.  Otherwise the token is opened by
 	 * [openAndSelectKey], and a [password] read from the [CredentialStore] is submitted through
 	 * [loginWithStoredPin], so a slot that has refused it is not sent it again and `null` is
 	 * returned instead.
@@ -741,10 +748,13 @@ class DssSigningRepository(
 		passwordIsStored: Boolean,
 	): ResolvedKey? {
 		if (tokenInfo.type == TokenType.PKCS11) {
-			val unlocked = sessionCache.get(tokenInfo.id)
+			val unlocked = sessionCache.borrow(tokenInfo.id)
 			if (unlocked != null) {
-				val key = selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo)
-				if (key != null) return ResolvedKey(key, unlocked.token, tokenInfo.type, cached = true)
+				val key = runCatching { selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo) }
+					.onFailure { sessionCache.release(tokenInfo.id, unlocked.token) }
+					.getOrThrow()
+				if (key != null) return ResolvedKey(key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id)
+				sessionCache.release(tokenInfo.id, unlocked.token)
 			}
 		}
 
@@ -788,7 +798,7 @@ class DssSigningRepository(
 			return null
 		}
 
-		return ResolvedKey(key, dssToken, tokenInfo.type, cached = false)
+		return ResolvedKey(key, dssToken, tokenInfo.type)
 	}
 	
 	/**
@@ -851,21 +861,22 @@ class DssSigningRepository(
 			?: return SigningError.createSigningTokenFailed().left()
 		val key = selectSigningKey(dssToken.keys, selected)
 			?: return SigningError.noCertificateFound().left()
-		return ResolvedKey(key, dssToken, TokenType.FILE, cached = false).right()
+		return ResolvedKey(key, dssToken, TokenType.FILE).right()
 	}
 	
 	/**
 	 * Holds the resolved private key entry, its DSS token connection, and the source [TokenType].
 	 *
-	 * @property cached Whether [token] is an unlocked session owned by [Pkcs11SessionCache]. When
-	 *   true the signing flow borrows it and must **not** close it (the cache closes it on card
-	 *   removal or shutdown); when false the token is transient and is closed right after signing.
+	 * @property borrowedFrom The id of the token whose unlocked session [Pkcs11SessionCache] lent
+	 *   [token], or null when [token] is transient. A borrowed session is handed back to the cache
+	 *   after signing and **not** closed (the cache closes it once it goes unused, on card removal or
+	 *   at shutdown); a transient token is closed right after signing.
 	 */
 	private data class ResolvedKey(
 		val privateKey: DSSPrivateKeyEntry,
 		val token: AbstractSignatureTokenConnection,
 		val tokenType: TokenType,
-		val cached: Boolean,
+		val borrowedFrom: String? = null,
 	)
 	
 	/**

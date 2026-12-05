@@ -46,7 +46,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.loadCertificatesInternal
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11DiagnosticsService.kt Pkcs11DiagnosticsService.isLinux
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11SessionCache.kt Pkcs11SessionCache.closeQuietly
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildSchemeInformation
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildService
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildTrustStatusList

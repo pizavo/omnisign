@@ -48,6 +48,8 @@ import java.security.cert.X509Certificate
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
+ * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in
+ *   with the PIN the [KeyStore.PasswordProtection] holds; by default a DSS [Pkcs11SignatureToken].
  */
 class DssTokenService(
 	private val passwordCallback: PasswordCallback,
@@ -60,6 +62,8 @@ class DssTokenService(
 	private val configRepository: ConfigRepository? = null,
 	private val sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
+	private val openPkcs11Token: (TokenInfo, KeyStore.PasswordProtection) -> AbstractSignatureTokenConnection =
+		{ tokenInfo, protection -> pkcs11Token(tokenInfo, protection) },
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
@@ -131,10 +135,14 @@ class DssTokenService(
 	}
 
 	override suspend fun requestPin(tokenInfo: TokenInfo): String? =
-		passwordCallback.requestPassword(
-			"Enter PIN for ${tokenInfo.name}",
-			"PKCS#11 PIN Required",
-		)
+		if (isProtectedAuthPathLibrary(tokenInfo)) {
+			""
+		} else {
+			passwordCallback.requestPassword(
+				"Enter PIN for ${tokenInfo.name}",
+				"PKCS#11 PIN Required",
+			)
+		}
 
 	/**
 	 * Check physical token presence without supplying a PIN.
@@ -208,13 +216,13 @@ class DssTokenService(
 	 * the [sessionCache] for reuse by the immediately-following signature.
 	 *
 	 * This is the explicit-unlock path (interactive PIN entry or a stored credential supplied by
-	 * the caller).  On a cache miss the token is opened, its keys enumerated once (one `C_Login`),
-	 * and the open session stored under [TokenInfo.id]; on a hit the already-unlocked session is
-	 * reused so re-listing never re-authenticates.  Either way the certificates are derived from
-	 * the same key enumeration the signature will later reuse, so listing and signing agree.
+	 * the caller).  On a cache miss the token is unlocked ([unlock]); on a hit the already-unlocked
+	 * session is reused so re-listing never re-authenticates.  Either way the certificates are
+	 * derived from the same key enumeration the signature will later reuse, so listing and signing
+	 * agree.
 	 *
-	 * The session is **not** closed here — the cache owns its lifetime and drops it on card
-	 * removal ([Pkcs11CacheInvalidator]) or process shutdown. Passive discovery
+	 * The session is **not** closed here — the cache owns its lifetime and closes it once it goes
+	 * unused, on card removal ([Pkcs11CacheInvalidator]) or at process shutdown. Passive discovery
 	 * ([loadCertificatesSilent], [listCertificatesNoLogin]) is deliberately *not* routed through
 	 * this path, so background listing never holds a card open.
 	 */
@@ -223,15 +231,37 @@ class DssTokenService(
 		password: String?,
 	): OperationResult<List<CertificateEntry>> {
 		return try {
-			val session = sessionCache.get(tokenInfo.id) ?: run {
-				val token = createDssToken(tokenInfo, password)
-				Pkcs11SessionCache.CachedSession(token, token.keys)
-					.also { sessionCache.put(tokenInfo.id, it) }
-			}
+			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
 		} catch (e: Exception) {
 			sessionCache.invalidate(tokenInfo.id)
 			SigningError.loadCertificatesFromTokenFailed(tokenInfo.name, details = e.message, cause = e).left()
+		}
+	}
+
+	/**
+	 * Open the PKCS#11 token [tokenInfo] with [password], read its keys in one login (`C_Login`), and
+	 * hold the logged-in session in the [sessionCache] under [TokenInfo.id].
+	 *
+	 * The token's copy of the PIN is wiped once its keys are read, as the session signs with them
+	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once.
+	 *
+	 * @throws IllegalStateException when [password] is null.
+	 */
+	private suspend fun unlock(tokenInfo: TokenInfo, password: String?): Pkcs11SessionCache.CachedSession {
+		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
+		val protection = KeyStore.PasswordProtection(pin.toCharArray())
+		try {
+			val token = openPkcs11Token(tokenInfo, protection)
+			val keys = try {
+				token.keys
+			} catch (e: Throwable) {
+				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
+				throw e
+			}
+			return Pkcs11SessionCache.CachedSession(token, keys).also { sessionCache.put(tokenInfo.id, it) }
+		} finally {
+			protection.destroy()
 		}
 	}
 
@@ -417,19 +447,7 @@ class DssTokenService(
 	): AbstractSignatureTokenConnection = when (tokenInfo.type) {
 		TokenType.PKCS11 -> {
 			val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
-			val protection = KeyStore.PasswordProtection(pin.toCharArray())
-			val slotId = tokenInfo.pkcs11SlotId
-			if (slotId != null) {
-				Pkcs11SignatureToken(
-					tokenInfo.path,
-					PrefilledPasswordCallback(protection),
-					slotId.toInt(),
-					-1,
-					null,
-				)
-			} else {
-				Pkcs11SignatureToken(tokenInfo.path, protection)
-			}
+			openPkcs11Token(tokenInfo, KeyStore.PasswordProtection(pin.toCharArray()))
 		}
 		TokenType.FILE -> {
 			val filePath = tokenInfo.path
@@ -443,6 +461,19 @@ class DssTokenService(
 
 	private companion object {
 		val logger = KotlinLogging.logger {}
+
+		/**
+		 * Open the PKCS#11 token [tokenInfo] at the slot it is pinned to, or at slot 0, DSS's default,
+		 * when it is pinned to none, to log in with the PIN [protection] holds.
+		 */
+		fun pkcs11Token(tokenInfo: TokenInfo, protection: KeyStore.PasswordProtection): Pkcs11SignatureToken {
+			val slotId = tokenInfo.pkcs11SlotId
+			return if (slotId != null) {
+				Pkcs11SignatureToken(tokenInfo.path, PrefilledPasswordCallback(protection), slotId.toInt(), -1, null)
+			} else {
+				Pkcs11SignatureToken(tokenInfo.path, protection)
+			}
+		}
 
 		/**
 		 * OID of the QCStatements X.509 extension (RFC 3739 / ETSI EN 319 412).
