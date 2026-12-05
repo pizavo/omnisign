@@ -38,12 +38,13 @@ import kotlin.time.Duration.Companion.minutes
  *
  * A session is also closed when the card is removed or the reader is unplugged (the
  * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes), when a fresh
- * unlock of the same token replaces it ([put]), and when the process exits ([close]).
+ * unlock of the same token replaces it ([put]), and when the cache is closed ([close]). The
+ * sessions still held when the process exits end with it.
  *
  * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is
  * only ever stopped with it held, so a countdown that has run out closes its session only while it
  * is still the session's current one. [close] drains the sessions under [mutex] too, as a countdown
- * may run out while the process shuts down.
+ * may run out meanwhile.
  *
  * @param idleTimeout How long a session may go unused before it is closed.
  * @param scope Where the countdowns that close idle sessions run.
@@ -138,8 +139,8 @@ class Pkcs11SessionCache(
 	}
 
 	/**
-	 * Close every held session at process shutdown, when the owning Koin scope is torn down, as
-	 * [invalidateAll] does, waiting for any countdown that holds [mutex] meanwhile.
+	 * Close every held session, as [invalidateAll] does, waiting for any countdown that holds [mutex]
+	 * meanwhile.
 	 */
 	override fun close() = runBlocking { invalidateAll() }
 

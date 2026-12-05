@@ -64,6 +64,16 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		verify(exactly = 1) { callback.requestPassword(any(), any()) }
 	}
 
+	test("a token other than a PKCS#11 one is asked through the dialog, even at the path of a library with a PIN pad") {
+		val callback = dialog("1234")
+		val keystore = card.copy(id = "file-PAD", type = TokenType.FILE)
+
+		service(callback, CustomPkcs11Library("Pad", "/lib/pinpad.so", protectedAuthenticationPath = true))
+			.requestPin(keystore) shouldBe "1234"
+
+		verify(exactly = 1) { callback.requestPassword(any(), any()) }
+	}
+
 	test("a cancelled dialog gives no PIN") {
 		service(dialog(null)).requestPin(card).shouldBeNull()
 	}
