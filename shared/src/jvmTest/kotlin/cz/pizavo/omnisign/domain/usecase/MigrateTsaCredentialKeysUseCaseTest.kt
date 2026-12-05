@@ -31,7 +31,8 @@ import org.slf4j.LoggerFactory
  *
  * Each test runs the migration against a configuration repository and a credential store that are mocks backed by a
  * configuration and a map of entries, and reads what the migration saved and stored. A password moves, and its old
- * entry is deleted, only once a saved configuration names the new key and none names the old; a key that
+ * entry is deleted, only once a saved configuration names the new key and none names the old, which one with no
+ * username, left on the old key, still does; a key that
  * configurations on different servers share, whatever its form, is named by none of them any more, with no credential
  * store opened, and a warning lists them; an entry the migration did not move is never deleted; and the credential
  * store is opened only when there is a password to move.
@@ -196,6 +197,23 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
 		host.config.profiles.getValue("renamed").timestampServer?.credentialKey shouldBe "v@$sameServer"
 		host.entries shouldBe mapOf("u@$tsa" to "pw", "v@$sameServer" to "pw")
+	}
+
+	test("leaves a configuration with no username on the old key, whose entry then stays") {
+		val anonymous = TimestampServerConfig(url = sameServer, credentialKey = "u")
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa)),
+				profiles = mapOf("anonymous" to ProfileConfig(name = "anonymous", timestampServer = anonymous)),
+			),
+			mutableMapOf("u" to "pw"),
+		)
+
+		host.migrate().shouldBeRight() shouldBe 1
+
+		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
+		host.config.profiles.getValue("anonymous").timestampServer?.credentialKey shouldBe "u"
+		host.entries shouldBe mapOf("u" to "pw", "u@$tsa" to "pw")
 	}
 
 	test("names a password that configurations on different servers share in none of them, keeps it, and says so") {
