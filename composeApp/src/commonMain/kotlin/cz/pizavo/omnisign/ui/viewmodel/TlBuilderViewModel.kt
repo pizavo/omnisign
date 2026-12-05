@@ -29,7 +29,8 @@ import kotlinx.coroutines.withContext
  *
  * Manages the in-memory editing state, validates the form, builds a
  * [CustomTrustedListDraft], compiles it via [TrustedListCompilerPort],
- * and returns a [CustomTrustedListConfig] for the caller to register.
+ * and hands the [CustomTrustedListConfig] it creates for registration to the function the
+ * builder was opened with, which adds it to the trusted lists of the section that opened it.
  *
  * No intermediate draft persistence is performed — the entire trusted list
  * is built in memory and saved only when the user clicks "Compile & Save".
@@ -48,12 +49,19 @@ class TlBuilderViewModel(
 	/** Observable builder dialog state. */
 	val state: StateFlow<TlBuilderDialogState> = _state.asStateFlow()
 
+	/** Adds a compiled list to the trusted lists of the section that opened the builder; see [open]. */
+	private var register: (CustomTrustedListConfig) -> Unit = {}
+
 	/**
 	 * Open the builder dialog with an empty editing form.
 	 *
 	 * @param defaultOutputDir Optional initial directory for the save dialog.
+	 * @param register Adds a compiled list to the trusted lists of the section that opened the
+	 *   builder, as that section's add form does; called once, when the list compiles and the user
+	 *   asked for it to be registered.
 	 */
-	fun open(defaultOutputDir: String = "") {
+	fun open(defaultOutputDir: String = "", register: (CustomTrustedListConfig) -> Unit) {
+		this.register = register
 		_state.value = TlBuilderDialogState.Editing(
 			outputDirectory = defaultOutputDir,
 		)
@@ -122,7 +130,8 @@ class TlBuilderViewModel(
 	 * [TlBuilderDialogState.Error].
 	 *
 	 * A list to be registered takes as its source the URI the compiler returns for the written
-	 * file, which DSS can load whatever the platform's path syntax.
+	 * file, which DSS can load whatever the platform's path syntax, and is handed to the function
+	 * the builder was opened with before the dialog reports it registered.
 	 *
 	 * @param outputPath Absolute destination path for the compiled trusted-list XML.
 	 */
@@ -143,6 +152,7 @@ class TlBuilderViewModel(
 
 		_state.value = TlBuilderDialogState.Compiling
 		val draft = toDraft(editing)
+		val registerList = register
 
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
@@ -162,6 +172,7 @@ class TlBuilderViewModel(
 					} else {
 						null
 					}
+					tlConfig?.let(registerList)
 					_state.value = TlBuilderDialogState.Success(
 						outputFile = outputPath,
 						tlConfig = tlConfig,
@@ -172,9 +183,10 @@ class TlBuilderViewModel(
 	}
 
 	/**
-	 * Reset the dialog to [TlBuilderDialogState.Idle].
+	 * Reset the dialog to [TlBuilderDialogState.Idle] and forget the function it was opened with.
 	 */
 	fun dismiss() {
+		register = {}
 		_state.value = TlBuilderDialogState.Idle
 	}
 

@@ -52,7 +52,8 @@ sealed interface TlBuilderDialogState {
 	 * Compilation succeeded.
 	 *
 	 * @property outputFile Absolute path to the generated XML file.
-	 * @property tlConfig The [CustomTrustedListConfig] created for registration, or `null` if the user opted out.
+	 * @property tlConfig The [CustomTrustedListConfig] added to the trusted lists of the section that
+	 *   opened the builder, or `null` if the user opted out of registering it.
 	 */
 	data class Success(
 		val outputFile: String,

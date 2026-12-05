@@ -55,8 +55,9 @@ import org.jetbrains.compose.resources.stringResource
  * @param addError Human-readable error from the last failed addition attempt, or `null`.
  * @param onClearError Called to dismiss [addError] when the user starts a new interaction.
  * @param onError Called with a human-readable message when adding a trusted list fails validation.
- * @param onBuild Called when the user clicks "Build Custom TL". When `null` the button is hidden
- *   (e.g., on Wasm where the compiler is unavailable).
+ * @param onBuild Called when the user clicks "Build Custom TL", with [onAdd], through which the Trusted
+ *   List builder adds the list it compiles to these lists, as the add form does. When `null` the
+ *   button is hidden (e.g., on Wasm where the compiler is unavailable).
  */
 @Composable
 fun CustomTrustedListsSection(
@@ -66,7 +67,7 @@ fun CustomTrustedListsSection(
 	addError: String? = null,
 	onClearError: () -> Unit = {},
 	onError: (String) -> Unit = {},
-	onBuild: (() -> Unit)? = null,
+	onBuild: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
 ) {
 	if (trustedLists.isEmpty()) {
 		Text(
@@ -102,7 +103,7 @@ fun CustomTrustedListsSection(
 		Button(
 			text = stringResource(Res.string.customtl_build_button),
 			variant = ButtonVariant.SecondaryOutlined,
-			onClick = onBuild,
+			onClick = { onBuild(onAdd) },
 		)
 	}
 }

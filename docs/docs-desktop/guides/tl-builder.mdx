@@ -80,10 +80,12 @@ type a custom URI directly into the text field.
 ## 3. Register after compile
 
 The **Register as a custom trusted list source after compiling** checkbox (checked by default)
-controls whether the compiled Trusted List is staged into **Settings → Validation → Trusted Lists**.
-Registration always targets the **global** scope, even when the builder was opened from a profile
-editor, and is committed when you save the Settings dialog. When unchecked, the XML is written to
-disk but not registered.
+controls whether the compiled Trusted List is added to the trusted lists the builder was opened
+from, as one added there with the Add form is. Opened from **Settings → Validation → Trusted
+Lists**, the builder stages it into the global lists, saved when you save the Settings dialog;
+opened from a profile editor, into that profile's lists, saved when you save the profile. The
+list shows up there as soon as it compiles, and cancelling the dialog or the profile edit drops it
+again. When unchecked, the XML is written to disk but not registered.
 
 The compiled list is not signed, so it is registered without a signing certificate and used
 whatever it says. To have it verified, sign the file with an enveloped XAdES signature and register

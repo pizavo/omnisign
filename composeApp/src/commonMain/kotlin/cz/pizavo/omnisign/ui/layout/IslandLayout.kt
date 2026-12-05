@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
@@ -293,6 +294,13 @@ fun IslandLayout(
 		kotlinx.coroutines.flow.MutableStateFlow<TlBuilderDialogState>(TlBuilderDialogState.Idle)
 	}).collectAsState()
 	var showTlBuilderDialog by remember { mutableStateOf(false) }
+	val openTlBuilder: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? =
+		tlBuilderViewModel?.let { viewModel ->
+			{ register ->
+				viewModel.open(register = register)
+				showTlBuilderDialog = true
+			}
+		}
 	
 	val passwordController: PasswordDialogController? = remember {
 		KoinPlatform.getKoinOrNull()?.getOrNull()
@@ -435,12 +443,7 @@ fun IslandLayout(
 							showSettingsDialog = false
 							initialSettingsCategory = null
 						},
-						onBuildTl = tlBuilderViewModel?.let {
-							{
-								it.open()
-								showTlBuilderDialog = true
-							}
-						},
+						onBuildTl = openTlBuilder,
 						initialCategory = initialSettingsCategory,
 						trustedListRefreshing = trustedListRefreshing,
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
@@ -612,15 +615,6 @@ fun IslandLayout(
 							}
 						},
 						onDismiss = {
-							val successState = tlBuilderState as? TlBuilderDialogState.Success
-							val tlConfig = successState?.tlConfig
-							if (tlConfig != null) {
-								settingsViewModel?.updateState { state ->
-									state.copy(
-										customTrustedLists = state.customTrustedLists.filter { it.name != tlConfig.name } + tlConfig
-									)
-								}
-							}
 							tlBuilderViewModel?.dismiss()
 							showTlBuilderDialog = false
 						},
@@ -798,12 +792,7 @@ fun IslandLayout(
 									onFieldChange = { transform -> profileViewModel?.updateEditState(transform) },
 									onSaveEdit = { profileViewModel?.saveEdit() },
 									hasEditChanges = profileHasEditChanges,
-									onBuildTl = tlBuilderViewModel?.let {
-										{
-											it.open()
-											showTlBuilderDialog = true
-										}
-									},
+									onBuildTl = openTlBuilder,
 									onStageTrustedCert = { bytes, type, source ->
 										profileViewModel?.stageEditedProfileTrustedCert(bytes, type, source)
 									},

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -89,8 +90,9 @@ private const val MaxTimeoutDigits = 9
  * @param onFieldChange Called with a transform to update a single field in the edit state.
  * @param onSave Called when the user clicks the Save button.
  * @param onDismiss Called when the user clicks Cancel or the close button.
- * @param onBuildTl Called when the user clicks "Build Custom TL" in the trusted lists section,
- *   or `null` when the TL compiler is not available on the current platform.
+ * @param onBuildTl Called when the user clicks "Build Custom TL" in the trusted lists section, with
+ *   the function that adds a compiled list to the global trusted lists being edited, or `null` when
+ *   the TL compiler is not available on the current platform.
  * @param initialCategory Optional [SettingsCategory] to preselect when the dialog opens.
  *   The `remember` is keyed on this value, so callers can deep-link to a specific tab by
  *   toggling it before showing the dialog.  Defaults to [SettingsCategory.SigningDefaults].
@@ -125,7 +127,7 @@ fun SettingsDialog(
 	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
 	onSave: () -> Unit,
 	onDismiss: () -> Unit,
-	onBuildTl: (() -> Unit)? = null,
+	onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
 	initialCategory: SettingsCategory? = null,
 	trustedListRefreshing: Boolean = false,
 	trustedListLastRefreshAt: Instant? = null,
@@ -406,7 +408,8 @@ private fun NavLeafItem(
  * @param category The currently selected [SettingsCategory].
  * @param state Current global config edit state.
  * @param onFieldChange Called with a transform to update a single field.
- * @param onBuildTl Called when the user clicks "Build Custom TL", or `null` when unavailable.
+ * @param onBuildTl Called when the user clicks "Build Custom TL", with the function that adds a
+ *   compiled list to the global trusted lists being edited, or `null` when unavailable.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region panel.
  * @param dateFormat The active UI date format for the Language & Region panel.
  * @param onLanguageChange Called with the chosen language tag (`null` = system default).
@@ -417,7 +420,7 @@ private fun SettingsContentPanel(
 	category: SettingsCategory,
 	state: GlobalConfigEditState,
 	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
-	onBuildTl: (() -> Unit)? = null,
+	onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
 	trustedListRefreshing: Boolean = false,
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
