@@ -333,11 +333,17 @@ class ProfileViewModel(
      * [ProfileEditState.toProfileConfig]). The result is saved through [ManageProfileUseCase.upsert]
      * and the profile list is refreshed. A password the store does not keep becomes the error and
      * nothing is saved, so the profile never names a password that is not there, and a failed read
-     * becomes the error too. An error from the save or from the trust store is kept as localizable
-     * text, so the panel shows it in the UI's language.
+     * becomes the error too. A password entered while the credential store keeps passwords in
+     * memory only, where it would be gone once the application exits, is refused the same way
+     * before anything is stored ([ProfileError.TsaPasswordNotKept]). An error from the save or from
+     * the trust store is kept as localizable text, so the panel shows it in the UI's language.
      */
     fun saveEdit() {
         val editState = _state.value.editState ?: return
+        if (editState.storesTimestampPassword && credentialStore?.isPersistent == false) {
+            _state.update { it.copy(editState = editState.copy(error = ProfileError.TsaPasswordNotKept)) }
+            return
+        }
         _state.update { it.copy(editState = editState.copy(saving = true, error = null)) }
         viewModelScope.launch {
             withContext(ioDispatcher) { storeTsaPasswordIfNeeded(editState) }
