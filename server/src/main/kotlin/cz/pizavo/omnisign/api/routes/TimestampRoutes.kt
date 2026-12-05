@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.TimestampResultMeta
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
+import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -34,7 +35,8 @@ import org.koin.ktor.ext.inject
  * - `file` — the signed PDF to extend (required).
  * - `targetLevel` — target PAdES level name (optional, defaults to `PADES_BASELINE_LTA`).
  * - `profile` — named configuration profile (optional). When omitted, global defaults apply.
- *   No server-side active profile is used as a fallback.
+ *   No server-side active profile is used as a fallback. A name the server has no profile for is
+ *   refused with `404 PROFILE_NOT_FOUND`.
  * - `disableHashAlgorithm` — comma-separated list of [HashAlgorithm] names to additionally
  *   disable for this request (optional). Union-merged with the global and profile disabled
  *   sets via [OperationConfig]; the request is rejected with `422` if the resolved hash
@@ -101,6 +103,7 @@ fun Route.timestampRoutes() {
 
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
+			if (!call.requireKnownProfile(profileName, appConfig)) return@post
 			val profileConfig = profileName?.let { appConfig.profiles[it] }
 
 			val operationOverrides = OperationConfig(
@@ -171,6 +174,7 @@ fun Route.timestampRoutes() {
 
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
+			if (!call.requireKnownProfile(profileName, appConfig)) return@post
 			val profileConfig = profileName?.let { appConfig.profiles[it] }
 
 			val resolvedConfig = ResolvedConfig.resolve(appConfig.global, profileConfig, operationOverrides = null)

@@ -92,6 +92,26 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("names the profile the server does not have, so the user can choose another") {
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"PROFILE_NOT_FOUND","message":"Profile 'qualifed' does not exist"}""",
+					status = HttpStatusCode.NotFound,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.extendDocument(
+			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf", profileName = "qualifed"),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, "qualifed")
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote message for an unclassified failure") {
 		val repository = RemoteArchivingRepository(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.InternalServerError) },
@@ -183,6 +203,25 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)
+		error.details shouldBe null
+	}
+
+	test("names the profile the server does not have when it refuses the inspection, as it does for the extension") {
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"PROFILE_NOT_FOUND","message":"Profile 'qualifed' does not exist"}""",
+					status = HttpStatusCode.NotFound,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+		val config = ResolvedConfig.resolve(GlobalConfig(), ProfileConfig(name = "qualifed"), null).getOrNull()!!
+
+		val error = repository.getDocumentTimestampInfo(byteArrayOf(1), config).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, "qualifed")
 		error.details shouldBe null
 	}
 

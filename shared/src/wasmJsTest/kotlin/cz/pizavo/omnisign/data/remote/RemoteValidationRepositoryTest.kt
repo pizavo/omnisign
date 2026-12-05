@@ -124,6 +124,26 @@ class RemoteValidationRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("names the profile the server does not have, so the user can choose another") {
+		val repository = RemoteValidationRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"PROFILE_NOT_FOUND","message":"Profile 'qualifed' does not exist"}""",
+					status = HttpStatusCode.NotFound,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.validateDocument(
+			ValidationParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf", profileName = "qualifed"),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ValidationError.ValidationFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, "qualifed")
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote message for an unclassified failure") {
 		val repository = RemoteValidationRepository(
 			mockApiClient {

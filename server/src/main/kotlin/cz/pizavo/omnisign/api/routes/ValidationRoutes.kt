@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.preferredLanguageTag
 import cz.pizavo.omnisign.api.receiveParts
+import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
@@ -31,7 +32,8 @@ import org.koin.ktor.ext.inject
  * `POST /api/v1/validate` accepts a `multipart/form-data` request with:
  * - `file` — the PDF to validate (required).
  * - `profile` — named configuration profile to use (optional). When omitted, global
- *   defaults apply. No server-side active profile is used as a fallback.
+ *   defaults apply. No server-side active profile is used as a fallback. A name the server has
+ *   no profile for is refused with `404 PROFILE_NOT_FOUND`.
  * - `formats` — comma-separated list of [RawReportFormat] names whose XML payloads should
  *   be marshalled into the response's `rawReports` map (optional, case-insensitive,
  *   whitespace-tolerant). Each requested format triggers a separate JAXB pass, so the field
@@ -92,6 +94,7 @@ fun Route.validationRoutes() {
 
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
+			if (!call.requireKnownProfile(profileName, appConfig)) return@post
 			val profileConfig = profileName?.let { appConfig.profiles[it] }
 
 			val operationOverrides = OperationConfig(
