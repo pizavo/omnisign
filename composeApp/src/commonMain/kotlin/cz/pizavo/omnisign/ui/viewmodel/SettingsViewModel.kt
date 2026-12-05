@@ -27,6 +27,8 @@ import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.SettingsError
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
+import cz.pizavo.omnisign.ui.platform.ReadOutcome
+import cz.pizavo.omnisign.ui.platform.SaveOutcome
 import cz.pizavo.omnisign.ui.platform.loadUseNativeTitleBar
 import cz.pizavo.omnisign.ui.platform.saveUseNativeTitleBar
 import kotlinx.coroutines.CoroutineDispatcher
@@ -529,6 +531,30 @@ class SettingsViewModel(
             ifLeft = { error -> _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) }; null },
             ifRight = { it },
         )
+    }
+
+    /**
+     * Surface the [outcome] of saving the archive [buildConfigArchive] built: a save that failed is
+     * shown in [state]'s `error`, while a saved file, a browser download or a dismissed dialog
+     * changes nothing.
+     */
+    fun onArchiveSaved(outcome: SaveOutcome) {
+        if (outcome is SaveOutcome.Failed) {
+            _state.update { it.copy(error = SettingsError.ArchiveNotSaved(outcome.reason)) }
+        }
+    }
+
+    /**
+     * Import the archive the user chose, as [outcome] reports it: the bytes of a read archive go to
+     * [importConfiguration], a file that could not be read is shown in [state]'s `error`, and a
+     * dismissed dialog changes nothing.
+     */
+    fun onArchiveChosen(outcome: ReadOutcome) {
+        when (outcome) {
+            is ReadOutcome.Read -> importConfiguration(outcome.bytes)
+            is ReadOutcome.Failed -> _state.update { it.copy(error = SettingsError.ArchiveNotRead(outcome.reason)) }
+            ReadOutcome.Cancelled -> Unit
+        }
     }
 
     /**

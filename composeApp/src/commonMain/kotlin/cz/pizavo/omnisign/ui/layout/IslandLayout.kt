@@ -448,14 +448,15 @@ fun IslandLayout(
 						onRefreshTrustedLists = { settingsViewModel?.refreshTrustedListsNow() },
 						onExportConfig = {
 							scope.launch {
-								val bytes = settingsViewModel?.buildConfigArchive() ?: return@launch
-								exportConfigArchive(bytes, "omnisign-config")
+								val viewModel = settingsViewModel ?: return@launch
+								val bytes = viewModel.buildConfigArchive() ?: return@launch
+								viewModel.onArchiveSaved(exportConfigArchive(bytes, "omnisign-config"))
 							}
 						},
 						onImportConfig = {
 							scope.launch {
-								val bytes = importConfigArchive() ?: return@launch
-								settingsViewModel?.importConfiguration(bytes)
+								val viewModel = settingsViewModel ?: return@launch
+								viewModel.onArchiveChosen(importConfigArchive())
 							}
 						},
 						backupEnabled = settingsViewModel?.canBackup == true,
@@ -694,12 +695,23 @@ fun IslandLayout(
 												val text =
 													signatureViewModel?.exportReport(format) ?: return@ExportReportMenu
 												scope.launch {
-													exportTextToFile(
+													val outcome = exportTextToFile(
 														text = text,
 														suggestedName = signatureViewModel.suggestedReportFileName(format)
 															?: "validation-report",
 														extension = format.extension,
 													)
+													if (outcome is SaveOutcome.Failed) {
+														toastService.show(
+															ToastMessage(
+																text = ToastText.Resource(
+																	Res.string.exportreport_failed,
+																	listOf(outcome.reason),
+																),
+																duration = ToastDuration.Long,
+															),
+														)
+													}
 												}
 											},
 										)

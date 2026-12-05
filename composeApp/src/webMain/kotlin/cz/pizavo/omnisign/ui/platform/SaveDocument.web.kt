@@ -46,18 +46,21 @@ actual suspend fun saveDocument(
 	initialDirectory: String?,
 ): SaveOutcome {
 	val fileName = "$suggestedName.$extension"
-	if (!hasFileSystemAccess()) return downloadFallback(bytes, fileName)
+	if (!hasFileSystemAccess()) return downloadBytes(bytes, fileName)
 	val result: JsString = saveWithPicker(bytes.toInt8Array(), fileName).await()
 	val raw = result.toString()
 	return when {
 		raw.startsWith("saved:") -> SaveOutcome.Saved(raw.substringAfter(':'))
 		raw.startsWith("cancelled:") -> SaveOutcome.Cancelled
-		else -> downloadFallback(bytes, fileName)
+		else -> downloadBytes(bytes, fileName)
 	}
 }
 
-/** Save via FileKit's browser-download flow, whose final name / location the page cannot observe. */
-private suspend fun downloadFallback(bytes: ByteArray, fileName: String): SaveOutcome =
+/**
+ * Save via FileKit's browser-download flow, whose final name / location the page cannot observe: the
+ * fallback of [saveDocument], and how the web exports a configuration archive or a report.
+ */
+internal suspend fun downloadBytes(bytes: ByteArray, fileName: String): SaveOutcome =
 	try {
 		FileKit.download(bytes = bytes, fileName = fileName)
 		SaveOutcome.SavedNameUnknown(fileName)
