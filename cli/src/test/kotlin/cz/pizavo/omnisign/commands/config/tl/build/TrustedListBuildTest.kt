@@ -4,8 +4,10 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import io.kotest.core.spec.style.FunSpec
@@ -23,6 +25,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import org.koin.dsl.module
 import java.io.File
@@ -35,7 +38,8 @@ import java.io.File
  * Each says why on stderr and exits with status 1, so a script that builds a list step by step
  * stops at the first step that did not take. The `create` wizard saves the draft after the scheme
  * step and after every provider; a save that fails stops it there, instead of asking for more input
- * that would not be saved either.
+ * that would not be saved either. `service add` stores a certificate given by a relative path by its
+ * absolute path, which `compile` finds whatever directory it runs in.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -195,6 +199,26 @@ class TrustedListBuildTest : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "No TSP named 'Missing TSP' in draft 'internal'"
+	}
+
+	test("service add stores a certificate given by a relative path as its absolute path") {
+		val added = slot<TrustServiceDraft>()
+		coEvery { manageTl.upsertService("internal", "Internal TSP", capture(added)) } returns Unit.right()
+
+		withRelativeFile("service.pem") { typed, stored ->
+			val result = Omnisign().test(
+				listOf(
+					"config", "tl", "build", "service", "add", "internal", "Internal TSP",
+					"--name", "Internal CA",
+					"--type-id", "http://uri.etsi.org/TrstSvc/Svctype/CA/QC",
+					"--status", "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted",
+					"--cert", typed,
+				),
+			)
+
+			result.statusCode shouldBe 0
+			added.captured.certificatePath shouldBe stored
+		}
 	}
 
 	test("service remove names a service the provider does not have, and exits non-zero") {

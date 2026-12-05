@@ -1,8 +1,11 @@
 package cz.pizavo.omnisign.commands.config.pkcs11
 
 import arrow.core.left
+import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.usecase.ManagePkcs11LibrariesUseCase
 import io.kotest.core.spec.style.FunSpec
@@ -14,14 +17,17 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
+import io.mockk.slot
 import org.koin.dsl.module
 
 /**
- * Behavioral tests for how the `config pkcs11` subcommands report a failure.
+ * Behavioral tests for how the `config pkcs11` subcommands report a failure, and for the path `add`
+ * stores.
  *
  * A provisioning script registers the middleware before it signs with a token, so a library that
  * could not be registered, listed or removed has to end the command with status 1, and say why on
- * stderr, rather than pass for a success.
+ * stderr, rather than pass for a success. A library given by a relative path is stored by its
+ * absolute path, which runs in other directories still find.
  */
 class ConfigPkcs11Test : FunSpec({
 
@@ -68,5 +74,18 @@ class ConfigPkcs11Test : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "No PKCS#11 library named 'safenet' is registered"
+	}
+
+	test("add stores a library given by a relative path as its absolute path, and shows that path") {
+		val registered = slot<CustomPkcs11Library>()
+		coEvery { managePkcs11.addLibrary(capture(registered)) } returns Unit.right()
+
+		withRelativeFile("libvendor.so") { typed, stored ->
+			val result = Omnisign().test(listOf("config", "pkcs11", "add", "--name", "vendor", "--path", typed))
+
+			result.statusCode shouldBe 0
+			registered.captured.path shouldBe stored
+			result.stdout shouldContain "Path: $stored"
+		}
 	}
 })

@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
@@ -18,9 +19,11 @@ import java.io.File
  *
  * The source may be an HTTPS URL or a `file://`-prefixed path to a locally compiled
  * TL XML.  An optional PEM/DER certificate can be supplied that the TL's own XML
- * signature must verify against; a TL that does not verify supplies no trust.  Without
- * one, the command warns that the signature will not be verified, and also that a
- * plain `http://` source can be changed on the way.  When [profile] is specified the
+ * signature must verify against; a TL that does not verify supplies no trust.  Its path
+ * is stored absolute ([toStoredPath]), as a local [source] is, so that the list is
+ * verified whatever directory OmniSign later runs in.  Without one, the command warns
+ * that the signature will not be verified, and also that a plain `http://` source can
+ * be changed on the way.  When [profile] is specified the
  * entry is stored inside that profile's validation config; otherwise it is stored in
  * the global config.
  */
@@ -57,7 +60,7 @@ class TrustedListAdder : CliktCommand(name = "add"), KoinComponent {
 		val tl = CustomTrustedListConfig(
 			name = name,
 			source = effectiveSource,
-			signingCertPath = signingCert?.toString()
+			signingCertPath = signingCert?.toStoredPath()
 		)
 		manageTl.addTrustedList(tl, profile).fold(
 			ifLeft = { failWith(it) },

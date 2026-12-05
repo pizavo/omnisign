@@ -31,6 +31,10 @@ refreshed. Without `--signing-cert` the list is used whatever its signature, so 
 it will not be verified, and, for an `http://` source, that anyone on the network path can change
 the certificates it lists.
 
+A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
+it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
+another directory, in the desktop app or in a scheduled renewal.
+
 ## `config tl list`
 
 List all registered custom trusted lists.
@@ -165,7 +169,7 @@ name, the state or the postal code.
 | `--name, -n <name>` | **(Required)** Human-readable name of the service                                                    |
 | `--type-id <uri>`   | **(Required)** Service type identifier URI (e.g. `http://uri.etsi.org/TrstSvc/Svctype/CA/QC`)        |
 | `--status <uri>`    | **(Required)** Service status URI (e.g. `http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted`) |
-| `--cert <path>`     | **(Required)** Path to the PEM or DER certificate representing the service                           |
+| `--cert <path>`     | **(Required)** Path to the PEM or DER certificate representing the service, stored as an absolute path |
 
 ### `compile` options
 

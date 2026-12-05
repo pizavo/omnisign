@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
@@ -15,6 +16,9 @@ import org.koin.core.component.inject
 
 /**
  * Add or replace a trust service under a TSP in a draft (non-interactive).
+ *
+ * The service's certificate is stored by its absolute path ([toStoredPath]), as the `create` wizard
+ * stores it, so that the draft compiles whatever directory `compile` later runs in.
  */
 class TrustedListBuildServiceAdd : CliktCommand(name = "add"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
@@ -38,7 +42,7 @@ class TrustedListBuildServiceAdd : CliktCommand(name = "add"), KoinComponent {
 	override fun help(context: Context): String = "Add or replace a trust service under a TSP in a draft"
 	
 	override fun run(): Unit = runBlocking {
-		manageTl.upsertService(draftName, tspName, TrustServiceDraft(serviceName, typeId, status, cert.toString()))
+		manageTl.upsertService(draftName, tspName, TrustServiceDraft(serviceName, typeId, status, cert.toStoredPath()))
 			.fold(
 				ifLeft = { failWith(it) },
 				ifRight = { echo("✅ Service '$serviceName' added to TSP '$tspName' in draft '$draftName'.") }
