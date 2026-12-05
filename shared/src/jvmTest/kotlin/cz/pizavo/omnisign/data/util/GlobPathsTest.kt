@@ -335,6 +335,14 @@ class GlobPathsTest : FunSpec({
 		globSelects(folderGlob, lookalike.toString()).shouldBeFalse()
 	}
 
+	test("selects only the file named with a star and a question mark through its path written as a glob")
+		.config(enabledIf = { !isWindows }) {
+			val file = ((base / "starred").createDirectories() / "a*b?.pdf").createFile()
+			val lookalike = (base / "starred" / "axbc.pdf").createFile()
+			globSelects(literalRenewalGlob(file.toString()), file.toString()).shouldBeTrue()
+			globSelects(literalRenewalGlob(file.toString()), lookalike.toString()).shouldBeFalse()
+		}
+
 	test("checks a path written as a glob as the path, whatever brackets its names hold") {
 		val folder = (base / "checked [1]").createDirectories()
 		val file = (folder / "a {b}.pdf").createFile()

@@ -1149,6 +1149,20 @@ class RenewBatchUseCaseTest : FunSpec({
         row.message shouldBe "the file does not exist or cannot be reached, so it was not checked"
     }
 
+    test("resolveGlobs takes only the file named with a star and a question mark through its path written as a glob")
+        .config(enabledIf = { !System.getProperty("os.name", "").startsWith("Windows") }) {
+            val dir = subDir("starred-literal")
+            val file = File(dir, "a*b?.pdf").also { it.createNewFile() }
+            File(dir, "axbc.pdf").createNewFile()
+            File(dir, "a-b-.pdf").createNewFile()
+            val uc = useCaseWith(baseConfig)
+
+            val resolved = uc.resolveGlobs(listOf(literalRenewalGlob(file.absolutePath))).shouldBeRight()
+
+            resolved.files shouldContainExactly listOf(file.absoluteFile)
+            resolved.unreachable.shouldBeEmpty()
+        }
+
     test("resolveGlobs takes the PDFs in a folder whose name holds brackets through a glob rooted in it") {
         val folder = subDir("Contracts [2026]")
         val inside = File(folder, "nda.pdf").also { it.createNewFile() }
