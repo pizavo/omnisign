@@ -245,6 +245,22 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun renewalJobNotFound(name: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_RENEWAL_JOB_NOT_FOUND, name))
 
+		/** A renewal job was given a blank name. */
+		fun renewalJobNameBlank(): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_RENEWAL_JOB_NAME_BLANK))
+
+		/** Renewal job [name] was given a renewal buffer of [days] days, where it needs at least one. */
+		fun renewalJobBufferDaysInvalid(name: String, days: Int): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(MessageKey.CONFIG_RENEWAL_JOB_BUFFER_DAYS_INVALID, name, days.toString())
+			)
+
+		/** Renewal job [name] was told to keep [count] backups, where it needs zero or more. */
+		fun renewalJobBackupsInvalid(name: String, count: Int): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(MessageKey.CONFIG_RENEWAL_JOB_BACKUPS_INVALID, name, count.toString())
+			)
+
 		/** No PKCS#11 library named [name] is registered. */
 		fun pkcs11LibraryNotFound(name: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_PKCS11_LIBRARY_NOT_FOUND, name))

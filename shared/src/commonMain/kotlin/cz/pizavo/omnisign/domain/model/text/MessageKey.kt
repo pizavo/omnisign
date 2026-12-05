@@ -309,6 +309,15 @@ enum class MessageKey {
 	/** No renewal job with the requested name exists (arg: name). */
 	CONFIG_RENEWAL_JOB_NOT_FOUND,
 
+	/** A renewal job was given a blank name (no args). */
+	CONFIG_RENEWAL_JOB_NAME_BLANK,
+
+	/** A renewal job was given a renewal buffer under one day (args: name, days). */
+	CONFIG_RENEWAL_JOB_BUFFER_DAYS_INVALID,
+
+	/** A renewal job was given a negative number of backups to keep (args: name, count). */
+	CONFIG_RENEWAL_JOB_BACKUPS_INVALID,
+
 	/** No PKCS#11 library with the requested name is registered (arg: name). */
 	CONFIG_PKCS11_LIBRARY_NOT_FOUND,
 
