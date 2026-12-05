@@ -115,8 +115,14 @@ class DssSigningRepository(
 	 * is past its expiration date under a FAIL level, and once the key is known when the hash an
 	 * EdDSA key's curve fixes is; under a WARN level, either signs with a warning instead.
 	 *
-	 * Fails with [ConfigurationError.InvalidConfiguration] before any key is looked up when a
-	 * timestamp is to be added and [TimestampHashAlgorithmGuard] refuses the hash algorithm the
+	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
+	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
+	 * sets one up, and every higher level carries one. At such a level, signing fails with
+	 * [SigningError.InvalidParameters] before any key is looked up when [SigningParameters.addTimestamp]
+	 * is `false`, and with [SigningError.TimestampError] when no timestamp server is configured.
+	 *
+	 * Fails with [ConfigurationError.InvalidConfiguration] before any key is looked up when the
+	 * level carries a timestamp and [TimestampHashAlgorithmGuard] refuses the hash algorithm the
 	 * timestamp server is set to: it is disabled, or past its expiration date under a FAIL level.
 	 * Under a WARN level the document is signed with a warning instead. Every timestamp the signature
 	 * gets digests with that algorithm.
