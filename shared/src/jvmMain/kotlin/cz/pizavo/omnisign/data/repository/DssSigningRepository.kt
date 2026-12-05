@@ -166,7 +166,15 @@ class DssSigningRepository(
 			val signingWarnings = mutableListOf<String>()
 			expiredHashError(effectiveHash, resolvedConfig, signingWarnings)?.let { return it.left() }
 
-			val requiresTimestamp = parameters.addTimestamp || effectiveLevel != SignatureLevel.PADES_BASELINE_B
+			val requiresTimestamp = effectiveLevel != SignatureLevel.PADES_BASELINE_B
+			if (requiresTimestamp && !parameters.addTimestamp) {
+				return SigningError.InvalidParameters(
+					text = LocalizableText.Literal(
+						"A signature at level ${effectiveLevel.name} carries an RFC 3161 timestamp, so it cannot be " +
+								"made without one. Sign at level PADES_BASELINE_B to leave the timestamp out."
+					)
+				).left()
+			}
 			if (requiresTimestamp && resolvedConfig.timestampServer == null) {
 				return SigningError.TimestampError(
 					text = LocalizableText.Literal(
@@ -211,7 +219,6 @@ class DssSigningRepository(
 				val (service, verifier, tlWarnings) = buildSigningService(
 					resolvedConfig,
 					dssSignatureLevel,
-					parameters.addTimestamp,
 					statusAlert
 				)
 				signingWarnings += tlWarnings
@@ -552,6 +559,9 @@ class DssSigningRepository(
 	/**
 	 * Build a [PAdESService] wired with a certificate verifier, PDF factory, and optional TSA.
 	 *
+	 * The TSA is wired in only above PAdES-BASELINE-B: a B-B signature carries no timestamp, so DSS
+	 * would never contact it.
+	 *
 	 * Uses [DssServiceFactory.buildSigningCertificateVerifier], which loads EU LOTL and custom
 	 * trusted-list sources together with the directly-trusted certificates resolved from the
 	 * [TrustStore] for the active scope, so that TSA and certificate chains are properly trusted.
@@ -563,7 +573,6 @@ class DssSigningRepository(
 	private suspend fun buildSigningService(
 		resolvedConfig: ResolvedConfig,
 		signatureLevel: DssSignatureLevel,
-		addTimestamp: Boolean,
 		statusAlert: CollectingStatusAlert,
 	): SigningService {
 		val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { emptyList() }
@@ -574,7 +583,7 @@ class DssSigningRepository(
 		val service = PAdESService(cv).apply {
 			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 			resolvedConfig.timestampServer
-				?.takeIf { addTimestamp || signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
+				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { setTspSource(dssServiceFactory.buildTspSource(it)) }
 		}
 		return SigningService(service, cv, tlWarnings.map { it.english() })

@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.cli.resolveSecretOption
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
@@ -92,7 +93,8 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 	
 	private val noTimestamp by option(
 		"--no-timestamp",
-		help = "Omit the RFC 3161 timestamp from the signature (produces B-B instead of B-T or higher)"
+		help = "Sign without an RFC 3161 timestamp, at PADES_BASELINE_B whatever level the configuration " +
+				"names. Refused with a --signature-level above PADES_BASELINE_B."
 	).flag(default = false)
 	
 	private val profile by option(
@@ -153,6 +155,13 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 						"or --keystore <file> for a PKCS#12 keystore."
 			)
 		}
+		val requestedLevel = configOverrides.signatureLevel
+		if (noTimestamp && requestedLevel != null && requestedLevel != SignatureLevel.PADES_BASELINE_B) {
+			failWithUsageError(
+				"--no-timestamp signs at PADES_BASELINE_B, the only level without a timestamp, " +
+						"so it cannot be combined with --signature-level $requestedLevel."
+			)
+		}
 		val visibleSignatureParameters = buildVisibleSignatureParameters()
 
 		val resolvedConfig = configRepository.profileForRun(profile)
@@ -194,7 +203,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			keystoreFile = keystore?.toAbsolutePath()?.toString(),
 			keystorePassword = resolvedKeystorePassword,
 			hashAlgorithm = resolvedConfig.hashAlgorithm,
-			signatureLevel = resolvedConfig.signatureLevel,
+			signatureLevel = if (noTimestamp) SignatureLevel.PADES_BASELINE_B else resolvedConfig.signatureLevel,
 			reason = reason,
 			location = location,
 			contactInfo = contact,
