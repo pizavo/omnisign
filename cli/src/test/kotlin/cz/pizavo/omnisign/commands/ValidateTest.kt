@@ -37,6 +37,15 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
 import kotlin.time.Instant
@@ -195,6 +204,51 @@ class ValidateTest : FunSpec({
 		
 		result.output shouldContain "\"success\""
 		result.output shouldContain "File not a PDF"
+		result.statusCode shouldBe 1
+	}
+
+	test("validate --json writes every key of the envelope and the report, also those empty, false or null") {
+		val input = tmpFile("bare.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+		val result = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
+
+		val output = Json.parseToJsonElement(result.stdout).jsonObject
+		output.keys shouldBe setOf("success", "report", "rawReportPath", "error")
+		output["rawReportPath"] shouldBe JsonNull
+		output["error"] shouldBe JsonNull
+		val report = output.getValue("report").jsonObject
+		report["tlWarnings"] shouldBe JsonArray(emptyList())
+		report["timestamps"] shouldBe JsonArray(emptyList())
+		report["overallTrustTier"] shouldBe JsonNull
+		val signature = report.getValue("signatures").jsonArray.single().jsonObject
+		signature["euLotlBacked"] shouldBe JsonPrimitive(false)
+		signature["subIndication"] shouldBe JsonNull
+		signature["errors"] shouldBe JsonArray(emptyList())
+		val certificate = signature.getValue("certificate").jsonObject
+		certificate["isQualified"] shouldBe JsonPrimitive(false)
+		certificate["chain"] shouldBe JsonArray(emptyList())
+		result.statusCode shouldBe 0
+	}
+
+	test("validate --json writes every key of a failure, with null for the report and the error's empty parts") {
+		val input = tmpFile("bare-bad.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns ValidationError.ValidationFailed(
+			text = LocalizableText.Literal("File not a PDF"),
+		).left()
+
+		val result = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("report", JsonNull)
+			put("rawReportPath", JsonNull)
+			putJsonObject("error") {
+				put("message", "File not a PDF")
+				put("details", JsonNull)
+				put("cause", JsonNull)
+			}
+		}
 		result.statusCode shouldBe 1
 	}
 

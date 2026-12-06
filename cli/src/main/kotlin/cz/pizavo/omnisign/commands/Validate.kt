@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonValidationResult
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
@@ -28,7 +29,6 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -101,7 +101,7 @@ class Validate : CliktCommand(
 		if (resolvedConfigResult.isLeft()) {
 			val error = resolvedConfigResult.leftOrNull()!!
 			if (output.json) {
-				echo(Json.encodeToString(JsonValidationResult(
+				echo(cliJson.encodeToString(JsonValidationResult(
 					success = false,
 					error = error.toJsonError()
 						.copy(message = "Configuration Error: ${error.message}")
@@ -124,7 +124,7 @@ class Validate : CliktCommand(
 		validateUseCase(parameters).fold(
 			ifLeft = { error ->
 				if (output.json) {
-					echo(Json.encodeToString(JsonValidationResult(
+					echo(cliJson.encodeToString(JsonValidationResult(
 						success = false,
 						error = error.toJsonError()
 					)))
@@ -135,7 +135,7 @@ class Validate : CliktCommand(
 			ifRight = { report ->
 				val rawPath = reportOut?.toAbsolutePath()?.toString()
 				if (output.json) {
-					echo(Json.encodeToString(report.toJsonResult(rawReportPath = rawPath)))
+					echo(cliJson.encodeToString(report.toJsonResult(rawReportPath = rawPath)))
 				} else {
 					printValidationReport(report, parameters, resolvedConfig)
 					reportOut?.let {

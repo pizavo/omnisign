@@ -20,6 +20,12 @@ import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.koin.dsl.module
 
 /**
@@ -135,6 +141,69 @@ class RenewTest : FunSpec({
 
 		result.output shouldContain "\"success\""
 		result.output shouldContain "\"renewed\":1"
+		result.statusCode shouldBe 0
+	}
+
+	test("--json writes every key of the run, its jobs and its files, also those zero, false, empty or null") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns RenewBatchResult(
+			checked = 1, renewed = 1, skipped = 0, errors = 0,
+			jobs = listOf(
+				RenewJobResult(
+					name = "daily",
+					renewed = 1,
+					files = listOf(RenewFileStatus("/tmp/ok.pdf", RenewFileStatus.Status.RENEWED)),
+				),
+			),
+		)
+
+		val result = Omnisign().test(listOf("--json", "renew"))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			put("checked", 1)
+			put("renewed", 1)
+			put("skipped", 0)
+			put("errors", 0)
+			put("unrecoverable", 0)
+			put("dryRun", false)
+			put("alreadyRunning", false)
+			putJsonArray("jobs") {
+				addJsonObject {
+					put("name", "daily")
+					putJsonArray("files") {
+						addJsonObject {
+							put("path", "/tmp/ok.pdf")
+							put("status", "RENEWED")
+							put("message", JsonNull)
+							putJsonArray("warnings") {}
+							put("reason", JsonNull)
+						}
+					}
+				}
+			}
+			put("error", JsonNull)
+		}
+		result.statusCode shouldBe 0
+	}
+
+	test("--json reports a run already in progress with every key, alreadyRunning among them") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns
+			RenewBatchResult(alreadyRunning = true)
+
+		val result = Omnisign().test(listOf("--json", "renew"))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			put("checked", 0)
+			put("renewed", 0)
+			put("skipped", 0)
+			put("errors", 0)
+			put("unrecoverable", 0)
+			put("dryRun", false)
+			put("alreadyRunning", true)
+			putJsonArray("jobs") {}
+			put("error", JsonNull)
+		}
 		result.statusCode shouldBe 0
 	}
 

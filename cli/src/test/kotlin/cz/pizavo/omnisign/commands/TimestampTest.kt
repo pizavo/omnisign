@@ -32,6 +32,12 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
 import kotlin.io.path.fileSize
@@ -162,6 +168,53 @@ class TimestampTest : FunSpec({
 
 		result.output shouldContain "\"success\""
 		result.output shouldContain "Extension not possible"
+		result.statusCode shouldBe 1
+	}
+
+	test("timestamp --json writes every key, also the empty warning lists and the null error") {
+		val input = tmpFile("input-keys.pdf")
+		val output = tmpFile("output-keys.pdf")
+
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-LTA",
+		).right()
+
+		val result = Omnisign().test(listOf("--json", "timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			put("outputFile", output.absolutePath)
+			put("newLevel", "PAdES-BASELINE-LTA")
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			put("error", JsonNull)
+		}
+		result.statusCode shouldBe 0
+	}
+
+	test("timestamp --json writes every key of a failure, with null for the extended document's") {
+		val input = tmpFile("input-keys-bad.pdf")
+		val output = tmpFile("output-keys-bad.pdf")
+
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.ExtensionFailed(
+			text = LocalizableText.Literal("Extension not possible"),
+		).left()
+
+		val result = Omnisign().test(listOf("--json", "timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("newLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Extension not possible")
+				put("details", JsonNull)
+				put("cause", JsonNull)
+			}
+		}
 		result.statusCode shouldBe 1
 	}
 

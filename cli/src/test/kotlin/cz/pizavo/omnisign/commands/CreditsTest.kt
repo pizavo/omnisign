@@ -14,6 +14,8 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.koin.dsl.module
 
 /**
@@ -61,6 +63,17 @@ class CreditsTest : FunSpec({
 		body.license shouldBe "AGPL-3.0-or-later"
 		body.source shouldBe "https://github.com/pizavo/omnisign"
 		body.poweredBy shouldBe "OmniSign"
+	}
+
+	test("--json writes the licence, source, notices and product keys, though they hold their defaults") {
+		every { creditsReader.read("cli") } returns packagedComponents
+
+		val result = Omnisign().test(listOf("--json", "credits"))
+
+		val body = Json.parseToJsonElement(result.stdout).jsonObject
+		body.keys shouldBe setOf("components", "license", "source", "notices", "poweredBy")
+		body.getValue("license").jsonPrimitive.content shouldBe "AGPL-3.0-or-later"
+		body.getValue("poweredBy").jsonPrimitive.content shouldBe "OmniSign"
 	}
 
 	test("a package assembled without its credits data fails loudly") {

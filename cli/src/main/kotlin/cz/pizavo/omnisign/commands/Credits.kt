@@ -6,11 +6,11 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.requireObject
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
 import cz.pizavo.omnisign.cli.OutputConfig
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.legal.OMNISIGN_SOURCE_URL
 import cz.pizavo.omnisign.legal.THIRD_PARTY_NOTICES_URL
 import cz.pizavo.omnisign.legal.ThirdPartyComponent
 import cz.pizavo.omnisign.legal.ThirdPartyCreditsReader
-import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -19,12 +19,6 @@ private const val CLI_SURFACE = "cli"
 
 /** Width of the banner rules framing the listing, matching the other informational commands. */
 private const val RULE_WIDTH = 63
-
-/**
- * Writer that keeps the defaulted fields of [CreditsResponse], which carry the licence,
- * source and notice locations a consumer of `--json` is reading this command for.
- */
-private val CreditsJson = Json { encodeDefaults = true }
 
 /**
  * CLI subcommand that lists every third-party component this package distributes.
@@ -54,7 +48,7 @@ class Credits : CliktCommand(name = "credits"), KoinComponent {
 		val components = creditsReader.read(CLI_SURFACE)
 
 		if (output.json) {
-			echo(CreditsJson.encodeToString(CreditsResponse(components = components)))
+			echo(cliJson.encodeToString(CreditsResponse(components = components)))
 		} else if (components.isNotEmpty()) {
 			printCredits(components)
 		}

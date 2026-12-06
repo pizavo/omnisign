@@ -23,11 +23,11 @@ data class JsonValidationReport(
     val documentName: String,
     val validationTime: String,
     val overallResult: String,
-    val overallTrustTier: String? = null,
-    val signatures: List<JsonSignatureReport> = emptyList(),
-    val timestamps: List<JsonTimestampReport> = emptyList(),
-    val summary: JsonValidationSummary? = null,
-    val tlWarnings: List<String> = emptyList(),
+    val overallTrustTier: String?,
+    val signatures: List<JsonSignatureReport>,
+    val timestamps: List<JsonTimestampReport>,
+    val summary: JsonValidationSummary?,
+    val tlWarnings: List<String>,
 )
 
 /**
@@ -57,24 +57,24 @@ data class JsonValidationReport(
 data class JsonSignatureReport(
     val signatureId: String,
     val indication: String,
-    val subIndication: String? = null,
+    val subIndication: String?,
     val signedBy: String,
     val signatureLevel: String,
     val signatureTime: String,
-    val qualification: String? = null,
-    val trustTier: String? = null,
-    val euLotlBacked: Boolean = false,
-    val hashAlgorithm: String? = null,
-    val encryptionAlgorithm: String? = null,
+    val qualification: String?,
+    val trustTier: String?,
+    val euLotlBacked: Boolean,
+    val hashAlgorithm: String?,
+    val encryptionAlgorithm: String?,
     val certificate: JsonCertificateReport,
-    val revocations: List<JsonRevocationReport> = emptyList(),
-    val errors: List<String> = emptyList(),
-    val warnings: List<String> = emptyList(),
-    val infos: List<String> = emptyList(),
-    val qualificationErrors: List<String> = emptyList(),
-    val qualificationWarnings: List<String> = emptyList(),
-    val qualificationInfos: List<String> = emptyList(),
-    val timestamps: List<JsonTimestampReport> = emptyList(),
+    val revocations: List<JsonRevocationReport>,
+    val errors: List<String>,
+    val warnings: List<String>,
+    val infos: List<String>,
+    val qualificationErrors: List<String>,
+    val qualificationWarnings: List<String>,
+    val qualificationInfos: List<String>,
+    val timestamps: List<JsonTimestampReport>,
 )
 
 /**
@@ -99,11 +99,11 @@ data class JsonCertificateReport(
     val serialNumber: String,
     val validFrom: String,
     val validTo: String,
-    val keyUsages: List<String> = emptyList(),
-    val isQualified: Boolean = false,
-    val publicKeyAlgorithm: String? = null,
-    val sha256Fingerprint: String? = null,
-    val chain: List<JsonCertificateChainLink> = emptyList(),
+    val keyUsages: List<String>,
+    val isQualified: Boolean,
+    val publicKeyAlgorithm: String?,
+    val sha256Fingerprint: String?,
+    val chain: List<JsonCertificateChainLink>,
 )
 
 /**
@@ -120,11 +120,11 @@ data class JsonCertificateReport(
  */
 @Serializable
 data class JsonCertificateChainLink(
-    val commonName: String? = null,
+    val commonName: String?,
     val subjectDN: String,
-    val selfSigned: Boolean = false,
-    val trustedVia: List<JsonTrustSource> = emptyList(),
-    val details: List<JsonCertificateDetailSection> = emptyList(),
+    val selfSigned: Boolean,
+    val trustedVia: List<JsonTrustSource>,
+    val details: List<JsonCertificateDetailSection>,
 )
 
 /**
@@ -137,7 +137,7 @@ data class JsonCertificateChainLink(
 @Serializable
 data class JsonTrustSource(
     val type: String,
-    val name: String? = null,
+    val name: String?,
 )
 
 /**
@@ -149,7 +149,7 @@ data class JsonTrustSource(
 @Serializable
 data class JsonCertificateDetailSection(
     val title: String,
-    val fields: List<JsonCertificateField> = emptyList(),
+    val fields: List<JsonCertificateField>,
 )
 
 /**
@@ -190,13 +190,13 @@ data class JsonRevocationReport(
     val embedded: Boolean,
     val sealedByTimestamp: Boolean,
     val origin: String,
-    val sourceUrl: String? = null,
-    val producedAt: String? = null,
-    val thisUpdate: String? = null,
-    val nextUpdate: String? = null,
-    val revocationDate: String? = null,
-    val reason: String? = null,
-    val accepted: Boolean? = null,
+    val sourceUrl: String?,
+    val producedAt: String?,
+    val thisUpdate: String?,
+    val nextUpdate: String?,
+    val revocationDate: String?,
+    val reason: String?,
+    val accepted: Boolean?,
 )
 
 /**
@@ -221,15 +221,15 @@ data class JsonTimestampReport(
     val timestampId: String,
     val type: String,
     val indication: String,
-    val subIndication: String? = null,
+    val subIndication: String?,
     val productionTime: String,
-    val qualification: String? = null,
-    val tsaSubjectDN: String? = null,
-    val euLotlBacked: Boolean = false,
-    val errors: List<String> = emptyList(),
-    val warnings: List<String> = emptyList(),
-    val infos: List<String> = emptyList(),
-    val chain: List<JsonCertificateChainLink> = emptyList(),
+    val qualification: String?,
+    val tsaSubjectDN: String?,
+    val euLotlBacked: Boolean,
+    val errors: List<String>,
+    val warnings: List<String>,
+    val infos: List<String>,
+    val chain: List<JsonCertificateChainLink>,
 )
 
 /**

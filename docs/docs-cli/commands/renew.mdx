@@ -224,6 +224,10 @@ omnisign --json renew
 ```
 
 Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`, `unrecoverable`,
-`dryRun`, `jobs` and an optional `error`. Each per-file entry in `jobs` carries `path`, `status`,
-`message`, `warnings`, and a `reason` naming the preservation gap it relates to (`BELOW_LT`,
-`LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`).
+`dryRun`, `alreadyRunning`, `jobs` and `error`. Every key is always there, as `0`, `false`, `[]` or
+`null` when there is nothing to report: `error` is `null` unless the run failed, and
+`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing.
+`jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
+`path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
+(`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
+`null`.

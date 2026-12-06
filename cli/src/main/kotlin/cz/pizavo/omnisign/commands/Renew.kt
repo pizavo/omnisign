@@ -11,12 +11,12 @@ import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonRenewalFileResult
 import cz.pizavo.omnisign.cli.json.JsonRenewalJobResult
 import cz.pizavo.omnisign.cli.json.JsonRenewalResult
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.data.service.RenewalNotifier
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -58,7 +58,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		if (result == null) {
 			if (output.json) {
 				echo(
-					Json.encodeToString(
+					cliJson.encodeToString(
 						JsonRenewalResult(
 							success = false,
 							error = JsonError(message = "Renewal job '$jobName' not found.")
@@ -73,7 +73,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 
 		if (result.alreadyRunning) {
 			if (output.json) {
-				echo(Json.encodeToString(JsonRenewalResult(success = true, alreadyRunning = true)))
+				echo(cliJson.encodeToString(JsonRenewalResult(success = true, alreadyRunning = true)))
 			} else {
 				echo("⏳ Another renewal run is already in progress — skipping.")
 			}
@@ -84,7 +84,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		if (result.lockError != null) {
 			if (output.json) {
 				echo(
-					Json.encodeToString(
+					cliJson.encodeToString(
 						JsonRenewalResult(
 							success = false,
 							error = JsonError(message = "Could not acquire the renewal lock: ${result.lockError}"),
@@ -101,7 +101,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		if (result.configError != null) {
 			if (output.json) {
 				echo(
-					Json.encodeToString(
+					cliJson.encodeToString(
 						JsonRenewalResult(
 							success = false,
 							error = JsonError(message = "Renewal did not start: ${result.configError}"),
@@ -117,7 +117,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 
 		if (result.jobs.isEmpty()) {
 			if (output.json) {
-				echo(Json.encodeToString(JsonRenewalResult(success = true, dryRun = dryRun)))
+				echo(cliJson.encodeToString(JsonRenewalResult(success = true, dryRun = dryRun)))
 			} else {
 				echo("No renewal jobs configured. Use `omnisign schedule job add` to add one.")
 			}
@@ -136,7 +136,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 	private fun printResults(result: RenewBatchResult) {
 		if (output.json) {
 			echo(
-				Json.encodeToString(
+				cliJson.encodeToString(
 					JsonRenewalResult(
 						success = result.success,
 						checked = result.checked,

@@ -132,9 +132,11 @@ found two problems.
 
 Commands that support `--json` write the same error through `error.toJsonError()` instead of the
 three `echo` calls, so the machine-readable output carries the details and cause too rather than
-just the headline. Where the JSON needs a prefix the human output gets from a literal — `Validate`
-distinguishes a configuration failure from a validation one — add it with
-`.copy(message = "Configuration Error: ${error.message}")` rather than by hand-building the object.
+just the headline. They encode it, and every other result, with `cliJson`, which writes a property
+that holds its default too, so each key a command documents is in every run's output. Where the
+JSON needs a prefix the human output gets from a literal — `Validate` distinguishes a configuration
+failure from a validation one — add it with `.copy(message = "Configuration Error: ${error.message}")`
+rather than by hand-building the object.
 
 ## A new API route
 

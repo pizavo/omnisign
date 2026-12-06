@@ -19,6 +19,14 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import kotlin.time.Instant
 
@@ -116,6 +124,63 @@ class CertificatesListTest : FunSpec({
 
 		result.output shouldContain "\"success\""
 		result.output shouldContain "Token error"
+		result.statusCode shouldBe 1
+	}
+
+	test("--json writes every key, with null for what a certificate or a token warning does not state") {
+		coEvery { signingRepository.listAvailableCertificates() } returns CertificateDiscoveryResult(
+			certificates = listOf(cert("json-cert")),
+			tokenWarnings = listOf(
+				TokenDiscoveryWarning("t1", "Smart Card", LocalizableText.Literal("Access denied")),
+			),
+		).right()
+
+		val result = Omnisign().test(listOf("--json", "certificates", "list"))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			putJsonArray("certificates") {
+				addJsonObject {
+					put("alias", "json-cert")
+					put("subjectDN", "CN=json-cert")
+					put("issuerDN", "CN=CA")
+					put("validFrom", "2024-01-01T00:00:00Z")
+					put("validTo", "2027-01-01T00:00:00Z")
+					put("tokenType", "FILE")
+					putJsonArray("keyUsages") { add("digitalSignature") }
+					put("isQualified", JsonNull)
+					put("isQscd", JsonNull)
+				}
+			}
+			putJsonArray("tokenWarnings") {
+				addJsonObject {
+					put("tokenId", "t1")
+					put("tokenName", "Smart Card")
+					put("message", "Access denied")
+					put("details", JsonNull)
+				}
+			}
+			put("error", JsonNull)
+		}
+		result.statusCode shouldBe 0
+	}
+
+	test("--json writes every key of a failure, with empty lists and null for the error's empty parts") {
+		coEvery { signingRepository.listAvailableCertificates() } returns
+			SigningError.TokenAccessError(text = LocalizableText.Literal("Token error")).left()
+
+		val result = Omnisign().test(listOf("--json", "certificates", "list"))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			putJsonArray("certificates") {}
+			putJsonArray("tokenWarnings") {}
+			putJsonObject("error") {
+				put("message", "Token error")
+				put("details", JsonNull)
+				put("cause", JsonNull)
+			}
+		}
 		result.statusCode shouldBe 1
 	}
 })
