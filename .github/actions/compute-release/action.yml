@@ -72,6 +72,27 @@ runs:
           --include-path 'gradle.properties'
         )
 
+        # Root files the artifacts carry: every component bundles the licence and
+        # notice files, the CLI's and the desktop app's installers carry their icons,
+        # and the web bundle the npm packages its lockfile pins.
+        cliff_args+=(
+          --include-path 'LICENSE.md'
+          --include-path 'NOTICE.md'
+          --include-path 'THIRD-PARTY.md'
+          --include-path 'licenses/**'
+        )
+        case "$TAG_PREFIX" in
+          cli)
+            cliff_args+=(--include-path 'assets/icons/omnisign-logo-cli.*')
+            ;;
+          desktop)
+            cliff_args+=(--include-path 'assets/icons/omnisign-logo.*' --include-path 'assets/icons/omnisign-logo-512.png')
+            ;;
+          web)
+            cliff_args+=(--include-path 'kotlin-js-store/**')
+            ;;
+        esac
+
         # Tests never ship, so a test-only change is not release news.
         cliff_args+=(
           --exclude-path 'shared/src/commonTest/**'

@@ -1,12 +1,12 @@
 name: 'Detect relevant changes'
-description: 'Outputs relevant=true when a PR or push touched the component, the shared core, or build infra (or the given paths instead); workflow_dispatch is always relevant.'
+description: 'Outputs relevant=true when a PR or push touched the component, the shared core, the build infra or the root files the artifacts carry (or the given paths instead), the workflow that runs this action, or this action itself; workflow_dispatch is always relevant.'
 
 inputs:
   module-path:
     description: 'Primary module directory for this component (cli, server, composeApp). Ignored when paths is set.'
     required: false
   paths:
-    description: 'Git pathspecs, one per line, to check instead of the module, the shared core and build infra, for a component outside the Gradle build such as the docs.'
+    description: 'Git pathspecs, one per line, to check instead of the module, the shared core, the build infra and the root files the artifacts carry, for a check outside the component builds such as the docs. The workflow that runs this action and the action itself are checked either way.'
     required: false
 
 outputs:
@@ -45,7 +45,18 @@ runs:
         else
           # `:(glob)` keeps the *.gradle.kts match root-only (mirrors the on.push paths filter).
           specs=("${MODULE_PATH}/" 'shared/' 'gradle/' ':(glob)*.gradle.kts' 'gradle.properties')
+          # Every build runs the Gradle wrapper and the setup action, and the builds read
+          # or bundle the Wasm npm lockfile, the icons, and the licence and notice files.
+          specs+=('gradlew' 'gradlew.bat' '.github/actions/setup-gradle/' 'kotlin-js-store/' 'assets/')
+          specs+=('licenses/' 'LICENSE.md' 'NOTICE.md' 'THIRD-PARTY.md')
         fi
+        # Whatever the list, a change to this action or to the workflow that runs it is
+        # checked by that workflow. GITHUB_WORKFLOW_REF reads
+        # <owner>/<repo>/.github/workflows/<file>@<ref>.
+        specs+=('.github/actions/detect-changes/')
+        workflow_file="${GITHUB_WORKFLOW_REF#"${GITHUB_REPOSITORY}/"}"
+        workflow_file="${workflow_file%%@*}"
+        if [ -n "$workflow_file" ]; then specs+=("$workflow_file"); fi
         # `|| true` so an empty diff doesn't trip the action's set -eo pipefail.
         changed=$(git diff --name-only "$base" "$head" -- "${specs[@]}" || true)
         if [ -n "$changed" ]; then

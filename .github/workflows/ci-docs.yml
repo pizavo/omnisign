@@ -23,7 +23,6 @@ jobs:
           paths: |
             docs/
             composeApp/src/commonMain/composeResources/drawable/
-            .github/workflows/ci-docs.yml
             .github/actions/setup-docs/
 
       - uses: ./.github/actions/setup-docs

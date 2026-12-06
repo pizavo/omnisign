@@ -9,6 +9,17 @@ on:
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - 'kotlin-js-store/**'
+      - 'assets/**'
+      - 'licenses/**'
+      - 'LICENSE.md'
+      - 'NOTICE.md'
+      - 'THIRD-PARTY.md'
+      - '.github/actions/setup-gradle/**'
+      - '.github/actions/detect-changes/**'
+      - '.github/workflows/ci-server.yml'
   pull_request:
     branches: [main]
   workflow_dispatch:

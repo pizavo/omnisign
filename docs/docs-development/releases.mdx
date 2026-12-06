@@ -10,36 +10,46 @@ commit history rather than from a file anyone edits.
 
 ## Which CI runs on your change
 
-Each component has a workflow that triggers on its own paths, and the docs have two:
+Each component has a workflow that triggers on its own paths, the coding conventions have one, and
+the docs have two:
 
-| Workflow          | Runs when you touch                                                            |
-|-------------------|--------------------------------------------------------------------------------|
-| `ci-cli.yml`      | `cli/**`, `shared/**`, `gradle/**`, `*.gradle.kts`, `gradle.properties`        |
-| `ci-desktop.yml`  | `composeApp/**`, `shared/**`, `gradle/**`, `*.gradle.kts`, `gradle.properties` |
-| `ci-server.yml`   | `server/**`, `shared/**`, `gradle/**`, `*.gradle.kts`, `gradle.properties`     |
-| `ci-web.yml`      | `composeApp/**`, `shared/**`, `gradle/**`, `*.gradle.kts`, `gradle.properties` |
-| `ci-docs.yml`     | `docs/**`, the app's drawables, `ci-docs.yml`, `setup-docs`, in pull requests  |
-| `deploy-docs.yml` | `docs/**` and any module's `src/**`, on `main`                                 |
+| Workflow             | Runs when you touch                                                            |
+|----------------------|--------------------------------------------------------------------------------|
+| `ci-cli.yml`         | `cli/**` and the common paths below                                            |
+| `ci-desktop.yml`     | `composeApp/**` and the common paths below                                     |
+| `ci-server.yml`      | `server/**` and the common paths below                                         |
+| `ci-web.yml`         | `composeApp/**` and the common paths below                                     |
+| `ci-conventions.yml` | any `.kt` file, `konsistTest/**`, the Gradle build and wrapper, `setup-gradle` |
+| `ci-docs.yml`        | `docs/**`, the app's drawables, `setup-docs`, in pull requests                 |
+| `deploy-docs.yml`    | `docs/**` and any module's `src/**`, on `main`                                 |
+
+The common paths are the shared core, `shared/**`; the Gradle build, `gradle/**`, the root
+`*.gradle.kts`, `gradle.properties`, and the wrapper scripts `gradlew` and `gradlew.bat`; the
+`setup-gradle` action every build runs; and the root files the artifacts carry or the builds read:
+`LICENSE.md`, `NOTICE.md`, `THIRD-PARTY.md`, `licenses/**`, the icons in `assets/**`, and the Wasm
+npm lockfile in `kotlin-js-store/**`. Every `ci-*.yml` workflow also runs when its own file or the
+`detect-changes` action changes, so a pull request that changes how a check runs also runs it.
 
 Two facts fall out of that table, and they explain most of the surprises:
 
-- The `shared` and `gradle` directories appear in *every* component's list. A one-line change to
-`shared` builds and tests all four.
+- The common paths appear in *every* component's list. A one-line change to `shared`, or to a
+licence file, builds and tests all four.
 - The `composeApp` directory appears in *two* of them. Desktop and web are built from the same module.
 
-For the four component workflows, those paths filter **pushes to `main`** only. The pull-request
-trigger has *no* path filter: all five `ci-*.yml` workflows declare `pull_request: branches: [main]`
-without one, plus `workflow_dispatch`, so every pull request starts all five. `ci-docs.yml` has no
-push trigger, since `deploy-docs.yml` builds the site on `main`, and `deploy-docs.yml` in turn has
-no pull-request trigger.
+For the four component workflows and `ci-conventions.yml`, those paths filter **pushes to `main`**
+only. The pull-request trigger has *no* path filter: all six `ci-*.yml` workflows declare
+`pull_request: branches: [main]` without one, plus `workflow_dispatch`, so every pull request starts
+all six. `ci-docs.yml` has no push trigger, since `deploy-docs.yml` builds the site on `main`, and
+`deploy-docs.yml` in turn has no pull-request trigger.
 
 A composite action, `detect-changes`, checks the same paths at the job level, so a workflow that is
 triggered can still skip its build when nothing relevant moved. `workflow_dispatch` is always relevant.
-A component workflow gives the action its module, and the action adds `shared`, `gradle`, the root
-build scripts, and `gradle.properties`. `ci-docs.yml` passes its own list through the action's
-`paths` input instead, because the site is not part of the Gradle build. That list includes
+A component workflow gives the action its module, and the action adds the common paths.
+`ci-conventions.yml` and `ci-docs.yml` pass their own lists through the action's `paths` input
+instead, since neither builds a component. The docs' list includes
 `composeApp/src/commonMain/composeResources/drawable/`, whose SVGs `docs/scripts/generate-icons.mjs`
-turns into the site's icon components.
+turns into the site's icon components. Whichever list it checks, the action adds itself and the
+workflow that runs it, which it reads from `GITHUB_WORKFLOW_REF`.
 
 On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
 them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
@@ -84,7 +94,8 @@ version. Which commit types reach the notes is listed in
 [Contributing](contributing.mdx#commit-messages-are-the-release-notes). What matters here is **how the
 commits are scoped to a component**. A commit belongs to a component when it changes at least one
 file that matches one of the component's include paths and none of its exclude paths. The include
-paths are the component's module, the shared core, and the build infrastructure:
+paths are the component's module, the shared core, the build infrastructure, and the root files
+every component's artifacts carry:
 
 ```bash
 --include-path "${MODULE_PATH}/**" \
@@ -92,14 +103,23 @@ paths are the component's module, the shared core, and the build infrastructure:
 --include-path 'gradle/**' \
 --include-path 'build.gradle.kts' \
 --include-path 'settings.gradle.kts' \
---include-path 'gradle.properties'
+--include-path 'gradle.properties' \
+--include-path 'LICENSE.md' \
+--include-path 'NOTICE.md' \
+--include-path 'THIRD-PARTY.md' \
+--include-path 'licenses/**'
 ```
+
+The CLI adds its installer icons, `assets/icons/omnisign-logo-cli.*`, and the desktop app its own,
+`assets/icons/omnisign-logo.*` and `assets/icons/omnisign-logo-512.png`. The web client adds
+`kotlin-js-store/**`, since its bundle carries the npm packages that lockfile pins. The workflows
+and the CI's actions ship in no artifact, so changing them releases nothing.
 
 The root build scripts are named one by one because git-cliff's globs let `*` cross `/`, so
 `*.gradle.kts` would also match `cli/build.gradle.kts` and put one module's build change into all four
 components' notes. GitHub's path filters and `detect-changes` keep `*` inside the root directory,
-which is why the table above can say `*.gradle.kts`. A module's own build script is covered by its
-module's include path.
+which is why the list of common paths above can say `*.gradle.kts`. A module's own build script is
+covered by its module's include path.
 
 Tests never ship, so every component excludes `shared`'s test source sets (`commonTest`, `jvmTest`,
 `wasmJsTest`) and its own module's tests (`src/test`, or `commonTest`, `jvmTest`, and `webTest` in
@@ -115,14 +135,17 @@ not:
 :::warning[The scope in your commit message filters nothing]
 A commit is attributed to a component by the paths it touches, not by `feat(cli):`. Concretely:
 
-- A commit touching `shared/`, `gradle/`, a root build script, or `gradle.properties` appears in
-**all four** components' release notes. The exceptions are `shared`'s platform source sets:
-`shared/src/jvmMain/` reaches all but the web client's notes, and `shared/src/wasmJsMain/` only the
-web client's.
+- A commit touching `shared/`, `gradle/`, a root build script, `gradle.properties`, or a licence
+or notice file appears in **all four** components' release notes. The exceptions are `shared`'s
+platform source sets: `shared/src/jvmMain/` reaches all but the web client's notes, and
+`shared/src/wasmJsMain/` only the web client's.
 - A commit touching `composeApp/` appears in **both** the desktop and web notes, except that
 `composeApp/src/jvmMain/` reaches only the desktop's and `composeApp/src/webMain/` only the web
 client's.
-- A commit that touches nothing but tests, the docs, or the workflows appears in **none**.
+- A commit touching an icon in `assets/icons/` appears in the notes of the app it belongs to, the
+CLI or the desktop app, and one touching `kotlin-js-store/` in the web client's.
+- A commit that touches nothing but tests, the docs, or the workflows and their actions appears in
+**none**.
 
 Of the commits the paths let through, the type decides which are listed, whatever their scope. The
 scope only decides where: one whose scope names another component, such as a `fix(server):` that

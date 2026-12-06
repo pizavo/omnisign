@@ -9,6 +9,10 @@ on:
       - 'gradle/**'
       - '*.gradle.kts'
       - 'gradle.properties'
+      - 'gradlew'
+      - 'gradlew.bat'
+      - '.github/actions/setup-gradle/**'
+      - '.github/actions/detect-changes/**'
       - '.github/workflows/ci-conventions.yml'
   pull_request:
     branches: [main]
@@ -35,7 +39,9 @@ jobs:
             gradle/
             :(glob)*.gradle.kts
             gradle.properties
-            .github/workflows/ci-conventions.yml
+            gradlew
+            gradlew.bat
+            .github/actions/setup-gradle/
 
       - uses: ./.github/actions/setup-gradle
         if: steps.detect.outputs.relevant == 'true'
