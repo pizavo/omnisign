@@ -257,12 +257,16 @@ jobs:
           name: release-notes
           path: notes/
 
+      # Both steps below tag github.sha, the commit this run built and computed the notes
+      # from; without target_commitish, GitHub tags the default branch's head at publish time.
+      #
       # Full release: softprops uploads then publishes, which immutable releases allow.
       - name: Create release
         if: ${{ needs.prepare.outputs.prerelease != 'true' }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "CLI v${{ needs.prepare.outputs.version }}"
           body_path: notes/release-notes.md
           files: artifacts/*
@@ -275,6 +279,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: "CLI v${{ needs.prepare.outputs.version }}"
           body_path: notes/release-notes.md
           prerelease: true

@@ -255,6 +255,16 @@ never hold a token that could tag, release, or overwrite an image. The server's 
 out the repository only for the Dockerfile and its build context, and with
 `persist-credentials: false`, so the token is not left in the checkout's git configuration either.
 
+The `release` job tags `github.sha`, the commit the run started on, which every job built and the
+notes were computed from: both release steps pass it to softprops as `target_commitish`. Without it,
+GitHub creates the tag on the default branch's head when the release is published, so a pull request
+merged during the run, or a release dispatched on another branch, would put the tag on a commit the
+artifacts were not built from, and the next release would count that commit as already released.
+GitHub can refuse the workflow's token a tag on a commit that is no longer the head of the default
+branch (`403 Resource not accessible by integration`), for instance when pull requests merged during
+the run changed the workflows. The release is then not published (a pre-release stays a draft, which
+can be deleted), and dispatching the workflow again releases the new head.
+
 :::note[Why the Wasm npm package version is pinned]
 `composeApp/build.gradle.kts` pins the Wasm npm workspace version to a constant:
 
