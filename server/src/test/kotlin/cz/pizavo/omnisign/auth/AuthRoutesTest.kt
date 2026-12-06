@@ -1000,6 +1000,20 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	test("a server with sign-in off starts, whatever algorithm its auth.session names, as it reads no secret") {
+		withTempSessionsDb {
+			val es256Off = authConfig.copy(
+				enabled = false,
+				session = authConfig.session.copy(algorithm = JwtAlgorithmType.ES256),
+			)
+			testApplication {
+				application { module(authTestConfig(es256Off), authTestSecrets().copy(jwtSecret = null)) }
+
+				client.get("/auth/login").status shouldBe HttpStatusCode.ServiceUnavailable
+			}
+		}
+	}
+
 	test("a server with a 64-byte OMNISIGN_JWT_SECRET starts and accepts the tokens it signs") {
 		withTempSessionsDb {
 			val secret = "s".repeat(64).sensitive()
