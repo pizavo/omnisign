@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.config.OidcProviderConfig
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.auth.OAuth2RequestParameters
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.plugins.PayloadTooLargeException
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -53,8 +54,9 @@ private val CALLBACK_PARAMETERS = listOf(
  * phase, and it handles only a form-encoded `POST` to the callback of a provider whose preset
  * returns that way ([cz.pizavo.omnisign.config.SsoProviderPreset.formPostCallback]). It reads at
  * most [MAX_FORM_POST_CALLBACK_BYTES] of the body, and a longer one is answered
- * `413 Payload Too Large`. It counts against no rate-limit zone itself, since it runs before the
- * routes, but the `GET` it leads to counts against `auth`.
+ * `413 Payload Too Large`, a form with a malformed `%` escape `400 Bad Request`. It counts against
+ * no rate-limit zone itself, since it runs before the routes, but the `GET` it leads to counts
+ * against `auth`.
  *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none. Nothing is installed while authentication is off or no provider returns this way.
@@ -91,9 +93,17 @@ fun Application.configureFormPostCallbacks(config: AuthConfig?, externalUrl: Str
  * Ktor decodes a form it receives, with `+` in a value read as a space, as browsers encode one.
  *
  * @throws PayloadTooLargeException when the body is longer, which is found without reading the rest.
+ * @throws BadRequestException when the form holds a `%` escape that is not two hex digits. Its
+ *   message names no part of the form, since the server answers with the message and logs it, and
+ *   the form carries the authorization code; Ktor's decoding error, which quotes the whole form, is
+ *   therefore not passed on as its cause.
  */
 private suspend fun ApplicationCall.receiveCallbackForm(): Parameters {
 	val body = receiveChannel().readRemaining(MAX_FORM_POST_CALLBACK_BYTES + 1).readByteArray()
 	if (body.size > MAX_FORM_POST_CALLBACK_BYTES) throw PayloadTooLargeException(MAX_FORM_POST_CALLBACK_BYTES)
-	return parseQueryString(body.decodeToString())
+	return try {
+		parseQueryString(body.decodeToString())
+	} catch (_: URLDecodeException) {
+		throw BadRequestException("The callback form is not URL-encoded correctly")
+	}
 }

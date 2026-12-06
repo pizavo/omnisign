@@ -7,6 +7,8 @@ import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -151,6 +153,23 @@ class FormPostCallbackTest : FunSpec({
 			withClue("chunked") {
 				streamToApple(atLimit).status shouldBe HttpStatusCode.SeeOther
 				streamToApple(overLimit).status shouldBe HttpStatusCode.PayloadTooLarge
+			}
+		}
+	}
+
+	test("a form with a malformed escape is refused with 400, and the answer quotes nothing of it") {
+		testApplication {
+			application { callbackApp(enabled) }
+
+			for (form in listOf("code=secret-code&state=%", "code=%zz&state=secret-state", "code=secret%E0%A4%A")) {
+				val response = postFromApple("/auth/callback/apple", form)
+				val body = response.bodyAsText()
+
+				withClue(form) {
+					response.status shouldBe HttpStatusCode.BadRequest
+					body shouldContain "BAD_REQUEST"
+					body shouldNotContain "secret"
+				}
 			}
 		}
 	}
