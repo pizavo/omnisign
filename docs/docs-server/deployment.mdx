@@ -269,10 +269,10 @@ you registered at the IdP.
 
 Signing and timestamping answer with the PDF in the body and the result, warnings included, as JSON
 in the `X-OmniSign-Result` header ([`POST /api/v1/sign`](/server/api/sign-document) and
-[`POST /api/v1/timestamp`](/server/api/timestamp-document)). A result with many warnings, each
-naming the certificates it concerns, can make that header larger than the buffer nginx reads an
-answer's headers into, one memory page (4 or 8 KB) by default. nginx would then log
-`upstream sent too big header` and answer `502 Bad Gateway` instead of passing the PDF on.
-`proxy_buffer_size 16k` gives the headers room, and `proxy_buffers` grows with it, since
+[`POST /api/v1/timestamp`](/server/api/timestamp-document)). A result with many warnings, each in
+English beside its message key and naming the certificates it concerns, can make that header larger
+than the buffer nginx reads an answer's headers into, one memory page (4 or 8 KB) by default. nginx
+would then log `upstream sent too big header` and answer `502 Bad Gateway` instead of passing the
+PDF on. `proxy_buffer_size 16k` gives the headers room, and `proxy_buffers` grows with it, since
 `nginx -t` rejects a 16 KB `proxy_buffer_size` with the default `proxy_buffers` of eight 4 KB
 pages.

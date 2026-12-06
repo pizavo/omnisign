@@ -89,6 +89,12 @@ Because `MessageKey` serializes by name, the **server can hand a key and its arg
 client, and let the client translate**. The error text never crosses the wire in a language the
 server happened to be running in. This is why `LocalizableText` is a domain type rather than a UI
 concern.
+
+The server and the web app are released apart, so a server can send a key that the web app it
+serves was built without. `LocalizableTextSerializer` therefore writes a keyed message's English
+text beside its key and arguments. A reader that does not know the key reads the message as a
+`Literal` of that English, instead of failing to read the whole response, so a new key reaches an
+older web app in English.
 :::
 
 ### Errors carry it too

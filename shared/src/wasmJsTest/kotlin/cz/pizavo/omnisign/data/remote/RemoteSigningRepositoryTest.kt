@@ -108,6 +108,28 @@ class RemoteSigningRepositoryTest : FunSpec({
 		result.annotatedWarnings shouldBe listOf(warning)
 	}
 
+	test("keeps the signed document, and shows the server's English, for a warning key this app lacks") {
+		val header = """{"signatureId":"sig-1","signatureLevel":"PADES_BASELINE_LT","annotatedWarnings":[""" +
+			"""{"summary":{"type":"cz.pizavo.omnisign.domain.model.text.LocalizableText.Keyed",""" +
+			""""key":"WARNING_FROM_A_NEWER_SERVER","args":["2 certificates"],""" +
+			""""english":"2 certificates name no revocation source"},"affectedIds":["C-1"]}],""" +
+			""""hasRevocationWarnings":true}"""
+		val repository = RemoteSigningRepository(
+			mockApiClient {
+				respond(content = "%PDF-signed".encodeToByteArray(), headers = headersOf("X-OmniSign-Result", header))
+			},
+		)
+
+		val result = repository.signDocument(
+			SigningParameters(inputBytes = "%PDF-1.7".encodeToByteArray(), inputName = "contract.pdf"),
+		).shouldBeRight()
+
+		result.outputBytes.decodeToString() shouldBe "%PDF-signed"
+		result.annotatedWarnings.map { it.summary } shouldBe
+			listOf(LocalizableText.Literal("2 certificates name no revocation source"))
+		result.hasRevocationWarnings shouldBe true
+	}
+
 	test("sends noTimestamp only when the caller opted out") {
 		var body = ""
 		val repository = RemoteSigningRepository(
