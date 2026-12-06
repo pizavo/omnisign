@@ -133,8 +133,9 @@ listen:
 
 `port` takes plain HTTP. Without a `tls:` block, or behind a proxy, the API is served there. With a
 `tls:` block and no proxy, the API is served on `tls.port` instead, and `port` stays open only to
-redirect every request there over HTTPS (`301`) and to answer `GET /api/v1/health`, so a health
-probe needs no TLS. The two ports must then differ, or the server refuses to start.
+redirect every request there over HTTPS (`301`) and to answer `GET` and `HEAD` requests for
+`/api/v1/health`, so a health probe needs no TLS. The two ports must then differ, or the server
+refuses to start.
 
 ### `development`
 

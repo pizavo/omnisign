@@ -25,6 +25,8 @@ import io.ktor.server.response.*
  *   forbids it over plain HTTP, which then reaches the server only on the port that redirects
  *   to HTTPS. Behind a reverse proxy every request arrives over plain HTTP from the proxy,
  *   which passes the header on to its clients over TLS, so there it goes on every response.
+ *   Like the headers above, it goes out once, also when a response fails and StatusPages
+ *   answers in its place.
  *
  * No `X-Powered-By` header by deliberate choice — it was a branding artifact, never a
  * security control. The practical risk of advertising the stack name is small (route
@@ -48,7 +50,8 @@ fun Application.configureDefaultHeaders(hstsConfig: HstsConfig? = null, terminat
 		install(
 			createApplicationPlugin("StrictTransportSecurity") {
 				onCallRespond { call, _ ->
-					if (!terminatesTls || call.request.local.scheme == "https") {
+					val overTls = !terminatesTls || call.request.local.scheme == "https"
+					if (overTls && !call.response.headers.contains(HttpHeaders.StrictTransportSecurity)) {
 						call.response.header(HttpHeaders.StrictTransportSecurity, value)
 					}
 				}
