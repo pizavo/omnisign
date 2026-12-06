@@ -360,6 +360,23 @@ class TlBuilderViewModelTest : FunSpec({
 		}
 	}
 
+	test("a second compile while the first one runs compiles and adds the list no second time") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val registered = mutableListOf<CustomTrustedListConfig>()
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open { registered += it }
+			vm.updateState { validEditingState() }
+			vm.compile(outPath)
+			vm.compile(outPath)
+			advanceUntilIdle()
+
+			registered shouldHaveSize 1
+			verify(exactly = 1) { compilerPort.compileTo(any(), any()) }
+		}
+	}
+
 	test("a list compiled without registration, or not compiled, is added nowhere") {
 		runTest(testDispatcher) {
 			val registered = mutableListOf<CustomTrustedListConfig>()
