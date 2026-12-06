@@ -8,6 +8,7 @@ import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.io.IOException
 
@@ -59,8 +60,25 @@ class SessionsDbPathTest : FunSpec({
         }
 
         failure.message shouldContain "Cannot create ${directory.path}, the directory of the sessions database"
-        failure.message shouldContain "-Duser.home"
+        failure.message shouldContain "-Duser.home naming a directory its account can write, or on Windows " +
+            "with APPDATA"
+        failure.message shouldNotContain SESSIONS_DB_FILE_PROPERTY
         failure.cause.shouldBeInstanceOf<IOException>()
         directory.exists() shouldBe false
+    }
+
+    test("a directory the override puts the database in that cannot be created names the override as the remedy") {
+        val directory = tempfile("home-", ".txt").resolve("omnisign")
+        val dbFile = directory.resolve("sessions.db")
+        val failure = try {
+            System.setProperty(SESSIONS_DB_FILE_PROPERTY, dbFile.absolutePath)
+            shouldThrow<IllegalStateException> { createSessionsDbDirectory(sessionsDbFile()) }
+        } finally {
+            System.clearProperty(SESSIONS_DB_FILE_PROPERTY)
+        }
+
+        failure.message shouldContain "Cannot create ${directory.path}, the directory of the sessions database"
+        failure.message shouldContain "Point the $SESSIONS_DB_FILE_PROPERTY system property at a file"
+        failure.message shouldNotContain "user.home"
     }
 })

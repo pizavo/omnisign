@@ -51,7 +51,8 @@ fun sessionsDbFile(): File {
  *
  * @param dbFile The sessions database, as [sessionsDbFile] resolves it.
  * @throws IllegalStateException when the directory does not exist and cannot be created; the
- *   message names the directory and the reason, and the [IOException] that refused it is the cause.
+ *   message names the directory, the reason and the remedy [sessionsDbRemedy] gives, and the
+ *   [IOException] that refused it is the cause.
  */
 fun createSessionsDbDirectory(dbFile: File) {
     val directory = dbFile.absoluteFile.parentFile?.toPath() ?: return
@@ -59,9 +60,22 @@ fun createSessionsDbDirectory(dbFile: File) {
         directory.createDirectories()
     } catch (e: IOException) {
         throw IllegalStateException(
-            "Cannot create $directory, the directory of the sessions database ($e). Start the server " +
-                "with -Duser.home naming a directory its account can write.",
+            "Cannot create $directory, the directory of the sessions database ($e). ${sessionsDbRemedy()}",
             e,
         )
     }
 }
+
+/**
+ * How to give the sessions database a directory the server's account can write, as [sessionsDbFile]
+ * chose it: through [SESSIONS_DB_FILE_PROPERTY] when that named the file, and otherwise through the
+ * directory the configuration directory lies under, the JVM's `user.home`, or `APPDATA` on Windows.
+ */
+private fun sessionsDbRemedy(): String =
+    if (System.getProperty(SESSIONS_DB_FILE_PROPERTY).isNullOrBlank()) {
+        "Start the server with -Duser.home naming a directory its account can write, or on Windows " +
+            "with APPDATA naming one."
+    } else {
+        "Point the $SESSIONS_DB_FILE_PROPERTY system property at a file in a directory the server's " +
+            "account can write."
+    }
