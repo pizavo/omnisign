@@ -170,4 +170,45 @@ class AuthConfigValidatorTest : FunSpec({
             ),
         )
     }
+
+    /** A Sign in with Apple provider requesting [scopes]. */
+    fun apple(scopes: List<String>) = OidcProviderConfig(
+        name = "apple",
+        preset = SsoProviderPreset.APPLE,
+        clientId = "com.example.omnisign",
+        allowedEmailDomains = listOf("contoso.com"),
+        scopes = scopes,
+    )
+
+    test("accepts an Apple provider requesting only the scopes Apple offers") {
+        for (scopes in listOf(listOf("openid", "email"), listOf("openid", "name", "email"), listOf("openid"))) {
+            validateAuthConfig(AuthConfig(providers = listOf(apple(scopes))))
+        }
+    }
+
+    test("rejects an Apple provider requesting a scope Apple does not offer, the default profile included") {
+        val defaults = OidcProviderConfig(
+            name = "apple",
+            preset = SsoProviderPreset.APPLE,
+            clientId = "com.example.omnisign",
+            allowedEmailDomains = listOf("contoso.com"),
+        ).scopes
+        val cases = listOf(
+            defaults to "profile",
+            listOf("openid", "email", "offline_access") to "offline_access",
+        )
+        for ((scopes, unsupported) in cases) {
+            val ex = shouldThrow<IllegalArgumentException> {
+                validateAuthConfig(AuthConfig(providers = listOf(apple(scopes))))
+            }
+            ex.message!! shouldContain "'apple'"
+            ex.message!! shouldContain "requests the scopes $unsupported,"
+            ex.message!! shouldContain "scopes: [openid, email]"
+        }
+    }
+
+    test("leaves the scopes of a provider that is not Apple to the provider") {
+        val provider = oidc("g", listOf("*")).copy(scopes = listOf("openid", "profile", "offline_access"))
+        validateAuthConfig(AuthConfig(providers = listOf(provider)))
+    }
 })

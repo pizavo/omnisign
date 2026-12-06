@@ -16,6 +16,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.serialization.json.JsonPrimitive
 import java.math.BigInteger
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -185,6 +186,25 @@ class IdTokenVerifierTest : FunSpec({
         verified.subject shouldBe "user-123"
         verified.email shouldBe "user@example.com"
         verified.issuer shouldBe discoveryDoc.issuer
+    }
+
+    test("verify returns every claim of the token as signed, for a provider without UserInfo") {
+        val token = signValid(
+            flags = mapOf("email_verified" to "true", "is_private_email" to true, "name" to "Žofie Nováková"),
+        )
+        val claims = verifier.verify(provider, token).claims
+        claims["sub"] shouldBe JsonPrimitive("user-123")
+        claims["email"] shouldBe JsonPrimitive("user@example.com")
+        claims["email_verified"] shouldBe JsonPrimitive("true")
+        claims["is_private_email"] shouldBe JsonPrimitive(true)
+        claims["name"] shouldBe JsonPrimitive("Žofie Nováková")
+        claims["iss"] shouldBe JsonPrimitive(discoveryDoc.issuer)
+    }
+
+    test("verify reads the claims of payloads of every length, which base64url leaves unpadded") {
+        listOf("a", "ab", "abc").forEach { subject ->
+            verifier.verify(provider, signValid(subject = subject)).claims["sub"] shouldBe JsonPrimitive(subject)
+        }
     }
 
     test("verify rejects a malformed token with Malformed") {

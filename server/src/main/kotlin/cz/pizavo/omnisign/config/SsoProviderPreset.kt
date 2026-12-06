@@ -18,11 +18,15 @@ package cz.pizavo.omnisign.config
  * @property requiresManualUrls `true` for a provider (GitHub) without an OIDC discovery
  *   document, whose endpoints OmniSign has hard-coded. Such a provider issues no id_token,
  *   so its verification is skipped.
+ * @property formPostCallback `true` for a provider (Apple) that must return the browser with
+ *   `response_mode=form_post`, a `POST` from its own site, which the server asks it for and
+ *   answers with [cz.pizavo.omnisign.plugins.configureFormPostCallbacks].
  */
 enum class SsoProviderPreset(
     val discoveryUrl: String?,
     val discoveryUrlTemplate: String? = null,
     val requiresManualUrls: Boolean = false,
+    val formPostCallback: Boolean = false,
 ) {
     /**
      * Google Identity Platform.
@@ -113,8 +117,21 @@ enum class SsoProviderPreset(
      * Sign in with Apple.
      *
      * Discovery: `https://appleid.apple.com/.well-known/openid-configuration`
+     *
+     * Needs `scopes: [openid, email]` in place of the OIDC defaults, since Apple offers no
+     * `profile` scope, and the startup validation refuses a scope Apple does not offer. Apple
+     * also offers `name`, but sends the name only at the first sign-in and outside the signed
+     * token, so OmniSign does not read it. Apple returns the browser with
+     * `response_mode=form_post` whenever a scope is requested ([formPostCallback]). It has no
+     * UserInfo endpoint, so the user is identified by the verified id_token alone, and
+     * [OidcProviderConfig.verifyIdToken] must stay on. Its client secret, read from the
+     * environment variable [oidcClientSecretEnvVar] names, is a JWT the operator signs with
+     * their Sign in with Apple key, valid for at most six months.
      */
-    APPLE(discoveryUrl = "https://appleid.apple.com/.well-known/openid-configuration"),
+    APPLE(
+        discoveryUrl = "https://appleid.apple.com/.well-known/openid-configuration",
+        formPostCallback = true,
+    ),
 
     /**
      * Czech academic identity — the CESNET e-INFRA / eduID Connect OIDC proxy.

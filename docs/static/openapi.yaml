@@ -895,6 +895,57 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
+    post:
+      tags: [Authentication]
+      summary: Form-post return of a provider that sends the browser back with a POST
+      description: |
+        Sign in with Apple sends the browser back with a form `POST` from its own site
+        (`response_mode=form_post`). The server answers it with a `303` to the `GET` callback,
+        carrying only the `code`, `state`, `error` and `error_description` of the form in the
+        query, so that the login cookie and CORS apply as for every other provider. Answered only
+        for a provider whose preset returns this way, before CORS sees the request; any other
+        `POST` here is left to the routes.
+      operationId: oidcFormPostCallback
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProviderPath'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  description: The authorization code.
+                state:
+                  type: string
+                  description: The `state` the server issued at `/auth/redirect`.
+                error:
+                  type: string
+                  description: The error the provider reports, such as `user_cancelled_authorize`.
+                error_description:
+                  type: string
+                id_token:
+                  type: string
+                  description: Not passed on, as the code exchange returns the id_token.
+                user:
+                  type: string
+                  description: Not passed on, as nobody signs it.
+      responses:
+        '303':
+          description: Continue at the `GET` callback with the passed-on parameters in the query.
+          headers:
+            Location:
+              schema:
+                type: string
+        '413':
+          description: The form is longer than 16 KiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
 
   /auth/session:
     get:

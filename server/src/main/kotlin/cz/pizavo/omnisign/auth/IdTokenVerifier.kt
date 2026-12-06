@@ -15,12 +15,16 @@ import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.net.URI
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.io.encoding.Base64
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
@@ -199,6 +203,7 @@ class IdTokenVerifier(
             email = email,
             issuer = expectedIssuer,
             emailVerified = emailVerified,
+            claims = decoded.payloadClaims(),
         )
     }
 
@@ -394,3 +399,11 @@ private fun Claim.asVerificationFlag(): Boolean? {
     if (isMissing || isNull) return null
     return asBoolean() ?: asString()?.lowercase()?.toBooleanStrictOrNull() ?: false
 }
+
+/**
+ * Read every claim of this token from its payload, the JSON object the signature covers.
+ */
+private fun DecodedJWT.payloadClaims(): JsonObject =
+    Json.parseToJsonElement(
+        Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL).decode(payload).decodeToString(),
+    ).jsonObject
