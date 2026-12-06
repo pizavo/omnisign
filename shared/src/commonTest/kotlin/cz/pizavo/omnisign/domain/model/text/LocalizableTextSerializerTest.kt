@@ -43,6 +43,31 @@ class LocalizableTextSerializerTest : FunSpec({
 		Json.decodeFromString<LocalizableText>(Json.encodeToString(literal)) shouldBe literal
 	}
 
+	test("a message reads the same whatever order its properties come in") {
+		val reversedKeyed = buildJsonObject {
+			put("english", keyed.english())
+			putJsonArray("args") { add("2 certificates") }
+			put("key", "WARNING_REVOCATION_NOT_FOUND")
+			put("type", keyedType)
+		}
+		val reversedLiteral = buildJsonObject {
+			put("value", "Verbatim DSS message")
+			put("type", literalType)
+		}
+
+		json.decodeFromString<LocalizableText>(reversedKeyed.toString()) shouldBe keyed
+		json.decodeFromString<LocalizableText>(reversedLiteral.toString()) shouldBe literal
+	}
+
+	test("a keyed message sent without arguments reads as one that has none") {
+		val text = json.decodeFromString<LocalizableText>(
+			"""{"type":"$keyedType","key":"ARCHIVING_REVOCATION_INFO_FAILED"}""",
+		)
+
+		text shouldBe LocalizableText.Keyed(MessageKey.ARCHIVING_REVOCATION_INFO_FAILED)
+		text.english() shouldBe "Failed to obtain revocation information"
+	}
+
 	test("a key this build does not know reads as the English the writer sent") {
 		val text = json.decodeFromString<LocalizableText>(
 			"""{"type":"$keyedType","key":"WARNING_FROM_A_NEWER_SERVER","args":["2 certificates"],""" +
