@@ -100,7 +100,7 @@ fun CertificateChainLink.toJsonReport(): JsonCertificateChainLink =
  */
 fun CertificateTrustSource.toJsonReport(): JsonTrustSource = when (this) {
     is CertificateTrustSource.TrustedList -> JsonTrustSource(type = "TRUSTED_LIST", name = name)
-    CertificateTrustSource.GlobalStore -> JsonTrustSource(type = "GLOBAL_STORE")
+    CertificateTrustSource.GlobalStore -> JsonTrustSource(type = "GLOBAL_STORE", name = null)
     is CertificateTrustSource.ProfileStore -> JsonTrustSource(type = "PROFILE_STORE", name = profileName)
 }
 

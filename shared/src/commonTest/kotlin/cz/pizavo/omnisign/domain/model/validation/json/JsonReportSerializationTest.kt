@@ -12,10 +12,21 @@ import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeBlank
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.descriptors.SerialDescriptor
+import kotlinx.serialization.descriptors.StructureKind
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlin.time.Instant
 
 /**
@@ -202,6 +213,107 @@ class JsonReportSerializationTest : FunSpec({
         link.trustedVia.single().type shouldBe "GLOBAL_STORE"
         link.details.single().title shouldBe "Subject"
         link.details.single().fields.single().label shouldBe "CN"
+    }
+
+    /**
+     * Asserts that [element], encoded from a value that [descriptor] describes, holds every key the
+     * descriptor declares and no other, as does every object inside it, and adds to [seen] the
+     * serial name of each class it checks.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    fun assertEveryKey(element: JsonElement, descriptor: SerialDescriptor, seen: MutableSet<String>) {
+        when (descriptor.kind) {
+            StructureKind.CLASS -> {
+                val keys = (0 until descriptor.elementsCount).map { descriptor.getElementName(it) }
+                val json = element.jsonObject
+                withClue(descriptor.serialName) { json.keys shouldBe keys.toSet() }
+                seen += descriptor.serialName.removeSuffix("?").substringAfterLast('.')
+                keys.forEachIndexed { index, key ->
+                    val child = json.getValue(key)
+                    if (child !is JsonNull) assertEveryKey(child, descriptor.getElementDescriptor(index), seen)
+                }
+            }
+
+            StructureKind.LIST -> element.jsonArray.forEach {
+                assertEveryKey(it, descriptor.getElementDescriptor(0), seen)
+            }
+
+            else -> Unit
+        }
+    }
+
+    test("every object in the exported report keeps all its keys, also when empty, false or null") {
+        val bare = ValidationReport(
+            documentName = "bare.pdf",
+            validationTime = Instant.parse("2026-03-28T12:00:00Z"),
+            overallResult = ValidationResult.INDETERMINATE,
+            signatures = listOf(
+                SignatureValidationResult(
+                    signatureId = "sig-bare",
+                    indication = ValidationIndication.INDETERMINATE,
+                    signedBy = "Bob",
+                    signatureLevel = "PAdES-BASELINE-B",
+                    signatureTime = Instant.parse("2026-03-28T11:00:00Z"),
+                    certificate = CertificateInfo(
+                        subjectDN = "CN=Bob",
+                        issuerDN = "CN=Bob",
+                        serialNumber = "01",
+                        validFrom = Instant.parse("2025-01-01T00:00:00Z"),
+                        validTo = Instant.parse("2027-12-31T23:59:59Z"),
+                        chain = listOf(
+                            CertificateChainLink(
+                                commonName = null,
+                                subjectDN = "CN=Bob",
+                                selfSigned = false,
+                                trustedVia = listOf(CertificateTrustSource.GlobalStore),
+                                details = listOf(
+                                    CertificateDetailSection("Subject", listOf(CertificateField("CN", "Bob"))),
+                                    CertificateDetailSection("Extensions", emptyList()),
+                                ),
+                                der = byteArrayOf(1),
+                            ),
+                        ),
+                    ),
+                    revocations = listOf(
+                        RevocationInfo(
+                            method = "CRL",
+                            status = "UNKNOWN",
+                            revoked = false,
+                            embedded = false,
+                            sealedByTimestamp = false,
+                            origin = "EXTERNAL",
+                        ),
+                    ),
+                    timestamps = listOf(
+                        TimestampValidationResult(
+                            timestampId = "ts-bare",
+                            type = "Signature timestamp",
+                            indication = ValidationIndication.INDETERMINATE,
+                            productionTime = Instant.parse("2026-03-28T11:00:01Z"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val seen = mutableSetOf<String>()
+
+        val json = Json.parseToJsonElement(bare.toJsonReport().toJsonString())
+        assertEveryKey(json, JsonValidationReport.serializer().descriptor, seen)
+
+        seen shouldBe setOf(
+            "JsonValidationReport", "JsonSignatureReport", "JsonCertificateReport", "JsonCertificateChainLink",
+            "JsonTrustSource", "JsonCertificateDetailSection", "JsonCertificateField", "JsonRevocationReport",
+            "JsonTimestampReport", "JsonValidationSummary",
+        )
+        val report = json.jsonObject
+        report["tlWarnings"] shouldBe JsonArray(emptyList())
+        report["timestamps"] shouldBe JsonArray(emptyList())
+        report["overallTrustTier"] shouldBe JsonNull
+        val signature = report.getValue("signatures").jsonArray.single().jsonObject
+        signature["euLotlBacked"] shouldBe JsonPrimitive(false)
+        signature["subIndication"] shouldBe JsonNull
+        signature["errors"] shouldBe JsonArray(emptyList())
+        signature.getValue("timestamps").jsonArray.single().jsonObject["euLotlBacked"] shouldBe JsonPrimitive(false)
     }
 })
 

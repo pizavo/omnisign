@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonExtensionResult
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
@@ -28,7 +29,6 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -94,7 +94,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			val error = resolvedConfigResult.leftOrNull()!!
 			if (output.json) {
 				echo(
-					Json.encodeToString(
+					cliJson.encodeToString(
 						JsonExtensionResult(
 							success = false,
 							error = error.toJsonError()
@@ -119,7 +119,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			ifLeft = { error ->
 				if (output.json) {
 					echo(
-						Json.encodeToString(
+						cliJson.encodeToString(
 							JsonExtensionResult(
 								success = false,
 								error = error.toJsonError()
@@ -137,7 +137,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 				val outputPath = outputFile.toAbsolutePath().toString()
 				outputFile.toFile().also { it.parentFile?.mkdirs() }.writeBytes(result.outputBytes)
 				if (output.json) {
-					echo(Json.encodeToString(result.toJsonResult(outputPath)))
+					echo(cliJson.encodeToString(result.toJsonResult(outputPath)))
 				} else {
 					result.warnings.forEach { warning ->
 						echo("⚠️ Warning: $warning", err = true)
@@ -169,7 +169,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			details = result.warnings.joinToString("; ").ifBlank { null },
 		)
 		if (output.json) {
-			echo(Json.encodeToString(JsonExtensionResult(success = false, error = error.toJsonError())))
+			echo(cliJson.encodeToString(JsonExtensionResult(success = false, error = error.toJsonError())))
 		} else {
 			echo("❌ Extension incomplete: ${error.message}", err = true)
 			result.warnings.forEach { echo("  • $it", err = true) }

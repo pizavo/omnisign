@@ -148,6 +148,8 @@ Pass `--json` (the global flag) to get machine-readable output:
 omnisign --json sign -f thesis.pdf -o thesis-signed.pdf -c "My Qualified Certificate"
 ```
 
-Returns a JSON object with `success`, `outputFile`, `signatureId`, `signatureLevel`,
-`warnings`, and optional `error` fields. Useful for CI/CD pipelines and scripting.
+Returns a JSON object with `success`, `outputFile`, `signatureId`, `signatureLevel`, `warnings`,
+`rawWarnings` (the warnings as DSS wrote them, which `warnings` sums up) and `error`. Every key is
+always there: `error` is `null` unless signing failed, and the keys of the signed document are `null`
+when it did. Useful for CI/CD pipelines and scripting.
 

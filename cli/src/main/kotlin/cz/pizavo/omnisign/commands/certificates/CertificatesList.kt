@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonCertificateList
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonCertificateList
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
@@ -18,7 +19,6 @@ import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.Json
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -47,7 +47,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 		listCertificates(promptForLocked = !noPrompt).fold(
 			ifLeft = { error ->
 				if (output.json) {
-					echo(Json.encodeToString(JsonCertificateList(
+					echo(cliJson.encodeToString(JsonCertificateList(
 						success = false,
 						error = error.toJsonError()
 					)))
@@ -57,7 +57,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 			},
 			ifRight = { result ->
 				if (output.json) {
-					echo(Json.encodeToString(result.toJsonCertificateList()))
+					echo(cliJson.encodeToString(result.toJsonCertificateList()))
 				} else {
 					printTokenWarnings(result)
 					printLockedTokens(result)

@@ -63,7 +63,9 @@ Pass `--json` (the global flag) to get machine-readable output:
 omnisign --json certificates list
 ```
 
-Returns a JSON object with `success`, `certificates` (each with `alias`, `subjectDN`,
-`issuerDN`, `validFrom`, `validTo`, `tokenType`, `keyUsages`), `tokenWarnings`,
-and optional `error` fields.
+Returns a JSON object with `success`, `certificates` (each with `alias`, `subjectDN`, `issuerDN`,
+`validFrom`, `validTo`, `tokenType`, `keyUsages`, and `isQualified` and `isQscd`, which are `null`
+when the certificate has no readable QCStatements extension), `tokenWarnings` (each with `tokenId`,
+`tokenName`, `message` and `details`) and `error`. Every key is always there: `error` is `null`
+unless the listing failed.
 

@@ -164,35 +164,48 @@ Pass `--json` (the global flag) to get machine-readable output:
 omnisign --json validate -f contract.pdf
 ```
 
-The result is a thin envelope — `success`, an optional `error`, an optional `rawReportPath`, and the
-validation `report` (null when the operation could not run). `success` only says that the validation
-ran; the verdict is the report's `overallResult`, and the [exit status](#exit-codes) gives it too:
+The result is a thin envelope — `success`, the validation `report`, `rawReportPath` (the file
+`--report-out` wrote, `null` without it) and `error` (`null` unless the validation could not run).
+`success` only says that the validation ran; the verdict is the report's `overallResult`, and the
+[exit status](#exit-codes) gives it too:
 
 ```json
 {
   "success": true,
   "report": {
     "documentName": "contract.pdf",
+    "validationTime": "2026-03-28T12:00:00Z",
     "overallResult": "VALID",
+    "overallTrustTier": null,
     "signatures": [ "…" ],
     "timestamps": [ "…" ],
     "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0 },
     "tlWarnings": []
-  }
+  },
+  "rawReportPath": null,
+  "error": null
 }
 ```
 
 The `report` is the same shape the desktop and web clients produce, so a pipeline can consume any of
-them identically. Each signature carries its signing-certificate `chain` — every entry with its
-parsed `details` and `trustedVia` trust sources — and its `revocations`; each signature and timestamp
-carries `euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. A chain
-entry's `details` hold the text the full-certificate view shows, so a control character in a value
-the certificate holds appears there as a `\u` escape, as in the text report; every other string
-holds its value as it is. When the
-operation fails, `report` is null and `error` holds `message`, `details`, and `cause`:
+them identically. Every key of the envelope and of the report is always there: a list with nothing in
+it is `[]`, a flag that is off is `false`, and a value that does not apply is `null`.
+
+Each signature carries its signing-certificate `chain` — every entry with its parsed `details` and
+`trustedVia` trust sources — and its `revocations`; each signature and timestamp carries
+`euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. A chain entry's
+`details` hold the text the full-certificate view shows, so a control character in a value the
+certificate holds appears there as a `\u` escape, as in the text report; every other string holds
+its value as it is. When the operation fails, `report` is null and `error` holds `message`,
+`details`, and `cause`:
 
 ```json
-{ "success": false, "error": { "message": "Document is not a valid PDF" } }
+{
+  "success": false,
+  "report": null,
+  "rawReportPath": null,
+  "error": { "message": "Document is not a valid PDF", "details": null, "cause": null }
+}
 ```
 
 ## Exit codes
