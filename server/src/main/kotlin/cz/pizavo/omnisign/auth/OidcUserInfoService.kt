@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlin.time.Clock
 
@@ -24,8 +25,8 @@ private val logger = KotlinLogging.logger {}
  * are available for post-login filtering via [areRequiredClaimsSatisfied]. The service also
  * reports whether the IdP vouches for the user's address, which a concrete
  * `allowedEmailDomains` list requires (see [isEmailVerificationAccepted]): from the UserInfo
- * `email_verified` claim, or for GitHub, whose user API has no such claim, from the account's
- * email list.
+ * `email_verified` claim, or for GitHub, whose user API reports only the public profile address
+ * and no such claim, from the account's email list, which holds every address with its flag.
  *
  * @param httpClient Ktor [HttpClient] used for outbound HTTP requests.
  */
@@ -96,24 +97,25 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
     fun emailVerified(claims: JsonObject): Boolean? = claims.verificationFlag("email_verified")
 
     /**
-     * Ask GitHub whether [email] is one of the account's verified addresses.
+     * Read the GitHub account's email list.
      *
-     * GitHub's user API reports only the public profile address, with no verification flag.
-     * The account's email list at [GITHUB_USER_EMAILS_API_URL] carries one for each address;
-     * reading it needs the `user:email` scope.
+     * GitHub's user API reports only the public profile address, which is missing when the user
+     * keeps every address private, and nothing about its verification. The list at
+     * [GITHUB_USER_EMAILS_API_URL] holds every address of the account, each with a `verified` and
+     * a `primary` flag; reading it needs the `user:email` scope.
      *
-     * Listed addresses are compared with [email] after lower-casing both. Ignoring case
-     * character by character instead would let a lookalike such as the dotless `ı` of
-     * `fabrıkam.com`, a different domain, pass for `fabrikam.com`.
+     * An address listed more than once is reported once, under its first spelling: verified only
+     * if every listing that says anything about it says so, and primary if any listing says so.
+     * Listings are matched after lower-casing them. Ignoring case character by character instead
+     * would let a lookalike such as the dotless `ı` of `fabrıkam.com`, a different domain, pass
+     * for `fabrikam.com`. A listing without an address is skipped.
      *
      * @param accessToken The GitHub OAuth access token of the login.
-     * @param email The address the login is judged by.
-     * @return The `verified` flag of the listed address that matches [email] (`false` if any
-     *   listing of it says no), or `null` when the list does not include it or cannot be
-     *   read — no scope, an error status, a network failure, or an unexpected body, each
-     *   logged.
+     * @return The account's addresses in the order GitHub lists them, or `null` when the list
+     *   cannot be read — no scope, an error status, a network failure, or an unexpected body,
+     *   each logged.
      */
-    suspend fun fetchGitHubEmailVerified(accessToken: String, email: String): Boolean? {
+    suspend fun fetchGitHubEmails(accessToken: String): List<GitHubEmail>? {
         val entries = try {
             val response = httpClient.get(GITHUB_USER_EMAILS_API_URL) {
                 bearerAuth(accessToken)
@@ -121,8 +123,9 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
             }
             if (!response.status.isSuccess()) {
                 logger.warn {
-                    "GitHub refused the account's email list (HTTP ${response.status.value}), so the " +
-                        "address cannot be checked as verified. Request the user:email scope."
+                    "GitHub refused the account's email list (HTTP ${response.status.value}), so only " +
+                        "the public profile address can be judged, and not as verified. Request the " +
+                        "user:email scope."
                 }
                 return null
             }
@@ -133,16 +136,23 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
             logger.warn(e) { "Could not read the GitHub account's email list" }
             return null
         }
-        val address = email.lowercase()
         return entries
             .filterIsInstance<JsonObject>()
-            .filter { it.string("email")?.lowercase() == address }
-            .mapNotNull { it.verificationFlag("verified") }
-            .minOrNull()
+            .mapNotNull { listing -> listing.string("email")?.let { address -> address to listing } }
+            .groupBy { (address, _) -> address.lowercase() }
+            .values
+            .map { sameAddress ->
+                val listings = sameAddress.map { (_, listing) -> listing }
+                GitHubEmail(
+                    email = sameAddress.first().first,
+                    verified = listings.mapNotNull { it.verificationFlag("verified") }.minOrNull(),
+                    primary = listings.any { (it["primary"] as? JsonPrimitive)?.booleanOrNull == true },
+                )
+            }
     }
 
     companion object {
-        /** GitHub's list of the authenticated account's addresses, each with a `verified` flag. */
+        /** GitHub's list of the authenticated account's addresses, each with a `verified` and a `primary` flag. */
         const val GITHUB_USER_EMAILS_API_URL = "https://api.github.com/user/emails"
     }
 }

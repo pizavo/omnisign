@@ -180,9 +180,9 @@ development: false
 #
 #     # ── GitHub ───────────────────────────────────────────────────────────────
 #     # GitHub uses OAuth2 (not full OIDC). Email scope requires "user:email".
-#     # Use allowedEmailDomains to restrict to specific org/company email addresses; the
-#     # user:email scope also lets the server read the account's email list, which says
-#     # whether the address is verified.
+#     # Use allowedEmailDomains to restrict to specific org/company email addresses. The
+#     # user:email scope lets the server read the account's email list, private addresses
+#     # included, and sign a user in under a verified address in one of the domains.
 #     # client_secret env var: OMNISIGN_OIDC_GITHUB_CLIENT_SECRET
 #     - type: oidc
 #       name: github

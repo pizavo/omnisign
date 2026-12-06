@@ -1476,6 +1476,112 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	val privateUserInfo = """{"id":67890,"login":"hubber","email":null,"name":"The Hubber"}"""
+
+	/**
+	 * A GitHub account's email list holding a verified personal address, its primary one, and a
+	 * private address in `example.com`.
+	 *
+	 * @param companyVerified The `verified` flag of the address in `example.com`.
+	 */
+	fun hubberEmails(companyVerified: Boolean) =
+		"""[{"email":"me@personal.example","verified":true,"primary":true,"visibility":"public"},""" +
+			"""{"email":"dev@example.com","verified":$companyVerified,"primary":false,"visibility":"private"}]"""
+
+	/**
+	 * The address the session minted by a successful [callback] carries, read back through
+	 * `GET /auth/session` with the access token the callback returned.
+	 */
+	suspend fun ApplicationTestBuilder.sessionEmail(callback: HttpResponse): String? {
+		val token = Json.parseToJsonElement(callback.bodyAsText()).jsonObject["token"]?.jsonPrimitive?.content
+		token.shouldNotBeNull()
+		val session = client.get("/auth/session") { bearerAuth(token) }
+		session.status shouldBe HttpStatusCode.OK
+		return Json.parseToJsonElement(session.bodyAsText()).jsonObject["email"]?.jsonPrimitive?.content
+	}
+
+	test("OIDC callback signs a GitHub user in under a verified private address in the domains") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig(allowedEmailDomains = listOf("example.com"))),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(privateUserInfo, emailsJson = hubberEmails(companyVerified = true)),
+					)
+				}
+
+				val callback = completeLogin("github")
+
+				callback.status shouldBe HttpStatusCode.OK
+				sessionEmail(callback) shouldBe "dev@example.com"
+			}
+		}
+	}
+
+	test("OIDC callback prefers a verified address in the domains to a GitHub user's personal public one") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig(allowedEmailDomains = listOf("example.com"))),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(
+							"""{"id":67890,"login":"hubber","email":"me@personal.example","name":"The Hubber"}""",
+							emailsJson = hubberEmails(companyVerified = true),
+						),
+					)
+				}
+
+				val callback = completeLogin("github")
+
+				callback.status shouldBe HttpStatusCode.OK
+				sessionEmail(callback) shouldBe "dev@example.com"
+			}
+		}
+	}
+
+	test("OIDC callback refuses a GitHub user whose only address in the domains is unverified, as unverified") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig(allowedEmailDomains = listOf("example.com"))),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(privateUserInfo, emailsJson = hubberEmails(companyVerified = false)),
+					)
+				}
+
+				val callback = completeLogin("github")
+
+				callback.status shouldBe HttpStatusCode.Forbidden
+				callback.errorCode() shouldBe "EMAIL_NOT_VERIFIED"
+			}
+		}
+	}
+
+	test("OIDC callback refuses a GitHub user with no address in the domains, as outside them") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig(allowedEmailDomains = listOf("example.com"))),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(
+							privateUserInfo,
+							emailsJson = """[{"email":"me@personal.example","verified":true,"primary":true}]""",
+						),
+					)
+				}
+
+				val callback = completeLogin("github")
+
+				callback.status shouldBe HttpStatusCode.Forbidden
+				callback.errorCode() shouldBe "DOMAIN_NOT_ALLOWED"
+			}
+		}
+	}
+
 	fun idpAuthConfig(
 		allowedEmailDomains: List<String>,
 		assumeEmailVerified: Boolean = false,

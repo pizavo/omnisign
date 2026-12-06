@@ -60,7 +60,7 @@ non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_
 | `MICROSOFT`     | `common` / `organizations` / GUID | Entra ID (Azure AD); a domain list needs the `xms_edov` claim ([below](#verified-addresses)) |
 | `AMAZON_COGNITO`| `{region}/{userPoolId}`           |                                                    |
 | `KEYCLOAK`      | `{host}/{realm}`                  | self-hosted                                        |
-| `GITHUB`        | —                                 | OAuth2 (not full OIDC); needs `scopes: [read:user, user:email]` (`user:email` also lets OmniSign check the address is verified). No discovery document — endpoints are hard-coded and `id_token` verification is skipped automatically |
+| `GITHUB`        | —                                 | OAuth2 (not full OIDC); needs `scopes: [read:user, user:email]` (`user:email` lets OmniSign read all of the account's addresses, private ones included, and see which are verified). No discovery document — endpoints are hard-coded and `id_token` verification is skipped automatically |
 | `GITLAB`        | —                                 | GitLab.com; for a self-hosted instance set `discoveryUrl` explicitly |
 | `AUTH0`         | your Auth0 domain                 |                                                    |
 | `APPLE`         | —                                 | public IdP — domain-restrict                       |
@@ -93,8 +93,11 @@ otherwise. `["*"]` checks neither the domain nor this.
   registration's ID token (**Token configuration → Add optional claim → ID → `xms_edov`**) and keep
   `verifyIdToken` on. The claim says whether the address's domain is verified in the user's tenant;
   without it, a domain list admits nobody.
-- **GitHub** has no claim either: OmniSign looks the address up in the account's email list, which
-  the `user:email` scope opens.
+- **GitHub** has no claim either, and its user API shows only the public profile address. With the
+  `user:email` scope OmniSign reads the account's email list, private addresses included, and signs
+  the user in under a verified address in one of the domains: the primary address when it is one,
+  and otherwise the first. Without the scope only the public address can be judged, and as nothing
+  then says it is verified, a concrete list admits no GitHub user unless `assumeEmailVerified` is on.
 
 When the provider's signed id_token names an address, OmniSign judges that address and its flag
 rather than the UserInfo ones, and the session carries it.

@@ -48,8 +48,9 @@ private val logger = KotlinLogging.logger {}
  *   is not one this server issued within the login flow's lifetime or the browser lacks the
  *   cookie the redirect set for it, so a login completes only in the browser that started it
  *   (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
- *   identity, preferring the address the verified id_token names (see
- *   [withIdToken]), and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
+ *   identity, preferring the address the verified id_token names (see [withIdToken]), or for
+ *   GitHub under a concrete list one from the account's email list (see [chooseLoginEmail]),
+ *   and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
  *   for an address outside `allowedEmailDomains`, `403 EMAIL_NOT_VERIFIED` under a concrete
  *   list for one the IdP does not vouch for (see [isEmailVerificationAccepted]), and
  *   `403 CLAIMS_NOT_SATISFIED` for unmet `requiredClaims`. It then mints **both** a
@@ -489,7 +490,10 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
  *
  * The result also says whether the IdP vouches for the address: the UserInfo
  * `email_verified` claim, or for GitHub the account's email list, read only when a concrete
- * `allowedEmailDomains` list will ask (see [isEmailVerificationAccepted]).
+ * `allowedEmailDomains` list will ask (see [isEmailVerificationAccepted]). A GitHub login then
+ * also takes its address from that list, private addresses included: the one in the domains
+ * that [chooseLoginEmail] picks replaces the public profile address. When the list cannot be
+ * read or holds no address in the domains, the public profile address is judged, with no flag.
  *
  * A cancelled call is rethrown rather than reported as an IdP failure.
  *
@@ -514,12 +518,20 @@ private suspend fun resolvePrincipalFromOidc(
 
         val rawClaims = userInfoService.fetchRawClaims(userInfoUrl, oauthToken.accessToken)
         val principal = userInfoService.toPrincipal(rawClaims, provider.name)
-        val emailVerified = when {
-            provider.preset != SsoProviderPreset.GITHUB -> userInfoService.emailVerified(rawClaims)
-            principal.email == null || "*" in provider.allowedEmailDomains -> null
-            else -> userInfoService.fetchGitHubEmailVerified(oauthToken.accessToken, principal.email)
+        when {
+            provider.preset != SsoProviderPreset.GITHUB ->
+                OidcAuthResult(principal, rawClaims, userInfoService.emailVerified(rawClaims))
+            "*" in provider.allowedEmailDomains -> OidcAuthResult(principal, rawClaims, null)
+            else -> {
+                val listed = userInfoService.fetchGitHubEmails(oauthToken.accessToken)
+                    ?.chooseLoginEmail(provider.allowedEmailDomains)
+                if (listed == null) {
+                    OidcAuthResult(principal, rawClaims, null)
+                } else {
+                    OidcAuthResult(principal.copy(email = listed.email), rawClaims, listed.verified)
+                }
+            }
         }
-        OidcAuthResult(principal, rawClaims, emailVerified)
     } catch (ex: CancellationException) {
         throw ex
     } catch (ex: Exception) {
