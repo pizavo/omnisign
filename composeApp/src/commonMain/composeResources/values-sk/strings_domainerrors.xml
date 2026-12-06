@@ -42,6 +42,14 @@
 	<string name="err_signing_pdf_locked">Súbor PDF neprijíma ďalšie podpisy: bol certifikovaný bez povolených zmien alebo ho uzamkol predchádzajúci podpis</string>
 	<string name="err_signing_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>
 	<string name="err_signing_signature_too_large">Podpis sa nezmestil do miesta, ktoré je preň v dokumente vyhradené, takže sa nič nezapísalo a pôvodný súbor zostal bez zmeny. Reťazec podpisových certifikátov spolu s tokenom časovej pečiatky na úrovniach nad B-B túto rezerváciu presahuje a zväčšiť ju po začatí podpisu už nie je možné. Nahláste prosím tento dokument, aby bolo možné vyhradené miesto zväčšiť</string>
+	<string name="err_signing_tsa_required">Na podpis na úrovni %1$s musí byť nakonfigurovaný server časových pečiatok (TSA).</string>
+	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
+	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
+	<string name="err_timestamp_malformed_response">Server časových pečiatok (%1$s) vrátil poškodenú odpoveď. Server môže byť dočasne nedostupný alebo vracať chybovú stránku, prípadne adresa URL nemusí byť platným koncovým bodom RFC 3161. Overte adresu URL servera časových pečiatok a skúste to znova.</string>
+	<string name="err_timestamp_no_token">Server časových pečiatok (%1$s) nevytvoril token časovej pečiatky</string>
+	<string name="err_timestamp_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s</string>
+	<string name="err_timestamp_hash_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma %3$s, hašovací algoritmus nastavený pre server časových pečiatok; nastavte algoritmus, ktorý podporuje, napríklad SHA256.</string>
+	<string name="err_timestamp_sha256_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma SHA256, hašovací algoritmus nastavený pre server časových pečiatok; nastavte iný algoritmus, ktorý podporuje.</string>
 	<string name="err_validation_validation_failed">Validácia zlyhala</string>
 	<string name="err_validation_remote_validation_failed">Vzdialená validácia zlyhala</string>
 	<string name="err_validation_policy_file_not_set">Je vybraná vlastná politika validácie, ale súbor politiky nie je nastavený</string>

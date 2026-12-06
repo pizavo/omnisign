@@ -23,6 +23,7 @@ import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
@@ -268,7 +269,9 @@ class TimestampHashAlgorithmE2ETest : FunSpec({
 		digestsSentBy {
 			error = sign(config()).shouldBeLeft().shouldBeInstanceOf<SigningError.TimestampError>()
 		} shouldContainOnly listOf(sha512)
-		val message = (error.text as LocalizableText.Literal).value
+		val text = error.text.shouldBeInstanceOf<LocalizableText.Keyed>()
+		text.key shouldBe MessageKey.TIMESTAMP_HASH_REJECTED
+		val message = text.english()
 		message shouldContain "rejected the request: badAlg"
 		message shouldContain "does not accept SHA512"
 		message shouldContain "such as SHA256"
@@ -283,7 +286,9 @@ class TimestampHashAlgorithmE2ETest : FunSpec({
 	test("extension to B-T with the default hash algorithm reports the refusal as an unsupported algorithm") {
 		val failure = extendToBaselineT(config()).shouldBeLeft().shouldBeInstanceOf<ArchivingError.TimestampFailed>()
 		failure.kind shouldBe TimestampFailureKind.UNSUPPORTED_ALGORITHM
-		(failure.text as LocalizableText.Literal).value shouldContain "does not accept SHA512"
+		val text = failure.text.shouldBeInstanceOf<LocalizableText.Keyed>()
+		text.key shouldBe MessageKey.TIMESTAMP_HASH_REJECTED
+		text.english() shouldContain "does not accept SHA512"
 	}
 
 	test("extension to B-T with the timestamp server set to SHA-256 succeeds") {

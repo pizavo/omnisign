@@ -42,6 +42,14 @@
 	<string name="err_signing_pdf_locked">The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it</string>
 	<string name="err_signing_malformed_pdf">The file is not a valid PDF or could not be parsed</string>
 	<string name="err_signing_signature_too_large">The signature did not fit the space reserved for it in the document, so nothing was written and the original file is unchanged. The signing certificate chain, together with the timestamp token at levels above B-B, exceeds that reservation, which is fixed before signing starts and cannot grow afterwards. Report this document so the reserved size can be raised</string>
+	<string name="err_signing_tsa_required">A timestamp server (TSA) must be configured to sign at level %1$s.</string>
+	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
+	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
+	<string name="err_timestamp_malformed_response">Timestamp server (%1$s) returned a malformed response. The server may be temporarily unavailable, returning an error page, or the URL may not be a valid RFC 3161 endpoint. Please verify the timestamp server URL and try again.</string>
+	<string name="err_timestamp_no_token">Timestamp server (%1$s) failed to produce a timestamp token</string>
+	<string name="err_timestamp_rejected">Timestamp server (%1$s) rejected the request: %2$s</string>
+	<string name="err_timestamp_hash_rejected">Timestamp server (%1$s) rejected the request: %2$s. The server does not accept %3$s, the hash algorithm set for the timestamp server; set one it supports, such as SHA256.</string>
+	<string name="err_timestamp_sha256_rejected">Timestamp server (%1$s) rejected the request: %2$s. The server does not accept SHA256, the hash algorithm set for the timestamp server; set another one it supports.</string>
 	<string name="err_validation_validation_failed">Validation failed</string>
 	<string name="err_validation_remote_validation_failed">Remote validation failed</string>
 	<string name="err_validation_policy_file_not_set">A custom validation policy is selected, but no policy file is set</string>

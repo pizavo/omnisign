@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import java.io.InterruptedIOException
 import java.net.SocketException
@@ -207,42 +209,40 @@ class TspErrorDetector {
 			}
 	
 	/**
-	 * Builds a user-friendly error message for a TSP failure, including the decoded
-	 * PKIFailureInfo reason when present. When the response is malformed (e.g., the TSA
-	 * returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
+	 * The message for a failed timestamp request to the server at [tsaUrl], keyed so that each
+	 * frontend can show it in its own language. It names the server by its URL and the failures the
+	 * server named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
+	 * (e.g., the TSA returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
 	 *
 	 * A refusal that names `badAlg` gets the remedy along: the server does not support
 	 * [hashAlgorithm], the hash algorithm set for the timestamp server, so another one is to be set,
 	 * SHA-256 unless it was SHA-256 already, as that is the one nearly every server supports.
 	 *
 	 * @param exception The caught exception (cause chain is inspected).
-	 * @param tsaUrl The TSA endpoint URL to include in the message for diagnostics.
+	 * @param tsaUrl The URL of the timestamp server the request went to.
 	 * @param hashAlgorithm The hash algorithm the request digested with, or `null` when unknown,
 	 *   which leaves the remedy out.
-	 * @return A concise, actionable message suitable for CLI / UI display.
+	 * @return The keyed message, which each frontend renders in its own language.
 	 */
-	fun buildUserMessage(exception: Throwable, tsaUrl: String?, hashAlgorithm: HashAlgorithm? = null): String {
-		val tsaPart = tsaUrl?.let { " ($it)" } ?: ""
-
+	fun userMessage(exception: Throwable, tsaUrl: String, hashAlgorithm: HashAlgorithm? = null): LocalizableText.Keyed {
 		if (isServerUnreachable(exception, tsaUrl)) {
-			return "Timestamp server$tsaPart could not be reached. " +
-					"Check the network connection and that the server is accepting requests."
+			return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, tsaUrl)
 		}
 
 		if (isMalformedResponse(exception)) {
-			return "Timestamp server$tsaPart returned a malformed response. " +
-					"The server may be temporarily unavailable, returning an error page, " +
-					"or the URL may not be a valid RFC 3161 endpoint. " +
-					"Please verify the timestamp server URL and try again."
+			return LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, tsaUrl)
 		}
-		
-		val reason = parsePkiFailureReason(exception)
-		return when {
-			reason == null -> "Timestamp server$tsaPart failed to produce a timestamp token"
-			hashAlgorithm != null && rejectsHashAlgorithm(exception) ->
-				"Timestamp server$tsaPart rejected the request: $reason. " + unsupportedHashRemedy(hashAlgorithm)
 
-			else -> "Timestamp server$tsaPart rejected the request: $reason"
+		val reason = parsePkiFailureReason(exception)
+			?: return LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, tsaUrl)
+		return when {
+			hashAlgorithm == null || !rejectsHashAlgorithm(exception) ->
+				LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, tsaUrl, reason)
+
+			hashAlgorithm == HashAlgorithm.SHA256 ->
+				LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, tsaUrl, reason)
+
+			else -> LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, tsaUrl, reason, hashAlgorithm.name)
 		}
 	}
 	
@@ -252,17 +252,6 @@ class TspErrorDetector {
 	 */
 	fun rejectsHashAlgorithm(exception: Throwable): Boolean =
 		failureCode(exception)?.let { code -> (code and PKIFailureInfo.badAlg) != 0 } == true
-
-	/**
-	 * What to do about a server that does not support [hashAlgorithm]: set another hash algorithm
-	 * for it, SHA-256 unless [hashAlgorithm] is SHA-256 already.
-	 */
-	private fun unsupportedHashRemedy(hashAlgorithm: HashAlgorithm): String {
-		val another = if (hashAlgorithm == HashAlgorithm.SHA256) "another one it supports"
-		else "one it supports, such as ${HashAlgorithm.SHA256.name}"
-		return "The server does not accept ${hashAlgorithm.name}, the hash algorithm set for the " +
-				"timestamp server; set $another."
-	}
 
 	/**
 	 * Decodes the first PKIFailureInfo code in the [exception]'s cause chain into the failures it

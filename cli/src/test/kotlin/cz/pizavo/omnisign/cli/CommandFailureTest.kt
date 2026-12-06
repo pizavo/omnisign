@@ -5,15 +5,20 @@ import com.github.ajalt.clikt.testing.CliktCommandTestResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.OperationError
+import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 
 /**
  * Behavioral tests for [failWith], through which CLI commands report an operation that failed.
  *
  * The exit status is what a script relies on, and the lines on stderr are what a reader relies on,
  * so both are pinned: the summary comes before the error's message unless it is that message, the
- * details follow it, and a cause that only repeats the details is left out.
+ * details follow it, a cause that only repeats the details is left out, and a hint at the CLI
+ * options that remedy the error comes last, for the errors that have one.
  */
 class CommandFailureTest : FunSpec({
 
@@ -80,5 +85,38 @@ class CommandFailureTest : FunSpec({
 		val result = failingWith(ConfigurationError.loadFailed(cause = RuntimeException("disk unplugged")))
 
 		result.errorLines() shouldBe listOf("❌ Failed to load configuration", "Cause: disk unplugged")
+	}
+
+	test("ends a missing timestamp server with the options that configure one, which the message leaves out") {
+		val result = failingWith(SigningError.timestampServerRequired("PADES_BASELINE_T"), summary = "Signing Error")
+
+		result.errorLines() shouldBe listOf(
+			"❌ Signing Error: A timestamp server (TSA) must be configured to sign at level PADES_BASELINE_T.",
+			"Hint: Use 'omnisign config set --timestamp-url <url>' or supply '--timestamp-url' for this operation.",
+		)
+	}
+
+	test("ends an expired hash algorithm with the options that lower the expiration level, after its details") {
+		val error = SigningError.expiredAlgorithm(
+			algorithm = "RIPEMD160",
+			expirationDate = "2014-12-31",
+			details = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
+		)
+
+		val lines = failingWith(error).errorLines()
+
+		lines.first() shouldStartWith "❌ Algorithm RIPEMD160 expired on 2014-12-31 per ETSI TS 119 312."
+		lines[1] shouldStartWith "Details: Change the hash algorithm"
+		lines.last() shouldBe "Hint: Lower the algorithm expiration level to WARN with --algo-expiration-level, or " +
+			"with --algo-expiration-level-after-update for an algorithm that expires after the policy update, " +
+			"in 'omnisign config set' or 'omnisign config profile edit'."
+		lines.size shouldBe 3
+	}
+
+	test("gives no hint for a failure the timestamp server reports, which no option remedies") {
+		val error = SigningError.TimestampError(LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, "http://tsa.example"))
+
+		failingWith(error).errorLines() shouldBe
+			listOf("❌ Timestamp server (http://tsa.example) failed to produce a timestamp token")
 	}
 })

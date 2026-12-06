@@ -175,12 +175,15 @@ class DssArchivingRepository(
 				logSession.stop()
 			}
 		} catch (e: Exception) {
-			if (tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, tsaUrl)) {
+			val url = tsaUrl
+			if (url != null &&
+				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
+			) {
 				return ArchivingError.TimestampFailed(
-					LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl, tsaHashAlgorithm)),
+					tspErrorDetector.userMessage(e, url, tsaHashAlgorithm),
 					details = e.message,
 					cause = e,
-					kind = tspErrorDetector.classify(e, tsaUrl),
+					kind = tspErrorDetector.classify(e, url),
 				).left()
 			}
 			

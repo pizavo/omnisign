@@ -140,7 +140,8 @@ class DssSigningRepository(
 	 * above calls, cannot be reached, refuses the request, an HTTP error status included, or answers
 	 * with something other than a timestamp token. [TspErrorDetector] attributes the failure to the
 	 * server whose URL the resolved configuration gives, and its message names that server, and the
-	 * remedy when the server refused the hash algorithm it is set to.
+	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
+	 * the resolved configuration no failure is blamed on one, as none can have caused it.
 	 */
 	@Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> {
@@ -182,12 +183,7 @@ class DssSigningRepository(
 				).left()
 			}
 			if (requiresTimestamp && resolvedConfig.timestampServer == null) {
-				return SigningError.TimestampError(
-					text = LocalizableText.Literal(
-						"A timestamp server (TSA) must be configured to sign at level ${effectiveLevel.name}. " +
-								"Use 'omnisign config set --timestamp-url <url>' or supply '--timestamp-url' for this operation."
-					)
-				).left()
+				return SigningError.timestampServerRequired(effectiveLevel.name).left()
 			}
 			if (requiresTimestamp) {
 				timestampHashAlgorithmGuard.refusal(resolvedConfig, signingWarnings)?.let { return it.left() }
@@ -276,9 +272,12 @@ class DssSigningRepository(
 				}
 			}
 		} catch (e: Exception) {
-			if (tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, tsaUrl)) {
+			val url = tsaUrl
+			if (url != null &&
+				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
+			) {
 				SigningError.TimestampError(
-					text = LocalizableText.Literal(tspErrorDetector.buildUserMessage(e, tsaUrl, tsaHashAlgorithm)),
+					text = tspErrorDetector.userMessage(e, url, tsaHashAlgorithm),
 					details = e.message,
 					cause = e,
 				).left()
@@ -1119,7 +1118,7 @@ class DssSigningRepository(
 			curveHash,
 			config,
 			warnings,
-			remedy = "$fixedHash. Sign with another key, or set --algo-expiration-level WARN to override.",
+			remedy = "$fixedHash. Sign with another key, or lower the algorithm expiration level to WARN to override.",
 		)?.let { return it.left() }
 		return algorithm.right()
 	}
@@ -1165,13 +1164,14 @@ class DssSigningRepository(
 		hash: HashAlgorithm,
 		config: ResolvedConfig,
 		warnings: MutableList<String>,
-		remedy: String = "Change the hash algorithm or set --algo-expiration-level WARN to override.",
+		remedy: String = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
 	): SigningError.ExpiredAlgorithm? {
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val constraints = config.validation.algorithmConstraints
 		return when (algorithmExpirationChecker.check(hash, constraints, today)) {
-			AlgorithmStatus.EXPIRED_FAIL -> SigningError.ExpiredAlgorithm(
-				text = LocalizableText.Literal(algorithmExpirationChecker.warningMessage(hash, constraints)),
+			AlgorithmStatus.EXPIRED_FAIL -> SigningError.expiredAlgorithm(
+				algorithm = hash.name,
+				expirationDate = algorithmExpirationChecker.effectiveExpirationDate(hash, constraints).toString(),
 				details = remedy,
 			)
 

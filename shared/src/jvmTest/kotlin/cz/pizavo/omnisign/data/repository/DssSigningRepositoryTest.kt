@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -24,6 +25,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -299,9 +301,11 @@ class DssSigningRepositoryTest : FunSpec({
 			addTimestamp = true
 		)
 
-		repository.signDocument(params)
+		val error = repository.signDocument(params)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.TimestampError>()
+		error.text shouldBe LocalizableText.of(MessageKey.SIGNING_TSA_REQUIRED, "PADES_BASELINE_T")
+		error.message shouldNotContain "omnisign"
 	}
 
 	test("signDocument asks for no TSA at PADES_BASELINE_B, even when addTimestamp is true") {
@@ -911,6 +915,35 @@ class DssSigningRepositoryTest : FunSpec({
 			advanceTimeBy(5.minutes)
 			runCurrent()
 			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
+	}
+
+	test("without a timestamp server, a failure that mentions a timestamp token is a signing failure") {
+		runTest {
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
+			val card = TokenInfo(
+				id = "pkcs11-NOTSA", name = "Card", type = TokenType.PKCS11,
+				path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
+			)
+			val failing = mockk<eu.europa.esig.dss.token.DSSPrivateKeyEntry> {
+				every { certificate } throws IllegalStateException("No timestamp token has been retrieved")
+			}
+			val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put(card.id, Pkcs11SessionCache.CachedSession(cachedToken, listOf(failing)))
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+			coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+			coEvery { tokenService.probeTokenPresent(card) } returns true
+
+			val error = repositoryWith(cache).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("no-tsa.pdf").readBytes(),
+					inputName = "no-tsa.pdf",
+					certificateAlias = "User-7@pkcs11-NOTSA",
+					addTimestamp = false,
+				)
+			).shouldBeLeft().shouldBeInstanceOf<SigningError.SigningFailed>()
+
+			error.details shouldBe "No timestamp token has been retrieved"
 		}
 	}
 

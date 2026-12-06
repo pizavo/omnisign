@@ -4,6 +4,8 @@ import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.algorithmConstraintDate
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker.Companion.DEFAULT_UPDATE_DATE
 import kotlinx.datetime.LocalDate
 
@@ -105,12 +107,15 @@ class AlgorithmExpirationChecker {
 	
 	/**
 	 * Return a human-readable expiration warning message for [algorithm], using the
-	 * effective expiration date from [config] if an override is present.
+	 * effective expiration date from [config] if an override is present: the English of
+	 * [MessageKey.SIGNING_ALGORITHM_EXPIRED], the message of the error that refuses [algorithm] under
+	 * a FAIL level.
 	 */
-	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): String {
-		val date = effectiveExpirationDate(algorithm, config)
-		return "Algorithm ${algorithm.name} expired on $date per ETSI TS 119 312. " +
-				"Signatures created with this algorithm may fail validation."
-	}
+	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): String =
+		LocalizableText.of(
+			MessageKey.SIGNING_ALGORITHM_EXPIRED,
+			algorithm.name,
+			effectiveExpirationDate(algorithm, config).toString(),
+		).english()
 }
 

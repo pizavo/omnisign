@@ -147,6 +147,39 @@ enum class MessageKey {
 	/** The finished signature did not fit the space reserved for it in the document. */
 	SIGNING_SIGNATURE_TOO_LARGE,
 
+	/** The signature level carries a timestamp, but no timestamp server is configured (arg: level). */
+	SIGNING_TSA_REQUIRED,
+
+	/**
+	 * The hash algorithm's ETSI TS 119 312 expiration date has passed under a FAIL level (args: hash
+	 * algorithm, expiration date).
+	 */
+	SIGNING_ALGORITHM_EXPIRED,
+
+	/** The timestamp server could not be reached (arg: its URL). */
+	TIMESTAMP_SERVER_UNREACHABLE,
+
+	/** The timestamp server answered with something other than an RFC 3161 timestamp token (arg: its URL). */
+	TIMESTAMP_MALFORMED_RESPONSE,
+
+	/** The timestamp server produced no timestamp token and named no failure (arg: its URL). */
+	TIMESTAMP_NO_TOKEN,
+
+	/** The timestamp server refused the request (args: its URL, the RFC 3161 failures it named). */
+	TIMESTAMP_REJECTED,
+
+	/**
+	 * The timestamp server refused the request for its hash algorithm, which is not SHA-256 (args: its
+	 * URL, the RFC 3161 failures it named, the hash algorithm).
+	 */
+	TIMESTAMP_HASH_REJECTED,
+
+	/**
+	 * The timestamp server refused the request for its hash algorithm, SHA-256 (args: its URL, the RFC
+	 * 3161 failures it named).
+	 */
+	TIMESTAMP_SHA256_REJECTED,
+
 	/** Local (DSS-backed) document validation failed for an unclassified reason. */
 	VALIDATION_VALIDATION_FAILED,
 

@@ -124,6 +124,29 @@ internal object EnglishMessages {
 				"with the timestamp token at levels above B-B, exceeds that reservation, which is " +
 				"fixed before signing starts and cannot grow afterwards. Report this document so the " +
 				"reserved size can be raised"
+		MessageKey.SIGNING_TSA_REQUIRED ->
+			"A timestamp server (TSA) must be configured to sign at level %1\$s."
+		MessageKey.SIGNING_ALGORITHM_EXPIRED ->
+			"Algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
+				"Signatures created with this algorithm may fail validation."
+		MessageKey.TIMESTAMP_SERVER_UNREACHABLE ->
+			"Timestamp server (%1\$s) could not be reached. " +
+				"Check the network connection and that the server is accepting requests."
+		MessageKey.TIMESTAMP_MALFORMED_RESPONSE ->
+			"Timestamp server (%1\$s) returned a malformed response. " +
+				"The server may be temporarily unavailable, returning an error page, " +
+				"or the URL may not be a valid RFC 3161 endpoint. " +
+				"Please verify the timestamp server URL and try again."
+		MessageKey.TIMESTAMP_NO_TOKEN ->
+			"Timestamp server (%1\$s) failed to produce a timestamp token"
+		MessageKey.TIMESTAMP_REJECTED ->
+			"Timestamp server (%1\$s) rejected the request: %2\$s"
+		MessageKey.TIMESTAMP_HASH_REJECTED ->
+			"Timestamp server (%1\$s) rejected the request: %2\$s. The server does not accept %3\$s, the hash " +
+				"algorithm set for the timestamp server; set one it supports, such as SHA256."
+		MessageKey.TIMESTAMP_SHA256_REJECTED ->
+			"Timestamp server (%1\$s) rejected the request: %2\$s. The server does not accept SHA256, the hash " +
+				"algorithm set for the timestamp server; set another one it supports."
 		MessageKey.VALIDATION_VALIDATION_FAILED ->
 			"Validation failed"
 		MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED ->
