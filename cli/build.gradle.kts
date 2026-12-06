@@ -69,6 +69,7 @@ val generateVersionProperties = tasks.register("generateVersionProperties") {
 	description = "Generates a version.properties resource file containing the project version."
 	val versionValue = project.version.toString()
 	val outputDir = layout.buildDirectory.dir("generated/resources")
+	inputs.property("version", versionValue)
 	outputs.dir(outputDir)
 	doLast {
 		val file = outputDir.get().asFile.resolve("version.properties")
