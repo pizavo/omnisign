@@ -24,7 +24,7 @@ auth:
   # which disables the hand-off and makes the callback answer with token JSON.
   allowedRedirectUris: ["https://omnisign.example.com/"]
   session:
-    algorithm: HS512          # HS256 | HS384 | HS512 (HMAC). RS*/ES* are planned, not yet implemented.
+    algorithm: HS512          # HS256 | HS384 | HS512 (HMAC). The planned RS*/ES* are refused.
     issuer: omnisign
     audience: omnisign-api
     tokenExpirySeconds: 3600         # access-token TTL; the default is 300 (5 min)
@@ -40,7 +40,8 @@ auth:
 ```
 
 The JWT signing secret comes from **`OMNISIGN_JWT_SECRET`** (required when auth is enabled, and at
-least **64 bytes** — generate it with `openssl rand -base64 64`) — never from YAML. Like every
+least **64 bytes** — generate it with `openssl rand -base64 64`; the server refuses to start with a
+shorter one) — never from YAML. Like every
 secret, it can also be kept in a [file](configuration#secrets-in-files) that
 `OMNISIGN_JWT_SECRET_FILE` names. `oauthStateSecret` is generated the same way and supplied through
 `${VAR}` substitution. Entries in `allowedRedirectUris` must be absolute URLs (`http` only for

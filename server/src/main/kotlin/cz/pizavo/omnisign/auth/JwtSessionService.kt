@@ -19,7 +19,10 @@ private val logger = KotlinLogging.logger {}
  * The signing algorithm is selected from [SessionConfig.algorithm]. All three HMAC
  * variants ([JwtAlgorithmType.HS256], [JwtAlgorithmType.HS384], [JwtAlgorithmType.HS512])
  * are supported; asymmetric algorithms (RS*, ES*) are stubbed in [JwtAlgorithmType] for
- * future implementation and will throw [UnsupportedOperationException] if selected.
+ * future implementation, and the constructor refuses them with an [IllegalArgumentException]
+ * when a [secret] is given. The server creates the service at startup (see
+ * [cz.pizavo.omnisign.plugins.configureAuthentication]), so such a choice stops it from
+ * starting.
  *
  * Tokens embed the [AuthenticatedPrincipal] fields as standard JWT claims and are
  * validated on each API request by the Ktor `bearer` authentication provider.
@@ -144,7 +147,7 @@ class JwtSessionService(
  * defined in [JwtAlgorithmType] as extension points and will be implemented when a
  * multiservice deployment scenario requires them.
  *
- * @throws UnsupportedOperationException if an asymmetric algorithm is selected.
+ * @throws IllegalArgumentException if an asymmetric algorithm is selected.
  */
 private fun buildAlgorithm(algorithmType: JwtAlgorithmType, secret: String): Algorithm {
     require(algorithmType.isSymmetric) {

@@ -23,6 +23,7 @@ import io.ktor.server.request.*
 import io.ktor.util.AttributeKey
 import io.ktor.util.NonceManager
 import kotlinx.coroutines.runBlocking
+import org.koin.ktor.ext.get
 import org.koin.ktor.ext.inject
 
 private val logger = KotlinLogging.logger {}
@@ -41,7 +42,11 @@ private val logger = KotlinLogging.logger {}
  *    or setting `enabled: false`, the provider is registered but always challenges with
  *    `401` (no valid token can ever be produced without the secret, which the server reads
  *    only for an enabled block), effectively disabling authentication while keeping the
- *    plugin installed.
+ *    plugin installed. The [JwtSessionService] is taken from Koin here, at startup, rather
+ *    than on the first Bearer request, so that a secret shorter than 64 bytes or an algorithm
+ *    the service does not implement stops the server before it serves a request (see
+ *    [serverModule][cz.pizavo.omnisign.di.serverModule]). While authentication is off there
+ *    is no secret, and the service has nothing to check.
  *
  * 2. **`oidc-{name}`** — one [OAuthServerSettings.OAuth2ServerSettings] block per
  *    [OidcProviderConfig] in [config], registered only while it sets `enabled: true`, so the
@@ -113,7 +118,7 @@ private val logger = KotlinLogging.logger {}
  *   whenever the deployment terminates TLS itself or sits behind a proxy that does.
  */
 fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String = "", secureCookies: Boolean = false) {
-    val jwtService by inject<JwtSessionService>()
+    val jwtService = get<JwtSessionService>()
     val discoveryService by inject<OidcDiscoveryService>()
     val oauthNonceManager by inject<NonceManager>()
     val pkceService by inject<PkceService>()
