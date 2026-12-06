@@ -29,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -85,7 +86,9 @@ import org.jetbrains.compose.resources.stringResource
  * @param globalSignatureLevel The global default signature level. When the archival timestamp is
  *   active, set on the profile or inherited from this level, the signature timestamp toggle is
  *   forced to `ENABLED` and disabled; a toggle left on Inherit otherwise keeps showing Inherit.
- * @param onBuildTl Called when the user clicks "Build Custom TL", or `null` when unavailable.
+ * @param onBuildTl Called when the user clicks "Build Custom TL", with the function that adds a
+ *   compiled list to this profile's trusted lists, staged like one added with the add form and
+ *   saved with the profile, or `null` when unavailable.
  * @param onStageTrustedCert Called with the picked certificate bytes, type, and source to parse and
  *   stage an addition to this profile's scope (dedup-checked by the ViewModel); committed on Save.
  */
@@ -99,7 +102,7 @@ fun ProfileEditPanel(
     globalDisabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
     globalDisabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
     globalSignatureLevel: SignatureLevel = SignatureLevel.PADES_BASELINE_B,
-    onBuildTl: (() -> Unit)? = null,
+    onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
     onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 ) {
     state.error?.let { error ->

@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -70,7 +71,8 @@ private val RowButtonPadding = PaddingValues(2.dp)
  * @param hasEditChanges Whether any persistable field in the edit form differs from the originally loaded state.
  * @param readOnly When `true` (the web target, whose server config is read-only) the panel hides
  *   the "Add profile" action and renders the per-profile edit action as a view (eye) affordance.
- * @param onBuildTl Called when the user clicks "Build Custom TL", or `null` when unavailable.
+ * @param onBuildTl Called when the user clicks "Build Custom TL" in a profile's editor, with the
+ *   function that adds a compiled list to that profile's trusted lists, or `null` when unavailable.
  * @param onStageTrustedCert Called with certificate bytes, type, and source to parse and stage an
  *   addition to the edited profile's scope (dedup-checked by the ViewModel); committed on Save.
  */
@@ -88,7 +90,7 @@ fun ProfilesPanel(
     onSaveEdit: () -> Unit,
     hasEditChanges: Boolean = true,
     readOnly: Boolean = false,
-    onBuildTl: (() -> Unit)? = null,
+    onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
     onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 ) {
     when (state.mode) {

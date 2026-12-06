@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -13,6 +14,7 @@ import cz.pizavo.omnisign.ui.model.TlBuilderDialogState
 import cz.pizavo.omnisign.ui.model.TlValidationError
 import cz.pizavo.omnisign.ui.model.TspEditState
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -57,14 +59,14 @@ class TlBuilderViewModelTest : FunSpec({
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
 		vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Idle>()
 
-		vm.open()
+		vm.open {}
 
 		vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
 	}
 
 	test("open with default output dir pre-fills outputDirectory") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open("/some/dir")
+		vm.open("/some/dir") {}
 
 		val editing = vm.state.value as TlBuilderDialogState.Editing
 		editing.outputDirectory shouldBe "/some/dir"
@@ -72,7 +74,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("dismiss resets to Idle") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.dismiss()
 
 		vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Idle>()
@@ -80,7 +82,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("addTsp appends empty TSP to editing state") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.addTsp()
 		vm.addTsp()
 
@@ -90,7 +92,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("removeTsp removes TSP at index") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.addTsp()
 		vm.updateState { it.copy(tsps = it.tsps.mapIndexed { i, t -> if (i == 0) t.copy(name = "First") else t }) }
 		vm.addTsp()
@@ -103,7 +105,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("addService appends empty service to specified TSP") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.addTsp()
 		vm.addService(0)
 		vm.addService(0)
@@ -114,7 +116,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("removeService removes service from specified TSP") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.addTsp()
 		vm.addService(0)
 		vm.addService(0)
@@ -126,7 +128,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile with empty name shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.compile(outPath)
 
 		val editing = vm.state.value as TlBuilderDialogState.Editing
@@ -135,7 +137,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile without a scheme name shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState { validEditingState().copy(schemeName = "") }
 		vm.compile(outPath)
 
@@ -144,7 +146,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile without a scheme information URI shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState { validEditingState().copy(schemeInformationUri = "") }
 		vm.compile(outPath)
 
@@ -154,7 +156,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile with an incomplete operator address shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState { validEditingState().copy(schemeOperatorAddress = testAddress.copy(country = "")) }
 		vm.compile(outPath)
 
@@ -164,7 +166,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile without a provider information URL names the provider") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState {
 			val valid = validEditingState()
 			valid.copy(tsps = valid.tsps.map { tsp -> tsp.copy(infoUrl = "") })
@@ -177,7 +179,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile with an incomplete provider address names the provider") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState {
 			val valid = validEditingState()
 			valid.copy(tsps = valid.tsps.map { tsp -> tsp.copy(address = testAddress.copy(street = "")) })
@@ -193,7 +195,7 @@ class TlBuilderViewModelTest : FunSpec({
 			val draft = slot<CustomTrustedListDraft>()
 			every { compilerPort.compileTo(capture(draft), any()) } returns writtenUri.right()
 			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-			vm.open()
+			vm.open {}
 			vm.updateState { validEditingState() }
 
 			vm.compile(outPath)
@@ -211,7 +213,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile with empty TSPs shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState {
 			it.copy(
 				name = "test",
@@ -230,7 +232,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile with incomplete service shows validation error") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState {
 			it.copy(
 				name = "test",
@@ -260,7 +262,7 @@ class TlBuilderViewModelTest : FunSpec({
 			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
 
 			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-			vm.open()
+			vm.open {}
 			vm.updateState { validEditingState() }
 			vm.compile(outPath)
 
@@ -284,7 +286,7 @@ class TlBuilderViewModelTest : FunSpec({
 			every { compilerPort.compileTo(any(), windowsPath) } returns compiledUri.right()
 
 			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-			vm.open()
+			vm.open {}
 			vm.updateState { validEditingState() }
 			vm.compile(windowsPath)
 
@@ -301,7 +303,7 @@ class TlBuilderViewModelTest : FunSpec({
 			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
 
 			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-			vm.open()
+			vm.open {}
 			vm.updateState { validEditingState().copy(registerAfterCompile = false) }
 			vm.compile(outPath)
 
@@ -319,7 +321,7 @@ class TlBuilderViewModelTest : FunSpec({
 			).left()
 
 			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-			vm.open()
+			vm.open {}
 			vm.updateState { validEditingState() }
 			vm.compile(outPath)
 
@@ -332,7 +334,7 @@ class TlBuilderViewModelTest : FunSpec({
 
 	test("compile without compiler port transitions to Error") {
 		val vm = TlBuilderViewModel(compilerPort = null, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.updateState { validEditingState() }
 		vm.compile(outPath)
 
@@ -340,9 +342,88 @@ class TlBuilderViewModelTest : FunSpec({
 		error.content shouldBe ErrorMessage.CompilerUnavailable
 	}
 
+	test("a list compiled for registration is added once, through the function the builder was opened with") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val registered = mutableListOf<CustomTrustedListConfig>()
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open { registered += it }
+			vm.updateState { validEditingState() }
+			vm.compile(outPath)
+			advanceUntilIdle()
+
+			val tlConfig = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Success>().tlConfig.shouldNotBeNull()
+			registered shouldBe listOf(tlConfig)
+			vm.dismiss()
+			registered shouldHaveSize 1
+		}
+	}
+
+	test("a second compile while the first one runs compiles and adds the list no second time") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val registered = mutableListOf<CustomTrustedListConfig>()
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open { registered += it }
+			vm.updateState { validEditingState() }
+			vm.compile(outPath)
+			vm.compile(outPath)
+			advanceUntilIdle()
+
+			registered shouldHaveSize 1
+			verify(exactly = 1) { compilerPort.compileTo(any(), any()) }
+		}
+	}
+
+	test("a list compiled without registration, or not compiled, is added nowhere") {
+		runTest(testDispatcher) {
+			val registered = mutableListOf<CustomTrustedListConfig>()
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			vm.open { registered += it }
+			vm.updateState { validEditingState().copy(registerAfterCompile = false) }
+			vm.compile(outPath)
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Success>()
+
+			every { compilerPort.compileTo(any(), any()) } returns ConfigurationError.SaveFailed(
+				LocalizableText.Literal("Write failed")
+			).left()
+			vm.open { registered += it }
+			vm.updateState { validEditingState() }
+			vm.compile(outPath)
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>()
+
+			registered.shouldBeEmpty()
+		}
+	}
+
+	test("a list compiled after the builder is reopened is added through the function of the latest opening") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val toSettings = mutableListOf<CustomTrustedListConfig>()
+			val toProfile = mutableListOf<CustomTrustedListConfig>()
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open { toSettings += it }
+			vm.dismiss()
+			vm.open { toProfile += it }
+			vm.updateState { validEditingState() }
+			vm.compile(outPath)
+			advanceUntilIdle()
+
+			toSettings.shouldBeEmpty()
+			toProfile.single().name shouldBe "test"
+		}
+	}
+
 	test("updateState applies the transform to the editing state") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
-		vm.open()
+		vm.open {}
 		vm.compile(outPath)
 		val withError = vm.state.value as TlBuilderDialogState.Editing
 		withError.error.shouldNotBeNull()
