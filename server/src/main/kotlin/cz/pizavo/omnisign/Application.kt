@@ -1,7 +1,9 @@
 package cz.pizavo.omnisign
 
 import cz.pizavo.omnisign.api.requestBodyLimit
+import cz.pizavo.omnisign.api.routes.HEALTH_PATH
 import cz.pizavo.omnisign.config.AllowedOperation
+import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerConfigLoader
 import cz.pizavo.omnisign.config.ServerSecrets
@@ -69,10 +71,11 @@ private val logger = run {
  * Loads [ServerConfig] from `server.yml` and starts a Netty embedded server.
  *
  * When TLS is configured and reverse-proxy mode is inactive (`proxy` absent or
- * `proxy.enabled: false`), [tlsConnector] adds a TLS connector that offers the protocol versions
- * `tls.enabledProtocols` lists, TLS 1.3 and TLS 1.2 unless it says otherwise, with HTTP/2 ALPN
- * negotiation. Otherwise, a plain HTTP connector is used (suitable for deployment behind a
- * TLS-terminating reverse proxy).
+ * `proxy.enabled: false`), [directTlsConnectors] adds a TLS connector that offers the protocol
+ * versions `tls.enabledProtocols` lists, TLS 1.3 and TLS 1.2 unless it says otherwise, with HTTP/2
+ * ALPN negotiation, and a plain HTTP connector on `listen.port`, where [configureHttpsRedirect]
+ * answers only the health check. Otherwise, a plain HTTP connector alone is used (suitable for
+ * deployment behind a TLS-terminating reverse proxy).
  *
  * The `--config <path>` argument can be passed on the command line to point to a non-default
  * YAML config file location.
@@ -110,20 +113,19 @@ fun main(args: Array<String>) {
 		val privateKeyPassword = secrets.tlsPrivateKeyPassword ?: keystorePassword
 		val keyStore = loadKeyStore(tlsCfg.keystorePath, keystorePassword.value)
 
+		logger.info {
+			"TLS on ${serverConfig.listen.host}:${tlsCfg.port} (${tlsCfg.enabledProtocols.joinToString("/")}, " +
+				"HTTP/2 ALPN); plain HTTP on port ${serverConfig.listen.port} redirects there, except $HEALTH_PATH"
+		}
 		embeddedServer(
 			Netty,
 			environment = applicationEnvironment { },
 			configure = {
-				tlsConnector(tlsCfg, serverConfig.listen.host, keyStore, keystorePassword, privateKeyPassword)
+				directTlsConnectors(serverConfig.listen, tlsCfg, keyStore, keystorePassword, privateKeyPassword)
 			},
 		) {
 			moduleWith(serverConfig, secrets)
 		}.start(wait = true)
-
-		logger.info {
-			"TLS connector configured on ${serverConfig.listen.host}:${tlsCfg.port} " +
-				"(${tlsCfg.enabledProtocols.joinToString("/")}, HTTP/2 ALPN)"
-		}
 	} else {
 		if (serverConfig.proxy?.enabled == true) {
 			logger.info { "Proxy mode enabled — plain HTTP on ${serverConfig.listen.host}:${serverConfig.listen.port}" }
@@ -173,6 +175,33 @@ internal fun ApplicationEngine.Configuration.tlsConnector(
 }
 
 /**
+ * Add the connectors of direct TLS to this engine configuration, both bound to [ListenConfig.host]:
+ * the one [tlsConnector] adds for [tls], and a plain HTTP connector on [ListenConfig.port]. On the
+ * plain one, [configureHttpsRedirect] answers only the health check and redirects every other
+ * request to HTTPS, so a probe such as the container image's `HEALTHCHECK` needs no TLS.
+ *
+ * @param listen The `listen` block of `server.yml`, whose port has to differ from [TlsConfig.port],
+ *   as [validateTlsConfig] checks.
+ * @param tls The `tls` block of `server.yml`.
+ * @param keyStore The keystore that holds the server's key.
+ * @param keystorePassword The password of [keyStore].
+ * @param privateKeyPassword The password of the key.
+ */
+internal fun ApplicationEngine.Configuration.directTlsConnectors(
+	listen: ListenConfig,
+	tls: TlsConfig,
+	keyStore: KeyStore,
+	keystorePassword: Sensitive<String>,
+	privateKeyPassword: Sensitive<String>,
+) {
+	tlsConnector(tls, listen.host, keyStore, keystorePassword, privateKeyPassword)
+	connector {
+		port = listen.port
+		host = listen.host
+	}
+}
+
+/**
  * Configure the full application module with the given [ServerConfig] and resolved
  * [ServerSecrets].
  *
@@ -187,7 +216,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	val parsedProxy = validateProxyConfig(serverConfig.proxy)
 	val corsConfig = validateCorsConfig(serverConfig.cors)
 	validateTransportSecurity(serverConfig)
-	validateTlsConfig(serverConfig.tls)
+	validateTlsConfig(serverConfig)
 	validateOperationsConfig(serverConfig.operations)
 	serverConfig.operations.signingKeystorePath?.let { path ->
 		require(File(path).isFile) {
@@ -205,7 +234,10 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 		attachPkcs11CacheInvalidatorIfNeeded(serverConfig)
 		launchSessionStorePruneIfNeeded(serverConfig.auth)
 	}
-	configureDefaultHeaders(hstsConfig = serverConfig.tls?.hsts)
+	configureDefaultHeaders(
+		hstsConfig = serverConfig.tls?.hsts,
+		terminatesTls = serverConfig.tls != null && !parsedProxy.enabled,
+	)
 	configureSerialization()
 	configureRequestBodyLimit(requestBodyLimit(serverConfig.maxFileSize))
 	configureStatusPages(development = serverConfig.development)

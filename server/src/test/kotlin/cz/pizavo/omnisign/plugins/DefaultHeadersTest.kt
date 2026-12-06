@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.config.HstsConfig
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.ktor.client.request.*
 import io.ktor.http.*
 import io.ktor.server.response.*
@@ -11,7 +12,9 @@ import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 
 /**
- * Verifies the [configureDefaultHeaders] plugin adds expected response headers.
+ * Verifies the [configureDefaultHeaders] plugin adds expected response headers, and that a server
+ * terminating TLS itself sends `Strict-Transport-Security` only on responses over TLS, and once on
+ * each, also on one StatusPages writes after a response failed.
  */
 class DefaultHeadersTest : FunSpec({
 
@@ -100,6 +103,43 @@ class DefaultHeadersTest : FunSpec({
 			configureTestApp(hstsConfig = HstsConfig(maxAgeSeconds = 300))
 			val response = client.get("/test")
 			response.headers["Strict-Transport-Security"] shouldBe "max-age=300; includeSubDomains"
+		}
+	}
+
+	test("when the server terminates TLS, Strict-Transport-Security goes only on responses sent over TLS") {
+		testApplication {
+			application {
+				configureDefaultHeaders(hstsConfig = HstsConfig(), terminatesTls = true)
+				routing { get("/test") { call.respondText("ok") } }
+			}
+
+			val secure = client.get("https://localhost/test")
+			secure.headers["Strict-Transport-Security"] shouldBe "max-age=31536000; includeSubDomains"
+			val plain = client.get("http://localhost/test")
+			plain.headers["Strict-Transport-Security"].shouldBeNull()
+			plain.headers["X-Content-Type-Options"] shouldBe "nosniff"
+		}
+	}
+
+	/**
+	 * A response body no serializer handles, so that responding with it fails and StatusPages
+	 * answers in its place.
+	 */
+	class Unserializable
+
+	test("Strict-Transport-Security goes out once when a response fails and StatusPages answers instead") {
+		testApplication {
+			application {
+				configureDefaultHeaders(hstsConfig = HstsConfig(), terminatesTls = true)
+				configureSerialization()
+				configureStatusPages()
+				routing { get("/unserializable") { call.respond(Unserializable()) } }
+			}
+
+			val response = client.get("https://localhost/unserializable")
+			response.status shouldNotBe HttpStatusCode.OK
+			response.headers.getAll("Strict-Transport-Security") shouldBe listOf("max-age=31536000; includeSubDomains")
+			response.headers.getAll("X-Content-Type-Options") shouldBe listOf("nosniff")
 		}
 	}
 })

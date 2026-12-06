@@ -4,9 +4,10 @@ package cz.pizavo.omnisign.config
  * TLS keystore configuration.
  *
  * When present and reverse-proxy mode is inactive ([ServerConfig.proxy] absent or
- * `proxy.enabled: false`), the server creates a TLS connector that offers the protocol versions in
- * [enabledProtocols], TLS 1.3 and TLS 1.2 unless the list says otherwise, with HTTP/2 ALPN
- * negotiation.
+ * `proxy.enabled: false`), the server creates a TLS connector on [port] that offers the protocol
+ * versions in [enabledProtocols], TLS 1.3 and TLS 1.2 unless the list says otherwise, with HTTP/2
+ * ALPN negotiation. It keeps a plain HTTP connector on [ListenConfig.port] beside it, which only
+ * redirects to HTTPS and answers the health check.
  *
  * The keystore and private-key passwords are deliberately NOT fields on this class.
  * They are resolved at server startup from the environment variables

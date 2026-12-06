@@ -11,6 +11,11 @@
 # below (loopback hosts are the only ones that skip the transport-security check
 # because plain HTTP on a network-reachable interface would expose JWT tokens and
 # OIDC callback parameters on the wire).
+#
+# With a `tls:` block below and no proxy, the API is served on tls.port instead, and
+# `port` stays open only to redirect every request there over HTTPS and to answer
+# GET and HEAD requests for /api/v1/health, so a health probe needs no TLS. The two
+# ports must then differ.
 listen:
   host: "127.0.0.1"
   port: 18080

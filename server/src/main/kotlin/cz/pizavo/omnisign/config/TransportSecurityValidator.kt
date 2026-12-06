@@ -13,6 +13,10 @@ package cz.pizavo.omnisign.config
  * | Non-loopback                       | any             | non-null  | Silent |
  * | Non-loopback                       | `false`/absent  | `null`    | FAIL   |
  *
+ * With `tls`, the server still listens for plain HTTP on [ListenConfig.port], but only to
+ * redirect every request to HTTPS and to answer the health check, as
+ * [cz.pizavo.omnisign.plugins.configureHttpsRedirect] describes.
+ *
  * **Why.** Plain HTTP on a network-reachable interface exposes every on-the-wire
  * artifact — JWT access tokens in `Authorization: Bearer`, OIDC `code`/`state` in the
  * callback redirect, refresh tokens, signed PDFs, and any other secret-bearing

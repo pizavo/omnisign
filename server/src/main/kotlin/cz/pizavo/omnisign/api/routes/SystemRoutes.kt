@@ -16,6 +16,13 @@ import org.koin.ktor.ext.inject
 private const val SERVER_SURFACE = "server"
 
 /**
+ * The path of the health check. When the server terminates TLS itself, it is the one path answered over
+ * plain HTTP as well, where [cz.pizavo.omnisign.plugins.configureHttpsRedirect] redirects every other
+ * request to HTTPS, so that a probe such as the container image's `HEALTHCHECK` needs no TLS.
+ */
+internal const val HEALTH_PATH: String = "/api/v1/health"
+
+/**
  * Mount system routes: health check, server info, capabilities discovery, and third-party credits.
  *
  * All three routes are always public regardless of authentication configuration.
@@ -48,7 +55,7 @@ fun Route.systemRoutes() {
 	val creditsReader by inject<ThirdPartyCreditsReader>()
 	val organizationName = serverConfig.organizationName?.takeIf { it.isNotBlank() }
 
-	get("/api/v1/health") {
+	get(HEALTH_PATH) {
 		call.respond(
 			HealthResponse(
 				version = javaClass.`package`?.implementationVersion ?: "dev",

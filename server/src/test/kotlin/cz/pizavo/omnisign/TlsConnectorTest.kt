@@ -1,9 +1,14 @@
 package cz.pizavo.omnisign
 
+import cz.pizavo.omnisign.api.routes.HEALTH_PATH
+import cz.pizavo.omnisign.config.ListenConfig
+import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.plugins.configureHttpsRedirect
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -14,7 +19,12 @@ import io.ktor.server.engine.EngineSSLConnectorConfig
 import io.ktor.server.engine.applicationEnvironment
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.get
+import io.ktor.server.routing.routing
 import kotlinx.coroutines.runBlocking
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.KeyStore
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLHandshakeException
@@ -27,6 +37,10 @@ import javax.net.ssl.TrustManagerFactory
  * that offers only another version is refused with a `protocol_version` alert, so the list, not the
  * JVM's defaults, decides which versions the server accepts. Without a server, it also checks that
  * the connector takes the host, port, key alias and both passwords it is given.
+ *
+ * For direct TLS, [directTlsConnectors] adds a plain HTTP connector on `listen.port` beside it, both on
+ * `listen.host`. A server with both redirects a plain request to the same URL on the TLS port, answers
+ * the health check over plain HTTP, and serves the request over TLS.
  *
  * The server presents the certificate of the end-to-end signer key store, which the client trusts
  * through the test CA that issued it.
@@ -65,6 +79,49 @@ class TlsConnectorTest : FunSpec({
 			block(runBlocking { server.engine.resolvedConnectors().single().port })
 		} finally {
 			server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+		}
+	}
+
+	/**
+	 * Run [block] with the plain and TLS ports of a Netty server whose connectors are the ones
+	 * [directTlsConnectors] adds, serving the health check and `/document` behind
+	 * [configureHttpsRedirect], and stop the server afterwards.
+	 */
+	fun withDirectTlsServer(block: (plainPort: Int, tlsPort: Int) -> Unit) {
+		val (plainPort, tlsPort) = ServerSocket(0).use { plain ->
+			ServerSocket(0).use { secure -> plain.localPort to secure.localPort }
+		}
+		val listen = ListenConfig(host = "127.0.0.1", port = plainPort)
+		val tls = defaults.copy(port = tlsPort)
+		val server = embeddedServer(
+			Netty,
+			environment = applicationEnvironment { },
+			configure = { directTlsConnectors(listen, tls, keyStore, Sensitive(password), Sensitive(password)) },
+		) {
+			configureHttpsRedirect(ServerConfig(listen = listen, tls = tls))
+			routing {
+				get(HEALTH_PATH) { call.respondText("healthy") }
+				get("/document") { call.respondText("served") }
+			}
+		}
+		server.start(wait = false)
+		try {
+			block(plainPort, tlsPort)
+		} finally {
+			server.stop(gracePeriodMillis = 0, timeoutMillis = 1_000)
+		}
+	}
+
+	/**
+	 * Send `GET` [path] as HTTP/1.1 over [socket], and return the status line and the header lines of the
+	 * response, each header's name in lower case.
+	 */
+	fun exchange(socket: Socket, path: String): List<String> = socket.use {
+		it.soTimeout = 10_000
+		it.getOutputStream().write("GET $path HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".toByteArray())
+		val head = it.getInputStream().bufferedReader().readLines().takeWhile { line -> line.isNotEmpty() }
+		listOf(head.first()) + head.drop(1).map { line ->
+			line.substringBefore(':').lowercase() + ':' + line.substringAfter(':')
 		}
 	}
 
@@ -119,6 +176,35 @@ class TlsConnectorTest : FunSpec({
 		withTlsServer(defaults.copy(enabledProtocols = listOf("TLSv1.2"))) { port ->
 			handshake(port, "TLSv1.2") shouldBe "TLSv1.2"
 			shouldThrow<SSLHandshakeException> { handshake(port, "TLSv1.3") }.message shouldContain "protocol_version"
+		}
+	}
+
+	test("direct TLS adds the TLS connector and a plain HTTP one on listen.port, both bound to listen.host") {
+		val configuration = ApplicationEngine.Configuration().apply {
+			directTlsConnectors(
+				ListenConfig(host = "192.0.2.7", port = 18_081),
+				defaults.copy(port = 18_444),
+				keyStore,
+				Sensitive(password),
+				Sensitive(password),
+			)
+		}
+		val (secure, plain) = configuration.connectors.partition { it is EngineSSLConnectorConfig }
+		secure.single().host shouldBe "192.0.2.7"
+		secure.single().port shouldBe 18_444
+		plain.single().type shouldBe ConnectorType.HTTP
+		plain.single().host shouldBe "192.0.2.7"
+		plain.single().port shouldBe 18_081
+	}
+
+	test("direct TLS redirects plain HTTP on listen.port to the TLS port, except the health check") {
+		withDirectTlsServer { plainPort, tlsPort ->
+			val redirect = exchange(Socket("127.0.0.1", plainPort), "/document?page=2")
+			redirect.first() shouldBe "HTTP/1.1 301 Moved Permanently"
+			redirect shouldContain "location: https://127.0.0.1:$tlsPort/document?page=2"
+			exchange(Socket("127.0.0.1", plainPort), HEALTH_PATH).first() shouldBe "HTTP/1.1 200 OK"
+			val secure = client.socketFactory.createSocket("127.0.0.1", tlsPort)
+			exchange(secure, "/document").first() shouldBe "HTTP/1.1 200 OK"
 		}
 	}
 })
