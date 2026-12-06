@@ -1,9 +1,14 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.*
 import io.ktor.client.engine.mock.*
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -17,6 +22,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 
 /**
  * Unit tests for [OidcUserInfoService]: the [toPrincipal][OidcUserInfoService.toPrincipal]
@@ -271,6 +277,22 @@ class OidcUserInfoServiceTest : FunSpec({
         githubService("""{"message": "Not Found"}""", HttpStatusCode.NotFound)
             .fetchGitHubEmails("gh-token")
             .shouldBeNull()
+    }
+
+    test("fetchGitHubEmails warns, naming the status and the user:email scope, when GitHub refuses the list") {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
+        auth.addAppender(appender)
+        try {
+            githubService("""{"message": "Not Found"}""", HttpStatusCode.NotFound).fetchGitHubEmails("gh-token")
+        } finally {
+            auth.detachAppender(appender)
+        }
+
+        val warning = appender.list.single { "email list" in it.formattedMessage }
+        warning.level shouldBe Level.WARN
+        warning.formattedMessage shouldContain "(HTTP 404)"
+        warning.formattedMessage shouldContain "Request the user:email scope."
     }
 
     test("fetchGitHubEmails reports no list when the answer is no list") {

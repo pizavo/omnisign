@@ -82,8 +82,9 @@ enum class SsoProviderPreset(
      * preset is selected. Besides [OidcProviderConfig.clientId] and the client secret, read
      * from the environment variable that [oidcClientSecretEnvVar] names, it needs
      * `scopes: [read:user, user:email]` in place of the OIDC defaults. `user:email` lets the
-     * account's email list say whether the address is verified, which a concrete
-     * [OidcProviderConfig.allowedEmailDomains] list requires.
+     * server read the account's email list, private addresses included, and which of them are
+     * verified. Under a concrete [OidcProviderConfig.allowedEmailDomains] list, the user is
+     * signed in under a verified address in its domains.
      */
     GITHUB(
         discoveryUrl = null,
