@@ -42,9 +42,8 @@ private const val REFRESH_COOKIE_PATH = "/auth/refresh"
  *   and is withheld from genuinely cross-site ones. The alternative, `SameSite=None`, is what a
  *   cross-site deployment would need — and is precisely what browsers now block by default as a
  *   third-party cookie, so it would trade a clean fallback for an unreliable one. A cross-site
- *   app instead finds no cookie, gets a `401` from `/auth/refresh`, and re-authenticates through
- *   the identity provider; that path is a redirect the user does not see, and it is the same code
- *   path either way.
+ *   app instead finds no cookie: `/auth/refresh` answers `400 MISSING_REFRESH_TOKEN`, and the app
+ *   shows its sign-in screen, as it does after the browser was closed.
  * - **No `Max-Age`/`Expires`** — a session cookie, gone when the browser closes. It matches what
  *   the server will honour anyway (`auth.session.maxSessionSeconds` caps a session at 8 hours by
  *   default, so a persistent cookie would mostly be promising time the server would refuse), it
