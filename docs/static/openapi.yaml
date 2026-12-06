@@ -1836,10 +1836,11 @@ components:
       description: >
         A localizable message — either a message key with arguments (resolved to a localized string
         client-side) or a literal string. The `type` discriminator carries the fully-qualified
-        variant name.
+        variant name. A keyed message also carries its English rendering, which a client that
+        does not know the key shows instead.
       oneOf:
         - type: object
-          required: [type, key, args]
+          required: [type, key, args, english]
           properties:
             type:
               type: string
@@ -1851,6 +1852,9 @@ components:
               type: array
               items:
                 type: string
+            english:
+              type: string
+              description: The message in English, for a client built without its key.
         - type: object
           required: [type, value]
           properties:

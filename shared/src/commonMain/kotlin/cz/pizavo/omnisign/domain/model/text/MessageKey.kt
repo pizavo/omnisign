@@ -8,7 +8,8 @@ import kotlinx.serialization.Serializable
  * Each frontend resolves a key to its own locale: composeApp (desktop and web) via Compose
  * Resources, while the CLI, the server, and logs fall back to the bundled English templates
  * in [EnglishMessages]. The enum serializes by name, so a server can hand a key (plus its
- * arguments) to the web client and let the client translate.
+ * arguments) to the web client and let the client translate. A key the client was built without
+ * reaches it as the English the server rendered it in (see [LocalizableTextSerializer]).
  */
 @Serializable
 enum class MessageKey {

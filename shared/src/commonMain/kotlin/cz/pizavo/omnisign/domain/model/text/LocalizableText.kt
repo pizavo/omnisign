@@ -12,9 +12,11 @@ import kotlinx.serialization.Serializable
  * [english] yields the default English rendering: the single source the CLI, the server, and
  * logs use directly, and the fallback a localizing frontend uses when it has no translation
  * for a key. The type is serializable, so a server can hand it to the web client and let the
- * client translate.
+ * client translate. [LocalizableTextSerializer] writes a keyed message with its English beside
+ * its key, so a client built without that key shows the English instead of failing to read the
+ * response. Only the type as a whole is serializable, so every message is written in that form.
  */
-@Serializable
+@Serializable(with = LocalizableTextSerializer::class)
 sealed interface LocalizableText {
 
 	/** The default English rendering of this text. */
@@ -24,13 +26,11 @@ sealed interface LocalizableText {
 	 * A translatable message identified by [key], with positional [args] substituted into the
 	 * template's `%1$s`, `%2$s`, … placeholders (in any order the target language needs).
 	 */
-	@Serializable
 	data class Keyed(val key: MessageKey, val args: List<String> = emptyList()) : LocalizableText {
 		override fun english(): String = EnglishMessages.render(key, args)
 	}
 
 	/** A verbatim, non-translatable string — e.g. propagated text, or text not worth a key. */
-	@Serializable
 	data class Literal(val value: String) : LocalizableText {
 		override fun english(): String = value
 	}

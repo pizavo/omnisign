@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
@@ -20,6 +21,7 @@ import cz.pizavo.omnisign.module
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
 import io.ktor.client.statement.*
@@ -30,6 +32,9 @@ import io.ktor.server.testing.*
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import java.net.URI
@@ -42,9 +47,10 @@ import java.net.http.HttpResponse as JdkHttpResponse
 /**
  * Verifies that the `X-OmniSign-Result` header of a signed or timestamped document carries the
  * names and texts outside ASCII as `\uXXXX` escapes, which Netty sends unchanged, and that a JSON
- * parser reads the header back as the result's metadata, letters such as ř and š included.
+ * parser reads the header back as the result's metadata, letters such as ř and š included. A keyed
+ * warning carries its English beside its key, so a web app built without that key can show it.
  *
- * The first two tests run the routes on Ktor's test engine, which passes a header on as a string.
+ * The first three tests run the routes on Ktor's test engine, which passes a header on as a string.
  * The last signs on Netty, which writes a header one byte per character and turns each character
  * above U+00FF into `?`, and reads the answer with the JDK's HTTP client.
  */
@@ -58,9 +64,16 @@ class ResultHeaderTest : FunSpec({
 		cors = CorsConfig(allowedOrigins = listOf("*")),
 	)
 
+	val keyedSummary = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "Jiří Dvořák")
+
 	val warnings = listOf(
 		AnnotatedWarning(
 			summary = LocalizableText.Literal("Certifikát Jiřího Dvořáka brzy vyprší"),
+			affectedIds = listOf("C-1"),
+			idNames = mapOf("C-1" to "Jiří Dvořák"),
+		),
+		AnnotatedWarning(
+			summary = keyedSummary,
 			affectedIds = listOf("C-1"),
 			idNames = mapOf("C-1" to "Jiří Dvořák"),
 		),
@@ -141,6 +154,19 @@ class ResultHeaderTest : FunSpec({
 				newLevel = "PAdES-BASELINE-T",
 				annotatedWarnings = warnings,
 			)
+		}
+	}
+
+	test("a keyed warning's result header carries its English beside its key, escaped like the rest") {
+		post("/api/v1/sign", mapOf("signatureLevel" to "PADES_BASELINE_B", "noTimestamp" to "true")) { response ->
+			response.status shouldBe HttpStatusCode.OK
+			val summary = Json.parseToJsonElement(asciiResultHeader(response)).jsonObject
+				.getValue("annotatedWarnings").jsonArray[1].jsonObject
+				.getValue("summary").jsonObject
+
+			summary.getValue("key").jsonPrimitive.content shouldBe "WARNING_REVOCATION_NOT_FOUND"
+			summary.getValue("english").jsonPrimitive.content shouldBe keyedSummary.english()
+			keyedSummary.english() shouldContain "Jiří Dvořák"
 		}
 	}
 
