@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       release_as:
-        description: "Force an explicit version (e.g. 1.0.0) instead of the computed bump; leave empty to auto-compute"
+        description: "Force an explicit version (e.g. 1.0.0 or 1.0.0-rc.1) that has not been released, instead of the computed bump; leave empty to auto-compute"
         type: string
         default: ""
       prerelease:
@@ -91,10 +91,11 @@ jobs:
           sudo apt-get install -y rpm
 
       - name: Build Linux packages
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
         run: >-
           ./gradlew
           :composeApp:packageDeb :composeApp:packageRpm :composeApp:createDistributable
-          -PreleaseVersion=${{ needs.prepare.outputs.version }}
 
       - name: Upload jpackage logs
         if: failure()
@@ -107,8 +108,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Tar portable app-image
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          version="${{ needs.prepare.outputs.version }}"
+          version="$VERSION"
           tar -czf "composeApp/build/omnisign-desktop-${version}-linux-portable.tar.gz" \
             -C "composeApp/build/compose/binaries/main/app" .
 
@@ -168,8 +171,10 @@ jobs:
 
       - name: Zip portable app-image
         shell: powershell
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
+          $version = $env:VERSION
           Compress-Archive -Path "composeApp\build\compose\binaries\main\app\*" `
             -DestinationPath "composeApp\build\omnisign-desktop-${version}-win-portable.zip" -Force
 
@@ -205,10 +210,11 @@ jobs:
       - uses: ./.github/actions/setup-gradle
 
       - name: Build macOS packages
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
         run: >-
           ./gradlew
           :composeApp:packageDmg :composeApp:createDistributable
-          -PreleaseVersion=${{ needs.prepare.outputs.version }}
 
       - name: Upload jpackage logs
         if: failure()
@@ -221,8 +227,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Tar portable app bundle
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          version="${{ needs.prepare.outputs.version }}"
+          version="$VERSION"
           tar -czf "composeApp/build/omnisign-desktop-${version}-macos-portable.tar.gz" \
             -C "composeApp/build/compose/binaries/main/app" .
 

@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       release_as:
-        description: "Force an explicit version (e.g. 1.0.0) instead of the computed bump; leave empty to auto-compute"
+        description: "Force an explicit version (e.g. 1.0.0 or 1.0.0-rc.1) that has not been released, instead of the computed bump; leave empty to auto-compute"
         type: string
         default: ""
       prerelease:
@@ -66,7 +66,9 @@ jobs:
       - uses: ./.github/actions/setup-gradle
 
       - name: Build Wasm distribution
-        run: ./gradlew :composeApp:wasmJsBrowserDistribution -PreleaseVersion=${{ needs.prepare.outputs.version }}
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew :composeApp:wasmJsBrowserDistribution
 
       - name: Zip Wasm distribution
         run: |
