@@ -81,7 +81,8 @@ import java.nio.file.Path
  *   resolved from the `OMNISIGN_JWT_SECRET` environment variable at startup (see
  *   [ServerSecrets]). When `auth.enabled` is `true` the env var is required and the
  *   resolved value must be at least [MIN_JWT_SECRET_BYTES] bytes — startup fails
- *   otherwise. When `auth.enabled` is `false` the env var may be omitted;
+ *   otherwise, since [cz.pizavo.omnisign.plugins.configureAuthentication] creates the
+ *   service while the server starts. When `auth.enabled` is `false` the env var may be omitted;
  *   [JwtSessionService] becomes inert (`verify` returns `null` for every token,
  *   `issue` throws if called).
  * - [NonceManager], which signs the OAuth2 `state` parameter and verifies it on the
