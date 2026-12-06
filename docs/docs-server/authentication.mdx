@@ -8,9 +8,11 @@ When `auth.enabled` is `true`, every operational API route requires a valid **JW
 `/api/v1/health`, `/api/v1/capabilities`, and the `/auth/*` routes stay public — with one exception:
 `GET /auth/session` requires a valid Bearer JWT. When auth is enabled, `/api/v1/capabilities` still
 answers unauthenticated callers but returns `profiles: []` so internal profile names are not leaked.
-Users obtain a token by signing in through a configured SSO provider. Without an `auth:` block the
-server installs no authentication (suitable only for a trusted private network or a `VALIDATE`-only
-deployment).
+Users obtain a token by signing in through a configured SSO provider. Without an `auth:` block, or
+with `enabled: false`, the server installs no authentication (suitable only for a trusted private
+network or a `VALIDATE`-only deployment): it contacts none of the providers listed, reads neither
+their client secrets nor `OMNISIGN_JWT_SECRET`, and answers `/auth/login`, `/auth/refresh` and
+`/auth/exchange` with `503 AUTH_NOT_CONFIGURED`.
 
 ```yaml
 auth:

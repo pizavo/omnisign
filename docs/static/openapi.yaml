@@ -794,7 +794,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is not configured on this server.
+          description: 'Authentication is off (no `auth` block, or `enabled: false`), or no provider is configured.'
           content:
             application/json:
               schema:
@@ -811,8 +811,8 @@ paths:
         `__Host-omnisign_login_…`, and `Secure`), on `/` and kept for five minutes, which
         `/auth/callback` requires. A
         browser app may add `returnTo` and `handoffChallenge` query parameters to request a login
-        hand-off (see `/auth/callback` and `/auth/exchange`). Only mounted for configured OIDC
-        providers.
+        hand-off (see `/auth/callback` and `/auth/exchange`). Only mounted for the OIDC providers
+        of an `auth` block with `enabled: true`; any other name answers `404`.
       operationId: startOidcRedirect
       security: []
       parameters:
@@ -832,6 +832,8 @@ paths:
       responses:
         '302':
           description: Redirect to the identity provider.
+        '404':
+          description: No OIDC provider of that name is set up, or authentication is off.
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -846,7 +848,8 @@ paths:
         started the login at `/auth/redirect`: it has to send the cookie set there for this `state`,
         which the callback then clears. A plain hit returns `TokenResponse` as JSON and sets no
         cookie; a hit that began with `returnTo` is answered with a `302` back to that page carrying
-        a single-use hand-off code (redeemed at `/auth/exchange`).
+        a single-use hand-off code (redeemed at `/auth/exchange`). Mounted, like `/auth/redirect`,
+        only for the OIDC providers of an `auth` block with `enabled: true`.
       operationId: oidcCallback
       security: []
       parameters:
@@ -886,6 +889,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+        '404':
+          description: No OIDC provider of that name is set up, or authentication is off.
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -958,7 +963,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is not configured.
+          description: 'Authentication is off (no `auth` block, or `enabled: false`).'
           content:
             application/json:
               schema:
@@ -1004,7 +1009,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is not configured.
+          description: 'Authentication is off (no `auth` block, or `enabled: false`).'
           content:
             application/json:
               schema:

@@ -8,6 +8,9 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * When `null` (not present in `server.yml`) the server starts without authentication
  * support. When present and [enabled] is `true`, all API routes except `/api/v1/health`
  * and the `/auth/​**` endpoints require a valid JWT session token.
+ * With [enabled] `false` the block is set aside, though still checked at startup: its
+ * providers are neither contacted nor offered for sign-in, and no session can be started or
+ * renewed.
  *
  * Example `server.yml` snippet. Note: secret-bearing fields (`session.secret`, OIDC
  * `clientSecret`) are resolved from environment variables — they cannot appear in YAML.
@@ -37,7 +40,9 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * ```
  *
  * @property enabled When `true`, all operational API routes require a valid JWT Bearer token.
- *   Must be combined with a non-empty [providers] list to be functional.
+ *   Must be combined with a non-empty [providers] list to be functional. When `false`,
+ *   authentication is off as without this block: the API is open, and [providers] are not
+ *   set up.
  * @property providers Ordered list of active SSO providers.
  * @property session JWT session token settings.
  * @property allowedRedirectUris URLs a completed login may hand the browser back to, listed in

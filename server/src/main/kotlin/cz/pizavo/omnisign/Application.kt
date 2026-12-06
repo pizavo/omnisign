@@ -38,6 +38,7 @@ import io.ktor.server.application.*
 import io.ktor.server.engine.*
 import io.ktor.server.netty.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
@@ -231,6 +232,11 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 			logger.info {
 				"Authentication ENABLED — providers: ${authConfig.providers.joinToString { it.name }}"
 			}
+		}
+	} else if (authConfig != null && authConfig.providers.isNotEmpty()) {
+		logger.info {
+			"Authentication DISABLED (auth.enabled: false) — providers listed but not set up: " +
+					authConfig.providers.joinToString { it.name }
 		}
 	}
 
@@ -445,17 +451,20 @@ private fun Application.launchTrustedListRefreshIfNeeded(serverConfig: ServerCon
  * uptime. It prunes once at boot (draining whatever the previous run left behind across a
  * deploy) and then on [SESSION_STORE_PRUNE_INTERVAL].
  *
- * Skipped entirely when [authConfig] is `null`: with no auth configured no session row is ever
- * written, and resolving the stores here would defeat their laziness by creating the SQLite
- * file on a deployment that never needs it. Also skipped in tests, which run with background
- * services off (see [backgroundServicesEnabled]).
+ * Skipped entirely while authentication is off, with [authConfig] `null` or setting
+ * `enabled: false`: no session row is then ever written, and resolving the stores here would
+ * defeat their laziness by creating the SQLite file on a deployment that never needs it. Its
+ * caller also skips it in tests, which run with background services off (see
+ * [backgroundServicesEnabled]).
  *
- * @param authConfig Root authentication configuration, or `null` when auth is disabled.
+ * @param authConfig Root authentication configuration, or `null` when the server configuration
+ *   has none.
+ * @return The prune cycle's job, or `null` when authentication is off and none was started.
  */
-private fun Application.launchSessionStorePruneIfNeeded(authConfig: cz.pizavo.omnisign.config.AuthConfig?) {
-	if (authConfig == null) {
-		logger.debug { "Auth not configured — skipping session-store prune cycle" }
-		return
+internal fun Application.launchSessionStorePruneIfNeeded(authConfig: cz.pizavo.omnisign.config.AuthConfig?): Job? {
+	if (authConfig?.enabled != true) {
+		logger.debug { "Auth not enabled — skipping session-store prune cycle" }
+		return null
 	}
 
 	val refreshTokenStore: RefreshTokenStore = get()
@@ -463,7 +472,7 @@ private fun Application.launchSessionStorePruneIfNeeded(authConfig: cz.pizavo.om
 	val handoffCodeStore: HandoffCodeStore = get()
 	val loginRequestStore: LoginRequestStore = get()
 
-	launch(Dispatchers.IO) {
+	return launch(Dispatchers.IO) {
 		while (isActive) {
 			try {
 				val pruned = refreshTokenStore.pruneExpired() +

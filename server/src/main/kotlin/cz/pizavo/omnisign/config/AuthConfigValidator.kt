@@ -41,7 +41,8 @@ import java.net.URI
  * with a clear `IllegalArgumentException` rather than producing an undefined runtime
  * state.
  *
- * @param authConfig Root authentication configuration, or `null` when auth is disabled.
+ * @param authConfig Root authentication configuration, or `null` when the server configuration has
+ *   none. A block that sets `enabled: false` is checked as well.
  * @throws IllegalArgumentException with a provider-named message when any OIDC provider
  *   has an empty `allowedEmailDomains` list, one that holds `"*"` beside other entries or an
  *   entry no address can match, or a `requiredClaims` entry with an empty accepted-values

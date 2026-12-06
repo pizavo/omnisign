@@ -23,7 +23,8 @@ import io.ktor.server.routing.*
  * small quota, and a sign-out it turned away would leave alive a session its user meant to end.
  * System routes are not rate-limited.
  *
- * @param authConfig Root authentication configuration, or `null` when auth is disabled.
+ * @param authConfig Root authentication configuration, or `null` when the server configuration has
+ *   none. The operational routes require a JWT only while it sets `enabled: true`.
  * @param rateLimitConfig Rate limit configuration, or `null` when rate limiting is disabled.
  * @param secureCookies Whether the refresh cookie the auth routes set carries `Secure`; `true`
  *   whenever the deployment terminates TLS itself or sits behind a TLS-terminating proxy.
