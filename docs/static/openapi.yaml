@@ -794,7 +794,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is off (no `auth` block, or `enabled: false`), or no provider is configured.
+          description: 'Authentication is off (no `auth` block, or `enabled: false`), or no provider is configured.'
           content:
             application/json:
               schema:
@@ -959,7 +959,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is off (no `auth` block, or `enabled: false`).
+          description: 'Authentication is off (no `auth` block, or `enabled: false`).'
           content:
             application/json:
               schema:
@@ -1005,7 +1005,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
-          description: Authentication is off (no `auth` block, or `enabled: false`).
+          description: 'Authentication is off (no `auth` block, or `enabled: false`).'
           content:
             application/json:
               schema:
