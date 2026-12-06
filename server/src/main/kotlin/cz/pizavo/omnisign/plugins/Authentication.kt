@@ -100,6 +100,11 @@ private val logger = KotlinLogging.logger {}
  *    The `state`, the login cookie, the verifier and the parked request all live for
  *    [LOGIN_FLOW_TTL].
  *
+ *    A provider whose preset returns with `response_mode=form_post`
+ *    ([SsoProviderPreset.formPostCallback], as Apple's) is asked for it on the authorize URL.
+ *    Its `POST` reaches the callback as a `GET` through [configureFormPostCallbacks], so these
+ *    hooks run for it unchanged.
+ *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none.
  * @param externalUrl Base public URL of the server used to build OAuth2 redirect URIs.
@@ -144,6 +149,11 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     clientSecret = clientSecret.value,
                     requestMethod = io.ktor.http.HttpMethod.Post,
                     defaultScopes = provider.scopes,
+                    extraAuthParameters = if (provider.preset?.formPostCallback == true) {
+                        listOf("response_mode" to "form_post")
+                    } else {
+                        emptyList()
+                    },
                     nonceManager = oauthNonceManager,
                     onStateCreated = { call, state ->
                         call.response.setLoginFlowCookie(state, secureCookies)
@@ -281,9 +291,12 @@ private const val MAX_HANDOFF_CHALLENGE_LENGTH = 128
  * The OIDC discovery fetch is performed synchronously during application startup so that
  * any unreachable IdP surfaces as an immediate startup failure rather than a runtime error.
  * The fetched document is also where [requireAssumableEmailVerification] refuses a provider
- * that assumes its addresses verified on one of Entra ID's multi-tenant endpoints.
+ * that assumes its addresses verified on one of Entra ID's multi-tenant endpoints, and where a
+ * provider without a UserInfo endpoint, such as Apple, is refused unless its id_token is
+ * verified, since the callback then has nothing else to identify the user by.
  *
- * @throws IllegalArgumentException when [provider] assumes verification on such an endpoint.
+ * @throws IllegalArgumentException when [provider] assumes verification on such an endpoint,
+ *   or names no UserInfo endpoint with [OidcProviderConfig.verifyIdToken] off.
  */
 private fun resolveEndpoints(
     provider: OidcProviderConfig,
@@ -295,6 +308,10 @@ private fun resolveEndpoints(
 
     val doc = runBlocking { discoveryService.discover(provider) }
     requireAssumableEmailVerification(provider, doc)
+    require(doc.userInfoEndpoint != null || provider.verifyIdToken) {
+        "provider '${provider.name}' has no UserInfo endpoint, so only its verified id_token can " +
+            "say who signs in. Remove verifyIdToken: false from it."
+    }
     return doc.authorizationEndpoint to doc.tokenEndpoint
 }
 

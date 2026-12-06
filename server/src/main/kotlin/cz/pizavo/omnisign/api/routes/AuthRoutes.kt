@@ -201,6 +201,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     val result = resolvePrincipalFromOidc(
                         provider = provider,
                         oauthToken = oauthPrincipal,
+                        verifiedIdToken = verifiedIdToken,
                         discoveryService = discoveryService,
                         userInfoService = userInfoService,
                     )
@@ -488,6 +489,11 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
  * preserved in [OidcAuthResult] so that post-login filters such as
  * [areRequiredClaimsSatisfied] can inspect provider-specific attributes.
  *
+ * A provider whose discovery document names no UserInfo endpoint, as Apple's does not, is
+ * read from the claims of [verifiedIdToken] instead, the same way, so its `sub` is the user, and
+ * the token's claims are what [areRequiredClaimsSatisfied] judges. Without a verified token,
+ * which the startup check requires for such a provider, nothing identifies the user.
+ *
  * The result also says whether the IdP vouches for the address: the UserInfo
  * `email_verified` claim, or for GitHub the account's email list, read only when a concrete
  * `allowedEmailDomains` list will ask (see [isEmailVerificationAccepted]). A GitHub login then
@@ -497,11 +503,13 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
  *
  * A cancelled call is rethrown rather than reported as an IdP failure.
  *
+ * @param verifiedIdToken The login's verified id_token, or `null` when it was not verified.
  * @return The resolved [OidcAuthResult], or `null` on failure.
  */
 private suspend fun resolvePrincipalFromOidc(
     provider: OidcProviderConfig,
     oauthToken: OAuthAccessTokenResponse.OAuth2,
+    verifiedIdToken: VerifiedIdToken?,
     discoveryService: OidcDiscoveryService,
     userInfoService: OidcUserInfoService,
 ): OidcAuthResult? {
@@ -510,10 +518,18 @@ private suspend fun resolvePrincipalFromOidc(
             OidcDiscoveryService.GITHUB_USER_API_URL
         } else {
             val doc = discoveryService.discover(provider)
-            doc.userInfoEndpoint
-                ?: return null.also {
-                    logger.warn { "Provider '${provider.name}' discovery document has no userinfo_endpoint" }
+            doc.userInfoEndpoint ?: return verifiedIdToken?.let { token ->
+                OidcAuthResult(
+                    principal = userInfoService.toPrincipal(token.claims, provider.name),
+                    claims = token.claims,
+                    emailVerified = token.emailVerified,
+                )
+            } ?: null.also {
+                logger.warn {
+                    "Provider '${provider.name}' discovery document has no userinfo_endpoint, and the " +
+                        "login's id_token was not verified, so nothing identifies the user"
                 }
+            }
         }
 
         val rawClaims = userInfoService.fetchRawClaims(userInfoUrl, oauthToken.accessToken)

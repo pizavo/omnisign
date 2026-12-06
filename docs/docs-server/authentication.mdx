@@ -63,7 +63,7 @@ non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_
 | `GITHUB`        | —                                 | OAuth2 (not full OIDC); needs `scopes: [read:user, user:email]` (`user:email` lets OmniSign read all of the account's addresses, private ones included, and see which are verified). No discovery document — endpoints are hard-coded and `id_token` verification is skipped automatically |
 | `GITLAB`        | —                                 | GitLab.com; for a self-hosted instance set `discoveryUrl` explicitly |
 | `AUTH0`         | your Auth0 domain                 |                                                    |
-| `APPLE`         | —                                 | public IdP — domain-restrict                       |
+| `APPLE`         | —                                 | public IdP — domain-restrict; needs `scopes: [openid, email]` and `verifyIdToken` on ([below](#sign-in-with-apple)) |
 | `EDUID_CZ`      | —                                 | Czech academic federation (see below)             |
 
 `allowedEmailDomains` is mandatory — pick `["*"]` (deliberate allow-all, e.g., a private Cognito
@@ -140,6 +140,39 @@ its users are refused with `403 EMAIL_NOT_VERIFIED`, it sends no flag; set
       allowedEmailDomains: ["osu.cz"]
 ```
 
+### Sign in with Apple
+
+Register a **Services ID** in your Apple Developer account and use it as `clientId`, with the
+redirect URI `<OMNISIGN_EXTERNAL_URL>/auth/callback/<provider-name>`, which Apple accepts only over
+`https`. Apple issues no fixed client secret. The secret in `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` is
+a JWT you sign with a Sign in with Apple private key: `ES256`, the key's ID as `kid`, your team ID
+as `iss`, the Services ID as `sub` and `https://appleid.apple.com` as `aud`. Apple accepts it for
+**at most six months**, so renew it before its `exp`, or every sign-in fails at the code exchange.
+
+Apple offers only the scopes `openid`, `email` and `name`. Set `scopes: [openid, email]`: the
+default list asks for `profile` as well, which Apple refuses, so the server refuses to start with
+it. Apple sends the user's name only at the first sign-in and outside its signed token, so OmniSign
+does not read it, and an Apple user has no display name. Nor has Apple a UserInfo endpoint: the
+user is identified by the verified id_token alone, so the server refuses to start with
+`verifyIdToken: false` for such a provider.
+
+With these scopes Apple sends the browser back with a form `POST` from its own site
+(`response_mode=form_post`), which a browser sends without the login cookie, and which CORS would
+refuse unless it allowed Apple's site. The server answers that `POST` with a `303` to the same
+callback, carrying only the `code` and `state` (or the `error`), and the browser's `GET` there then
+completes the login as for any other provider. A user who hides their address signs in as
+`…@privaterelay.appleid.com`, which a concrete `allowedEmailDomains` list does not admit.
+
+```yaml
+    - type: oidc
+      name: apple
+      preset: APPLE
+      displayName: "Sign in with Apple"
+      clientId: "com.yourcompany.omnisign"
+      scopes: [openid, email]
+      allowedEmailDomains: ["yourcompany.com"]
+```
+
 ## Login flow and tokens
 
 1. `GET /auth/login` returns the active providers and each one's `loginUrl`.
@@ -161,7 +194,8 @@ its users are refused with `403 EMAIL_NOT_VERIFIED`, it sends no flag; set
    the login with `401 ID_TOKEN_SUB_MISMATCH` if its `sub` differs from
    the UserInfo `sub`; it then enforces `allowedEmailDomains` (on the id_token's address when it
    names one, and with the [verified-address](#verified-addresses) requirement) and `requiredClaims`.
-   (Verification is skipped for OAuth2-only providers such as `GITHUB`.)
+   (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
+   UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
    `POST /auth/refresh`, bounded by `maxSessionSeconds`). A plain callback returns both as JSON.
    The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from

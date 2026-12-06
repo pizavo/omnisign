@@ -218,12 +218,15 @@ development: false
 #       allowedEmailDomains: ["*"]                 # tenant is the boundary
 #
 #     # ── Apple ────────────────────────────────────────────────────────────────
-#     # client_secret env var: OMNISIGN_OIDC_APPLE_CLIENT_SECRET
+#     # client_secret env var: OMNISIGN_OIDC_APPLE_CLIENT_SECRET, a JWT you sign with your
+#     # Sign in with Apple key (ES256), valid for at most six months: renew it in time.
+#     # Apple has no UserInfo endpoint, so keep verifyIdToken on (the default).
 #     - type: oidc
 #       name: apple
 #       preset: APPLE
 #       displayName: "Sign in with Apple"
 #       clientId: "YOUR_APPLE_SERVICE_ID"
+#       scopes: [openid, email]                    # Apple offers no profile scope
 #       allowedEmailDomains: ["yourcompany.com"]   # Apple is public — domain-restrict
 #
 #     # ── eduID.cz / Czech academic federation (CESNET e-INFRA OIDC proxy) ─────

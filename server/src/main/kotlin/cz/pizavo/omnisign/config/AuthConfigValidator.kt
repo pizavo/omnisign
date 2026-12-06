@@ -6,7 +6,7 @@ import java.net.URI
 /**
  * Validate operator-supplied authentication configuration at server startup.
  *
- * Catches three classes of misconfiguration that the data-class layer cannot:
+ * Catches four classes of misconfiguration that the data-class layer cannot:
  *
  * 1. **Empty `allowedEmailDomains` on an [OidcProviderConfig].** Jackson can reject the
  *    missing-field case (since the property is non-nullable with no default) but it
@@ -36,6 +36,10 @@ import java.net.URI
  *    network. Neither is something [cz.pizavo.omnisign.auth.isRedirectUriAllowed] can
  *    reasonably second-guess at request time — by then the operator is not watching.
  *
+ * 4. **A scope Sign in with Apple does not offer** on a [SsoProviderPreset.APPLE] provider,
+ *    such as the default `profile`. Apple would refuse every login at its own page, where the
+ *    operator sees nothing of it.
+ *
  * Called from [cz.pizavo.omnisign.moduleWith] before any provider-dependent component
  * is wired into the application module, so a misconfiguration aborts the server boot
  * with a clear `IllegalArgumentException` rather than producing an undefined runtime
@@ -45,9 +49,10 @@ import java.net.URI
  *   none. A block that sets `enabled: false` is checked as well.
  * @throws IllegalArgumentException with a provider-named message when any OIDC provider
  *   has an empty `allowedEmailDomains` list, one that holds `"*"` beside other entries or an
- *   entry no address can match, or a `requiredClaims` entry with an empty accepted-values
- *   list, and with the offending entry when an `allowedRedirectUris` entry
- *   is not an absolute `https` URL (or an `http` one on a loopback host).
+ *   entry no address can match, a `requiredClaims` entry with an empty accepted-values
+ *   list, or, under the Apple preset, a scope Apple does not offer, and with the offending
+ *   entry when an `allowedRedirectUris` entry is not an absolute `https` URL (or an `http` one
+ *   on a loopback host).
  */
 fun validateAuthConfig(authConfig: AuthConfig?) {
 	val config = authConfig ?: return
@@ -77,9 +82,23 @@ fun validateAuthConfig(authConfig: AuthConfig?) {
 					"all logins would be rejected. Either list values or remove the key."
 			}
 		}
+		if (provider.preset == SsoProviderPreset.APPLE) {
+			val unsupported = provider.scopes.filterNot { it in APPLE_SCOPES }
+			require(unsupported.isEmpty()) {
+				"provider '${provider.name}' uses the APPLE preset and requests the scopes " +
+					"${unsupported.joinToString()}, which Sign in with Apple does not offer. Set " +
+					"scopes: [openid, email]; without a scopes list, the provider requests " +
+					"openid, email and profile."
+			}
+		}
 	}
 	config.allowedRedirectUris.forEach(::validateRedirectUri)
 }
+
+/**
+ * The scopes Sign in with Apple offers, per its discovery document.
+ */
+private val APPLE_SCOPES = setOf("openid", "name", "email")
 
 /**
  * Check a single `auth.allowedRedirectUris` entry.

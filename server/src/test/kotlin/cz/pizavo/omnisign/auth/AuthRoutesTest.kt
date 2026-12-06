@@ -50,6 +50,7 @@ import io.ktor.server.testing.*
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -199,6 +200,8 @@ private const val TEST_IDP_DISCOVERY_URL = "https://idp.example/.well-known/open
  * @param discoveryUrl Where the discovery document is served.
  * @param issuer The `issuer` the discovery document declares.
  * @param jwksUri The `jwks_uri` the discovery document declares.
+ * @param declaresUserInfo Whether the discovery document names the UserInfo endpoint, as Sign in
+ *   with Apple's does not.
  */
 private fun oidcIdpMockEngine(
     userInfoJson: String,
@@ -206,14 +209,16 @@ private fun oidcIdpMockEngine(
     discoveryUrl: String = TEST_IDP_DISCOVERY_URL,
     issuer: String = "https://idp.example",
     jwksUri: String = "https://idp.example/jwks",
+    declaresUserInfo: Boolean = true,
 ): MockEngine =
     MockEngine { request ->
         val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+        val userInfoMember = if (declaresUserInfo) """"userinfo_endpoint":"https://idp.example/userinfo",""" else ""
         when (request.url.toString()) {
             discoveryUrl -> respond(
                 """
                 {"issuer":"$issuer","authorization_endpoint":"https://idp.example/authorize",
-                 "token_endpoint":"https://idp.example/token","userinfo_endpoint":"https://idp.example/userinfo",
+                 "token_endpoint":"https://idp.example/token",$userInfoMember
                  "jwks_uri":"$jwksUri"}
                 """.trimIndent(),
                 HttpStatusCode.OK,
@@ -2433,6 +2438,145 @@ class AuthRoutesTest : FunSpec({
 				}
 				startApplication()
 			}
+		}
+	}
+
+	/** The issuer of Sign in with Apple's id_tokens. */
+	val appleIssuer = "https://appleid.apple.com"
+
+	/**
+	 * A server configuration with one Sign in with Apple provider, for the client the test IdP
+	 * signs for, whose CORS settings allow only the web client's origin, as a deployment's would.
+	 */
+	fun appleServerConfig(requiredClaims: Map<String, List<String>>? = null) = authTestConfig(
+		authConfig.copy(
+			providers = listOf(
+				OidcProviderConfig(
+					name = "apple",
+					preset = SsoProviderPreset.APPLE,
+					clientId = "test-client-id",
+					allowedEmailDomains = listOf("contoso.com"),
+					scopes = listOf("openid", "email"),
+					requiredClaims = requiredClaims,
+				),
+			),
+			oauthStateSecret = oauthStateSecret,
+		),
+	).copy(cors = CorsConfig(allowedOrigins = listOf("https://app.example")))
+
+	/**
+	 * Stand in for Sign in with Apple: its discovery document names no UserInfo endpoint, and the
+	 * token exchange returns an id_token for `alice@contoso.com` with [claims] added.
+	 */
+	fun appleMockEngine(jwksUri: String, claims: Map<String, Any> = emptyMap()) = oidcIdpMockEngine(
+		userInfoJson = "{}",
+		idToken = signTestIdToken(
+			appleIssuer,
+			mapOf("email" to "alice@contoso.com", "email_verified" to "true") + claims,
+		),
+		discoveryUrl = SsoProviderPreset.APPLE.discoveryUrl!!,
+		issuer = appleIssuer,
+		jwksUri = jwksUri,
+		declaresUserInfo = false,
+	)
+
+	/**
+	 * Sign in through the Apple provider as a browser does: start at `/auth/redirect`, come back
+	 * with the form `POST` Apple's page sends from its own site, carrying an id_token and a name
+	 * nobody signed, and follow the server's `303` to the callback, with the login cookie.
+	 *
+	 * @return The authorize URL the login was sent to, and the callback's response.
+	 */
+	suspend fun ApplicationTestBuilder.appleLogin(): Pair<Url, HttpResponse> {
+		val browser = browser()
+		val authorize = Url(browser.get("/auth/redirect/apple").headers[HttpHeaders.Location].shouldNotBeNull())
+		val state = authorize.parameters["state"].shouldNotBeNull()
+		val formPost = browser.post("/auth/callback/apple") {
+			header(HttpHeaders.Origin, "https://appleid.apple.com")
+			contentType(ContentType.Application.FormUrlEncoded)
+			setBody(
+				listOf(
+					"code" to "authorization-code-from-idp",
+					"state" to state,
+					"id_token" to "not-the-verified-one",
+					"user" to """{"name":{"firstName":"Mallory"}}""",
+				).formUrlEncode(),
+			)
+		}
+		formPost.status shouldBe HttpStatusCode.SeeOther
+		val callback = Url(formPost.headers[HttpHeaders.Location].shouldNotBeNull())
+		callback.parameters.names() shouldBe setOf("code", "state")
+		return authorize to browser.get(callback.encodedPathAndQuery)
+	}
+
+	test("Sign in with Apple returns by form post past CORS and signs the user in by the verified id_token") {
+		withTempSessionsDb {
+			withJwksServer { jwksUri ->
+				testApplication {
+					application {
+						module(
+							appleServerConfig(),
+							authTestSecrets(mapOf("apple" to "apple-client-secret-jwt".sensitive())),
+							appleMockEngine(jwksUri),
+						)
+					}
+
+					val (authorize, callback) = appleLogin()
+
+					authorize.parameters["response_mode"] shouldBe "form_post"
+					authorize.parameters["scope"] shouldBe "openid email"
+					callback.status shouldBe HttpStatusCode.OK
+					val user = Json.parseToJsonElement(callback.bodyAsText()).jsonObject["user"]?.jsonObject
+					user.shouldNotBeNull()
+					user["userId"]?.jsonPrimitive?.content shouldBe "u1"
+					user["email"]?.jsonPrimitive?.content shouldBe "alice@contoso.com"
+					user["displayName"]?.jsonPrimitive?.contentOrNull.shouldBeNull()
+				}
+			}
+		}
+	}
+
+	test("Sign in with Apple's requiredClaims are judged on the claims of the verified id_token") {
+		for ((isPrivateEmail, status) in listOf("false" to HttpStatusCode.OK, "true" to HttpStatusCode.Forbidden)) {
+			withTempSessionsDb {
+				withJwksServer { jwksUri ->
+					testApplication {
+						application {
+							module(
+								appleServerConfig(requiredClaims = mapOf("is_private_email" to listOf("false"))),
+								authTestSecrets(mapOf("apple" to "apple-client-secret-jwt".sensitive())),
+								appleMockEngine(jwksUri, mapOf("is_private_email" to isPrivateEmail)),
+							)
+						}
+
+						val callback = appleLogin().second
+
+						withClue("is_private_email = $isPrivateEmail") {
+							callback.status shouldBe status
+							if (status == HttpStatusCode.Forbidden) callback.errorCode() shouldBe "CLAIMS_NOT_SATISFIED"
+						}
+					}
+				}
+			}
+		}
+	}
+
+	test("server refuses to start a provider without a UserInfo endpoint whose id_token it would not verify") {
+		withTempSessionsDb {
+			val ex = shouldThrow<IllegalArgumentException> {
+				testApplication {
+					application {
+						module(
+							authTestConfig(idpAuthConfig(listOf("contoso.com"), verifyIdToken = false)),
+							authTestSecrets(idpSecrets),
+							oidcIdpMockEngine("{}", declaresUserInfo = false),
+						)
+					}
+					startApplication()
+				}
+			}
+			ex.message!! shouldContain "'idp'"
+			ex.message!! shouldContain "verifyIdToken: false"
 		}
 	}
 })
