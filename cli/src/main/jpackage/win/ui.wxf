@@ -3,17 +3,25 @@
     Custom ui.wxf for jpackage — overrides the auto-generated version.
     Based on the jpackage-generated UI for WixUI_InstallDir with the following
     addition:
-      An OmniSignScopeDlg is inserted between WelcomeDlg and InstallDirDlg so
-      the user can choose between a system-wide install (Program Files, system
-      PATH, elevation required) and a per-user install (LocalAppData, user PATH,
-      no elevation).
+      An OmniSignScopeDlg is inserted between LicenseAgreementDlg and
+      InstallDirDlg so the user can choose between a system-wide install
+      (Program Files, system PATH, elevation required) and a per-user install
+      (LocalAppData, user PATH, no elevation).
     Its Next button sets INSTALLDIR, which replaces the folder jpackage's
     install-dir option chose, so both values must end in the folder name
     windowsInstallSubdir gives in cli/build.gradle.kts (omnisign-cli).
     WindowsInstallScopeDialogTest fails when they differ. A bare "omnisign"
     is the desktop app's folder, and uninstalling either app removes it.
     Dialog sequence:
-      WelcomeDlg → OmniSignScopeDlg → InstallDirDlg → [InstallDirNotEmptyDlg] → VerifyReadyDlg
+      WelcomeDlg → LicenseAgreementDlg → OmniSignScopeDlg → InstallDirDlg → [InstallDirNotEmptyDlg] → VerifyReadyDlg
+    When a button publishes several NewDialog events whose conditions hold,
+    the installer opens the one with the highest Order. The two Order 6
+    publishes at the end of this file therefore replace WixUI_InstallDir's
+    own steps from LicenseAgreementDlg to InstallDirDlg and back. WelcomeDlg's
+    Next keeps WixUI's step to LicenseAgreementDlg, which shows the licence
+    passed to jpackage and enables Next only once it is accepted; a publish
+    on WelcomeDlg's Next would skip the licence.
+    WindowsInstallerDialogSequenceTest walks this sequence.
     Update this file if upgrading the JDK and jpackage changes its default ui.wxf.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
@@ -66,7 +74,7 @@
                  Property="INSTALL_SCOPE" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17"
                  Text="!(loc.WixUIBack)">
-          <Publish Event="NewDialog" Value="WelcomeDlg" Condition="1" />
+          <Publish Event="NewDialog" Value="LicenseAgreementDlg" Condition="1" />
         </Control>
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17"
                  Default="yes" Text="!(loc.WixUINext)">
@@ -86,8 +94,8 @@
         </Control>
       </Dialog>
 
-      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog"
-               Value="OmniSignScopeDlg" Order="6" Condition="NOT Installed" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog"
+               Value="OmniSignScopeDlg" Order="6" Condition="LicenseAccepted = &quot;1&quot;" />
       <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog"
                Value="OmniSignScopeDlg" Order="6" Condition="NOT Installed" />
     </UI>

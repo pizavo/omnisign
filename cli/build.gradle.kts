@@ -530,11 +530,12 @@ val jpackageInputDir: Provider<Directory> = layout.buildDirectory.dir("jpackage/
 val windowsInstallSubdir = "omnisign-cli"
 
 /**
- * Passes [windowsInstallSubdir] and the Windows installer's scope dialog to the tests, so
- * `WindowsInstallScopeDialogTest` can check that the dialog names the same folder, and runs the tests
- * again whenever the dialog changes.
+ * Passes [windowsInstallSubdir] and the Windows installer's dialogs, `ui.wxf`, to the tests, so
+ * `WindowsInstallScopeDialogTest` can check that the scope dialog names the same folder and
+ * `WindowsInstallerDialogSequenceTest` that the licence dialog comes before it, and runs the tests
+ * again whenever the file changes.
  *
- * The dialog's path is relative to the project directory, which the tests run in, and the dialog is
+ * The file's path is relative to the project directory, which the tests run in, and the file is
  * tracked by that relative path, so neither puts the location of the checkout into the task's build
  * cache key.
  */

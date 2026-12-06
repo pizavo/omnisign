@@ -61,9 +61,9 @@ Or, when using the `install` distribution:
 ### Windows — MSI installer
 
 The MSI installer registers `omnisign` in PATH automatically.
-During installation a dialog lets you choose between a system-wide installation
-(Program Files, system PATH, requires elevation) and a per-user installation
-(LocalAppData, user PATH, no elevation).
+During installation, once you accept the licence, a dialog lets you choose
+between a system-wide installation (Program Files, system PATH, requires
+elevation) and a per-user installation (LocalAppData, user PATH, no elevation).
 
 ### Linux — DEB / RPM
 
