@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.PkceVerifierStore
 import cz.pizavo.omnisign.auth.RefreshTokenStore
 import cz.pizavo.omnisign.auth.ServerPasswordCallback
+import cz.pizavo.omnisign.auth.createSessionsDbDirectory
 import cz.pizavo.omnisign.auth.sessionsDbFile
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ReadOnlyConfigRepository
@@ -101,13 +102,13 @@ import java.nio.file.Path
  *   When the binding does resolve the field is required and must be at least
  *   [MIN_NONCE_KEY_BYTES] bytes — startup fails otherwise.
  * - [Database] singleton: SQLite connection rooted at [sessionsDbFile]. Created lazily
- *   on first injection; the parent directory is created if it does not exist. Each
- *   connection sets `PRAGMA busy_timeout` ([SQLITE_BUSY_TIMEOUT_MS]) so that when two
- *   session writes contend for the same row — two browser tabs firing `/auth/refresh` on
- *   the same cookie at once — the loser waits for the winner to commit and then reads an
- *   already-consumed row (a clean `401`), rather than failing immediately with `SQLITE_BUSY`
- *   (a `500`). Exposed runs SQLite at `SERIALIZABLE`, so without the timeout the contended
- *   write has no grace period at all.
+ *   on first injection, after [createSessionsDbDirectory] has created the parent directory if
+ *   it does not exist, or failed naming it when it cannot be created. Each connection sets
+ *   `PRAGMA busy_timeout` ([SQLITE_BUSY_TIMEOUT_MS]) so that when two session writes contend
+ *   for the same row — two browser tabs firing `/auth/refresh` on the same cookie at once —
+ *   the loser waits for the winner to commit and then reads an already-consumed row (a clean
+ *   `401`), rather than failing immediately with `SQLITE_BUSY` (a `500`). Exposed runs SQLite
+ *   at `SERIALIZABLE`, so without the timeout the contended write has no grace period at all.
  * - [RefreshTokenStore] (concrete [ExposedRefreshTokenStore]) for persisting refresh
  *   tokens across server restarts. Schema is initialised on first injection; the
  *   binding is lazy so deployments that never reach `/auth/refresh` or `/auth/logout`
@@ -203,7 +204,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 
 	single<Database> {
 		val dbFile = sessionsDbFile()
-		dbFile.parentFile?.mkdirs()
+		createSessionsDbDirectory(dbFile)
 		Database.connect(
 			"jdbc:sqlite:${dbFile.absolutePath}",
 			driver = "org.sqlite.JDBC",
