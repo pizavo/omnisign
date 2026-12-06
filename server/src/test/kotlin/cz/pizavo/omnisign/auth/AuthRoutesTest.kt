@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.launchSessionStorePruneIfNeeded
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
@@ -46,8 +47,10 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -2192,7 +2195,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("with auth.enabled false, the providers listed are left alone and the login routes answer 503 or 404") {
+	test("with auth.enabled false, the providers are left alone, sign-in answers 503 or 404, and the API is open") {
 		withTempSessionsDb {
 			val requestedUrls = mutableListOf<String>()
 			testApplication {
@@ -2214,6 +2217,7 @@ class AuthRoutesTest : FunSpec({
 				client.get("/auth/redirect/idp").status shouldBe HttpStatusCode.NotFound
 				client.get("/auth/callback/idp?code=idp-code&state=any-state").status shouldBe
 					HttpStatusCode.NotFound
+				client.post("/api/v1/validate").status shouldNotBe HttpStatusCode.Unauthorized
 				requestedUrls.shouldBeEmpty()
 			}
 		}
@@ -2265,6 +2269,66 @@ class AuthRoutesTest : FunSpec({
 				}
 				runBlocking { refreshStore.consume(refresh.token) }.shouldNotBeNull()
 				runBlocking { handoffStore.consume(code, verifier) }.shouldNotBeNull()
+			}
+		}
+	}
+
+	test("with auth.enabled false, startup names the providers listed as not set up") {
+		withTempSessionsDb {
+			val appender = ListAppender<ILoggingEvent>().apply { start() }
+			val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+			server.addAppender(appender)
+			try {
+				testApplication {
+					application {
+						module(
+							authTestConfig(idpAuthConfig(listOf("*")).copy(enabled = false)),
+							authTestSecrets().copy(jwtSecret = null),
+						)
+					}
+					startApplication()
+				}
+			} finally {
+				server.detachAppender(appender)
+			}
+
+			appender.list.map { it.formattedMessage }.filter { "auth.enabled: false" in it } shouldBe
+				listOf("Authentication DISABLED (auth.enabled: false) — providers listed but not set up: idp")
+		}
+	}
+
+	test("GET /auth/login lists the providers of an enabled block, each with its redirect path") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(
+						authTestConfig(idpAuthConfig(listOf("*"))),
+						authTestSecrets(idpSecrets),
+						oidcIdpMockEngine("{}"),
+					)
+				}
+
+				val login = client.get("/auth/login")
+
+				login.status shouldBe HttpStatusCode.OK
+				val provider = Json.parseToJsonElement(login.bodyAsText()).jsonObject["providers"]
+					?.jsonArray?.single()?.jsonObject.shouldNotBeNull()
+				provider["name"]?.jsonPrimitive?.content shouldBe "idp"
+				provider["loginUrl"]?.jsonPrimitive?.content shouldBe "/auth/redirect/idp"
+			}
+		}
+	}
+
+	test("the session-store prune starts only while authentication is on") {
+		withTempSessionsDb {
+			testApplication {
+				application {
+					module(authTestConfig(authConfig), authTestSecrets())
+					launchSessionStorePruneIfNeeded(null).shouldBeNull()
+					launchSessionStorePruneIfNeeded(idpAuthConfig(listOf("*")).copy(enabled = false)).shouldBeNull()
+					runBlocking { launchSessionStorePruneIfNeeded(authConfig).shouldNotBeNull().cancelAndJoin() }
+				}
+				startApplication()
 			}
 		}
 	}

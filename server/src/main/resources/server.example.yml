@@ -78,7 +78,9 @@ development: false
 #
 # auth:
 #   # When true, all operational API endpoints require a valid JWT Bearer token.
-#   # Must be combined with a non-empty providers list to be functional.
+#   # Must be combined with a non-empty providers list to be functional. When false,
+#   # authentication is off as without this block: the API is open, and the providers
+#   # below are neither contacted nor offered for sign-in.
 #   enabled: true
 #   session:
 #     # algorithm: HS512   # default; options: HS256, HS384, HS512 (HMAC, single-server deployments)
