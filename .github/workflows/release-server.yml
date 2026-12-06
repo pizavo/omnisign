@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       release_as:
-        description: "Force an explicit version (e.g. 1.0.0) instead of the computed bump; leave empty to auto-compute"
+        description: "Force an explicit version (e.g. 1.0.0 or 1.0.0-rc.1) that has not been released, instead of the computed bump; leave empty to auto-compute"
         type: string
         default: ""
       prerelease:
@@ -70,7 +70,9 @@ jobs:
         run: ./gradlew :shared:jvmTest :server:test
 
       - name: Build fat JAR
-        run: ./gradlew :server:buildFatJar -PreleaseVersion=${{ needs.prepare.outputs.version }}
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew :server:buildFatJar
 
       - name: Upload fat JAR
         uses: actions/upload-artifact@v7
@@ -93,6 +95,24 @@ jobs:
       packages: write
 
     steps:
+      # The images are the first thing this job publishes, and the release step after them
+      # fails on a tag that already exists, so a version that has been released stops here,
+      # before the image tags it was published under are overwritten with this build.
+      - name: Check that the version has not been released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          if out=$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" 2>&1); then
+            echo "::error::${TAG} has already been released, so no image is pushed."
+            exit 1
+          fi
+          if ! printf '%s' "$out" | grep -q 'HTTP 404'; then
+            printf '%s\n' "$out"
+            echo "::error::Could not check whether ${TAG} has already been released."
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

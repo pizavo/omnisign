@@ -59,10 +59,10 @@ separately, below):
 version = project.findProperty("releaseVersion")?.toString() ?: "1.9.0"
 ```
 
-Release workflows pass `-PreleaseVersion=<computed>` — except the Windows packaging jobs in
-`release-cli.yml` and `release-desktop.yml`, which set the equivalent
-`ORG_GRADLE_PROJECT_releaseVersion` environment variable instead. Nothing in the repository records
-the current released version; the tag series is the source of truth.
+Release workflows set the computed version as the `ORG_GRADLE_PROJECT_releaseVersion` environment
+variable, which Gradle reads as the `releaseVersion` property, just as it would
+`-PreleaseVersion=<computed>`. A version is never written into a step's script. Nothing in the
+repository records the current released version; the tag series is the source of truth.
 
 Tags are namespaced per component, in the form `<prefix>/v<semver>`:
 
@@ -147,9 +147,15 @@ The release workflows accept four `workflow_dispatch` inputs:
 | Input               | Effect                                                                                                                   |
 |---------------------|--------------------------------------------------------------------------------------------------------------------------|
 | `dry_run`           | Compute the version and render the notes into the job summary, then stop — nothing is tested, built, tagged, or released |
-| `release_as`        | Force an explicit version instead of the computed bump                                                                   |
+| `release_as`        | Force an explicit version, such as `1.2.3` or `1.2.3-rc.1`, instead of the computed bump                                 |
 | `prerelease`        | Cut a pre-release, flagged as such on GitHub                                                                             |
 | `prerelease_suffix` | The identifier to use, sanitized to `[A-Za-z0-9-]`; defaults to `pre`                                                    |
+
+Before anything is built, a run checks the version it is about to release: it must look like `1.2.3`
+or `1.2.3-rc.1`, and its tag must not exist yet. A `release_as` that names a version already
+released, or a version in another form, therefore stops the run at **Compute version & notes**. The
+server's release checks the tag once more just before it pushes its images, because the release step
+after them, which fails on a tag that exists, could not undo the image tags they overwrote.
 
 A pre-release series bumps from the last **stable** tag and appends a counter: `1.1.2-pre.1`,
 `1.1.2-pre.2`, and so on. The action finds the highest existing counter for that target version and
@@ -233,7 +239,7 @@ out the repository only for the Dockerfile and its build context, and with
 val wasmNpmPackageVersion = "1.0.0"
 ```
 
-Without it, `-PreleaseVersion` leaks into the generated npm `package.json`, and
+Without it, the `releaseVersion` property leaks into the generated npm `package.json`, and
 `kotlinWasmStorePackageLock` fails on release builds while passing on ordinary CI for the *same*
 commit. These workspace packages are internal to the build and never published, so a constant version
 is safe.

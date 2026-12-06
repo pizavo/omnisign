@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
       release_as:
-        description: "Force an explicit version (e.g. 1.0.0) instead of the computed bump; leave empty to auto-compute"
+        description: "Force an explicit version (e.g. 1.0.0 or 1.0.0-rc.1) that has not been released, instead of the computed bump; leave empty to auto-compute"
         type: string
         default: ""
       prerelease:
@@ -91,7 +91,9 @@ jobs:
           sudo apt-get install -y librsvg2-bin rpm
 
       - name: Build shadow JAR and Linux packages
-        run: ./gradlew :cli:shadowJar :cli:jpackageDeb :cli:jpackageRpm :cli:jpackageLinuxImage -PreleaseVersion=${{ needs.prepare.outputs.version }}
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew :cli:shadowJar :cli:jpackageDeb :cli:jpackageRpm :cli:jpackageLinuxImage
 
       - name: Upload jpackage logs
         if: failure()
@@ -102,8 +104,10 @@ jobs:
           if-no-files-found: ignore
 
       - name: Tar portable app-image
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          version="${{ needs.prepare.outputs.version }}"
+          version="$VERSION"
           tar -czf "cli/build/jpackage/omnisign-cli-${version}-linux-portable.tar.gz" \
             -C "cli/build/jpackage/linux-image" .
 
@@ -170,8 +174,10 @@ jobs:
 
       - name: Zip portable app-image
         shell: powershell
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          $version = "${{ needs.prepare.outputs.version }}"
+          $version = $env:VERSION
           Compress-Archive -Path "cli\build\jpackage\win-image\*" `
             -DestinationPath "cli\build\jpackage\omnisign-cli-${version}-win-portable.zip" -Force
 
@@ -203,7 +209,9 @@ jobs:
         run: brew install librsvg
 
       - name: Build macOS packages
-        run: ./gradlew :cli:jpackageDmg :cli:jpackagePkg -PreleaseVersion=${{ needs.prepare.outputs.version }}
+        env:
+          ORG_GRADLE_PROJECT_releaseVersion: ${{ needs.prepare.outputs.version }}
+        run: ./gradlew :cli:jpackageDmg :cli:jpackagePkg
 
       - name: Upload jpackage logs
         if: failure()
