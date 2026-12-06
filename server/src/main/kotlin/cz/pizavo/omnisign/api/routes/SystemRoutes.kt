@@ -33,7 +33,9 @@ internal const val HEALTH_PATH: String = "/api/v1/health"
  *   [cz.pizavo.omnisign.config.AuthConfig.enabled] is `true` and the caller has no valid
  *   JWT token, the `profiles` field is returned as an empty list to avoid leaking internal
  *   profile names to unauthenticated callers. Authenticated callers receive the full list.
- *   The `authEnabled` field signals the frontend to redirect to login. This route is
+ *   The `authEnabled` field signals the frontend to redirect to login, and
+ *   `corsAllowsCredentials` ([cz.pizavo.omnisign.config.CorsConfig.allowCredentials]) tells the
+ *   web app whether it may send its sign-in requests with the browser's cookies. This route is
  *   wrapped in an optional `authenticate` scope so the principal is available when a valid
  *   token is supplied, but requests without a token are not rejected.
  * - `GET /api/v1/credits` — returns [CreditsResponse] listing every third-party component this
@@ -75,6 +77,7 @@ fun Route.systemRoutes() {
 				maxFileSize = serverConfig.maxFileSize,
 				authEnabled = authEnabled,
 				organizationName = organizationName,
+				corsAllowsCredentials = serverConfig.cors?.allowCredentials == true,
 			),
 		)
 	}

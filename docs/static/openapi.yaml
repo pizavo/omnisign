@@ -1283,6 +1283,13 @@ components:
         poweredBy:
           type: string
           example: OmniSign
+        corsAllowsCredentials:
+          type: boolean
+          default: false
+          description: |
+            Whether the CORS settings let a browser app on another origin send cookies and read the
+            answers (`cors.allowCredentials`). Only then does the web app send its requests to
+            `/auth/exchange`, `/auth/refresh` and `/auth/logout` with the browser's cookies.
 
     AllowedOperation:
       type: string

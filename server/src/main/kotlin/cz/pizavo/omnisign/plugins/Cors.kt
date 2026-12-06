@@ -25,10 +25,11 @@ import io.ktor.server.plugins.cors.routing.*
  *
  * [CorsConfig.allowCredentials] drives Ktor's `allowCredentials`, which is what lets a
  * browser front-end on another origin send the refresh cookie to `/auth/refresh` and read
- * the reply. The validator has judged the same hosts and established that none of them is
- * the wildcard while credentials are on, so `anyHost()` and credentialed CORS can never
- * both be active here — the combination would make `anyHost()` reflect the caller's origin
- * rather than emit `*`.
+ * the reply. The capabilities report it as `corsAllowsCredentials`, and the web app sends its
+ * sign-in requests with the browser's cookies only then. The validator has judged the same
+ * hosts and established that none of them is the wildcard while credentials are on, so
+ * `anyHost()` and credentialed CORS can never both be active here — the combination would make
+ * `anyHost()` reflect the caller's origin rather than emit `*`.
  *
  * The following request headers are allowed: `Content-Type`, `Authorization`, `X-Request-Id`.
  * The following response headers are exposed to JavaScript: `X-OmniSign-Result`, `X-Request-Id`.

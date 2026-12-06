@@ -29,6 +29,12 @@ import kotlinx.serialization.Serializable
  *   fixed [poweredBy] product name into the displayed title.
  * @property poweredBy The fixed OmniSign product name ([PRODUCT_NAME]), always present so that even an
  *   API-only consumer surfaces the OmniSign attribution. Not configurable.
+ * @property corsAllowsCredentials Whether the server's CORS settings let a browser app on another
+ *   origin send cookies and read the answers to requests that carry them (`cors.allowCredentials`).
+ *   Only then does the web app send its requests to `/auth/exchange`, `/auth/refresh` and
+ *   `/auth/logout` with the browser's cookies, so that the refresh cookie lets a reload resume the
+ *   session: a browser refuses a credentialed answer from a server that does not allow it. `false`
+ *   from a server that does not report it.
  */
 @Serializable
 data class CapabilitiesResponse(
@@ -38,4 +44,5 @@ data class CapabilitiesResponse(
     val authEnabled: Boolean,
     val organizationName: String? = null,
     val poweredBy: String = PRODUCT_NAME,
+    val corsAllowsCredentials: Boolean = false,
 )

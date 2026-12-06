@@ -9,12 +9,16 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.js.Js
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +28,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.js.Promise
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -34,7 +39,8 @@ import kotlin.time.Duration.Companion.seconds
  * also checks that a tab whose refresh token another tab has spent carries on with the cookie's, but
  * only as the same user, that a refresh which outlives a silent server leaves nothing behind, and
  * that a sign-out waits for a refresh under way and clears the tokens only once the server has
- * confirmed it.
+ * confirmed it, and that the sign-in requests ask the browser to send its cookies only while the
+ * server's CORS settings allow them.
  */
 class WebAuthApiTest : FunSpec({
 
@@ -604,5 +610,46 @@ class WebAuthApiTest : FunSpec({
 
 		answered shouldBe true
 		state.refreshToken shouldBe null
+	}
+
+	/**
+	 * A client on the browser engine, with the JSON support the app's own has, whose `fetch` records
+	 * in [requests] the last path segment of each request it is handed and what the request asks the
+	 * browser to do with cookies, `default` for `fetch`'s default. It then fails as an unreachable
+	 * server would, since only the request matters here.
+	 */
+	fun recordingClient(requests: MutableList<String>) = HttpClient(Js) {
+		expectSuccess = false
+		install(ContentNegotiation) { json() }
+		engine {
+			fetch = { url, init ->
+				requests += "${url.substringAfterLast('/')}: ${init?.credentials ?: "default"}"
+				Promise.reject("offline".toJsString())
+			}
+		}
+	}
+
+	test("sends the sign-in requests with the browser's cookies when the server's CORS settings allow them") {
+		val requests = mutableListOf<String>()
+		val api = WebAuthApi(recordingClient(requests), WebAuthState())
+		api.sendCookies = true
+
+		api.loginOptions()
+		api.exchange(code = "handoff-code", verifier = "verifier")
+		api.refresh()
+		api.logout()
+
+		requests shouldBe listOf("login: default", "exchange: include", "refresh: include", "logout: include")
+	}
+
+	test("leaves the sign-in requests at fetch's default, cookies for the app's own origin only, otherwise") {
+		val requests = mutableListOf<String>()
+		val api = WebAuthApi(recordingClient(requests), WebAuthState())
+
+		api.exchange(code = "handoff-code", verifier = "verifier")
+		api.refresh()
+		api.logout()
+
+		requests shouldBe listOf("exchange: default", "refresh: default", "logout: default")
 	}
 })
