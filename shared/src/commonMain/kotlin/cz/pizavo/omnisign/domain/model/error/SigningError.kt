@@ -181,6 +181,23 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun signatureTooLarge(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNATURE_TOO_LARGE), details, cause)
 
+		/**
+		 * The signature level [level] carries a timestamp, but no timestamp server is configured. The
+		 * message names no way to configure one, since each frontend has its own.
+		 */
+		fun timestampServerRequired(level: String): TimestampError =
+			TimestampError(LocalizableText.of(MessageKey.SIGNING_TSA_REQUIRED, level))
+
+		/**
+		 * The hash algorithm [algorithm] expired on [expirationDate] per ETSI TS 119 312, and the
+		 * configured level refuses it, with [details] saying what to do instead.
+		 */
+		fun expiredAlgorithm(algorithm: String, expirationDate: String, details: String? = null): ExpiredAlgorithm =
+			ExpiredAlgorithm(
+				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, algorithm, expirationDate),
+				details,
+			)
+
 		/** The input PDF is encrypted or password-protected. */
 		fun pdfEncrypted(details: String? = null, cause: Throwable? = null): EncryptedDocument =
 			EncryptedDocument(LocalizableText.of(MessageKey.SIGNING_PDF_ENCRYPTED), details, cause)

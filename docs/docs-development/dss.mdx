@@ -265,14 +265,14 @@ the user only as a status code. `DssServiceFactory.buildTspSource` therefore giv
 `application/timestamp-reply` (or the draft name `application/timestamp-response`), whatever its
 status. Any other answer fails as before, with its status in the message.
 
-`badAlg` is the one failure worth acting on rather than retrying. DSS digests the timestamp request
-with SHA-512 unless told otherwise, and `TimestampServerConfig.hashAlgorithm` tells it otherwise:
-`DssServiceFactory.applyTimestampHashAlgorithm` sets it on the signature, archive and content
-timestamp parameters alike. `TspErrorDetector.buildUserMessage` adds the algorithm that was refused
-and the remedy to a `badAlg` message, and `classify` makes it `TimestampFailureKind.UNSUPPORTED_ALGORITHM`,
-which trips the renewal breaker, since every later request to that server with that algorithm would be
-refused too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list
-and the expiration dates, as the signature's is held.
+`badAlg` is the one failure worth acting on rather than retrying. DSS digests the timestamp request with
+SHA-512 unless told otherwise, and `TimestampServerConfig.hashAlgorithm` tells it otherwise:
+`DssServiceFactory.applyTimestampHashAlgorithm` sets it on the signature, archive and content timestamp
+parameters alike. `TspErrorDetector.userMessage` keys a `badAlg` message that names the algorithm that
+was refused and the remedy, and `classify` makes it `TimestampFailureKind.UNSUPPORTED_ALGORITHM`, which
+trips the renewal breaker, since every later request to that server with that algorithm would be refused
+too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list and the
+expiration dates, as the signature's is held.
 
 A TSP failure can be non-fatal: DSS may retry and succeed, in which case the failure survives only as
 a logged warning that `DssLogCapture` picks up. That is why `TSP_FAILURE` exists as a warning category

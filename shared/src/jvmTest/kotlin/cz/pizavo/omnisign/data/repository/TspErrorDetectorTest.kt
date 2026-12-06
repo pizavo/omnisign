@@ -14,6 +14,8 @@ import io.mockk.mockk
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import org.bouncycastle.asn1.cmp.PKIFreeText
@@ -114,7 +116,8 @@ class TspErrorDetectorTest : FunSpec({
 
 	for ((bit, reason) in rfc3161Failures) {
 		test("a TSA's refusal with RFC 3161 failure bit $bit is reported as ${reason.substringBefore(' ')}") {
-			detector.buildUserMessage(refusal(bit), tsa) shouldBe "Timestamp server ($tsa) rejected the request: $reason"
+			detector.userMessage(refusal(bit), tsa).english() shouldBe
+					"Timestamp server ($tsa) rejected the request: $reason"
 		}
 	}
 
@@ -138,26 +141,26 @@ class TspErrorDetectorTest : FunSpec({
 	}
 
 	test("a badAlg refusal names the hash algorithm the request digested with and suggests SHA-256") {
-		detector.buildUserMessage(refusal(0), tsa, HashAlgorithm.SHA512) shouldBe
+		detector.userMessage(refusal(0), tsa, HashAlgorithm.SHA512).english() shouldBe
 				"Timestamp server ($tsa) rejected the request: badAlg — unrecognized or unsupported algorithm. " +
 				"The server does not accept SHA512, the hash algorithm set for the timestamp server; " +
 				"set one it supports, such as SHA256."
 	}
 
 	test("a badAlg refusal of SHA-256 asks for another algorithm rather than SHA-256 again") {
-		detector.buildUserMessage(refusal(0), tsa, HashAlgorithm.SHA256) shouldBe
+		detector.userMessage(refusal(0), tsa, HashAlgorithm.SHA256).english() shouldBe
 				"Timestamp server ($tsa) rejected the request: badAlg — unrecognized or unsupported algorithm. " +
 				"The server does not accept SHA256, the hash algorithm set for the timestamp server; " +
 				"set another one it supports."
 	}
 
 	test("a badAlg refusal that names another failure too still gets the remedy") {
-		detector.buildUserMessage(refusal(0, 15), tsa, HashAlgorithm.SHA384) shouldContain
+		detector.userMessage(refusal(0, 15), tsa, HashAlgorithm.SHA384).english() shouldContain
 				"unacceptedPolicy — requested TSA policy not supported. The server does not accept SHA384"
 	}
 
 	test("a refusal without badAlg gets no remedy, whatever hash algorithm the request digested with") {
-		detector.buildUserMessage(refusal(25), tsa, HashAlgorithm.SHA512) shouldBe
+		detector.userMessage(refusal(25), tsa, HashAlgorithm.SHA512).english() shouldBe
 				"Timestamp server ($tsa) rejected the request: systemFailure — internal TSA error"
 	}
 
@@ -179,7 +182,7 @@ class TspErrorDetectorTest : FunSpec({
 	test("a failure info that sets no bit names no failure") {
 		val ex = RuntimeException("No timestamp token has been retrieved (TSP Status : Request refused / PKIFailureInfo: 0x0)")
 		detector.parsePkiFailureReason(ex).shouldBeNull()
-		detector.buildUserMessage(ex, tsa) shouldBe "Timestamp server ($tsa) failed to produce a timestamp token"
+		detector.userMessage(ex, tsa).english() shouldBe "Timestamp server ($tsa) failed to produce a timestamp token"
 	}
 
 	test("a code too long to be one BouncyCastle printed is reported whole as an unknown failure code") {
@@ -197,14 +200,31 @@ class TspErrorDetectorTest : FunSpec({
 		detector.parsePkiFailureReason(wrapper) shouldBe "badRequest — transaction not permitted or supported"
 	}
 
-	test("buildUserMessage without TSA URL omits parentheses") {
-		detector.buildUserMessage(refusal(2), null) shouldBe
-				"Timestamp server rejected the request: badRequest — transaction not permitted or supported"
+	test("userMessage keys each kind of failure, so that the apps can show it in their own language") {
+		val unreachable = RuntimeException(
+			"Unable to process POST call for url [$tsa]. Reason : [Connect timed out]",
+			SocketTimeoutException("Connect timed out"),
+		)
+		val badAlg = "badAlg — unrecognized or unsupported algorithm"
+
+		detector.userMessage(unreachable, tsa) shouldBe LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, tsa)
+		detector.userMessage(RuntimeException("malformed timestamp response: bad data"), tsa) shouldBe
+				LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, tsa)
+		detector.userMessage(RuntimeException("No timestamp token has been retrieved"), tsa) shouldBe
+				LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, tsa)
+		detector.userMessage(refusal(2), tsa) shouldBe LocalizableText.of(
+			MessageKey.TIMESTAMP_REJECTED, tsa, "badRequest — transaction not permitted or supported",
+		)
+		detector.userMessage(refusal(0), tsa) shouldBe LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, tsa, badAlg)
+		detector.userMessage(refusal(0), tsa, HashAlgorithm.SHA512) shouldBe
+				LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, tsa, badAlg, "SHA512")
+		detector.userMessage(refusal(0), tsa, HashAlgorithm.SHA256) shouldBe
+				LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, tsa, badAlg)
 	}
 
-	test("buildUserMessage with no PKIFailureInfo gives generic message") {
+	test("userMessage with no PKIFailureInfo gives generic message") {
 		val ex = RuntimeException("No timestamp token has been retrieved")
-		val msg = detector.buildUserMessage(ex, "https://tsa.example.com/timestamp")
+		val msg = detector.userMessage(ex, "https://tsa.example.com/timestamp").english()
 		msg shouldContain "failed to produce a timestamp token"
 		msg shouldContain "https://tsa.example.com/timestamp"
 	}
@@ -258,22 +278,15 @@ class TspErrorDetectorTest : FunSpec({
 		detector.isMalformedResponse(ex) shouldBe false
 	}
 
-	test("buildUserMessage returns malformed hint for corrupted TSP response") {
+	test("userMessage returns malformed hint for corrupted TSP response") {
 		val ex = RuntimeException(
 			"Invalid TSP response : malformed timestamp response: " +
 				"java.lang.IllegalArgumentException: failed to construct sequence from byte[]: " +
 				"corrupted stream - out of bounds length found: 108 >= 18"
 		)
-		val msg = detector.buildUserMessage(ex, "https://tsa.example.com/timestamp")
+		val msg = detector.userMessage(ex, "https://tsa.example.com/timestamp").english()
 		msg shouldContain "malformed response"
 		msg shouldContain "https://tsa.example.com/timestamp"
-		msg shouldContain "verify the timestamp server URL"
-	}
-
-	test("buildUserMessage for malformed response without TSA URL omits parentheses") {
-		val ex = RuntimeException("malformed timestamp response: bad data")
-		val msg = detector.buildUserMessage(ex, null)
-		msg shouldContain "malformed response"
 		msg shouldContain "verify the timestamp server URL"
 	}
 
@@ -346,12 +359,12 @@ class TspErrorDetectorTest : FunSpec({
 		detector.classify(ex, tsa) shouldBe TimestampFailureKind.REJECTED
 	}
 
-	test("buildUserMessage says the server could not be reached for a transport failure") {
+	test("userMessage says the server could not be reached for a transport failure") {
 		val ex = RuntimeException(
 			"Unable to process POST call for url [$tsa]. Reason : [Connect timed out]",
 			SocketTimeoutException("Connect timed out"),
 		)
-		val msg = detector.buildUserMessage(ex, tsa)
+		val msg = detector.userMessage(ex, tsa).english()
 		msg shouldContain "could not be reached"
 		msg shouldContain tsa
 	}

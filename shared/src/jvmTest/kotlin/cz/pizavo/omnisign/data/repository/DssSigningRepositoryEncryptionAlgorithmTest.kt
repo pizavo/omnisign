@@ -298,9 +298,11 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 		refusedAsDisabled.message shouldContain "Hash algorithm SHA512 is disabled"
 		refusedAsDisabled.details shouldBe
 				"An Ed25519 key signs with SHA512, whatever hash algorithm is chosen. Enable SHA512, or sign with another key."
-		sign(repository(ed25519), datedOut).shouldBeLeft().shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
-			.details shouldBe "An Ed25519 key signs with SHA512, whatever hash algorithm is chosen. " +
-				"Sign with another key, or set --algo-expiration-level WARN to override."
+		val refusedAsExpired = sign(repository(ed25519), datedOut).shouldBeLeft()
+			.shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
+		refusedAsExpired.text shouldBe LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "SHA512", "2020-01-01")
+		refusedAsExpired.details shouldBe "An Ed25519 key signs with SHA512, whatever hash algorithm is chosen. " +
+				"Sign with another key, or lower the algorithm expiration level to WARN to override."
 		signatureAlgorithmOf(sign(repository(ed448), disabled)) shouldBe SignatureAlgorithm.ED448
 		signatureAlgorithmOf(sign(repository(ed448), datedOut)) shouldBe SignatureAlgorithm.ED448
 	}
@@ -355,7 +357,7 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 		val error = sign(strictTokens, resolved(hash = HashAlgorithm.RIPEMD160)).shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
 		error.message shouldContain "RIPEMD160"
-		error.details shouldBe "Change the hash algorithm or set --algo-expiration-level WARN to override."
+		error.details shouldBe "Change the hash algorithm, or lower the algorithm expiration level to WARN to override."
 	}
 
 	test("a hash the configuration dates out under a WARN level signs, with a warning") {

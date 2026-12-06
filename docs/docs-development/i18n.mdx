@@ -77,12 +77,12 @@ sealed interface LocalizableText {
 }
 ```
 
-`MessageKey` is a `@Serializable` enum of **162** stable identifiers. `Keyed` carries a key plus its
+`MessageKey` is a `@Serializable` enum of **170** stable identifiers. `Keyed` carries a key plus its
 arguments; `Literal` carries text that is already final (a filename, a certificate subject) and must
 not be translated.
 
 `english()` renders the bundled English template from `EnglishMessages`. It is the fallback for every
-surface that does not localize — the CLI, the server, and log output — and it is called in 32 places.
+surface that does not localize: the CLI, the server, and log output.
 
 :::tip[Why the key is serializable]
 Because `MessageKey` serializes by name, the **server can hand a key and its arguments to the web
@@ -99,6 +99,10 @@ A user-facing error implements `LocalizableError`, which exposes a `text: Locali
 capability, so the sealed hierarchy and its exhaustive `when`s are unaffected by which errors happen
 to be localizable. An error that implements both derives its English `message` from its `text`, so
 there is one source of truth and the key cannot drift from the sentence.
+
+A template names no CLI command or option, since the desktop app and the server show it too. Where the
+CLI has an option that remedies an error, `cliHint()` in `cli/OperationErrorHint.kt` names it, and
+`failWith` prints it on a `Hint:` line after the error.
 
 ### The render layer
 

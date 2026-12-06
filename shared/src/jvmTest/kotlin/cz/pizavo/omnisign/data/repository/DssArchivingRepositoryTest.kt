@@ -140,6 +140,20 @@ class DssArchivingRepositoryTest : FunSpec({
 		).shouldBeLeft().shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 	}
 
+	test("extendDocument blames no timestamp server for a failure that comes before one is resolved") {
+		coEvery { configRepository.getCurrentConfig() } throws
+				IllegalStateException("No timestamp token has been retrieved")
+
+		repository.extendDocument(
+			ArchivingParameters(
+				inputBytes = ByteArray(0),
+				inputName = "signed3.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_T,
+			)
+		).shouldBeLeft().shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+			.details shouldBe "No timestamp token has been retrieved"
+	}
+
 	test("extendDocument returns ExtensionFailed when target level is B-B") {
 		coEvery { configRepository.getCurrentConfig() } returns configWithoutTsa()
 

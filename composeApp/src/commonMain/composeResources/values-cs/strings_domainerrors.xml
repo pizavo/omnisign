@@ -42,6 +42,14 @@
 	<string name="err_signing_pdf_locked">PDF nepřijímá další podpisy: bylo certifikováno bez povolených změn, nebo jej uzamkl dřívější podpis</string>
 	<string name="err_signing_malformed_pdf">Soubor není platné PDF nebo se jej nepodařilo zpracovat</string>
 	<string name="err_signing_signature_too_large">Podpis se nevešel do místa, které je pro něj v dokumentu vyhrazeno, takže se nic nezapsalo a původní soubor zůstal beze změny. Řetězec podpisových certifikátů spolu s tokenem časového razítka na úrovních nad B-B tuto rezervaci přesahuje a zvětšit ji po zahájení podpisu už nelze. Nahlaste prosím tento dokument, aby bylo možné vyhrazené místo zvětšit</string>
+	<string name="err_signing_tsa_required">Pro podpis na úrovni %1$s musí být nakonfigurován server časových razítek (TSA).</string>
+	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
+	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
+	<string name="err_timestamp_malformed_response">Server časových razítek (%1$s) vrátil poškozenou odpověď. Server může být dočasně nedostupný nebo vracet chybovou stránku, případně adresa URL nemusí být platným koncovým bodem RFC 3161. Ověřte adresu URL serveru časových razítek a zkuste to znovu.</string>
+	<string name="err_timestamp_no_token">Server časových razítek (%1$s) nevytvořil token časového razítka</string>
+	<string name="err_timestamp_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s</string>
+	<string name="err_timestamp_hash_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá %3$s, hašovací algoritmus nastavený pro server časových razítek; nastavte algoritmus, který podporuje, například SHA256.</string>
+	<string name="err_timestamp_sha256_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá SHA256, hašovací algoritmus nastavený pro server časových razítek; nastavte jiný algoritmus, který podporuje.</string>
 	<string name="err_validation_validation_failed">Ověření selhalo</string>
 	<string name="err_validation_remote_validation_failed">Vzdálené ověření selhalo</string>
 	<string name="err_validation_policy_file_not_set">Je vybrána vlastní zásada ověřování platnosti, ale není nastaven soubor zásad</string>

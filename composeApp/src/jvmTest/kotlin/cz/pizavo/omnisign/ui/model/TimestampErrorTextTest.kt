@@ -1,0 +1,80 @@
+package cz.pizavo.omnisign.ui.model
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import java.util.Locale
+
+/**
+ * Verifies that the messages of the timestamp and expired-algorithm errors resolve to the Czech and
+ * Slovak resources, so that the desktop and web apps show them in the user's language rather than
+ * in the English the CLI and the server use, with each argument in its place.
+ */
+@OptIn(ExperimentalTestApi::class)
+class TimestampErrorTextTest : FunSpec({
+
+	val texts = listOf(
+		LocalizableText.of(MessageKey.SIGNING_TSA_REQUIRED, "PADES_BASELINE_LT"),
+		LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-12-31"),
+		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, "http://tsa.example"),
+		LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, "http://tsa.example"),
+		LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, "http://tsa.example"),
+		LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, "http://tsa.example", "badRequest"),
+		LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, "http://tsa.example", "badAlg", "SHA512"),
+		LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, "http://tsa.example", "badAlg"),
+	)
+
+	/**
+	 * Resolve each of [texts] as the app does under the language [tag], and restore the JVM's default
+	 * locale, which the desktop's [LocalAppLocale] sets, afterwards.
+	 */
+	fun resolveAll(tag: String): List<String> {
+		val locale = Locale.getDefault()
+		var resolved = emptyList<String>()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides tag) {
+						resolved = texts.map { it.localized() }
+					}
+				}
+				waitUntil { resolved.isNotEmpty() }
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+		return resolved
+	}
+
+	test("each message has a Czech and a Slovak text, which differ from the English and from each other") {
+		val czech = resolveAll("cs")
+		val slovak = resolveAll("sk")
+
+		czech shouldHaveSize texts.size
+		texts.indices.forEach { index ->
+			czech[index] shouldNotBe texts[index].english()
+			slovak[index] shouldNotBe texts[index].english()
+			czech[index] shouldNotBe slovak[index]
+		}
+	}
+
+	test("the Czech texts put each argument in its place") {
+		val czech = resolveAll("cs")
+
+		czech[0] shouldBe
+			"Pro podpis na úrovni PADES_BASELINE_LT musí být nakonfigurován server časových razítek (TSA)."
+		czech[1] shouldContain "RIPEMD160"
+		czech[1] shouldContain "2014-12-31"
+		czech[5] shouldBe "Server časových razítek (http://tsa.example) požadavek odmítl: badRequest"
+		czech[6] shouldContain "Server nepřijímá SHA512"
+		czech[6] shouldContain "požadavek odmítl: badAlg."
+	}
+})
