@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -61,6 +64,11 @@ enum class TriToggleState(val label: String) {
  *
  * The selected segment shows a vivid background color with a contrasting
  * icon; unselected segments use a muted background with a dimmed icon.
+ *
+ * While [enabled] is `false`, the selected segment stays filled, in the theme's disabled colors, and
+ * the others are greyed out, so a read-only or forced toggle still shows its value; the segments then
+ * show no tooltips. Each segment reports to accessibility services whether it is selected and, while
+ * [enabled] is `false`, that it is disabled.
  *
  * @param state Current toggle state.
  * @param onStateChange Callback invoked when the user selects a new state.
@@ -104,6 +112,10 @@ fun TriStateToggle(
 						.size(TriStateToggleDefaults.SegmentSize)
 						.clip(shape)
 						.background(bgColor)
+						.semantics(mergeDescendants = true) {
+							selected = isSelected
+							if (!enabled) disabled()
+						}
 						.then(
 							if (enabled && !isSelected) {
 								Modifier.clickable(
@@ -183,8 +195,11 @@ object TriStateToggleDefaults {
 	 * @param unselectedDisabledIcon Icon color for the unselected DISABLED segment.
 	 * @param unselectedInheritIcon Icon color for the unselected INHERIT segment.
 	 * @param unselectedEnabledIcon Icon color for the unselected ENABLED segment.
-	 * @param disabledStateBg Background when the whole toggle is non-interactive.
-	 * @param disabledStateIcon Icon color when the whole toggle is non-interactive.
+	 * @param disabledStateBg Background of an unselected segment when the whole toggle is non-interactive.
+	 * @param disabledStateIcon Icon color of an unselected segment when the whole toggle is non-interactive.
+	 * @param disabledSelectedBg Background of the selected segment when the whole toggle is
+	 *   non-interactive, which sets it apart from the others so that the toggle still shows its value.
+	 * @param disabledSelectedIcon Icon color of the selected segment when the whole toggle is non-interactive.
 	 */
 	@Composable
 	fun colors(
@@ -198,6 +213,8 @@ object TriStateToggleDefaults {
 		unselectedEnabledIcon: Color = LumoTheme.colors.success,
 		disabledStateBg: Color = LumoTheme.colors.disabled,
 		disabledStateIcon: Color = LumoTheme.colors.onDisabled,
+		disabledSelectedBg: Color = LumoTheme.colors.onDisabled,
+		disabledSelectedIcon: Color = LumoTheme.colors.white,
 	): TriStateToggleColors =
 		TriStateToggleColors(
 			selectedDisabledBg = selectedDisabledBg,
@@ -210,6 +227,8 @@ object TriStateToggleDefaults {
 			unselectedEnabledIcon = unselectedEnabledIcon,
 			disabledStateBg = disabledStateBg,
 			disabledStateIcon = disabledStateIcon,
+			disabledSelectedBg = disabledSelectedBg,
+			disabledSelectedIcon = disabledSelectedIcon,
 		)
 }
 
@@ -228,13 +247,15 @@ class TriStateToggleColors(
 	private val unselectedEnabledIcon: Color,
 	private val disabledStateBg: Color,
 	private val disabledStateIcon: Color,
+	private val disabledSelectedBg: Color,
+	private val disabledSelectedIcon: Color,
 ) {
 	/**
 	 * Resolve the background color for a selected segment.
 	 */
 	@Stable
 	internal fun selectedBackground(enabled: Boolean, segment: TriToggleState): Color =
-		if (!enabled) disabledStateBg
+		if (!enabled) disabledSelectedBg
 		else when (segment) {
 			TriToggleState.DISABLED -> selectedDisabledBg
 			TriToggleState.INHERIT -> selectedInheritBg
@@ -253,7 +274,7 @@ class TriStateToggleColors(
 	 */
 	@Stable
 	internal fun selectedIcon(enabled: Boolean, @Suppress("UNUSED_PARAMETER") segment: TriToggleState): Color =
-		if (!enabled) disabledStateIcon else selectedIconColor
+		if (!enabled) disabledSelectedIcon else selectedIconColor
 
 	/**
 	 * Resolve the icon tint for an unselected segment.
