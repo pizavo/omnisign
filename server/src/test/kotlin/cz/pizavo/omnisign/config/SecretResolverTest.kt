@@ -97,15 +97,57 @@ class SecretResolverTest : FunSpec({
             .also { it.resolve("OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET").writeText("client-secret\n") }
         val config = ServerConfig(
             auth = AuthConfig(
+                enabled = true,
                 providers = listOf(
                     OidcProviderConfig(name = "google", clientId = "client-id", allowedEmailDomains = listOf("example.org")),
                 ),
             ),
         )
 
-        val secrets = resolve(config, EnvironmentSecretReader.CREDENTIALS_DIRECTORY to credentials.toString())
+        val secrets = resolve(
+            config,
+            EnvironmentSecretReader.CREDENTIALS_DIRECTORY to credentials.toString(),
+            "OMNISIGN_JWT_SECRET" to "jwt-secret",
+        )
 
         secrets.oidcClientSecrets["google"]?.value shouldBe "client-secret"
+    }
+
+    test("reads no OIDC client secret while auth is disabled, though providers are listed") {
+        val config = ServerConfig(
+            auth = AuthConfig(
+                providers = listOf(
+                    OidcProviderConfig(
+                        name = "google",
+                        clientId = "client-id",
+                        allowedEmailDomains = listOf("example.org"),
+                    ),
+                ),
+            ),
+        )
+
+        resolve(config).oidcClientSecrets.shouldBeEmpty()
+        resolve(config, "OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET" to "client-secret").oidcClientSecrets.shouldBeEmpty()
+    }
+
+    test("requires the client secret of each OIDC provider while auth is enabled") {
+        val config = ServerConfig(
+            auth = AuthConfig(
+                enabled = true,
+                providers = listOf(
+                    OidcProviderConfig(
+                        name = "google",
+                        clientId = "client-id",
+                        allowedEmailDomains = listOf("example.org"),
+                    ),
+                ),
+            ),
+        )
+
+        val error = shouldThrow<IllegalStateException> { resolve(config, "OMNISIGN_JWT_SECRET" to "jwt-secret") }
+
+        error.message shouldContain
+            "OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET is required (OIDC provider 'google' is configured)"
     }
 
     test("refuses a required secret that is set nowhere, naming the variable and the file variable") {

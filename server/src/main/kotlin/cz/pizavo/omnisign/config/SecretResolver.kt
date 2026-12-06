@@ -41,7 +41,8 @@ private val logger = KotlinLogging.logger {}
  *   [AllowedOperation.SIGN] is enabled, otherwise `null`. Sourced from
  *   `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`.
  * @property oidcClientSecrets OIDC `client_secret` per provider, keyed by
- *   [OidcProviderConfig.name]. One entry per configured OIDC provider; sourced from
+ *   [OidcProviderConfig.name]. One entry per configured OIDC provider while `auth.enabled` is
+ *   `true`, and none otherwise; sourced from
  *   `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` (see [oidcClientSecretEnvVar] for the
  *   derivation rule).
  */
@@ -66,7 +67,7 @@ data class ServerSecrets(
 		 * - `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` — required when
 		 *   `operations.signingKeystorePath` is set and SIGN is enabled.
 		 * - `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` — required for every configured OIDC
-		 *   provider, one per provider.
+		 *   provider, one per provider, when `auth.enabled: true`.
 		 *
 		 * Each secret `NAME` is read from the variable `NAME`, from the file the variable
 		 * `NAME_FILE` names, or from the systemd credential `NAME`, and may be set in only one
@@ -89,7 +90,7 @@ data class ServerSecrets(
 		): ServerSecrets {
 			val authEnabled = serverConfig.auth?.enabled == true
 			val tlsConfigured = serverConfig.tls != null
-			val oidcProviders = serverConfig.auth?.providers
+			val oidcProviders = serverConfig.auth?.takeIf { it.enabled }?.providers
 				?.filterIsInstance<OidcProviderConfig>()
 				?: emptyList()
 

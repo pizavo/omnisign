@@ -303,6 +303,7 @@ class AuthRoutesTest : FunSpec({
 	
 	val jwtSecret = "test-jwt-secret-padded-to-at-least-64-bytes-for-hs512-compatibility!!".sensitive()
 	val authConfig = AuthConfig(
+		enabled = true,
 		providers = emptyList(),
 		session = SessionConfig(
 			algorithm = JwtAlgorithmType.HS512,
@@ -560,7 +561,7 @@ class AuthRoutesTest : FunSpec({
 
 	test("protected API route returns 401 without token when auth.enabled is true") {
 		testApplication {
-			application { module(authTestConfig(authConfig.copy(enabled = true)), authTestSecrets()) }
+			application { module(authTestConfig(authConfig), authTestSecrets()) }
 			val response = client.post("/api/v1/validate")
 			response.status shouldBe HttpStatusCode.Unauthorized
 		}
@@ -568,7 +569,7 @@ class AuthRoutesTest : FunSpec({
 	
 	test("protected API route is accessible with valid token when auth.enabled is true") {
 		testApplication {
-			application { module(authTestConfig(authConfig.copy(enabled = true)), authTestSecrets()) }
+			application { module(authTestConfig(authConfig), authTestSecrets()) }
 			
 			val jwtService = JwtSessionService(authConfig.session, jwtSecret)
 			val token = jwtService.issue(
@@ -590,7 +591,7 @@ class AuthRoutesTest : FunSpec({
 	
 	test("health endpoint is always accessible without authentication") {
 		testApplication {
-			application { module(authTestConfig(authConfig.copy(enabled = true)), authTestSecrets()) }
+			application { module(authTestConfig(authConfig), authTestSecrets()) }
 			val response = client.get("/api/v1/health")
 			response.status shouldBe HttpStatusCode.OK
 		}
@@ -2187,6 +2188,83 @@ class AuthRoutesTest : FunSpec({
 					header(HttpHeaders.Cookie, "omnisign_refresh=${valid.token}")
 				}
 				accepted.status shouldBe HttpStatusCode.OK
+			}
+		}
+	}
+
+	test("with auth.enabled false, the providers listed are left alone and the login routes answer 503 or 404") {
+		withTempSessionsDb {
+			val requestedUrls = mutableListOf<String>()
+			testApplication {
+				application {
+					module(
+						authTestConfig(idpAuthConfig(listOf("*")).copy(enabled = false)),
+						authTestSecrets().copy(jwtSecret = null),
+						MockEngine { request ->
+							requestedUrls += request.url.toString()
+							respond("unexpected IdP request", HttpStatusCode.InternalServerError)
+						},
+					)
+				}
+
+				val login = client.get("/auth/login")
+				login.status shouldBe HttpStatusCode.ServiceUnavailable
+				Json.parseToJsonElement(login.bodyAsText()).jsonObject["error"]?.jsonPrimitive?.content shouldBe
+					"AUTH_NOT_CONFIGURED"
+				client.get("/auth/redirect/idp").status shouldBe HttpStatusCode.NotFound
+				client.get("/auth/callback/idp?code=idp-code&state=any-state").status shouldBe
+					HttpStatusCode.NotFound
+				requestedUrls.shouldBeEmpty()
+			}
+		}
+	}
+
+	test("with auth.enabled false, /auth/refresh and /auth/exchange answer 503 and spend no token or code") {
+		withTempSessionsDb { tempDb ->
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig().copy(enabled = false)),
+						authTestSecrets().copy(jwtSecret = null),
+					)
+				}
+
+				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val refreshStore = ExposedRefreshTokenStore(database).also { it.initSchema() }
+				val handoffStore = ExposedHandoffCodeStore(
+					database,
+					PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() }),
+				).also { it.initSchema() }
+				val principal = AuthenticatedPrincipal(
+					userId = "u-off",
+					email = "off@example.com",
+					displayName = "Auth Off",
+					providerName = "github",
+					authTime = Clock.System.now(),
+				)
+				val refresh = runBlocking { refreshStore.issue(principal, 1.days) }
+				val verifier = "handoff-verifier-string-kept-by-the-client"
+				val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+					MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
+				)
+				val code = runBlocking { handoffStore.issue(principal, challenge, 30.seconds) }
+
+				val refreshed = client.post("/auth/refresh") {
+					contentType(ContentType.Application.Json)
+					setBody("""{"refreshToken":"${refresh.token}"}""")
+				}
+				val exchanged = client.post("/auth/exchange") {
+					contentType(ContentType.Application.Json)
+					setBody("""{"code":"$code","codeVerifier":"$verifier"}""")
+				}
+
+				for (response in listOf(refreshed, exchanged)) {
+					response.status shouldBe HttpStatusCode.ServiceUnavailable
+					Json.parseToJsonElement(response.bodyAsText()).jsonObject["error"]?.jsonPrimitive?.content shouldBe
+						"AUTH_NOT_CONFIGURED"
+				}
+				runBlocking { refreshStore.consume(refresh.token) }.shouldNotBeNull()
+				runBlocking { handoffStore.consume(code, verifier) }.shouldNotBeNull()
 			}
 		}
 	}

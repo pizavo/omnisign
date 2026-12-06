@@ -37,14 +37,17 @@ private val logger = KotlinLogging.logger {}
  * Two authentication provider families are registered:
  *
  * 1. **`jwt-api`** ([JwtSessionService.AUTH_NAME_JWT]) — validates HMAC-signed JWT
- *    (HS256/HS384/HS512) Bearer tokens. When [config] is `null` the provider is
- *    registered but always challenges with `401` (no valid token can ever be produced
- *    without a configured secret), effectively disabling authentication while keeping
- *    the plugin installed.
+ *    (HS256/HS384/HS512) Bearer tokens. While authentication is off, with [config] `null`
+ *    or setting `enabled: false`, the provider is registered but always challenges with
+ *    `401` (no valid token can ever be produced without the secret, which the server reads
+ *    only for an enabled block), effectively disabling authentication while keeping the
+ *    plugin installed.
  *
  * 2. **`oidc-{name}`** — one [OAuthServerSettings.OAuth2ServerSettings] block per
- *    [OidcProviderConfig] in [config]. Each provider's authorization and token endpoints
- *    are resolved from the OIDC discovery document (or hard-coded for GitHub). These
+ *    [OidcProviderConfig] in [config], registered only while it sets `enabled: true`, so the
+ *    providers of a disabled block are never contacted and need none of their secrets. Each
+ *    provider's authorization and token endpoints are resolved from the OIDC discovery
+ *    document (or hard-coded for GitHub). These
  *    providers back **both** legs of the authorization-code flow: `/auth/redirect/{name}`
  *    (where the provider issues the `302` challenge to the IdP) and `/auth/callback/{name}`
  *    (where it exchanges the returned `code` for tokens and produces the
@@ -97,9 +100,10 @@ private val logger = KotlinLogging.logger {}
  *    The `state`, the login cookie, the verifier and the parked request all live for
  *    [LOGIN_FLOW_TTL].
  *
- * @param config Root authentication configuration, or `null` when auth is disabled.
+ * @param config Root authentication configuration, or `null` when the server configuration has
+ *   none.
  * @param externalUrl Base public URL of the server used to build OAuth2 redirect URIs.
- *   Ignored when [config] is `null`.
+ *   Ignored while authentication is off.
  * @param secureCookies Whether the login cookies carry `Secure` and the `__Host-` prefix; `true`
  *   whenever the deployment terminates TLS itself or sits behind a proxy that does.
  */
@@ -119,7 +123,7 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
             }
         }
 
-        config?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
+        config?.takeIf { it.enabled }?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
             val authName = "${JwtSessionService.AUTH_NAME_OIDC_PREFIX}${provider.name}"
             val redirectUrl = "$externalUrl/auth/callback/${provider.name}"
 

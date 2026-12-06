@@ -31,6 +31,7 @@ private val logger = KotlinLogging.logger {}
  *
  * - `GET /auth/login` — returns [LoginOptionsResponse] listing all active providers and
  *   their login URLs. The browser or web UI should redirect to `loginUrl` of the chosen entry.
+ *   Answers `503 AUTH_NOT_CONFIGURED` when authentication is off or lists no provider.
  *
  * - `GET /auth/redirect/{provider}` — OIDC providers only. Carries no handler body: the
  *   enclosing `authenticate("oidc-{provider}") { }` block makes Ktor's OAuth provider issue
@@ -79,7 +80,7 @@ private val logger = KotlinLogging.logger {}
  *   setting the refresh cookie as well. Rejects with
  *   `401 INVALID_HANDOFF_CODE` when the code is unknown / expired / already-redeemed / not
  *   bound to the presented verifier, `400 MISSING_HANDOFF_CODE` on a malformed body, and
- *   `503 AUTH_NOT_CONFIGURED` when the server configuration has no `auth` section.
+ *   `503 AUTH_NOT_CONFIGURED` when authentication is off.
  *
  * - `GET /auth/session` — returns [SessionResponse] for the caller identified by a valid
  *   JWT Bearer token, or `401 Unauthorized` when no valid token is present.
@@ -92,18 +93,23 @@ private val logger = KotlinLogging.logger {}
  *   Rejects with `401 SESSION_EXPIRED` when the total session age exceeds
  *   [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds], `401 INVALID_REFRESH_TOKEN`
  *   when the token is unknown / expired / already-consumed, `400 MISSING_REFRESH_TOKEN` when
- *   neither channel carries one, `503 AUTH_NOT_CONFIGURED` when the server configuration has
- *   no `auth` section.
+ *   neither channel carries one, `503 AUTH_NOT_CONFIGURED` when authentication is off.
  *
  * `POST /auth/logout` is mounted by [logoutRoute] instead, so that the routing can count it against
  * another rate-limit zone.
  *
- * `/auth/login`, `/auth/refresh`, `/auth/exchange`, and the callbacks are mounted
- * unconditionally so clients can authenticate without a JWT, as is [logoutRoute]'s
- * `/auth/logout`, so that they can end their session without one. `/auth/session` is the only
- * route that requires a valid Bearer JWT.
+ * `/auth/login`, `/auth/refresh`, `/auth/exchange`, and the callbacks are mounted outside the
+ * JWT guard so clients can authenticate without a JWT, as is [logoutRoute]'s `/auth/logout`, so
+ * that they can end their session without one. `/auth/session` is the only route that requires a
+ * valid Bearer JWT.
  *
- * @param config Root authentication configuration, or `null` when auth is disabled.
+ * Authentication is off when [config] is `null` or sets `enabled: false`. The server then holds
+ * no JWT secret and can issue no session, so no provider's redirect or callback is mounted, and
+ * `/auth/login`, `/auth/refresh` and `/auth/exchange` answer `503 AUTH_NOT_CONFIGURED` before
+ * reading the request, which leaves a refresh token or hand-off code sent to them unspent.
+ *
+ * @param config Root authentication configuration, or `null` when the server configuration has
+ *   none.
  * @param secureCookies Whether the refresh cookie is marked `Secure`; `true` whenever the
  *   deployment terminates TLS itself or sits behind a proxy that does.
  */
@@ -118,7 +124,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
     route("/auth") {
         get("/login") {
-            if (config == null || config.providers.isEmpty()) {
+            if (config == null || !config.enabled || config.providers.isEmpty()) {
                 call.respond(
                     HttpStatusCode.ServiceUnavailable,
                     ApiError(
@@ -140,7 +146,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
             call.respond(LoginOptionsResponse(providers))
         }
 
-        config?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
+        config?.takeIf { it.enabled }?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
             val oidcAuthName = "${JwtSessionService.AUTH_NAME_OIDC_PREFIX}${provider.name}"
 
             authenticate(oidcAuthName) {
@@ -326,7 +332,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
         }
 
         post("/refresh") {
-            if (config == null) {
+            if (config == null || !config.enabled) {
                 call.respond(
                     HttpStatusCode.ServiceUnavailable,
                     ApiError(
@@ -389,7 +395,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
         }
 
         post("/exchange") {
-            if (config == null) {
+            if (config == null || !config.enabled) {
                 call.respond(
                     HttpStatusCode.ServiceUnavailable,
                     ApiError(
