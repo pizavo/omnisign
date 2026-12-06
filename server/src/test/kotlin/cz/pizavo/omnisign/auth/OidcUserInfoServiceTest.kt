@@ -1,9 +1,14 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.*
 import io.ktor.client.engine.mock.*
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
@@ -17,6 +22,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.slf4j.LoggerFactory
 
 /**
  * Unit tests for [OidcUserInfoService]: the [toPrincipal][OidcUserInfoService.toPrincipal]
@@ -199,54 +205,99 @@ class OidcUserInfoServiceTest : FunSpec({
         ]
     """.trimIndent()
 
-    test("fetchGitHubEmailVerified asks GitHub's email list with the login's token") {
+    test("fetchGitHubEmails asks GitHub's email list with the login's token") {
         val requests = mutableListOf<HttpRequestData>()
 
-        githubService(octocatEmails, requests = requests).fetchGitHubEmailVerified("gh-token", "octocat@example.com")
+        githubService(octocatEmails, requests = requests).fetchGitHubEmails("gh-token")
 
         requests.single().url.toString() shouldBe OidcUserInfoService.GITHUB_USER_EMAILS_API_URL
         requests.single().headers[HttpHeaders.Authorization] shouldBe "Bearer gh-token"
     }
 
-    test("fetchGitHubEmailVerified reads the verified flag of the listed address, ignoring case") {
-        githubService(octocatEmails).fetchGitHubEmailVerified("gh-token", "octocat@example.com") shouldBe true
+    test("fetchGitHubEmails reads each address with its flags, in the order GitHub lists them") {
+        githubService(octocatEmails).fetchGitHubEmails("gh-token") shouldBe listOf(
+            GitHubEmail("Octocat@Example.com", verified = true, primary = true),
+            GitHubEmail("octo@unverified.example", verified = false, primary = false),
+        )
     }
 
-    test("fetchGitHubEmailVerified reports an address GitHub lists as unverified") {
-        githubService(octocatEmails).fetchGitHubEmailVerified("gh-token", "octo@unverified.example") shouldBe false
+    test("fetchGitHubEmails reports no flag for an address the list says nothing about") {
+        val unflagged = """[{"email": "dev@example.com", "primary": false, "visibility": null}]"""
+
+        githubService(unflagged).fetchGitHubEmails("gh-token") shouldBe
+            listOf(GitHubEmail("dev@example.com", verified = null, primary = false))
     }
 
-    test("fetchGitHubEmailVerified reports no flag for an address the list does not include") {
-        githubService(octocatEmails).fetchGitHubEmailVerified("gh-token", "someone@example.com").shouldBeNull()
+    test("fetchGitHubEmails reads a flag holding anything but a recognisable yes as no") {
+        val odd = """[{"email": "dev@example.com", "verified": 1, "primary": "yes", "visibility": null}]"""
+
+        githubService(odd).fetchGitHubEmails("gh-token") shouldBe
+            listOf(GitHubEmail("dev@example.com", verified = false, primary = false))
     }
 
-    test("fetchGitHubEmailVerified reports no flag when GitHub refuses the list, as without the user:email scope") {
-        githubService("""{"message": "Not Found"}""", HttpStatusCode.NotFound)
-            .fetchGitHubEmailVerified("gh-token", "octocat@example.com")
-            .shouldBeNull()
-    }
-
-    test("fetchGitHubEmailVerified reports no flag when the list is no list") {
-        githubService("""{"message": "unexpected"}""")
-            .fetchGitHubEmailVerified("gh-token", "octocat@example.com")
-            .shouldBeNull()
-    }
-
-    test("fetchGitHubEmailVerified does not let a verified lookalike vouch for the address") {
-        val lookalike = """[{"email": "ceo@fabrıkam.com", "verified": true, "primary": false, "visibility": null}]"""
-
-        githubService(lookalike).fetchGitHubEmailVerified("gh-token", "ceo@fabrikam.com").shouldBeNull()
-    }
-
-    test("fetchGitHubEmailVerified lets any listing of the address that says no win") {
+    test("fetchGitHubEmails reports an address listed twice once, ignoring case, and lets a listing saying no win") {
         val twice = """
             [
-              {"email": "Octocat@Example.com", "verified": true, "primary": true, "visibility": "public"},
-              {"email": "octocat@example.com", "verified": false, "primary": false, "visibility": null}
+              {"email": "Octocat@Example.com", "verified": true, "primary": false, "visibility": "public"},
+              {"email": "octocat@example.com", "verified": false, "primary": true, "visibility": null}
             ]
         """.trimIndent()
 
-        githubService(twice).fetchGitHubEmailVerified("gh-token", "octocat@example.com") shouldBe false
+        githubService(twice).fetchGitHubEmails("gh-token") shouldBe
+            listOf(GitHubEmail("Octocat@Example.com", verified = false, primary = true))
+    }
+
+    test("fetchGitHubEmails keeps a lookalike apart from the address it imitates") {
+        val lookalike = """
+            [
+              {"email": "ceo@fabrikam.com", "verified": false, "primary": true, "visibility": null},
+              {"email": "ceo@fabrıkam.com", "verified": true, "primary": false, "visibility": null}
+            ]
+        """.trimIndent()
+
+        githubService(lookalike).fetchGitHubEmails("gh-token") shouldBe listOf(
+            GitHubEmail("ceo@fabrikam.com", verified = false, primary = true),
+            GitHubEmail("ceo@fabrıkam.com", verified = true, primary = false),
+        )
+    }
+
+    test("fetchGitHubEmails skips a listing without an address") {
+        val partly = """
+            [
+              {"verified": true, "primary": true, "visibility": null},
+              {"email": "dev@example.com", "verified": true, "primary": false, "visibility": null}
+            ]
+        """.trimIndent()
+
+        githubService(partly).fetchGitHubEmails("gh-token") shouldBe
+            listOf(GitHubEmail("dev@example.com", verified = true, primary = false))
+    }
+
+    test("fetchGitHubEmails reports no list when GitHub refuses it, as without the user:email scope") {
+        githubService("""{"message": "Not Found"}""", HttpStatusCode.NotFound)
+            .fetchGitHubEmails("gh-token")
+            .shouldBeNull()
+    }
+
+    test("fetchGitHubEmails warns, naming the status and the user:email scope, when GitHub refuses the list") {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
+        auth.addAppender(appender)
+        try {
+            githubService("""{"message": "Not Found"}""", HttpStatusCode.NotFound).fetchGitHubEmails("gh-token")
+        } finally {
+            auth.detachAppender(appender)
+        }
+
+        val warning = appender.list.single { "email list" in it.formattedMessage }
+        warning.level shouldBe Level.WARN
+        warning.formattedMessage shouldContain "(HTTP 404)"
+        warning.formattedMessage shouldContain "Request the user:email scope."
+    }
+
+    test("fetchGitHubEmails reports no list when the answer is no list") {
+        githubService("""{"message": "unexpected"}""")
+            .fetchGitHubEmails("gh-token")
+            .shouldBeNull()
     }
 })
-

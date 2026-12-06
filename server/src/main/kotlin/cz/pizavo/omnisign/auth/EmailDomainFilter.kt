@@ -41,8 +41,9 @@ import java.net.IDN
  * match. See `OidcProviderConfig.allowedEmailDomains` for the configuration contract.
  *
  * @param email The user's email address resolved from IdP claims, or `null` when the
- *   IdP did not supply one (e.g. a GitHub user with private email, or an IdP that does
- *   not release the email claim).
+ *   IdP did not supply one (e.g. a GitHub user without a public address whose email list
+ *   could not be read or holds none in the domains, or an IdP that does not release the
+ *   email claim).
  * @param allowedDomains Non-empty list of permitted domain entries (e.g. `["contoso.com"]`)
  *   or the singleton `["*"]` to allow every authenticated user.
  * @return `true` when [allowedDomains] contains `"*"`, or when [email] is non-null and

@@ -7,8 +7,8 @@ import kotlinx.serialization.Serializable
  *
  * @property userId Stable unique identifier from the identity provider.
  * @property email Authenticated user's e-mail address, or `null` when the IdP does not
- *   supply one (e.g., a GitHub user with private email visibility, or an IdP that does
- *   not release the email claim).
+ *   supply one (e.g., a GitHub user without a public address on a server that admits
+ *   every address, or an IdP that does not release the email claim).
  * @property displayName Human-readable full name, or `null` if not provided by the IdP.
  * @property providerName Name of the SSO provider that authenticated this user.
  */
