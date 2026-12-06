@@ -8,8 +8,9 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * When `null` (not present in `server.yml`) the server starts without authentication
  * support. When present and [enabled] is `true`, all API routes except `/api/v1/health`
  * and the `/auth/​**` endpoints require a valid JWT session token.
- * With [enabled] `false` the block is set aside as if it were missing: its providers are
- * neither contacted nor offered for sign-in, and no session can be started or renewed.
+ * With [enabled] `false` the block is set aside, though still checked at startup: its
+ * providers are neither contacted nor offered for sign-in, and no session can be started or
+ * renewed.
  *
  * Example `server.yml` snippet. Note: secret-bearing fields (`session.secret`, OIDC
  * `clientSecret`) are resolved from environment variables — they cannot appear in YAML.

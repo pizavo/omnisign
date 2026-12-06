@@ -2273,20 +2273,17 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("with auth.enabled false, startup names the providers listed as not set up") {
+	test("with auth.enabled false, startup names the providers listed as not set up, and is silent without any") {
 		withTempSessionsDb {
 			val appender = ListAppender<ILoggingEvent>().apply { start() }
 			val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
 			server.addAppender(appender)
 			try {
-				testApplication {
-					application {
-						module(
-							authTestConfig(idpAuthConfig(listOf("*")).copy(enabled = false)),
-							authTestSecrets().copy(jwtSecret = null),
-						)
+				for (disabled in listOf(authConfig, idpAuthConfig(listOf("*"))).map { it.copy(enabled = false) }) {
+					testApplication {
+						application { module(authTestConfig(disabled), authTestSecrets().copy(jwtSecret = null)) }
+						startApplication()
 					}
-					startApplication()
 				}
 			} finally {
 				server.detachAppender(appender)
