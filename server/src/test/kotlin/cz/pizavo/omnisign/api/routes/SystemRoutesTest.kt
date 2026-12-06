@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -217,6 +218,27 @@ class SystemRoutesTest : FunSpec({
             val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
             body.organizationName shouldBe "Microsoft"
             body.poweredBy shouldBe "OmniSign"
+        }
+    }
+
+    test("GET /api/v1/capabilities reports whether the CORS settings let a web app send credentials") {
+        for (allowCredentials in listOf(true, false)) {
+            testApplication {
+                val config = ServerConfig(
+                    listen = ListenConfig(host = "127.0.0.1"),
+                    operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                    cors = CorsConfig(
+                        allowedOrigins = listOf("https://app.example"),
+                        allowCredentials = allowCredentials,
+                    ),
+                )
+                application { module(config) }
+                val response = client.get("/api/v1/capabilities")
+                val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
+                withClue("allowCredentials = $allowCredentials") {
+                    body.corsAllowsCredentials shouldBe allowCredentials
+                }
+            }
         }
     }
 

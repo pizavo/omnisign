@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.web.auth.WebSessionState
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.ktor.client.HttpClient
 import org.koin.core.Koin
 import org.koin.core.qualifier.named
@@ -97,6 +98,12 @@ class WebKoinGraphTest : FunSpec({
 		koin.get<WebAuthApi>()
 		koin.get<HttpClient>()
 		koin.get<HttpClient>(named(AUTH_HTTP_CLIENT))
+	}
+
+	test("hands out one sign-in API, so the cookie setting the boot makes holds for the API client's refreshes") {
+		val koin = webKoin()
+
+		koin.get<WebAuthApi>() shouldBeSameInstanceAs koin.get<WebAuthApi>()
 	}
 
 	test("keeps the bearer-carrying and bare HTTP clients distinct") {

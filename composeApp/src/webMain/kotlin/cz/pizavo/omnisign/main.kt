@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.web.auth.SessionOutcome
 import cz.pizavo.omnisign.web.auth.WebAuthApi
 import cz.pizavo.omnisign.web.auth.WebSessionState
 import cz.pizavo.omnisign.web.auth.establishSession
+import cz.pizavo.omnisign.web.auth.signInApi
 import cz.pizavo.omnisign.web.resolveWebRuntimeConfig
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -61,7 +62,10 @@ import org.koin.mp.KoinPlatform
  *  5. Gate on authentication. Read the server capabilities once; when it reports `authEnabled`,
  *     [cz.pizavo.omnisign.web.auth.establishSession] resolves a session — redeeming a hand-off code
  *     on return from the identity provider, or resuming from the refresh cookie — before anything
- *     renders. With a session (or with auth disabled) the [App] mounts; otherwise the
+ *     renders. The sign-in requests carry the browser's cookies to a server on another origin only
+ *     when the capabilities report that its CORS settings allow them
+ *     ([cz.pizavo.omnisign.web.auth.signInApi]). With a session (or with auth
+ *     disabled) the [App] mounts; otherwise the
  *     [cz.pizavo.omnisign.web.auth.LoginScreen] does. This is deliberately all-or-nothing: a server
  *     that requires auth shows nothing operational until the user is signed in. Once [App] mounts,
  *     [cz.pizavo.omnisign.ui.viewmodel.CapabilitiesViewModel] re-fetches capabilities to narrow the
@@ -94,8 +98,8 @@ fun main() {
         applyWebLocale(loadUiPreferences().languageTag)
 
         val koin = KoinPlatform.getKoin()
-        val authEnabled = runCatching { koin.get<CapabilitiesRepository>().get().authEnabled }.getOrDefault(false)
-        val webAuthApi = if (authEnabled) koin.get<WebAuthApi>() else null
+        val capabilities = runCatching { koin.get<CapabilitiesRepository>().get() }.getOrNull()
+        val webAuthApi = signInApi(capabilities) { koin.get<WebAuthApi>() }
         val sessionState = koin.get<WebSessionState>()
         val session = if (webAuthApi != null) establishSession(webAuthApi) else SessionOutcome(authenticated = true)
         sessionState.set(session.authenticated)

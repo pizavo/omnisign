@@ -7,6 +7,8 @@ import cz.pizavo.omnisign.api.model.responses.SessionResponse
 import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.fetchOptions
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -37,6 +39,11 @@ import kotlin.time.Duration.Companion.seconds
  * Every successful call writes the fresh token pair, and the user it belongs to, into
  * [authState]; [logout] clears it once the server has confirmed the sign-out.
  *
+ * The refresh cookie the server sets reaches a server on another origin only through requests
+ * that carry the browser's cookies, and a browser hands back the answer to such a request only
+ * from a server whose CORS settings allow it. So [exchange], [refresh] and [logout] send the
+ * cookies only while [sendCookies] says the server allows them.
+ *
  * @param client A bare Ktor client anchored at the server base URL with JSON negotiation, no
  *   `Authorization` default, and `expectSuccess = false`.
  * @param authState The in-memory token holder this API keeps current.
@@ -47,6 +54,14 @@ class WebAuthApi(
     private val authState: WebAuthState,
     private val requestTimeout: Duration = DEFAULT_REQUEST_TIMEOUT,
 ) {
+
+    /**
+     * Whether [exchange], [refresh] and [logout] send the browser's cookies and take the ones the
+     * server sets, which the boot turns on when the server's capabilities report that its CORS
+     * settings allow them (`CapabilitiesResponse.corsAllowsCredentials`). Off, as it starts, the
+     * browser sends cookies only to a server on the app's own origin, as `fetch` does by default.
+     */
+    var sendCookies: Boolean = false
 
     /**
      * The refresh token the server last refused, so that a refresh still holding it asks the
@@ -84,6 +99,7 @@ class WebAuthApi(
     suspend fun exchange(code: String, verifier: String): Boolean {
         val response = runCatching {
             client.post("auth/exchange") {
+                withCookies()
                 contentType(ContentType.Application.Json)
                 setBody(ExchangeCodeRequest(code = code, codeVerifier = verifier))
             }
@@ -230,6 +246,7 @@ class WebAuthApi(
         try {
             withTimeoutOrNull(requestTimeout) {
                 client.post(path) {
+                    withCookies()
                     token?.let {
                         contentType(ContentType.Application.Json)
                         setBody(RefreshTokenRequest(it))
@@ -241,6 +258,15 @@ class WebAuthApi(
         } catch (_: Throwable) {
             null
         }
+
+    /**
+     * Have the browser send its cookies with this request, and keep the ones the answer sets,
+     * when [sendCookies] is on; otherwise leave `fetch` at its default, which does so only on the
+     * app's own origin.
+     */
+    private fun HttpRequestBuilder.withCookies() {
+        if (sendCookies) fetchOptions { credentials = "include".toJsString() }
+    }
 
     /**
      * Read the [TokenResponse] of a `200` [response].

@@ -37,12 +37,13 @@ private const val REFRESH_COOKIE_PATH = "/auth/refresh"
  *   would silently disable the cookie path for local development; the flag follows the same
  *   `tls != null || proxy.enabled` signal the CORS scheme allowlist uses.
  * - **`SameSite=Lax`** — the cookie rides along with same-site requests, including the app's
- *   `fetch` to the API on a sibling host or a second port, and is withheld from genuinely
- *   cross-site ones. The alternative, `SameSite=None`, is what a cross-site deployment would
- *   need — and is precisely what browsers now block by default as a third-party cookie, so it
- *   would trade a clean fallback for an unreliable one. A cross-site app instead finds no cookie,
- *   gets a `401` from `/auth/refresh`, and re-authenticates through the identity provider; that
- *   path is a redirect the user does not see, and it is the same code path either way.
+ *   `fetch` to the API on a sibling host or a second port, which the web app sends with the
+ *   browser's cookies when the capabilities report that the CORS settings allow credentials,
+ *   and is withheld from genuinely cross-site ones. The alternative, `SameSite=None`, is what a
+ *   cross-site deployment would need — and is precisely what browsers now block by default as a
+ *   third-party cookie, so it would trade a clean fallback for an unreliable one. A cross-site
+ *   app instead finds no cookie: `/auth/refresh` answers `400 MISSING_REFRESH_TOKEN`, and the app
+ *   shows its sign-in screen, as it does after the browser was closed.
  * - **No `Max-Age`/`Expires`** — a session cookie, gone when the browser closes. It matches what
  *   the server will honour anyway (`auth.session.maxSessionSeconds` caps a session at 8 hours by
  *   default, so a persistent cookie would mostly be promising time the server would refuse), it

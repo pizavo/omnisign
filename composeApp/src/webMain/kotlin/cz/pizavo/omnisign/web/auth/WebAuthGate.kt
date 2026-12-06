@@ -12,8 +12,9 @@ import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
  *    verifier is reclaimed, and the two are exchanged for a session. A missing verifier or a
  *    rejected exchange falls through rather than dead-ending.
  * 2. **Resume.** With no code — or after a failed exchange — a bodyless `/auth/refresh` tries the
- *    HttpOnly refresh cookie, which survives a reload on a same-site deployment. Success means the
- *    returning user never sees the login screen.
+ *    HttpOnly refresh cookie, which survives a reload when the server is on the app's own origin,
+ *    or on another origin of the same site whose CORS settings allow credentials (see
+ *    [signInApi]). Success means the returning user never sees the login screen.
  * 3. **Sign in.** Nothing resumed, so the login screen is shown; when this load *had* a code that
  *    failed, that is flagged so the screen can explain rather than present a blank prompt.
  *
