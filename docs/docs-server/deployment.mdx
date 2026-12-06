@@ -183,13 +183,14 @@ The server keeps its state under the JVM's home directory: the refresh-token / P
 in `.cache/omnisign`. Java takes that directory from the account's entry in the user database, not
 from `HOME`, so the unit names it in `JAVA_OPTS`, which the launcher passes to Java:
 `/var/lib/omnisign`, the directory `StateDirectory=` creates for `User=omnisign`. Give any other
-JVM option in the same line: a `JAVA_OPTS` that a drop-in or the `EnvironmentFile` sets replaces
-this one. Without `-Duser.home` the state goes to the home the account's entry names, which a
-system account often lacks, and a server with sign-in enabled then fails to start, with an error
-that names the directory it could not create. `trustStoreDir` resolves relative to
-`WorkingDirectory` when left unset. The `EnvironmentFile` must carry `OMNISIGN_JWT_SECRET` and
-`OMNISIGN_OAUTH_NONCE_SECRET` when auth is enabled; systemd reads it as root before dropping to
-`User=omnisign`, so root-owned mode `600` is correct.
+JVM option in the same assignment, quoted whole, since systemd splits an unquoted one at spaces:
+`Environment="JAVA_OPTS=-Duser.home=/var/lib/omnisign -Xmx2g"`. A `JAVA_OPTS` that a drop-in or
+the `EnvironmentFile` sets replaces this one. Without `-Duser.home` the state goes to the home the
+account's entry names, which a system account often lacks, and a server with sign-in enabled then
+fails to start, with an error that names the directory it could not create. `trustStoreDir`
+resolves relative to `WorkingDirectory` when left unset. The `EnvironmentFile` must carry
+`OMNISIGN_JWT_SECRET` and `OMNISIGN_OAUTH_NONCE_SECRET` when auth is enabled; systemd reads it as
+root before dropping to `User=omnisign`, so root-owned mode `600` is correct.
 
 The server keeps each uploaded document in a temporary file, which only `User=omnisign` may read,
 until it has answered the request. `PrivateTmp=true` gives the service a `/tmp` of its own, which no

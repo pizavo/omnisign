@@ -81,4 +81,17 @@ class SessionsDbPathTest : FunSpec({
         failure.message shouldContain "Point the $SESSIONS_DB_FILE_PROPERTY system property at a file"
         failure.message shouldNotContain "user.home"
     }
+
+    test("a blank override, which leaves the database in the configuration directory, gives the home's remedy") {
+        val directory = tempfile("home-", ".txt").resolve("omnisign")
+        val failure = try {
+            System.setProperty(SESSIONS_DB_FILE_PROPERTY, " ")
+            shouldThrow<IllegalStateException> { createSessionsDbDirectory(directory.resolve("sessions.db")) }
+        } finally {
+            System.clearProperty(SESSIONS_DB_FILE_PROPERTY)
+        }
+
+        failure.message shouldContain "-Duser.home naming a directory its account can write"
+        failure.message shouldNotContain SESSIONS_DB_FILE_PROPERTY
+    }
 })
