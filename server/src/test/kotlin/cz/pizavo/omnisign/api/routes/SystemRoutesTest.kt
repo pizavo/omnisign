@@ -8,12 +8,15 @@ import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.CorsConfig
+import cz.pizavo.omnisign.config.HstsConfig
 import cz.pizavo.omnisign.config.JwtAlgorithmType
 import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OperationsConfig
+import cz.pizavo.omnisign.config.ProxyConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
+import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
 import io.kotest.core.spec.style.FunSpec
@@ -21,6 +24,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
@@ -31,7 +35,9 @@ import kotlinx.serialization.json.Json
 
 /**
  * Integration tests for [systemRoutes]: health check, capabilities, security headers,
- * and correlation-ID propagation.
+ * and correlation-ID propagation. With direct TLS, plain HTTP is answered only for the health check,
+ * every other request, a CORS preflight included, being redirected to HTTPS, and
+ * `Strict-Transport-Security` goes only on responses over TLS; behind a reverse proxy neither applies.
  */
 class SystemRoutesTest : FunSpec({
 
@@ -246,6 +252,70 @@ class SystemRoutesTest : FunSpec({
             body.source shouldBe "https://github.com/pizavo/omnisign"
             body.notices shouldBe "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md"
             body.poweredBy shouldBe "OmniSign"
+        }
+    }
+
+    val directTls = ServerConfig(
+        listen = ListenConfig(host = "127.0.0.1"),
+        tls = TlsConfig(keystorePath = "unused.p12", hsts = HstsConfig()),
+        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+        cors = CorsConfig(allowedOrigins = listOf("https://app.example.org")),
+    )
+    val noAuthSecrets = authSecrets.copy(jwtSecret = null)
+
+    test("with direct TLS, plain HTTP answers the health check and redirects anything else to HTTPS") {
+        testApplication {
+            application { module(directTls, noAuthSecrets) }
+            val client = createClient { followRedirects = false }
+
+            client.get("http://localhost$HEALTH_PATH").status shouldBe HttpStatusCode.OK
+            val redirect = client.get("http://localhost/api/v1/capabilities?probe=1")
+            redirect.status shouldBe HttpStatusCode.MovedPermanently
+            redirect.headers[HttpHeaders.Location] shouldBe "https://localhost:18443/api/v1/capabilities?probe=1"
+            client.get("https://localhost/api/v1/capabilities").status shouldBe HttpStatusCode.OK
+        }
+    }
+
+    test("with direct TLS, Strict-Transport-Security goes only on responses sent over TLS") {
+        testApplication {
+            application { module(directTls, noAuthSecrets) }
+            val client = createClient { followRedirects = false }
+
+            client.get("http://localhost$HEALTH_PATH").headers[HttpHeaders.StrictTransportSecurity].shouldBeNull()
+            client.get("http://localhost/api/v1/capabilities").headers[HttpHeaders.StrictTransportSecurity]
+                .shouldBeNull()
+            client.get("https://localhost$HEALTH_PATH").headers[HttpHeaders.StrictTransportSecurity] shouldBe
+                "max-age=31536000; includeSubDomains"
+        }
+    }
+
+    test("with direct TLS, a CORS preflight over plain HTTP is redirected, where over TLS it is answered") {
+        testApplication {
+            application { module(directTls, noAuthSecrets) }
+            val client = createClient { followRedirects = false }
+            val preflight: HttpRequestBuilder.() -> Unit = {
+                header(HttpHeaders.Origin, "https://app.example.org")
+                header(HttpHeaders.AccessControlRequestMethod, "POST")
+            }
+
+            val plain = client.options("http://localhost/api/v1/validate", preflight)
+            plain.status shouldBe HttpStatusCode.MovedPermanently
+            plain.headers[HttpHeaders.AccessControlAllowOrigin].shouldBeNull()
+            val secure = client.options("https://localhost/api/v1/validate", preflight)
+            secure.status shouldBe HttpStatusCode.OK
+            secure.headers[HttpHeaders.AccessControlAllowOrigin] shouldBe "https://app.example.org"
+        }
+    }
+
+    test("behind a reverse proxy, plain HTTP is served, still with the tls block's Strict-Transport-Security") {
+        testApplication {
+            val proxied = directTls.copy(proxy = ProxyConfig(enabled = true, trusted = listOf("127.0.0.1")))
+            application { module(proxied, noAuthSecrets) }
+            val client = createClient { followRedirects = false }
+
+            val response = client.get("http://localhost/api/v1/capabilities")
+            response.status shouldBe HttpStatusCode.OK
+            response.headers[HttpHeaders.StrictTransportSecurity] shouldBe "max-age=31536000; includeSubDomains"
         }
     }
 

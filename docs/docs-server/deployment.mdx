@@ -109,7 +109,10 @@ A secret that Docker swarm, Docker Compose or Kubernetes mounts needs its owner 
 Inside `server.yml`, point `signingConfigFile` at `/app/config/signing.yml`. Leave `trustStoreDir`
 unset — the default relative `trusted-certs` resolves to the image's `/app/trusted-certs` volume, so
 the reconciled store persists with no config change. Add `-p 18443:18443` when terminating TLS
-in-process. The image declares a `HEALTHCHECK` against `/api/v1/health`.
+in-process: port 18080 then redirects every request to HTTPS on 18443, except `/api/v1/health`,
+which the image's `HEALTHCHECK` probes at `http://localhost:18080`. The redirect names the port the
+server itself listens on for TLS, so publish 18443 under the same number, or put a
+[reverse proxy](#reverse-proxy) in front.
 
 If the server signs from a [file keystore](configuration#operations) rather than a PKCS#11 token,
 place the `.p12` on the mounted volume, point `operations.signingKeystorePath` at it, and pass its

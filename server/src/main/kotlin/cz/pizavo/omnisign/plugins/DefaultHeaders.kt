@@ -1,8 +1,10 @@
 package cz.pizavo.omnisign.plugins
 
 import cz.pizavo.omnisign.config.HstsConfig
+import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.plugins.defaultheaders.*
+import io.ktor.server.response.*
 
 /**
  * Install Ktor [DefaultHeaders] plugin that appends standard security response headers to
@@ -19,7 +21,10 @@ import io.ktor.server.plugins.defaultheaders.*
  * - `Strict-Transport-Security` — only added when [hstsConfig] is non-null. The value is
  *   built from [HstsConfig.maxAgeSeconds], [HstsConfig.includeSubDomains], and
  *   [HstsConfig.preload]. Must only be enabled when the server is reachable exclusively
- *   over HTTPS.
+ *   over HTTPS. With [terminatesTls] it goes only on responses sent over TLS, since RFC 6797
+ *   forbids it over plain HTTP, which then reaches the server only on the port that redirects
+ *   to HTTPS. Behind a reverse proxy every request arrives over plain HTTP from the proxy,
+ *   which passes the header on to its clients over TLS, so there it goes on every response.
  *
  * No `X-Powered-By` header by deliberate choice — it was a branding artifact, never a
  * security control. The practical risk of advertising the stack name is small (route
@@ -28,16 +33,27 @@ import io.ktor.server.plugins.defaultheaders.*
  * operator never opted into, so dropping it is free defense in depth.
  *
  * @param hstsConfig HSTS configuration, or `null` to omit the header entirely.
+ * @param terminatesTls `true` when the server terminates TLS itself, beside a plain HTTP port
+ *   that only redirects to HTTPS and answers the health check.
  */
-fun Application.configureDefaultHeaders(hstsConfig: HstsConfig? = null) {
+fun Application.configureDefaultHeaders(hstsConfig: HstsConfig? = null, terminatesTls: Boolean = false) {
 	install(DefaultHeaders) {
 		header("X-Content-Type-Options", "nosniff")
 		header("X-Frame-Options", "DENY")
 		header("Referrer-Policy", "strict-origin-when-cross-origin")
 		header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		if (hstsConfig != null) {
-			header("Strict-Transport-Security", buildHstsValue(hstsConfig))
-		}
+	}
+	if (hstsConfig != null) {
+		val value = buildHstsValue(hstsConfig)
+		install(
+			createApplicationPlugin("StrictTransportSecurity") {
+				onCallRespond { call, _ ->
+					if (!terminatesTls || call.request.local.scheme == "https") {
+						call.response.header(HttpHeaders.StrictTransportSecurity, value)
+					}
+				}
+			},
+		)
 	}
 }
 

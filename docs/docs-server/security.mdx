@@ -32,6 +32,11 @@ Diffie-Hellman keys, so use `enabledProtocols` instead. Keystore and private-key
 the environment, never from YAML (see [Secrets](configuration#secrets)); a `.p12`/`.pfx` path is
 read as PKCS#12, anything else as JKS.
 
+Beside the TLS port, the server keeps listening for plain HTTP on `listen.port`, but answers only
+`GET /api/v1/health` there and redirects every other request to HTTPS with `301`, before CORS and
+rate limiting see it. `Strict-Transport-Security` goes only on responses sent over TLS, as RFC 6797
+requires.
+
 Enable **HSTS** (`tls.hsts`) only when *all* traffic is HTTPS — sending it over plain HTTP can lock
 users out. Start with a short `maxAgeSeconds` (e.g., 300) and raise to a year once stable. Behind a
 TLS-terminating proxy, let the proxy inject HSTS instead.

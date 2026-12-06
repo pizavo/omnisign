@@ -11,7 +11,8 @@ import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 
 /**
- * Verifies the [configureDefaultHeaders] plugin adds expected response headers.
+ * Verifies the [configureDefaultHeaders] plugin adds expected response headers, and that a server
+ * terminating TLS itself sends `Strict-Transport-Security` only on responses over TLS.
  */
 class DefaultHeadersTest : FunSpec({
 
@@ -100,6 +101,21 @@ class DefaultHeadersTest : FunSpec({
 			configureTestApp(hstsConfig = HstsConfig(maxAgeSeconds = 300))
 			val response = client.get("/test")
 			response.headers["Strict-Transport-Security"] shouldBe "max-age=300; includeSubDomains"
+		}
+	}
+
+	test("when the server terminates TLS, Strict-Transport-Security goes only on responses sent over TLS") {
+		testApplication {
+			application {
+				configureDefaultHeaders(hstsConfig = HstsConfig(), terminatesTls = true)
+				routing { get("/test") { call.respondText("ok") } }
+			}
+
+			val secure = client.get("https://localhost/test")
+			secure.headers["Strict-Transport-Security"] shouldBe "max-age=31536000; includeSubDomains"
+			val plain = client.get("http://localhost/test")
+			plain.headers["Strict-Transport-Security"].shouldBeNull()
+			plain.headers["X-Content-Type-Options"] shouldBe "nosniff"
 		}
 	}
 })
