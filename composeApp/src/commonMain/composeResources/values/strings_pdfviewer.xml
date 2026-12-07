@@ -1,5 +1,6 @@
 <resources>
 	<string name="pdfviewer_rendering_page">Rendering page…</string>
+	<string name="pdfviewer_page_render_failed">This page could not be shown.</string>
 	<string name="pdfviewer_no_document_prompt">Open a PDF to get started</string>
 	<string name="pdfviewer_zoom_out">−</string>
 	<string name="pdfviewer_zoom_in">+</string>
