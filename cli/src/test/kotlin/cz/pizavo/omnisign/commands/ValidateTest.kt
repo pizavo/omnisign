@@ -296,6 +296,50 @@ class ValidateTest : FunSpec({
 		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == document.name }) }
 	}
 
+	test("validate refuses a --report-out that names the policy file the configuration names, and leaves it intact") {
+		val document = tmpFile("report-over-configured.pdf").apply { writeText("signed") }
+		val policy = tmpFile("report-over-configured.xml").apply { writeText("policy") }
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					policyType = ValidationPolicyType.CUSTOM_FILE,
+					customPolicyPath = policy.absolutePath,
+				),
+			),
+		)
+
+		val result = Omnisign().test(
+			listOf("validate", "-f", document.absolutePath, "--report-out", policy.absolutePath)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "--report-out names the same file as the validation policy file the " +
+				"configuration names, so the report would overwrite it."
+		policy.readText() shouldBe "policy"
+		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == document.name }) }
+	}
+
+	test("validate leaves a configured policy path that is no valid path at all for the validation to report") {
+		val document = tmpFile("configured-invalid-path.pdf").apply { writeText("signed") }
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					policyType = ValidationPolicyType.CUSTOM_FILE,
+					customPolicyPath = "policy\u0000.xml",
+				),
+			),
+		)
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		val report = tmpFile("configured-invalid-path.xml")
+
+		val result = Omnisign().test(
+			listOf("validate", "-f", document.absolutePath, "--report-out", report.absolutePath)
+		)
+
+		result.statusCode shouldBe 0
+		coVerify(exactly = 1) { validationRepository.validateDocument(match { it.inputName == document.name }) }
+	}
+
 	test("validate --json gives the verdict in the exit status too") {
 		val input = tmpFile("invalid2.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns invalidReport.right()

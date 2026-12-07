@@ -6,6 +6,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import java.nio.file.AccessDeniedException
 import java.nio.file.Path
+import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
@@ -106,5 +107,15 @@ class OverwrittenInputTest : FunSpec({
 
 		overwrittenInput(dir.resolve("sub/../signer.p12"), inputs, refused) shouldBe "--keystore"
 		overwrittenInput(dir.resolve("out.pdf"), inputs, refused).shouldBeNull()
+	}
+
+	test("makes a relative output or input absolute before comparing, where the file system cannot tell") {
+		val refused: (Path, Path) -> Boolean = { path, _ -> throw AccessDeniedException("$path") }
+		val here = Path("").toAbsolutePath()
+
+		overwrittenInput(Path("new/../signer.p12"), mapOf("--keystore" to here.resolve("signer.p12")), refused) shouldBe
+				"--keystore"
+		overwrittenInput(here.resolve("new/../in.pdf"), mapOf("--file" to Path("in.pdf")), refused) shouldBe "--file"
+		overwrittenInput(Path("out.pdf"), mapOf("--file" to here.resolve("in.pdf")), refused).shouldBeNull()
 	}
 })
