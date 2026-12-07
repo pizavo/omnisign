@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -339,6 +340,42 @@ class ProfileEditTest : FunSpec({
 		result.statusCode shouldBe 0
 		updated.captured.timestampServer?.credentialKey shouldBe null
 		result.stderr shouldContain "stored for https://tsa.example.com is not sent to https://other.example.com"
+	}
+
+	test("refuses TSA options while the profile has no timestamp server URL, and saves nothing") {
+		val settings = listOf(
+			listOf("--timestamp-username", "tsa-user"),
+			listOf("--timestamp-timeout", "60000"),
+			listOf("--timestamp-hash-algorithm", "SHA256"),
+			listOf("--timestamp-password", "s3cret"),
+			listOf("--timestamp-url", " "),
+		)
+		val profiles = listOf(
+			existing.copy(timestampServer = null),
+			existing.copy(timestampServer = TimestampServerConfig(url = "")),
+		)
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		for (profile in profiles) {
+			coEvery { manageProfile.get(profile.name) } returns profile.right()
+			for (setting in settings) {
+				val result = Omnisign().test(listOf("config", "profile", "edit", profile.name) + setting)
+
+				result.statusCode shouldBe 1
+				result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+				result.stderr shouldContain PROFILE_TIMESTAMP_SERVER_NOTE
+			}
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("gives a profile with a timestamp server URL saved blank the URL, keeping its other settings") {
+		val blank = existing.copy(timestampServer = existing.timestampServer?.copy(url = "", credentialKey = null))
+
+		val updated = editProfile("--timestamp-url", "https://tsa.example.com", base = blank)
+
+		updated.timestampServer shouldBe blank.timestampServer?.copy(url = "https://tsa.example.com")
 	}
 
 	test("removes the whole timestamp block on request") {

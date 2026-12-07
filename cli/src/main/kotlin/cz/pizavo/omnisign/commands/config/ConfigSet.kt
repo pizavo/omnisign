@@ -236,8 +236,9 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	 * together (see [storeTimestampPassword]). The password itself is never written to the config file.
 	 * Without a new password the stored one is kept while the URL points at the same server, and left
 	 * behind once it points at another ([TimestampServerConfig.credentialKeyKeptFor]).
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback],
-	 * after the command has checked that a URL is set ([requireTimestampServerUrl]).
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
+	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
+	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]).
 	 *
 	 * [run] builds it before the update, from the same current configuration the update is applied to,
 	 * so that a password the keychain does not keep stops the command before anything is saved.
@@ -246,7 +247,9 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		val base = existing ?: TimestampServerConfig(url = "")
 		val effectiveUrl = timestampUrl ?: base.url
 		val effectiveUsername = timestampUsername ?: base.username
-		if (timestampPassword != null && effectiveUsername != null) requireTimestampServerUrl(effectiveUrl)
+		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
+				timestampTimeout != null || timestampHashAlgorithm != null
+		if (givesSetting) requireTimestampServerUrl(effectiveUrl)
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasUpdate = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null

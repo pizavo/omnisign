@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
@@ -337,16 +338,18 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	 * (see [storeTimestampPassword]). Without a new password the stored one is kept while the URL points
 	 * at the same server, and left behind once it points at another
 	 * ([TimestampServerConfig.credentialKeyKeptFor]).
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback],
-	 * after the command has checked that a URL is set ([requireTimestampServerUrl]).
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
+	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
+	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]): a profile that
+	 * uses the global timestamp server would get one of its own, with an empty URL.
 	 * A password the keychain does not keep stops the command before the profile is saved.
 	 */
 	private fun buildPatchedTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
 		val baseUrl = timestampUrl ?: existing?.url ?: ""
 		val effectiveUsername = timestampUsername ?: existing?.username
-		if (!clearTimestamp && timestampPassword != null && effectiveUsername != null) {
-			requireTimestampServerUrl(baseUrl)
-		}
+		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
+				timestampTimeout != null || timestampHashAlgorithm != null
+		if (!clearTimestamp && givesSetting) requireTimestampServerUrl(baseUrl, PROFILE_TIMESTAMP_SERVER_NOTE)
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val anyTsOption = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
