@@ -61,7 +61,8 @@ store does not keep the password, the command saves no profile — see the [Over
 A profile with TSA settings of its own uses them instead of the global timestamp server, all of them:
 none of the global server's settings carry over. So `create` and `edit` refuse a username, password,
 timeout or hash algorithm, and save nothing, while the profile has no server URL; give the URL too,
-even if it is the global server's. A profile without TSA settings uses the global server.
+even if it is the global server's. They refuse a password the same way while the profile has no
+username. A profile without TSA settings uses the global server.
 
 `--algo-expiry-override` takes the same forms as in `config set`, including `ALGORITHM:KEY_SIZE=DATE`
 for one key-size entry, and refuses a date that is not written as `YYYY-MM-DD` in the same way — see

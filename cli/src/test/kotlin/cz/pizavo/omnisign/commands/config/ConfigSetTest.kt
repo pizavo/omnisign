@@ -340,6 +340,29 @@ class ConfigSetTest : FunSpec({
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
+	test("refuses a TSA password, asking for none and saving nothing, while no username is given or stored") {
+		for (stored in listOf(null, TimestampServerConfig(url = "https://tsa.example.com"))) {
+			coEvery { configRepository.getCurrentConfig() } returns
+				AppConfig(global = GlobalConfig(timestampServer = stored))
+			for (password in listOf("s3cret", "-")) {
+				val result = Omnisign().test(
+					listOf(
+						"config", "set", "--timestamp-url", "https://tsa.example.com",
+						"--timestamp-password", password,
+					)
+				)
+
+				result.statusCode shouldBe 1
+				result.stderr shouldContain "no timestamp server username is set, so nothing was saved"
+				result.stderr shouldContain "--timestamp-username"
+				result.stderr shouldNotContain "A profile"
+			}
+		}
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
 	test("keeps the stored timestamp server as it is when no TSA option is given") {
 		val stored = TimestampServerConfig(
 			url = "https://tsa.example.com",

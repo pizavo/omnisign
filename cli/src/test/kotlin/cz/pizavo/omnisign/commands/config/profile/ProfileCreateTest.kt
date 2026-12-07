@@ -5,6 +5,7 @@ import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -176,17 +177,6 @@ class ProfileCreateTest : FunSpec({
 		profile.timestampServer?.credentialKey shouldBe key
 	}
 
-	test("keeps the password out of the keychain when there is no username to key it by") {
-		val profile = createProfile(
-			"qualified",
-			"--timestamp-url", "https://tsa.example.com",
-			"--timestamp-password", "s3cret",
-		)
-
-		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
-		profile.timestampServer?.credentialKey shouldBe null
-	}
-
 	test("saves no profile when the keyring does not keep the TSA password") {
 		every { credentialStore.setPassword(any(), any(), any()) } returns
 			ConfigurationError.passwordStoreFailed("Error code 1312").left()
@@ -331,6 +321,26 @@ class ProfileCreateTest : FunSpec({
 		}
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("refuses a TSA password without a username, asking for none and creating nothing") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		for (password in listOf("s3cret", "-")) {
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "create", "acme",
+					"--timestamp-url", "https://tsa.example.com", "--timestamp-password", password,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "no timestamp server username is set, so nothing was saved"
+			result.stderr shouldContain PROFILE_TIMESTAMP_USERNAME_NOTE
+		}
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
 	test("carries the algorithm constraint overrides onto the persisted profile") {

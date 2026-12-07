@@ -10,10 +10,12 @@ import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
+import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
@@ -196,7 +198,8 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
 	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
 	 * with nothing saved while no URL is given ([requireTimestampServerUrl]): the profile's timestamp
-	 * server would replace the global one, with an empty URL.
+	 * server would replace the global one, with an empty URL. So does a password while no username is
+	 * given ([requireTimestampUsername]).
 	 * A password the keychain does not keep stops the command before the profile is saved.
 	 */
 	private fun buildTimestampConfig(): TimestampServerConfig? {
@@ -205,6 +208,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
 				timestampTimeout != null || timestampHashAlgorithm != null
 		if (givesSetting) requireTimestampServerUrl(effectiveUrl, PROFILE_TIMESTAMP_SERVER_NOTE)
+		if (timestampPassword != null) requireTimestampUsername(effectiveUsername, PROFILE_TIMESTAMP_USERNAME_NOTE)
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasTs = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null

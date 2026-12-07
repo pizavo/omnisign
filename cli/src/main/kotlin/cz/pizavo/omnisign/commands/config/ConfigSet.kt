@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
+import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
@@ -238,7 +239,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	 * behind once it points at another ([TimestampServerConfig.credentialKeyKeptFor]).
 	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
 	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
-	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]).
+	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]), and so does a
+	 * password while no username is ([requireTimestampUsername]).
 	 *
 	 * [run] builds it before the update, from the same current configuration the update is applied to,
 	 * so that a password the keychain does not keep stops the command before anything is saved.
@@ -250,6 +252,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
 				timestampTimeout != null || timestampHashAlgorithm != null
 		if (givesSetting) requireTimestampServerUrl(effectiveUrl)
+		if (timestampPassword != null) requireTimestampUsername(effectiveUsername)
 		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
 		val hasUpdate = timestampUrl != null || timestampUsername != null ||
 				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
