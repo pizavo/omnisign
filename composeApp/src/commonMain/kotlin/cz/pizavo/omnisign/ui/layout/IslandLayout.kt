@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -72,6 +73,10 @@ import org.koin.mp.KoinPlatform
  *
  * The profiles panel reloads whenever the settings dialog closes, so a profile being edited shows
  * the global signature level as Settings or an imported configuration left it.
+ *
+ * Links opened in the shell and its dialogs go through a [FailureReportingUriHandler] around the
+ * [LocalUriHandler] the caller provides, so a link the platform cannot open is named in a toast
+ * instead of the failure closing the window.
  *
  * @param isDarkTheme Whether a dark theme is currently active.
  * @param onToggleTheme Callback invoked when the user toggles the theme.
@@ -377,8 +382,14 @@ fun IslandLayout(
 		}
 	}
 
+	val platformUriHandler = LocalUriHandler.current
+	val uriHandler = remember(platformUriHandler, toastService) {
+		FailureReportingUriHandler(platformUriHandler, toastService)
+	}
+
 	CompositionLocalProvider(
 		LocalToastService provides toastService,
+		LocalUriHandler provides uriHandler,
 		LocalTrustedCertificateAdder provides trustedCertAdder,
 		LocalServerOrganizationName provides serverOrganizationName,
 	) {

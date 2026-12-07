@@ -1,3 +1,4 @@
 <resources>
 	<string name="externallink_content_description">Otvorí sa vo vašom prehliadači</string>
+	<string name="externallink_toast_open_failed">Adresu %1$s sa nepodarilo otvoriť v prehliadači.</string>
 </resources>

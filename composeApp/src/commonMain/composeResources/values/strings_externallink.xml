@@ -1,3 +1,4 @@
 <resources>
 	<string name="externallink_content_description">Opens in your browser</string>
+	<string name="externallink_toast_open_failed">Could not open %1$s in a browser.</string>
 </resources>
