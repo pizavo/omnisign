@@ -180,7 +180,9 @@ private fun RenewalOfferAlreadyCoveredContent(coveringJob: RenewalJob) {
 /**
  * Main form content for the renewal offer dialog.
  *
- * Lets the user choose between assigning to an existing job or creating a new one.
+ * Lets the user choose between assigning to an existing job or creating a new one. A new job needs
+ * buffer days that are a whole number greater than zero, the rule the Settings form applies: until
+ * they are, Create & assign stays disabled and the form says why.
  *
  * @param state Current [RenewalJobOfferState].
  * @param onAssignExisting Called with the job name when assigning to an existing job.
@@ -200,6 +202,7 @@ private fun RenewalOfferFormContent(
 	var newJobProfile: String? by remember { mutableStateOf(state.activeProfile) }
 	var newJobNotify by remember { mutableStateOf(true) }
 	var newJobLogFile by remember { mutableStateOf("") }
+	val newJobBuffer = newJobBufferDays.toIntOrNull()?.takeIf { it > 0 }
 
 	VerticalScrollableColumn(
 		modifier = Modifier.fillMaxSize(),
@@ -289,8 +292,17 @@ private fun RenewalOfferFormContent(
 					label = { Text(text = stringResource(Res.string.label_buffer_days)) },
 					placeholder = { Text(text = "${ArchivingRepository.DEFAULT_RENEWAL_BUFFER_DAYS}") },
 					singleLine = true,
+					isError = newJobBuffer == null,
 					keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
 					modifier = Modifier.width(120.dp),
+				)
+			}
+
+			if (newJobBuffer == null) {
+				Text(
+					text = stringResource(Res.string.renewaljobs_error_buffer_days_invalid),
+					style = LumoTheme.typography.body2,
+					color = LumoTheme.colors.error,
 				)
 			}
 
@@ -333,15 +345,14 @@ private fun RenewalOfferFormContent(
 				Button(
 					text = stringResource(Res.string.renewaloffer_create_assign),
 					variant = ButtonVariant.Primary,
-					enabled = newJobName.isNotBlank(),
+					enabled = newJobName.isNotBlank() && newJobBuffer != null,
 					onClick = {
-						val parsedBuffer = newJobBufferDays.toIntOrNull()
-							?: ArchivingRepository.DEFAULT_RENEWAL_BUFFER_DAYS
+						val bufferDays = newJobBuffer ?: return@Button
 						onCreateNew(
 							RenewalJob(
 								name = newJobName.trim(),
 								globs = listOf(literalRenewalGlob(state.outputFile)),
-								renewalBufferDays = parsedBuffer,
+								renewalBufferDays = bufferDays,
 								profile = newJobProfile,
 								logFile = newJobLogFile.trim().ifBlank { null },
 								notify = newJobNotify,
