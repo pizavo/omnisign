@@ -22,6 +22,7 @@ import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.createFile
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.fileAttributesView
@@ -42,6 +43,12 @@ private const val NOTHING_WRITTEN: String = "Nothing was written there, and a fi
 
 /** What a command says of a file it was writing in place when the write failed, after the reason. */
 private const val PARTLY_WRITTEN: String = "It was being written in place, so what is there now may be incomplete."
+
+/** The bit of `dos:attributes` that says Windows compresses a file on disk, `FILE_ATTRIBUTE_COMPRESSED`. */
+private const val FILE_ATTRIBUTE_COMPRESSED: Int = 0x800
+
+/** The bit of `dos:attributes` that says Windows encrypts a file with EFS, `FILE_ATTRIBUTE_ENCRYPTED`. */
+private const val FILE_ATTRIBUTE_ENCRYPTED: Int = 0x4000
 
 /**
  * The POSIX permissions a new file that is to replace another has until it gets those of the other: readable and
@@ -99,9 +106,10 @@ fun CliktCommand.writeOutputFile(
  * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
  * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the command open, such as
  * `NUL` on Windows; into a file with other names (hard links), which then all name the new contents; into a file in a
- * directory where no new file can be made; and into a file whose owner, group or access control list a new file
- * cannot have. A write in place that fails part way may leave the file incomplete, and says so by throwing an
- * [IncompleteWriteException].
+ * directory where no new file can be made; into a file whose owner, group or access control list a new file
+ * cannot have; and into a file that Windows compresses or encrypts where a new file beside it would not be, so
+ * that it stays so. A write in place that fails part way may leave the file incomplete, and says so by throwing
+ * an [IncompleteWriteException].
  *
  * A directory or a file that cannot be written to is refused, and a new file gets the permissions the system gives a
  * new file. When [path] is a symbolic link, the file its chain of links ends at is written, and the links are kept.
@@ -181,29 +189,16 @@ private fun Path.hasOtherNames(): Boolean {
 }
 
 /**
- * Make, beside the file at this path, the empty file that is to take its place, with the owner, group and POSIX
- * permissions of the file there, if there is one ([takeAttributesOf]).
- *
- * Over a file, the new one starts readable and writable by its owner alone ([replacementAttributes]), so that no one
- * else can open it before it has the permissions of the file it replaces, and so read what is written to it later.
+ * Make, beside the file at this path, the empty file that is to take its place ([newReplacement]), with the
+ * attributes of the file there, if there is one ([takeAttributesOf]).
  *
  * @param replacing Whether there is a file at this path for the new one to replace.
  * @return The new file, or `null` when the file at this path is to be written in place instead: when no new file
- *   can be made in its directory, or the new one cannot have its owner, group, permissions or access control list.
+ *   can be made in its directory, or the new one cannot have its attributes.
  * @throws IOException when the new file cannot be made, and there is no file to write in place instead.
  */
 private fun Path.createReplacement(replacing: Boolean): Path? {
-	val replacement = resolveSibling(".omnisign-${Random.nextLong().toULong().toString(16)}.tmp")
-	try {
-		FileChannel.open(
-			replacement,
-			setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
-			*replacementAttributes(replacing),
-		).close()
-	} catch (e: AccessDeniedException) {
-		if (replacing) return null
-		throw e
-	}
+	val replacement = newReplacement(replacing) ?: return null
 	var standsIn = false
 	try {
 		standsIn = !replacing || replacement.takeAttributesOf(this)
@@ -214,24 +209,38 @@ private fun Path.createReplacement(replacing: Boolean): Path? {
 }
 
 /**
- * The attributes the new file that is to take the place of the file at this path starts with: readable and writable
- * by its owner alone ([OWNER_ONLY]) where it replaces a file on a file system with POSIX permissions, so that no one
- * else can open it before it has the permissions of that file ([createReplacement]), and none otherwise, which
- * leaves a file new at this path the permissions the system gives a new file.
+ * Make, beside the file at this path, an empty file under a short name of its own, `.omnisign-<hex>.tmp`, for
+ * [createReplacement]. Where it is to replace a file on a file system with POSIX permissions, it starts readable and
+ * writable by its owner alone ([OWNER_ONLY]), so that no one else can open it before it has the permissions of the
+ * file it replaces, and so read what is written to it later; a file new at this path gets the permissions the system
+ * gives a new file.
  *
  * @param replacing Whether there is a file at this path for the new one to replace.
+ * @return The new file, or `null` when the directory refuses new files and there is a file at this path to write in
+ *   place instead.
+ * @throws IOException when the new file cannot be made otherwise.
  */
-internal fun Path.replacementAttributes(replacing: Boolean): Array<FileAttribute<*>> =
-	if (replacing && "posix" in fileSystem.supportedFileAttributeViews()) arrayOf(OWNER_ONLY) else emptyArray()
+internal fun Path.newReplacement(replacing: Boolean): Path? {
+	val replacement = resolveSibling(".omnisign-${Random.nextLong().toULong().toString(16)}.tmp")
+	val initial: Array<FileAttribute<*>> =
+		if (replacing && "posix" in fileSystem.supportedFileAttributeViews()) arrayOf(OWNER_ONLY) else emptyArray()
+	return try {
+		replacement.createFile(*initial)
+	} catch (e: AccessDeniedException) {
+		if (replacing) null else throw e
+	}
+}
 
 /**
- * Give this new file the owner, group and POSIX permissions of [original], or, where the file system of [original]
- * keeps access control lists instead, tell whether this file already has the owner and list of [original], and give
- * it the hidden and system flags of [original] where it has ([takeAclAttributesOf]). A file system with neither, as
- * FAT, has nothing to keep.
+ * Give this new file the attributes of [original] that a new file does not have: the owner, group and POSIX
+ * permissions of [original] where its file system has POSIX permissions, and otherwise, where it has DOS flags, as
+ * the file systems of Windows do, the hidden and system flags of [original] ([takeDosAttributesOf]), once this file
+ * has the owner and access control list of [original] where the file system keeps those ([hasAclOf]). A file system
+ * with none of them has nothing to keep.
  *
  * @return Whether this file now stands in for [original] unchanged, which it does not where the account may not give
- *   it the owner or group of [original], or where the attributes of either file cannot be read.
+ *   it the owner or group of [original], where it lacks the access control list of [original], where it is not
+ *   compressed or encrypted as [original] is, or where the attributes of either file cannot be read.
  */
 private fun Path.takeAttributesOf(original: Path): Boolean = try {
 	val store = original.fileStore()
@@ -244,7 +253,8 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 			view.setPermissions(wanted.permissions())
 			true
 		}
-		store.supportsFileAttributeView(AclFileAttributeView::class.java) -> takeAclAttributesOf(original)
+		store.supportsFileAttributeView(AclFileAttributeView::class.java) && !hasAclOf(original) -> false
+		store.supportsFileAttributeView(DosFileAttributeView::class.java) -> takeDosAttributesOf(original)
 		else -> true
 	}
 } catch (_: IOException) {
@@ -254,25 +264,38 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 }
 
 /**
- * Tell whether this new file already has the owner and access control list of [original], as a new file in the same
- * directory usually does, and, where it has, give it the hidden and system flags of [original] too, where the file
- * system keeps DOS flags beside the list, as the file systems of Windows do.
+ * Whether this new file has the owner and access control list of [original], as a new file in the same directory
+ * usually does, so that the same accounts may do the same with it.
+ *
+ * @throws IOException when the owner or list of either file cannot be read.
+ */
+private fun Path.hasAclOf(original: Path): Boolean {
+	val wanted = original.fileAttributesView<AclFileAttributeView>()
+	val view = fileAttributesView<AclFileAttributeView>()
+	return view.owner == wanted.owner && view.acl == wanted.acl
+}
+
+/**
+ * Give this new file the hidden and system flags of [original], where it is compressed and encrypted as [original]
+ * is. Windows lets a single file be compressed, or encrypted with EFS, while a new file beside it is so only where its
+ * directory is, and the document in an encrypted file must not move to one that is not, readable to anyone who may
+ * read the disk, so such a file is written in place instead, which keeps it so.
  *
  * @return Whether this file now stands in for [original] unchanged.
  * @throws IOException when the attributes of either file cannot be read, or the flags cannot be set.
  */
-private fun Path.takeAclAttributesOf(original: Path): Boolean {
-	val wanted = original.fileAttributesView<AclFileAttributeView>()
-	val view = fileAttributesView<AclFileAttributeView>()
-	if (view.owner != wanted.owner || view.acl != wanted.acl) return false
-	if (original.fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)) {
-		val flags = original.readAttributes<DosFileAttributes>()
-		val dos = fileAttributesView<DosFileAttributeView>()
-		dos.setHidden(flags.isHidden)
-		dos.setSystem(flags.isSystem)
-	}
+private fun Path.takeDosAttributesOf(original: Path): Boolean {
+	val kept = FILE_ATTRIBUTE_COMPRESSED or FILE_ATTRIBUTE_ENCRYPTED
+	if (((windowsAttributes() xor original.windowsAttributes()) and kept) != 0) return false
+	val flags = original.readAttributes<DosFileAttributes>()
+	val dos = fileAttributesView<DosFileAttributeView>()
+	dos.setHidden(flags.isHidden)
+	dos.setSystem(flags.isSystem)
 	return true
 }
+
+/** The attributes Windows keeps for the file at this path, as the bits of its `dos:attributes`. */
+private fun Path.windowsAttributes(): Int = getAttribute("dos:attributes") as Int
 
 /**
  * Move [replacement] over [target], atomically where the file system supports that, and in one move that replaces

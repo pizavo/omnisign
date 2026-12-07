@@ -1,12 +1,18 @@
 package cz.pizavo.omnisign.cli
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import java.io.IOException
+import java.lang.foreign.Arena
+import java.lang.foreign.FunctionDescriptor
+import java.lang.foreign.MemorySegment
+import java.lang.foreign.ValueLayout
+import java.nio.charset.StandardCharsets
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
@@ -32,6 +38,8 @@ import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.exists
 import kotlin.io.path.fileAttributesView
+import kotlin.io.path.fileStore
+import kotlin.io.path.getAttribute
 import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.isSymbolicLink
@@ -50,13 +58,15 @@ import kotlin.io.path.writeText
  * the only copy of a signed document: a failure leaves the file there as it was and nothing beside it, and a
  * success leaves the file with the permissions and links a write in place would. Where no new file can stand in for
  * the old one, it verifies that the file is written in place instead: a device, a file with other names, a file in
- * a directory where no new file can be made, and a file with an access control list of its own. Also verifies that
- * [failureReason] and [whatWasLeft] say why a write failed and what became of the file.
+ * a directory where no new file can be made, a file with an access control list of its own and a file Windows
+ * compresses. Also verifies that [failureReason] and [whatWasLeft] say why a write failed and what became of the
+ * file.
  *
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
  * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
  * the account belongs to a group besides that of its new files, the one on a named pipe only where `mkfifo` makes
- * one, and those on access control lists and DOS flags only on a file system with them, as Windows has.
+ * one, those on access control lists and DOS flags only on a file system with them, as Windows has, and the one on
+ * compression only where Windows compresses files.
  */
 class OutputFileWriteTest : FunSpec({
 
@@ -67,6 +77,76 @@ class OutputFileWriteTest : FunSpec({
 	val acl = "acl" in FileSystems.getDefault().supportedFileAttributeViews()
 
 	val windows = System.getProperty("os.name").startsWith("Windows")
+
+	val dos = !posix && root.fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
+
+	/**
+	 * Have Windows compress the file at [path], as Explorer's "Compress contents to save disk space" does, through
+	 * `DeviceIoControl` with `FSCTL_SET_COMPRESSION`.
+	 *
+	 * @return Whether Windows compressed it, which it does only on a file system with compression, as NTFS.
+	 */
+	fun compress(path: Path): Boolean = Arena.ofConfined().use { arena ->
+		val createFile = kernel32Function(
+			"CreateFileW",
+			FunctionDescriptor.of(
+				ValueLayout.ADDRESS,
+				ValueLayout.ADDRESS,
+				ValueLayout.JAVA_INT,
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+				ValueLayout.JAVA_INT,
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+			),
+		)
+		val deviceIoControl = kernel32Function(
+			"DeviceIoControl",
+			FunctionDescriptor.of(
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+				ValueLayout.JAVA_INT,
+				ValueLayout.ADDRESS,
+				ValueLayout.ADDRESS,
+			),
+		)
+		val closeHandle = kernel32Function(
+			"CloseHandle",
+			FunctionDescriptor.of(ValueLayout.JAVA_INT, ValueLayout.ADDRESS),
+		)
+		val handle = createFile.invokeExact(
+			arena.allocateFrom(path.toAbsolutePath().toString(), StandardCharsets.UTF_16LE),
+			0xC0000000.toInt(),
+			7,
+			MemorySegment.NULL,
+			3,
+			0,
+			MemorySegment.NULL,
+		) as MemorySegment
+		if (handle.address() == -1L) return@use false
+		try {
+			val format = arena.allocate(ValueLayout.JAVA_SHORT).also { it.set(ValueLayout.JAVA_SHORT, 0, 1.toShort()) }
+			val returned = arena.allocate(ValueLayout.JAVA_INT)
+			deviceIoControl.invokeExact(
+				handle,
+				0x9C040,
+				format,
+				2,
+				MemorySegment.NULL,
+				0,
+				returned,
+				MemorySegment.NULL,
+			) as Int != 0
+		} finally {
+			closeHandle.invokeExact(handle) as Int
+		}
+	}
+
+	val compression = windows && compress(root.resolve("probe-compression").also { it.writeText("probe") })
 
 	val links = try {
 		root.resolve("probe-link").createSymbolicLinkPointingTo(root.resolve("probe-target"))
@@ -223,6 +303,22 @@ class OutputFileWriteTest : FunSpec({
 		file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
 	}
 
+	test("writes a file Windows compresses in place, where a new file would not be, so that it stays so").config(
+		enabledIf = { compression },
+	) {
+		val dir = directory("compressed")
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+		compress(file) shouldBe true
+		var moved = false
+
+		replaceFileContents(file, "extended".toByteArray()) { _, _ -> moved = true }
+
+		moved shouldBe false
+		file.readText() shouldBe "extended"
+		(file.getAttribute("dos:attributes") as Int and 0x800) shouldBe 0x800
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
 	test("writes into a device in place, leaving it a device, as NUL on Windows and /dev/null elsewhere").config(
 		enabledIf = { windows || (System.getProperty("user.name") != "root" && Path.of("/dev/null").exists()) },
 	) {
@@ -298,21 +394,26 @@ class OutputFileWriteTest : FunSpec({
 	}
 
 	test("starts a file that is to replace another readable by its owner alone, where there are POSIX permissions") {
-		val dir = directory("start")
-		val ownerOnly = listOf(
-			"posix:permissions" to setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-		)
-		val zip = mapOf("create" to "true", "enablePosixFileAttributes" to "true")
-		FileSystems.newFileSystem(dir.resolve("posix.zip"), zip).use { zipped ->
-			listOf(dir.resolve("out.pdf"), zipped.getPath("/out.pdf")).forEach { file ->
-				val withPosix = "posix" in file.fileSystem.supportedFileAttributeViews()
+		val ownerOnly = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+		val zip = mapOf("create" to "true", "enablePosixFileAttributes" to "true", "defaultPermissions" to "rw-r--r--")
+		FileSystems.newFileSystem(directory("start").resolve("posix.zip"), zip).use { zipped ->
+			val replaced = zipped.getPath("/out.pdf").also { it.writeText("original") }
 
-				file.replacementAttributes(replacing = false).toList().shouldBeEmpty()
-				file.replacementAttributes(replacing = true).map { it.name() to it.value() } shouldBe
-					if (withPosix) ownerOnly else emptyList()
-			}
-			("posix" in zipped.supportedFileAttributeViews()) shouldBe true
+			val replacement = requireNotNull(replaced.newReplacement(replacing = true))
+			val fresh = requireNotNull(zipped.getPath("/new.pdf").newReplacement(replacing = false))
+
+			replacement.getPosixFilePermissions() shouldBe ownerOnly
+			PosixFilePermissions.toString(fresh.getPosixFilePermissions()) shouldBe "rw-r--r--"
 		}
+	}
+
+	test("starts the file that is to replace another readable by its owner alone").config(enabledIf = { posix }) {
+		val file = directory("start-posix").resolve("out.pdf").also { it.writeText("original") }
+		file.setPosixFilePermissions(PosixFilePermissions.fromString("rw-r--r--"))
+
+		val replacement = requireNotNull(file.newReplacement(replacing = true))
+
+		PosixFilePermissions.toString(replacement.getPosixFilePermissions()) shouldBe "rw-------"
 	}
 
 	test("keeps the group of the file it replaces").config(enabledIf = { otherGroup != null }) {
@@ -326,23 +427,27 @@ class OutputFileWriteTest : FunSpec({
 		file.fileAttributesView<PosixFileAttributeView>().readAttributes().group() shouldBe group
 	}
 
-	test("keeps the hidden and system flags of the file it replaces").config(enabledIf = { acl }) {
-		val file = directory("flags").resolve("out.pdf").also { it.writeText("original") }
-		val flags = file.fileAttributesView<DosFileAttributeView>()
-		flags.setHidden(true)
-		flags.setSystem(true)
-		var replacedWith: Pair<Boolean, Boolean>? = null
+	test("keeps the hidden and system flags of the file it replaces, each as it was").config(enabledIf = { dos }) {
+		listOf(false to false, true to false, false to true, true to true).forEach { (hidden, system) ->
+			withClue("hidden $hidden, system $system") {
+				val file = directory("flags-$hidden-$system").resolve("out.pdf").also { it.writeText("original") }
+				val flags = file.fileAttributesView<DosFileAttributeView>()
+				flags.setHidden(hidden)
+				flags.setSystem(system)
+				var replacedWith: Pair<Boolean, Boolean>? = null
 
-		replaceFileContents(file, "extended".toByteArray()) { replacement, target ->
-			val attributes = replacement.readAttributes<DosFileAttributes>()
-			replacedWith = attributes.isHidden to attributes.isSystem
-			replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+				replaceFileContents(file, "extended".toByteArray()) { replacement, target ->
+					val attributes = replacement.readAttributes<DosFileAttributes>()
+					replacedWith = attributes.isHidden to attributes.isSystem
+					replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+				}
+
+				replacedWith shouldBe (hidden to system)
+				file.readText() shouldBe "extended"
+				file.readAttributes<DosFileAttributes>().let { it.isHidden to it.isSystem } shouldBe (hidden to system)
+				file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+			}
 		}
-
-		replacedWith shouldBe (true to true)
-		file.readText() shouldBe "extended"
-		file.readAttributes<DosFileAttributes>().let { it.isHidden to it.isSystem } shouldBe (true to true)
-		file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
 	}
 
 	test("gives a new file the permissions of a file written in place").config(enabledIf = { posix }) {
