@@ -12,10 +12,11 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 
 /**
- * Verifies [parseGlobChips] splits on `,`/`;`, rejects non-absolute globs and bare directories,
- * flags missing target directories and non-PDF-extension globs, and de-duplicates against existing
- * chips, and that [pickedFileGlob] and [pickedFolderGlob] write a picked path as a glob that the
- * form accepts, whatever brackets its names hold.
+ * Verifies [splitGlobList] splits typed text at a `,` or `;` only where another glob starts, and that
+ * [parseGlobChips] rejects non-absolute globs and bare directories, flags missing target directories
+ * and non-PDF-extension globs, and de-duplicates against existing chips, and that [pickedFileGlob] and
+ * [pickedFolderGlob] write a picked path as a glob that the form accepts, whatever brackets its names
+ * hold.
  */
 class GlobChipParsingTest : FunSpec({
 
@@ -110,5 +111,40 @@ class GlobChipParsingTest : FunSpec({
 		globTargetsNonPdf("C:/Docs/*").shouldBeFalse()
 		globTargetsNonPdf("C:/Docs/report-*").shouldBeFalse()
 		globTargetsNonPdf("C:/Docs/*.{pdf,xml}").shouldBeFalse()
+	}
+
+	test("splits typed text at a comma or semicolon only where another glob starts") {
+		val list = "C:/a/*.pdf, /srv/b/*.pdf; \\\\host\\share\\*.pdf,d:\\c\\*.pdf;a:/x;Z:\\y,C:/"
+		splitGlobList(list) shouldContainExactly listOf(
+			"C:/a/*.pdf",
+			"/srv/b/*.pdf",
+			"\\\\host\\share\\*.pdf",
+			"d:\\c\\*.pdf",
+			"a:/x",
+			"Z:\\y",
+			"C:/",
+		)
+		splitGlobList("/srv/x.pdf,, /srv/y.pdf;; ,") shouldContainExactly listOf("/srv/x.pdf", "/srv/y.pdf")
+		splitGlobList(" , ; ").shouldBeEmpty()
+
+		val inOneGlob = listOf(
+			"C:/Klienti/ACME, s.r.o./**/*.pdf",
+			"/srv/{in,out}/*.pdf",
+			"/srv/Smith, Co/*.pdf; Notes, A: draft/*.pdf, 1:/x, {:/y",
+		)
+		inOneGlob.forEach { glob -> splitGlobList(glob) shouldContainExactly listOf(glob) }
+	}
+
+	test("keeps in its glob the comma or semicolon of a folder name or a group, splitting only before a path") {
+		val (chips, invalid) = parseGlobChips(
+			"$existingDir/Smith, John/**/*.pdf; $existingDir/{in,out}/*.pdf, $existingDir/ACME; Ltd/*.pdf",
+			emptyList(),
+		)
+		chips.map { it.glob } shouldContainExactly listOf(
+			"$existingDir/Smith, John/**/*.pdf",
+			"$existingDir/{in,out}/*.pdf",
+			"$existingDir/ACME; Ltd/*.pdf",
+		)
+		invalid.shouldBeEmpty()
 	}
 })

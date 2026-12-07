@@ -305,12 +305,8 @@ private fun RenewalJobAddForm(
 		input = globInput,
 		error = globError,
 		onInputChange = { raw ->
-			if (raw.contains(',') || raw.contains(';')) {
-				commitGlobs(raw)
-			} else {
-				globInput = raw
-				globError = null
-			}
+			globInput = raw
+			globError = null
 			onClearError()
 		},
 		onCommit = {
@@ -472,8 +468,8 @@ private fun RenewalJobAddForm(
 }
 
 /**
- * Split [text] on `,`/`;`, then partition each non-blank token against [existing]: a duplicate is
- * dropped, a non-absolute glob is collected as invalid (rejected), and an absolute glob becomes a
+ * Split [text] into globs with [splitGlobList], then partition them against [existing]: a duplicate
+ * is dropped, a non-absolute glob is collected as invalid (rejected), and an absolute glob becomes a
  * [GlobChip] flagged with whether its target currently exists.
  *
  * @return the resulting chip list (existing plus accepted) and the rejected, non-absolute tokens.
@@ -481,8 +477,36 @@ private fun RenewalJobAddForm(
 internal fun parseGlobChips(
 	text: String,
 	existing: List<GlobChip>,
-): Pair<List<GlobChip>, List<String>> =
-	addGlobChips(text.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }, existing)
+): Pair<List<GlobChip>, List<String>> = addGlobChips(splitGlobList(text), existing)
+
+/**
+ * Split [text], as typed or pasted into the glob field, into the globs it lists. A `,` or `;`
+ * separates two globs only where the text after it, past any spaces, starts another glob
+ * ([startsNextGlob]); anywhere else it is part of its glob, as in a folder named `Smith, John` or in
+ * the group `{in,out}`. Each glob is trimmed, and blank ones are dropped.
+ */
+internal fun splitGlobList(text: String): List<String> {
+	val globs = mutableListOf<String>()
+	var start = 0
+	text.forEachIndexed { index, char ->
+		if ((char == ',' || char == ';') && startsNextGlob(text.substring(index + 1).trimStart())) {
+			globs += text.substring(start, index)
+			start = index + 1
+		}
+	}
+	globs += text.substring(start)
+	return globs.map { it.trim() }.filter { it.isNotEmpty() }
+}
+
+/**
+ * Whether [rest], the text after a `,` or `;` without its leading spaces, starts another glob: it is
+ * empty, it starts with another `,` or `;`, or it starts from a root, `/`, `\` or a drive letter
+ * with `:` and a slash, as an absolute path does on one platform or another.
+ */
+private fun startsNextGlob(rest: String): Boolean =
+	rest.isEmpty() || rest[0] == ',' || rest[0] == ';' || rest[0] == '/' || rest[0] == '\\' ||
+		rest.length >= 3 && rest[0].lowercaseChar() in 'a'..'z' && rest[1] == ':' &&
+		(rest[2] == '/' || rest[2] == '\\')
 
 /**
  * Validate [tokens] against [existing]: drop duplicates, reject non-absolute globs and bare
@@ -558,9 +582,9 @@ internal fun pickedFolderGlob(path: String): String =
 
 /**
  * Editable list of renewal globs: committed globs render as removable [GlobChip]s (amber when their
- * target directory is missing), and the field below commits its text on Enter or a `,`/`;`
- * delimiter. Non-absolute globs are rejected via [error]; missing-directory globs are accepted but
- * flagged.
+ * target directory is missing), and the field below commits its text on Enter, split into globs as
+ * [splitGlobList] splits it. Non-absolute globs are rejected via [error]; missing-directory globs are
+ * accepted but flagged.
  *
  * @param chips The committed globs.
  * @param input The in-progress glob text.
