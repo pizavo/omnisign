@@ -315,18 +315,21 @@ fun IslandLayout(
 	}).collectAsState()
 	
 	val documentOpenController = remember { KoinPlatform.getKoinOrNull()?.getOrNull<DocumentOpenController>() }
-	val requestedDocument by (documentOpenController?.request ?: remember {
-		kotlinx.coroutines.flow.MutableStateFlow<PlatformFile?>(null)
-	}).collectAsState()
 
+	/**
+	 * Opens [platformFile] in the viewer and the panels, or names it in a toast when it cannot be read; an open
+	 * cancelled meanwhile does neither.
+	 */
 	suspend fun openDocument(platformFile: PlatformFile) {
-		runCatching { loadPdfFromPlatformFile(platformFile) }.fold(
-			onSuccess = { document ->
+		openPdf(
+			file = platformFile,
+			load = { loadPdfFromPlatformFile(it) },
+			show = { document ->
 				pdfViewModel.onDocumentLoaded(document)
 				signatureViewModel?.onDocumentChanged(document)
 				timestampViewModel?.onDocumentChanged(document)
 			},
-			onFailure = {
+			reportFailure = {
 				toastService.show(
 					ToastMessage(
 						text = ToastText.Resource(Res.string.islandlayout_open_document_failed, listOf(platformFile.name)),
@@ -345,11 +348,10 @@ fun IslandLayout(
 		}
 	}
 
-	LaunchedEffect(requestedDocument) {
-		val platformFile = requestedDocument ?: return@LaunchedEffect
-		openDocument(platformFile)
-		documentOpenController?.consume()
-	}
+	OpenRequestedDocuments(
+		controller = documentOpenController,
+		open = { openDocument(it) },
+	)
 	
 	val leftPanels = remember(capabilities.canValidate) {
 			SidePanel.entries.filter {

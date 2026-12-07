@@ -14,8 +14,9 @@ import kotlinx.coroutines.flow.StateFlow
  * [PasswordDialogController] exposes a pending password prompt.
  *
  * The Compose UI observes [request], loads the file through [loadPdfFromPlatformFile], and then
- * calls [consume] so the same document is not reopened on a later recomposition. The web target
- * has no equivalent concept and leaves this port unbound.
+ * calls [consume] with it, so the same document is not reopened on a later recomposition, while a
+ * newer request that arrived during the load stays. The web target has no equivalent concept and
+ * leaves this port unbound.
  */
 interface DocumentOpenController {
 
@@ -28,7 +29,9 @@ interface DocumentOpenController {
 	val request: StateFlow<PlatformFile?>
 
 	/**
-	 * Clears the pending request after the UI has loaded it.
+	 * Clears the pending request after the UI has loaded [file], unless a newer request has taken its place.
+	 *
+	 * @param file The document the UI opened.
 	 */
-	fun consume()
+	fun consume(file: PlatformFile)
 }

@@ -12,7 +12,8 @@ import java.io.File
  * Verifies [OsDocumentOpenController.fromArgs] only accepts a first argument that names an
  * existing regular file — so the internal `renew` / `probe` / `discover-modules` verbs and any
  * future verb are never mistaken for a document — and that the controller behaves as a
- * single-slot surface that [OsDocumentOpenController.consume] empties.
+ * single-slot surface that [OsDocumentOpenController.consume] empties only for the document
+ * it names.
  */
 class OsDocumentOpenControllerTest : FunSpec({
 
@@ -57,7 +58,7 @@ class OsDocumentOpenControllerTest : FunSpec({
 		val controller = OsDocumentOpenController(PlatformFile(pdf))
 
 		controller.request.value.shouldNotBeNull().file shouldBe pdf
-		controller.consume()
+		controller.consume(PlatformFile(pdf))
 		controller.request.value.shouldBeNull()
 	}
 
@@ -67,5 +68,15 @@ class OsDocumentOpenControllerTest : FunSpec({
 		controller.request.value.shouldBeNull()
 		controller.offer(PlatformFile(pdf))
 		controller.request.value.shouldNotBeNull().file shouldBe pdf
+	}
+
+	test("leaves a file offered while the startup file loaded for the next open") {
+		val controller = OsDocumentOpenController(PlatformFile(pdf))
+		val newer = PlatformFile(File(dir, "invoice.pdf"))
+
+		controller.offer(newer)
+		controller.consume(PlatformFile(pdf))
+
+		controller.request.value shouldBe newer
 	}
 })

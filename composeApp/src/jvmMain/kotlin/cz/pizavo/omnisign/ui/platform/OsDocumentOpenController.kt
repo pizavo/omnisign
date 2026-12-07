@@ -22,8 +22,8 @@ class OsDocumentOpenController(initial: PlatformFile? = null) : DocumentOpenCont
 
 	override val request: StateFlow<PlatformFile?> = _request.asStateFlow()
 
-	override fun consume() {
-		_request.value = null
+	override fun consume(file: PlatformFile) {
+		_request.compareAndSet(file, null)
 	}
 
 	/**
