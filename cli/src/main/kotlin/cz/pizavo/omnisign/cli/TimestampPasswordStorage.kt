@@ -89,6 +89,40 @@ const val PROFILE_TIMESTAMP_SERVER_NOTE: String =
 			"give its URL too, even if it is the global one's, or leave them out to use the global server."
 
 /**
+ * Stop the command, having saved nothing, when a timestamp server password would be stored while no timestamp
+ * server username is set. The password is stored for its username and server together
+ * ([TimestampServerConfig.credentialKeyFor]), so without a username it would be dropped, and the command would
+ * report the settings saved while the timestamp server went on refusing the requests it is sent.
+ *
+ * A command calls it before it asks for a password given as `-`, so that nobody types a password the command then
+ * refuses.
+ *
+ * @param username The username the password would be stored for, given or already stored, or `null` for none.
+ * @param note A further line on what to do instead, printed after the reason, or `null` for none.
+ * @throws ProgramResult with status 1, after printing why and what to do instead, when [username] is `null` or
+ *   blank.
+ */
+fun CliktCommand.requireTimestampUsername(username: String?, note: String? = null) {
+	if (!username.isNullOrBlank()) return
+	echo(
+		"❌ A timestamp server password is stored for its username, and no timestamp server username is set, so " +
+				"nothing was saved. Give the username with --timestamp-username, in the same command or an " +
+				"earlier one.",
+		err = true
+	)
+	note?.let { echo(it, err = true) }
+	throw ProgramResult(1)
+}
+
+/**
+ * The [requireTimestampUsername] note of the profile commands: a profile with timestamp server settings of its
+ * own takes none of the global timestamp server's, so its password needs the profile's own username.
+ */
+const val PROFILE_TIMESTAMP_USERNAME_NOTE: String =
+	"A profile with timestamp server settings of its own takes none of the global timestamp server's, its " +
+			"username included, so give the username with the profile's settings."
+
+/**
  * Warn, after a save, that the timestamp server password [before] named is no longer used, because the saved
  * configuration, [after], points at another server: a password stored for one server is never sent to another
  * ([TimestampServerConfig.credentialKeyKeptFor]), so the user gives the new server's with `--timestamp-password`.

@@ -27,8 +27,8 @@ keep separate passwords. A later `config set` or `config profile edit` keeps usi
 password when it renames the user or changes the URL's path, but not when the URL points at another
 server, so that the password stored for one server is not sent to another: the command warns, and
 the new server needs `--timestamp-password`. A password, and every other TSA setting, is stored only
-with the server's URL, given in the same command or an earlier one; without a URL, the command saves
-nothing. Passwords that earlier versions stored under the username
+with the server's URL, given in the same command or an earlier one, and a password with its username
+too; without them, the command saves nothing. Passwords that earlier versions stored under the username
 alone move to their new place the next time `sign`, `timestamp` or `renew` runs, or the desktop app
 starts. One that configurations on different servers shared is used by none of them any more from
 then, or from the first `config` command or the desktop app's first scheduled renewal if either

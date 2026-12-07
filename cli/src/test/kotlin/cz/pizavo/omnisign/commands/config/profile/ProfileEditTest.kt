@@ -5,6 +5,7 @@ import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -376,6 +377,48 @@ class ProfileEditTest : FunSpec({
 		val updated = editProfile("--timestamp-url", "https://tsa.example.com", base = blank)
 
 		updated.timestampServer shouldBe blank.timestampServer?.copy(url = "https://tsa.example.com")
+	}
+
+	test("refuses a TSA password while the profile has no username, asking for none and saving nothing") {
+		val profiles = listOf(
+			existing.copy(timestampServer = null),
+			existing.copy(timestampServer = TimestampServerConfig(url = "https://tsa.example.com")),
+		)
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		for (profile in profiles) {
+			coEvery { manageProfile.get(profile.name) } returns profile.right()
+			for (password in listOf("s3cret", "-")) {
+				val result = Omnisign().test(
+					listOf(
+						"config", "profile", "edit", profile.name,
+						"--timestamp-url", "https://tsa.example.com", "--timestamp-password", password,
+					)
+				)
+
+				result.statusCode shouldBe 1
+				result.stderr shouldContain "no timestamp server username is set, so nothing was saved"
+				result.stderr shouldContain PROFILE_TIMESTAMP_USERNAME_NOTE
+			}
+		}
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("removes the timestamp server without asking for a password given beside --clear-timestamp") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		val saved = slot<ProfileConfig>()
+		coEvery { manageProfile.upsert(capture(saved)) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--clear-timestamp", "--timestamp-password", "-")
+		)
+
+		result.statusCode shouldBe 0
+		saved.captured.timestampServer shouldBe null
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
 	test("removes the whole timestamp block on request") {
