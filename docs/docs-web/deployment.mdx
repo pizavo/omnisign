@@ -48,6 +48,18 @@ server, and the rest of the task reference.
 If you would rather not build it yourself, every web release attaches the same directory as a
 `web-dist.zip` asset on the GitHub release.
 
+### Caching
+
+Only the WebAssembly modules carry a hash of their content in their names, such as
+`4ebb27b36478ea6e7462.wasm`, so only they may be cached for good. Every other file keeps its name
+from one release to the next: `index.html`, the scripts, the files under `composeResources/`, and
+`web-config.json`. Serve those with `Cache-Control: no-cache`, so that browsers check them on every
+load and a new release or an edited `web-config.json` reaches returning users at once. Without it, a
+browser may keep running a cached script for days after an update, and fail to start once the
+`.wasm` module that script names is gone. `composeApp/nginx.conf`, the configuration of the image
+`composeApp/Dockerfile` builds, sends these headers, and answers a request for a missing
+`web-config.json` with a 404.
+
 :::note[Same-origin hosting]
 The OmniSign Server serves only `/api/v1/**` and `/auth/**` — it has no static-file route. To put the
 bundle and the API on one origin, front both with a reverse proxy that serves the static files and
@@ -181,7 +193,8 @@ combined, most-local first, always ending in `OmniSign` — for example
 
 ## Checklist
 
-1. Build the bundle and copy `productionExecutable/` to the web root.
+1. Build the bundle and copy `productionExecutable/` to the web root, serving every file but the
+   `.wasm` modules with `Cache-Control: no-cache` (see [Caching](#caching)).
 2. Write `web-config.json` next to `index.html` if the API is on another origin, or if you want a
    branding label.
 3. Allow the web origin in the server's `cors.allowedOrigins`.

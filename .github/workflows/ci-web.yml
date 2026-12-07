@@ -48,6 +48,44 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:wasmJsBrowserTest :composeApp:wasmJsBrowserTest :composeApp:wasmJsBrowserDistribution
 
+      # Serves the built bundle through composeApp/nginx.conf, as the web image does, and checks its
+      # caching: only the content-hashed .wasm modules may be kept, every file that keeps its name
+      # across releases is revalidated, and a missing web-config.json is a 404, not the app's page.
+      - name: Check the nginx caching
+        if: steps.detect.outputs.relevant == 'true'
+        run: |
+          root=$(mktemp -d)
+          cp -r composeApp/build/dist/wasmJs/productionExecutable/. "$root"
+          echo '{}' > "$root/web-config.json"
+          echo stable > "$root/stable.wasm"
+          chmod -R a+rX "$root"
+          docker run -d --name web -p 8080:8080 \
+            -v "$PWD/composeApp/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            -v "$root:/usr/share/nginx/html:ro" nginxinc/nginx-unprivileged:alpine
+          for _ in $(seq 30); do curl -sf http://localhost:8080/healthz && break; sleep 1; done
+          curl -sf http://localhost:8080/healthz || { docker logs web; exit 1; }
+          check() {
+            headers=$(curl -s -o /dev/null -D - "http://localhost:8080$1" | tr -d '\r')
+            for expected in "${@:2}"; do
+              if ! grep -qiF -- "$expected" <<< "$headers"; then
+                printf '%s lacks "%s":\n%s\n' "$1" "$expected" "$headers"
+                exit 1
+              fi
+            done
+          }
+          hashed=$(ls "$root" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
+          resource=$(cd "$root" && find composeResources -type f | head -1)
+          test -n "$hashed" && test -n "$resource"
+          for path in / /index.html /a/route /composeApp.js "/$resource" /web-config.json; do
+            check "$path" "HTTP/1.1 200" "Cache-Control: no-cache"
+          done
+          check "/$hashed" "HTTP/1.1 200" "Content-Type: application/wasm" \
+            "Cache-Control: public, immutable"
+          check /stable.wasm "HTTP/1.1 200" "Content-Type: application/wasm" "Cache-Control: no-cache"
+          rm "$root/web-config.json"
+          check /web-config.json "HTTP/1.1 404"
+          docker rm -f web
+
       - name: Upload Wasm test reports
         if: failure()
         uses: actions/upload-artifact@v7
