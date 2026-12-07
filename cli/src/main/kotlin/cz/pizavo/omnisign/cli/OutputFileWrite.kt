@@ -16,6 +16,8 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.DosFileAttributeView
+import java.nio.file.attribute.DosFileAttributes
 import java.nio.file.attribute.FileAttribute
 import java.nio.file.attribute.PosixFileAttributeView
 import java.nio.file.attribute.PosixFilePermission
@@ -91,8 +93,8 @@ fun CliktCommand.writeOutputFile(
  * its contents, and a reader sees either them or [bytes]. That matters most when a command writes its result over
  * its input, which may be the only copy of a signed document. The new file shares the directory, so that the move
  * stays on one file system, has a short name, so that it fits wherever the file does, takes the owner, group and
- * permissions of the file it replaces before a byte is written to it ([createReplacement]), and is removed again
- * when a step fails.
+ * permissions of the file it replaces, or on Windows its hidden and system flags, before a byte is written to it
+ * ([createReplacement]), and is removed again when a step fails.
  *
  * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
  * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the command open, such as
@@ -182,8 +184,8 @@ private fun Path.hasOtherNames(): Boolean {
  * Make, beside the file at this path, the empty file that is to take its place, with the owner, group and POSIX
  * permissions of the file there, if there is one ([takeAttributesOf]).
  *
- * Over a file, the new one starts readable and writable by its owner alone ([OWNER_ONLY]), so that no one else can
- * open it before it has the permissions of the file it replaces, and so read what is written to it later.
+ * Over a file, the new one starts readable and writable by its owner alone ([replacementAttributes]), so that no one
+ * else can open it before it has the permissions of the file it replaces, and so read what is written to it later.
  *
  * @param replacing Whether there is a file at this path for the new one to replace.
  * @return The new file, or `null` when the file at this path is to be written in place instead: when no new file
@@ -192,10 +194,12 @@ private fun Path.hasOtherNames(): Boolean {
  */
 private fun Path.createReplacement(replacing: Boolean): Path? {
 	val replacement = resolveSibling(".omnisign-${Random.nextLong().toULong().toString(16)}.tmp")
-	val initial: Array<FileAttribute<*>> =
-		if (replacing && "posix" in fileSystem.supportedFileAttributeViews()) arrayOf(OWNER_ONLY) else emptyArray()
 	try {
-		FileChannel.open(replacement, setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), *initial).close()
+		FileChannel.open(
+			replacement,
+			setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+			*replacementAttributes(replacing),
+		).close()
 	} catch (e: AccessDeniedException) {
 		if (replacing) return null
 		throw e
@@ -210,9 +214,21 @@ private fun Path.createReplacement(replacing: Boolean): Path? {
 }
 
 /**
+ * The attributes the new file that is to take the place of the file at this path starts with: readable and writable
+ * by its owner alone ([OWNER_ONLY]) where it replaces a file on a file system with POSIX permissions, so that no one
+ * else can open it before it has the permissions of that file ([createReplacement]), and none otherwise, which
+ * leaves a file new at this path the permissions the system gives a new file.
+ *
+ * @param replacing Whether there is a file at this path for the new one to replace.
+ */
+internal fun Path.replacementAttributes(replacing: Boolean): Array<FileAttribute<*>> =
+	if (replacing && "posix" in fileSystem.supportedFileAttributeViews()) arrayOf(OWNER_ONLY) else emptyArray()
+
+/**
  * Give this new file the owner, group and POSIX permissions of [original], or, where the file system of [original]
- * keeps access control lists instead, tell whether this file already has the owner and list of [original], as a new
- * file in the same directory usually does. A file system with neither, as FAT, has nothing to keep.
+ * keeps access control lists instead, tell whether this file already has the owner and list of [original], and give
+ * it the hidden and system flags of [original] where it has ([takeAclAttributesOf]). A file system with neither, as
+ * FAT, has nothing to keep.
  *
  * @return Whether this file now stands in for [original] unchanged, which it does not where the account may not give
  *   it the owner or group of [original], or where the attributes of either file cannot be read.
@@ -228,17 +244,34 @@ private fun Path.takeAttributesOf(original: Path): Boolean = try {
 			view.setPermissions(wanted.permissions())
 			true
 		}
-		store.supportsFileAttributeView(AclFileAttributeView::class.java) -> {
-			val wanted = original.fileAttributesView<AclFileAttributeView>()
-			val view = fileAttributesView<AclFileAttributeView>()
-			view.owner == wanted.owner && view.acl == wanted.acl
-		}
+		store.supportsFileAttributeView(AclFileAttributeView::class.java) -> takeAclAttributesOf(original)
 		else -> true
 	}
 } catch (_: IOException) {
 	false
 } catch (_: UnsupportedOperationException) {
 	false
+}
+
+/**
+ * Tell whether this new file already has the owner and access control list of [original], as a new file in the same
+ * directory usually does, and, where it has, give it the hidden and system flags of [original] too, where the file
+ * system keeps DOS flags beside the list, as the file systems of Windows do.
+ *
+ * @return Whether this file now stands in for [original] unchanged.
+ * @throws IOException when the attributes of either file cannot be read, or the flags cannot be set.
+ */
+private fun Path.takeAclAttributesOf(original: Path): Boolean {
+	val wanted = original.fileAttributesView<AclFileAttributeView>()
+	val view = fileAttributesView<AclFileAttributeView>()
+	if (view.owner != wanted.owner || view.acl != wanted.acl) return false
+	if (original.fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)) {
+		val flags = original.readAttributes<DosFileAttributes>()
+		val dos = fileAttributesView<DosFileAttributeView>()
+		dos.setHidden(flags.isHidden)
+		dos.setSystem(flags.isSystem)
+	}
+	return true
 }
 
 /**

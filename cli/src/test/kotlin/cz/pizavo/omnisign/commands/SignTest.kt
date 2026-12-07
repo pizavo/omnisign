@@ -828,4 +828,37 @@ class SignTest : FunSpec({
 		}
 		result.statusCode shouldBe 1
 	}
+
+	test("sign says a write in place that failed part way may have left the file incomplete, in text and JSON").config(
+		enabledIf = { System.getProperty("user.name") != "root" && File("/dev/full").exists() },
+	) {
+		coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+			outputBytes = "signed".encodeToByteArray(),
+			outputName = "full.pdf",
+			signatureId = "sig-full",
+			signatureLevel = "PAdES-BASELINE-B",
+		).right()
+		val signing = listOf("sign", "-c", "my-cert", "-f", tmpFile("full-input.pdf").absolutePath, "-o", "/dev/full")
+
+		val text = Omnisign().test(signing)
+		val json = Omnisign().test(listOf("--json") + signing)
+
+		text.statusCode shouldBe 1
+		text.stderr shouldContain "❌ Could not write /dev/full: No space left on device"
+		text.stderr shouldContain "It was being written in place, so what is there now may be incomplete."
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("signatureId", JsonNull)
+			put("signatureLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Could not write /dev/full: No space left on device")
+				put("details", "It was being written in place, so what is there now may be incomplete.")
+				put("cause", JsonNull)
+			}
+		}
+	}
 })

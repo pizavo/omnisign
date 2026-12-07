@@ -13,11 +13,20 @@ import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.AclEntry
 import java.nio.file.attribute.AclEntryPermission
 import java.nio.file.attribute.AclEntryType
 import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.DosFileAttributeView
+import java.nio.file.attribute.DosFileAttributes
+import java.nio.file.attribute.GroupPrincipal
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
@@ -27,7 +36,10 @@ import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
+import kotlin.io.path.readAttributes
+import kotlin.io.path.readBytes
 import kotlin.io.path.readSymbolicLink
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
@@ -42,8 +54,9 @@ import kotlin.io.path.writeText
  * [failureReason] and [whatWasLeft] say why a write failed and what became of the file.
  *
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
- * a privilege, those on permissions only on a file system with POSIX permissions, and the one on access control
- * lists only on a file system with them, as Windows has.
+ * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
+ * the account belongs to a group besides that of its new files, the one on a named pipe only where `mkfifo` makes
+ * one, and those on access control lists and DOS flags only on a file system with them, as Windows has.
  */
 class OutputFileWriteTest : FunSpec({
 
@@ -62,6 +75,23 @@ class OutputFileWriteTest : FunSpec({
 		false
 	} catch (_: UnsupportedOperationException) {
 		false
+	}
+
+	val pipes = !windows && Path.of("/usr/bin/mkfifo").exists()
+
+	val otherGroup: GroupPrincipal? = if (!posix) {
+		null
+	} else {
+		val probe = root.resolve("probe-group").also { it.writeText("probe") }
+		val view = probe.fileAttributesView<PosixFileAttributeView>()
+		val own = view.readAttributes().group()
+		val lookup = probe.fileSystem.userPrincipalLookupService
+		val names = runCatching {
+			ProcessBuilder("id", "-Gn").start().inputStream.bufferedReader().use { it.readText() }
+		}.getOrDefault("")
+		names.trim().split(Regex("\\s+")).asSequence()
+			.mapNotNull { name -> runCatching { lookup.lookupPrincipalByGroupName(name) }.getOrNull() }
+			.firstOrNull { group -> group != own && runCatching { view.setGroup(group) }.isSuccess }
 	}
 
 	/** Make a new, empty directory named [name] for one test. */
@@ -205,6 +235,19 @@ class OutputFileWriteTest : FunSpec({
 		dir.listDirectoryEntries().shouldBeEmpty()
 	}
 
+	test("writes into a named pipe in place, which stays a pipe").config(enabledIf = { pipes }) {
+		val dir = directory("pipe")
+		val pipe = dir.resolve("out.pdf")
+		ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() shouldBe 0
+		val received = CompletableFuture.supplyAsync { pipe.readBytes() }
+
+		replaceFileContents(pipe, "signed".toByteArray())
+
+		received.get(10, TimeUnit.SECONDS).decodeToString() shouldBe "signed"
+		pipe.readAttributes<BasicFileAttributes>().isOther shouldBe true
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
 	test("says that a write in place which failed part way may have left the file incomplete").config(
 		enabledIf = { System.getProperty("user.name") != "root" && Path.of("/dev/full").exists() },
 	) {
@@ -252,6 +295,54 @@ class OutputFileWriteTest : FunSpec({
 		replaceFileContents(file, "extended".toByteArray())
 
 		PosixFilePermissions.toString(file.getPosixFilePermissions()) shouldBe "rw-r-----"
+	}
+
+	test("starts a file that is to replace another readable by its owner alone, where there are POSIX permissions") {
+		val dir = directory("start")
+		val ownerOnly = listOf(
+			"posix:permissions" to setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+		)
+		val zip = mapOf("create" to "true", "enablePosixFileAttributes" to "true")
+		FileSystems.newFileSystem(dir.resolve("posix.zip"), zip).use { zipped ->
+			listOf(dir.resolve("out.pdf"), zipped.getPath("/out.pdf")).forEach { file ->
+				val withPosix = "posix" in file.fileSystem.supportedFileAttributeViews()
+
+				file.replacementAttributes(replacing = false).toList().shouldBeEmpty()
+				file.replacementAttributes(replacing = true).map { it.name() to it.value() } shouldBe
+					if (withPosix) ownerOnly else emptyList()
+			}
+			("posix" in zipped.supportedFileAttributeViews()) shouldBe true
+		}
+	}
+
+	test("keeps the group of the file it replaces").config(enabledIf = { otherGroup != null }) {
+		val group = requireNotNull(otherGroup)
+		val file = directory("group").resolve("out.pdf").also { it.writeText("original") }
+		file.fileAttributesView<PosixFileAttributeView>().setGroup(group)
+
+		replaceFileContents(file, "extended".toByteArray())
+
+		file.readText() shouldBe "extended"
+		file.fileAttributesView<PosixFileAttributeView>().readAttributes().group() shouldBe group
+	}
+
+	test("keeps the hidden and system flags of the file it replaces").config(enabledIf = { acl }) {
+		val file = directory("flags").resolve("out.pdf").also { it.writeText("original") }
+		val flags = file.fileAttributesView<DosFileAttributeView>()
+		flags.setHidden(true)
+		flags.setSystem(true)
+		var replacedWith: Pair<Boolean, Boolean>? = null
+
+		replaceFileContents(file, "extended".toByteArray()) { replacement, target ->
+			val attributes = replacement.readAttributes<DosFileAttributes>()
+			replacedWith = attributes.isHidden to attributes.isSystem
+			replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+		}
+
+		replacedWith shouldBe (true to true)
+		file.readText() shouldBe "extended"
+		file.readAttributes<DosFileAttributes>().let { it.isHidden to it.isSystem } shouldBe (true to true)
+		file.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
 	}
 
 	test("gives a new file the permissions of a file written in place").config(enabledIf = { posix }) {
