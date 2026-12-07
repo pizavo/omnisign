@@ -7,7 +7,10 @@ import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
+import cz.pizavo.omnisign.domain.model.config.SERVICE_TYPE_HINTS
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import io.kotest.core.spec.style.FunSpec
@@ -37,9 +40,11 @@ import java.io.File
  *
  * Each says why on stderr and exits with status 1, so a script that builds a list step by step
  * stops at the first step that did not take. The `create` wizard saves the draft after the scheme
- * step and after every provider; a save that fails stops it there, instead of asking for more input
- * that would not be saved either. `service add` stores a certificate given by a relative path by its
- * absolute path, which `compile` finds whatever directory it runs in.
+ * step and after every provider, each as answered; a save that fails stops it there, instead of
+ * asking for more input that would not be saved either. Input that ends before every question is
+ * answered stops it too, whatever kind of question meets the end, keeping what was saved and
+ * neither compiling nor registering the draft. `service add` stores a certificate given by a
+ * relative path by its absolute path, which `compile` finds whatever directory it runs in.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -162,6 +167,129 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Failed to save TSP 'OmniSign Test TSP': Failed to save configuration"
 		result.stdout shouldNotContain "Add another Trust Service Provider?"
+	}
+
+	test("create saves the scheme, a provider and its service from complete answers, then stops if not compiling") {
+		val savedDraft = slot<CustomTrustedListDraft>()
+		val savedTsp = slot<TrustServiceProviderDraft>()
+		coEvery { manageTl.upsertDraft(capture(savedDraft)) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		val withdrawn = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn"
+		val serviceAnswers = listOf("y", "Timestamping", "2", withdrawn, certificate.absolutePath, "n")
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + serviceAnswers + listOf("n", "n"))
+				.joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Draft 'internal' saved. Compile later with:"
+		savedDraft.captured shouldBe CustomTrustedListDraft(
+			name = "internal",
+			territory = "CZ",
+			schemeOperatorName = "OmniSign Test Operator",
+			schemeOperatorAddress = TrustedListAddress(
+				streetAddress = "Technicka 2",
+				locality = "Praha",
+				countryName = "CZ",
+				electronicAddress = "mailto:tl@omnisign.test",
+			),
+			schemeName = "Internal trust anchors",
+			schemeInformationUri = "https://tl.omnisign.test",
+		)
+		savedTsp.captured shouldBe TrustServiceProviderDraft(
+			name = "OmniSign Test TSP",
+			address = TrustedListAddress(
+				streetAddress = "Technicka 2",
+				locality = "Praha",
+				countryName = "CZ",
+				electronicAddress = "mailto:tsp@omnisign.test",
+			),
+			infoUrl = "https://tsp.omnisign.test",
+			services = listOf(
+				TrustServiceDraft(
+					name = "Timestamping",
+					typeIdentifier = SERVICE_TYPE_HINTS[1].uri,
+					status = withdrawn,
+					certificatePath = certificate.absolutePath,
+				),
+			),
+		)
+		verify(exactly = 0) { compiler.compileTo(any(), any()) }
+	}
+
+	test("create stops when the input ends before the scheme is saved, and saves nothing") {
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = schemeAnswers.take(2).joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "The input ended before the wizard finished, so no draft was saved."
+		result.stdout shouldNotContain "This field is required."
+		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+	}
+
+	test("create stops at an optional question the input ends before, instead of skipping it") {
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = schemeAnswers.take(7).joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "so no draft was saved"
+		result.stdout shouldNotContain "Postal code"
+		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+	}
+
+	test("create keeps the saved draft when the input ends at the service type list, saving no provider") {
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + listOf("y", "Timestamping")).joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Draft 'internal' keeps the scheme and every provider finished so far"
+		result.stdout shouldNotContain "Enter a number from the list"
+		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
+	}
+
+	test("create keeps the saved draft when the input ends at the certificate question, saving no provider") {
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + listOf("y", "Timestamping", "1", "1"))
+				.joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Draft 'internal' keeps the scheme and every provider finished so far"
+		result.stdout shouldNotContain "File not found or not readable"
+		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
+	}
+
+	test("create neither compiles nor registers the draft when the input ends at a yes/no question") {
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers + "n").joinToString("\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Draft 'internal' keeps the scheme and every provider finished so far"
+		result.stdout shouldContain "Compile to XML now?"
+		verify(exactly = 0) { compiler.compileTo(any(), any()) }
+		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
 
 	test("delete names a draft that does not exist and exits non-zero") {

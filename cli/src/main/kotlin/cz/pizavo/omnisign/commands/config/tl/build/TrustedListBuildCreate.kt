@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.mordant.terminal.Terminal
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
@@ -38,7 +39,8 @@ import java.io.File
  * resumed via the non-interactive subcommands.  If the user presses Ctrl+C
  * at any point the in-progress draft is deleted and the process exits cleanly.
  * A TSP that cannot be saved stops the wizard instead, with status 1, and the
- * draft is kept with the TSPs saved before it.
+ * draft is kept with the TSPs saved before it. So does the end of the input
+ * ([InputEndedError]), which every later question would meet too.
  */
 class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
@@ -56,7 +58,6 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	
 	@OptIn(ExperimentalAtomicApi::class)
 	override fun run(): Unit = runBlocking {
-		val t = terminal
 		val draftCreated = AtomicBoolean(false)
 		
 		val shutdownHook = thread(start = false, name = "tl-wizard-cleanup") {
@@ -65,7 +66,34 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 			}
 		}
 		Runtime.getRuntime().addShutdownHook(shutdownHook)
-		
+		try {
+			runWizard(terminal, draftCreated, shutdownHook)
+		} catch (_: InputEndedError) {
+			Runtime.getRuntime().removeShutdownHook(shutdownHook)
+			if (draftCreated.load()) {
+				echo(
+					"❌ The input ended before the wizard finished. Draft '$name' keeps the scheme and every " +
+							"provider finished so far; continue it with 'config tl build tsp add', 'service add' " +
+							"and 'compile', or remove it with 'config tl build delete $name'.",
+					err = true
+				)
+			} else {
+				echo("❌ The input ended before the wizard finished, so no draft was saved.", err = true)
+			}
+			throw ProgramResult(1)
+		}
+	}
+	
+	/**
+	 * Ask the wizard's questions on [t] and save the draft after the scheme step, setting
+	 * [draftCreated], and after every provider, then offer to compile and register it. [shutdownHook],
+	 * which deletes the draft when the user presses Ctrl+C, is removed once every provider is saved
+	 * or one cannot be.
+	 *
+	 * @throws InputEndedError when the input ends before a question is answered.
+	 */
+	@OptIn(ExperimentalAtomicApi::class)
+	private suspend fun runWizard(t: Terminal, draftCreated: AtomicBoolean, shutdownHook: Thread) {
 		t.println("\n╔══════════════════════════════════════════════════════════╗")
 		t.println("║     Trusted List Builder — interactive wizard            ║")
 		t.println("╚══════════════════════════════════════════════════════════╝")
@@ -177,7 +205,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		if (!t.confirm("Compile to XML now?", default = true)) {
 			t.println("\n✅ Draft '$name' saved. Compile later with:")
 			t.println("   config tl build compile $name --out $name.xml")
-			return@runBlocking
+			return
 		}
 		
 		val defaultOut = "$name.xml"

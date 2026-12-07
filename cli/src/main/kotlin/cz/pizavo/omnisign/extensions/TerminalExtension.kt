@@ -8,12 +8,14 @@ import java.io.File
 
 /**
  * Prompt for a required non-blank string, re-asking until input is provided.
+ *
+ * @throws InputEndedError when standard input ends before an answer is given.
  */
 internal fun Terminal.promptRequired(text: String, hint: String? = null, default: String? = null): String {
 	hint?.let { println("   $it") }
 	
 	while (true) {
-		val answer = prompt(text, default = default) ?: ""
+		val answer = readAnswer(text, default = default)
 		if (answer.isNotBlank()) return answer
 		println("   ⚠️ This field is required.")
 	}
@@ -29,6 +31,7 @@ internal fun Terminal.promptRequired(text: String, hint: String? = null, default
  *
  * @param defaultCountry Pre-filled country, normally the draft's scheme territory.
  * @return The collected address.
+ * @throws InputEndedError when standard input ends before every part is answered.
  */
 internal fun Terminal.promptAddress(defaultCountry: String? = null): TrustedListAddress =
 	TrustedListAddress(
@@ -45,16 +48,20 @@ internal fun Terminal.promptAddress(defaultCountry: String? = null): TrustedList
 
 /**
  * Prompt for an optional string; returns null when the user submits blank input.
+ *
+ * @throws InputEndedError when standard input ends before an answer, even a blank one, is given.
  */
 internal fun Terminal.promptOptional(text: String, hint: String? = null): String? {
 	hint?.let { println("   $it") }
 	
-	return prompt(text, default = "").takeIf { it?.isNotBlank() == true }
+	return readAnswer(text, default = "").takeIf { it.isNotBlank() }
 }
 
 /**
  * Display a numbered pick-list of [hints] and return the chosen URI.
  * Accepts either a list index or a custom URI typed in full.
+ *
+ * @throws InputEndedError when standard input ends before a valid answer is given.
  */
 internal fun Terminal.promptUriWithHints(label: String, hints: List<Pair<String, String>>): String {
 	println("\n   Common $label values (enter a number or type your own URI):")
@@ -62,7 +69,7 @@ internal fun Terminal.promptUriWithHints(label: String, hints: List<Pair<String,
 	println("   ──")
 	
 	while (true) {
-		val input = prompt("   $label") ?: ""
+		val input = readAnswer("   $label")
 		val idx = input.trim().toIntOrNull()
 		if (idx != null && idx in 1..hints.size) return hints[idx - 1].first
 		if (input.startsWith("http")) return input.trim()
@@ -73,10 +80,12 @@ internal fun Terminal.promptUriWithHints(label: String, hints: List<Pair<String,
 
 /**
  * Prompt for a certificate file path, validating existence and readability.
+ *
+ * @throws InputEndedError when standard input ends before the path of a readable file is given.
  */
 internal fun Terminal.promptCertPath(): String {
 	while (true) {
-		val raw = prompt("   Certificate file (PEM or DER)") ?: ""
+		val raw = readAnswer("   Certificate file (PEM or DER)")
 		val file = File(raw.trim())
 		if (file.exists() && file.isFile && file.canRead()) return file.absolutePath
 		
@@ -85,7 +94,20 @@ internal fun Terminal.promptCertPath(): String {
 }
 
 /**
- * Ask a yes/no question and return the boolean result.
+ * Ask a yes/no question and return the boolean result, [default] for a blank answer.
+ *
+ * @throws InputEndedError when standard input ends before an answer, even a blank one, is given.
  */
 internal fun Terminal.confirm(text: String, default: Boolean = false): Boolean =
-	YesNoPrompt(text, this, default = default).ask() ?: default
+	YesNoPrompt(text, this, default = default).ask() ?: throw InputEndedError()
+
+/**
+ * Ask [text] and return the answer as typed, or [default] for a blank one.
+ *
+ * Mordant answers a prompt with `null` once standard input has ended, whatever its default, and every
+ * later prompt the same way, so a prompt that asked again would never stop.
+ *
+ * @throws InputEndedError when standard input has ended.
+ */
+private fun Terminal.readAnswer(text: String, default: String? = null): String =
+	prompt(text, default = default) ?: throw InputEndedError()
