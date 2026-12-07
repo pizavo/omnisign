@@ -6,7 +6,9 @@
 	<string name="customtl_name_placeholder">Label</string>
 	<string name="customtl_source_label">Source (URL or file path)</string>
 	<string name="customtl_source_placeholder">https://… or file:///…</string>
-	<string name="customtl_source_warning">Source should start with https:// or file:/// — other schemes may not be supported by DSS.</string>
+	<string name="customtl_source_warning">This source is fetched without TLS — prefer https:// or a local file.</string>
+	<string name="customtl_source_invalid">Enter a URL that starts with https://, http:// or file:///, or the absolute path of a file.</string>
+	<string name="customtl_cert_unreadable">The signing certificate has to be a readable file given by its absolute path: %1$s</string>
 	<string name="customtl_cert_label">Signing certificate (optional)</string>
 	<string name="customtl_browse_cert_description">Browse for signing certificate</string>
 	<string name="customtl_cert_path">Cert: %1$s</string>

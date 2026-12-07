@@ -184,7 +184,9 @@ resulting global and active-profile certificates.
 #### Trusted Lists
 
 Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an HTTPS URL
-or a local file path. An optional signing certificate verifies the TL's XML signature —
+or the absolute path of a local file, which is stored as its `file:` URI. **Add** refuses a source
+that cannot be loaded, and a signing certificate path that does not name a readable file, with a
+message above the form. An optional signing certificate verifies the TL's XML signature —
 strongly recommended for non-EU lists. With one, the list supplies trust only while its signature
 verifies against that certificate; without one, the list is used whatever its signature. If that
 certificate file cannot be read, or the list is unsigned, signed with another key or changed after
