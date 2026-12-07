@@ -4,6 +4,8 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.mordant.terminal.Terminal
 import cz.pizavo.omnisign.cli.CliPasswordCallback
+import cz.pizavo.omnisign.cli.json.JsonError
+import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.useUtf8OutsideConsoles
 import cz.pizavo.omnisign.commands.diagnose.Pkcs11ReportRedactor
 import cz.pizavo.omnisign.data.service.Pkcs11WarmupService
@@ -20,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.koin.core.Koin
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -104,16 +108,65 @@ internal suspend fun migrateBeforeRun(args: Array<String>, koin: Koin) {
  * The subcommand [args] invoke: the first argument that is neither an option nor the value of the
  * root command's `--log-file`, or `null` when there is none.
  */
-internal fun invokedSubcommand(args: Array<String>): String? =
-	args.withIndex().firstOrNull { (index, arg) ->
-		!arg.startsWith("-") && args.getOrNull(index - 1) != "--log-file"
-	}?.value
+internal fun invokedSubcommand(args: Array<String>): String? = subcommandIndex(args)?.let { args[it] }
+
+/**
+ * Whether [args] ask for JSON output: whether `--json`, an option of the root command, comes before the
+ * subcommand they invoke ([invokedSubcommand]), or is among them when they invoke none.
+ */
+internal fun requestsJson(args: Array<String>): Boolean = "--json" in args.take(subcommandIndex(args) ?: args.size)
+
+/** The position in [args] of the subcommand they invoke ([invokedSubcommand]), or `null` when they invoke none. */
+private fun subcommandIndex(args: Array<String>): Int? =
+	args.indices.firstOrNull { index -> !args[index].startsWith("-") && args.getOrNull(index - 1) != "--log-file" }
+
+/**
+ * Run [command], which runs the root command on [args], and return the status the process exits with: 0 when it
+ * returns, the status of a [ProgramResult] it throws, and 1 when it throws anything else.
+ *
+ * Clikt reports its own errors and ends the process itself, and the commands report the failures they expect, so
+ * what reaches here is a failure nothing reported. Its stack trace is logged at debug level, which `--debug`
+ * prints, and it is reported in one line: through [out] as a JSON failure, as every `--json` result reports one,
+ * when [args] ask for JSON ([requestsJson]), and through [err] otherwise, with a second line on how to see more.
+ * It catches every [Throwable], an [Error] too, so that the [exitProcess] after it is never skipped.
+ *
+ * @param args The command-line arguments.
+ * @param out Prints a line on standard output.
+ * @param err Prints a line on standard error.
+ * @param command Runs the root command.
+ * @return The status the process exits with.
+ */
+internal fun exitStatusOf(
+	args: Array<String>,
+	out: (String) -> Unit,
+	err: (String) -> Unit,
+	command: () -> Unit,
+): Int = try {
+	command()
+	0
+} catch (e: ProgramResult) {
+	e.statusCode
+} catch (e: Throwable) {
+	logger.debug(e) { "The command failed, and nothing reported the failure" }
+	val message = "Unexpected error: ${e.message ?: e::class.java.name}"
+	if (requestsJson(args)) {
+		val failure = buildJsonObject {
+			put("success", false)
+			put("error", cliJson.encodeToJsonElement(JsonError.serializer(), JsonError(message = message)))
+		}
+		out(cliJson.encodeToString(failure))
+	} else {
+		err("❌ $message")
+		err("Run the command again with --debug to see where it failed.")
+	}
+	1
+}
 
 /**
  * Main entry point for the CLI application.
  *
- * Starts Koin DI, runs the root [Omnisign] command, and converts
- * [ProgramResult] into the corresponding process exit code.
+ * Starts Koin DI, runs the root [Omnisign] command, and ends the process with the status
+ * [exitStatusOf] gives its outcome, which reports in one line a failure no command reported.
  *
  * The default locale is pinned to [Locale.ENGLISH] up front so the CLI is a stable,
  * locale-independent tool: its own output and any locale-driven text it surfaces (the DSS
@@ -148,7 +201,8 @@ internal fun invokedSubcommand(args: Array<String>): String? =
  *
  * [exitProcess] is called unconditionally so the JVM terminates immediately
  * even when third-party libraries (e.g., DSS's Apache HttpClient connection
- * pool) leave non-daemon threads alive after the operation completes.
+ * pool) leave non-daemon threads alive after the operation completes, or after
+ * it failed.
  */
 fun main(args: Array<String>) {
 	Locale.setDefault(Locale.ENGLISH)
@@ -198,11 +252,10 @@ fun main(args: Array<String>) {
 		}
 	}
 
-	var exitCode = 0
-	try {
-		Omnisign().main(args)
-	} catch (e: ProgramResult) {
-		exitCode = e.statusCode
+	val exitCode = try {
+		exitStatusOf(args, out = { terminal.println(it) }, err = { terminal.println(it, stderr = true) }) {
+			Omnisign().main(args)
+		}
 	} finally {
 		stopKoin()
 	}

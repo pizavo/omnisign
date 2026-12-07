@@ -131,4 +131,27 @@ class ConfigExportTest : FunSpec({
 		result.stderr shouldContain "trust store unreadable"
 		target.exists() shouldBe false
 	}
+
+	test("creates the directories the archive needs") {
+		coEvery { archive.exportGlobal(any()) } returns bytes.right()
+		val target = File(tmpDir, "backups/2026/config.zip")
+
+		Omnisign().test(listOf("config", "export", target.absolutePath)).statusCode shouldBe 0
+
+		target.readBytes() shouldBe bytes
+	}
+
+	test("reports an archive it cannot write and exits with 1, leaving what is in its way as it was") {
+		coEvery { archive.exportGlobal(any()) } returns bytes.right()
+		val blocker = File(tmpDir, "config-blocker").also { it.writeText("kept") }
+		val target = File(blocker, "config.zip")
+
+		val result = Omnisign().test(listOf("config", "export", target.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain
+			"❌ Could not write ${target.absolutePath}: ${blocker.absolutePath} is not a directory"
+		result.stdout shouldBe ""
+		blocker.readText() shouldBe "kept"
+	}
 })

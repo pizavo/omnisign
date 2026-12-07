@@ -25,6 +25,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.cli.resolveSecretOption
+import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -221,7 +222,9 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 				failWith(error, "Signing Error")
 			},
 			ifRight = { result ->
-				outputFile.toFile().also { it.parentFile?.mkdirs() }.writeBytes(result.outputBytes)
+				writeOutputFile(outputFile, result.outputBytes, output.json) { error ->
+					cliJson.encodeToString(JsonSigningResult(success = false, error = error))
+				}
 				if (output.json) {
 					echo(cliJson.encodeToString(result.toJsonResult(outputPath)))
 				} else {

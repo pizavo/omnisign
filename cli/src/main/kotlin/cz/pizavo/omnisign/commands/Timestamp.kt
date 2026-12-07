@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
@@ -128,7 +129,9 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 					reportIncompleteExtension(result)
 				}
 				val outputPath = outputFile.toAbsolutePath().toString()
-				outputFile.toFile().also { it.parentFile?.mkdirs() }.writeBytes(result.outputBytes)
+				writeOutputFile(outputFile, result.outputBytes, output.json) { error ->
+					cliJson.encodeToString(JsonExtensionResult(success = false, error = error))
+				}
 				if (output.json) {
 					echo(cliJson.encodeToString(result.toJsonResult(outputPath)))
 				} else {

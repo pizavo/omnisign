@@ -7,13 +7,13 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.nio.file.Path
-import kotlin.io.path.writeBytes
 
 /**
  * CLI subcommand that exports the global (or full) configuration, together with its directly
@@ -59,7 +59,7 @@ class ConfigExport : CliktCommand(name = "export"), KoinComponent {
 		result.fold(
 			ifLeft = { failWith(it, "Export failed") },
 			ifRight = { bytes ->
-				Path.of(outputFile).writeBytes(bytes)
+				writeOutputFile(Path.of(outputFile), bytes)
 				val scope = if (all) "full application" else "global"
 				echo("✅ $scope configuration exported to $outputFile (${resolvedFormat.name} archive)")
 			}

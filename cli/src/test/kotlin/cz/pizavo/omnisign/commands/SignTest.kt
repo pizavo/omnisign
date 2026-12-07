@@ -779,4 +779,53 @@ class SignTest : FunSpec({
 		result.statusCode shouldBe 0
 		captured.captured.resolvedConfig.shouldNotBeNull().validation.customTrustedLists.shouldBeEmpty()
 	}
+
+	test("sign reports an output file it cannot write, leaving what is in its way as it was") {
+		signsSuccessfully()
+		val blocker = tmpFile("signed-blocker").also { it.writeText("kept") }
+		val output = File(blocker, "signed.pdf")
+
+		val result = Omnisign().test(
+			listOf(
+				"sign", "-k", tmpFile("blocked.p12").absolutePath,
+				"-f", tmpFile("blocked-input.pdf").absolutePath, "-o", output.absolutePath,
+			),
+			envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain
+			"❌ Could not write ${output.absolutePath}: ${blocker.absolutePath} is not a directory"
+		result.stderr shouldContain "Nothing was written there, and a file that was there is unchanged."
+		blocker.readText() shouldBe "kept"
+	}
+
+	test("sign --json reports an output file it cannot write as a failure with every key") {
+		signsSuccessfully()
+		val blocker = tmpFile("json-signed-blocker")
+		val output = File(blocker, "signed.pdf")
+
+		val result = Omnisign().test(
+			listOf(
+				"--json", "sign", "-k", tmpFile("json-blocked.p12").absolutePath,
+				"-f", tmpFile("json-blocked-input.pdf").absolutePath, "-o", output.absolutePath,
+			),
+			envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+		)
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("signatureId", JsonNull)
+			put("signatureLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Could not write ${output.absolutePath}: ${blocker.absolutePath} is not a directory")
+				put("details", "Nothing was written there, and a file that was there is unchanged.")
+				put("cause", JsonNull)
+			}
+		}
+		result.statusCode shouldBe 1
+	}
 })
