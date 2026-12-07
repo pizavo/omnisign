@@ -530,6 +530,7 @@ omnisign config set [options]
 | `--timestamp-password <pass>`                  | Default TSA HTTP Basic password (stored in OS keychain)                           |
 | `--timestamp-timeout <ms>`                     | Default TSA request timeout in milliseconds                                       |
 | `--validation-policy <type>`                   | Default validation policy (`DEFAULT_ETSI`, `CUSTOM_FILE`)                           |
+| `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects; stored as an absolute path        |
 | `--check-revocation <bool>`                    | Enable/disable certificate revocation checking                                    |
 | `--use-eu-lotl <bool>`                         | Enable/disable the EU List of Trusted Lists                                       |
 | `--algo-expiration-level <level>`              | Severity when an algorithm's expiration date has passed                           |
@@ -560,6 +561,11 @@ algorithm the validation policy dates by key size, such as `RSA:1900=2030-12-31`
 RSA entry. Without a key size, such an algorithm's dates can only be moved earlier, so a weak
 key never becomes acceptable again.
 
+`CUSTOM_FILE` validates against the policy file `--validation-policy-file` names, and giving the file
+selects `CUSTOM_FILE` too. `--validation-policy CUSTOM_FILE` without a file given or stored, and a
+policy file given with another policy, fail the command, and nothing is saved. A profile that selects
+`CUSTOM_FILE` without a file of its own validates against the global one.
+
 #### `config profile` — Manage named profiles
 
 Profiles let you store sets of configuration values that can be activated per-operation with `--profile <name>`.
@@ -579,9 +585,9 @@ Profiles let you store sets of configuration values that can be activated per-op
 
 `create` accepts `--description`, `--hash-algorithm`, `--encryption-algorithm`, `--signature-level`,
 `--timestamp-url`, `--timestamp-username`, `--timestamp-password`, `--timestamp-timeout`,
-`--validation-policy`, `--algo-expiration-level`, `--algo-expiration-level-after-update`,
-`--algo-expiry-override` (repeatable), `--disable-hash-algorithm` (repeatable),
-and `--disable-encryption-algorithm` (repeatable).
+`--validation-policy`, `--validation-policy-file`, `--algo-expiration-level`,
+`--algo-expiration-level-after-update`, `--algo-expiry-override` (repeatable),
+`--disable-hash-algorithm` (repeatable), and `--disable-encryption-algorithm` (repeatable).
 
 `edit` accepts the same options as `create` plus the following additional options:
 
@@ -599,7 +605,7 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 | `--clear-encryption-algorithm`  | Fall back to the global encryption algorithm                |
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
-| `--clear-validation-policy`     | Fall back to the global validation policy                   |
+| `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
 | `--clear-algo-constraints`      | Reset all algorithm constraint overrides to defaults        |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 

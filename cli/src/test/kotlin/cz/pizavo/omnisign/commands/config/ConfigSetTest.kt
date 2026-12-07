@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -40,6 +41,10 @@ import org.koin.dsl.module
  * not keep it. A configuration that
  * cannot be saved ends the command with status 1, and so does an expiry override whose date is not in
  * the form `YYYY-MM-DD` or that names no algorithm, before anything is saved.
+ *
+ * The custom validation policy is stored only with a policy file to validate against, given as
+ * `--validation-policy-file` and stored absolute, or stored before; a file given with another policy
+ * is refused too, since that policy would never use it.
  */
 class ConfigSetTest : FunSpec({
 
@@ -83,16 +88,89 @@ class ConfigSetTest : FunSpec({
 		return update.captured(base)
 	}
 
-	test("--check-revocation false is applied to the persisted validation config") {
+	test("--check-revocation false is applied to the persisted validation config, and no policy with it") {
 		val updated = applyConfigSet("--check-revocation", "false")
 
 		updated.validation.checkRevocation shouldBe false
+		updated.validation.policyType shouldBe null
+		updated.validation.customPolicyPath shouldBe null
 	}
 
-	test("--validation-policy is applied to the persisted validation config") {
-		val updated = applyConfigSet("--validation-policy", "CUSTOM_FILE")
+	test("--validation-policy is applied to the persisted validation config, keeping the stored policy file") {
+		val base = GlobalConfig(
+			validation = ValidationConfig(
+				policyType = ValidationPolicyType.CUSTOM_FILE,
+				customPolicyPath = "/policies/stored.xml",
+			)
+		)
+
+		val updated = applyConfigSet("--validation-policy", "DEFAULT_ETSI", base = base)
+
+		updated.validation.policyType shouldBe ValidationPolicyType.DEFAULT_ETSI
+		updated.validation.customPolicyPath shouldBe "/policies/stored.xml"
+	}
+
+	test("--validation-policy CUSTOM_FILE validates against the policy file already stored") {
+		val base = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/stored.xml"))
+
+		val updated = applyConfigSet("--validation-policy", "CUSTOM_FILE", base = base)
 
 		updated.validation.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
+		updated.validation.customPolicyPath shouldBe "/policies/stored.xml"
+	}
+
+	test("--validation-policy-file stores the file as an absolute path and selects the custom policy") {
+		withRelativeFile("policy.xml") { typed, stored ->
+			val updated = applyConfigSet("--validation-policy-file", typed)
+
+			updated.validation.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
+			updated.validation.customPolicyPath shouldBe stored
+		}
+	}
+
+	test("--validation-policy CUSTOM_FILE with --validation-policy-file stores that file") {
+		withRelativeFile("policy.xml") { typed, stored ->
+			val updated = applyConfigSet("--validation-policy", "CUSTOM_FILE", "--validation-policy-file", typed)
+
+			updated.validation.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
+			updated.validation.customPolicyPath shouldBe stored
+		}
+	}
+
+	test("refuses the custom policy while no policy file is set, and saves nothing, not even the TSA password") {
+		val result = Omnisign().test(
+			listOf(
+				"config", "set", "--validation-policy", "CUSTOM_FILE", "--timestamp-url", "https://tsa.example.com",
+				"--timestamp-username", "tsa-user", "--timestamp-password", "secret",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ The CUSTOM_FILE policy validates against a policy file, and none is set, " +
+			"so nothing was saved. Give the file with --validation-policy-file."
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("refuses a policy file given with another policy, and saves nothing") {
+		withRelativeFile("policy.xml") { typed, _ ->
+			val result = Omnisign().test(
+				listOf("config", "set", "--validation-policy", "DEFAULT_ETSI", "--validation-policy-file", typed)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ --validation-policy-file is the file of the CUSTOM_FILE policy, and " +
+				"--validation-policy selects DEFAULT_ETSI, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
+	test("refuses a policy file that does not exist, and saves nothing") {
+		val result = Omnisign().test(listOf("config", "set", "--validation-policy-file", "no-such-policy.xml"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "does not exist"
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
 	}
 
 	test("omitting the validation options leaves the existing values untouched") {

@@ -16,7 +16,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 /**
- * CLI subcommand that prints the current configuration in a human-readable format.
+ * CLI subcommand that prints the current configuration in a human-readable format, the policy file of
+ * the custom validation policy included wherever the global configuration or a profile sets one.
  */
 class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 	private val getConfig: GetConfigUseCase by inject()
@@ -41,6 +42,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				tsp?.let { echo("  Timestamp hash alg.    : ${it.hashAlgorithm}") }
 				echo("  Check revocation       : ${config.global.validation.checkRevocation ?: "default (true)"}")
 				echo("  Validation policy      : ${config.global.validation.policyType ?: "default (${ValidationPolicyType.DEFAULT_ETSI})"}")
+				config.global.validation.customPolicyPath?.let { echo("  Validation policy file : $it") }
 				echo("  Use EU LOTL            : ${config.global.validation.useEuLotl ?: "default (true)"}")
 				echo("  TL refresh interval    : ${config.global.trustedListRefreshIntervalHours}h")
 				val ac = config.global.validation.algorithmConstraints
@@ -79,6 +81,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 						profile.timestampServer?.let { echo("    Timestamp    : ${it.url}") }
 						profile.validation?.let {
 							echo("    Val policy     : ${it.policyType ?: "inherit"}")
+							it.customPolicyPath?.let { path -> echo("    Policy file    : $path") }
 							val ac = it.algorithmConstraints
 							echo("    Algo expiry    : ${ac.expirationLevel?.toString() ?: "inherit"}")
 							echo("    After update   : ${ac.expirationLevelAfterUpdate?.toString() ?: "inherit"}")

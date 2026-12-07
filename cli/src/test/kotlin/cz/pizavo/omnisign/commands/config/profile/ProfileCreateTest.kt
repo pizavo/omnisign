@@ -4,6 +4,9 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
@@ -13,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -42,9 +46,13 @@ import org.koin.dsl.module
  *
  * Every refusal and failure exits with status 1, so a script that creates a profile and then signs
  * with it stops instead of signing without the settings it asked for.
+ *
+ * The custom validation policy is saved only with a policy file to validate against, the profile's
+ * own, given as `--validation-policy-file` and stored absolute, or the global configuration's.
  */
 class ProfileCreateTest : FunSpec({
 
+	val configRepository: ConfigRepository = mockk()
 	val manageProfile: ManageProfileUseCase = mockk()
 	val credentialStore: CredentialStore = mockk(relaxed = true)
 	val passwordCallback: PasswordCallback = mockk(relaxed = true)
@@ -52,6 +60,7 @@ class ProfileCreateTest : FunSpec({
 	extension(
 		KoinExtension(
 			module {
+				single { configRepository }
 				single { manageProfile }
 				single { credentialStore }
 				single { passwordCallback }
@@ -61,7 +70,8 @@ class ProfileCreateTest : FunSpec({
 	)
 
 	beforeTest {
-		clearMocks(manageProfile, credentialStore, passwordCallback)
+		clearMocks(configRepository, manageProfile, credentialStore, passwordCallback)
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
 	}
@@ -238,9 +248,66 @@ class ProfileCreateTest : FunSpec({
 	}
 
 	test("carries the validation policy onto the persisted profile, inheriting every other validation setting") {
+		val profile = createProfile("qualified", "--validation-policy", "DEFAULT_ETSI")
+
+		profile.validation shouldBe ValidationConfig(policyType = ValidationPolicyType.DEFAULT_ETSI)
+	}
+
+	test("--validation-policy-file stores the file as an absolute path and selects the custom policy") {
+		withRelativeFile("policy.xml") { typed, stored ->
+			val profile = createProfile("qualified", "--validation-policy-file", typed)
+
+			profile.validation shouldBe ValidationConfig(
+				policyType = ValidationPolicyType.CUSTOM_FILE,
+				customPolicyPath = stored,
+			)
+		}
+	}
+
+	test("--validation-policy CUSTOM_FILE validates against the policy file of the global configuration") {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/global.xml")),
+		)
+
 		val profile = createProfile("qualified", "--validation-policy", "CUSTOM_FILE")
 
 		profile.validation shouldBe ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE)
+	}
+
+	test("refuses the custom policy while no policy file is set, and creates nothing, nor stores the TSA password") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "create", "qualified", "--validation-policy", "CUSTOM_FILE",
+				"--timestamp-url", "https://tsa.example.com", "--timestamp-username", "tsa-user",
+				"--timestamp-password", "s3cret",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ The CUSTOM_FILE policy validates against a policy file, and none is set, " +
+			"so nothing was saved. Give the file with --validation-policy-file."
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("refuses a policy file given with another policy, and creates nothing") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		withRelativeFile("policy.xml") { typed, _ ->
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "create", "qualified",
+					"--validation-policy", "DEFAULT_ETSI", "--validation-policy-file", typed,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ --validation-policy-file is the file of the CUSTOM_FILE policy, and " +
+				"--validation-policy selects DEFAULT_ETSI, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
 	test("carries the algorithm constraint overrides onto the persisted profile") {

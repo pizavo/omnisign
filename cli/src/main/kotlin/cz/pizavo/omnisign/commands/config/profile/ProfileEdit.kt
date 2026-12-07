@@ -9,18 +9,22 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
+import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -40,8 +44,14 @@ import kotlin.time.Clock
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
  * never written to the plain-text config file.
+ *
+ * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
+ * that policy. The custom policy without a file, given here, kept in the profile or set in the global
+ * configuration, the file with another policy, and the file with `--clear-validation-policy` stop the
+ * command before anything is saved or stored ([requireUsableValidationPolicy]).
  */
 class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
+	private val configRepository: ConfigRepository by inject()
 	private val manageProfile: ManageProfileUseCase by inject()
 	private val credentialStore: CredentialStore by inject()
 	private val passwordCallback: PasswordCallback by inject()
@@ -101,9 +111,14 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 		"--validation-policy",
 		help = "New validation policy type override"
 	).enum<ValidationPolicyType>()
+	private val validationPolicyFile by option(
+		"--validation-policy-file",
+		help = "New validation policy XML file of the ${ValidationPolicyType.CUSTOM_FILE} policy, which it " +
+				"selects; stored as an absolute path"
+	).path(mustExist = true, canBeDir = false, mustBeReadable = true)
 	private val clearValidationPolicy by option(
 		"--clear-validation-policy",
-		help = "Remove the validation policy override (fall back to global)"
+		help = "Remove the validation policy override and the profile's policy file (fall back to global)"
 	).flag(default = false)
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
@@ -161,7 +176,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 				timestampUrl != null || timestampUsername != null ||
 				timestampPassword != null || timestampTimeout != null || timestampHashAlgorithm != null ||
 				clearTimestamp ||
-				validationPolicy != null || clearValidationPolicy ||
+				validationPolicy != null || validationPolicyFile != null || clearValidationPolicy ||
 				algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
 				clearAlgoConstraints || algoExpiryOverride.isNotEmpty() || clearAlgoExpiryOverrides ||
 				disableHashAlgorithm.isNotEmpty() || enableHashAlgorithm.isNotEmpty() ||
@@ -178,11 +193,27 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 			)
 			throw ProgramResult(1)
 		}
+		if (clearValidationPolicy && validationPolicyFile != null) {
+			echo(
+				"❌ --clear-validation-policy removes the profile's policy file, and --validation-policy-file " +
+						"sets one, so nothing was saved. Give only one of them.",
+				err = true
+			)
+			throw ProgramResult(1)
+		}
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		manageProfile.get(name).fold(
 			ifLeft = { failWith(it) },
 			ifRight = { existing ->
-				val updated = buildPatchedProfile(existing)
+				val selectedPolicy = if (clearValidationPolicy) {
+					null
+				} else {
+					requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
+						existing.validation?.customPolicyPath
+							?: configRepository.getCurrentConfig().global.validation.customPolicyPath
+					}
+				}
+				val updated = buildPatchedProfile(existing, selectedPolicy)
 				manageProfile.upsert(updated).fold(
 					ifLeft = { failWith(it, "Failed to save profile") },
 					ifRight = {
@@ -195,10 +226,11 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	}
 	
 	/**
-	 * Merge the supplied options onto [existing], leaving untouched fields intact.
+	 * Merge the supplied options onto [existing], leaving untouched fields intact, with [policy], the
+	 * validation policy the options select ([requireUsableValidationPolicy]).
 	 */
 	@Suppress("CyclomaticComplexMethod")
-	private fun buildPatchedProfile(existing: ProfileConfig): ProfileConfig {
+	private fun buildPatchedProfile(existing: ProfileConfig, policy: ValidationPolicyType?): ProfileConfig {
 		val patchedTs = buildPatchedTimestampConfig(existing.timestampServer)
 		return existing.copy(
 			description = when {
@@ -214,7 +246,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 				(existing.disabledHashAlgorithms + disableHashAlgorithm) - enableHashAlgorithm.toSet(),
 			disabledEncryptionAlgorithms =
 				(existing.disabledEncryptionAlgorithms + disableEncryptionAlgorithm) - enableEncryptionAlgorithm.toSet(),
-			validation = patchValidation(existing)
+			validation = patchValidation(existing, policy)
 		)
 	}
 	
@@ -247,25 +279,28 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	}
 	
 	/**
-	 * Resolve the patched validation config field. [validationPolicy] sets the policy type, and
-	 * [clearValidationPolicy] unsets it together with the profile's custom policy file, so the
-	 * profile inherits the global policy again. The algorithm constraint options are merged onto
-	 * the existing value, which is re-stamped only when one of them is given. Everything else in the
-	 * profile's validation section, such as its trusted lists, is kept, and a section left with
-	 * nothing set is dropped.
+	 * Resolve the patched validation config field. [policy], the policy the options select, sets the
+	 * policy type and [validationPolicyFile] the profile's custom policy file, while
+	 * [clearValidationPolicy] unsets both, so the profile inherits the global policy again. The
+	 * algorithm constraint options are merged onto the existing value, which is re-stamped only when one
+	 * of them is given. Everything else in the profile's validation section, such as its trusted lists,
+	 * is kept, and a section left with nothing set is dropped.
 	 */
-	private fun patchValidation(existing: ProfileConfig): ValidationConfig? {
+	private fun patchValidation(existing: ProfileConfig, policy: ValidationPolicyType?): ValidationConfig? {
 		val changesAlgoConstraints = algoExpirationLevel != null ||
 				algoExpirationLevelAfterUpdate != null ||
 				algoExpiryOverride.isNotEmpty() || clearAlgoExpiryOverrides || clearAlgoConstraints
-		if (validationPolicy == null && !clearValidationPolicy && !changesAlgoConstraints) {
+		if (policy == null && !clearValidationPolicy && !changesAlgoConstraints) {
 			return existing.validation
 		}
 		
 		val base = existing.validation ?: ValidationConfig()
 		return base.copy(
-			policyType = if (clearValidationPolicy) null else validationPolicy ?: base.policyType,
-			customPolicyPath = if (clearValidationPolicy) null else base.customPolicyPath,
+			policyType = if (clearValidationPolicy) null else policy ?: base.policyType,
+			customPolicyPath = when {
+				clearValidationPolicy -> null
+				else -> validationPolicyFile?.toStoredPath() ?: base.customPolicyPath
+			},
 			algorithmConstraints = if (changesAlgoConstraints) patchAlgorithmConstraints(base) else base.algorithmConstraints,
 		).takeUnless { it == ValidationConfig() }
 	}
