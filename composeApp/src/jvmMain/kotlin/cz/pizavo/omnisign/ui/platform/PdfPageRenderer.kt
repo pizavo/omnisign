@@ -19,7 +19,8 @@ import javax.imageio.ImageIO
  * JVM desktop implementation of [rememberPdfPageBitmap] backed by Apache PDFBox.
  *
  * Renders the requested page off the main thread via [Dispatchers.Default] and
- * caches the result until any of the parameters change.
+ * keeps the result until the document or the page changes; the render of a new
+ * scale replaces it once it is done.
  */
 @Composable
 actual fun rememberPdfPageBitmap(
@@ -27,7 +28,7 @@ actual fun rememberPdfPageBitmap(
     pageIndex: Int,
     scale: Float,
 ): ImageBitmap? {
-    var bitmap by remember(pdfData, pageIndex, scale) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(pdfData, pageIndex) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(pdfData, pageIndex, scale) {
         bitmap = withContext(Dispatchers.Default) {
