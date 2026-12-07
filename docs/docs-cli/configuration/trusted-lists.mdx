@@ -141,6 +141,12 @@ a draft that already exists. Run `create` first, then use `tsp add` and `service
 or amend the rest non-interactively.
 :::
 
+The wizard saves the draft once the scheme questions are answered, and each provider once its
+services are entered. If its input ends before every question is answered, as when the answers are
+piped from a file one line short or you press Ctrl+D (Ctrl+Z and Enter on Windows), it stops with
+status 1 and keeps what it saved, compiling and registering nothing. Pressing Ctrl+C while providers
+are still being added deletes the draft instead.
+
 ### `tsp add` options
 
 | Option                       | Description                                                                     |
