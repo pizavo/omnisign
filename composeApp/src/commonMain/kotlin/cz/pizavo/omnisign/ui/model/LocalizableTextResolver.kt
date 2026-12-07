@@ -38,6 +38,7 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_LOAD_CERTS_FROM_FILE_FAILED to Res.string.err_signing_load_certs_from_file_failed,
 	MessageKey.SIGNING_NO_CERT_FOUND to Res.string.err_signing_no_cert_found,
 	MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS to Res.string.err_signing_no_cert_found_for_alias,
+	MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED to Res.string.err_signing_keystore_cert_required,
 	MessageKey.SIGNING_REMOTE_SIGNING_FAILED to Res.string.err_signing_remote_signing_failed,
 	MessageKey.SERVER_INVALID_CONFIGURATION to Res.string.err_server_invalid_configuration,
 	MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED to Res.string.err_server_timestamp_not_allowed,

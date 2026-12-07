@@ -57,7 +57,8 @@ import kotlin.time.Duration.Companion.days
  * Verifies that the certificates [DssSigningRepository.loadCertificatesFromFile] imports from a
  * PKCS#12 file, as the desktop's signing dialog does, sign a document once their alias is handed
  * back with the file as [SigningParameters.keystoreFile], and that the import lists them as
- * [DssSigningRepository.listCertificatesFromKeystore] does.
+ * [DssSigningRepository.listCertificatesFromKeystore] does. Also verifies what a file signs with
+ * when no alias is given: its only key, and nothing when it holds several keys or none.
  *
  * The repository runs on a real [DssTokenService] that opens the files, with a [PasswordCallback]
  * mock in place of the password dialog and a [Pkcs11Discoverer] mock that finds no tokens.
@@ -115,6 +116,8 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 		"CN=OmniSign Import Twin,O=Second",
 		sameSerial = true,
 	)
+	val single = keystore("single.p12", "CN=OmniSign Import Single")
+	val empty = keystore("empty.p12")
 
 	val trustStore = FileTrustStore(tempdir().toPath())
 	val dssServiceFactory = mockk<DssServiceFactory>(relaxed = true)
@@ -251,5 +254,62 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 
 		error.shouldBeInstanceOf<SigningError.TokenAccessError>().text shouldBe
 			LocalizableText.of(MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED)
+	}
+
+	test("without an alias, a file that holds several keys is refused rather than signed with the first of them") {
+		val (repository, passwordCallback) = fixture()
+
+		val error = repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				keystoreFile = pair.absolutePath,
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<SigningError.InvalidParameters>().text shouldBe
+			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED)
+		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("without an alias, a file that holds a single key signs with it") {
+		val (repository) = fixture()
+
+		val result = repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				keystoreFile = single.absolutePath,
+				keystorePassword = Sensitive(password),
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeRight()
+
+		val signature = PDFDocumentValidator(InMemoryDocument(result.outputBytes))
+			.apply { setCertificateVerifier(CommonCertificateVerifier()) }
+			.signatures
+			.single()
+		signature.signatureCryptographicVerification.isSignatureValid.shouldBeTrue()
+		signature.signingCertificateToken.certificate.subjectX500Principal.name shouldBe "CN=OmniSign Import Single"
+	}
+
+	test("without an alias, a file that holds no key is refused as holding no certificate") {
+		val (repository) = fixture()
+
+		val error = repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				keystoreFile = empty.absolutePath,
+				keystorePassword = Sensitive(password),
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeLeft()
+
+		error shouldBe SigningError.noCertificateFound()
 	}
 })

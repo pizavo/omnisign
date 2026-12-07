@@ -840,8 +840,9 @@ class DssSigningRepository(
 	 * The keystore password is taken from [SigningParameters.keystorePassword] when supplied;
 	 * otherwise an attempt is made with an empty password and, only if that fails because the keystore
 	 * is protected, the user is prompted with hidden input via [TokenService.requestPassword].
-	 * [SigningParameters.certificateAlias] selects the certificate within the keystore, or its sole /
-	 * first key when omitted. The keystore [TokenInfo] is built by [keystoreTokenInfo], shared with
+	 * [SigningParameters.certificateAlias] selects the certificate within the keystore, and may be left
+	 * out only for a keystore that holds a single key: of several, none is guessed at, and signing is
+	 * refused. The keystore [TokenInfo] is built by [keystoreTokenInfo], shared with
 	 * [keystoreCertificates] so the alias a client selects from the listing matches here.
 	 */
 	private suspend fun resolveKeyFromKeystore(
@@ -867,7 +868,11 @@ class DssSigningRepository(
 			certs.find { it.alias == parameters.certificateAlias }
 				?: return SigningError.noCertificateFoundForAlias(parameters.certificateAlias).left()
 		} else {
-			certs.firstOrNull() ?: return SigningError.noCertificateFound().left()
+			when (certs.size) {
+				0 -> return SigningError.noCertificateFound().left()
+				1 -> certs.single()
+				else -> return SigningError.keystoreCertificateRequired().left()
+			}
 		}
 		
 		val dssToken = tokenService.getSigningToken(selected, password).getOrElse { return it.left() }

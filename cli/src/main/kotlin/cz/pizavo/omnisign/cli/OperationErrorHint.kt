@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.domain.model.error.LocalizableError
 import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -11,11 +12,12 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
  *
  * The error's own message names no option, since the desktop app and the server show it too, so
  * [failWith] prints the hint after it: for signing at a level that carries a timestamp without a
- * timestamp server, the options that configure one, and for a hash algorithm whose expiration date
- * has passed under a FAIL level, the options that lower the level.
+ * timestamp server, the options that configure one; for a hash algorithm whose expiration date
+ * has passed under a FAIL level, the options that lower the level; and for a certificate alias that
+ * is missing or matches no certificate, the commands that list the aliases.
  */
 fun OperationError.cliHint(): String? = when {
-	this is SigningError.TimestampError && (text as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_TSA_REQUIRED ->
+	this is SigningError.TimestampError && messageKey == MessageKey.SIGNING_TSA_REQUIRED ->
 		"Use 'omnisign config set --timestamp-url <url>' or supply '--timestamp-url' for this operation."
 
 	this is SigningError.ExpiredAlgorithm ->
@@ -23,5 +25,17 @@ fun OperationError.cliHint(): String? = when {
 			"--algo-expiration-level-after-update for an algorithm that expires after the policy update, " +
 			"in 'omnisign config set' or 'omnisign config profile edit'."
 
+	messageKey == MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED ->
+		"Run 'omnisign certificates list --keystore <file>' to see the aliases of its certificates, and pass " +
+			"one with --certificate."
+
+	messageKey == MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS ->
+		"Run 'omnisign certificates list' to see the aliases of the certificates on your tokens, or " +
+			"'omnisign certificates list --keystore <file>' for those of a PKCS#12 file."
+
 	else -> null
 }
+
+/** The key of this error's message, or `null` for an error whose message is not a keyed text. */
+private val OperationError.messageKey: MessageKey?
+	get() = ((this as? LocalizableError)?.text as? LocalizableText.Keyed)?.key

@@ -1,51 +1,90 @@
 package cz.pizavo.omnisign.commands.certificates
 
+import arrow.core.getOrElse
+import arrow.core.left
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OutputConfig
+import cz.pizavo.omnisign.cli.commandLineOnly
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonCertificateList
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonCertificateList
 import cz.pizavo.omnisign.cli.json.toJsonError
+import cz.pizavo.omnisign.cli.resolveSecretOption
+import cz.pizavo.omnisign.commands.Sign
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
+import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
+import cz.pizavo.omnisign.data.secret.SecretSource
+import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.CertificateTrustTier
 import cz.pizavo.omnisign.domain.model.value.formatDate
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
+import cz.pizavo.omnisign.domain.usecase.ListKeystoreCertificatesUseCase
+import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.nio.file.Path
 
 /**
  * CLI subcommand that lists the certificates available for signing from the discovered token sources: PKCS#11
- * hardware tokens, the Windows certificate store and the macOS Keychain. A PKCS#12 file is not discovered; it is used
- * through `sign --keystore`.
+ * hardware tokens, the Windows certificate store and the macOS Keychain. A PKCS#12 file is not discovered; with
+ * `--keystore`, the subcommand lists the certificates of that file instead, opened as `sign --keystore` opens it.
  *
- * The alias printed here is what should be supplied to `sign --certificate <alias>`.
+ * The alias printed here is what should be supplied to `sign --certificate <alias>`, together with the same
+ * `--keystore` for a certificate of a PKCS#12 file.
  * Per-token warnings are printed to stderr when a token could not be accessed, so the
  * user understands why expected certificates may be absent.
  */
 class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 	private val listCertificates: ListCertificatesUseCase by inject()
+	private val listKeystoreCertificates: ListKeystoreCertificatesUseCase by inject()
+	private val passwordCallback: PasswordCallback by inject()
+	private val secretReader: EnvironmentSecretReader by inject()
 	private val output by requireObject<OutputConfig>()
 
 	private val noPrompt by option(
 		"--no-prompt",
 		help = "Skip the interactive PIN prompt for locked PKCS#11 tokens; report them as locked instead. " +
+				"With --keystore, skip the password prompt instead. " +
 				"Use in scripted / CI contexts where stdin is not attached to a TTY.",
 	).flag(default = false)
 
+	private val keystore by option(
+		"-k", "--keystore",
+		help = "List the certificates of a PKCS#12 (.p12/.pfx) keystore file instead of those of the " +
+				"discovered tokens, with the aliases that 'sign --keystore <file> --certificate <alias>' takes.",
+	).path(mustExist = true, canBeDir = false, mustBeReadable = true)
+
+	/**
+	 * The keystore password as given on the command line; without it, [listKeystore] takes the password from
+	 * the environment, as [resolveSecretOption] describes.
+	 */
+	private val keystorePassword by option(
+		"--keystore-password",
+		help = "Password for --keystore (in-memory only, never persisted). Use '-' to prompt with hidden " +
+				"input; omit to be prompted only when the keystore is password-protected. Also read from " +
+				"${Sign.KEYSTORE_PASSWORD_ENVVAR}, or from the file " +
+				"${Sign.KEYSTORE_PASSWORD_ENVVAR}${SecretSource.FILE_SUFFIX} names.",
+	).commandLineOnly()
+
 	override fun help(context: Context): String =
-		"List all certificates available for signing"
+		"List the certificates available for signing, or with --keystore those of a PKCS#12 file"
 
 	override fun run(): Unit = runBlocking {
-		listCertificates(promptForLocked = !noPrompt).fold(
+		val file = keystore
+		val listing = if (file == null) listCertificates(promptForLocked = !noPrompt) else listKeystore(file)
+		listing.fold(
 			ifLeft = { error ->
 				if (output.json) {
 					echo(cliJson.encodeToString(JsonCertificateList(
@@ -59,17 +98,54 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 			ifRight = { result ->
 				if (output.json) {
 					echo(cliJson.encodeToString(result.toJsonCertificateList()))
+				} else if (file != null) {
+					printKeystoreCertificates(file, result.certificates)
 				} else {
 					printTokenWarnings(result)
 					printLockedTokens(result)
 					if (result.certificates.isEmpty()) {
 						printEmptyMessage(result)
 					} else {
-						printCertificatesTable(result.certificates)
+						printCertificatesTable(result.certificates, "sign --certificate <alias>")
 					}
 				}
 			}
 		)
+	}
+
+	/**
+	 * The certificates of the PKCS#12 keystore at [file], opened as `sign --keystore` opens it: with the password
+	 * that [keystorePassword] or the environment gives, or else with an empty one and then, unless [noPrompt] is
+	 * set, with one the user is asked for.
+	 */
+	private suspend fun listKeystore(file: Path): OperationResult<CertificateDiscoveryResult> {
+		val path = file.toAbsolutePath().toString()
+		val given = resolveSecretOption(
+			commandLineValue = keystorePassword,
+			variable = Sign.KEYSTORE_PASSWORD_ENVVAR,
+			environment = currentContext.readEnvvar,
+			secretReader = secretReader,
+			passwordCallback = passwordCallback,
+			prompt = "Keystore password",
+		).getOrElse { return it.left() }
+		val listed = listKeystoreCertificates(path, given)
+		if (listed.isRight() || given != null || noPrompt) return listed.map { CertificateDiscoveryResult(it) }
+		val prompted = passwordCallback.requestPassword(
+			"Enter password for keystore ${file.fileName}",
+			"Keystore Password",
+		) ?: return SigningError.passwordEntryCancelled().left()
+		return listKeystoreCertificates(path, prompted.sensitive()).map { CertificateDiscoveryResult(it) }
+	}
+
+	/**
+	 * Print the [certificates] of the PKCS#12 keystore at [file], or say that it holds no key to sign with.
+	 */
+	private fun printKeystoreCertificates(file: Path, certificates: List<AvailableCertificateInfo>) {
+		if (certificates.isEmpty()) {
+			echo("No certificates found: '${file.fileName}' holds no key to sign with.")
+		} else {
+			printCertificatesTable(certificates, "sign --keystore <file> --certificate <alias>")
+		}
 	}
 
 	/**
@@ -123,9 +199,10 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 	}
 
 	/**
-	 * Print a formatted table of available certificates to stdout.
+	 * Print a formatted table of available certificates to stdout, ending with [signUsage], the `sign` options
+	 * that pick one of them.
 	 */
-	private fun printCertificatesTable(certificates: List<AvailableCertificateInfo>) {
+	private fun printCertificatesTable(certificates: List<AvailableCertificateInfo>, signUsage: String) {
 		val aliasWidth = maxOf(certificates.maxOf { it.alias.length }, 5)
 		val subjectWidth = maxOf(certificates.maxOf { it.subjectDN.length }, 7)
 		val tokenWidth = maxOf(certificates.maxOf { it.tokenType.length }, 5)
@@ -156,7 +233,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 
 		echo("")
 		echo("═".repeat(aliasWidth + subjectWidth + tokenWidth + 16))
-		echo("  Use 'sign --certificate <alias>' to sign with a specific certificate.")
+		echo("  Use '$signUsage' to sign with a specific certificate.")
 		echo("═".repeat(aliasWidth + subjectWidth + tokenWidth + 16))
 	}
 }

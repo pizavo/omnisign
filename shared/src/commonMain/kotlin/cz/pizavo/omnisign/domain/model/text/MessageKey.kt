@@ -91,6 +91,9 @@ enum class MessageKey {
 	/** No certificate matching the requested alias was found (arg: alias). */
 	SIGNING_NO_CERT_FOUND_FOR_ALIAS,
 
+	/** A PKCS#12 file holds more than one key, and no alias names the one to sign with. */
+	SIGNING_KEYSTORE_CERT_REQUIRED,
+
 	/** Remote (server-delegated) signing failed. */
 	SIGNING_REMOTE_SIGNING_FAILED,
 

@@ -16,7 +16,7 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 |-----------------------------|---------------------------------------------------------------------|
 | `-f, --file <path>`         | **(Required)** Path to the input PDF                                |
 | `-o, --output <path>`       | **(Required)** Path for the signed output PDF; it may be the input PDF, but not the keystore or the image file |
-| `-c, --certificate <alias>` | Certificate alias to use (see `certificates list`). Required unless `--keystore` is given                  |
+| `-c, --certificate <alias>` | Certificate alias to use (see `certificates list`). Required unless `--keystore` is given, and with it for a keystore that holds more than one key (see `certificates list --keystore`) |
 | `-k, --keystore <path>` | Sign with a PKCS#12 (`.p12`/`.pfx`) keystore file instead of a discovered token |
 | `--keystore-password <pw>` | Password for `--keystore` (in-memory, never persisted). `-` prompts with hidden input; omit to be prompted only if the keystore is protected. Env: `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |
 | `-r, --reason <text>`       | Reason for signing (embedded in the signature)                      |
@@ -44,8 +44,10 @@ Every `sign` needs a signing key from one of two sources:
   token or the OS certificate store (Windows / macOS). Run [`certificates list`](certificates) to see
   the aliases. **Required when `--keystore` is not used.**
 - **A PKCS#12 keystore file** — `--keystore <path>` signs with a `.p12`/`.pfx` keystore directly,
-  no token configuration needed. `--certificate` is then optional: omit it to use the keystore's
-  single key, or pass an alias to choose a specific certificate inside a multi-key keystore.
+  no token configuration needed. `--certificate` is then optional for a keystore that holds a single
+  key, and required for one that holds more: run
+  [`certificates list --keystore <path>`](certificates#certificates-of-a-pkcs12-file) to see their
+  aliases.
 
 Running `sign` with neither `--certificate` nor `--keystore` is an error.
 

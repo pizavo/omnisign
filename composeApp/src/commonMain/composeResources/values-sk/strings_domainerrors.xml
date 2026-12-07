@@ -25,6 +25,7 @@
 	<string name="err_signing_load_certs_from_file_failed">Nepodarilo sa načítať certifikáty zo súboru</string>
 	<string name="err_signing_no_cert_found">Nenašiel sa žiadny vhodný certifikát</string>
 	<string name="err_signing_no_cert_found_for_alias">Pre alias \'%1$s\' sa nenašiel žiadny vhodný certifikát</string>
+	<string name="err_signing_keystore_cert_required">Súbor PKCS#12 obsahuje viac kľúčov, preto je potrebné zadať alias certifikátu, ktorým sa má podpísať</string>
 	<string name="err_signing_remote_signing_failed">Vzdialené podpisovanie zlyhalo</string>
 	<string name="err_server_invalid_configuration">Server nemôže túto operáciu vykonať s konfiguráciou vybraného profilu</string>
 	<string name="err_server_timestamp_not_allowed">Tento server neumožňuje vytváranie časových pečiatok</string>

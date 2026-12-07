@@ -18,7 +18,7 @@ import io.kotest.matchers.string.shouldStartWith
  * The exit status is what a script relies on, and the lines on stderr are what a reader relies on,
  * so both are pinned: the summary comes before the error's message unless it is that message, the
  * details follow it, a cause that only repeats the details is left out, and a hint at the CLI
- * options that remedy the error comes last, for the errors that have one.
+ * options or commands that remedy the error comes last, for the errors that have one.
  */
 class CommandFailureTest : FunSpec({
 
@@ -118,5 +118,26 @@ class CommandFailureTest : FunSpec({
 
 		failingWith(error).errorLines() shouldBe
 			listOf("❌ Timestamp server (http://tsa.example) failed to produce a timestamp token")
+	}
+
+	test("ends a keystore that holds several keys, and no alias, with the command that lists their aliases") {
+		val result = failingWith(SigningError.keystoreCertificateRequired(), summary = "Signing Error")
+
+		result.errorLines() shouldBe listOf(
+			"❌ Signing Error: The PKCS#12 file holds more than one key, so the alias of the certificate to sign " +
+				"with is required",
+			"Hint: Run 'omnisign certificates list --keystore <file>' to see the aliases of its certificates, and " +
+				"pass one with --certificate.",
+		)
+	}
+
+	test("ends an alias that matches no certificate with the commands that list the aliases of tokens and files") {
+		val result = failingWith(SigningError.noCertificateFoundForAlias("signer"), summary = "Signing Error")
+
+		result.errorLines() shouldBe listOf(
+			"❌ Signing Error: No suitable certificate found for alias 'signer'",
+			"Hint: Run 'omnisign certificates list' to see the aliases of the certificates on your tokens, or " +
+				"'omnisign certificates list --keystore <file>' for those of a PKCS#12 file.",
+		)
 	}
 })

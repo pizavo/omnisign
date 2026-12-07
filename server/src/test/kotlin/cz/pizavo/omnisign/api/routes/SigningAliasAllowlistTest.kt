@@ -18,6 +18,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
 import kotlinx.serialization.json.Json
+import java.nio.file.Path
 import java.security.KeyStore
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
@@ -29,7 +30,9 @@ import kotlin.io.path.outputStream
  *
  * The server signs from an empty PKCS#12 keystore, so a request that gets past the allowlist fails
  * at key resolution with an error naming the alias the server looked for. That shows which alias
- * the server chose without signing anything or touching a real token.
+ * the server chose without signing anything or touching a real token. To show what a request
+ * naming no alias meets without the allowlist, the server signs from a keystore that holds two
+ * keys, made from the end-to-end signer key.
  */
 class SigningAliasAllowlistTest : FunSpec({
 
@@ -41,14 +44,39 @@ class SigningAliasAllowlistTest : FunSpec({
 		}
 	}
 
-	afterSpec { keystore.deleteIfExists() }
+	val pair = createTempFile("omnisign-allowlist-pair-", ".p12").also { path ->
+		val signerPassword = "test1234".toCharArray()
+		val signer = KeyStore.getInstance("PKCS12").apply {
+			SigningAliasAllowlistTest::class.java.getResourceAsStream("/e2e/signer.test.p12").use {
+				load(it, signerPassword)
+			}
+		}
+		val key = signer.getKey("key", signerPassword)
+		val chain = signer.getCertificateChain("key")
+		path.outputStream().use { out ->
+			KeyStore.getInstance("PKCS12").apply {
+				load(null, null)
+				setKeyEntry("first", key, keystorePassword.toCharArray(), chain)
+				setKeyEntry("second", key, keystorePassword.toCharArray(), chain)
+			}.store(out, keystorePassword.toCharArray())
+		}
+	}
+
+	afterSpec {
+		keystore.deleteIfExists()
+		pair.deleteIfExists()
+	}
 
 	/**
-	 * Start a server that signs from the empty keystore with [certificateAliases] as its allowlist,
-	 * send it one sign request naming [alias] (no alias when `null`), and return the status and
-	 * error it answers with.
+	 * Start a server that signs from [keystorePath], the empty keystore unless given, with
+	 * [certificateAliases] as its allowlist, send it one sign request naming [alias] (no alias when
+	 * `null`), and return the status and error it answers with.
 	 */
-	fun signingError(certificateAliases: List<String>?, alias: String?): Pair<HttpStatusCode, ApiError> {
+	fun signingError(
+		certificateAliases: List<String>?,
+		alias: String?,
+		keystorePath: Path = keystore,
+	): Pair<HttpStatusCode, ApiError> {
 		lateinit var answer: Pair<HttpStatusCode, ApiError>
 		testApplication {
 			application {
@@ -58,7 +86,7 @@ class SigningAliasAllowlistTest : FunSpec({
 						operations = OperationsConfig(
 							allowed = setOf(AllowedOperation.SIGN),
 							certificateAliases = certificateAliases,
-							signingKeystorePath = keystore.toString(),
+							signingKeystorePath = keystorePath.toString(),
 						),
 						cors = CorsConfig(allowedOrigins = listOf("*")),
 					),
@@ -148,5 +176,14 @@ class SigningAliasAllowlistTest : FunSpec({
 
 		status shouldBe HttpStatusCode.ServiceUnavailable
 		error.message shouldBe "No suitable certificate found"
+	}
+
+	test("without an allowed list, a request that names no alias is refused when the keystore holds several keys") {
+		val (status, error) = signingError(certificateAliases = null, alias = null, keystorePath = pair)
+
+		status shouldBe HttpStatusCode.BadRequest
+		error.error shouldBe "INVALID_PARAMETERS"
+		error.message shouldBe "The PKCS#12 file holds more than one key, so the alias of the certificate " +
+			"to sign with is required"
 	}
 })

@@ -30,8 +30,8 @@ package cz.pizavo.omnisign.config
  *   signs from, for deployments that hold their signing key as a file rather than in a PKCS#11
  *   token/HSM. When set (and [AllowedOperation.SIGN] is enabled) every sign request signs with
  *   this keystore; [certificateAliases] then selects the entry within it (a request omitting the
- *   alias uses the only allowed alias, or the keystore's first key when [certificateAliases] is
- *   `null`). The keystore password is supplied from the environment
+ *   alias uses the only allowed alias, or, when [certificateAliases] is `null`, the keystore's only
+ *   key, and is rejected when it holds several). The keystore password is supplied from the environment
  *   via `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` (never in YAML), mirroring the TLS keystore. When
  *   `null`, signing falls back to PKCS#11 token discovery, so an HSM-backed deployment leaves this
  *   unset. When set, the keystore's certificate(s) are also surfaced through

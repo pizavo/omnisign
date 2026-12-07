@@ -4,13 +4,14 @@ sidebar_position: 6
 
 # certificates
 
-Discover and inspect available signing certificates from all configured token sources.
+Discover and inspect available signing certificates from all configured token sources, or those of a
+PKCS#12 file.
 
 ## `certificates list`
 
 Lists the certificates available for signing from PKCS#11 hardware tokens, the Windows Certificate
-Store and the macOS Keychain. A PKCS#12 file (`.p12` / `.pfx`) is not listed: pass it to
-[`sign --keystore`](sign) instead.
+Store and the macOS Keychain. A PKCS#12 file (`.p12` / `.pfx`) is not discovered; `--keystore <file>`
+lists its certificates instead, as the [next section](#certificates-of-a-pkcs12-file) describes.
 
 The **alias** shown here is the value to pass to [`sign --certificate <alias>`](sign).
 
@@ -18,9 +19,11 @@ The **alias** shown here is the value to pass to [`sign --certificate <alias>`](
 omnisign certificates list
 ```
 
-| Option        | Description                                                                                                                                      |
-|---------------|------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--no-prompt` | Skip the interactive PIN prompt for locked PKCS#11 tokens and report them as locked instead. Use in scripted / CI contexts where stdin is not a TTY. |
+| Option                     | Description                                                                                                                                                                                       |
+|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--no-prompt`              | Skip the interactive PIN prompt for locked PKCS#11 tokens and report them as locked instead; with `--keystore`, skip the password prompt. Use in scripted / CI contexts where stdin is not a TTY. |
+| `-k, --keystore <path>`    | List the certificates of a PKCS#12 (`.p12`/`.pfx`) keystore file instead of those of the discovered tokens                                                                                        |
+| `--keystore-password <pw>` | Password for `--keystore`, taken as [`sign`](sign#keystore-password) takes it: `-` prompts with hidden input, or set `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE`            |
 
 The discovery process probes:
 
@@ -32,6 +35,21 @@ The discovery process probes:
 If your token is not detected, register its PKCS#11 middleware library with
 `omnisign config pkcs11 add --name <label> --path /path/to/middleware.so`.
 :::
+
+## Certificates of a PKCS#12 file
+
+A PKCS#12 file can hold several keys. OmniSign names the certificate of each
+`<common name>-<serial number in hex>@keystore-<file name>`; a label you gave the key yourself never
+matches. `sign --keystore` signs with the file's only key when `--certificate` is left out, and refuses
+a file that holds more than one key without it, so list the aliases and pass the one to sign with:
+
+```bash
+omnisign certificates list --keystore signer.p12
+omnisign sign -f thesis.pdf -o thesis-signed.pdf --keystore signer.p12 --certificate "<alias>"
+```
+
+The password is resolved as for [`sign`](sign#keystore-password), from `--keystore-password`, then
+from the environment, and then, for a protected file, from a prompt that `--no-prompt` turns off.
 
 ## Listing output
 

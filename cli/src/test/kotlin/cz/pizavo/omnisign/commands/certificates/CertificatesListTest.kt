@@ -4,26 +4,35 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
+import cz.pizavo.omnisign.data.secret.SecretFileFacts
+import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
+import cz.pizavo.omnisign.domain.usecase.ListKeystoreCertificatesUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.add
@@ -35,14 +44,38 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
+import java.io.File
+import kotlin.io.path.fileSize
 import kotlin.time.Instant
 
 /**
  * Behavioral tests for the [CertificatesList] CLI command.
+ *
+ * The secret reader acts as it does on Linux, so a keystore password set both in a variable and
+ * in a file is refused on every operating system.
  */
 class CertificatesListTest : FunSpec({
 
 	val signingRepository: SigningRepository = mockk()
+	val passwordCallback: PasswordCallback = mockk()
+	val secretReader = EnvironmentSecretReader(
+		SecretFileReader(
+			probe = {
+				SecretFileFacts(
+					isRegularFile = true,
+					size = it.fileSize(),
+					ownerUid = 1000,
+					mode = 0b110_000_000,
+					fileSystemType = "tmpfs",
+				)
+			},
+			effectiveUid = { 1000 },
+		),
+		osName = "Linux",
+	)
+	val keystore = File(tempdir(), "signer.p12").also { it.writeBytes(byteArrayOf(0)) }
+
+	beforeTest { clearMocks(signingRepository, passwordCallback) }
 
 	fun cert(alias: String) = AvailableCertificateInfo(
 		alias = alias,
@@ -58,7 +91,9 @@ class CertificatesListTest : FunSpec({
 		KoinExtension(
 			module {
 				single { ListCertificatesUseCase(signingRepository) }
-				single<PasswordCallback> { mockk() }
+				single { ListKeystoreCertificatesUseCase(signingRepository) }
+				single { passwordCallback }
+				single { secretReader }
 			},
 			mode = KoinLifecycleMode.Test
 		)
@@ -251,6 +286,152 @@ class CertificatesListTest : FunSpec({
 			}
 		}
 		result.statusCode shouldBe 1
+	}
+
+	test("--keystore lists the certificates of a PKCS#12 file, with the sign options that pick one of them") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), null) } returns
+			listOf(cert("First-1@keystore-signer.p12"), cert("Second-2@keystore-signer.p12")).right()
+
+		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath))
+
+		result.stdout shouldContain "AVAILABLE CERTIFICATES (2)"
+		result.stdout shouldContain "Alias      : First-1@keystore-signer.p12"
+		result.stdout shouldContain "Alias      : Second-2@keystore-signer.p12"
+		result.stdout shouldContain "Use 'sign --keystore <file> --certificate <alias>' to sign with a specific " +
+				"certificate."
+		result.statusCode shouldBe 0
+		coVerify(exactly = 1) {
+			signingRepository.listCertificatesFromKeystore(keystore.toPath().toAbsolutePath().toString(), null)
+		}
+		coVerify(exactly = 0) { signingRepository.listAvailableCertificates(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("--json --keystore writes the certificates of the file, with no token warnings and no locked tokens") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), any()) } returns
+			listOf(cert("json-key")).right()
+
+		val result = Omnisign().test(listOf("--json", "certificates", "list", "--keystore", keystore.absolutePath))
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			putJsonArray("certificates") {
+				addJsonObject {
+					put("alias", "json-key")
+					put("subjectDN", "CN=json-key")
+					put("issuerDN", "CN=CA")
+					put("validFrom", "2024-01-01T00:00:00Z")
+					put("validTo", "2027-01-01T00:00:00Z")
+					put("tokenType", "FILE")
+					putJsonArray("keyUsages") { add("digitalSignature") }
+					put("isQualified", JsonNull)
+					put("isQscd", JsonNull)
+				}
+			}
+			putJsonArray("tokenWarnings") {}
+			putJsonArray("lockedTokens") {}
+			put("error", JsonNull)
+		}
+		result.statusCode shouldBe 0
+	}
+
+	test("a file that holds no key says so") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), any()) } returns
+			emptyList<AvailableCertificateInfo>().right()
+
+		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath))
+
+		result.stdout.trim() shouldBe "No certificates found: 'signer.p12' holds no key to sign with."
+		result.statusCode shouldBe 0
+	}
+
+	test("the keystore password comes from OMNISIGN_KEYSTORE_PASSWORD when the command line gives none") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), "env-secret".sensitive()) } returns
+			listOf(cert("env-key")).right()
+
+		val result = Omnisign().test(
+			listOf("certificates", "list", "--keystore", keystore.absolutePath),
+			envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+		)
+
+		result.stdout shouldContain "Alias      : env-key"
+		result.statusCode shouldBe 0
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("a keystore password set both in a variable and in a file is refused before the file is opened") {
+		val result = Omnisign().test(
+			listOf("certificates", "list", "--keystore", keystore.absolutePath),
+			envvars = mapOf(
+				"OMNISIGN_KEYSTORE_PASSWORD" to "env-secret",
+				"OMNISIGN_KEYSTORE_PASSWORD_FILE" to keystore.absolutePath,
+			),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "Failed to list certificates: Both OMNISIGN_KEYSTORE_PASSWORD and " +
+				"OMNISIGN_KEYSTORE_PASSWORD_FILE are set. Set only one of them."
+		coVerify(exactly = 0) { signingRepository.listCertificatesFromKeystore(any(), any()) }
+	}
+
+	test("a --keystore-password that does not open the file fails without asking for another") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), "wrong".sensitive()) } returns
+			SigningError.TokenAccessError(text = LocalizableText.Literal("Keystore password incorrect")).left()
+
+		val result = Omnisign().test(
+			listOf("certificates", "list", "--keystore", keystore.absolutePath, "--keystore-password", "wrong"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Failed to list certificates: Keystore password incorrect"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("a file the empty password does not open is opened with the password a prompt asks for") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), null) } returns
+			SigningError.TokenAccessError(text = LocalizableText.Literal("Keystore password incorrect")).left()
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), "typed".sensitive()) } returns
+			listOf(cert("typed-key")).right()
+		every { passwordCallback.requestPassword(any(), any()) } returns "typed"
+
+		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath))
+
+		result.stdout shouldContain "Alias      : typed-key"
+		result.statusCode shouldBe 0
+		verify(exactly = 1) {
+			passwordCallback.requestPassword("Enter password for keystore signer.p12", "Keystore Password")
+		}
+	}
+
+	test("--no-prompt reports a file the empty password does not open instead of asking for its password") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), null) } returns
+			SigningError.TokenAccessError(text = LocalizableText.Literal("Keystore password incorrect")).left()
+
+		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath, "--no-prompt"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Failed to list certificates: Keystore password incorrect"
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("a cancelled password prompt lists nothing and opens the file no second time") {
+		coEvery { signingRepository.listCertificatesFromKeystore(any(), null) } returns
+			SigningError.TokenAccessError(text = LocalizableText.Literal("Keystore password incorrect")).left()
+		every { passwordCallback.requestPassword(any(), any()) } returns null
+
+		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain LocalizableText.of(MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED).english()
+		coVerify(exactly = 1) { signingRepository.listCertificatesFromKeystore(any(), any()) }
+	}
+
+	test("its help says what it lists, and offers --keystore and --keystore-password") {
+		val help = Omnisign().test(listOf("certificates", "list", "--help")).stdout.replace(Regex("\\s+"), " ")
+
+		help shouldContain "List the certificates available for signing, or with --keystore those of a PKCS#12 file"
+		help shouldContain "-k, --keystore"
+		help shouldContain "--keystore-password"
 	}
 })
 

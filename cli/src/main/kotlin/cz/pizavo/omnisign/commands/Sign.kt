@@ -67,7 +67,9 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 	private val certificate by option(
 		"-c", "--certificate",
 		help = "Certificate alias to use for signing. Run 'omnisign certificates list' to see available aliases. " +
-				"Required unless --keystore is given; with --keystore, selects a certificate within the keystore."
+				"Required unless --keystore is given; with --keystore, selects a certificate within the keystore, " +
+				"and is required when it holds more than one key ('omnisign certificates list --keystore <file>' " +
+				"shows their aliases)."
 	)
 
 	private val keystore by option(
@@ -344,10 +346,10 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		failWith(error, "Configuration Error")
 	}
 
-	private companion object {
+	companion object {
 		/**
-		 * Variable that supplies the keystore password when [keystorePassword] is not given, fixed
-		 * rather than inferred from the command path.
+		 * Variable that supplies the keystore password when [keystorePassword] is not given, here and on
+		 * `certificates list --keystore`, fixed rather than inferred from the command path.
 		 */
 		const val KEYSTORE_PASSWORD_ENVVAR = "OMNISIGN_KEYSTORE_PASSWORD"
 	}

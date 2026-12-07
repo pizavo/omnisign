@@ -164,8 +164,9 @@ alias. When the list holds several, the request has to name one, and is otherwis
 `signingKeystorePath` lets the server sign from a PKCS#12 (`.p12`/`.pfx`) **file** instead of a
 PKCS#11 token/HSM. When set (with `SIGN` enabled), every sign request signs from this keystore, and
 `certificateAliases` selects the entry within it — a request omitting the alias uses the only allowed
-alias, or the keystore's first key when `certificateAliases` isn't set. Its password comes from
-`OMNISIGN_SIGNING_KEYSTORE_PASSWORD` (see [Secrets](#secrets)).
+alias, or, when `certificateAliases` isn't set, the keystore's only key. A request to a keystore that
+holds several keys has to name one, and is otherwise rejected with `400 INVALID_PARAMETERS`. Its
+password comes from `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` (see [Secrets](#secrets)).
 Setting the path without `SIGN` in `allowed`, or pointing it at a missing file, is rejected at
 startup. Leave it unset for a PKCS#11/HSM-backed deployment. The keystore's certificate(s) are also
 surfaced through [`GET /api/v1/certificates`](/server/api/list-certificates) so remote clients can pick the
