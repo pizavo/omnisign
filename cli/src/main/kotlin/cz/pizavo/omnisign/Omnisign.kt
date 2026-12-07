@@ -62,7 +62,8 @@ class Omnisign : CliktCommand(name = "omnisign") {
 	
 	private val json by option(
 		"--json",
-		help = "Emit machine-readable JSON output instead of human-readable text"
+		help = "Emit machine-readable JSON instead of text from sign, timestamp, validate, renew, " +
+				"certificates list and credits"
 	).flag(default = false)
 	
 	private val verbose by option(
@@ -82,7 +83,7 @@ class Omnisign : CliktCommand(name = "omnisign") {
 
 	private val quiet by option(
 		"--quiet",
-		help = "Suppress all informational output; only errors are printed"
+		help = "Leave out the result summary of sign and timestamp, so that they print only warnings and errors"
 	).flag(default = false)
 
 	private val logFile by option(

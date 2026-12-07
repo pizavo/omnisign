@@ -92,17 +92,18 @@ Run `omnisign --help`, or `omnisign <command> --help`, for the full option list 
 
 ## Global flags
 
-Every subcommand inherits these flags from the root `omnisign` command:
+Every subcommand inherits these flags from the root `omnisign` command, though `--json` and `--quiet`
+change the output of only the commands they name:
 
-| Flag                | Description                                                          |
-|---------------------|---------------------------------------------------------------------|
-| `--json`            | Emit machine-readable JSON output instead of human-readable text    |
-| `--verbose`         | Raise logging to INFO on stderr                                     |
-| `--debug`           | Raise logging to DEBUG on stderr (most detail)                     |
-| `--debug-extended`  | Also lower DSS/Apache library loggers to DEBUG (implies `--debug`)  |
-| `--quiet`           | Suppress all informational output; only errors are printed          |
-| `--log-file <path>` | Also write this run's log to a file (appended, in addition to stderr) |
-| `-v, --version`     | Print the application version and exit                              |
+| Flag                | Description                                                                                                                                            |
+|---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list` and `credits`; other commands print text |
+| `--verbose`         | Raise logging to INFO on stderr                                                                                                                        |
+| `--debug`           | Raise logging to DEBUG on stderr (most detail)                                                                                                         |
+| `--debug-extended`  | Also lower DSS/Apache library loggers to DEBUG (implies `--debug`)                                                                                     |
+| `--quiet`           | Leave out the result summary of `sign` and `timestamp`, which then print only warnings and errors; other commands print as usual                       |
+| `--log-file <path>` | Also write this run's log to a file (appended, in addition to stderr)                                                                                  |
+| `-v, --version`     | Print the application version and exit                                                                                                                 |
 
 Even with `--debug-extended`, the request headers and raw traffic of the HTTP client stay out of the
 log, because they can carry the HTTP Basic credentials of a timestamp server.
