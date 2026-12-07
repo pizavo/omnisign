@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import arrow.core.flatMap
 import com.github.ajalt.clikt.parameters.groups.OptionGroup
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -8,7 +9,10 @@ import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.OperationConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TimestampServerOverride
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -106,8 +110,8 @@ class OperationConfigOptions : OptionGroup(
 	
 	/**
 	 * When set, custom trusted lists from the global config are excluded from the
-	 * resolved trusted list set for this operation.  Only profile-level and
-	 * operation-level TLs remain active.  Has no effect when no profile is in use.
+	 * resolved trusted list set for this operation ([resolve]). Only profile-level and
+	 * operation-level TLs remain active, so without a profile no custom trusted list does.
 	 */
 	val noGlobalTls by option(
 		"--no-global-tls",
@@ -177,6 +181,37 @@ class OperationConfigOptions : OptionGroup(
 			disabledEncryptionAlgorithms = disableEncryptionAlgorithm.toSet()
 		)
 	}
+
+	/**
+	 * Resolve the configuration an operation runs with: [global], then [profile], then the overrides these
+	 * options give ([toOperationConfig]), leaving out the global custom trusted lists with [noGlobalTls].
+	 * Every command that takes these options resolves its configuration here, so each option acts the same
+	 * way on all of them.
+	 *
+	 * @param global The global configuration.
+	 * @param profile The profile the operation runs under, or `null` for none.
+	 * @param passwordCallback Used to prompt interactively when [timestampPassword] is [PASSWORD_PROMPT_SENTINEL].
+	 * @param secretReader Reads the password from the environment when [timestampPassword] is not given.
+	 * @param environment Returns the value of a variable: the command context's
+	 *   [readEnvvar][com.github.ajalt.clikt.core.Context.readEnvvar], which an option group cannot reach.
+	 * @return The resolved configuration, or the error that refused the password set in the environment or
+	 *   the configuration the layers make up.
+	 */
+	fun resolve(
+		global: GlobalConfig,
+		profile: ProfileConfig?,
+		passwordCallback: PasswordCallback,
+		secretReader: EnvironmentSecretReader,
+		environment: (String) -> String?,
+	): OperationResult<ResolvedConfig> =
+		toOperationConfig(passwordCallback, secretReader, environment).flatMap { operationConfig ->
+			ResolvedConfig.resolve(
+				global = global,
+				profile = profile,
+				operationOverrides = operationConfig,
+				excludeGlobalTls = noGlobalTls,
+			)
+		}
 
 	companion object {
 		/** Variable that supplies the password when [timestampPassword] is not given, on every command that takes this group. */

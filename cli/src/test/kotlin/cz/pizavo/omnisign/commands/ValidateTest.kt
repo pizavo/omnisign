@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -559,5 +560,44 @@ class ValidateTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
 		parameters.isCaptured shouldBe false
+	}
+
+	test("validate leaves out the global custom trusted lists with --no-global-tls, and only then") {
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					customTrustedLists = listOf(
+						CustomTrustedListConfig(name = "global-test-tl", source = "https://tl.example/global.xml"),
+					),
+				),
+			),
+			profiles = mapOf(
+				"university" to ProfileConfig(
+					name = "university",
+					validation = ValidationConfig(
+						customTrustedLists = listOf(
+							CustomTrustedListConfig(name = "university-tl", source = "https://tl.example/uni.xml"),
+						),
+					),
+				),
+			),
+		).right()
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns sampleReport.right()
+
+		/**
+		 * Validate a document under the profile with the options [extra], and return the names of the custom
+		 * trusted lists the validation was made with.
+		 */
+		fun trustedListsOfRun(vararg extra: String): List<String> {
+			val input = tmpFile("trusted-lists.pdf")
+			val arguments = listOf("validate", "-f", input.absolutePath, "--profile", "university")
+			val result = Omnisign().test(arguments + extra)
+			result.statusCode shouldBe 0
+			return parameters.captured.resolvedConfig.shouldNotBeNull().validation.customTrustedLists.map { it.name }
+		}
+
+		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
+		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
 	}
 })

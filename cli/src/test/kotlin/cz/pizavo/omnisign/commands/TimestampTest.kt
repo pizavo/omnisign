@@ -8,8 +8,10 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileFacts
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -364,5 +366,48 @@ class TimestampTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
 		captured.isCaptured shouldBe false
+	}
+
+	test("timestamp leaves out the global custom trusted lists with --no-global-tls, and only then") {
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					customTrustedLists = listOf(
+						CustomTrustedListConfig(name = "global-test-tl", source = "https://tl.example/global.xml"),
+					),
+				),
+			),
+			profiles = mapOf(
+				"university" to ProfileConfig(
+					name = "university",
+					validation = ValidationConfig(
+						customTrustedLists = listOf(
+							CustomTrustedListConfig(name = "university-tl", source = "https://tl.example/uni.xml"),
+						),
+					),
+				),
+			),
+		).right()
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = "extended.pdf",
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		/**
+		 * Extend a document under the profile with the options [extra], and return the names of the custom
+		 * trusted lists the extension was made with.
+		 */
+		fun trustedListsOfRun(vararg extra: String): List<String> {
+			val input = tmpFile("trusted-lists-input.pdf")
+			val output = tmpFile("trusted-lists-output.pdf")
+			val arguments = listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath)
+			val result = Omnisign().test(arguments + listOf("--profile", "university") + extra)
+			result.statusCode shouldBe 0
+			return captured.captured.resolvedConfig.shouldNotBeNull().validation.customTrustedLists.map { it.name }
+		}
+
+		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
+		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
 	}
 })

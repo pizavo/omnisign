@@ -87,16 +87,9 @@ class Validate : CliktCommand(
 	override fun run(): Unit = runBlocking {
 		val resolvedConfigResult = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
-				configOverrides
-					.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
-					.flatMap { operationConfig ->
-						ResolvedConfig.resolve(
-							global = global,
-							profile = profileConfig,
-							operationOverrides = operationConfig,
-							excludeGlobalTls = configOverrides.noGlobalTls
-						)
-					}
+				configOverrides.resolve(
+					global, profileConfig, passwordCallback, secretReader, currentContext.readEnvvar
+				)
 			}
 		if (resolvedConfigResult.isLeft()) {
 			val error = resolvedConfigResult.leftOrNull()!!

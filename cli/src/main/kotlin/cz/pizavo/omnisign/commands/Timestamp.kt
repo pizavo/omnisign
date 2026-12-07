@@ -20,7 +20,6 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
-import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
@@ -80,15 +79,9 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 	override fun run(): Unit = runBlocking {
 		val resolvedConfigResult = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
-				configOverrides
-					.toOperationConfig(passwordCallback, secretReader, currentContext.readEnvvar)
-					.flatMap { operationConfig ->
-						ResolvedConfig.resolve(
-							global = global,
-							profile = profileConfig,
-							operationOverrides = operationConfig
-						)
-					}
+				configOverrides.resolve(
+					global, profileConfig, passwordCallback, secretReader, currentContext.readEnvvar
+				)
 			}
 		if (resolvedConfigResult.isLeft()) {
 			val error = resolvedConfigResult.leftOrNull()!!
