@@ -316,6 +316,30 @@ class ConfigSetTest : FunSpec({
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
+	test("saves nothing while a TSA option is given and no timestamp server URL is given or stored") {
+		val settings = listOf(
+			listOf("--timestamp-username", "tsa-user"),
+			listOf("--timestamp-timeout", "60000"),
+			listOf("--timestamp-hash-algorithm", "SHA256"),
+			listOf("--timestamp-password", "s3cret"),
+			listOf("--timestamp-url", " "),
+		)
+
+		for (stored in listOf(null, TimestampServerConfig(url = ""))) {
+			coEvery { configRepository.getCurrentConfig() } returns
+				AppConfig(global = GlobalConfig(timestampServer = stored))
+			for (setting in settings) {
+				val result = Omnisign().test(listOf("config", "set") + setting)
+
+				result.statusCode shouldBe 1
+				result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+				result.stderr shouldNotContain "A profile"
+			}
+		}
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
 	test("keeps the stored timestamp server as it is when no TSA option is given") {
 		val stored = TimestampServerConfig(
 			url = "https://tsa.example.com",

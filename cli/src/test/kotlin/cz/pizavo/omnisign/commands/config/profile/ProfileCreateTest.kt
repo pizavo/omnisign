@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -153,12 +154,13 @@ class ProfileCreateTest : FunSpec({
 		profile.timestampServer?.hashAlgorithm shouldBe HashAlgorithm.SHA256
 	}
 
-	test("defaults the timestamp url and timeout when only one TSA option is given") {
-		val profile = createProfile("qualified", "--timestamp-username", "tsa-user")
+	test("defaults the timestamp timeout and hash algorithm when only the URL is given") {
+		val profile = createProfile("qualified", "--timestamp-url", "https://tsa.example.com")
 
-		profile.timestampServer?.url shouldBe ""
+		profile.timestampServer?.url shouldBe "https://tsa.example.com"
 		profile.timestampServer?.timeout shouldBe 30000
-		profile.timestampServer?.username shouldBe "tsa-user"
+		profile.timestampServer?.username shouldBe null
+		profile.timestampServer?.hashAlgorithm shouldBe TimestampServerConfig.DEFAULT_HASH_ALGORITHM
 	}
 
 	test("stores the TSA password in the credential store, never in the profile") {
@@ -308,6 +310,27 @@ class ProfileCreateTest : FunSpec({
 				"--validation-policy selects DEFAULT_ETSI, so nothing was saved. Give only one of them."
 		}
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("refuses TSA options without a URL, which would replace the global timestamp server, and creates nothing") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+		val settings = listOf(
+			listOf("--timestamp-username", "tsa-user"),
+			listOf("--timestamp-timeout", "60000"),
+			listOf("--timestamp-hash-algorithm", "SHA256"),
+			listOf("--timestamp-password", "s3cret"),
+			listOf("--timestamp-url", " "),
+		)
+
+		for (setting in settings) {
+			val result = Omnisign().test(listOf("config", "profile", "create", "acme") + setting)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "no timestamp server URL is set, so nothing was saved"
+			result.stderr shouldContain PROFILE_TIMESTAMP_SERVER_NOTE
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
 	test("carries the algorithm constraint overrides onto the persisted profile") {

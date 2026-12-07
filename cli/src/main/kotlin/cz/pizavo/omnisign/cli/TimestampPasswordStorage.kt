@@ -54,25 +54,39 @@ fun CliktCommand.storeTimestampPassword(
 }
 
 /**
- * Stop the command, having saved nothing, when a timestamp server password would be stored while no timestamp
- * server URL is set: the password is stored for its server ([TimestampServerConfig.credentialKeyFor]), so its key
- * would name none, and setting the URL later would leave the password behind.
+ * Stop the command, having saved nothing, when timestamp server settings would be stored while no timestamp
+ * server URL is set. Saved without one, they would make a timestamp server that every timestamp fails
+ * against, and a profile's timestamp server replaces the global one with all its settings. A password is
+ * stored for its server, moreover ([TimestampServerConfig.credentialKeyFor]), so its key would name none,
+ * and setting the URL later would leave the password behind.
  *
- * [storeTimestampPassword] calls it before it stores a password, and a command calls it before it asks for one
- * given as `-`, so that nobody types a password the command then refuses.
+ * [storeTimestampPassword] calls it before it stores a password, and a command calls it before it builds the
+ * settings it was given, a password given as `-` among them, so that nobody types a password the command then
+ * refuses.
  *
- * @param url The URL of the timestamp server the password would be stored for.
+ * @param url The URL of the timestamp server the settings would be stored for, given or already stored.
+ * @param note A further line on what to do instead, printed after the reason, or `null` for none.
  * @throws ProgramResult with status 1, after printing why and what to do instead, when [url] is blank.
  */
-fun CliktCommand.requireTimestampServerUrl(url: String) {
+fun CliktCommand.requireTimestampServerUrl(url: String, note: String? = null) {
 	if (url.isNotBlank()) return
 	echo(
-		"❌ A timestamp server password is stored for its server, and no timestamp server URL is set, so " +
+		"❌ Timestamp server settings are stored for their server, and no timestamp server URL is set, so " +
 				"nothing was saved. Give the URL with --timestamp-url, in the same command or an earlier one.",
 		err = true
 	)
+	note?.let { echo(it, err = true) }
 	throw ProgramResult(1)
 }
+
+/**
+ * The [requireTimestampServerUrl] note of the profile commands: a profile with timestamp server settings of
+ * its own uses them instead of the global timestamp server, all of them, so even a profile that only needs
+ * another username or timeout names the server's URL too.
+ */
+const val PROFILE_TIMESTAMP_SERVER_NOTE: String =
+	"A profile with timestamp server settings of its own uses them instead of the global timestamp server, so " +
+			"give its URL too, even if it is the global one's, or leave them out to use the global server."
 
 /**
  * Warn, after a save, that the timestamp server password [before] named is no longer used, because the saved
