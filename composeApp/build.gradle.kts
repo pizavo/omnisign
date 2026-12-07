@@ -4,6 +4,7 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.util.Properties
 
 /**
  * Resolves the platform-native crash-dump directory at Gradle evaluation time.
@@ -286,6 +287,16 @@ val linuxMenuGroup = "Utility"
 /** Maintainer recorded in the DEB control file. */
 val debMaintainer = "pizavo@gmail.com"
 
+/** The jpackage properties file of the PDF association every installer registers. */
+val pdfAssociationFile: File = file("file-associations/pdf.properties")
+
+/**
+ * The PDF association [pdfAssociationFile] describes, for Compose's own `fileAssociation` DSL. The macOS
+ * packages need it there: Compose writes the app's `Info.plist` itself, and declares in it only the
+ * document types that DSL names.
+ */
+val pdfAssociation = Properties().apply { pdfAssociationFile.reader().use { load(it) } }
+
 /** Licence identifier recorded in the RPM spec. */
 val rpmLicenseType = "AGPL-3.0-or-later"
 
@@ -360,6 +371,11 @@ compose.desktop {
 				dockName = "OmniSign"
 				bundleID = "cz.pizavo.omnisign.desktop"
 				appCategory = "public.app-category.utilities"
+				fileAssociation(
+					mimeType = pdfAssociation.getProperty("mime-type"),
+					extension = pdfAssociation.getProperty("extension"),
+					description = pdfAssociation.getProperty("description"),
+				)
 			}
 		}
 	}
@@ -373,6 +389,11 @@ compose.desktop {
  * jpackage rejects installer-only options such as `--about-url` when `--type app-image` is used.
  * The Linux installers are not configured here at all — they are built by [LinuxInstallerTask],
  * which owns its whole argument list.
+ *
+ * The PDF association goes the same way, to the Windows installers alone. On macOS, Compose builds
+ * the DMG and the PKG from an app image whose `Info.plist` it writes itself, declaring only the
+ * document types of its own `fileAssociation` DSL, so the `macOS` block declares the association
+ * there, from [pdfAssociation].
  *
  * On Windows every jpackage task additionally has [AbstractJPackageTask.packageDescription]
  * rewritten to the package name. jpackage stamps `--description` into the launcher
@@ -396,12 +417,10 @@ afterEvaluate {
 
 		if (name.contains("AppImage", ignoreCase = true) || name.contains("Distributable", ignoreCase = true)) return@configureEach
 
-		freeArgs.addAll(
-			"--about-url", appAboutUrl,
-			"--file-associations", project.file("file-associations/pdf.properties").absolutePath,
-		)
+		freeArgs.addAll("--about-url", appAboutUrl)
 		if (name.contains("Msi", ignoreCase = true) || name.contains("Exe", ignoreCase = true)) {
 			freeArgs.addAll(
+				"--file-associations", pdfAssociationFile.absolutePath,
 				"--win-help-url", appAboutUrl,
 				"--win-update-url", "https://github.com/pizavo/omnisign/releases",
 			)
