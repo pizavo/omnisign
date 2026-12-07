@@ -138,7 +138,9 @@ once rather than stopping at the first:
 `config tl build create` is the only command that creates a draft, and it is the only place the
 scheme-level fields can be entered — the remaining subcommands edit the providers and services of
 a draft that already exists. Run `create` first, then use `tsp add` and `service add` to fill in
-or amend the rest non-interactively.
+or amend the rest non-interactively. `create` refuses the name of a draft that exists, so that it
+never replaces a draft and its providers; to enter the scheme-level fields again, `delete` the draft
+and run `create` once more.
 :::
 
 The wizard saves the draft once the scheme questions are answered, and each provider once its
