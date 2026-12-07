@@ -162,6 +162,13 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun noCertificateFoundForAlias(alias: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS, alias))
 
+		/**
+		 * The PKCS#12 file holds more than one key, and no alias names the one to sign with, which is refused
+		 * rather than guessed at.
+		 */
+		fun keystoreCertificateRequired(): InvalidParameters =
+			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED))
+
 		/** Remote (server-delegated) signing failed. */
 		fun remoteSigningFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_REMOTE_SIGNING_FAILED), details, cause)

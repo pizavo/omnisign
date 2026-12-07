@@ -293,7 +293,8 @@ operations:
   # File signing keystore. Set this when the server signs with a PKCS#12 (.p12/.pfx) file rather
   # than a PKCS#11 token/HSM. When set (and SIGN enabled), every sign request signs from this
   # keystore, and certificateAliases selects the entry within it (a request omitting the alias uses
-  # the only allowed alias, or the keystore's first key when certificateAliases is not set). The
+  # the only allowed alias, or, when certificateAliases is not set, the keystore's only key; a
+  # keystore that holds several keys needs the alias, 400 INVALID_PARAMETERS otherwise). The
   # password is env-var ONLY — OMNISIGN_SIGNING_KEYSTORE_PASSWORD, required when this is set —
   # never in YAML, mirroring the TLS keystore. Setting a path while SIGN is not enabled is rejected
   # at startup. Leave unset for a PKCS#11/HSM-backed deployment.

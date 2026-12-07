@@ -75,7 +75,8 @@ import org.koin.ktor.ext.inject
  * `403 CERTIFICATE_NOT_ALLOWED`. A request naming none signs with the only allowed alias, or is
  * rejected with `400 MISSING_CERTIFICATE_ALIAS` when several are allowed, so the server never falls
  * back to whichever key it happens to find first. Without the list, a request naming no alias signs
- * with the first key found.
+ * with the first key of a discovered token, or with the only key of the signing keystore, and is
+ * rejected with `400 INVALID_PARAMETERS` when that keystore holds several.
  * When [OperationsConfig.signingKeystorePath][cz.pizavo.omnisign.config.OperationsConfig.signingKeystorePath]
  * is set, the server signs from that file PKCS#12 keystore (its password sourced from
  * `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`) instead of a discovered PKCS#11 token; `certificateAlias`

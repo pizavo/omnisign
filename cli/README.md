@@ -149,7 +149,7 @@ command that takes the option:
 | Variable                      | Option                                                      |
 |-------------------------------|-------------------------------------------------------------|
 | `OMNISIGN_TIMESTAMP_PASSWORD` | `--timestamp-password` on `sign`, `timestamp` and `validate` |
-| `OMNISIGN_KEYSTORE_PASSWORD`  | `--keystore-password` on `sign`                             |
+| `OMNISIGN_KEYSTORE_PASSWORD`  | `--keystore-password` on `sign` and `certificates list`     |
 
 Explicit command-line options always take precedence over environment variables. A secret from the
 environment is used exactly as it is set, so `-` prompts only on the command line.
@@ -331,7 +331,7 @@ omnisign sign -f <input> -o <output> [options]
 |-------------------------------|----------------------------------------------------------------------------------------------|
 | `-f, --file <path>`           | **(Required)** Path to the input PDF                                                         |
 | `-o, --output <path>`         | **(Required)** Path for the signed output PDF; it may be the input PDF, but not the keystore or the image file |
-| `-c, --certificate <alias>`   | Certificate alias to sign with (see `certificates list`); optional with `--keystore`         |
+| `-c, --certificate <alias>`   | Certificate alias to sign with (see `certificates list`); with `--keystore`, needed only when it holds more than one key |
 | `-k, --keystore <path>`       | Sign with a PKCS#12 (`.p12`/`.pfx`) keystore file instead of a discovered token              |
 | `--keystore-password <pass>`  | Password for `--keystore` (in-memory only); `-` prompts, or set `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |
 | `-r, --reason <text>`         | Reason for signing (embedded in the signature)                                               |
@@ -465,12 +465,16 @@ omnisign algorithms encryption list
 #### `certificates list`
 
 Lists the certificates available for signing from PKCS#11 hardware tokens, the Windows Certificate Store and the
-macOS Keychain. A PKCS#12 file (`.p12`/`.pfx`) is not listed: pass it to `sign --keystore` instead.
+macOS Keychain. A PKCS#12 file (`.p12`/`.pfx`) is not discovered; `--keystore <file>` lists its certificates
+instead, and `--keystore-password` takes its password as on `sign`.
 
-The **alias** shown here is the value to pass to `sign --certificate <alias>`.
+The **alias** shown here is the value to pass to `sign --certificate <alias>`, together with the same
+`--keystore <file>` for a certificate of a PKCS#12 file. `sign --keystore` needs it when the file holds more
+than one key.
 
 ```shell
 omnisign certificates list
+omnisign certificates list --keystore signer.p12
 ```
 
 ---

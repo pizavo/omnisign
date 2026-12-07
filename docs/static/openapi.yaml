@@ -172,7 +172,10 @@ paths:
                   description: >
                     Signing certificate alias. When the server has a `certificateAliases` allow-list,
                     the alias must be on it. Leaving it out signs with the only listed alias, and is
-                    rejected with `MISSING_CERTIFICATE_ALIAS` when the list holds several.
+                    rejected with `MISSING_CERTIFICATE_ALIAS` when the list holds several. Without
+                    the list, a server that signs from a keystore signs with its only key, and
+                    rejects a request that leaves the alias out with `INVALID_PARAMETERS` when the
+                    keystore holds several.
                 hashAlgorithm:
                   allOf:
                     - $ref: '#/components/schemas/HashAlgorithm'
@@ -234,7 +237,8 @@ paths:
                 format: binary
         '400':
           description: >
-            Missing file, no certificate alias although the server allows several, malformed
+            Missing file, no certificate alias although the server allows several or its
+            keystore holds several keys (`INVALID_PARAMETERS`), malformed
             (non-PDF) document, an invalid algorithm name, more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
@@ -252,6 +256,8 @@ paths:
                   value: { error: LEVEL_REQUIRES_TIMESTAMP, message: "Signing at PADES_BASELINE_LTA embeds an RFC 3161 timestamp, which noTimestamp asks to leave out. Request PADES_BASELINE_B to sign without a timestamp, or drop noTimestamp." }
                 missingCertificateAlias:
                   value: { error: MISSING_CERTIFICATE_ALIAS, message: "Multipart field 'certificateAlias' is required: this server signs only with the certificates on its allowed list, which GET /api/v1/certificates returns" }
+                keystoreCertificateRequired:
+                  value: { error: INVALID_PARAMETERS, message: "The PKCS#12 file holds more than one key, so the alias of the certificate to sign with is required" }
                 malformed:
                   value: { error: MALFORMED_DOCUMENT, message: "The upload is not a valid PDF" }
         '401':
