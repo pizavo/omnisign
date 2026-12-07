@@ -254,6 +254,48 @@ class ValidateTest : FunSpec({
 		result.statusCode shouldBe 1
 	}
 
+	test("validate refuses a --report-out that names the document or the policy, and leaves both as they were") {
+		val document = tmpFile("report-over-document.pdf").apply { writeText("signed") }
+		val policy = tmpFile("report-over-policy.xml").apply { writeText("policy") }
+		val validation = listOf("validate", "-f", document.absolutePath, "-p", policy.absolutePath)
+
+		listOf(document to "--file", policy to "--policy").forEach { (target, option) ->
+			val result = Omnisign().test(validation + listOf("--report-out", target.absolutePath))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "--report-out names the same file as $option, so the report would overwrite it."
+		}
+		document.readText() shouldBe "signed"
+		policy.readText() shouldBe "policy"
+		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == document.name }) }
+	}
+
+	test("validate --json reports a --report-out that names the document as JSON, with every key") {
+		val document = tmpFile("report-over-document-json.pdf").apply { writeText("signed") }
+
+		val result = Omnisign().test(
+			listOf("--json", "validate", "-f", document.absolutePath, "--report-out", document.absolutePath)
+		)
+
+		result.statusCode shouldBe 1
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("report", JsonNull)
+			put("rawReportPath", JsonNull)
+			putJsonObject("error") {
+				put(
+					"message",
+					"--report-out names the same file as --file, so the report would overwrite it. " +
+							"Choose another path for --report-out.",
+				)
+				put("details", JsonNull)
+				put("cause", JsonNull)
+			}
+		}
+		document.readText() shouldBe "signed"
+		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == document.name }) }
+	}
+
 	test("validate --json gives the verdict in the exit status too") {
 		val input = tmpFile("invalid2.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns invalidReport.right()

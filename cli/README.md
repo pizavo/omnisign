@@ -208,7 +208,7 @@ omnisign validate -f <file> [options]
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
 | `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
 | `-d, --detailed`           | Show detailed output including DSS IDs, key usages, timestamp IDs, and resolved configuration                                        |
-| `--report-out <path>`      | Write the raw DSS validation report to this file                                                                                     |
+| `--report-out <path>`      | Write the raw DSS validation report to this file, which must be neither the PDF nor the policy file                                  |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
 Supports all [config overrides](#config-overrides) except `-H`, `-E` and `-L`, which only `sign` takes.
@@ -330,7 +330,7 @@ omnisign sign -f <input> -o <output> [options]
 | Option                        | Description                                                                                  |
 |-------------------------------|----------------------------------------------------------------------------------------------|
 | `-f, --file <path>`           | **(Required)** Path to the input PDF                                                         |
-| `-o, --output <path>`         | **(Required)** Path for the signed output PDF                                                |
+| `-o, --output <path>`         | **(Required)** Path for the signed output PDF; it may be the input PDF, but not the keystore or the image file |
 | `-c, --certificate <alias>`   | Certificate alias to sign with (see `certificates list`); optional with `--keystore`         |
 | `-k, --keystore <path>`       | Sign with a PKCS#12 (`.p12`/`.pfx`) keystore file instead of a discovered token              |
 | `--keystore-password <pass>`  | Password for `--keystore` (in-memory only); `-` prompts, or set `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |

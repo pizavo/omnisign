@@ -18,7 +18,7 @@ omnisign validate -f <file> [options]
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
 | `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
 | `-d, --detailed`           | Expand every certificate in a chain into its full parsed dump (all fields and extensions), and append a `── Configuration ──` block showing the resolved policy, revocation, EU LOTL and trusted-list settings |
-| `--report-out <path>`      | Write the raw DSS validation report to this file                                                                                     |
+| `--report-out <path>`      | Write the raw DSS validation report to this file, which must be neither the PDF nor the policy file                                  |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
 All [config overrides](../configuration/config-overrides) are supported except `-H`, `-E` and `-L`,

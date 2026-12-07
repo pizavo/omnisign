@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.cli.json.JsonSigningResult
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
+import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.cli.resolveSecretOption
 import cz.pizavo.omnisign.cli.writeOutputFile
@@ -165,6 +166,12 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 						"so it cannot be combined with --signature-level $requestedLevel."
 			)
 		}
+		overwrittenInput(outputFile, mapOf("--keystore" to keystore, "--vis-image" to visImage))?.let { input ->
+			failWithUsageError(
+				"--output names the same file as $input, so the signed PDF would overwrite it. " +
+						"Choose another path for --output."
+			)
+		}
 		val visibleSignatureParameters = buildVisibleSignatureParameters()
 
 		val resolvedConfig = configRepository.profileForRun(profile)
@@ -303,8 +310,8 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 	}
 
 	/**
-	 * End the command with status 1 because its options are incomplete, after printing [message]:
-	 * as a JSON result with `--json`, or on stderr otherwise.
+	 * End the command with status 1 because its options are incomplete or cannot be used together,
+	 * after printing [message]: as a JSON result with `--json`, or on stderr otherwise.
 	 *
 	 * @throws ProgramResult with status 1, always.
 	 */

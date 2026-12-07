@@ -287,6 +287,59 @@ class SignTest : FunSpec({
 		result.stderr shouldContain "Specify the signing key"
 	}
 
+	test("sign refuses an output that names the keystore or the image, and leaves both as they were") {
+		val captured = signsSuccessfully()
+		val keystore = tmpFile("clash-signer.p12").apply { writeText("keystore") }
+		val image = tmpFile("clash-logo.png").apply { writeText("image") }
+		val input = tmpFile("clash-input.pdf")
+		val signing = listOf("sign", "-k", keystore.absolutePath, "--vis-image", image.absolutePath)
+
+		listOf(keystore to "--keystore", image to "--vis-image").forEach { (target, option) ->
+			val result = Omnisign().test(signing + listOf("-f", input.absolutePath, "-o", target.absolutePath))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "--output names the same file as $option, so the signed PDF would overwrite it."
+		}
+		keystore.readText() shouldBe "keystore"
+		image.readText() shouldBe "image"
+		captured.isCaptured shouldBe false
+	}
+
+	test("sign --json reports an output that names the keystore as JSON, and leaves the keystore as it was") {
+		val captured = signsSuccessfully()
+		val keystore = tmpFile("clash-json.p12").apply { writeText("keystore") }
+		val input = tmpFile("clash-json.pdf")
+
+		val result = Omnisign().test(
+			listOf("--json", "sign", "-k", keystore.absolutePath, "-f", input.absolutePath, "-o", keystore.absolutePath)
+		)
+
+		result.statusCode shouldBe 1
+		result.stdout shouldContain "\"success\":false"
+		result.stdout shouldContain "--output names the same file as --keystore, so the signed PDF would overwrite it."
+		keystore.readText() shouldBe "keystore"
+		captured.isCaptured shouldBe false
+	}
+
+	test("sign may write the signed PDF over its input") {
+		val input = tmpFile("in-place.pdf").apply { writeText("unsigned") }
+		val captured = slot<SigningParameters>()
+		coEvery { signingRepository.signDocument(capture(captured)) } returns SigningResult(
+			outputBytes = "signed".encodeToByteArray(),
+			outputName = input.name,
+			signatureId = "sig-in-place",
+			signatureLevel = "PAdES-BASELINE-B",
+		).right()
+
+		val result = Omnisign().test(
+			listOf("sign", "-c", "my-cert", "-f", input.absolutePath, "-o", input.absolutePath)
+		)
+
+		result.statusCode shouldBe 0
+		captured.captured.inputBytes.decodeToString() shouldBe "unsigned"
+		input.readText() shouldBe "signed"
+	}
+
 	test("sign with --keystore passes the keystore file to the signer and needs no --certificate") {
 		val input = tmpFile("ks-input.pdf")
 		val output = tmpFile("ks-output.pdf")

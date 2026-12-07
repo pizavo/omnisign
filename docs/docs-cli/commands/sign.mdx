@@ -15,7 +15,7 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | Option                      | Description                                                         |
 |-----------------------------|---------------------------------------------------------------------|
 | `-f, --file <path>`         | **(Required)** Path to the input PDF                                |
-| `-o, --output <path>`       | **(Required)** Path for the signed output PDF                       |
+| `-o, --output <path>`       | **(Required)** Path for the signed output PDF; it may be the input PDF, but not the keystore or the image file |
 | `-c, --certificate <alias>` | Certificate alias to use (see `certificates list`). Required unless `--keystore` is given                  |
 | `-k, --keystore <path>` | Sign with a PKCS#12 (`.p12`/`.pfx`) keystore file instead of a discovered token |
 | `--keystore-password <pw>` | Password for `--keystore` (in-memory, never persisted). `-` prompts with hidden input; omit to be prompted only if the keystore is protected. Env: `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |

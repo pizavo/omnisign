@@ -15,10 +15,12 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonValidationResult
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
+import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
@@ -85,6 +87,12 @@ class Validate : CliktCommand(
 		"Validate a signed PDF document"
 
 	override fun run(): Unit = runBlocking {
+		overwrittenInput(reportOut, mapOf("--file" to file, "--policy" to policy))?.let { input ->
+			failWithUsageError(
+				"--report-out names the same file as $input, so the report would overwrite it. " +
+						"Choose another path for --report-out."
+			)
+		}
 		val resolvedConfigResult = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
 				configOverrides.resolve(
@@ -138,6 +146,21 @@ class Validate : CliktCommand(
 				exitStatusOf(report).takeIf { it != 0 }?.let { throw ProgramResult(it) }
 			}
 		)
+	}
+
+	/**
+	 * End the command with status 1 because its options cannot be used together, after printing [message]: as a
+	 * JSON result with `--json`, or on stderr otherwise.
+	 *
+	 * @throws ProgramResult with status 1, always.
+	 */
+	private fun failWithUsageError(message: String): Nothing {
+		if (output.json) {
+			echo(cliJson.encodeToString(JsonValidationResult(success = false, error = JsonError(message = message))))
+		} else {
+			echo("❌ $message", err = true)
+		}
+		throw ProgramResult(1)
 	}
 
 	/**
