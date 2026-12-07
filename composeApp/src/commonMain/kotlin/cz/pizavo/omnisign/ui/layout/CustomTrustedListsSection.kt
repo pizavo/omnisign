@@ -31,8 +31,10 @@ import cz.pizavo.omnisign.lumo.components.Tooltip
 import cz.pizavo.omnisign.lumo.components.TooltipBox
 import cz.pizavo.omnisign.lumo.components.rememberTooltipState
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
+import cz.pizavo.omnisign.ui.platform.isReadableCertificateFile
 import cz.pizavo.omnisign.ui.platform.isWebPlatform
 import cz.pizavo.omnisign.ui.platform.platformFilePath
+import cz.pizavo.omnisign.ui.platform.trustedListSourceUri
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
@@ -174,9 +176,11 @@ private fun TrustedListRow(
  * Inline form for adding a new custom trusted list source.
  *
  * Provides a name field, a source URL/path field, and an optional signing certificate
- * path field with a file picker. A warning is shown when the source does not start with
- * `https://` or `file:///`. On submission, the [onAdd] callback receives a constructed
- * [CustomTrustedListConfig].
+ * path field with a file picker. A warning is shown while the source is a URL fetched without
+ * TLS, over `http:`, `ftp:` or `ldap:`. On submission, an absolute file path is stored as its `file:`
+ * URI, as the CLI stores one, and the [onAdd] callback receives the constructed
+ * [CustomTrustedListConfig]. A source DSS could not load, or a signing certificate that is not a
+ * readable file named by its absolute path, is reported through [onError] instead.
  *
  * @param onAdd Called with the new [CustomTrustedListConfig] on successful validation.
  * @param error Human-readable error message from the last failed attempt, or `null`.
@@ -243,9 +247,10 @@ private fun TrustedListAddForm(
 		)
 	}
 
-	val sourceWarning = source.isNotBlank() &&
-			!source.startsWith("https://") &&
-			!source.startsWith("file:///")
+	val sourceWarning = trustedListSourceUri(source.trim())
+			?.let { !it.startsWith("https://") && !it.startsWith("file:") } == true
+	val invalidSourceMessage = stringResource(Res.string.customtl_source_invalid)
+	val unreadableCertMessage = stringResource(Res.string.customtl_cert_unreadable, signingCertPath.trim())
 
 	if (sourceWarning) {
 		Spacer(modifier = Modifier.height(4.dp))
@@ -308,20 +313,24 @@ private fun TrustedListAddForm(
 			variant = ButtonVariant.PrimaryOutlined,
 			enabled = name.isNotBlank() && source.isNotBlank(),
 			onClick = {
-				val trimmedName = name.trim()
-				val trimmedSource = source.trim()
 				val trimmedCert = signingCertPath.trim().ifBlank { null }
-
-				onAdd(
-					CustomTrustedListConfig(
-						name = trimmedName,
-						source = trimmedSource,
-						signingCertPath = trimmedCert,
-					)
-				)
-				name = ""
-				source = ""
-				signingCertPath = ""
+				val sourceUri = trustedListSourceUri(source.trim())
+				when {
+					sourceUri == null -> onError(invalidSourceMessage)
+					trimmedCert != null && !isReadableCertificateFile(trimmedCert) -> onError(unreadableCertMessage)
+					else -> {
+						onAdd(
+							CustomTrustedListConfig(
+								name = name.trim(),
+								source = sourceUri,
+								signingCertPath = trimmedCert,
+							)
+						)
+						name = ""
+						source = ""
+						signingCertPath = ""
+					}
+				}
 			},
 		)
 	}
