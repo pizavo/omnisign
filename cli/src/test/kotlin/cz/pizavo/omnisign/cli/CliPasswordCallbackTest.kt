@@ -13,9 +13,9 @@ import java.io.InputStream
 import java.nio.charset.Charset
 
 /**
- * Verifies that [CliPasswordCallback] asks on stderr and leaves stdout alone, and that it reads the answer through the
- * JDK's console where there is one, with the terminal's echo off where stdin is a terminal without one, and as a plain
- * line where stdin is not a terminal.
+ * Verifies that [CliPasswordCallback] lets the JDK's console ask and read where there is one, and otherwise asks on
+ * stderr and leaves stdout alone, reading the answer with the terminal's echo off where stdin is a terminal and as a
+ * plain line where it is not.
  *
  * The test of the callback made for the CLI's own terminal replaces `System.in`, and runs only where the test JVM has
  * no console, which the callback would read instead.
@@ -57,7 +57,7 @@ class CliPasswordCallbackTest : FunSpec({
 	fun callback(
 		recorder: TerminalRecorder,
 		input: InputStream,
-		readConsolePassword: (() -> CharArray?)? = null,
+		readConsolePassword: ((String) -> CharArray?)? = null,
 		echo: StdinEcho = noTerminal,
 		terminalCharset: Charset = Charsets.UTF_8,
 	) = CliPasswordCallback(Terminal(terminalInterface = recorder), readConsolePassword, echo, input, terminalCharset)
@@ -84,17 +84,23 @@ class CliPasswordCallbackTest : FunSpec({
 		callback(TerminalRecorder(), "1234".byteInputStream()).requestPassword("PIN", "PIN") shouldBe "1234"
 	}
 
-	test("where the JDK provides a console, the answer is read through it, and its characters are wiped") {
+	test("where the JDK provides a console, it shows the prompt and reads the answer, whose characters are wiped") {
 		val recorder = TerminalRecorder()
 		val input = "wrong\n".byteInputStream()
 		val events = mutableListOf<String>()
+		val prompts = mutableListOf<String>()
 		val chars = "s3cret".toCharArray()
-		val callback = callback(recorder, input, readConsolePassword = { chars }, echo = recordingEcho(events))
+		val console: (String) -> CharArray? = { prompt ->
+			prompts += prompt
+			chars
+		}
+		val callback = callback(recorder, input, readConsolePassword = console, echo = recordingEcho(events))
 		callback.requestPassword("Password", "Password") shouldBe "s3cret"
+		prompts shouldContainExactly listOf("Password: ")
 		chars.concatToString() shouldBe "      "
 		input.read() shouldBe 'w'.code
 		events.shouldBeEmpty()
-		recorder.stderr() shouldBe "Password: "
+		recorder.output() shouldBe ""
 	}
 
 	test("a console that reaches the end of its input cancels") {
@@ -152,5 +158,20 @@ class CliPasswordCallbackTest : FunSpec({
 		val input = "Řeřicha\n".toByteArray(Charset.defaultCharset()).inputStream()
 		val callback = callback(TerminalRecorder(), input, terminalCharset = ibm852)
 		callback.requestPassword("Password", "Password") shouldBe "Řeřicha"
+	}
+
+	test("a terminal's charset is the one that stdin.encoding names, or the default charset where it is unsupported") {
+		val original = System.getProperty("stdin.encoding")
+		try {
+			System.setProperty("stdin.encoding", "IBM852")
+			stdinCharset() shouldBe ibm852
+			System.setProperty("stdin.encoding", "x-no-such-charset")
+			stdinCharset() shouldBe Charset.defaultCharset()
+		} finally {
+			when (original) {
+				null -> System.clearProperty("stdin.encoding")
+				else -> System.setProperty("stdin.encoding", original)
+			}
+		}
 	}
 })

@@ -127,9 +127,10 @@ with `>` as well. Before you do either with the CLI's output, set
 
 ## Password and PIN prompts
 
-The CLI asks for a password or a PIN on stderr, so the prompt shows on the terminal and stays out
-of the output when stdout goes to a file or another program, as in
-`omnisign --json sign -c "Card cert" -f in.pdf -o out.pdf | jq .`. What you type stays hidden
-whenever stdin is a terminal, also when stdout is redirected. When stdin is not a terminal, the CLI
-reads the answer as the next line of its input.
+When stdin and stdout are both a terminal, the CLI asks for a password or a PIN on the terminal.
+When stdout goes to a file or another program, as in
+`omnisign --json sign -c "Card cert" -f in.pdf -o out.pdf | jq .`, it asks on stderr instead, so
+the prompt stays out of the output. On Linux, macOS and Windows, what you type stays hidden whenever
+stdin is a terminal, also when stdout is redirected. When stdin is not a terminal, the CLI reads the
+answer as the next line of its input.
 
