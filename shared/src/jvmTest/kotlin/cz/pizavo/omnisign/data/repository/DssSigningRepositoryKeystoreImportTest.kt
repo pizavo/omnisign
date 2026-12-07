@@ -264,7 +264,6 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 				inputBytes = plainPdf(),
 				inputName = "input.pdf",
 				keystoreFile = pair.absolutePath,
-				keystorePassword = Sensitive(password),
 				addTimestamp = false,
 				resolvedConfig = config,
 			)
@@ -272,7 +271,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 
 		error.shouldBeInstanceOf<SigningError.InvalidParameters>().text shouldBe
 			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_CERT_REQUIRED)
-		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
 	}
 
 	test("without an alias, a file that holds a single key signs with it") {
