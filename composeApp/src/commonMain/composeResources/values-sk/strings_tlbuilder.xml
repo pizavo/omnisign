@@ -39,11 +39,11 @@
 	<string name="tlbuilder_validation_scheme_operator">Názov prevádzkovateľa schémy je povinný.</string>
 	<string name="tlbuilder_validation_tsp_required">Vyžaduje sa aspoň jeden poskytovateľ dôveryhodných služieb.</string>
 	<string name="tlbuilder_validation_tsp_name">TSP #%1$s: názov je povinný.</string>
-	<string name="tlbuilder_validation_tsp_service">TSP \'%1$s\': vyžaduje sa aspoň jedna služba.</string>
-	<string name="tlbuilder_validation_service_name">TSP \'%1$s\', služba #%2$s: názov je povinný.</string>
-	<string name="tlbuilder_validation_service_type">TSP \'%1$s\', služba \'%2$s\': identifikátor typu je povinný.</string>
-	<string name="tlbuilder_validation_service_status">TSP \'%1$s\', služba \'%2$s\': stav je povinný.</string>
-	<string name="tlbuilder_validation_service_cert">TSP \'%1$s\', služba \'%2$s\': cesta k certifikátu je povinná.</string>
+	<string name="tlbuilder_validation_tsp_service">TSP '%1$s': vyžaduje sa aspoň jedna služba.</string>
+	<string name="tlbuilder_validation_service_name">TSP '%1$s', služba #%2$s: názov je povinný.</string>
+	<string name="tlbuilder_validation_service_type">TSP '%1$s', služba '%2$s': identifikátor typu je povinný.</string>
+	<string name="tlbuilder_validation_service_status">TSP '%1$s', služba '%2$s': stav je povinný.</string>
+	<string name="tlbuilder_validation_service_cert">TSP '%1$s', služba '%2$s': cesta k certifikátu je povinná.</string>
 	<string name="tlbuilder_tsp_fallback_name">TSP #%1$s</string>
 	<plurals name="tlbuilder_service_count">
 		<item quantity="one">(%1$s služba)</item>

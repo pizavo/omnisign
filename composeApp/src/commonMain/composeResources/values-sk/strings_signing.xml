@@ -41,7 +41,7 @@
 	</plurals>
 	<string name="signing_cert_valid_until">platný do %1$s</string>
 	<string name="signing_cert_valid_until_source">%1$s; %2$s</string>
-	<string name="signing_timestamping_intro_profile">Profil \"%1$s\" vyžaduje PAdES %2$s, ktorý vkladá dôveryhodnú časovú pečiatku.</string>
+	<string name="signing_timestamping_intro_profile">Profil "%1$s" vyžaduje PAdES %2$s, ktorý vkladá dôveryhodnú časovú pečiatku.</string>
 	<string name="signing_timestamping_intro_no_profile">Nakonfigurovaná úroveň podpisu PAdES %1$s vkladá dôveryhodnú časovú pečiatku.</string>
 	<string name="signing_timestamping_body">%1$s Tento server má časové pečiatkovanie zakázané, takže dokáže vytvárať iba základné podpisy (B-B). Podpísanie tu by vynechalo požadovanú časovú pečiatku.</string>
 	<string name="signing_rescan_none">Opätovné prehľadanie dokončené – nezistili sa žiadne tokeny PKCS#11</string>

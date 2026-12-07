@@ -28,7 +28,7 @@
 	<string name="signing_cert_not_qualified_tooltip">The certificate does not carry QCStatements indicating eIDAS qualification.</string>
 	<string name="signing_no_tokens_detected">No tokens detected.</string>
 	<string name="signing_no_tokens_hint_smartcard">Insert a smart card to load its certificates, or use the import button to load a PKCS#12 file.</string>
-	<string name="signing_no_tokens_hint_library">If your PKCS#11 token isn\'t picked up automatically, add its library path under Global Settings → PKCS#11 Libraries.</string>
+	<string name="signing_no_tokens_hint_library">If your PKCS#11 token isn't picked up automatically, add its library path under Global Settings → PKCS#11 Libraries.</string>
 	<string name="signing_show_diagnostic_info">Show diagnostic info</string>
 	<string name="signing_timestamping_unavailable">Timestamping unavailable</string>
 	<string name="signing_timestamping_select_profile">Select a profile that does not require a timestamp, or ask the server administrator to enable the timestamping operation.</string>
@@ -40,7 +40,7 @@
 	</plurals>
 	<string name="signing_cert_valid_until">valid until %1$s</string>
 	<string name="signing_cert_valid_until_source">%1$s; %2$s</string>
-	<string name="signing_timestamping_intro_profile">The profile \"%1$s\" requires PAdES %2$s, which embeds a trusted timestamp.</string>
+	<string name="signing_timestamping_intro_profile">The profile "%1$s" requires PAdES %2$s, which embeds a trusted timestamp.</string>
 	<string name="signing_timestamping_intro_no_profile">The configured signature level PAdES %1$s embeds a trusted timestamp.</string>
 	<string name="signing_timestamping_body">%1$s This server has timestamping disabled, so it can only produce basic (B-B) signatures. Signing here would drop the required timestamp.</string>
 	<string name="signing_rescan_none">Rescan complete — no PKCS#11 tokens detected</string>
