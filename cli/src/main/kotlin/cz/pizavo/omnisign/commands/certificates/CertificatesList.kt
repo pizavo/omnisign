@@ -76,7 +76,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 	 */
 	private fun printTokenWarnings(result: CertificateDiscoveryResult) {
 		result.tokenWarnings.forEach { warning ->
-			echo("⚠️  Could not read token '${warning.tokenName}': ${warning.message}", err = true)
+			echo("⚠️  Could not read token '${warning.tokenName}': ${warning.message.english()}", err = true)
 			warning.details?.let { echo("   └─ $it", err = true) }
 		}
 	}

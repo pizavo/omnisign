@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
@@ -16,6 +17,7 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
@@ -83,17 +85,30 @@ class CertificatesListTest : FunSpec({
 		result.statusCode shouldBe 0
 	}
 
-	test("token warnings are shown on stderr") {
+	test("token warnings show the text of their message on stderr, and their details where there are some") {
 		coEvery { signingRepository.listAvailableCertificates() } returns CertificateDiscoveryResult(
 			certificates = listOf(cert("ok")),
 			tokenWarnings = listOf(
-				TokenDiscoveryWarning("t1", "Smart Card", LocalizableText.Literal("Access denied"))
+				TokenDiscoveryWarning("t1", "Smart Card", LocalizableText.Literal("Access denied")),
+				TokenDiscoveryWarning(
+					"t2",
+					"eToken",
+					LocalizableText.Keyed(MessageKey.SIGNING_LOAD_CERTS_FROM_TOKEN_FAILED, listOf("eToken")),
+					"CKR_TOKEN_NOT_PRESENT",
+				),
 			),
 		).right()
 
 		val result = Omnisign().test(listOf("certificates", "list"))
 
-		result.stderr shouldContain "Smart Card"
+		val warnings = result.stderr.lines()
+			.filter { "Could not read token " in it || "└─" in it }
+			.map { it.substringAfter("Could not read token ").trim() }
+		warnings shouldContainExactly listOf(
+			"'Smart Card': Access denied",
+			"'eToken': Failed to load certificates from token 'eToken'",
+			"└─ CKR_TOKEN_NOT_PRESENT",
+		)
 		result.statusCode shouldBe 0
 	}
 
