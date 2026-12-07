@@ -46,6 +46,7 @@ global settings alone; `config profile use none` clears the active profile.
 | `--timestamp-timeout <ms>`                     | TSA request timeout in milliseconds                          |
 | `--timestamp-hash-algorithm <alg>`             | [Hash algorithm of timestamp requests](overview#timestamp-hash-algorithm) (default `SHA512`) |
 | `--validation-policy <type>`                   | Validation policy type                                       |
+| `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects               |
 | `--algo-expiration-level <level>`              | Algorithm expiration severity                                |
 | `--algo-expiration-level-after-update <level>` | Algorithm expiration severity after policy update date       |
 | `--algo-expiry-override <ALG[:SIZE]=DATE>`     | Per-algorithm expiration override (repeatable)               |
@@ -61,6 +62,12 @@ store does not keep the password, the command saves no profile — see the [Over
 for one key-size entry, and refuses a date that is not written as `YYYY-MM-DD` in the same way — see
 [Expiration date overrides](overview#expiration-date-overrides).
 
+A profile that selects `CUSTOM_FILE` validates against its own policy file, given with
+`--validation-policy-file` and stored as an absolute path, or else against the global configuration's
+(see [Custom validation policy](overview#custom-validation-policy)). `create` and `edit` refuse
+`CUSTOM_FILE` while neither names a file, and a policy file given with another policy, or in `edit`
+with `--clear-validation-policy`; they save nothing then.
+
 `edit` additionally supports `--enable-hash-algorithm`, `--enable-encryption-algorithm`,
 and the following `--clear-*` flags to unset individual fields:
 
@@ -71,7 +78,7 @@ and the following `--clear-*` flags to unset individual fields:
 | `--clear-encryption-algorithm`  | Fall back to the global encryption algorithm                |
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
-| `--clear-validation-policy`     | Fall back to the global validation policy                   |
+| `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
 | `--clear-algo-constraints`      | Reset all algorithm constraint overrides to defaults        |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 

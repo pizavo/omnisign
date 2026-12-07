@@ -8,17 +8,21 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
+import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -34,8 +38,14 @@ import kotlin.time.Clock
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
  * never written to the plain-text config file.
+ *
+ * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
+ * that policy. The custom policy without a file, given here or set in the global configuration, and
+ * the file with another policy stop the command before anything is saved or stored
+ * ([requireUsableValidationPolicy]).
  */
 class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
+	private val configRepository: ConfigRepository by inject()
 	private val manageProfile: ManageProfileUseCase by inject()
 	private val credentialStore: CredentialStore by inject()
 	private val passwordCallback: PasswordCallback by inject()
@@ -72,6 +82,11 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		"--validation-policy",
 		help = "Validation policy type override"
 	).enum<ValidationPolicyType>()
+	private val validationPolicyFile by option(
+		"--validation-policy-file",
+		help = "Validation policy XML file of the ${ValidationPolicyType.CUSTOM_FILE} policy, which it selects; " +
+				"stored as an absolute path"
+	).path(mustExist = true, canBeDir = false, mustBeReadable = true)
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
 		help = "Algorithm expiration severity (${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
@@ -109,7 +124,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 				hashAlgorithm != null || encryptionAlgorithm != null || signatureLevel != null ||
 				timestampUrl != null || timestampUsername != null ||
 				timestampPassword != null || timestampTimeout != null || timestampHashAlgorithm != null ||
-				validationPolicy != null ||
+				validationPolicy != null || validationPolicyFile != null ||
 				algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
 				algoExpiryOverride.isNotEmpty() ||
 				disableHashAlgorithm.isNotEmpty() || disableEncryptionAlgorithm.isNotEmpty()
@@ -126,6 +141,9 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 			throw ProgramResult(1)
 		}
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
+		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
+			configRepository.getCurrentConfig().global.validation.customPolicyPath
+		}
 		val tsConfig = buildTimestampConfig()
 		val profile = ProfileConfig(
 			name = name,
@@ -136,7 +154,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 			timestampServer = tsConfig,
 			disabledHashAlgorithms = disableHashAlgorithm.toSet(),
 			disabledEncryptionAlgorithms = disableEncryptionAlgorithm.toSet(),
-			validation = buildValidation()
+			validation = buildValidation(selectedPolicy)
 		)
 		manageProfile.upsert(profile).fold(
 			ifLeft = { failWith(it, "Failed to save profile") },
@@ -147,17 +165,19 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	}
 	
 	/**
-	 * Build a [ValidationConfig] when any validation-related option is supplied.
+	 * Build a [ValidationConfig] when any validation-related option is supplied, with [policy], the
+	 * validation policy the options select ([requireUsableValidationPolicy]), and the policy file given.
 	 * Returns null when no validation options are provided, so the profile inherits global settings.
 	 */
-	private fun buildValidation(): ValidationConfig? {
+	private fun buildValidation(policy: ValidationPolicyType?): ValidationConfig? {
 		val hasAlgoConstraints = algoExpirationLevel != null ||
 				algoExpirationLevelAfterUpdate != null || algoExpiryOverride.isNotEmpty()
-		if (validationPolicy == null && !hasAlgoConstraints) return null
+		if (policy == null && !hasAlgoConstraints) return null
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val base = AlgorithmConstraintsConfig()
 		return ValidationConfig(
-			policyType = validationPolicy,
+			policyType = policy,
+			customPolicyPath = validationPolicyFile?.toStoredPath(),
 			algorithmConstraints = if (hasAlgoConstraints) base.copy(
 				expirationLevel = algoExpirationLevel,
 				expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate,

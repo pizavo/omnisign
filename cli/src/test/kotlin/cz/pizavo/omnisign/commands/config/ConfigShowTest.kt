@@ -37,7 +37,8 @@ import org.koin.dsl.module
  * names the DSS default it will fall back to, an unset validation setting names the built-in value it
  * falls back to, and a profile's unset validation policy reads as inherited. Collapsing the two would
  * let a user believe they had configured something they had not — and this command is where they
- * would go to check.
+ * would go to check. For the same reason, the policy file of the custom validation policy is printed
+ * wherever one is set, and only there.
  */
 class ConfigShowTest : FunSpec({
 
@@ -160,6 +161,7 @@ class ConfigShowTest : FunSpec({
 		output shouldContain "Check revocation       : default (true)"
 		output shouldContain "Validation policy      : default (${ValidationPolicyType.DEFAULT_ETSI})"
 		output shouldContain "Use EU LOTL            : default (true)"
+		output shouldNotContain "Validation policy file"
 	}
 
 	test("prints the validation settings the global configuration sets without the default marker") {
@@ -194,6 +196,27 @@ class ConfigShowTest : FunSpec({
 
 		output shouldContain "Val policy     : inherit"
 		output shouldContain "Algo expiry    : FAIL"
+		output shouldNotContain "Policy file"
+	}
+
+	test("prints the policy file the global configuration and a profile set for the custom validation policy") {
+		coEvery { getConfig() } returns AppConfig(
+			global = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/global.xml")),
+			profiles = mapOf(
+				"strict" to ProfileConfig(
+					name = "strict",
+					validation = ValidationConfig(
+						policyType = ValidationPolicyType.CUSTOM_FILE,
+						customPolicyPath = "/policies/strict.xml",
+					),
+				),
+			),
+		).right()
+
+		val output = Omnisign().test(listOf("config", "show")).stdout
+
+		output shouldContain "Validation policy file : /policies/global.xml"
+		output shouldContain "Policy file    : /policies/strict.xml"
 	}
 
 	test("reports a load failure and exits non-zero") {

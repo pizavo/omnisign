@@ -4,8 +4,11 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
@@ -15,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -49,9 +53,14 @@ import org.koin.dsl.module
  *
  * Every refusal and failure exits with status 1, so a script never takes an edit that saved nothing
  * for one that did.
+ *
+ * The custom validation policy is saved only with a policy file to validate against: the one given
+ * as `--validation-policy-file` and stored absolute, the profile's own, or the global configuration's.
+ * A policy file given with `--clear-validation-policy`, which would drop it, is refused.
  */
 class ProfileEditTest : FunSpec({
 
+	val configRepository: ConfigRepository = mockk()
 	val manageProfile: ManageProfileUseCase = mockk()
 	val credentialStore: CredentialStore = mockk(relaxed = true)
 	val passwordCallback: PasswordCallback = mockk(relaxed = true)
@@ -59,6 +68,7 @@ class ProfileEditTest : FunSpec({
 	extension(
 		KoinExtension(
 			module {
+				single { configRepository }
 				single { manageProfile }
 				single { credentialStore }
 				single { passwordCallback }
@@ -68,7 +78,8 @@ class ProfileEditTest : FunSpec({
 	)
 
 	beforeTest {
-		clearMocks(manageProfile, credentialStore, passwordCallback)
+		clearMocks(configRepository, manageProfile, credentialStore, passwordCallback)
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
 	}
@@ -395,6 +406,78 @@ class ProfileEditTest : FunSpec({
 		val updated = editProfile("--validation-policy", "DEFAULT_ETSI", base = existing.copy(validation = null))
 
 		updated.validation shouldBe ValidationConfig(policyType = ValidationPolicyType.DEFAULT_ETSI)
+	}
+
+	test("--validation-policy-file stores the file as an absolute path, selects the custom policy and keeps the rest") {
+		val base = existing.copy(validation = existing.validation?.copy(policyType = ValidationPolicyType.DEFAULT_ETSI))
+
+		withRelativeFile("policy.xml") { typed, stored ->
+			val updated = editProfile("--validation-policy-file", typed, base = base)
+
+			updated.validation shouldBe base.validation?.copy(
+				policyType = ValidationPolicyType.CUSTOM_FILE,
+				customPolicyPath = stored,
+			)
+		}
+	}
+
+	test("--validation-policy CUSTOM_FILE validates against the profile's own policy file") {
+		val base = existing.copy(
+			validation = ValidationConfig(
+				policyType = ValidationPolicyType.DEFAULT_ETSI,
+				customPolicyPath = "/policies/profile.xml",
+			),
+		)
+
+		val updated = editProfile("--validation-policy", "CUSTOM_FILE", base = base)
+
+		updated.validation shouldBe ValidationConfig(
+			policyType = ValidationPolicyType.CUSTOM_FILE,
+			customPolicyPath = "/policies/profile.xml",
+		)
+	}
+
+	test("--validation-policy CUSTOM_FILE validates against the global policy file when the profile has none") {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/global.xml")),
+		)
+
+		val updated = editProfile("--validation-policy", "CUSTOM_FILE", base = existing.copy(validation = null))
+
+		updated.validation shouldBe ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE)
+	}
+
+	test("refuses the custom policy while neither the profile nor the global configuration sets a policy file") {
+		coEvery { manageProfile.get(existing.name) } returns existing.copy(validation = null).right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--validation-policy", "CUSTOM_FILE")
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ The CUSTOM_FILE policy validates against a policy file, and none is set, " +
+			"so nothing was saved. Give the file with --validation-policy-file."
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("refuses --clear-validation-policy together with --validation-policy-file, and saves nothing") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		withRelativeFile("policy.xml") { typed, _ ->
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "edit", existing.name,
+					"--clear-validation-policy", "--validation-policy-file", typed,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ --clear-validation-policy removes the profile's policy file, and " +
+				"--validation-policy-file sets one, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
 	test("merges a new expiry override onto the existing ones") {

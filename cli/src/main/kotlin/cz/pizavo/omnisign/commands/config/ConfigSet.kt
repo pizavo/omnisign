@@ -6,12 +6,15 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
+import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -33,6 +36,10 @@ import kotlin.time.Clock
  * The TSA password is stored in the OS-native credential store (keychain) and
  * never written to the plain-text config file. It is stored before the configuration is saved, and a
  * password the store does not keep stops the command with nothing saved.
+ *
+ * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
+ * that policy. The custom policy without a file, given here or stored, and the file with another
+ * policy stop the command before anything is saved or stored ([requireUsableValidationPolicy]).
  */
 class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -85,6 +92,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		"--validation-policy",
 		help = "Default validation policy (${ValidationPolicyType.entries.joinToString { it.name }})"
 	).enum<ValidationPolicyType>()
+	
+	private val validationPolicyFile by option(
+		"--validation-policy-file",
+		help = "Validation policy XML file of the ${ValidationPolicyType.CUSTOM_FILE} policy, which it selects; " +
+				"stored as an absolute path"
+	).path(mustExist = true, canBeDir = false, mustBeReadable = true)
 	
 	private val checkRevocation by option(
 		"--check-revocation",
@@ -154,8 +167,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	override fun run(): Unit = runBlocking {
 		if (listOf(
 				hashAlgorithm, encryptionAlgorithm, signatureLevel, timestampUrl, timestampUsername,
-				timestampPassword, timestampTimeout, timestampHashAlgorithm, validationPolicy, checkRevocation, useEuLotl,
-				algoExpirationLevel, algoExpirationLevelAfterUpdate, pkcs11ProbeTimeout,
+				timestampPassword, timestampTimeout, timestampHashAlgorithm, validationPolicy, validationPolicyFile,
+				checkRevocation, useEuLotl, algoExpirationLevel, algoExpirationLevelAfterUpdate, pkcs11ProbeTimeout,
 				trustedListRefreshInterval
 			)
 				.all { it == null } && algoExpiryOverride.isEmpty()
@@ -166,7 +179,11 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			return@runBlocking
 		}
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
-		val storedTimestampServer = configRepository.getCurrentConfig().global.timestampServer
+		val stored = configRepository.getCurrentConfig().global
+		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
+			stored.validation.customPolicyPath
+		}
+		val storedTimestampServer = stored.timestampServer
 		val updatedTimestampServer = buildTimestampConfig(storedTimestampServer)
 
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
@@ -185,7 +202,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				trustedListRefreshIntervalHours = trustedListRefreshInterval?.toLong()?.coerceAtLeast(1)
 					?: trustedListRefreshIntervalHours,
 				validation = validation.copy(
-					policyType = validationPolicy ?: validation.policyType,
+					policyType = selectedPolicy ?: validation.policyType,
+					customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
 					checkRevocation = checkRevocation?.toBooleanStrictOrNull() ?: validation.checkRevocation,
 					useEuLotl = useEuLotl?.toBooleanStrictOrNull() ?: validation.useEuLotl,
 					algorithmConstraints = validation.algorithmConstraints.copy(
