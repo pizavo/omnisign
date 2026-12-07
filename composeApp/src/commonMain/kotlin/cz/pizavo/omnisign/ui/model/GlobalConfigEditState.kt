@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
 import kotlinx.datetime.LocalDate
 
 /**
@@ -228,6 +229,15 @@ data class GlobalConfigEditState(
 		get() = !isSchedulerHourValid || !isSchedulerMinuteValid
 
 	/**
+	 * Whether the [schedulerLogFile] is blank or an absolute path ([isBlankOrAbsoluteFilePath]). A
+	 * scheduled run does not start in a folder the user chooses (on Windows it starts in `System32`), so
+	 * a relative log file would not be where the user looks for it, and on Windows the task could not
+	 * open it and would never start OmniSign.
+	 */
+	val isSchedulerLogFileValid: Boolean
+		get() = isBlankOrAbsoluteFilePath(schedulerLogFile)
+
+	/**
 	 * Whether a save writes a timestamp server: its section is on and names a URL. A save with the
 	 * section off, or without a URL, leaves the timestamp server out of the configuration.
 	 */
@@ -299,7 +309,8 @@ data class GlobalConfigEditState(
 
 	/**
 	 * The error a save reports for the first field whose value is out of its range, or `null` when
-	 * every field can be saved as entered. The staleness threshold counts only while its warning is
+	 * every field can be saved as entered. A scheduler log file that is not an absolute path counts as
+	 * out of range ([isSchedulerLogFileValid]). The staleness threshold counts only while its warning is
 	 * on, as the field is hidden otherwise. A TSA password entered without a username counts too,
 	 * while the timestamp server section is on: the credential store keeps the password under a key
 	 * that names the username, so a save would otherwise drop it without a word.
@@ -307,6 +318,7 @@ data class GlobalConfigEditState(
 	val invalidFieldError: SettingsError?
 		get() = when {
 			hasSchedulerTimeError -> SettingsError.SchedulerTimeInvalid
+			!isSchedulerLogFileValid -> SettingsError.SchedulerLogFileNotAbsolute
 			!isPkcs11ProbeTimeoutValid -> SettingsError.Pkcs11ProbeTimeoutInvalid
 			!isTrustedListRefreshIntervalValid -> SettingsError.TrustedListRefreshIntervalInvalid
 			stalenessNotificationEnabled && !isStalenessThresholdDaysValid -> SettingsError.StalenessThresholdInvalid

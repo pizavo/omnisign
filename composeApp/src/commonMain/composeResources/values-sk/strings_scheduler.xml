@@ -9,6 +9,7 @@
 	<string name="scheduler_hour_label">Hodina (0–23)</string>
 	<string name="scheduler_minute_label">Minúta (0–59)</string>
 	<string name="scheduler_log_file_placeholder">/home/user/.local/state/omnisign/renew.log</string>
+	<string name="scheduler_log_file_placeholder_windows">C:\\Users\\user\\AppData\\Local\\omnisign\\renew.log</string>
 	<string name="scheduler_hour_range_error">Hodina musí byť 0–23.</string>
 	<string name="scheduler_minute_range_error">Minúta musí byť 0–59.</string>
 	<string name="scheduler_no_jobs_hint">Nie sú nakonfigurované žiadne úlohy obnovy – plánovač sa pri uložení odinštaluje.</string>

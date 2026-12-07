@@ -12,3 +12,8 @@ actual fun isLinuxPlatform(): Boolean =
  */
 actual fun isWebPlatform(): Boolean = false
 
+/**
+ * JVM implementation — returns `true` when the host OS is Windows.
+ */
+actual fun isWindowsPlatform(): Boolean = System.getProperty("os.name").lowercase().contains("win")
+

@@ -46,6 +46,7 @@
 	<string name="settings_error_pkcs11_probe_timeout_invalid">The PKCS#11 probe timeout must be a whole number of seconds from 1 to 120.</string>
 	<string name="settings_error_tl_refresh_interval_invalid">The trusted list refresh interval must be a whole number of hours from 1 to 2,147,483,647.</string>
 	<string name="settings_error_staleness_threshold_invalid">The days before a stalled renewal is reported must be a whole number, 1 or more.</string>
+	<string name="settings_error_scheduler_log_file_not_absolute">The scheduler log file must be an absolute path, as a scheduled run does not start in a folder of your choosing.</string>
 	<string name="settings_error_tsa_password_needs_username">A timestamp server password is stored under its username, so enter the username or clear the password.</string>
 	<string name="settings_error_tsa_password_not_kept">The timestamp server password cannot be stored: no system credential store is available, so it would be lost when OmniSign closes. Clear the password to save the other settings. On Linux, the credential store is a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC; after starting one, restart OmniSign.</string>
 	<string name="settings_error_reason_unknown">unknown error</string>

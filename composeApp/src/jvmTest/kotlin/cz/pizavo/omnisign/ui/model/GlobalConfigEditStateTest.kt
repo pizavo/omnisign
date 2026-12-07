@@ -19,6 +19,8 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.datetime.LocalDate
+import kotlin.io.path.Path
+import kotlin.io.path.absolutePathString
 import kotlin.time.Instant
 
 /**
@@ -528,6 +530,19 @@ class GlobalConfigEditStateTest : FunSpec({
 	test("invalidFieldError takes a username of spaces only for none when a TSA password is entered") {
 		GlobalConfigEditState(timestampEnabled = true, timestampUsername = "   ", timestampPassword = Sensitive("secret"))
 			.invalidFieldError shouldBe SettingsError.TsaPasswordNeedsUsername
+	}
+
+	test("invalidFieldError refuses a scheduler log file that is not an absolute path, after the scheduler time") {
+		val valid = GlobalConfigEditState()
+		val absolute = Path("renew.log").absolutePathString()
+
+		valid.copy(schedulerLogFile = "renew.log").invalidFieldError shouldBe SettingsError.SchedulerLogFileNotAbsolute
+		valid.copy(schedulerLogFile = "logs/renew.log", pkcs11ProbeTimeout = "0").invalidFieldError shouldBe
+				SettingsError.SchedulerLogFileNotAbsolute
+		valid.copy(schedulerHour = "24", schedulerLogFile = "renew.log").invalidFieldError shouldBe
+				SettingsError.SchedulerTimeInvalid
+		valid.copy(schedulerLogFile = " $absolute ").invalidFieldError.shouldBeNull()
+		valid.copy(schedulerLogFile = "  ").invalidFieldError.shouldBeNull()
 	}
 })
 

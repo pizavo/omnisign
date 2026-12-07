@@ -107,8 +107,10 @@ When extending to B-LTA, OmniSign may show a **renewal job offer** dialog. You c
 
 - **Assign to an existing job** — select a configured renewal job from the dropdown.
 - **Create a new job** — define a new renewal job with a name, buffer days, an optional profile, an
-  optional log file, and a **Desktop notifications** checkbox. The glob pattern is not editable here:
-  the job is created with the saved output file as its single pattern.
+  optional log file, and a **Desktop notifications** checkbox. As in Settings, the buffer days must be
+  a whole number greater than zero and the log file, if any, an absolute path; until they are,
+  **Create & assign** stays unavailable. The glob pattern is not editable here: the job is created
+  with the saved output file as its single pattern.
 
 The offer appears only when you ticked **Add to renewal job**, the result is B-LTA, and the saved file
 is not already covered by an existing job's glob patterns. If it is already covered, it is renewed by
