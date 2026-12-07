@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.data.service.RenewalNotifier
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
+import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
@@ -180,7 +181,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 						RenewFileStatus.Status.CONFIG_ERROR -> "❌"
 					}
 					val label = when (f.status) {
-						RenewFileStatus.Status.RENEWED -> "[RENEWED] ${f.path}"
+						RenewFileStatus.Status.RENEWED -> "${f.reason.renewedTag()} ${f.path}"
 						RenewFileStatus.Status.SKIPPED -> "[SKIP]  ${f.path} — ${f.message ?: "nothing due yet"}"
 						RenewFileStatus.Status.SKIPPED_BY_POLICY -> "[SKIP]  ${f.path} — ${f.message}"
 						RenewFileStatus.Status.DRY_RUN -> "[DRY-RUN] ${f.path} — would be extended"

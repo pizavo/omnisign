@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.data.service.RenewalNotifier
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewJobResult
+import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
@@ -92,6 +93,37 @@ class RenewTest : FunSpec({
 		result.output shouldContain "Checked : 2"
 		result.output shouldContain "Renewed : 1"
 		result.statusCode shouldBe 0
+	}
+
+	test("tags each renewed file by the step it took, as the job log does") {
+		val renewed = mapOf(
+			"/tmp/signed.pdf" to RenewalReason.BELOW_LT,
+			"/tmp/stale.pdf" to RenewalReason.LT_REFRESH_NEEDED,
+			"/tmp/unsealed.pdf" to RenewalReason.LT_NOT_SEALED,
+			"/tmp/aging.pdf" to RenewalReason.TIMESTAMP_EXPIRING,
+			"/tmp/weak.pdf" to RenewalReason.ALGORITHM_WEAKENING,
+		)
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns RenewBatchResult(
+			checked = renewed.size, renewed = renewed.size,
+			jobs = listOf(
+				RenewJobResult(
+					name = "archive",
+					renewed = renewed.size,
+					files = renewed.map { (path, reason) ->
+						RenewFileStatus(path, RenewFileStatus.Status.RENEWED, reason = reason)
+					},
+				)
+			),
+		)
+
+		val result = Omnisign().test(listOf("renew"))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "[PROMOTED] /tmp/signed.pdf"
+		result.stdout shouldContain "[REFRESHED] /tmp/stale.pdf"
+		result.stdout shouldContain "[PROMOTED] /tmp/unsealed.pdf"
+		result.stdout shouldContain "[RENEWED] /tmp/aging.pdf"
+		result.stdout shouldContain "[RENEWED] /tmp/weak.pdf"
 	}
 
 	test("errors in renewal result in exit code 1") {
