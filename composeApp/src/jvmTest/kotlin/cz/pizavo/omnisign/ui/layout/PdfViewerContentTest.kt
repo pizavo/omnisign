@@ -8,6 +8,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -20,6 +23,8 @@ import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.pdfviewer_next_page
+import omnisign.composeapp.generated.resources.pdfviewer_page_of_description
+import omnisign.composeapp.generated.resources.pdfviewer_page_render_failed
 import omnisign.composeapp.generated.resources.pdfviewer_zoom_in
 import omnisign.composeapp.generated.resources.pdfviewer_zoom_out
 import org.apache.pdfbox.pdmodel.PDDocument
@@ -29,8 +34,9 @@ import org.jetbrains.compose.resources.getString
 import java.io.ByteArrayOutputStream
 
 /**
- * UI tests for [PdfViewerContent]'s navigation bar: a file name too long for the bar is cut short, and the zoom and
- * page buttons keep their full width and keep working.
+ * UI tests for [PdfViewerContent]: a file name too long for the navigation bar is cut short, and the zoom and page
+ * buttons keep their full width and keep working; the page is laid out as wide as it is rendered; and a page that
+ * cannot be rendered shows a message in its place.
  */
 @OptIn(ExperimentalTestApi::class)
 class PdfViewerContentTest : FunSpec({
@@ -108,5 +114,52 @@ class PdfViewerContentTest : FunSpec({
 		}
 
 		pagesTurned shouldBe 1
+	}
+
+	test("the page is laid out as wide as the viewer has it rendered") {
+		val description = getString(Res.string.pdfviewer_page_of_description, 1, 2)
+		runComposeUiTest {
+			setContent {
+				Box(Modifier.size(500.dp, 400.dp)) {
+					PdfViewerContent(
+						state = stateNamed("a.pdf").copy(zoomLevel = 2f),
+						onPreviousPage = {},
+						onNextPage = {},
+						onZoomIn = {},
+						onZoomOut = {},
+						onResetZoom = {},
+					)
+				}
+			}
+			waitUntil(timeoutMillis = 10_000) {
+				onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+			}
+
+			val screen = density
+			val shown = onNodeWithContentDescription(description).getUnclippedBoundsInRoot().width
+			shown shouldBe with(screen) { shownPageWidthPx(zoomLevel = 2f, density = screen).toDp() }
+		}
+	}
+
+	test("a page that cannot be rendered shows a message in its place, under the file name") {
+		val failed = getString(Res.string.pdfviewer_page_render_failed)
+		val broken = PdfDocumentInfo("broken.pdf", "not a PDF".encodeToByteArray(), pageCount = 1)
+		runComposeUiTest {
+			setContent {
+				Box(Modifier.size(500.dp, 400.dp)) {
+					PdfViewerContent(
+						state = PdfViewerState(document = broken),
+						onPreviousPage = {},
+						onNextPage = {},
+						onZoomIn = {},
+						onZoomOut = {},
+						onResetZoom = {},
+					)
+				}
+			}
+			waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(failed).fetchSemanticsNodes().isNotEmpty() }
+
+			onNodeWithText("broken.pdf").assertExists()
+		}
 	}
 })

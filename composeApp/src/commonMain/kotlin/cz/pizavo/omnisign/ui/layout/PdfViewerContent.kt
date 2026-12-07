@@ -16,7 +16,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.branding.PRODUCT_NAME
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -28,6 +30,7 @@ import cz.pizavo.omnisign.ui.branding.LocalOrganizationName
 import cz.pizavo.omnisign.ui.branding.LocalServerOrganizationName
 import cz.pizavo.omnisign.ui.branding.organizationChainLabel
 import cz.pizavo.omnisign.ui.model.PdfViewerState
+import cz.pizavo.omnisign.ui.platform.PdfPageBitmap
 import cz.pizavo.omnisign.ui.platform.rememberPdfPageBitmap
 import kotlin.math.roundToInt
 import omnisign.composeapp.generated.resources.*
@@ -43,16 +46,23 @@ import org.jetbrains.compose.resources.stringResource
 private val BASE_MAX_WIDTH = 900.dp
 
 /**
- * Base render scale (DPI multiplier) passed to [rememberPdfPageBitmap].
- * Multiplied by [PdfViewerState.zoomLevel] so higher zoom yields sharper
- * bitmaps, capped at [MAX_RENDER_SCALE] to avoid excessive memory usage.
+ * Space left between the page and either side of its [BASE_MAX_WIDTH] × [PdfViewerState.zoomLevel] slot.
  */
-private const val BASE_RENDER_SCALE = 2f
+private val PAGE_HORIZONTAL_PADDING = 16.dp
 
 /**
- * Maximum render scale sent to the platform renderer regardless of zoom.
+ * Returns the width, in pixels of a screen of [density], that the page fills at [zoomLevel]: its
+ * [BASE_MAX_WIDTH] × [zoomLevel] slot less [PAGE_HORIZONTAL_PADDING] on either side.
+ *
+ * [PdfViewerContent] has the page rendered at this width, so its bitmap is as sharp as the screen shows it and
+ * no larger, whatever the page's size on paper.
+ *
+ * @param zoomLevel The zoom multiplier, 1 for 100 %.
+ * @param density The density of the screen the page is shown on.
+ * @return The page's width in pixels.
  */
-private const val MAX_RENDER_SCALE = 6f
+internal fun shownPageWidthPx(zoomLevel: Float, density: Density): Int =
+    with(density) { (BASE_MAX_WIDTH * zoomLevel - PAGE_HORIZONTAL_PADDING * 2).roundToPx() }
 
 /**
  * Main PDF viewer content rendered inside [IslandContentCard].
@@ -65,6 +75,10 @@ private const val MAX_RENDER_SCALE = 6f
  * so the image never stretches uncontrollably on large screens. When the
  * zoomed width exceeds the available space, the view becomes horizontally
  * scrollable.
+ *
+ * The page is rendered at the width it fills on the screen ([shownPageWidthPx]),
+ * so its bitmap follows what is shown, not the page's size on paper. A page that
+ * cannot be rendered shows a message in its place.
  *
  * @param state Current [PdfViewerState] from the view model.
  * @param onPreviousPage Callback to navigate to the previous page.
@@ -92,14 +106,13 @@ fun PdfViewerContent(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        val renderScale = (BASE_RENDER_SCALE * state.zoomLevel).coerceAtMost(MAX_RENDER_SCALE)
-        val bitmap = rememberPdfPageBitmap(
+        val page = rememberPdfPageBitmap(
             pdfData = document.data,
             pageIndex = state.currentPage,
-            scale = renderScale,
+            widthPx = shownPageWidthPx(state.zoomLevel, LocalDensity.current),
         )
 
-        if (bitmap != null) {
+        if (page is PdfPageBitmap.Rendered) {
             val verticalScrollState = rememberScrollState()
             val horizontalScrollState = rememberScrollState()
             Box(
@@ -113,11 +126,11 @@ fun PdfViewerContent(
                 Surface(
                     modifier = Modifier
                         .widthIn(max = BASE_MAX_WIDTH * state.zoomLevel)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = PAGE_HORIZONTAL_PADDING, vertical = 8.dp),
                     shadowElevation = 4.dp,
                 ) {
                     Image(
-                        bitmap = bitmap,
+                        bitmap = page.bitmap,
                         contentDescription = stringResource(
                             Res.string.pdfviewer_page_of_description,
                             state.currentPage + 1,
@@ -134,7 +147,13 @@ fun PdfViewerContent(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(Res.string.pdfviewer_rendering_page),
+                    text = stringResource(
+                        if (page == PdfPageBitmap.Failed) {
+                            Res.string.pdfviewer_page_render_failed
+                        } else {
+                            Res.string.pdfviewer_rendering_page
+                        },
+                    ),
                     style = LumoTheme.typography.body1,
                     color = LumoTheme.colors.textSecondary,
                 )

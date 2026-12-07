@@ -11,6 +11,21 @@ export function getPageCount(bytes) {
     }
 }
 
+export function getPageSize(bytes, pageIndex) {
+    const doc = mupdf.Document.openDocument(bytes, "application/pdf");
+    try {
+        const page = doc.loadPage(pageIndex);
+        try {
+            const [x0, y0, x1, y1] = page.getBounds();
+            return new Float64Array([x1 - x0, y1 - y0]);
+        } finally {
+            page.destroy();
+        }
+    } finally {
+        doc.destroy();
+    }
+}
+
 export function renderPagePng(bytes, pageIndex, scale) {
     const doc = mupdf.Document.openDocument(bytes, "application/pdf");
     try {

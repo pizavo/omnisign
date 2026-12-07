@@ -2,6 +2,7 @@
 
 package cz.pizavo.omnisign.ui.platform
 
+import org.khronos.webgl.Float64Array
 import org.khronos.webgl.Uint8Array
 import org.khronos.webgl.get
 import org.khronos.webgl.set
@@ -44,10 +45,23 @@ external object MuPdfShim {
     fun getPageCount(bytes: Uint8Array): Int
 
     /**
+     * Returns the size of the page at [pageIndex] (zero-based), in points, as MuPDF
+     * renders it: its crop box, turned by its rotation.
+     *
+     * Opens a transient `Document → Page` chain and destroys both handles before
+     * returning.
+     *
+     * @param bytes Raw PDF bytes.
+     * @param pageIndex Zero-based page index.
+     * @return The page's width and height, in that order.
+     */
+    fun getPageSize(bytes: Uint8Array, pageIndex: Int): Float64Array
+
+    /**
      * Renders the page at [pageIndex] (zero-based) to PNG bytes at the
-     * requested [scale], where `scale = 2.0` corresponds to 144 DPI
-     * (matching the JVM default in
-     * [rememberPdfPageBitmap][cz.pizavo.omnisign.ui.platform.rememberPdfPageBitmap]).
+     * requested [scale], where `scale = 1.0` corresponds to 72 DPI;
+     * [rememberPdfPageBitmap][cz.pizavo.omnisign.ui.platform.rememberPdfPageBitmap]
+     * takes it from [pageRenderScale][cz.pizavo.omnisign.ui.platform.pageRenderScale].
      *
      * Opens a transient `Document → Page → Pixmap` chain, encodes the pixmap
      * to PNG, and destroys every intermediate handle before returning.
