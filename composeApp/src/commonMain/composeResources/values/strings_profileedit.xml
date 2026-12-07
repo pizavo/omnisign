@@ -10,7 +10,7 @@
 	<string name="profileedit_description_placeholder">Optional profile description</string>
 	<string name="profileedit_algorithms_timestamps_section">Algorithms &amp; Timestamps</string>
 	<string name="profileedit_timestamp_overrides_section">Timestamp level overrides</string>
-	<string name="profileedit_archival_required_by_profile">Required by this profile\'s archival timestamp (B-LTA)</string>
+	<string name="profileedit_archival_required_by_profile">Required by this profile's archival timestamp (B-LTA)</string>
 	<string name="profileedit_archival_required_by_global">Required by global archival timestamp setting (B-LTA)</string>
 	<string name="profileedit_timestamp_server_label">Timestamp server</string>
 </resources>

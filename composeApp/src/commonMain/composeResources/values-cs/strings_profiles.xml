@@ -11,7 +11,7 @@
 	<string name="profiles_view_profile">Zobrazit profil</string>
 	<string name="profiles_edit_profile">Upravit profil</string>
 	<string name="profiles_delete_profile">Odstranit profil</string>
-	<string name="profiles_delete_profile_confirm">Opravdu chcete odstranit profil \"%1$s\"? Tuto akci nelze vrátit zpět.</string>
+	<string name="profiles_delete_profile_confirm">Opravdu chcete odstranit profil "%1$s"? Tuto akci nelze vrátit zpět.</string>
 	<string name="profile_error_name_required">Název profilu nesmí být prázdný.</string>
 	<string name="profile_error_tsa_password_not_kept">Heslo serveru časových razítek nelze uložit: není k dispozici žádné systémové úložiště přihlašovacích údajů, takže by se po zavření OmniSign ztratilo. Zbytek profilu uložíte, když heslo vymažete. V Linuxu je úložištěm přihlašovacích údajů poskytovatel služby Secret Service, například GNOME Keyring, KWallet nebo KeePassXC; po jeho spuštění OmniSign restartujte.</string>
 	<string name="profile_certadd_already_trusted">Tento certifikát je v tomto profilu již důvěryhodný.</string>
