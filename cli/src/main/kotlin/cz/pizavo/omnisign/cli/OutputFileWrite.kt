@@ -14,29 +14,46 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.FileAttribute
+import java.nio.file.attribute.PosixFileAttributeView
+import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.exists
-import kotlin.io.path.getPosixFilePermissions
-import kotlin.io.path.isDirectory
+import kotlin.io.path.fileAttributesView
+import kotlin.io.path.fileStore
+import kotlin.io.path.getAttribute
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
-import kotlin.io.path.name
+import kotlin.io.path.readAttributes
 import kotlin.io.path.readSymbolicLink
-import kotlin.io.path.setPosixFilePermissions
 import kotlin.random.Random
 
-/** The most symbolic links [replaceFileContents] follows from the path it is given to the file it replaces. */
+/** The most symbolic links [replaceFileContents] follows from the path it is given to the file it writes. */
 private const val MAX_SYMBOLIC_LINKS: Int = 40
 
-/** What a command that could not write its result says of the file it was to write, after the reason. */
+/** What a command that could not write its result says of a file it left as it was, after the reason. */
 private const val NOTHING_WRITTEN: String = "Nothing was written there, and a file that was there is unchanged."
+
+/** What a command says of a file it was writing in place when the write failed, after the reason. */
+private const val PARTLY_WRITTEN: String = "It was being written in place, so what is there now may be incomplete."
+
+/**
+ * The POSIX permissions a new file that is to replace another has until it gets those of the other: readable and
+ * writable by its owner alone.
+ */
+private val OWNER_ONLY: FileAttribute<Set<PosixFilePermission>> = PosixFilePermissions.asFileAttribute(
+	setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+)
 
 /**
  * Write [bytes], the result of the command, to the file at [path] ([replaceFileContents]), or, when they cannot be
- * written, end the command with status 1 after saying why and that the file there is unchanged: as the JSON
- * document [jsonFailure] makes of the error when the command runs with `--json` ([json]), and on stderr otherwise.
+ * written, end the command with status 1 after saying why and what became of the file there ([whatWasLeft]): as the
+ * JSON document [jsonFailure] makes of the error when the command runs with `--json` ([json]), and on stderr
+ * otherwise.
  *
  * @param path The file the result goes to.
  * @param bytes The complete result.
@@ -53,60 +70,79 @@ fun CliktCommand.writeOutputFile(
 	try {
 		replaceFileContents(path, bytes)
 	} catch (e: IOException) {
-		val error = JsonError(message = "Could not write $path: ${e.failureReason()}", details = NOTHING_WRITTEN)
+		val error = JsonError(message = "Could not write $path: ${e.failureReason()}", details = e.whatWasLeft())
 		if (json && jsonFailure != null) {
 			echo(jsonFailure(error))
 		} else {
 			echo("❌ ${error.message}", err = true)
-			echo(NOTHING_WRITTEN, err = true)
+			echo(error.details, err = true)
 		}
 		throw ProgramResult(1)
 	}
 }
 
 /**
- * Replace the contents of the file at [path] with [bytes] in one step, creating the directories it needs.
+ * Replace the contents of the file at [path] with [bytes] in one step where a new file can take its place, creating
+ * the directories it needs.
  *
  * The bytes are written and forced to disk in a new file beside the file they replace, and then moved over it,
- * atomically where the file system supports that, so the file is never truncated in place: when the write fails
- * part way, on a full disk for example, or Windows refuses to replace a file another program holds open, the file
- * keeps its contents, and a reader sees either them or [bytes]. That matters most when a command writes its result
- * over its input, which may be the only copy of a signed document. The new file shares the directory so that the
- * move stays on one file system, and is removed again when a step fails.
+ * atomically where the file system supports that, so the file is not truncated in place: when the write fails part
+ * way, on a full disk for example, or Windows refuses to replace a file another program holds open, the file keeps
+ * its contents, and a reader sees either them or [bytes]. That matters most when a command writes its result over
+ * its input, which may be the only copy of a signed document. The new file shares the directory, so that the move
+ * stays on one file system, has a short name, so that it fits wherever the file does, takes the owner, group and
+ * permissions of the file it replaces before a byte is written to it ([createReplacement]), and is removed again
+ * when a step fails.
  *
- * The file ends up much as a write in place would leave it: a directory or a file that cannot be written to is
- * refused, a replaced file keeps its POSIX permissions, and a new one gets those the system gives a new file. A
- * replaced file then belongs, as a new file does, to the account that wrote it. When [path] is a symbolic link,
- * the file its chain of links ends at is replaced, and the links are kept.
+ * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
+ * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the command open, such as
+ * `NUL` on Windows; into a file with other names (hard links), which then all name the new contents; into a file in a
+ * directory where no new file can be made; and into a file whose owner, group or access control list a new file
+ * cannot have. A write in place that fails part way may leave the file incomplete, and says so by throwing an
+ * [IncompleteWriteException].
+ *
+ * A directory or a file that cannot be written to is refused, and a new file gets the permissions the system gives a
+ * new file. When [path] is a symbolic link, the file its chain of links ends at is written, and the links are kept.
  *
  * @param path The file to replace or create.
  * @param bytes The complete new contents.
- * @throws IOException when the bytes cannot be written or moved into place, the file at [path] then left as it
- *   was.
+ * @param moveIntoPlace Moves the new file over the file it replaces, or into the place of one that does not exist
+ *   yet, as [moveOver] does.
+ * @throws IncompleteWriteException when a write in place fails part way.
+ * @throws IOException when the bytes cannot be written otherwise, the file at [path] then left as it was.
  */
-internal fun replaceFileContents(path: Path, bytes: ByteArray) {
+internal fun replaceFileContents(
+	path: Path,
+	bytes: ByteArray,
+	moveIntoPlace: (replacement: Path, target: Path) -> Unit = ::moveOver,
+) {
+	val attributes = try {
+		path.readAttributes<BasicFileAttributes>()
+	} catch (_: NoSuchFileException) {
+		null
+	} catch (_: FileSystemException) {
+		val channel = path.openInPlaceOrNull()
+		if (channel != null) return writeInPlace(channel, path, bytes, sync = false)
+		null
+	}
+	when {
+		attributes == null -> Unit
+		attributes.isDirectory -> throw FileSystemException("$path", null, "it is a directory")
+		!attributes.isRegularFile -> return writeInPlace(openInPlace(path), path, bytes, sync = false)
+		!path.isWritable() -> throw FileSystemException("$path", null, "it is read-only")
+	}
 	val target = followLinks(path.toAbsolutePath())
-	val directory = target.parent?.takeUnless { target.isDirectory() }
-		?: throw FileSystemException("$path", null, "it is a directory")
-	if (target.exists() && !target.isWritable()) throw FileSystemException("$path", null, "it is read-only")
+	if (attributes != null && target.hasOtherNames()) {
+		return writeInPlace(openInPlace(target), target, bytes, sync = true)
+	}
 	target.createParentDirectories()
-	val tempFile = directory.resolve(".${target.name}.${Random.nextLong().toULong().toString(16)}.tmp")
+	val replacement = target.createReplacement(replacing = attributes != null)
+		?: return writeInPlace(openInPlace(target), target, bytes, sync = true)
 	try {
-		FileChannel.open(tempFile, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { channel ->
-			val buffer = ByteBuffer.wrap(bytes)
-			while (buffer.hasRemaining()) {
-				channel.write(buffer)
-			}
-			channel.force(true)
-		}
-		copyPermissions(from = target, to = tempFile)
-		try {
-			tempFile.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-		} catch (_: AtomicMoveNotSupportedException) {
-			tempFile.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
-		}
+		FileChannel.open(replacement, StandardOpenOption.WRITE).use { it.writeFully(bytes, sync = true) }
+		moveIntoPlace(replacement, target)
 	} finally {
-		tempFile.deleteIfExists()
+		replacement.deleteIfExists()
 	}
 }
 
@@ -129,19 +165,131 @@ private fun followLinks(path: Path): Path {
 }
 
 /**
- * Give [to] the POSIX permissions of [from], so that a file replaced by [to] keeps its own. Nothing changes on a
- * file system without POSIX permissions, or when there is no file at [from], whose place [to] then takes with the
- * permissions the system gave it as a new file.
+ * Whether the file at this path has names besides this one, hard links that would go on naming the old file if a
+ * new one took its place. Linux and macOS tell through the `unix:nlink` attribute, and Windows through
+ * [windowsLinkCount]; a file whose names neither tells of counts as having one.
  */
-private fun copyPermissions(from: Path, to: Path) {
-	val permissions = try {
-		from.getPosixFilePermissions()
+private fun Path.hasOtherNames(): Boolean {
+	val names = try {
+		getAttribute("unix:nlink") as Int
 	} catch (_: UnsupportedOperationException) {
-		return
-	} catch (_: NoSuchFileException) {
-		return
+		windowsLinkCount(this) ?: 1
 	}
-	to.setPosixFilePermissions(permissions)
+	return names > 1
+}
+
+/**
+ * Make, beside the file at this path, the empty file that is to take its place, with the owner, group and POSIX
+ * permissions of the file there, if there is one ([takeAttributesOf]).
+ *
+ * Over a file, the new one starts readable and writable by its owner alone ([OWNER_ONLY]), so that no one else can
+ * open it before it has the permissions of the file it replaces, and so read what is written to it later.
+ *
+ * @param replacing Whether there is a file at this path for the new one to replace.
+ * @return The new file, or `null` when the file at this path is to be written in place instead: when no new file
+ *   can be made in its directory, or the new one cannot have its owner, group, permissions or access control list.
+ * @throws IOException when the new file cannot be made, and there is no file to write in place instead.
+ */
+private fun Path.createReplacement(replacing: Boolean): Path? {
+	val replacement = resolveSibling(".omnisign-${Random.nextLong().toULong().toString(16)}.tmp")
+	val initial: Array<FileAttribute<*>> =
+		if (replacing && "posix" in fileSystem.supportedFileAttributeViews()) arrayOf(OWNER_ONLY) else emptyArray()
+	try {
+		FileChannel.open(replacement, setOf(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), *initial).close()
+	} catch (e: AccessDeniedException) {
+		if (replacing) return null
+		throw e
+	}
+	var standsIn = false
+	try {
+		standsIn = !replacing || replacement.takeAttributesOf(this)
+	} finally {
+		if (!standsIn) replacement.deleteIfExists()
+	}
+	return replacement.takeIf { standsIn }
+}
+
+/**
+ * Give this new file the owner, group and POSIX permissions of [original], or, where the file system of [original]
+ * keeps access control lists instead, tell whether this file already has the owner and list of [original], as a new
+ * file in the same directory usually does. A file system with neither, as FAT, has nothing to keep.
+ *
+ * @return Whether this file now stands in for [original] unchanged, which it does not where the account may not give
+ *   it the owner or group of [original], or where the attributes of either file cannot be read.
+ */
+private fun Path.takeAttributesOf(original: Path): Boolean = try {
+	val store = original.fileStore()
+	when {
+		store.supportsFileAttributeView(PosixFileAttributeView::class.java) -> {
+			val wanted = original.fileAttributesView<PosixFileAttributeView>().readAttributes()
+			val view = fileAttributesView<PosixFileAttributeView>()
+			view.owner = wanted.owner()
+			view.setGroup(wanted.group())
+			view.setPermissions(wanted.permissions())
+			true
+		}
+		store.supportsFileAttributeView(AclFileAttributeView::class.java) -> {
+			val wanted = original.fileAttributesView<AclFileAttributeView>()
+			val view = fileAttributesView<AclFileAttributeView>()
+			view.owner == wanted.owner && view.acl == wanted.acl
+		}
+		else -> true
+	}
+} catch (_: IOException) {
+	false
+} catch (_: UnsupportedOperationException) {
+	false
+}
+
+/**
+ * Move [replacement] over [target], atomically where the file system supports that, and in one move that replaces
+ * [target] otherwise.
+ */
+private fun moveOver(replacement: Path, target: Path) {
+	try {
+		replacement.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+	} catch (_: AtomicMoveNotSupportedException) {
+		replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+	}
+}
+
+/**
+ * Open the file at [path] to write it in place, cutting away what it holds where it is a regular file.
+ *
+ * @throws IOException when it cannot be opened, the file then left as it was.
+ */
+private fun openInPlace(path: Path): FileChannel =
+	FileChannel.open(path, StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+
+/** Open the file at this path to write it in place ([openInPlace]), or return `null` where it cannot be opened. */
+private fun Path.openInPlaceOrNull(): FileChannel? = try {
+	openInPlace(this)
+} catch (_: IOException) {
+	null
+}
+
+/**
+ * Write [bytes] through [channel], which [openInPlace] opened on the file at [path], and close it.
+ *
+ * @param sync Whether to force the bytes to disk, as for a regular file; a device or pipe has no disk to force them
+ *   to.
+ * @throws IncompleteWriteException when the write fails, which may leave the file incomplete.
+ */
+private fun writeInPlace(channel: FileChannel, path: Path, bytes: ByteArray, sync: Boolean) {
+	try {
+		channel.use { it.writeFully(bytes, sync) }
+	} catch (e: IOException) {
+		throw IncompleteWriteException(path, e)
+	}
+}
+
+/** Write all of [bytes] through this channel, and force them to disk when [sync] is set. */
+private fun FileChannel.writeFully(bytes: ByteArray, sync: Boolean) {
+	val buffer = ByteBuffer.wrap(bytes)
+	while (buffer.hasRemaining()) {
+		write(buffer)
+	}
+	if (sync) force(true)
 }
 
 /**
@@ -151,6 +299,7 @@ private fun copyPermissions(from: Path, to: Path) {
  * @return The reason, to follow the path of the file in a message.
  */
 internal fun IOException.failureReason(): String {
+	if (this is IncompleteWriteException) return failure.failureReason()
 	(this as? FileSystemException)?.reason?.let { return it }
 	return when (this) {
 		is AccessDeniedException -> "access was denied: the account may not write there, or a program has it open"
@@ -160,3 +309,10 @@ internal fun IOException.failureReason(): String {
 		else -> message ?: "an input or output error occurred"
 	}
 }
+
+/**
+ * What a command that could not write its result says of the file it was to write, after the reason: that it is as
+ * it was, or, when a write in place failed part way ([IncompleteWriteException]), that it may be incomplete.
+ */
+internal fun IOException.whatWasLeft(): String =
+	if (this is IncompleteWriteException) PARTLY_WRITTEN else NOTHING_WRITTEN
