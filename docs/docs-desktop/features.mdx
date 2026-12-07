@@ -59,7 +59,10 @@ All primary actions are accessible from the toolbar at the top of the window:
 The toolbar picker is not the only route into the viewer. Every installer registers OmniSign as a
 handler for PDF files, so it also appears in the system's **Open with** menu; a document chosen
 there — or double-clicked, once OmniSign is the default PDF application — loads straight into the
-viewer with no further steps.
+viewer with no further steps. While the **Sign** or **Timestamp** dialog is open, such a document
+waits, so that the dialog keeps working on the document it was opened for: it loads once the dialog
+has closed and the document the dialog produced has loaded, and if several were opened meanwhile,
+the last one loads.
 
 Registering a handler is not the same as becoming the default. Which application owns `.pdf` stays
 a per-user choice on every platform, and

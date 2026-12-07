@@ -284,7 +284,7 @@ fun IslandLayout(
 		kotlinx.coroutines.flow.MutableStateFlow<RenewalJobOfferState?>(null)
 	}).collectAsState()
 	var showTimestampDialog by remember { mutableStateOf(false) }
-	var reloadingDocument by remember { mutableStateOf(false) }
+	val producedDocumentLoads = remember(scope) { ProducedDocumentLoads(scope) }
 	
 	val trustedCertsViewModel: TrustedCertsViewModel? = koinViewModelOrNull { koin ->
 		TrustedCertsViewModel(koin.get<GetConfigUseCase>(), koin.getOrNull<TrustStore>())
@@ -351,23 +351,21 @@ fun IslandLayout(
 
 	/**
 	 * Reloads [outputFile], the document a signing or timestamp dialog produced, into the viewer and the panels,
-	 * falling back to [producedDocument]. A document the operating system asks to open meanwhile waits until the
-	 * reload is done: `reloadingDocument` is set before this returns and cleared once the reload ends.
+	 * falling back to [producedDocument], as one of the [producedDocumentLoads] that a document the operating system
+	 * asks to open meanwhile waits for.
 	 */
-	fun reloadProducedDocument(outputFile: String, producedDocument: PdfDocumentInfo?) {
-		reloadingDocument = true
-		scope.launch {
-			try {
-				reloadDocument(outputFile, producedDocument, pdfViewModel, signatureViewModel, timestampViewModel)
-			} finally {
-				reloadingDocument = false
-			}
+	fun reloadProducedDocument(outputFile: String, producedDocument: PdfDocumentInfo?) =
+		producedDocumentLoads.load {
+			reloadDocument(outputFile, producedDocument, pdfViewModel, signatureViewModel, timestampViewModel)
 		}
-	}
 
 	OpenRequestedDocuments(
 		controller = documentOpenController,
-		held = showSigningDialog || showTimestampDialog || reloadingDocument,
+		held = openRequestsHeld(
+			signingDialogOpen = showSigningDialog,
+			timestampDialogOpen = showTimestampDialog,
+			producedDocumentLoading = producedDocumentLoads.loading,
+		),
 		open = { openDocument(it) },
 	)
 	

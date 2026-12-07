@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.ui.layout
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -19,6 +21,8 @@ import java.io.File
  * taken, nothing opens where the platform makes no requests, a request waits while held and the newest one opens
  * once the hold lifts, and an open that is cut short, by a newer request, by the hold or by leaving the
  * composition, takes no request, even when the open swallows its cancellation the way the shell's open once did.
+ * The shell holds the requests while the Sign or the Timestamp dialog is open and while a document one of them
+ * produced loads.
  */
 @OptIn(ExperimentalTestApi::class)
 class OpenRequestedDocumentsTest : FunSpec({
@@ -104,6 +108,7 @@ class OpenRequestedDocumentsTest : FunSpec({
 
 		controller.request.value shouldBe first
 	}
+
 	test("a document requested while held waits, still requested, and opens once the hold lifts") {
 		val controller = OsDocumentOpenController()
 		val opened = mutableListOf<PlatformFile>()
@@ -170,5 +175,37 @@ class OpenRequestedDocumentsTest : FunSpec({
 
 		opened shouldBe listOf(first)
 		controller.request.value.shouldBeNull()
+	}
+
+	test("the shell holds the requests while the Sign or the Timestamp dialog is open or a produced document loads") {
+		openRequestsHeld(false, false, false) shouldBe false
+		openRequestsHeld(true, false, false) shouldBe true
+		openRequestsHeld(false, true, false) shouldBe true
+		openRequestsHeld(false, false, true) shouldBe true
+	}
+
+	test("a document requested while a produced document loads opens once that load has ended") {
+		val controller = OsDocumentOpenController()
+		val produced = CompletableDeferred<Unit>()
+		val opened = mutableListOf<PlatformFile>()
+		lateinit var loads: ProducedDocumentLoads
+		runComposeUiTest {
+			setContent {
+				val scope = rememberCoroutineScope()
+				loads = remember(scope) { ProducedDocumentLoads(scope) }
+				val held = openRequestsHeld(false, false, loads.loading)
+				OpenRequestedDocuments(controller, held) { opened += it }
+			}
+
+			runOnIdle { loads.load { produced.await() } }
+			controller.offer(first)
+			waitForIdle()
+			opened.shouldBeEmpty()
+
+			produced.complete(Unit)
+			waitForIdle()
+		}
+
+		opened shouldBe listOf(first)
 	}
 })

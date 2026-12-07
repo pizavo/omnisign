@@ -44,3 +44,20 @@ fun OpenRequestedDocuments(
 		requests.consume(file)
 	}
 }
+
+/**
+ * Whether the documents the operating system asks to open wait, the `held` the shell passes to
+ * [OpenRequestedDocuments]: while the Sign or the Timestamp dialog works on the document open at the time, and
+ * while a document one of them produced loads into the viewer after it closes, a load that would otherwise replace a
+ * document opened meanwhile.
+ *
+ * @param signingDialogOpen Whether the Sign dialog is open.
+ * @param timestampDialogOpen Whether the Timestamp dialog is open.
+ * @param producedDocumentLoading Whether a document a dialog produced is loading into the viewer.
+ * @return Whether the requests wait.
+ */
+fun openRequestsHeld(
+	signingDialogOpen: Boolean,
+	timestampDialogOpen: Boolean,
+	producedDocumentLoading: Boolean,
+): Boolean = signingDialogOpen || timestampDialogOpen || producedDocumentLoading
