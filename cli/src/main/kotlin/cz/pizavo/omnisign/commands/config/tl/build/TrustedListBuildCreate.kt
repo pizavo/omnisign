@@ -41,12 +41,18 @@ import java.io.File
  * A TSP that cannot be saved stops the wizard instead, with status 1, and the
  * draft is kept with the TSPs saved before it. So does the end of the input
  * ([InputEndedError]), which every later question would meet too.
+ *
+ * The name of a draft that exists already is refused before the first question, and nothing is
+ * changed: the wizard would replace that draft, providers and services included, with the new one,
+ * and Ctrl+C would then delete it.
  */
 class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
 	private val compiler: TrustedListCompiler by inject()
 	
-	private val name by argument(help = "Draft name (also used as the default output file stem)")
+	private val name by argument(
+		help = "Name of the new draft, which no draft may have yet (also the default output file stem)"
+	)
 	
 	private val profile by option(
 		"--profile", "-p",
@@ -58,6 +64,16 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	
 	@OptIn(ExperimentalAtomicApi::class)
 	override fun run(): Unit = runBlocking {
+		if (manageTl.getDraft(name).isRight()) {
+			echo(
+				"❌ Draft '$name' exists already, so nothing was changed: the wizard starts a new draft, which " +
+						"would replace it, providers and services included. Change its providers and services with " +
+						"'config tl build tsp add' and 'service add', or delete it with " +
+						"'config tl build delete $name' and run the wizard again.",
+				err = true
+			)
+			throw ProgramResult(1)
+		}
 		val draftCreated = AtomicBoolean(false)
 		
 		val shutdownHook = thread(start = false, name = "tl-wizard-cleanup") {
