@@ -90,7 +90,11 @@ class TimestampViewModel(
 	 */
 	val pendingRenewalOffer: StateFlow<RenewalJobOfferState?> = _pendingRenewalOffer.asStateFlow()
 
-	private var currentDocument: PdfDocumentInfo? = null
+	/**
+	 * The document the open dialog works on, set by [open] and let go by [dismiss]. [onDocumentChanged] leaves it
+	 * alone, so a document loaded while the dialog is open cannot change what the dialog extends.
+	 */
+	private var dialogDocument: PdfDocumentInfo? = null
 	private var resolvedConfig: ResolvedConfig? = null
 	private var activeProfileName: String? = null
 	private var lastReadyState: TimestampDialogState.Ready? = null
@@ -136,8 +140,11 @@ class TimestampViewModel(
 	 *
 	 * When [document] is non-null and `prefetchInspection` is on, a background pre-fetch of the
 	 * document's timestamp state is triggered so that [open] can skip the heavyweight DSS
-	 * inspection and transition to [TimestampDialogState.Ready] instantly. With it off, the
-	 * document is only remembered, and any earlier pre-fetch is dropped.
+	 * inspection and transition to [TimestampDialogState.Ready] instantly. With it off, any
+	 * earlier pre-fetch is only dropped.
+	 *
+	 * A dialog already open keeps the document it was opened for, and [extend] goes on extending
+	 * that one: a document loaded meanwhile replaces only the pre-fetch.
 	 *
 	 * The document is inspected under the active profile's configuration, the one the dialog
 	 * would extend with now. A configuration that does not resolve skips the pre-fetch, since
@@ -149,14 +156,13 @@ class TimestampViewModel(
 	fun onDocumentChanged(document: PdfDocumentInfo?) {
 		prefetchJob?.cancel()
 		cachedInspection = null
-		currentDocument = document
 		prefetchJob = if (document != null && prefetchInspection) {
 			viewModelScope.launch {
 				withContext(ioDispatcher) {
 					val config = resolveActiveConfig(configRepository.getCurrentConfig()).getOrNull()
 						?: return@withContext
 					getDocumentTimestampInfoUseCase(document.data, config).onRight { info ->
-						cachedInspection = Inspection(config, info)
+						cachedInspection = Inspection(document, config, info)
 					}
 				}
 			}
@@ -184,8 +190,8 @@ class TimestampViewModel(
 	 *
 	 * Configuration is always resolved freshly because the user may have changed
 	 * profiles or settings since the document was loaded. The pre-fetched result is
-	 * used only when it was judged under the configuration resolved now; otherwise, or
-	 * when nothing was pre-fetched for this file, the document is inspected afresh, because
+	 * used only when it is of [document] and was judged under the configuration resolved now;
+	 * otherwise, or when nothing was pre-fetched, the document is inspected afresh, because
 	 * another profile's trust anchors can read it at another level. An inspection that fails
 	 * ends in [TimestampDialogState.Error]: offering the options of a document with no
 	 * timestamps instead could propose an extension the document's real level rules out.
@@ -195,6 +201,9 @@ class TimestampViewModel(
 	 * bring the form back or change what it offers, even when its inspection could not be
 	 * interrupted and ran to the end.
 	 *
+	 * The dialog keeps [document] until [dismiss]: [extend] and [acceptRevocationWarning] extend it,
+	 * even when another document is loaded through [onDocumentChanged] meanwhile.
+	 *
 	 * @param document The signed PDF document to extend; its bytes are forwarded to the
 	 *   extension use case and its `filePath` (when present) seeds the suggested output path
 	 *   on the desktop. On the web target [PdfDocumentInfo.filePath] is `null`; the dialog
@@ -202,7 +211,7 @@ class TimestampViewModel(
 	 */
 	fun open(document: PdfDocumentInfo) {
 		openJob?.cancel()
-		currentDocument = document
+		dialogDocument = document
 		extendedDocument = null
 		pendingExtension = null
 		_state.value = TimestampDialogState.Inspecting
@@ -221,7 +230,10 @@ class TimestampViewModel(
 					)
 				},
 				ifRight = { config ->
-					val inspection = cachedInspection?.takeIf { it.config == config }?.info?.right()
+					val inspection = cachedInspection
+						?.takeIf { it.document == document && it.config == config }
+						?.info
+						?.right()
 						?: withContext(ioDispatcher) { getDocumentTimestampInfoUseCase(document.data, config) }
 					inspection.fold(
 						ifLeft = { error ->
@@ -328,7 +340,7 @@ class TimestampViewModel(
 	}
 
 	/**
-	 * Run the extension operation, producing the extended bytes **in memory**.
+	 * Run the extension operation on the document [open] was called with, producing the extended bytes **in memory**.
 	 *
 	 * Transitions from [TimestampDialogState.Ready] through [TimestampDialogState.Extending] to
 	 * either [TimestampDialogState.AwaitingSave] (success), [TimestampDialogState.RevocationWarning]
@@ -340,7 +352,7 @@ class TimestampViewModel(
 	 */
 	fun extend() {
 		val ready = _state.value as? TimestampDialogState.Ready ?: return
-		val document = currentDocument ?: return
+		val document = dialogDocument ?: return
 		val config = resolvedConfig ?: return
 
 		_state.value = TimestampDialogState.Extending
@@ -435,7 +447,7 @@ class TimestampViewModel(
 			_state.value = awaitingSaveState()
 			return
 		}
-		val document = currentDocument ?: return
+		val document = dialogDocument ?: return
 		val config = resolvedConfig ?: return
 
 		_state.value = TimestampDialogState.Extending
@@ -492,7 +504,7 @@ class TimestampViewModel(
 			annotatedWarnings = result.annotatedWarnings,
 			addToRenewalJob = addToRenewalJob,
 			isArchival = isArchival,
-			pageCount = currentDocument?.pageCount ?: 1,
+			pageCount = dialogDocument?.pageCount ?: 1,
 		)
 	}
 
@@ -586,8 +598,9 @@ class TimestampViewModel(
 	 * Dismiss the dialog and reset the state to [TimestampDialogState.Idle].
 	 *
 	 * An [open] still inspecting the document is cancelled, so its result cannot bring the
-	 * closed dialog's form back. The pre-fetched [DocumentTimestampInfo] is retained because it
-	 * is tied to the currently loaded document, not the dialog session. The [pendingRenewalOffer]
+	 * closed dialog's form back, and the document the dialog was opened for is let go. The
+	 * pre-fetched [DocumentTimestampInfo] is retained because it is tied to the currently loaded
+	 * document, not the dialog session. The [pendingRenewalOffer]
 	 * is intentionally retained so the UI can still display the renewal job assignment
 	 * dialog after the timestamp dialog closes.
 	 */
@@ -595,6 +608,7 @@ class TimestampViewModel(
 		openJob?.cancel()
 		openJob = null
 		_state.value = TimestampDialogState.Idle
+		dialogDocument = null
 		resolvedConfig = null
 		activeProfileName = null
 		lastReadyState = null
@@ -688,11 +702,17 @@ class TimestampViewModel(
 	)
 
 	/**
-	 * A pre-fetched inspection of the current document, kept with the configuration that judged
-	 * it so that [open] can tell whether it still applies.
+	 * A pre-fetched inspection of the loaded document, kept with that document and the configuration
+	 * that judged it, so that [open] can tell whether it applies to the document the dialog opens for
+	 * under the configuration resolved now.
 	 *
+	 * @property document The document inspected.
 	 * @property config The configuration whose trust anchors judged the document's level.
 	 * @property info The inspection's result.
 	 */
-	private class Inspection(val config: ResolvedConfig, val info: DocumentTimestampInfo)
+	private class Inspection(
+		val document: PdfDocumentInfo,
+		val config: ResolvedConfig,
+		val info: DocumentTimestampInfo,
+	)
 }

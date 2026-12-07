@@ -284,6 +284,7 @@ fun IslandLayout(
 		kotlinx.coroutines.flow.MutableStateFlow<RenewalJobOfferState?>(null)
 	}).collectAsState()
 	var showTimestampDialog by remember { mutableStateOf(false) }
+	var reloadingDocument by remember { mutableStateOf(false) }
 	
 	val trustedCertsViewModel: TrustedCertsViewModel? = koinViewModelOrNull { koin ->
 		TrustedCertsViewModel(koin.get<GetConfigUseCase>(), koin.getOrNull<TrustStore>())
@@ -348,8 +349,25 @@ fun IslandLayout(
 		}
 	}
 
+	/**
+	 * Reloads [outputFile], the document a signing or timestamp dialog produced, into the viewer and the panels,
+	 * falling back to [producedDocument]. A document the operating system asks to open meanwhile waits until the
+	 * reload is done: `reloadingDocument` is set before this returns and cleared once the reload ends.
+	 */
+	fun reloadProducedDocument(outputFile: String, producedDocument: PdfDocumentInfo?) {
+		reloadingDocument = true
+		scope.launch {
+			try {
+				reloadDocument(outputFile, producedDocument, pdfViewModel, signatureViewModel, timestampViewModel)
+			} finally {
+				reloadingDocument = false
+			}
+		}
+	}
+
 	OpenRequestedDocuments(
 		controller = documentOpenController,
+		held = showSigningDialog || showTimestampDialog || reloadingDocument,
 		open = { openDocument(it) },
 	)
 	
@@ -518,9 +536,7 @@ fun IslandLayout(
 							if (signingState is SigningDialogState.Success) {
 								val outputFile = (signingState as SigningDialogState.Success).outputFile
 								val reloadDoc = signingViewModel?.signedDocument
-								scope.launch {
-									reloadDocument(outputFile, reloadDoc, pdfViewModel, signatureViewModel, timestampViewModel)
-								}
+								reloadProducedDocument(outputFile, reloadDoc)
 							}
 							signingViewModel?.dismiss()
 							showSigningDialog = false
@@ -574,9 +590,7 @@ fun IslandLayout(
 							if (timestampState is TimestampDialogState.Success) {
 								val outputFile = (timestampState as TimestampDialogState.Success).outputFile
 								val reloadDoc = timestampViewModel?.extendedDocument
-								scope.launch {
-									reloadDocument(outputFile, reloadDoc, pdfViewModel, signatureViewModel, timestampViewModel)
-								}
+								reloadProducedDocument(outputFile, reloadDoc)
 							}
 							timestampViewModel?.dismiss()
 							showTimestampDialog = false

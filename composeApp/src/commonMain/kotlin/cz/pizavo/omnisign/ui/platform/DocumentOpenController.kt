@@ -13,10 +13,11 @@ import kotlinx.coroutines.flow.StateFlow
  * (`OsDocumentOpenController`) normalises both into this single-slot surface, mirroring how
  * [PasswordDialogController] exposes a pending password prompt.
  *
- * The Compose UI observes [request], loads the file through [loadPdfFromPlatformFile], and then
- * calls [consume] with it, so the same document is not reopened on a later recomposition, while a
- * newer request that arrived during the load stays. The web target has no equivalent concept and
- * leaves this port unbound.
+ * The Compose UI observes [request] and, once no signing or timestamp dialog works on the document
+ * open at the time, loads the file through [loadPdfFromPlatformFile] and then calls [consume] with
+ * it, so the same document is not reopened on a later recomposition, while a newer request that
+ * arrived during the load stays. The web target has no equivalent concept and leaves this port
+ * unbound.
  */
 interface DocumentOpenController {
 
