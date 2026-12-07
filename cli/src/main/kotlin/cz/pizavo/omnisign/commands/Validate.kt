@@ -15,13 +15,16 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonValidationResult
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
+import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.validation.*
@@ -31,6 +34,9 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+import kotlin.io.path.Path
 
 /**
  * CLI command for validating signed PDF documents.
@@ -85,6 +91,7 @@ class Validate : CliktCommand(
 		"Validate a signed PDF document"
 
 	override fun run(): Unit = runBlocking {
+		refuseReportOver(mapOf("--file" to file, "--policy" to policy))
 		val resolvedConfigResult = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
 				configOverrides.resolve(
@@ -104,6 +111,7 @@ class Validate : CliktCommand(
 			failWith(error, "Configuration Error")
 		}
 		val resolvedConfig = resolvedConfigResult.getOrNull()!!
+		refuseReportOver(mapOf(CONFIGURED_POLICY to configuredPolicyFile(resolvedConfig)))
 
 		val parameters = ValidationParameters(
 			inputBytes = file.toFile().readBytes(),
@@ -138,6 +146,50 @@ class Validate : CliktCommand(
 				exitStatusOf(report).takeIf { it != 0 }?.let { throw ProgramResult(it) }
 			}
 		)
+	}
+
+	/**
+	 * End the command with a usage error when --report-out names one of [inputs], each given under what the error
+	 * calls it, so that the report would overwrite that input.
+	 */
+	private fun refuseReportOver(inputs: Map<String, Path?>) {
+		overwrittenInput(reportOut, inputs)?.let { input ->
+			failWithUsageError(
+				"--report-out names the same file as $input, so the report would overwrite it. " +
+						"Choose another path for --report-out."
+			)
+		}
+	}
+
+	/**
+	 * The validation policy file [config] names, which the validation reads when [config] selects
+	 * [ValidationPolicyType.CUSTOM_FILE] and the run is given no --policy; `null` otherwise, and for a path that is
+	 * no valid path at all, which the validation reports itself.
+	 */
+	private fun configuredPolicyFile(config: ResolvedConfig): Path? {
+		val path = config.validation.customPolicyPath
+				?.takeIf { policy == null && config.validation.policyType == ValidationPolicyType.CUSTOM_FILE }
+				?: return null
+		return try {
+			Path(path)
+		} catch (_: InvalidPathException) {
+			null
+		}
+	}
+
+	/**
+	 * End the command with status 1 because its options cannot be used as given, after printing [message]: as a
+	 * JSON result with `--json`, or on stderr otherwise.
+	 *
+	 * @throws ProgramResult with status 1, always.
+	 */
+	private fun failWithUsageError(message: String): Nothing {
+		if (output.json) {
+			echo(cliJson.encodeToString(JsonValidationResult(success = false, error = JsonError(message = message))))
+		} else {
+			echo("❌ $message", err = true)
+		}
+		throw ProgramResult(1)
 	}
 
 	/**
@@ -205,5 +257,8 @@ class Validate : CliktCommand(
 
 		/** Exit status for a document that has no signatures ([ValidationResult.NO_SIGNATURES]). */
 		const val EXIT_NO_SIGNATURES = 4
+
+		/** What a usage error calls the validation policy file the configuration names. */
+		const val CONFIGURED_POLICY = "the validation policy file the configuration names"
 	}
 }
