@@ -65,7 +65,10 @@ Registering a handler is not the same as becoming the default. Which application
 a per-user choice on every platform, and
 [Installation](installation.mdx#pdf-file-association) covers how to set it.
 
-On macOS the document is handed to the OmniSign window that is already open. On Windows and Linux
+On macOS the document is handed to the OmniSign window that is already open. While that window's
+**Sign** or **Timestamp** dialog is open, the document waits, so that the dialog keeps working on
+the document it was opened for: it loads once the dialog has closed and the document the dialog
+produced has loaded, and if several were opened meanwhile, the last one loads. On Windows and Linux
 it always starts a new window, so opening a document this way while OmniSign is running leaves the
 first window untouched.
 

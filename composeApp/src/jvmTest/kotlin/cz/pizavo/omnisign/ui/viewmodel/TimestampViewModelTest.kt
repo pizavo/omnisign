@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotBeIn
 import io.kotest.matchers.collections.shouldNotContain
@@ -30,9 +31,11 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1067,7 +1070,90 @@ class TimestampViewModelTest : FunSpec({
 			vm.pendingRenewalOffer.value.shouldBeNull()
 		}
 	}
+	test("a document loaded while the dialog is open does not change the document it extends") {
+		runTest(testDispatcher) {
+			val contract = sampleDoc("/tmp/contract.pdf", "contract.pdf").copy(data = byteArrayOf(1), pageCount = 3)
+			val invoice = sampleDoc("/tmp/invoice.pdf", "invoice.pdf").copy(data = byteArrayOf(2), pageCount = 7)
+			val parameters = slot<ArchivingParameters>()
+			coEvery { archivingRepository.extendDocument(capture(parameters)) } returns
+					ArchivingResult(
+						outputBytes = ByteArray(0), outputName = "contract-extended.pdf",
+						newSignatureLevel = "PAdES-BASELINE-LTA",
+					).right()
+
+			val vm = buildVm()
+			vm.onDocumentChanged(contract)
+			advanceUntilIdle()
+			vm.open(contract)
+			advanceUntilIdle()
+
+			vm.onDocumentChanged(invoice)
+			advanceUntilIdle()
+			vm.extend()
+			advanceUntilIdle()
+			vm.completeSave(SaveOutcome.Saved("/tmp/contract-extended.pdf"))
+			advanceUntilIdle()
+
+			parameters.captured.inputBytes shouldBeSameInstanceAs contract.data
+			parameters.captured.inputName shouldBe "contract.pdf"
+			vm.extendedDocument.shouldNotBeNull().pageCount shouldBe 3
+		}
+	}
+
+	test("a document loaded while the revocation warning shows does not change the document retried") {
+		runTest(testDispatcher) {
+			val contract = sampleDoc("/tmp/contract.pdf", "contract.pdf").copy(data = byteArrayOf(1), pageCount = 3)
+			val invoice = sampleDoc("/tmp/invoice.pdf", "invoice.pdf").copy(data = byteArrayOf(2), pageCount = 7)
+			val inputs = mutableListOf<ByteArray>()
+			coEvery { archivingRepository.extendDocument(any()) } answers {
+				inputs += firstArg<ArchivingParameters>().inputBytes
+				if (inputs.size == 1) {
+					ArchivingError.RevocationInfoError(
+						text = LocalizableText.Literal("Failed to obtain revocation information"),
+					).left()
+				} else {
+					ArchivingResult(
+						outputBytes = ByteArray(0), outputName = "contract-extended.pdf",
+						newSignatureLevel = "PADES_BASELINE_T",
+					).right()
+				}
+			}
+
+			val vm = buildVm()
+			vm.onDocumentChanged(contract)
+			advanceUntilIdle()
+			vm.open(contract)
+			advanceUntilIdle()
+			vm.updateState { it.copy(timestampType = TimestampType.SIGNATURE_TIMESTAMP) }
+			vm.extend()
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>()
+
+			vm.onDocumentChanged(invoice)
+			advanceUntilIdle()
+			vm.acceptRevocationWarning()
+			advanceUntilIdle()
+
+			inputs.size shouldBe 2
+			inputs.last() shouldBeSameInstanceAs contract.data
+		}
+	}
+
+	test("open inspects its document afresh when the pre-fetch was of another document") {
+		runTest(testDispatcher) {
+			val contract = sampleDoc("/tmp/contract.pdf", "contract.pdf").copy(data = byteArrayOf(1), pageCount = 3)
+			val invoice = sampleDoc("/tmp/invoice.pdf", "invoice.pdf").copy(data = byteArrayOf(2), pageCount = 7)
+			coEvery { archivingRepository.getDocumentTimestampInfo(invoice.data, any()) } returns hasDocTs.right()
+
+			val vm = buildVm()
+			vm.onDocumentChanged(invoice)
+			advanceUntilIdle()
+			vm.open(contract)
+			advanceUntilIdle()
+
+			coVerify(exactly = 1) { archivingRepository.getDocumentTimestampInfo(contract.data, any()) }
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>()
+			state.currentLevel shouldBe SignatureLevel.PADES_BASELINE_B
+		}
+	}
 })
-
-
-
