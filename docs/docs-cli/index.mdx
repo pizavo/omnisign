@@ -111,3 +111,17 @@ Every option can also be set through an environment variable — `OMNISIGN_JSON`
 example. [Environment variables](configuration/config-overrides#environment-variables) explains how
 the names are formed. Explicit command-line flags always take precedence.
 
+## Output encoding
+
+The CLI writes UTF-8, the JSON of `--json` included, everywhere except to a Windows console. A
+console decodes what a program writes in its code page, so the CLI writes in that code page there,
+and characters the code page lacks, such as the ✅ and ❌ markers in code page 852, show as `?`. Run
+`chcp 65001` first to switch the console to UTF-8. A console that `chcp` has switched to the ANSI
+code page, such as 1250 on a Czech system, cannot be told from a file, so the CLI writes UTF-8 to it
+as well.
+
+PowerShell decodes what a program writes in the console's code page before it hands the text to a
+cmdlet such as `ConvertFrom-Json`, and Windows PowerShell does so before it writes the text to a file
+with `>` as well. Before you do either with the CLI's output, set
+`[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()`.
+
