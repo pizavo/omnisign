@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
+import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
@@ -23,7 +24,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -133,6 +136,7 @@ class CertificatesListTest : FunSpec({
 			tokenWarnings = listOf(
 				TokenDiscoveryWarning("t1", "Smart Card", LocalizableText.Literal("Access denied")),
 			),
+			lockedTokens = listOf(LockedTokenInfo("t2", "Signing Card", "PKCS11")),
 		).right()
 
 		val result = Omnisign().test(listOf("--json", "certificates", "list"))
@@ -160,9 +164,36 @@ class CertificatesListTest : FunSpec({
 					put("details", JsonNull)
 				}
 			}
+			putJsonArray("lockedTokens") {
+				addJsonObject {
+					put("tokenId", "t2")
+					put("tokenName", "Signing Card")
+					put("tokenType", "PKCS11")
+				}
+			}
 			put("error", JsonNull)
 		}
 		result.statusCode shouldBe 0
+	}
+
+	test("--json --no-prompt lists the tokens it could not unlock, which the text output lists on stderr") {
+		coEvery { signingRepository.listAvailableCertificates(false) } returns CertificateDiscoveryResult(
+			certificates = emptyList(),
+			lockedTokens = listOf(LockedTokenInfo("t2", "Signing Card", "PKCS11")),
+		).right()
+
+		val json = Omnisign().test(listOf("--json", "certificates", "list", "--no-prompt"))
+		val text = Omnisign().test(listOf("certificates", "list", "--no-prompt"))
+
+		Json.parseToJsonElement(json.stdout).jsonObject["lockedTokens"] shouldBe buildJsonArray {
+			addJsonObject {
+				put("tokenId", "t2")
+				put("tokenName", "Signing Card")
+				put("tokenType", "PKCS11")
+			}
+		}
+		text.stderr shouldContain "Signing Card (PKCS11)"
+		json.statusCode shouldBe 0
 	}
 
 	test("--json writes every key of a failure, with empty lists and null for the error's empty parts") {
@@ -175,6 +206,7 @@ class CertificatesListTest : FunSpec({
 			put("success", false)
 			putJsonArray("certificates") {}
 			putJsonArray("tokenWarnings") {}
+			putJsonArray("lockedTokens") {}
 			putJsonObject("error") {
 				put("message", "Token error")
 				put("details", JsonNull)

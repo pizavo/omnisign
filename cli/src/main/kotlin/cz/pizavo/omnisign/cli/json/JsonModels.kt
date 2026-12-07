@@ -53,12 +53,16 @@ data class JsonExtensionResult(
 
 /**
  * JSON-serializable DTO for certificate listing output.
+ *
+ * @property lockedTokens The PIN-protected tokens that the listing could not unlock, whose certificates are therefore
+ * missing from [certificates].
  */
 @Serializable
 data class JsonCertificateList(
 	val success: Boolean,
 	val certificates: List<JsonAvailableCertificate> = emptyList(),
 	val tokenWarnings: List<JsonTokenWarning> = emptyList(),
+	val lockedTokens: List<JsonLockedToken> = emptyList(),
 	val error: JsonError? = null,
 )
 
@@ -71,6 +75,21 @@ data class JsonTokenWarning(
 	val tokenName: String,
 	val message: String,
 	val details: String? = null,
+)
+
+/**
+ * JSON-serializable DTO for a PIN-protected token that a listing could not unlock, so that its certificates are
+ * missing: `--no-prompt` was set, or the PIN prompt was cancelled or did not unlock it.
+ *
+ * @property tokenId Stable identifier of the token.
+ * @property tokenName Display name of the token.
+ * @property tokenType Type of the token, such as `PKCS11`, named as for the certificates of a listing.
+ */
+@Serializable
+data class JsonLockedToken(
+	val tokenId: String,
+	val tokenName: String,
+	val tokenType: String,
 )
 
 /**

@@ -87,7 +87,7 @@ several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/reposi
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssSigningToken,DssTokenService
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/OsNotificationService.kt NotificationUrgency,OsNotificationService
 # On purpose: serialization DTOs that exist only as one wire shape.
-several-top-level-types cli/src/main/kotlin/cz/pizavo/omnisign/cli/json/JsonModels.kt JsonAvailableCertificate,JsonCertificateList,JsonError,JsonExtensionResult,JsonRenewalFileResult,JsonRenewalJobResult,JsonRenewalResult,JsonSigningResult,JsonTokenWarning,JsonValidationResult
+several-top-level-types cli/src/main/kotlin/cz/pizavo/omnisign/cli/json/JsonModels.kt JsonAvailableCertificate,JsonCertificateList,JsonError,JsonExtensionResult,JsonLockedToken,JsonRenewalFileResult,JsonRenewalJobResult,JsonRenewalResult,JsonSigningResult,JsonTokenWarning,JsonValidationResult
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/validation/json/JsonReportModels.kt JsonCertificateChainLink,JsonCertificateDetailSection,JsonCertificateField,JsonCertificateReport,JsonRevocationReport,JsonSignatureReport,JsonTimestampReport,JsonTrustSource,JsonValidationReport,JsonValidationSummary
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/repository/CertificateDiscoveryResult.kt CertificateDiscoveryResult,LockedTokenInfo,TokenDiscoveryWarning
 # On purpose: a KSerializer beside the type it serializes.
