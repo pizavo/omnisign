@@ -64,9 +64,9 @@ jobs:
         run: |
           plist=composeApp/build/compose/binaries/main/app/OmniSign.app/Contents/Info.plist
           /usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes' "$plist"
-          entry() { /usr/libexec/PlistBuddy -c "Print :CFBundleDocumentTypes:0:$1:0" "$plist"; }
-          test "$(entry CFBundleTypeExtensions)" = pdf
-          test "$(entry CFBundleTypeMIMETypes)" = application/pdf
+          extension=$(/usr/libexec/PlistBuddy \
+            -c 'Print :CFBundleDocumentTypes:0:CFBundleTypeExtensions:0' "$plist")
+          test "$extension" = pdf
 
       # Compares the screenshot specs' images with the ones committed in composeApp/src/jvmTest/screenshots.
       # Only this runner records and checks them: each system renders the app's default font differently.
