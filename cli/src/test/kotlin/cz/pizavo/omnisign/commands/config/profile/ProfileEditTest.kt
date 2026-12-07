@@ -447,18 +447,49 @@ class ProfileEditTest : FunSpec({
 		updated.validation shouldBe ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE)
 	}
 
-	test("refuses the custom policy while neither the profile nor the global configuration sets a policy file") {
+	test("refuses the custom policy while no policy file is set anywhere, and stores neither profile nor password") {
 		coEvery { manageProfile.get(existing.name) } returns existing.copy(validation = null).right()
 		coEvery { manageProfile.upsert(any()) } returns Unit.right()
 
 		val result = Omnisign().test(
-			listOf("config", "profile", "edit", existing.name, "--validation-policy", "CUSTOM_FILE")
+			listOf(
+				"config", "profile", "edit", existing.name, "--validation-policy", "CUSTOM_FILE",
+				"--timestamp-password", "s3cret",
+			)
 		)
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "❌ The CUSTOM_FILE policy validates against a policy file, and none is set, " +
 			"so nothing was saved. Give the file with --validation-policy-file."
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("refuses a policy file given with another policy, and saves nothing") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		withRelativeFile("policy.xml") { typed, _ ->
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "edit", existing.name,
+					"--validation-policy", "DEFAULT_ETSI", "--validation-policy-file", typed,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ --validation-policy-file is the file of the CUSTOM_FILE policy, and " +
+				"--validation-policy selects DEFAULT_ETSI, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("--clear-validation-policy asks for no policy file, even beside --validation-policy CUSTOM_FILE") {
+		val base = existing.copy(validation = ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE))
+
+		val updated = editProfile("--clear-validation-policy", "--validation-policy", "CUSTOM_FILE", base = base)
+
+		updated.validation shouldBe null
 	}
 
 	test("refuses --clear-validation-policy together with --validation-policy-file, and saves nothing") {

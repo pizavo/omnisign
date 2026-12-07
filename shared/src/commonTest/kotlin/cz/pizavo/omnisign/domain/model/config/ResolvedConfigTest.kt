@@ -265,6 +265,26 @@ class ResolvedConfigTest : FunSpec({
 		resolved(global = null, profile = null, operation = null) shouldBe true
 	}
 
+	test("customPolicyPath resolves operation over profile over global, so a profile without one keeps the global") {
+		/**
+		 * The policy file resolved from a [global] file, a profile that selects the custom policy with
+		 * [profile], and an [operation] file.
+		 */
+		fun resolved(global: String?, profile: String?, operation: String?) =
+			resolvedValidation(
+				global = ValidationConfig(customPolicyPath = global),
+				profile = ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE, customPolicyPath = profile),
+				operation = operation?.let { ValidationConfig(customPolicyPath = it) },
+			).customPolicyPath
+
+		resolved(global = "/policies/global.xml", profile = null, operation = null) shouldBe "/policies/global.xml"
+		resolved(global = "/policies/global.xml", profile = "/policies/profile.xml", operation = null) shouldBe
+				"/policies/profile.xml"
+		resolved(global = null, profile = "/policies/profile.xml", operation = "/policies/operation.xml") shouldBe
+				"/policies/operation.xml"
+		resolved(global = null, profile = null, operation = null) shouldBe null
+	}
+
 	test("a profile section holding only trusted lists keeps the global policy, revocation checking and EU LOTL") {
 		val resolved = resolvedValidation(
 			global = ValidationConfig(

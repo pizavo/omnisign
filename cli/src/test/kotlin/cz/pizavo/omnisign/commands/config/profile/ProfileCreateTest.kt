@@ -292,6 +292,24 @@ class ProfileCreateTest : FunSpec({
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
+	test("refuses a policy file given with another policy, and creates nothing") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		withRelativeFile("policy.xml") { typed, _ ->
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "create", "qualified",
+					"--validation-policy", "DEFAULT_ETSI", "--validation-policy-file", typed,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ --validation-policy-file is the file of the CUSTOM_FILE policy, and " +
+				"--validation-policy selects DEFAULT_ETSI, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
 	test("carries the algorithm constraint overrides onto the persisted profile") {
 		val profile = createProfile(
 			"qualified",
