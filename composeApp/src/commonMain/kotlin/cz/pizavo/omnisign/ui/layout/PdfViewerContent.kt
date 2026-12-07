@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.branding.PRODUCT_NAME
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -203,6 +204,9 @@ private fun NoDocumentPlaceholder() {
  * The bottom navigation bar displaying file name, zoom controls, page indicator,
  * and previous / next buttons.
  *
+ * The controls are measured first and always keep their full width; the file name
+ * takes the space they leave and is cut short with an ellipsis when it does not fit.
+ *
  * @param currentPage Zero-based current page index.
  * @param pageCount Total number of pages.
  * @param fileName Name of the loaded document.
@@ -234,8 +238,10 @@ private fun PdfNavigationBar(
     ) {
         Text(
             text = fileName,
+            modifier = Modifier.weight(1f, fill = false).padding(end = 12.dp),
             style = LumoTheme.typography.body2,
             color = LumoTheme.colors.textSecondary,
+            overflow = TextOverflow.Ellipsis,
             maxLines = 1,
         )
 
