@@ -28,7 +28,8 @@ omnisign timestamp -f <input> -o <output> [options]
 | `-l, --level <level>` | Target PAdES level: `PADES_BASELINE_T`, `PADES_BASELINE_LT`, `PADES_BASELINE_LTA` (default: `PADES_BASELINE_T`) |
 | `--profile <name>`    | Use a named configuration profile for this operation; one that does not exist is refused                        |
 
-All [config overrides](../configuration/config-overrides) are supported.
+All [config overrides](../configuration/config-overrides) are supported except `-H`, `-E` and `-L`,
+which only `sign` takes; the level to extend to is `-l, --level`.
 
 ## Examples
 

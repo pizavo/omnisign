@@ -36,6 +36,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.serialization.json.Json
@@ -560,6 +561,25 @@ class ValidateTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
 		parameters.isCaptured shouldBe false
+	}
+
+	test("validate refuses -L, -H and -E, which only sign takes, rather than ignoring them") {
+		val file = tmpFile("signing-overrides.pdf")
+
+		listOf(
+			"-L" to "PADES_BASELINE_LTA",
+			"--signature-level" to "PADES_BASELINE_LTA",
+			"-H" to "SHA512",
+			"--hash-algorithm" to "SHA512",
+			"-E" to "ECDSA",
+			"--encryption-algorithm" to "ECDSA",
+		).forEach { (option, value) ->
+			val result = Omnisign().test(listOf("validate", "-f", file.absolutePath, option, value))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "no such option $option"
+		}
+		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == file.name }) }
 	}
 
 	test("validate leaves out the global custom trusted lists with --no-global-tls, and only then") {

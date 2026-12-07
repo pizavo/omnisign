@@ -32,6 +32,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.serialization.json.Json
@@ -366,6 +367,27 @@ class TimestampTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "Configuration Error: Profile 'univeristy' does not exist"
 		captured.isCaptured shouldBe false
+	}
+
+	test("timestamp refuses -L, -H and -E, which only sign takes, rather than ignoring them") {
+		val input = tmpFile("signing-overrides-input.pdf")
+		val output = tmpFile("signing-overrides-output.pdf")
+
+		listOf(
+			"-L" to "PADES_BASELINE_LTA",
+			"--signature-level" to "PADES_BASELINE_LTA",
+			"-H" to "SHA512",
+			"--hash-algorithm" to "SHA512",
+			"-E" to "ECDSA",
+			"--encryption-algorithm" to "ECDSA",
+		).forEach { (option, value) ->
+			val arguments = listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath, option, value)
+			val result = Omnisign().test(arguments)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "no such option $option"
+		}
+		coVerify(exactly = 0) { archivingRepository.extendDocument(match { it.inputName == input.name }) }
 	}
 
 	test("timestamp leaves out the global custom trusted lists with --no-global-tls, and only then") {

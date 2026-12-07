@@ -21,7 +21,8 @@ omnisign validate -f <file> [options]
 | `--report-out <path>`      | Write the raw DSS validation report to this file                                                                                     |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
-All [config overrides](../configuration/config-overrides) are supported.
+All [config overrides](../configuration/config-overrides) are supported except `-H`, `-E` and `-L`,
+which only `sign` takes.
 
 `-p` takes precedence over any policy the configuration selects. A custom policy is never replaced
 by the default ETSI policy: when the custom policy is selected, with `-p` or with

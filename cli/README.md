@@ -211,7 +211,7 @@ omnisign validate -f <file> [options]
 | `--report-out <path>`      | Write the raw DSS validation report to this file                                                                                     |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
-Supports all [config overrides](#config-overrides).
+Supports all [config overrides](#config-overrides) except `-H`, `-E` and `-L`, which only `sign` takes.
 
 **Examples:**
 
@@ -389,7 +389,8 @@ Supported promotion paths: **B-B → B-T → B-LT → B-LTA → B-LTA** (archiva
 | `-l, --level <level>` | Target PAdES level: `PADES_BASELINE_T`, `PADES_BASELINE_LT`, `PADES_BASELINE_LTA` (default: `PADES_BASELINE_T`) |
 | `--profile <name>`    | Use a named configuration profile for this operation; one that does not exist is refused                        |
 
-Supports all [config overrides](#config-overrides).
+Supports all [config overrides](#config-overrides) except `-H`, `-E` and `-L`, which only `sign` takes;
+the level to extend to is `-l, --level`.
 
 **Examples:**
 
@@ -935,14 +936,16 @@ omnisign schedule status
 ### Config Overrides
 
 The following options are available on `validate`, `sign`, and `timestamp` to override
-configuration for a single execution without modifying any stored settings.
+configuration for a single execution without modifying any stored settings. The first three set up
+the signature `sign` makes, so only `sign` takes them: `timestamp`, whose target level is
+`-l, --level`, and `validate` refuse them.
 TSA credentials supplied here are held in memory only and are never written to disk.
 
 | Option                                  | Description                                                              |
 |-----------------------------------------|--------------------------------------------------------------------------|
-| `-H, --hash-algorithm <alg>`            | Hash algorithm override                                                  |
-| `-E, --encryption-algorithm <alg>`      | Encryption (signing key) algorithm override                              |
-| `-L, --signature-level <level>`         | Signature level override                                                 |
+| `-H, --hash-algorithm <alg>`            | Hash algorithm override (`sign` only)                                    |
+| `-E, --encryption-algorithm <alg>`      | Encryption (signing key) algorithm override (`sign` only)                |
+| `-L, --signature-level <level>`         | Signature level override (`sign` only)                                   |
 | `--timestamp-url <url>`                 | TSA URL override                                                         |
 | `--timestamp-username <user>`           | TSA HTTP Basic username override                                         |
 | `--timestamp-password <pass>`           | TSA HTTP Basic password override (in-memory only); `-` prompts, or set `OMNISIGN_TIMESTAMP_PASSWORD` or `OMNISIGN_TIMESTAMP_PASSWORD_FILE` |

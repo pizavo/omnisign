@@ -17,7 +17,6 @@ import cz.pizavo.omnisign.domain.model.config.TimestampServerOverride
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
-import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -25,7 +24,8 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 /**
  * Reusable Clikt option group for on-execute configuration overrides.
  * Any command can include this group to allow the user to override config settings
- * at runtime without modifying the stored configuration.
+ * at runtime without modifying the stored configuration. The overrides of the signature a
+ * command makes are in [SigningConfigOptions], which only a command that signs takes.
  *
  * TSA credentials supplied here are held in memory only for the duration of the
  * current invocation and are never written to any file or the OS keychain.
@@ -35,24 +35,6 @@ class OperationConfigOptions : OptionGroup(
 	name = "Config overrides",
 	help = "Override configuration settings for this single execution"
 ) {
-	/** Override the hash algorithm used for this operation. */
-	val hashAlgorithm by option(
-		"--hash-algorithm", "-H",
-		help = "Hash algorithm override (${HashAlgorithm.entries.joinToString { it.name }})"
-	).enum<HashAlgorithm>()
-	
-	/** Override the encryption (signing key) algorithm used for this operation. */
-	val encryptionAlgorithm by option(
-		"--encryption-algorithm", "-E",
-		help = "Encryption algorithm override (${EncryptionAlgorithm.entries.joinToString { it.name }})"
-	).enum<EncryptionAlgorithm>()
-	
-	/** Override the signature level for this operation. */
-	val signatureLevel by option(
-		"--signature-level", "-L",
-		help = "Signature level override (${SignatureLevel.entries.joinToString { it.name }})"
-	).enum<SignatureLevel>()
-	
 	/** Override the timestamp server URL for this operation. */
 	val timestampUrl by option(
 		"--timestamp-url",
@@ -93,7 +75,7 @@ class OperationConfigOptions : OptionGroup(
 	
 	/**
 	 * Override the hash algorithm of the message imprint a timestamp request sends, for this
-	 * operation. Separate from [hashAlgorithm], which the signature digests with.
+	 * operation. Separate from [SigningConfigOptions.hashAlgorithm], which the signature digests with.
 	 */
 	val timestampHashAlgorithm by option(
 		"--timestamp-hash-algorithm",
@@ -144,12 +126,15 @@ class OperationConfigOptions : OptionGroup(
 	 * @param secretReader Reads the password from the environment when [timestampPassword] is not given.
 	 * @param environment Returns the value of a variable: the command context's
 	 *   [readEnvvar][com.github.ajalt.clikt.core.Context.readEnvvar], which an option group cannot reach.
+	 * @param signing The overrides of the signature, from the [SigningConfigOptions] of a command that signs,
+	 *   or `null` for a command that makes no signature.
 	 * @return The overrides, or the error that refused the password set in the environment.
 	 */
 	fun toOperationConfig(
 		passwordCallback: PasswordCallback,
 		secretReader: EnvironmentSecretReader,
 		environment: (String) -> String?,
+		signing: SigningConfigOptions? = null,
 	): OperationResult<OperationConfig> = resolveSecretOption(
 		commandLineValue = timestampPassword,
 		variable = TIMESTAMP_PASSWORD_ENVVAR,
@@ -172,9 +157,9 @@ class OperationConfigOptions : OptionGroup(
 		} else null
 		
 		OperationConfig(
-			hashAlgorithm = hashAlgorithm,
-			encryptionAlgorithm = encryptionAlgorithm,
-			signatureLevel = signatureLevel,
+			hashAlgorithm = signing?.hashAlgorithm,
+			encryptionAlgorithm = signing?.encryptionAlgorithm,
+			signatureLevel = signing?.signatureLevel,
 			timestampServer = tsOverride,
 			validation = validationPolicy?.let { ValidationConfig(policyType = it) },
 			disabledHashAlgorithms = disableHashAlgorithm.toSet(),
@@ -194,6 +179,8 @@ class OperationConfigOptions : OptionGroup(
 	 * @param secretReader Reads the password from the environment when [timestampPassword] is not given.
 	 * @param environment Returns the value of a variable: the command context's
 	 *   [readEnvvar][com.github.ajalt.clikt.core.Context.readEnvvar], which an option group cannot reach.
+	 * @param signing The overrides of the signature, from the [SigningConfigOptions] of a command that signs,
+	 *   or `null` for a command that makes no signature.
 	 * @return The resolved configuration, or the error that refused the password set in the environment or
 	 *   the configuration the layers make up.
 	 */
@@ -203,8 +190,9 @@ class OperationConfigOptions : OptionGroup(
 		passwordCallback: PasswordCallback,
 		secretReader: EnvironmentSecretReader,
 		environment: (String) -> String?,
+		signing: SigningConfigOptions? = null,
 	): OperationResult<ResolvedConfig> =
-		toOperationConfig(passwordCallback, secretReader, environment).flatMap { operationConfig ->
+		toOperationConfig(passwordCallback, secretReader, environment, signing).flatMap { operationConfig ->
 			ResolvedConfig.resolve(
 				global = global,
 				profile = profile,
