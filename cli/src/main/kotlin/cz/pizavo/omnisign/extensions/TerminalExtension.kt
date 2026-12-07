@@ -89,10 +89,3 @@ internal fun Terminal.promptCertPath(): String {
  */
 internal fun Terminal.confirm(text: String, default: Boolean = false): Boolean =
 	YesNoPrompt(text, this, default = default).ask() ?: default
-
-/**
- * Prompt for a secret value (password, PIN) with input hidden.
- * Returns `null` if the user cancels or submits blank input.
- */
-internal fun Terminal.promptSecret(text: String): String? =
-	prompt(text, hideInput = true)?.takeIf { it.isNotEmpty() }

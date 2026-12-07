@@ -125,3 +125,11 @@ cmdlet such as `ConvertFrom-Json`, and Windows PowerShell does so before it writ
 with `>` as well. Before you do either with the CLI's output, set
 `[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()`.
 
+## Password and PIN prompts
+
+The CLI asks for a password or a PIN on stderr, so the prompt shows on the terminal and stays out
+of the output when stdout goes to a file or another program, as in
+`omnisign --json sign -c "Card cert" -f in.pdf -o out.pdf | jq .`. What you type stays hidden
+whenever stdin is a terminal, also when stdout is redirected. When stdin is not a terminal, the CLI
+reads the answer as the next line of its input.
+

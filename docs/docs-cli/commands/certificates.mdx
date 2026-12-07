@@ -51,9 +51,10 @@ has an incorrect password, or a PKCS#11 library cannot be loaded), a per-token w
 printed to stderr. These warnings explain why expected certificates may be absent from the
 listing.
 
-When a PKCS#11 token requires a PIN, OmniSign prompts for it interactively unless `--no-prompt`
-is set. Tokens left locked — because the prompt was canceled, `--no-prompt` was used, or no TTY
-is attached — are listed on stderr so you know their certificates were not enumerated.
+When a PKCS#11 token requires a PIN, OmniSign prompts for it on stderr unless `--no-prompt` is
+set, so the prompt never mixes with the JSON of `--json`. Tokens left locked — because the prompt
+was canceled, `--no-prompt` was used, or no TTY is attached — are listed on stderr so you know their
+certificates were not enumerated.
 
 ## JSON output
 
