@@ -1,0 +1,112 @@
+package cz.pizavo.omnisign.ui.layout
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.width
+import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
+import cz.pizavo.omnisign.ui.model.PdfViewerState
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
+import io.kotest.matchers.shouldBe
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.pdfviewer_next_page
+import omnisign.composeapp.generated.resources.pdfviewer_zoom_in
+import omnisign.composeapp.generated.resources.pdfviewer_zoom_out
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.common.PDRectangle
+import org.jetbrains.compose.resources.getString
+import java.io.ByteArrayOutputStream
+
+/**
+ * UI tests for [PdfViewerContent]'s navigation bar: a file name too long for the bar is cut short, and the zoom and
+ * page buttons keep their full width and keep working.
+ */
+@OptIn(ExperimentalTestApi::class)
+class PdfViewerContentTest : FunSpec({
+
+	/**
+	 * A two-page PDF of blank 100 x 200 point pages, small enough to render at once.
+	 */
+	val pdf = PDDocument().use { document ->
+		repeat(2) { document.addPage(PDPage(PDRectangle(100f, 200f))) }
+		ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+	}
+
+	/**
+	 * A file name far wider than the 500 dp bar the tests lay the viewer out in.
+	 */
+	val longName = "Smlouva_o_dilo_".repeat(20) + "podepsano_final.pdf"
+
+	/**
+	 * The viewer state showing the two-page [pdf] under [name], at its first page and 100 %.
+	 */
+	fun stateNamed(name: String) = PdfViewerState(document = PdfDocumentInfo(name, pdf, pageCount = 2))
+
+	test("a long file name leaves the zoom and page buttons their full width, inside the bar") {
+		val next = getString(Res.string.pdfviewer_next_page)
+		val zoomIn = getString(Res.string.pdfviewer_zoom_in)
+		val zoomOut = getString(Res.string.pdfviewer_zoom_out)
+		var name by mutableStateOf("a.pdf")
+		runComposeUiTest {
+			setContent {
+				Box(Modifier.size(500.dp, 400.dp)) {
+					PdfViewerContent(
+						state = stateNamed(name),
+						onPreviousPage = {},
+						onNextPage = {},
+						onZoomIn = {},
+						onZoomOut = {},
+						onResetZoom = {},
+					)
+				}
+			}
+			val nextWidth = onNodeWithText(next).getUnclippedBoundsInRoot().width
+			val zoomInWidth = onNodeWithText(zoomIn).getUnclippedBoundsInRoot().width
+
+			name = longName
+			waitForIdle()
+
+			val nextBounds = onNodeWithText(next).getUnclippedBoundsInRoot()
+			nextBounds.width shouldBe nextWidth
+			nextBounds.right shouldBeLessThanOrEqualTo 500.dp
+			onNodeWithText(zoomIn).getUnclippedBoundsInRoot().width shouldBe zoomInWidth
+			val nameRight = onNodeWithText(longName).getUnclippedBoundsInRoot().right
+			nameRight shouldBeLessThanOrEqualTo onNodeWithText(zoomOut).getUnclippedBoundsInRoot().left
+		}
+	}
+
+	test("with a long file name, the next-page button still turns the page") {
+		val next = getString(Res.string.pdfviewer_next_page)
+		var pagesTurned = 0
+		runComposeUiTest {
+			setContent {
+				Box(Modifier.size(500.dp, 400.dp)) {
+					PdfViewerContent(
+						state = stateNamed(longName),
+						onPreviousPage = {},
+						onNextPage = { pagesTurned++ },
+						onZoomIn = {},
+						onZoomOut = {},
+						onResetZoom = {},
+					)
+				}
+			}
+
+			onNodeWithText(next).performClick()
+			waitForIdle()
+		}
+
+		pagesTurned shouldBe 1
+	}
+})
