@@ -30,6 +30,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunJobSummary
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
+import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalLock
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
@@ -871,7 +872,10 @@ class RenewBatchUseCase(
                                 } else {
                                     achieved
                                 }
-                                appendLog(job.logFile, "${renewedTag(completedReason)} $path — now ${reachedLevel.name}")
+                                appendLog(
+                                    job.logFile,
+                                    "${completedReason.renewedTag()} $path — now ${reachedLevel.name}",
+                                )
                                 result.rawWarnings.forEach { w ->
                                     appendLog(job.logFile, "[WARN] $path — $w")
                                 }
@@ -1041,16 +1045,6 @@ class RenewBatchUseCase(
         } else {
             SignatureLevel.PADES_BASELINE_LTA
         }
-
-    /**
-     * The job-log tag for a completed step, so the log distinguishes a document that was brought up
-     * to a level it had never reached from one whose existing protection was renewed.
-     */
-    private fun renewedTag(reason: RenewalReason?): String = when (reason) {
-        RenewalReason.BELOW_LT, RenewalReason.LT_NOT_SEALED -> "[PROMOTED]"
-        RenewalReason.LT_REFRESH_NEEDED -> "[REFRESHED]"
-        else -> "[RENEWED]"
-    }
 
     /**
      * A human-readable explanation of why nothing can be done for a document any more, naming the

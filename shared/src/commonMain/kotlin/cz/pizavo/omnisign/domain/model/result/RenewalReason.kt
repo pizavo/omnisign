@@ -58,3 +58,16 @@ enum class RenewalReason {
      */
     ALGORITHM_WEAKENING,
 }
+
+/**
+ * The tag that the job log and the CLI's `renew` output give a file renewed for this reason, so that both tell
+ * a document brought up to a level it had never held (`[PROMOTED]`: [RenewalReason.BELOW_LT] and
+ * [RenewalReason.LT_NOT_SEALED]) from a B-LT document whose revocation data was replaced (`[REFRESHED]`:
+ * [RenewalReason.LT_REFRESH_NEEDED]) and from one whose existing B-LTA protection was renewed (`[RENEWED]`,
+ * also for a renewal that names no reason).
+ */
+fun RenewalReason?.renewedTag(): String = when (this) {
+    RenewalReason.BELOW_LT, RenewalReason.LT_NOT_SEALED -> "[PROMOTED]"
+    RenewalReason.LT_REFRESH_NEEDED -> "[REFRESHED]"
+    else -> "[RENEWED]"
+}
