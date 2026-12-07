@@ -6,13 +6,13 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.nio.file.Path
-import kotlin.io.path.writeBytes
 
 /**
  * CLI subcommand that exports a single named profile, together with its directly trusted
@@ -52,7 +52,7 @@ class ProfileExport : CliktCommand(name = "export"), KoinComponent {
 		archive.exportProfile(profileName, resolvedFormat).fold(
 			ifLeft = { failWith(it, "Export failed") },
 			ifRight = { bytes ->
-				Path.of(outputFile).writeBytes(bytes)
+				writeOutputFile(Path.of(outputFile), bytes)
 				echo("✅ Profile '$profileName' exported to $outputFile (${resolvedFormat.name} archive)")
 			}
 		)

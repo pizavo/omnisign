@@ -88,4 +88,27 @@ class ProfileExportTest : FunSpec({
 		result.stderr shouldContain "Export failed: Profile 'ghost' does not exist"
 		target.exists() shouldBe false
 	}
+
+	test("creates the directories the archive needs") {
+		coEvery { archive.exportProfile(any(), any()) } returns bytes.right()
+		val target = File(tmpDir, "profiles/work/profile.zip")
+
+		Omnisign().test(listOf("config", "profile", "export", "work", target.absolutePath)).statusCode shouldBe 0
+
+		target.readBytes() shouldBe bytes
+	}
+
+	test("reports an archive it cannot write and exits with 1, leaving what is in its way as it was") {
+		coEvery { archive.exportProfile(any(), any()) } returns bytes.right()
+		val blocker = File(tmpDir, "profile-blocker").also { it.writeText("kept") }
+		val target = File(blocker, "profile.zip")
+
+		val result = Omnisign().test(listOf("config", "profile", "export", "work", target.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain
+			"❌ Could not write ${target.absolutePath}: ${blocker.absolutePath} is not a directory"
+		result.stdout shouldBe ""
+		blocker.readText() shouldBe "kept"
+	}
 })

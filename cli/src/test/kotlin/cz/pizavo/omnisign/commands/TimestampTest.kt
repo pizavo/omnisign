@@ -410,4 +410,64 @@ class TimestampTest : FunSpec({
 		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
 		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
 	}
+
+	/** Make every extension succeed with a document that holds [text]. */
+	fun extendsTo(text: String) {
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = text.toByteArray(), outputName = "extended.pdf",
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+	}
+
+	test("timestamp writes the extended document over its input when -o names the input") {
+		val dir = File(tmpDir, "in-place").also { it.mkdirs() }
+		val document = File(dir, "archive.pdf").also { it.writeText("original") }
+		extendsTo("extended")
+
+		val result = Omnisign().test(listOf("timestamp", "-f", document.absolutePath, "-o", document.absolutePath))
+
+		result.statusCode shouldBe 0
+		document.readText() shouldBe "extended"
+		dir.list().orEmpty().toList() shouldBe listOf("archive.pdf")
+	}
+
+	test("timestamp reports an output file it cannot write, leaving its input as it was") {
+		val input = tmpFile("unwritten-input.pdf").also { it.writeText("original") }
+		val blocker = tmpFile("extended-blocker")
+		val output = File(blocker, "extended.pdf")
+		extendsTo("extended")
+
+		val result = Omnisign().test(listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain
+			"❌ Could not write ${output.absolutePath}: ${blocker.absolutePath} is not a directory"
+		result.stderr shouldContain "Nothing was written there, and a file that was there is unchanged."
+		input.readText() shouldBe "original"
+	}
+
+	test("timestamp --json reports an output file it cannot write as a failure with every key") {
+		val input = tmpFile("json-unwritten-input.pdf")
+		val blocker = tmpFile("json-extended-blocker")
+		val output = File(blocker, "extended.pdf")
+		extendsTo("extended")
+
+		val result = Omnisign().test(
+			listOf("--json", "timestamp", "-f", input.absolutePath, "-o", output.absolutePath)
+		)
+
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("newLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Could not write ${output.absolutePath}: ${blocker.absolutePath} is not a directory")
+				put("details", "Nothing was written there, and a file that was there is unchanged.")
+				put("cause", JsonNull)
+			}
+		}
+		result.statusCode shouldBe 1
+	}
 })
