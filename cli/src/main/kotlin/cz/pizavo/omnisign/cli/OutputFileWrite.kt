@@ -285,14 +285,20 @@ private fun Path.hasAclOf(original: Path): Boolean {
  * @throws IOException when the attributes of either file cannot be read, or the flags cannot be set.
  */
 private fun Path.takeDosAttributesOf(original: Path): Boolean {
-	val kept = FILE_ATTRIBUTE_COMPRESSED or FILE_ATTRIBUTE_ENCRYPTED
-	if (((windowsAttributes() xor original.windowsAttributes()) and kept) != 0) return false
+	if (!sameCompressionAndEncryption(windowsAttributes(), original.windowsAttributes())) return false
 	val flags = original.readAttributes<DosFileAttributes>()
 	val dos = fileAttributesView<DosFileAttributeView>()
 	dos.setHidden(flags.isHidden)
 	dos.setSystem(flags.isSystem)
 	return true
 }
+
+/**
+ * Whether two files are compressed alike and encrypted alike, by the bits of their `dos:attributes`, [first] and
+ * [second], whatever else the bits say.
+ */
+internal fun sameCompressionAndEncryption(first: Int, second: Int): Boolean =
+	((first xor second) and (FILE_ATTRIBUTE_COMPRESSED or FILE_ATTRIBUTE_ENCRYPTED)) == 0
 
 /** The attributes Windows keeps for the file at this path, as the bits of its `dos:attributes`. */
 private fun Path.windowsAttributes(): Int = getAttribute("dos:attributes") as Int

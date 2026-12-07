@@ -41,6 +41,7 @@ import kotlin.io.path.fileAttributesView
 import kotlin.io.path.fileStore
 import kotlin.io.path.getAttribute
 import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isRegularFile
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
@@ -58,9 +59,9 @@ import kotlin.io.path.writeText
  * the only copy of a signed document: a failure leaves the file there as it was and nothing beside it, and a
  * success leaves the file with the permissions and links a write in place would. Where no new file can stand in for
  * the old one, it verifies that the file is written in place instead: a device, a file with other names, a file in
- * a directory where no new file can be made, a file with an access control list of its own and a file Windows
- * compresses. Also verifies that [failureReason] and [whatWasLeft] say why a write failed and what became of the
- * file.
+ * a directory where no new file can be made, a file with an access control list of its own, and a file Windows
+ * compresses where a new file beside it would not be, or the other way round. Also verifies that [failureReason]
+ * and [whatWasLeft] say why a write failed and what became of the file.
  *
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
  * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
@@ -81,8 +82,9 @@ class OutputFileWriteTest : FunSpec({
 	val dos = !posix && root.fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
 
 	/**
-	 * Have Windows compress the file at [path], as Explorer's "Compress contents to save disk space" does, through
-	 * `DeviceIoControl` with `FSCTL_SET_COMPRESSION`.
+	 * Have Windows compress the file or folder at [path], as Explorer's "Compress contents to save disk space" does,
+	 * through `DeviceIoControl` with `FSCTL_SET_COMPRESSION`. A compressed folder compresses the files made in it from
+	 * then on, and leaves those it holds as they were.
 	 *
 	 * @return Whether Windows compressed it, which it does only on a file system with compression, as NTFS.
 	 */
@@ -124,7 +126,7 @@ class OutputFileWriteTest : FunSpec({
 			7,
 			MemorySegment.NULL,
 			3,
-			0,
+			if (path.isDirectory()) 0x02000000 else 0,
 			MemorySegment.NULL,
 		) as MemorySegment
 		if (handle.address() == -1L) return@use false
@@ -317,6 +319,57 @@ class OutputFileWriteTest : FunSpec({
 		file.readText() shouldBe "extended"
 		(file.getAttribute("dos:attributes") as Int and 0x800) shouldBe 0x800
 		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("writes a file in place that a folder compressed since would compress, so that it stays uncompressed").config(
+		enabledIf = { compression },
+	) {
+		val dir = directory("compressed-since")
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+		compress(dir) shouldBe true
+		var moved = false
+
+		replaceFileContents(file, "extended".toByteArray()) { _, _ -> moved = true }
+
+		moved shouldBe false
+		file.readText() shouldBe "extended"
+		(file.getAttribute("dos:attributes") as Int and 0x800) shouldBe 0
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("replaces a file that a compressed folder compressed, so that it stays compressed").config(
+		enabledIf = { compression },
+	) {
+		val dir = directory("compressed-folder").also { compress(it) shouldBe true }
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+		var moved = false
+
+		replaceFileContents(file, "extended".toByteArray()) { replacement, target ->
+			moved = true
+			replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
+		}
+
+		moved shouldBe true
+		file.readText() shouldBe "extended"
+		(file.getAttribute("dos:attributes") as Int and 0x800) shouldBe 0x800
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("tells files apart by whether Windows compresses or encrypts them, whatever else their attributes say") {
+		val compressed = 0x800
+		val encrypted = 0x4000
+		val others = 0x2027
+
+		sameCompressionAndEncryption(0, 0) shouldBe true
+		sameCompressionAndEncryption(others, 0) shouldBe true
+		sameCompressionAndEncryption(compressed, compressed or others) shouldBe true
+		sameCompressionAndEncryption(encrypted, encrypted) shouldBe true
+		sameCompressionAndEncryption(compressed or encrypted, compressed or encrypted) shouldBe true
+		sameCompressionAndEncryption(compressed, 0) shouldBe false
+		sameCompressionAndEncryption(0, compressed) shouldBe false
+		sameCompressionAndEncryption(encrypted, 0) shouldBe false
+		sameCompressionAndEncryption(0, encrypted or others) shouldBe false
+		sameCompressionAndEncryption(compressed, encrypted) shouldBe false
 	}
 
 	test("writes into a device in place, leaving it a device, as NUL on Windows and /dev/null elsewhere").config(
