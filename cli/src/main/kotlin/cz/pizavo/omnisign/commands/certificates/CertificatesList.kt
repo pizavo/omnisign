@@ -23,8 +23,9 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 /**
- * CLI subcommand that lists all certificates available from configured token sources
- * (PKCS#12 files, PKCS#11 hardware tokens, Windows keystore, macOS Keychain, etc.).
+ * CLI subcommand that lists the certificates available for signing from the discovered token sources: PKCS#11
+ * hardware tokens, the Windows certificate store and the macOS Keychain. A PKCS#12 file is not discovered; it is used
+ * through `sign --keystore`.
  *
  * The alias printed here is what should be supplied to `sign --certificate <alias>`.
  * Per-token warnings are printed to stderr when a token could not be accessed, so the
@@ -100,7 +101,9 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 	}
 
 	/**
-	 * Print a contextual message when no signing-capable certificates were found.
+	 * Print a contextual message when no signing-capable certificates were found, naming the ways to a signing key
+	 * that the listing does not cover: a PKCS#12 file passed to `sign --keystore`, and the PKCS#11 library of a token
+	 * that was not detected, registered with `config pkcs11 add`.
 	 */
 	private fun printEmptyMessage(result: CertificateDiscoveryResult) {
 		if (result.tokenWarnings.isNotEmpty()) {
@@ -108,10 +111,14 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 				"No signing-capable certificates found. " +
 				"${result.tokenWarnings.size} token(s) could not be accessed " +
 				"(see warnings above). " +
-				"Ensure the token is connected and try again, or configure a PKCS#12 file via 'config set'."
+				"Ensure the token is connected and try again, or sign with a PKCS#12 file through " +
+				"'sign --keystore <file>'."
 			)
 		} else {
-			echo("No certificates found. Configure a PKCS#12 file or hardware token via 'config set'.")
+			echo(
+				"No certificates found. To sign with a PKCS#12 file, pass it to 'sign --keystore <file>'. " +
+				"If a token is connected but not detected, register its PKCS#11 library with 'config pkcs11 add'."
+			)
 		}
 	}
 
