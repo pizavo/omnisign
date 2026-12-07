@@ -17,8 +17,9 @@ import kotlinx.coroutines.withContext
  * [`mupdf`](https://www.npmjs.com/package/mupdf) WebAssembly engine.
  *
  * Mirrors the JVM/PDFBox actual: the requested page is rendered off the main
- * thread via [Dispatchers.Default], cached until any input changes, and
- * decoded through Skia (`Image.makeFromEncoded`) to a Compose [ImageBitmap].
+ * thread via [Dispatchers.Default], kept until the document or the page changes
+ * (the render of a new scale replaces it once it is done), and decoded through
+ * Skia (`Image.makeFromEncoded`) to a Compose [ImageBitmap].
  * MuPDF's pixel data round-trips as PNG bytes — the same encoding the JVM
  * path uses — so the Skia decode step is identical across platforms.
  *
@@ -30,7 +31,7 @@ actual fun rememberPdfPageBitmap(
     pageIndex: Int,
     scale: Float,
 ): ImageBitmap? {
-    var bitmap by remember(pdfData, pageIndex, scale) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(pdfData, pageIndex) { mutableStateOf<ImageBitmap?>(null) }
 
     LaunchedEffect(pdfData, pageIndex, scale) {
         bitmap = withContext(Dispatchers.Default) {
