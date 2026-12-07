@@ -16,6 +16,7 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
+import cz.pizavo.omnisign.cli.SigningConfigOptions
 import cz.pizavo.omnisign.cli.commandLineOnly
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonError
@@ -108,6 +109,8 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 				"(such signatures will fail validation)"
 	).flag(default = false)
 	
+	private val signingOverrides by SigningConfigOptions()
+	
 	private val configOverrides by OperationConfigOptions()
 	
 	private val visibleSignature by option(
@@ -155,7 +158,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 						"or --keystore <file> for a PKCS#12 keystore."
 			)
 		}
-		val requestedLevel = configOverrides.signatureLevel
+		val requestedLevel = signingOverrides.signatureLevel
 		if (noTimestamp && requestedLevel != null && requestedLevel != SignatureLevel.PADES_BASELINE_B) {
 			failWithUsageError(
 				"--no-timestamp signs at PADES_BASELINE_B, the only level without a timestamp, " +
@@ -167,7 +170,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		val resolvedConfig = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
 				configOverrides.resolve(
-					global, profileConfig, passwordCallback, secretReader, currentContext.readEnvvar
+					global, profileConfig, passwordCallback, secretReader, currentContext.readEnvvar, signingOverrides
 				)
 			}
 			.getOrElse { failWithConfigurationError(it) }

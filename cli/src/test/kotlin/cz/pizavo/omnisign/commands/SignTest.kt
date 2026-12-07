@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -718,6 +719,31 @@ class SignTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "cannot be combined with --signature-level PADES_BASELINE_T"
 		captured.isCaptured shouldBe false
+	}
+
+	test("sign hands -H, -E and -L to the signature it makes") {
+		val captured = signsSuccessfully()
+
+		val result = Omnisign().test(
+			keystoreSigning("signing-overrides") + listOf("-H", "SHA512", "-E", "ECDSA", "-L", "PADES_BASELINE_LT"),
+			envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+		)
+
+		result.statusCode shouldBe 0
+		val resolved = captured.captured.resolvedConfig.shouldNotBeNull()
+		resolved.hashAlgorithm shouldBe HashAlgorithm.SHA512
+		resolved.encryptionAlgorithm shouldBe EncryptionAlgorithm.ECDSA
+		resolved.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
+		captured.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_LT
+	}
+
+	test("sign lists -H, -E and -L in its help as signing overrides, with the values each takes") {
+		val help = Omnisign().test(listOf("sign", "--help")).stdout.replace(Regex("\\s+"), " ")
+
+		help shouldContain "Signing overrides"
+		help shouldContain "Hash algorithm override (${HashAlgorithm.entries.joinToString { it.name }})"
+		help shouldContain "Encryption algorithm override (${EncryptionAlgorithm.entries.joinToString { it.name }})"
+		help shouldContain "Signature level override (${SignatureLevel.entries.joinToString { it.name }})"
 	}
 
 	test("sign leaves out the global custom trusted lists with --no-global-tls, and only then") {
