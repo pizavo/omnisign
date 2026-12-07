@@ -169,15 +169,15 @@ only the variable.
 omnisign [global-flags] [command]
 ```
 
-| Global flag         | Description                                                                   |
-|---------------------|-------------------------------------------------------------------------------|
-| `--json`            | Emit machine-readable JSON output instead of human-readable text              |
-| `--verbose`         | Enable INFO-level logging to stderr                                           |
-| `--debug`           | Enable DEBUG-level logging to stderr (most detail)                           |
-| `--debug-extended`  | Also lower DSS / Apache library loggers to DEBUG (implies `--debug`)          |
-| `--quiet`           | Suppress all informational output; only errors are printed                    |
-| `--log-file <path>` | Also write this run's log to the given file (appended, in addition to stderr) |
-| `-v, --version`     | Print the application version and exit                                        |
+| Global flag         | Description                                                                                                                                            |
+|---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list` and `credits`; other commands print text |
+| `--verbose`         | Enable INFO-level logging to stderr                                                                                                                    |
+| `--debug`           | Enable DEBUG-level logging to stderr (most detail)                                                                                                     |
+| `--debug-extended`  | Also lower DSS / Apache library loggers to DEBUG (implies `--debug`)                                                                                   |
+| `--quiet`           | Leave out the result summary of `sign` and `timestamp`, which then print only warnings and errors; other commands print as usual                       |
+| `--log-file <path>` | Also write this run's log to the given file (appended, in addition to stderr)                                                                          |
+| `-v, --version`     | Print the application version and exit                                                                                                                 |
 
 All options can also be set via `OMNISIGN_`-prefixed environment variables (see
 [Environment Variables](#environment-variables)).
