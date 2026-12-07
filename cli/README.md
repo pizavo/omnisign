@@ -463,8 +463,8 @@ omnisign algorithms encryption list
 
 #### `certificates list`
 
-Lists all certificates available from configured token sources (PKCS#12 files, PKCS#11 hardware tokens,
-Windows Certificate Store, macOS Keychain, etc.).
+Lists the certificates available for signing from PKCS#11 hardware tokens, the Windows Certificate Store and the
+macOS Keychain. A PKCS#12 file (`.p12`/`.pfx`) is not listed: pass it to `sign --keystore` instead.
 
 The **alias** shown here is the value to pass to `sign --certificate <alias>`.
 

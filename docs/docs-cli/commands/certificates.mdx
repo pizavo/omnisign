@@ -8,8 +8,9 @@ Discover and inspect available signing certificates from all configured token so
 
 ## `certificates list`
 
-Lists all certificates available from configured token sources — PKCS#12 files,
-PKCS#11 hardware tokens, Windows Certificate Store, macOS Keychain, etc.
+Lists the certificates available for signing from PKCS#11 hardware tokens, the Windows Certificate
+Store and the macOS Keychain. A PKCS#12 file (`.p12` / `.pfx`) is not listed: pass it to
+[`sign --keystore`](sign) instead.
 
 The **alias** shown here is the value to pass to [`sign --certificate <alias>`](sign).
 
@@ -25,8 +26,7 @@ The discovery process probes:
 
 1. **OS-native stores** — Windows Certificate Store (`WINDOWS_MY`), macOS Keychain (`MACOS_KEYCHAIN`)
 2. **PKCS#11 hardware tokens** — smart cards, USB tokens (e.g., YubiKey, SafeNet)
-3. **PKCS#12 files** — `.p12` / `.pfx` keystores configured in the application
-4. **Custom PKCS#11 libraries** — registered via [`config pkcs11 add`](../configuration/pkcs11)
+3. **Custom PKCS#11 libraries** — registered via [`config pkcs11 add`](../configuration/pkcs11)
 
 :::tip
 If your token is not detected, register its PKCS#11 middleware library with

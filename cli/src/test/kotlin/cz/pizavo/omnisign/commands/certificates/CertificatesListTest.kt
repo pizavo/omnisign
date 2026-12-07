@@ -20,7 +20,9 @@ import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -74,14 +76,33 @@ class CertificatesListTest : FunSpec({
 		result.statusCode shouldBe 0
 	}
 
-	test("empty certificate list shows guidance message") {
+	test("an empty list points to sign --keystore for a PKCS#12 file and to config pkcs11 add for a token") {
 		coEvery { signingRepository.listAvailableCertificates() } returns CertificateDiscoveryResult(
 			certificates = emptyList(),
 		).right()
 
 		val result = Omnisign().test(listOf("certificates", "list"))
 
-		result.output shouldContain "No certificates found"
+		result.stdout shouldContain "No certificates found"
+		result.stdout shouldContain "'sign --keystore <file>'"
+		result.stdout shouldContain "'config pkcs11 add'"
+		result.stdout shouldNotContain "config set"
+		result.statusCode shouldBe 0
+	}
+
+	test("an empty list after token warnings counts the tokens and points to sign --keystore") {
+		coEvery { signingRepository.listAvailableCertificates() } returns CertificateDiscoveryResult(
+			certificates = emptyList(),
+			tokenWarnings = listOf(
+				TokenDiscoveryWarning("t1", "Smart Card", LocalizableText.Literal("Access denied")),
+			),
+		).right()
+
+		val result = Omnisign().test(listOf("certificates", "list"))
+
+		result.stdout shouldContain "No signing-capable certificates found. 1 token(s) could not be accessed"
+		result.stdout shouldContain "'sign --keystore <file>'"
+		result.stdout shouldNotContain "config set"
 		result.statusCode shouldBe 0
 	}
 
@@ -209,6 +230,7 @@ class CertificatesListTest : FunSpec({
 		}
 		text.stderr shouldContain "Signing Card (PKCS11)"
 		json.statusCode shouldBe 0
+		coVerify { signingRepository.listAvailableCertificates(false) }
 	}
 
 	test("--json writes every key of a failure, with empty lists and null for the error's empty parts") {
