@@ -8,8 +8,10 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileFacts
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -715,5 +717,44 @@ class SignTest : FunSpec({
 		result.output shouldContain "\"success\":false"
 		result.output shouldContain "cannot be combined with --signature-level PADES_BASELINE_T"
 		captured.isCaptured shouldBe false
+	}
+
+	test("sign leaves out the global custom trusted lists with --no-global-tls, and only then") {
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					customTrustedLists = listOf(
+						CustomTrustedListConfig(name = "global-test-tl", source = "https://tl.example/global.xml"),
+					),
+				),
+			),
+			profiles = mapOf(
+				"university" to ProfileConfig(
+					name = "university",
+					validation = ValidationConfig(
+						customTrustedLists = listOf(
+							CustomTrustedListConfig(name = "university-tl", source = "https://tl.example/uni.xml"),
+						),
+					),
+				),
+			),
+		).right()
+		val captured = signsSuccessfully()
+
+		/**
+		 * Sign under the profile with the options [extra], and return the names of the custom trusted lists
+		 * the signature was made with.
+		 */
+		fun trustedListsOfRun(vararg extra: String): List<String> {
+			val result = Omnisign().test(
+				keystoreSigning("trusted-lists") + listOf("--profile", "university") + extra,
+				envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+			)
+			result.statusCode shouldBe 0
+			return captured.captured.resolvedConfig.shouldNotBeNull().validation.customTrustedLists.map { it.name }
+		}
+
+		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
+		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
 	}
 })
