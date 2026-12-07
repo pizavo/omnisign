@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.*
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
+import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
 import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -217,6 +218,18 @@ class JsonMappersTest : FunSpec({
 		json.success shouldBe true
 		json.certificates.shouldBeEmpty()
 		json.tokenWarnings.shouldBeEmpty()
+		json.lockedTokens.shouldBeEmpty()
+	}
+
+	test("CertificateDiscoveryResult.toJsonCertificateList maps locked tokens, with the name of their type") {
+		val discovery = CertificateDiscoveryResult(
+			certificates = emptyList(),
+			lockedTokens = listOf(LockedTokenInfo("pkcs11-1", "Smart Card", "PKCS11")),
+		)
+
+		discovery.toJsonCertificateList().lockedTokens shouldBe listOf(
+			JsonLockedToken(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenType = "PKCS11"),
+		)
 	}
 })
 

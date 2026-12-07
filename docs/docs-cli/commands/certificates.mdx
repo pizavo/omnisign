@@ -54,7 +54,8 @@ listing.
 When a PKCS#11 token requires a PIN, OmniSign prompts for it unless `--no-prompt` is set. When
 stdout goes to a file or another program, the prompt goes to stderr, so it never ends up in the JSON
 of `--json`. Tokens left locked — because the prompt was canceled, `--no-prompt` was used, or no
-TTY is attached — are listed on stderr so you know their certificates were not enumerated.
+TTY is attached — are listed on stderr, or under `lockedTokens` with `--json`, so you know their
+certificates were not enumerated.
 
 ## JSON output
 
@@ -67,6 +68,15 @@ omnisign --json certificates list
 Returns a JSON object with `success`, `certificates` (each with `alias`, `subjectDN`, `issuerDN`,
 `validFrom`, `validTo`, `tokenType`, `keyUsages`, and `isQualified` and `isQscd`, which are `null`
 when the certificate has no readable QCStatements extension), `tokenWarnings` (each with `tokenId`,
-`tokenName`, `message` and `details`) and `error`. Every key is always there: `error` is `null`
-unless the listing failed.
+`tokenName`, `message` and `details`), `lockedTokens` and `error`. Every key is always there:
+`error` is `null` unless the listing failed.
+
+`lockedTokens` lists the PIN-protected tokens that the listing could not unlock, so their
+certificates are missing from `certificates`, each with `tokenId`, `tokenName` and `tokenType`. With
+`--no-prompt` the listing asks for no PIN, and a script can still tell a token that is locked from
+one that is absent:
+
+```bash
+omnisign --json certificates list --no-prompt | jq '.lockedTokens[].tokenName'
+```
 

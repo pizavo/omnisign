@@ -91,5 +91,12 @@ fun CertificateDiscoveryResult.toJsonCertificateList(): JsonCertificateList =
 				details = w.details,
 			)
 		},
+		lockedTokens = lockedTokens.map { locked ->
+			JsonLockedToken(
+				tokenId = locked.tokenId,
+				tokenName = locked.tokenName,
+				tokenType = locked.tokenTypeName,
+			)
+		},
 	)
 
