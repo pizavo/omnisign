@@ -28,6 +28,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -756,5 +757,26 @@ class SignTest : FunSpec({
 
 		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
 		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
+	}
+
+	test("sign leaves out every custom trusted list with --no-global-tls when it runs under no profile") {
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				validation = ValidationConfig(
+					customTrustedLists = listOf(
+						CustomTrustedListConfig(name = "global-test-tl", source = "https://tl.example/global.xml"),
+					),
+				),
+			),
+		)
+		val captured = signsSuccessfully()
+
+		val result = Omnisign().test(
+			keystoreSigning("no-profile-trusted-lists") + "--no-global-tls",
+			envvars = mapOf("OMNISIGN_KEYSTORE_PASSWORD" to "env-secret"),
+		)
+
+		result.statusCode shouldBe 0
+		captured.captured.resolvedConfig.shouldNotBeNull().validation.customTrustedLists.shouldBeEmpty()
 	}
 })
