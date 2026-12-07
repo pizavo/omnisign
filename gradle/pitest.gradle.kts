@@ -60,11 +60,14 @@ dependencies {
  * Without them, a spec that starts the server ran it with its background services on, which fetch and parse the EU
  * trusted lists with every start, in a JVM allowed a quarter of the machine's memory. Kotlin adds code of its own
  * that a mutant in is no finding: null checks on parameters, platform types and `!!`; code inlined from other files,
- * such as the standard library's collection functions, which keeps line numbers past the end of the file; and the
- * state machine of a suspend function, which checks each resumption and returns early when the function suspends,
- * on the line of the `suspend fun` declaration. The summary counts those mutants but does not list them, except on
- * a one-line `suspend fun … = …`, where they share the line with real code. The default-argument bridges and the
- * `componentN` and `copy` functions of data classes are not mutated at all.
+ * such as the standard library's collection functions, which keeps line numbers past the end of the file, or sits
+ * in a copy Kotlin makes of an object such a function creates, like the comparator of `sortedBy`, whose source is
+ * then a file the module does not have; and the state machine of a suspend function, which checks each resumption
+ * and returns early when the function suspends, on the line of the `suspend fun` declaration. The summary counts
+ * those mutants but does not list them, except on a one-line `suspend fun … = …`, where they share the line with
+ * real code. The default-argument bridges and the `componentN` and `copy` functions of data classes are not
+ * mutated at all. In a multiplatform module, a mutant's source is looked up in `jvmMain` before `commonMain`, as
+ * a file of the same name in both is an `actual` and the `expect` it implements, and only the `actual` holds code.
  *
  * PIT tests as many mutants at once as half the machine's processors, each in a JVM of its own, and `-PpitThreads`
  * sets another number. A spec that starts the server, through `testApplication` or `embeddedServer`, runs one in
@@ -84,8 +87,8 @@ tasks.register<JavaExec>("pitest") {
 
 	val multiplatform = plugins.hasPlugin("org.jetbrains.kotlin.multiplatform")
 	val unitTests = tasks.named<Test>(if (multiplatform) "jvmTest" else "test").get()
-	val sourceRoots = (if (multiplatform) listOf("src/commonMain/kotlin", "src/jvmMain/kotlin") else listOf("src/main/kotlin"))
-		.map { file(it) }
+	val sourceRoots = (if (multiplatform) listOf("jvmMain", "commonMain") else listOf("main"))
+		.map { file("src/$it/kotlin") }
 		.filter { it.isDirectory }
 	val mutableCode = layout.buildDirectory.dir(if (multiplatform) "classes/kotlin/jvm/main" else "classes/kotlin/main")
 	val reportDirectory = layout.buildDirectory.dir("reports/pitest")
@@ -189,7 +192,8 @@ tasks.register<JavaExec>("pitest") {
 		for (index in 0 until nodes.length) {
 			val mutation = nodes.item(index) as Element
 			val status = mutation.getAttribute("status")
-			val relativePath = text(mutation, "mutatedClass").substringBeforeLast('.', "").replace('.', '/')
+			val mutatedClass = text(mutation, "mutatedClass")
+			val relativePath = mutatedClass.substringBeforeLast('.', "").replace('.', '/')
 				.let { if (it.isEmpty()) "" else "$it/" } + text(mutation, "sourceFile")
 			val source = sourceRoots.map { it.resolve(relativePath) }.firstOrNull { it.isFile }
 			val lines = source?.let { sourceLines.getOrPut(it.path) { it.readLines() } }
@@ -199,6 +203,7 @@ tasks.register<JavaExec>("pitest") {
 				"kotlin/jvm/internal/Intrinsics" in description -> "null checks"
 				"kotlin/ResultKt::throwOnFailure" in description -> "coroutine state machines"
 				lines != null && line > lines.size -> "inlined code"
+				source == null && "\$\$inlined\$" in mutatedClass -> "inlined code"
 				lines != null && line >= 1 && suspendHeader.containsMatchIn(lines[line - 1]) -> "coroutine state machines"
 				else -> null
 			}
