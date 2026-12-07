@@ -104,6 +104,10 @@ omnisign config set [options]
 | `--pkcs11-probe-timeout <1-120>`               | Max seconds to wait for a single PKCS#11 library probe          |
 | `--trusted-list-refresh-interval <hours>`      | Hours a downloaded trusted list is kept before background refresh (min 1) |
 
+A `<bool>` takes `true`, `yes`, `on` or `1` to turn a setting on and `false`, `no`, `off` or `0` to turn
+it off, in any case, and `t`, `y`, `f` and `n` too. Any other value stops the command before anything
+is saved.
+
 ### Example
 
 ```bash

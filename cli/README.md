@@ -553,6 +553,10 @@ omnisign config set \
   --use-eu-lotl true
 ```
 
+A `<bool>` takes `true`, `yes`, `on` or `1` to turn a setting on and `false`, `no`, `off` or `0` to turn
+it off, in any case, and `t`, `y`, `f` and `n` too. Any other value stops the command before anything
+is saved.
+
 Dates of `--algo-expiry-override` are written as `YYYY-MM-DD`; a date in any other form, such as
 `2030`, fails the command, and nothing is saved.
 

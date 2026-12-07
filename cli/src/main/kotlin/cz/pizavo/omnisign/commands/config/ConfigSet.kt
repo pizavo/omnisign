@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
@@ -40,6 +41,9 @@ import kotlin.time.Clock
  * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
  * that policy. The custom policy without a file, given here or stored, and the file with another
  * policy stop the command before anything is saved or stored ([requireUsableValidationPolicy]).
+ *
+ * `--check-revocation` and `--use-eu-lotl` take Clikt's boolean words in any case: true/false,
+ * yes/no, on/off, 1/0, and t/f and y/n. Any other value is a usage error, so nothing is saved.
  */
 class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -101,13 +105,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	
 	private val checkRevocation by option(
 		"--check-revocation",
-		help = "Check certificate revocation status (true/false)"
-	)
+		help = "Check certificate revocation status (true/false, yes/no, on/off or 1/0, in any case)"
+	).boolean()
 	
 	private val useEuLotl by option(
 		"--use-eu-lotl",
-		help = "Use EU List of Trusted Lists for validation (true/false)"
-	)
+		help = "Use EU List of Trusted Lists for validation (true/false, yes/no, on/off or 1/0, in any case)"
+	).boolean()
 	
 	private val algoExpirationLevel by option(
 		"--algo-expiration-level",
@@ -204,8 +208,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				validation = validation.copy(
 					policyType = selectedPolicy ?: validation.policyType,
 					customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
-					checkRevocation = checkRevocation?.toBooleanStrictOrNull() ?: validation.checkRevocation,
-					useEuLotl = useEuLotl?.toBooleanStrictOrNull() ?: validation.useEuLotl,
+					checkRevocation = checkRevocation ?: validation.checkRevocation,
+					useEuLotl = useEuLotl ?: validation.useEuLotl,
 					algorithmConstraints = validation.algorithmConstraints.copy(
 						expirationLevel = algoExpirationLevel
 							?: validation.algorithmConstraints.expirationLevel,

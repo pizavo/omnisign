@@ -45,6 +45,9 @@ import org.koin.dsl.module
  * The custom validation policy is stored only with a policy file to validate against, given as
  * `--validation-policy-file` and stored absolute, or stored before; a file given with another policy
  * is refused too, since that policy would never use it.
+ *
+ * `--check-revocation` and `--use-eu-lotl` take yes/no, on/off and 1/0 as well as true/false, in any
+ * case, and refuse any other value instead of keeping the stored one while reporting it saved.
  */
 class ConfigSetTest : FunSpec({
 
@@ -186,6 +189,29 @@ class ConfigSetTest : FunSpec({
 		updated.validation.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
 		updated.validation.checkRevocation shouldBe false
 		updated.validation.useEuLotl shouldBe false
+	}
+
+	test("--check-revocation and --use-eu-lotl take yes/no, on/off and 1/0 too, in any case") {
+		val enabled = GlobalConfig(validation = ValidationConfig(checkRevocation = true, useEuLotl = true))
+		val disabled = GlobalConfig(validation = ValidationConfig(checkRevocation = false, useEuLotl = false))
+
+		val turnedOff = applyConfigSet("--check-revocation", "No", "--use-eu-lotl", "OFF", base = enabled)
+		val turnedOn = applyConfigSet("--check-revocation", "TRUE", "--use-eu-lotl", "1", base = disabled)
+
+		turnedOff.validation.checkRevocation shouldBe false
+		turnedOff.validation.useEuLotl shouldBe false
+		turnedOn.validation.checkRevocation shouldBe true
+		turnedOn.validation.useEuLotl shouldBe true
+	}
+
+	test("refuses a value of --check-revocation or --use-eu-lotl that is not a boolean, and saves nothing") {
+		for (option in listOf("--check-revocation", "--use-eu-lotl")) {
+			val result = Omnisign().test(listOf("config", "set", option, "maybe"))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "invalid value for $option: maybe is not a valid boolean"
+		}
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
 	}
 
 	test("stores the TSA password in the keyring, keyed by the server's URL and the username") {
