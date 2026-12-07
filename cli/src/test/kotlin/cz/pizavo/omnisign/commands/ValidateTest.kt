@@ -319,6 +319,32 @@ class ValidateTest : FunSpec({
 		coVerify(exactly = 0) { validationRepository.validateDocument(match { it.inputName == document.name }) }
 	}
 
+	test("validate lets --report-out name the configured policy file when the run does not read it") {
+		val document = tmpFile("report-over-unread.pdf").apply { writeText("signed") }
+		val configured = tmpFile("report-over-unread.xml").apply { writeText("policy") }
+		val other = tmpFile("report-over-unread-other.xml").apply { writeText("other") }
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		val runs = mapOf(
+			ValidationPolicyType.CUSTOM_FILE to listOf("-p", other.absolutePath),
+			ValidationPolicyType.DEFAULT_ETSI to emptyList(),
+		)
+
+		runs.forEach { (type, policyOption) ->
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+				global = defaultConfig.global.copy(
+					validation = ValidationConfig(policyType = type, customPolicyPath = configured.absolutePath),
+				),
+			)
+
+			val result = Omnisign().test(
+				listOf("validate", "-f", document.absolutePath, "--report-out", configured.absolutePath) + policyOption
+			)
+
+			result.statusCode shouldBe 0
+		}
+		coVerify(exactly = 2) { validationRepository.validateDocument(match { it.inputName == document.name }) }
+	}
+
 	test("validate leaves a configured policy path that is no valid path at all for the validation to report") {
 		val document = tmpFile("configured-invalid-path.pdf").apply { writeText("signed") }
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
