@@ -186,9 +186,9 @@ from `HOME`, so the unit names it in `JAVA_OPTS`, which the launcher passes to J
 `/var/lib/omnisign`, the directory `StateDirectory=` creates for `User=omnisign`, and that
 `StateDirectoryMode=0700` keeps to that account: without it, systemd lets every account on the host
 list the directory. The server itself creates `sessions.db`, and the directories it creates for it,
-for its account alone (`600` and `700`), and takes the other accounts' permissions off a
-`sessions.db` that an earlier version created when it opens it, which it does only while sign-in is
-enabled. Give any other
+for its account alone (`600` and `700`), takes the other accounts' permissions off a `sessions.db`
+that an earlier version created when it opens it, as it does at start-up while sign-in is enabled,
+and refuses to open it on a file system that cannot keep those permissions. Give any other
 JVM option in the same assignment, quoted whole, since systemd splits an unquoted one at spaces:
 `Environment="JAVA_OPTS=-Duser.home=/var/lib/omnisign -Xmx2g"`. A `JAVA_OPTS` that a drop-in or
 the `EnvironmentFile` sets replaces this one. Without `-Duser.home` the state goes to the home the

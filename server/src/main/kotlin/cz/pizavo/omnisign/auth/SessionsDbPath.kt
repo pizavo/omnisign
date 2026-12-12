@@ -10,6 +10,7 @@ import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
+import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.setPosixFilePermissions
 
 /**
@@ -109,26 +110,28 @@ fun createSessionsDbDirectory(dbFile: Path) {
  * Keep the sessions database [dbFile] to the server's account as the overload that takes a [Path] does.
  *
  * @param dbFile The sessions database, as [sessionsDbFile] resolves it.
- * @throws IllegalStateException when the database cannot be created or its permissions cannot be changed.
+ * @throws IllegalStateException when the database cannot be created, its permissions cannot be changed, or it is
+ *   left with other permissions.
  */
 fun restrictSessionsDbToOwner(dbFile: File) = restrictSessionsDbToOwner(dbFile.absoluteFile.toPath())
 
 /**
  * Keep the sessions database [dbFile], in the directory [createSessionsDbDirectory] has created, to the server's
  * account where the file system has POSIX permissions: create it, unless it exists, readable and writable by that
- * account alone (`0600`) from the start, so that no other account can open it before its permissions are set, and
- * take every other permission off an existing one, and off the journal files SQLite keeps beside it, where an
- * earlier version left them readable by other accounts. SQLite gives a journal file it creates the permissions of
- * the database. The database holds the IDs, e-mail addresses and names of the users signed in, and the secrets of
- * the sign-ins under way.
+ * account alone (`0600`) from the moment it exists; take every other permission off an existing one, and off the
+ * journal files SQLite keeps beside it, where an earlier version left them readable by other accounts; and check
+ * that the database has no other permissions then, as a file system that cannot keep them, such as FAT, leaves it
+ * with others. SQLite gives a journal file it creates the permissions of the database. The database holds the
+ * IDs, e-mail addresses and names of the users signed in, and the secrets of the sign-ins under way.
  *
  * Where the file system has no POSIX permissions, as on Windows, whose `APPDATA` folder is its account's alone,
  * nothing is changed, and SQLite creates the file.
  *
  * @param dbFile The sessions database.
- * @throws IllegalStateException when the database cannot be created or its permissions cannot be changed, as
- *   when another account owns it or its file system keeps no POSIX permissions; the message names the file, the
- *   reason and the remedies, and the [IOException] that refused it is the cause.
+ * @throws IllegalStateException when the database cannot be created, its permissions cannot be changed, as when
+ *   another account owns it, or it is left with other permissions, as on a file system that keeps no POSIX
+ *   permissions; the message names the file, the reason and the remedies, and the [IOException] that refused it
+ *   is the cause.
  */
 fun restrictSessionsDbToOwner(dbFile: Path) {
     if (!dbFile.fileSystem.hasPosixPermissions()) return
@@ -146,11 +149,14 @@ fun restrictSessionsDbToOwner(dbFile: Path) {
             } catch (_: NoSuchFileException) {
             }
         }
+        val permissions = dbFile.getPosixFilePermissions()
+        if (permissions != OWNER_ONLY_FILE) {
+            throw IOException("it has the permissions ${PosixFilePermissions.toString(permissions)}")
+        }
     } catch (e: IOException) {
         throw IllegalStateException(
             "Cannot keep $dbFile, the sessions database, to the server's account ($e). Give that account the " +
-                "file, or the directory it is created in, or point the $SESSIONS_DB_FILE_PROPERTY system " +
-                "property at a file on a file system that keeps POSIX permissions.",
+                "file, or the directory it is created in, or ${sessionsDbPermissionsRemedy()}.",
             e,
         )
     }
@@ -168,6 +174,19 @@ private fun sessionsDbRemedy(): String =
     } else {
         "Point the $SESSIONS_DB_FILE_PROPERTY system property at a file in a directory the server's " +
             "account can write."
+    }
+
+/**
+ * How to move the sessions database to a file system that keeps POSIX permissions, as [sessionsDbFile] chose its
+ * place: through [SESSIONS_DB_FILE_PROPERTY] when that named the file, and otherwise through the JVM's `user.home`,
+ * which the configuration directory lies under on Linux and macOS.
+ */
+private fun sessionsDbPermissionsRemedy(): String =
+    if (System.getProperty(SESSIONS_DB_FILE_PROPERTY).isNullOrBlank()) {
+        "start the server with -Duser.home naming a directory on a file system that keeps POSIX permissions"
+    } else {
+        "point the $SESSIONS_DB_FILE_PROPERTY system property at a file on a file system that keeps POSIX " +
+            "permissions"
     }
 
 /**

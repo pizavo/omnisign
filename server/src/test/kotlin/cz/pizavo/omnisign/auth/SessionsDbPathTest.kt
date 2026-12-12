@@ -158,15 +158,49 @@ class SessionsDbPathTest : FunSpec({
         }
     }
 
-    test("a database that cannot be created fails with a message naming it, and the refusal as its cause") {
+    test("on a POSIX file system, a journal left beside a database that is gone becomes the server account's alone") {
+        zipFileSystem(tempdir().toPath().resolve("posix.zip")).use { fs ->
+            val directory = fs.getPath("/srv/omnisign").createDirectories()
+            val journal = directory.resolve("sessions.db-journal").also {
+                it.writeText("pages")
+                it.setPosixFilePermissions(PosixFilePermissions.fromString("rw-r--r--"))
+            }
+
+            restrictSessionsDbToOwner(directory.resolve("sessions.db"))
+
+            journal.getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rw-------")
+            directory.resolve("sessions.db").getPosixFilePermissions() shouldBe
+                PosixFilePermissions.fromString("rw-------")
+        }
+    }
+
+    test("a database that cannot be created fails with a message naming it, the remedy and the refusal as its cause") {
         zipFileSystem(tempdir().toPath().resolve("posix.zip")).use { fs ->
             val dbFile = fs.getPath("/missing/sessions.db")
 
             val failure = shouldThrow<IllegalStateException> { restrictSessionsDbToOwner(dbFile) }
 
             failure.message shouldContain "Cannot keep $dbFile, the sessions database, to the server's account"
-            failure.message shouldContain "point the $SESSIONS_DB_FILE_PROPERTY system property at a file"
+            failure.message shouldContain
+                "-Duser.home naming a directory on a file system that keeps POSIX permissions"
+            failure.message shouldNotContain SESSIONS_DB_FILE_PROPERTY
             failure.cause.shouldBeInstanceOf<IOException>()
+        }
+    }
+
+    test("an override's database that cannot be kept to the server's account names the override as the remedy") {
+        zipFileSystem(tempdir().toPath().resolve("posix.zip")).use { fs ->
+            val dbFile = fs.getPath("/missing/sessions.db")
+            val failure = try {
+                System.setProperty(SESSIONS_DB_FILE_PROPERTY, dbFile.toString())
+                shouldThrow<IllegalStateException> { restrictSessionsDbToOwner(dbFile) }
+            } finally {
+                System.clearProperty(SESSIONS_DB_FILE_PROPERTY)
+            }
+
+            failure.message shouldContain
+                "point the $SESSIONS_DB_FILE_PROPERTY system property at a file on a file system that keeps POSIX"
+            failure.message shouldNotContain "user.home"
         }
     }
 
