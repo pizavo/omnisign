@@ -1,0 +1,119 @@
+package cz.pizavo.omnisign.ui.layout
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
+import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
+import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
+import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
+import cz.pizavo.omnisign.domain.model.validation.ValidationReport
+import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import cz.pizavo.omnisign.ui.model.SignaturePanelState
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.signature_label_indication
+import omnisign.composeapp.generated.resources.validation_indication_failed
+import omnisign.composeapp.generated.resources.validation_indication_indeterminate
+import omnisign.composeapp.generated.resources.validation_indication_passed
+import org.jetbrains.compose.resources.getString
+import kotlin.time.Instant
+
+/**
+ * Tests for how [SignaturePanel] shows a signature or a timestamp that DSS passed but the trust policy distrusts: as
+ * indeterminate in its shield, in the shield of its group and in its Indication row, as the overall result counts it,
+ * while a failure stays a failure.
+ */
+@OptIn(ExperimentalTestApi::class)
+class SignaturePanelTest : FunSpec({
+	val certificate = CertificateInfo(
+		subjectDN = "CN=Jana Nováková, O=Example s.r.o., C=CZ",
+		issuerDN = "CN=Example CA, O=Example a.s., C=CZ",
+		serialNumber = "1A2B3C4D5E6F",
+		validFrom = Instant.parse("2025-01-01T00:00:00Z"),
+		validTo = Instant.parse("2028-01-01T00:00:00Z"),
+	)
+	val timestamp = TimestampValidationResult(
+		timestampId = "ts-1",
+		type = "Archive timestamp",
+		indication = ValidationIndication.TOTAL_PASSED,
+		productionTime = Instant.parse("2026-03-27T09:00:05Z"),
+	)
+	val signature = SignatureValidationResult(
+		signatureId = "sig-1",
+		indication = ValidationIndication.TOTAL_PASSED,
+		signedBy = "Jana Nováková",
+		signatureLevel = "PAdES-BASELINE-T",
+		signatureTime = Instant.parse("2026-03-27T09:00:00Z"),
+		certificate = certificate,
+	)
+	val report = ValidationReport(
+		documentName = "contract.pdf",
+		validationTime = Instant.parse("2026-03-27T10:00:00Z"),
+		overallResult = ValidationResult.VALID,
+		signatures = listOf(signature),
+	)
+
+	test("a signature and its timestamp that the trust policy distrusts show as indeterminate in shields and rows") {
+		val indicationLabel = getString(Res.string.signature_label_indication)
+		val passed = getString(Res.string.validation_indication_passed)
+		val indeterminate = getString(Res.string.validation_indication_indeterminate)
+		val distrustedTimestamp = timestamp.copy(policyUntrusted = true)
+		val distrusted = signature.copy(policyUntrusted = true, timestamps = listOf(distrustedTimestamp))
+		val shown = report.copy(overallResult = ValidationResult.INDETERMINATE, signatures = listOf(distrusted))
+		runComposeUiTest {
+			setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+			onNodeWithText("Signature 1 of 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+
+			onAllNodesWithContentDescription(passed).assertCountEquals(0)
+			onAllNodesWithContentDescription(indeterminate).assertCountEquals(3)
+			onAllNodesWithText("$indicationLabel: $passed").assertCountEquals(0)
+			onAllNodesWithText("$indicationLabel: $indeterminate").assertCountEquals(2)
+		}
+	}
+
+	test("a document timestamp that the trust policy distrusts shows as indeterminate, and so does its group") {
+		val indicationLabel = getString(Res.string.signature_label_indication)
+		val passed = getString(Res.string.validation_indication_passed)
+		val indeterminate = getString(Res.string.validation_indication_indeterminate)
+		val shown = report.copy(timestamps = listOf(timestamp.copy(policyUntrusted = true)))
+		runComposeUiTest {
+			setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+			onNodeWithText("Timestamp 1 of 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+
+			onAllNodesWithContentDescription(passed).assertCountEquals(2)
+			onAllNodesWithContentDescription(indeterminate).assertCountEquals(2)
+			onAllNodesWithText("$indicationLabel: $indeterminate").assertCountEquals(1)
+		}
+	}
+
+	test("a failure the trust policy also distrusts stays a failure, in its shield and in its group's") {
+		val failed = getString(Res.string.validation_indication_failed)
+		val failure = signature.copy(indication = ValidationIndication.TOTAL_FAILED, policyUntrusted = true)
+		val shown = report.copy(overallResult = ValidationResult.INVALID, signatures = listOf(failure))
+		runComposeUiTest {
+			setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+
+			onAllNodesWithContentDescription(failed).assertCountEquals(2)
+		}
+	}
+
+	test("only a pass that the trust policy distrusts is shown as indeterminate") {
+		shownIndication(signature.copy(policyUntrusted = true)) shouldBe ValidationIndication.INDETERMINATE
+		shownIndication(timestamp.copy(policyUntrusted = true)) shouldBe ValidationIndication.INDETERMINATE
+		for (indication in listOf(ValidationIndication.TOTAL_FAILED, ValidationIndication.INDETERMINATE)) {
+			shownIndication(signature.copy(indication = indication, policyUntrusted = true)) shouldBe indication
+			shownIndication(timestamp.copy(indication = indication, policyUntrusted = true)) shouldBe indication
+		}
+		for (indication in ValidationIndication.entries) {
+			shownIndication(signature.copy(indication = indication)) shouldBe indication
+			shownIndication(timestamp.copy(indication = indication)) shouldBe indication
+		}
+	}
+})

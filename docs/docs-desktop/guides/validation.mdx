@@ -59,7 +59,10 @@ A **Signatures (N)** group lists every signature; its shield icon reflects the a
 Expand a signature to see:
 
 - **Indication** / **Sub-indication** — `PASSED`, `FAILED`, or `INDETERMINATE`, plus the ETSI
-  sub-indication when present.
+  sub-indication when present. A signature whose chain ends at a
+  [trusted certificate](trusted-certificates.mdx) with the **TSA** role, which no trusted list
+  trusts, shows as `INDETERMINATE`, as the overall result counts it, even when DSS passed it; its
+  **Errors** say why.
 - **Signed by**, **Level** (e.g., BASELINE-LTA), and signing **Time**.
 - **Qualification** and **Trust** tier (with a rosette for qualified signatures).
 - **Hash algorithm** and **Encryption** algorithm.
@@ -179,9 +182,11 @@ under [Trusted Certificates](trusted-certificates.mdx).
 
 When the document contains document-level timestamps — for example, the archival timestamps in a
 B-LTA file — a **Document Timestamps (N)** group lists each one with its indication, production
-time, qualification, TSA, and any errors or warnings. A timestamp whose TSA is anchored on the EU
-LOTL shows the yellow [EU-LOTL emblem](#eu-lotl-membership) in its header. Timestamps never show
-the off-LOTL alert: off-LOTL commercial TSAs are common and perfectly valid.
+time, qualification, TSA, and any errors or warnings. A timestamp, a signature timestamp included,
+whose chain ends at a trusted certificate with the **CA** role, which no trusted list trusts, shows
+as `INDETERMINATE` even when DSS passed it, and its errors say why. A timestamp whose TSA is
+anchored on the EU LOTL shows the yellow [EU-LOTL emblem](#eu-lotl-membership) in its header.
+Timestamps never show the off-LOTL alert: off-LOTL commercial TSAs are common and perfectly valid.
 
 Like a signature's certificate, each timestamp carries a **View full certificate** link that opens
 [the full certificate view](#the-full-certificate-view) for the TSA's chain — where the TSA can be
