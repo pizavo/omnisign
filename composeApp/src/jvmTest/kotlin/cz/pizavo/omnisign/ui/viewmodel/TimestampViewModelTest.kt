@@ -1214,6 +1214,33 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
+	test("a pre-fetch that the next document replaced cannot take the place of that document's") {
+		runTest(testDispatcher) {
+			val contract = sampleDoc("/tmp/contract.pdf", "contract.pdf").copy(data = byteArrayOf(1))
+			val invoice = sampleDoc("/tmp/invoice.pdf", "invoice.pdf").copy(data = byteArrayOf(2))
+			val contractRead = CompletableDeferred<Unit>()
+			coEvery { archivingRepository.getDocumentTimestampInfo(contract.data, any()) } coAnswers {
+				withContext(NonCancellable) { contractRead.await() }
+				hasDocTs.right()
+			}
+			coEvery { archivingRepository.getDocumentTimestampInfo(invoice.data, any()) } returns hasLtOnly.right()
+
+			val vm = buildVm()
+			vm.onDocumentChanged(contract)
+			runCurrent()
+			vm.onDocumentChanged(invoice)
+			advanceUntilIdle()
+			contractRead.complete(Unit)
+			advanceUntilIdle()
+			vm.open(invoice)
+			advanceUntilIdle()
+
+			coVerify(exactly = 1) { archivingRepository.getDocumentTimestampInfo(invoice.data, any()) }
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>()
+			state.currentLevel shouldBe SignatureLevel.PADES_BASELINE_LT
+		}
+	}
+
 	test("open inspects its document afresh when the pre-fetch was of another document") {
 		runTest(testDispatcher) {
 			val contract = sampleDoc("/tmp/contract.pdf", "contract.pdf").copy(data = byteArrayOf(1), pageCount = 3)
