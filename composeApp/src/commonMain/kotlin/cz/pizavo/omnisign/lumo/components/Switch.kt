@@ -199,12 +199,12 @@ object SwitchDefaults {
         uncheckedIconColor: Color = LumoTheme.colors.onPrimary,
         disabledCheckedThumbColor: Color = LumoTheme.colors.onDisabled,
         disabledCheckedTrackColor: Color = LumoTheme.colors.disabled,
-        disabledCheckedBorderColor: Color = LumoTheme.colors.disabled,
+        disabledCheckedBorderColor: Color = LumoTheme.colors.textDisabled,
         disabledCheckedIconColor: Color = LumoTheme.colors.disabled,
-        disabledUncheckedThumbColor: Color = LumoTheme.colors.disabled,
+        disabledUncheckedThumbColor: Color = LumoTheme.colors.textDisabled,
         disabledUncheckedTrackColor: Color = LumoTheme.colors.transparent,
-        disabledUncheckedBorderColor: Color = LumoTheme.colors.disabled,
-        disabledUncheckedIconColor: Color = LumoTheme.colors.onDisabled,
+        disabledUncheckedBorderColor: Color = LumoTheme.colors.textDisabled,
+        disabledUncheckedIconColor: Color = LumoTheme.colors.surface,
     ): SwitchColors =
         SwitchColors(
             checkedThumbColor = checkedThumbColor,
