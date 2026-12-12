@@ -150,6 +150,55 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.text shouldBe ArchivingError.remoteExtensionFailed().text
 	}
 
+	test("reads whether the extension could not refresh the revocation data, so the dialog can say so") {
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(
+					content = byteArrayOf(1),
+					headers = headersOf(
+						"X-OmniSign-Result",
+						"""{"newLevel":"PADES_BASELINE_LT","revocationNotRefreshed":true}""",
+					),
+				)
+			},
+		)
+
+		val result = repository.extendDocument(
+			ArchivingParameters(
+				inputBytes = byteArrayOf(1),
+				inputName = "a.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_LT,
+			),
+		).shouldBeRight()
+
+		result.revocationNotRefreshed shouldBe true
+		result.revocationDataMissing shouldBe false
+	}
+
+	test("reads the server's revocation failure as the error the dialog offers to continue at B-T after") {
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"REVOCATION_INFO_ERROR","message":"CRL fetch failed"}""",
+					status = HttpStatusCode.BadGateway,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.extendDocument(
+			ArchivingParameters(
+				inputBytes = byteArrayOf(1),
+				inputName = "a.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_LT,
+			),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.RevocationInfoError>()
+		error.text shouldBe ArchivingError.revocationInfoFailed().text
+		error.details shouldBe null
+	}
+
 	test("inspects a document's timestamps through the dedicated route") {
 		var url = ""
 		val repository = RemoteArchivingRepository(

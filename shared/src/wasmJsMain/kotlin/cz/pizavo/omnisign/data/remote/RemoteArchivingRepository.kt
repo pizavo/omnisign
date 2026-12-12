@@ -87,9 +87,10 @@ class RemoteArchivingRepository(
                 rawWarnings = meta.annotatedWarnings.map { it.summary.english() },
                 revocationDataMissing = meta.revocationDataMissing,
                 achievedLevel = SignatureLevel.entries.firstOrNull { it.name == meta.newLevel },
+                revocationNotRefreshed = meta.revocationNotRefreshed,
             )
         }.mapLeftSuspend { exception ->
-            requestError(exception, parameters.profileName) { ArchivingError.remoteExtensionFailed(cause = it) }
+            requestError(exception, parameters.profileName, ::extensionError)
         }
 
     override suspend fun needsArchivalRenewal(
@@ -127,14 +128,16 @@ class RemoteArchivingRepository(
                 },
             ).body<DocumentTimestampInfo>()
         }.mapLeftSuspend { exception ->
-            requestError(exception, resolvedConfig?.profileName) { ArchivingError.remoteInspectFailed(cause = it) }
+            requestError(exception, resolvedConfig?.profileName) { _, cause ->
+                ArchivingError.remoteInspectFailed(cause = cause)
+            }
         }
 
     /**
      * Map a failed request to a localizable [ArchivingError]: a keyed message for a recognized server
-     * gating code or for a [profileName] the server has no profile for, otherwise the request's own
-     * [fallback] message. The server's raw text is never propagated (no `details`), so no JSON or DSS
-     * reason reaches the user.
+     * gating code or for a [profileName] the server has no profile for, otherwise the error [fallback]
+     * makes of the server's error code, or of none. The server's raw text is never propagated (no
+     * `details`), so no JSON or DSS reason reaches the user.
      *
      * The inspection and the extension share the mapping because the timestamp dialog sends the
      * inspection first: a rejection the user can act on, such as an invalid server configuration,
@@ -143,9 +146,24 @@ class RemoteArchivingRepository(
     private suspend fun requestError(
         exception: Throwable,
         profileName: String?,
-        fallback: (Throwable) -> ArchivingError,
-    ): ArchivingError =
-        serverErrorText(exception.serverErrorCode(), profileName)
+        fallback: (code: String?, cause: Throwable) -> ArchivingError,
+    ): ArchivingError {
+        val code = exception.serverErrorCode()
+        return serverErrorText(code, profileName)
             ?.let { ArchivingError.ExtensionFailed(text = it, cause = exception) }
-            ?: fallback(exception)
+            ?: fallback(code, exception)
+    }
+
+    /**
+     * The error of an extension the server refused with [code], one [serverErrorText] keys no message
+     * for: its revocation failure (`REVOCATION_INFO_ERROR`) as a local extension reports it, so that
+     * the timestamp dialog offers to continue at B-T, or says why the revocation data could not be
+     * refreshed, as on the desktop, and any other code as the generic remote failure.
+     */
+    private fun extensionError(code: String?, cause: Throwable): ArchivingError =
+        if (code == "REVOCATION_INFO_ERROR") {
+            ArchivingError.revocationInfoFailed(cause = cause)
+        } else {
+            ArchivingError.remoteExtensionFailed(cause = cause)
+        }
 }
