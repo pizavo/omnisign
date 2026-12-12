@@ -89,6 +89,7 @@ tasks.withType<Test> {
         "-Xshare:off",
         "--enable-native-access=ALL-UNNAMED",
         "--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
+        "--add-opens=java.base/java.nio.file=ALL-UNNAMED",
         "-Domnisign.backgroundServices=off",
     )
 }

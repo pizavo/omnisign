@@ -10,6 +10,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.io.IOException
 import java.nio.file.FileSystem
 import java.nio.file.FileSystems
@@ -32,6 +35,21 @@ import kotlin.io.path.writeText
  * specs run on Windows too.
  */
 class SessionsDbPathTest : FunSpec({
+
+    /**
+     * Run [block] while a change of a file's POSIX permissions does nothing, as on a file system that ignores it,
+     * such as FAT mounted with `quiet`. `setPosixFilePermissions` is inlined into a call of the static
+     * `setPosixFilePermissions` of `java.nio.file.Files`, which is mocked here to return the path untouched.
+     */
+    fun <T> withPermissionChangesIgnored(block: () -> T): T {
+        mockkStatic("java.nio.file.Files")
+        try {
+            every { any<Path>().setPosixFilePermissions(any()) } answers { firstArg() }
+            return block()
+        } finally {
+            unmockkStatic("java.nio.file.Files")
+        }
+    }
 
     test("without the override the session database is sessions.db in the configuration directory") {
         System.getProperty(SESSIONS_DB_FILE_PROPERTY).shouldBeNull()
@@ -171,6 +189,23 @@ class SessionsDbPathTest : FunSpec({
             journal.getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rw-------")
             directory.resolve("sessions.db").getPosixFilePermissions() shouldBe
                 PosixFilePermissions.fromString("rw-------")
+        }
+    }
+
+    test("a database its file system leaves with other permissions, as FAT can, fails with a message naming them") {
+        zipFileSystem(tempdir().toPath().resolve("posix.zip")).use { fs ->
+            val dbFile = fs.getPath("/srv/omnisign").createDirectories().resolve("sessions.db").also {
+                it.writeText("rows")
+                it.setPosixFilePermissions(PosixFilePermissions.fromString("rw-r--r--"))
+            }
+
+            val failure = withPermissionChangesIgnored {
+                shouldThrow<IllegalStateException> { restrictSessionsDbToOwner(dbFile) }
+            }
+
+            failure.message shouldContain "Cannot keep $dbFile, the sessions database, to the server's account"
+            failure.message shouldContain "it has the permissions rw-r--r--"
+            dbFile.readText() shouldBe "rows"
         }
     }
 
