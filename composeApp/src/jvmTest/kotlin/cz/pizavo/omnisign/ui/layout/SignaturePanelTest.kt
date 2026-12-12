@@ -1,5 +1,8 @@
 package cz.pizavo.omnisign.ui.layout
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
@@ -9,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
@@ -18,6 +22,7 @@ import cz.pizavo.omnisign.ui.model.SignaturePanelState
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.error_config_resolution
 import omnisign.composeapp.generated.resources.signature_label_indication
 import omnisign.composeapp.generated.resources.validation_indication_failed
 import omnisign.composeapp.generated.resources.validation_indication_indeterminate
@@ -28,7 +33,7 @@ import kotlin.time.Instant
 /**
  * Tests for how [SignaturePanel] shows a signature or a timestamp that DSS passed but the trust policy distrusts: as
  * indeterminate in its shield, in the shield of its group and in its Indication row, as the overall result counts it,
- * while a failure stays a failure.
+ * while a failure stays a failure; and how it shows a configuration that cannot be used, as a configuration error.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -115,5 +120,34 @@ class SignaturePanelTest : FunSpec({
 			shownIndication(signature.copy(indication = indication)) shouldBe indication
 			shownIndication(timestamp.copy(indication = indication)) shouldBe indication
 		}
+	}
+
+	test("a configuration that cannot be used is shown as a configuration error, any other failure as it is") {
+		val reason = LocalizableText.Literal("Hash algorithm SHA512 is selected in profile but disabled in global")
+		val asConfigurationError = getString(Res.string.error_config_resolution, reason.value)
+		val uriHandler = object : UriHandler {
+			/** Open nothing: a test never leaves the panel. */
+			override fun openUri(uri: String) = Unit
+		}
+
+		/** The number of nodes showing [text] while the panel is in [state]. */
+		fun shownCount(state: SignaturePanelState, text: String): Int {
+			var count = 0
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+						SignaturePanel(state, onLoadSignatures = {})
+					}
+				}
+				count = onAllNodesWithText(text).fetchSemanticsNodes().size
+			}
+			return count
+		}
+
+		val fromConfiguration = SignaturePanelState.Error(reason, fromConfiguration = true)
+		shownCount(fromConfiguration, asConfigurationError) shouldBe 1
+		shownCount(fromConfiguration, reason.value) shouldBe 0
+		shownCount(SignaturePanelState.Error(reason), reason.value) shouldBe 1
+		shownCount(SignaturePanelState.Error(reason), asConfigurationError) shouldBe 0
 	}
 })

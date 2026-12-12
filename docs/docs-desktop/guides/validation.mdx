@@ -30,6 +30,11 @@ trust settings or adding trusted certificates). Opening another document while a
 drops that validation: the panel returns to the prompt for the new document and never shows the
 earlier one's result.
 
+If the active configuration cannot be used, for example because the hash algorithm it selects is
+also among the disabled ones, the panel validates nothing and shows a configuration error that names
+the cause. Correct it in [Settings](settings.mdx) or in the active [profile](profiles.mdx), then
+refresh again.
+
 If a trusted list the active configuration depends on is being downloaded or refreshed when you
 validate, a **Loading trusted lists…** progress bar appears at the top of the panel and the refresh
 action waits until it finishes. The bar is indeterminate until the EU LOTL has been fetched and the
