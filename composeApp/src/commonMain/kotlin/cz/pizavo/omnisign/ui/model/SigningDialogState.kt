@@ -85,8 +85,9 @@ sealed interface SigningDialogState {
 	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job after a successful LTA signing.
 	 * @property refreshing `true` while a background PKCS#11 discovery cycle is in flight after the
 	 *   dialog has already opened — typically triggered by a PC/SC reader-state event (card inserted /
-	 *   removed, reader plugged / unplugged).  The UI binds a small inline indicator to this flag and
-	 *   re-fetches the certificate list once it returns to `false`, keeping the certificates of
+	 *   removed, reader plugged / unplugged) — and until the certificate list is re-fetched after it,
+	 *   which on returning to the form from signing catches up on a cycle that ended meanwhile. The UI
+	 *   binds a small inline indicator to this flag. The re-fetched list keeps the certificates of
 	 *   [importedKeystores] and of the [unlockedTokens] still present, and the current [selectedAlias]
 	 *   when it is still listed.
 	 */
