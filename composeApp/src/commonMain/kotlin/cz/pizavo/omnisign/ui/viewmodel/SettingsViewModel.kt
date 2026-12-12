@@ -52,8 +52,9 @@ import kotlin.time.Instant
  * and saved back via [ConfigRepository] alongside the global config.
  *
  * When a [SchedulerPort] is available, the OS-level renewal scheduler is
- * automatically installed or removed on save depending on whether renewal jobs
- * are configured and an executable path is available (auto-detected or manual).
+ * automatically installed or removed on save, and when a configuration archive is
+ * imported, depending on whether renewal jobs are configured and an executable path
+ * is available (auto-detected or manual).
  *
  * @param getConfigUseCase Use-case for reading the current application configuration.
  * @param setGlobalConfigUseCase Use-case for updating and persisting the global configuration.
@@ -201,13 +202,22 @@ class SettingsViewModel(
     }
 
     /**
+     * Put the form aside until the configuration is read again: a load still running is cancelled,
+     * and the edit state starts over from [blankEditState] with no baseline, so that the form is
+     * view-only and Save has nothing to write, as [loaded] tells.
+     */
+    private fun clearForm() {
+        loadJob?.cancel()
+        _initialState.value = null
+        _state.value = blankEditState()
+    }
+
+    /**
      * Run [load], showing [shownError] in the form it reads, as the reason an import could not register
      * the OS scheduler job, unless the configuration cannot be read, which shows its own error.
      */
     private fun loadShowing(shownError: SettingsError?) {
-        loadJob?.cancel()
-        _initialState.value = null
-        _state.value = blankEditState()
+        clearForm()
         val runningSave = saveJob
         loadJob = viewModelScope.launch {
             runningSave?.join()
@@ -560,17 +570,21 @@ class SettingsViewModel(
      * Synchronize the OS scheduler with the current edit state.
      *
      * When renewal jobs exist and an executable path is available (auto-detected or
-     * manually entered), the scheduler is installed (or updated). Otherwise, the
-     * scheduler is uninstalled.
+     * manually entered), the scheduler is installed (or updated), unless its run time or log file
+     * is one a save refuses, as [GlobalConfigEditState.schedulerFieldError] tells: that error is
+     * returned instead, and the scheduler is left as it was. A save refuses such a field before it
+     * gets here, so only an import meets it. Otherwise, the scheduler is uninstalled.
      * If the [schedulerPort] is not available the method is a no-op.
      *
-     * @return A [SettingsError.SchedulerInstallFailed] when the scheduler install failed,
-     *   or `null` on success (including the uninstall path).
+     * @return The error of a run time or log file a save refuses, a
+     *   [SettingsError.SchedulerInstallFailed] when the scheduler install failed, or `null` on
+     *   success (including the uninstall path).
      */
-    private fun syncScheduler(editState: GlobalConfigEditState): SettingsError.SchedulerInstallFailed? {
+    private fun syncScheduler(editState: GlobalConfigEditState): SettingsError? {
         val port = schedulerPort ?: return null
         val exePath = editState.effectiveSchedulerExecutablePath
         if (editState.renewalJobs.isNotEmpty() && exePath != null) {
+            editState.schedulerFieldError?.let { return it }
             return try {
                 val defaults = SchedulerConfig()
                 port.install(
@@ -655,7 +669,12 @@ class SettingsViewModel(
      * and log file, or removed when there are none or no executable path is known. A job that could
      * not be registered is shown as the error of the reloaded form, which [load] marks as
      * [GlobalConfigEditState.schedulerInstallPending] like any job it finds missing, so that Save
-     * can try again.
+     * can try again. A run time or log file that a save refuses registers nothing: it is shown as
+     * that error instead, and the job is left as it was until a save with the field put right.
+     *
+     * The form is put aside as soon as the archive is imported, view-only and with nothing for Save
+     * to write, so that a Save clicked while the job is synced cannot write the form the import
+     * replaced over the imported configuration.
      *
      * @param bytes The ZIP archive bytes chosen by the user.
      */
@@ -665,7 +684,10 @@ class SettingsViewModel(
         viewModelScope.launch {
             withContext(ioDispatcher) { archive.importFullConfig(bytes) }.fold(
                 ifLeft = { error -> _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) } },
-                ifRight = { loadShowing(shownError = syncImportedScheduler()) },
+                ifRight = {
+                    clearForm()
+                    loadShowing(shownError = syncImportedScheduler())
+                },
             )
         }
     }
@@ -675,9 +697,9 @@ class SettingsViewModel(
      * syncs it with a saved form, on the [ioDispatcher]. Nothing is synced when the configuration
      * cannot be read, as the reload then shows.
      *
-     * @return The reason the job could not be registered, or `null`.
+     * @return The reason the job was not registered, or `null`.
      */
-    private suspend fun syncImportedScheduler(): SettingsError.SchedulerInstallFailed? =
+    private suspend fun syncImportedScheduler(): SettingsError? =
         getConfigUseCase().fold(
             ifLeft = { null },
             ifRight = { appConfig ->

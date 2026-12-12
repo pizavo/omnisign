@@ -2489,11 +2489,10 @@ class SettingsViewModelTest : FunSpec({
         runTest(testDispatcher) {
             val archive = mockk<ConfigArchivePort>()
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val logFile = Path("renewal.log").absolutePathString()
             val imported = baseConfig.copy(
                 renewalJobs = mapOf("nightly" to job),
-                schedulerConfig = SchedulerConfig(
-                    runAtHour = 4, runAtMinute = 15, logFilePath = "/var/log/omnisign.log",
-                ),
+                schedulerConfig = SchedulerConfig(runAtHour = 4, runAtMinute = 15, logFilePath = logFile),
             )
             var installed = false
             coEvery { archive.importFullConfig(any()) } returns Unit.right()
@@ -2509,7 +2508,7 @@ class SettingsViewModelTest : FunSpec({
             vm.importConfiguration(byteArrayOf(9))
             advanceUntilIdle()
 
-            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, "/var/log/omnisign.log") }
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, logFile) }
             verify(exactly = 0) { schedulerPort.uninstall() }
             vm.state.value.renewalJobs shouldBe listOf(job)
             vm.state.value.schedulerInstalled shouldBe true
@@ -2617,6 +2616,92 @@ class SettingsViewModelTest : FunSpec({
             verify(exactly = 1) { schedulerPort.install(any(), any(), any(), any()) }
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.loaded.value shouldBe false
+        }
+    }
+
+    test("a Save clicked while an import syncs the OS scheduler job writes nothing, the form being view-only") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns
+                baseConfig.right() andThen baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right()
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            every { schedulerPort.isInstalled() } returns false
+            lateinit var vm: SettingsViewModel
+            var loadedWhileSyncing: Boolean? = null
+            every { schedulerPort.install(any(), any(), any(), any()) } answers {
+                loadedWhileSyncing = vm.loaded.value
+                vm.save()
+            }
+            vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            loadedWhileSyncing shouldBe false
+            coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+            vm.state.value.renewalJobs shouldBe listOf(job)
+            vm.state.value.defaultHashAlgorithm shouldBe HashAlgorithm.SHA256
+        }
+    }
+
+    test("an imported run time or log file that Save refuses is shown, and the OS scheduler job is left as it was") {
+        runTest(testDispatcher) {
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val refused = listOf(
+                SchedulerConfig(logFilePath = "omnisign.log") to SettingsError.SchedulerLogFileNotAbsolute,
+                SchedulerConfig(runAtHour = 24) to SettingsError.SchedulerTimeInvalid,
+            )
+            every { schedulerPort.isInstalled() } returns true
+            for ((schedulerConfig, refusal) in refused) {
+                val archive = mockk<ConfigArchivePort>()
+                coEvery { archive.importFullConfig(any()) } returns Unit.right()
+                coEvery { configRepository.loadConfig() } returns
+                    baseConfig.copy(renewalJobs = mapOf("nightly" to job), schedulerConfig = schedulerConfig).right()
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                    ioDispatcher = testDispatcher, configArchive = archive,
+                )
+
+                vm.importConfiguration(byteArrayOf(9))
+                advanceUntilIdle()
+
+                vm.state.value.error shouldBe refusal
+                vm.state.value.renewalJobs shouldBe listOf(job)
+                vm.state.value.schedulerInstalled shouldBe true
+            }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.uninstall() }
+        }
+    }
+
+    test("an import without renewal jobs removes the OS scheduler job, though its log file is one Save refuses") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns
+                baseConfig.copy(schedulerConfig = SchedulerConfig(logFilePath = "omnisign.log")).right()
+            every { schedulerPort.isInstalled() } returns false
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.uninstall() }
+            vm.state.value.error.shouldBeNull()
         }
     }
 

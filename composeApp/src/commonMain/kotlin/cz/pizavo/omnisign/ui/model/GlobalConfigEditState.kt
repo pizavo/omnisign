@@ -308,17 +308,28 @@ data class GlobalConfigEditState(
 		}
 
 	/**
-	 * The error a save reports for the first field whose value is out of its range, or `null` when
-	 * every field can be saved as entered. A scheduler log file that is not an absolute path counts as
-	 * out of range ([isSchedulerLogFileValid]). The staleness threshold counts only while its warning is
-	 * on, as the field is hidden otherwise. A TSA password entered without a username counts too,
-	 * while the timestamp server section is on: the credential store keeps the password under a key
-	 * that names the username, so a save would otherwise drop it without a word.
+	 * The error a save reports for a scheduler field out of its range, or `null` when the OS scheduler
+	 * job can be registered as entered: a run time out of range ([hasSchedulerTimeError]), or a log
+	 * file that is not an absolute path ([isSchedulerLogFileValid]). An import, which no save checks,
+	 * registers no job with such a field and shows this error instead.
 	 */
-	val invalidFieldError: SettingsError?
+	val schedulerFieldError: SettingsError?
 		get() = when {
 			hasSchedulerTimeError -> SettingsError.SchedulerTimeInvalid
 			!isSchedulerLogFileValid -> SettingsError.SchedulerLogFileNotAbsolute
+			else -> null
+		}
+
+	/**
+	 * The error a save reports for the first field whose value is out of its range, or `null` when
+	 * every field can be saved as entered. The scheduler fields come first ([schedulerFieldError]), a
+	 * log file that is not an absolute path counting as out of range. The staleness threshold counts
+	 * only while its warning is on, as the field is hidden otherwise. A TSA password entered without a
+	 * username counts too, while the timestamp server section is on: the credential store keeps the
+	 * password under a key that names the username, so a save would otherwise drop it without a word.
+	 */
+	val invalidFieldError: SettingsError?
+		get() = schedulerFieldError ?: when {
 			!isPkcs11ProbeTimeoutValid -> SettingsError.Pkcs11ProbeTimeoutInvalid
 			!isTrustedListRefreshIntervalValid -> SettingsError.TrustedListRefreshIntervalInvalid
 			stalenessNotificationEnabled && !isStalenessThresholdDaysValid -> SettingsError.StalenessThresholdInvalid
