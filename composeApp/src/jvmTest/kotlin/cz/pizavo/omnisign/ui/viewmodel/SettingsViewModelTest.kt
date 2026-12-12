@@ -2472,7 +2472,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { archive.importFullConfig(any()) } returns
                 ConfigurationError.InvalidConfiguration(LocalizableText.Literal("bad archive")).left()
             val vm = SettingsViewModel(
-                getConfig, setGlobalConfig, configArchive = archive,
+                getConfig, setGlobalConfig, configArchive = archive, schedulerPort = schedulerPort,
                 ioDispatcher = UnconfinedTestDispatcher(testDispatcher.scheduler),
             )
 
@@ -2480,6 +2480,143 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldNotBeNull()
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.uninstall() }
+        }
+    }
+
+    test("an import registers the OS scheduler job for the renewal jobs it brings, before the form is read") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val imported = baseConfig.copy(
+                renewalJobs = mapOf("nightly" to job),
+                schedulerConfig = SchedulerConfig(
+                    runAtHour = 4, runAtMinute = 15, logFilePath = "/var/log/omnisign.log",
+                ),
+            )
+            var installed = false
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns imported.right()
+            every { schedulerPort.isInstalled() } answers { installed }
+            every { schedulerPort.install(any(), any(), any(), any()) } answers { installed = true }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.install("/opt/omnisign/bin/OmniSign", 4, 15, "/var/log/omnisign.log") }
+            verify(exactly = 0) { schedulerPort.uninstall() }
+            vm.state.value.renewalJobs shouldBe listOf(job)
+            vm.state.value.schedulerInstalled shouldBe true
+            vm.state.value.error.shouldBeNull()
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("an import without renewal jobs removes the OS scheduler job, on the IO dispatcher") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val io = InPlaceDispatcher()
+            var installed = true
+            var removedOnIo: Boolean? = null
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } answers { installed }
+            every { schedulerPort.uninstall() } answers {
+                removedOnIo = io.running
+                installed = false
+            }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = io, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.uninstall() }
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            removedOnIo shouldBe true
+            vm.state.value.schedulerInstalled shouldBe false
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a scheduler job an import cannot register is shown in the form it reads, with Save enabled to try again") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val imported = baseConfig.copy(renewalJobs = mapOf("nightly" to job))
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns imported.right()
+            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            vm.state.value.renewalJobs shouldBe listOf(job)
+            vm.state.value.error shouldBe SettingsError.SchedulerInstallFailed("schtasks failed")
+            vm.state.value.schedulerInstallPending shouldBe true
+            vm.hasChanges.value shouldBe true
+        }
+    }
+
+    test("an import whose configuration cannot be read leaves the OS scheduler job alone and says why") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val failure = ConfigurationError.InvalidConfiguration(LocalizableText.Literal("unreadable"))
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns failure.left()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+            verify(exactly = 0) { schedulerPort.uninstall() }
+            vm.state.value.error shouldBe SettingsError.Domain(failure.text)
+            vm.loaded.value shouldBe false
+        }
+    }
+
+    test("a scheduler job an import cannot register leaves a configuration that cannot be read showing why") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val failure = ConfigurationError.InvalidConfiguration(LocalizableText.Literal("unreadable"))
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns
+                baseConfig.copy(renewalJobs = mapOf("nightly" to job)).right() andThen failure.left()
+            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.install(any(), any(), any(), any()) } throws IllegalStateException("schtasks failed")
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            verify(exactly = 1) { schedulerPort.install(any(), any(), any(), any()) }
+            vm.state.value.error shouldBe SettingsError.Domain(failure.text)
+            vm.loaded.value shouldBe false
         }
     }
 

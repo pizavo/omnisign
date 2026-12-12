@@ -197,6 +197,14 @@ class SettingsViewModel(
      * Linux without a systemd user instance, since no save could register it there.
      */
     fun load() {
+        loadShowing(shownError = null)
+    }
+
+    /**
+     * Run [load], showing [shownError] in the form it reads, as the reason an import could not register
+     * the OS scheduler job, unless the configuration cannot be read, which shows its own error.
+     */
+    private fun loadShowing(shownError: SettingsError?) {
         loadJob?.cancel()
         _initialState.value = null
         _state.value = blankEditState()
@@ -243,7 +251,7 @@ class SettingsViewModel(
                             useNativeTitleBar = loadUseNativeTitleBar() ?: false,
                             showNativeTitleBarOption = true,
                         ) else it
-                    }
+                    }.copy(error = shownError)
                     _state.value = editState
                     _initialState.value = editState
                 },
@@ -642,6 +650,13 @@ class SettingsViewModel(
      * the edit state so the dialog reflects the imported values. Failures are surfaced via
      * [state]'s `error`.
      *
+     * Before the reload, the OS scheduler job is synced with the imported configuration, as a save
+     * syncs it with the form: registered for the imported renewal jobs, with the archive's run time
+     * and log file, or removed when there are none or no executable path is known. A job that could
+     * not be registered is shown as the error of the reloaded form, which [load] marks as
+     * [GlobalConfigEditState.schedulerInstallPending] like any job it finds missing, so that Save
+     * can try again.
+     *
      * @param bytes The ZIP archive bytes chosen by the user.
      */
     fun importConfiguration(bytes: ByteArray) {
@@ -650,9 +665,30 @@ class SettingsViewModel(
         viewModelScope.launch {
             withContext(ioDispatcher) { archive.importFullConfig(bytes) }.fold(
                 ifLeft = { error -> _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) } },
-                ifRight = { load() },
+                ifRight = { loadShowing(shownError = syncImportedScheduler()) },
             )
         }
     }
+
+    /**
+     * Sync the OS scheduler job with the configuration an import just wrote, as [syncScheduler]
+     * syncs it with a saved form, on the [ioDispatcher]. Nothing is synced when the configuration
+     * cannot be read, as the reload then shows.
+     *
+     * @return The reason the job could not be registered, or `null`.
+     */
+    private suspend fun syncImportedScheduler(): SettingsError.SchedulerInstallFailed? =
+        getConfigUseCase().fold(
+            ifLeft = { null },
+            ifRight = { appConfig ->
+                val imported = GlobalConfigEditState.from(
+                    config = appConfig.global,
+                    renewalJobs = appConfig.renewalJobs,
+                    schedulerConfig = appConfig.schedulerConfig,
+                    schedulerAutoDetectedPath = autoDetectedExecutablePath,
+                )
+                withContext(ioDispatcher) { syncScheduler(imported) }
+            },
+        )
 }
 
