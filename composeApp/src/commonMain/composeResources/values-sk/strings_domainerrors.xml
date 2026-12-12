@@ -97,6 +97,7 @@
 	<string name="err_config_algorithm_date_invalid">Obmedzenie algoritmov %1$s obsahuje '%2$s', čo nie je dátum v tvare RRRR-MM-DD, napríklad 2027-12-31</string>
 	<string name="err_config_profile_algorithm_date_invalid">Obmedzenie algoritmov %2$s profilu '%1$s' obsahuje '%3$s', čo nie je dátum v tvare RRRR-MM-DD, napríklad 2027-12-31</string>
 	<string name="err_config_profile_not_found">Profil '%1$s' neexistuje</string>
+	<string name="err_config_profile_exists">Profil '%1$s' už existuje; zvoľte iný názov alebo upravte tento profil</string>
 	<string name="err_config_no_profile_named">Nenašiel sa žiadny profil s názvom '%1$s'</string>
 	<string name="err_config_trusted_list_not_found">Nenašiel sa žiadny dôveryhodný zoznam s názvom '%1$s'</string>
 	<string name="err_config_trusted_list_not_found_in_profile">Nenašiel sa žiadny dôveryhodný zoznam s názvom '%1$s' v profile '%2$s'</string>

@@ -215,6 +215,10 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun profileNotFound(profileName: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, profileName))
 
+		/** A profile named [profileName] exists already, so a new profile cannot take that name. */
+		fun profileExists(profileName: String): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_PROFILE_EXISTS, profileName))
+
 		/** No profile named [profileName] was found for a trusted-list operation. */
 		fun noProfileNamed(profileName: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_NO_PROFILE_NAMED, profileName))
