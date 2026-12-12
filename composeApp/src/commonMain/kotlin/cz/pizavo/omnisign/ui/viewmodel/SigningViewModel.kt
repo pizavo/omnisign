@@ -57,9 +57,10 @@ import omnisign.composeapp.generated.resources.signing_show_diagnostic_info
  * sets [SigningDialogState.Ready.refreshing] so the UI can show a small inline indicator;
  * when the cycle ends, the certificate list is re-fetched **before** the flag is cleared, so
  * the indicator stays up until the refreshed list is in place and the empty-state banner
- * never flashes back in the gap.  The re-fetch is silent (non-prompting) and preserves
- * selection: the current [SigningDialogState.Ready.selectedAlias] is kept when the alias is
- * still present in the refreshed list, otherwise it is cleared.
+ * never flashes back in the gap.  The re-fetch is silent (non-prompting), keeps the
+ * certificates of the tokens unlocked and the files imported in the form, which it cannot
+ * list itself, and preserves selection: the current [SigningDialogState.Ready.selectedAlias]
+ * is kept when the alias is still present in the refreshed list, otherwise it is cleared.
  *
  * @param signDocumentUseCase Use-case for performing the signing operation.
  * @param listCertificatesUseCase Use-case for discovering available signing certificates.
@@ -334,7 +335,9 @@ class SigningViewModel(
 	 * [cz.pizavo.omnisign.domain.repository.signingCertificateOrder] — re-sorting the whole
 	 * list rather than appending, so a late unlock cannot strand its certificates below
 	 * lower-ranked ones — and removes the token from [SigningDialogState.Ready.lockedTokens].
-	 * Selection moves to the unlocked token's highest-ranked certificate.
+	 * Selection moves to the unlocked token's highest-ranked certificate. The token is recorded for
+	 * each of them in [SigningDialogState.Ready.unlockedTokens], so that a refresh of the list keeps
+	 * them while the token is present.
 	 *
 	 * On failure the token stays in [SigningDialogState.Ready.lockedTokens] so the user
 	 * can retry. Any previous warning for the same token is replaced to avoid stacking
@@ -373,6 +376,7 @@ class SigningViewModel(
 								certificates = merged,
 								lockedTokens = current.lockedTokens.filterNot { it.tokenId == tokenId },
 								tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == tokenId },
+								unlockedTokens = current.unlockedTokens + certs.associate { it.alias to tokenId },
 								selectedAlias = certs.minWithOrNull(signingCertificateOrder)?.alias
 									?: current.selectedAlias,
 							)
@@ -807,6 +811,15 @@ class SigningViewModel(
 	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the same alias is still
 	 * present in the refreshed list (otherwise clearing it).
 	 *
+	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again,
+	 * and it knows nothing of the files imported with [loadPkcs12File]. Their certificates therefore
+	 * stay listed, in place of any the refresh lists under the same alias, as on import: an imported
+	 * one until the dialog is closed, and an unlocked token's while the refresh lists the token as
+	 * locked, which then keeps it out of [SigningDialogState.Ready.lockedTokens]. A token the refresh
+	 * no longer lists as locked, as when its card is removed or its certificates can now be listed
+	 * without unlocking it, is no longer treated as unlocked, and the refresh's listing is shown. The
+	 * list is sorted again in [signingCertificateOrder].
+	 *
 	 * Called from the [tokenService] `discoveryRunning` collector on every transition back to
 	 * `false`, which corresponds to a PKCS#11 rediscovery cycle finishing (startup warmup,
 	 * invalidator-launched rediscovery after a PC/SC reader-state event, or a user-triggered
@@ -831,12 +844,21 @@ class SigningViewModel(
 				ifRight = { discovery ->
 					_state.update { current ->
 						if (current is SigningDialogState.Ready) {
-							val refreshedAliases = discovery.certificates.map { it.alias }.toSet()
+							val stillLocked = discovery.lockedTokens.mapTo(HashSet()) { it.tokenId }
+							val unlocked = current.unlockedTokens.filterValues { it in stillLocked }
+							val kept = current.certificates.filter {
+								it.alias in unlocked || it.alias in current.importedKeystores
+							}
+							val keptAliases = kept.mapTo(HashSet()) { it.alias }
+							val certificates = (discovery.certificates.filterNot { it.alias in keptAliases } + kept)
+								.sortedWith(signingCertificateOrder)
+							val listedAliases = certificates.mapTo(HashSet()) { it.alias }
 							current.copy(
-								certificates = discovery.certificates,
+								certificates = certificates,
 								tokenWarnings = discovery.tokenWarnings,
-								lockedTokens = discovery.lockedTokens,
-								selectedAlias = current.selectedAlias?.takeIf { it in refreshedAliases },
+								lockedTokens = discovery.lockedTokens.filterNot { it.tokenId in unlocked.values },
+								unlockedTokens = unlocked,
+								selectedAlias = current.selectedAlias?.takeIf { it in listedAliases },
 							)
 						} else current
 					}
