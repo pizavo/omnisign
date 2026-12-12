@@ -160,6 +160,16 @@ class ManageProfileUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
+	test("create refuses the key a stored profile is filed under, whatever that profile's name") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(
+			profiles = mapOf("thesis" to profile("other")),
+		).right()
+
+		useCase.create(profile("thesis")).shouldBeLeft() shouldBe ConfigurationError.profileExists("thesis")
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
 	test("create of a new name drops every trust scope no profile owns before it saves the profile") {
 		coEvery { configRepository.loadConfig() } returns baseConfig.copy(profiles = mapOf("home" to profile("home"))).right()
 		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
