@@ -245,6 +245,10 @@ Either way, the file's path is written as a pattern in which a `[`, `{`, `*` or 
 itself, so the job renews that file alone, whatever its name (see
 [Renewal Jobs](settings.mdx#renewal-jobs)).
 
+The dialog shows the file as added only once the configuration is saved. When the configuration
+cannot be saved, for example because its file is read-only, the dialog says why and the file is not
+added to any job.
+
 ![Renewal job offer dialog](/img/desktop/renewal-job-offer.avif)
 
 If the output file is already covered by an existing job (detected from its glob patterns), no dialog

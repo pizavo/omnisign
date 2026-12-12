@@ -112,6 +112,10 @@ When extending to B-LTA, OmniSign may show a **renewal job offer** dialog. You c
   **Create & assign** stays unavailable. The glob pattern is not editable here: the job is created
   with the saved output file as its single pattern.
 
+The dialog shows the file as added only once the configuration is saved. When the configuration
+cannot be saved, for example because its file is read-only, the dialog says why and the file is not
+added to any job.
+
 The offer appears only when you ticked **Add to renewal job**, the result is B-LTA, and the saved file
 is not already covered by an existing job's glob patterns. If it is already covered, it is renewed by
 that job regardless and no dialog is shown.

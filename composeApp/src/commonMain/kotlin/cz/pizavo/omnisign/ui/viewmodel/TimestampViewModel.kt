@@ -620,18 +620,19 @@ class TimestampViewModel(
 	/**
 	 * Add the output file as a glob pattern to an existing renewal job.
 	 *
+	 * The offer shows the job as assigned only once the configuration is saved; otherwise it shows the
+	 * [RenewalOfferError] that says why the file was not added.
+	 *
 	 * @param jobName Name of the existing job to assign the file to.
 	 */
 	fun assignToExistingJob(jobName: String) {
 		val offer = _pendingRenewalOffer.value ?: return
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
-				val result = renewalJobAssigner?.assignToExistingJob(jobName, offer.outputFile)
-				if (result != null) {
-					_pendingRenewalOffer.value = offer.copy(assignedJobName = result, error = null)
-				} else {
-					_pendingRenewalOffer.value = offer.copy(error = RenewalOfferError.JobNotFound(jobName))
-				}
+				renewalJobAssigner?.assignToExistingJob(jobName, offer.outputFile)?.fold(
+					ifLeft = { error -> _pendingRenewalOffer.value = offer.copy(error = error) },
+					ifRight = { name -> _pendingRenewalOffer.value = offer.copy(assignedJobName = name, error = null) },
+				)
 			}
 		}
 	}
@@ -639,23 +640,19 @@ class TimestampViewModel(
 	/**
 	 * Create a new renewal job with the output file as its initial glob.
 	 *
+	 * The offer shows the job as assigned only once the configuration is saved; otherwise it shows the
+	 * [RenewalOfferError] that says why no job was created.
+	 *
 	 * @param job The new [RenewalJob] to create.
 	 */
 	fun createAndAssignJob(job: RenewalJob) {
 		val offer = _pendingRenewalOffer.value ?: return
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
-				val result = renewalJobAssigner?.createNewJob(job)
-				if (result != null) {
-					result.fold(
-						onSuccess = { name ->
-							_pendingRenewalOffer.value = offer.copy(assignedJobName = name, error = null)
-						},
-						onFailure = { _ ->
-							_pendingRenewalOffer.value = offer.copy(error = RenewalOfferError.JobAlreadyExists(job.name))
-						},
-					)
-				}
+				renewalJobAssigner?.createNewJob(job)?.fold(
+					ifLeft = { error -> _pendingRenewalOffer.value = offer.copy(error = error) },
+					ifRight = { name -> _pendingRenewalOffer.value = offer.copy(assignedJobName = name, error = null) },
+				)
 			}
 		}
 	}

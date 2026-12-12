@@ -1,12 +1,17 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
+import arrow.core.Either
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
+import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.port.SchedulerPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.ui.model.RenewalJobOfferState
+import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import cz.pizavo.omnisign.ui.platform.renewalGlobSelects
 
 /**
@@ -67,34 +72,53 @@ class RenewalJobAssigner(
 	 *
 	 * @param jobName Name of the existing job.
 	 * @param outputFile Absolute path to the file to add.
-	 * @return The name of the assigned job, or `null` if the job was not found.
+	 * @return The name of the assigned job once the configuration is saved; otherwise
+	 *   [RenewalOfferError.JobNotFound] when no job has that name, or [RenewalOfferError.SaveFailed] with the
+	 *   reason the configuration could not be saved.
 	 */
-	suspend fun assignToExistingJob(jobName: String, outputFile: String): String? {
+	suspend fun assignToExistingJob(jobName: String, outputFile: String): Either<RenewalOfferError, String> {
 		val appConfig = configRepository.getCurrentConfig()
-		val job = appConfig.renewalJobs[jobName] ?: return null
+		val job = appConfig.renewalJobs[jobName] ?: return RenewalOfferError.JobNotFound(jobName).left()
 		val updatedJob = job.copy(globs = job.globs + literalRenewalGlob(outputFile))
 		val updatedJobs = appConfig.renewalJobs + (jobName to updatedJob)
-		configRepository.saveConfig(appConfig.copy(renewalJobs = updatedJobs))
-		ensureSchedulerInstalled(appConfig.schedulerConfig)
-		return jobName
+		return save(appConfig.copy(renewalJobs = updatedJobs), jobName)
 	}
 
 	/**
 	 * Create a new renewal job with the output file as the initial glob and persist.
 	 *
 	 * @param job The new renewal job to create (must include the output file in [RenewalJob.globs]).
-	 * @return The name of the created job, or an error message if a job with that name already exists.
+	 * @return The name of the created job once the configuration is saved; otherwise
+	 *   [RenewalOfferError.JobAlreadyExists] when a job has that name already, or
+	 *   [RenewalOfferError.SaveFailed] with the reason the configuration could not be saved.
 	 */
-	suspend fun createNewJob(job: RenewalJob): Result<String> {
+	suspend fun createNewJob(job: RenewalJob): Either<RenewalOfferError, String> {
 		val appConfig = configRepository.getCurrentConfig()
 		if (appConfig.renewalJobs.containsKey(job.name)) {
-			return Result.failure(IllegalArgumentException("A renewal job named '${job.name}' already exists."))
+			return RenewalOfferError.JobAlreadyExists(job.name).left()
 		}
 		val updatedJobs = appConfig.renewalJobs + (job.name to job)
-		configRepository.saveConfig(appConfig.copy(renewalJobs = updatedJobs))
-		ensureSchedulerInstalled(appConfig.schedulerConfig)
-		return Result.success(job.name)
+		return save(appConfig.copy(renewalJobs = updatedJobs), job.name)
 	}
+
+	/**
+	 * Save [updated] and, only once it is saved, bring the OS scheduler into existence
+	 * ([ensureSchedulerInstalled]), so that a save that failed neither reports the job as assigned nor
+	 * registers a task for it.
+	 *
+	 * @param updated The configuration with the renewal job added or changed.
+	 * @param jobName The name of that job.
+	 * @return [jobName] once the configuration is saved, or [RenewalOfferError.SaveFailed] with the reason
+	 *   the save failed.
+	 */
+	private suspend fun save(updated: AppConfig, jobName: String): Either<RenewalOfferError, String> =
+		configRepository.saveConfig(updated).fold(
+			ifLeft = { RenewalOfferError.SaveFailed(it.localizableText()).left() },
+			ifRight = {
+				ensureSchedulerInstalled(updated.schedulerConfig)
+				jobName.right()
+			},
+		)
 
 	/**
 	 * Register the OS-level daily renewal job when it is not registered already.

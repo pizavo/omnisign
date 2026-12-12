@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.model
 
 import androidx.compose.runtime.Composable
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
@@ -16,6 +17,12 @@ sealed interface RenewalOfferError {
 
 	/** A renewal job named [jobName] already exists. */
 	data class JobAlreadyExists(val jobName: String) : RenewalOfferError
+
+	/**
+	 * The configuration could not be saved, for the [reason] given, so the file was not added to a renewal job
+	 * and no job was created.
+	 */
+	data class SaveFailed(val reason: LocalizableText) : RenewalOfferError
 }
 
 /**
@@ -25,4 +32,5 @@ sealed interface RenewalOfferError {
 fun RenewalOfferError.resolve(): String = when (this) {
 	is RenewalOfferError.JobNotFound -> stringResource(Res.string.renewaloffer_job_not_found, jobName)
 	is RenewalOfferError.JobAlreadyExists -> stringResource(Res.string.renewaloffer_job_already_exists, jobName)
+	is RenewalOfferError.SaveFailed -> reason.localized()
 }
