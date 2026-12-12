@@ -111,6 +111,7 @@ fun IslandLayout(
 	val pdfViewModel: PdfViewerViewModel = viewModel { PdfViewerViewModel() }
 	val pdfState by pdfViewModel.state.collectAsState()
 	val scope = rememberCoroutineScope()
+	val documentSaver = LocalDocumentSaver.current
 
 	val capabilitiesViewModel = viewModel {
 		CapabilitiesViewModel(KoinPlatform.getKoinOrNull()?.getOrNull<CapabilitiesRepository>())
@@ -503,7 +504,7 @@ fun IslandLayout(
 					LaunchedEffect(signingState) {
 						(signingState as? SigningDialogState.AwaitingSave)?.let { awaiting ->
 							val bytes = signingViewModel?.pendingOutputBytes ?: return@let
-							val outcome = saveDocument(bytes, awaiting.suggestedName, "pdf", awaiting.inputDirectory)
+							val outcome = documentSaver(bytes, awaiting.suggestedName, "pdf", awaiting.inputDirectory)
 							signingViewModel.completeSave(outcome)
 							if (outcome is SaveOutcome.SavedNameUnknown) {
 								toastService.show(
@@ -562,7 +563,7 @@ fun IslandLayout(
 					LaunchedEffect(timestampState) {
 						(timestampState as? TimestampDialogState.AwaitingSave)?.let { awaiting ->
 							val bytes = timestampViewModel?.pendingOutputBytes ?: return@let
-							val outcome = saveDocument(bytes, awaiting.suggestedName, "pdf", awaiting.inputDirectory)
+							val outcome = documentSaver(bytes, awaiting.suggestedName, "pdf", awaiting.inputDirectory)
 							timestampViewModel.completeSave(outcome)
 							if (outcome is SaveOutcome.SavedNameUnknown) {
 								toastService.show(
