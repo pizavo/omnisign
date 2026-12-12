@@ -15,11 +15,13 @@ import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
+import cz.pizavo.omnisign.ui.platform.isWindowsPlatform
 import cz.pizavo.omnisign.ui.platform.platformFilePath
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import omnisign.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -279,10 +281,20 @@ fun SchedulerSection(
 		value = state.schedulerLogFile,
 		onValueChange = { value -> onFieldChange { it.copy(schedulerLogFile = value) } },
 		label = { Text(text = stringResource(Res.string.label_log_file_optional)) },
-		placeholder = { Text(text = stringResource(Res.string.scheduler_log_file_placeholder)) },
+		placeholder = { Text(text = stringResource(schedulerLogFileExample())) },
+		isError = !state.isSchedulerLogFileValid,
 		singleLine = true,
 		modifier = Modifier.fillMaxWidth(),
 	)
+
+	if (!state.isSchedulerLogFileValid) {
+		Spacer(modifier = Modifier.height(4.dp))
+		Text(
+			text = stringResource(Res.string.settings_error_scheduler_log_file_not_absolute),
+			style = LumoTheme.typography.body2,
+			color = LumoTheme.colors.error,
+		)
+	}
 
 	Spacer(modifier = Modifier.height(16.dp))
 
@@ -341,6 +353,17 @@ fun SchedulerSection(
 			color = LumoTheme.colors.warning,
 		)
 	}
+}
+
+/**
+ * The example shown in the empty scheduler log file field, a path the field accepts on this platform:
+ * on Windows, where a path without a drive is not absolute, one in the local application data, and
+ * elsewhere one in the user's state folder.
+ */
+internal fun schedulerLogFileExample(): StringResource = if (isWindowsPlatform()) {
+	Res.string.scheduler_log_file_placeholder_windows
+} else {
+	Res.string.scheduler_log_file_placeholder
 }
 
 

@@ -17,3 +17,11 @@ expect fun isLinuxPlatform(): Boolean
  */
 expect fun isWebPlatform(): Boolean
 
+/**
+ * Returns `true` when the application is running on a Windows JVM desktop.
+ *
+ * On Wasm/JS this always returns `false`; on JVM it inspects `os.name`. Examples of a path use it, as
+ * a path without a drive, such as `/var/log/omnisign-renewal.log`, is not absolute on Windows.
+ */
+expect fun isWindowsPlatform(): Boolean
+

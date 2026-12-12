@@ -236,9 +236,10 @@ the success screen. You can:
 
 - **Assign to an existing job** — select a configured renewal job from the dropdown.
 - **Create a new job** — define a new renewal job with a name, buffer days, an optional profile, an
-  optional log file, and a **Desktop notifications** checkbox. The buffer days must be a whole number
-  greater than zero, as in Settings; until they are, **Create & assign** stays unavailable. The glob
-  pattern is not editable here: the job is created with the saved output file as its single pattern.
+  optional log file, and a **Desktop notifications** checkbox. As in Settings, the buffer days must be
+  a whole number greater than zero and the log file, if any, an absolute path; until they are,
+  **Create & assign** stays unavailable. The glob pattern is not editable here: the job is created
+  with the saved output file as its single pattern.
 
 Either way, the file's path is written as a pattern in which a `[`, `{`, `*` or `?` stands for
 itself, so the job renews that file alone, whatever its name (see

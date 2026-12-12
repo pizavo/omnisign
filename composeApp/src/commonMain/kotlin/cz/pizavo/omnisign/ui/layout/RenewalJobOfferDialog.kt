@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.RenewalJobOfferState
 import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
+import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -181,8 +182,9 @@ private fun RenewalOfferAlreadyCoveredContent(coveringJob: RenewalJob) {
  * Main form content for the renewal offer dialog.
  *
  * Lets the user choose between assigning to an existing job or creating a new one. A new job needs
- * buffer days that are a whole number greater than zero, the rule the Settings form applies: until
- * they are, Create & assign stays disabled and the form says why.
+ * buffer days that are a whole number greater than zero and, when it has a log file, an absolute path
+ * to it, the rules the Settings form applies: until both hold, Create & assign stays disabled and the
+ * form says why.
  *
  * @param state Current [RenewalJobOfferState].
  * @param onAssignExisting Called with the job name when assigning to an existing job.
@@ -203,6 +205,7 @@ private fun RenewalOfferFormContent(
 	var newJobNotify by remember { mutableStateOf(true) }
 	var newJobLogFile by remember { mutableStateOf("") }
 	val newJobBuffer = newJobBufferDays.toIntOrNull()?.takeIf { it > 0 }
+	val newJobLogFileValid = isBlankOrAbsoluteFilePath(newJobLogFile)
 
 	VerticalScrollableColumn(
 		modifier = Modifier.fillMaxSize(),
@@ -321,10 +324,19 @@ private fun RenewalOfferFormContent(
 				value = newJobLogFile,
 				onValueChange = { newJobLogFile = it },
 				label = { Text(text = stringResource(Res.string.label_log_file_optional)) },
-				placeholder = { Text(text = "/var/log/omnisign-renewal.log") },
+				placeholder = { Text(text = stringResource(renewalJobLogFileExample())) },
 				singleLine = true,
+				isError = !newJobLogFileValid,
 				modifier = Modifier.fillMaxWidth(),
 			)
+
+			if (!newJobLogFileValid) {
+				Text(
+					text = stringResource(Res.string.renewaljobs_error_log_file_not_absolute),
+					style = LumoTheme.typography.body2,
+					color = LumoTheme.colors.error,
+				)
+			}
 
 			Row(
 				modifier = Modifier.fillMaxWidth(),
@@ -345,7 +357,7 @@ private fun RenewalOfferFormContent(
 				Button(
 					text = stringResource(Res.string.renewaloffer_create_assign),
 					variant = ButtonVariant.Primary,
-					enabled = newJobName.isNotBlank() && newJobBuffer != null,
+					enabled = newJobName.isNotBlank() && newJobBuffer != null && newJobLogFileValid,
 					onClick = {
 						val bufferDays = newJobBuffer ?: return@Button
 						onCreateNew(

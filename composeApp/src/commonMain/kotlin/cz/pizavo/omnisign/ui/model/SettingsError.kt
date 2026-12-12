@@ -10,6 +10,9 @@ sealed interface SettingsError {
 	/** The scheduler run-time fields are out of range. */
 	data object SchedulerTimeInvalid : SettingsError
 
+	/** The scheduler log file is not an absolute path, which a scheduled run could not rely on. */
+	data object SchedulerLogFileNotAbsolute : SettingsError
+
 	/** The PKCS#11 probe timeout is outside 1–120 seconds. */
 	data object Pkcs11ProbeTimeoutInvalid : SettingsError
 
@@ -50,6 +53,8 @@ sealed interface SettingsError {
 @Composable
 fun SettingsError.resolve(): String = when (this) {
 	SettingsError.SchedulerTimeInvalid -> stringResource(Res.string.settings_error_scheduler_time_invalid)
+	SettingsError.SchedulerLogFileNotAbsolute ->
+		stringResource(Res.string.settings_error_scheduler_log_file_not_absolute)
 	SettingsError.Pkcs11ProbeTimeoutInvalid -> stringResource(Res.string.settings_error_pkcs11_probe_timeout_invalid)
 	SettingsError.TrustedListRefreshIntervalInvalid ->
 		stringResource(Res.string.settings_error_tl_refresh_interval_invalid)

@@ -54,6 +54,8 @@ import cz.pizavo.omnisign.ui.platform.globNeedsFilePattern
 import cz.pizavo.omnisign.ui.platform.isParseableGlob
 import cz.pizavo.omnisign.ui.platform.globTargetExists
 import cz.pizavo.omnisign.ui.platform.isAbsoluteGlob
+import cz.pizavo.omnisign.ui.platform.isBlankOrAbsoluteFilePath
+import cz.pizavo.omnisign.ui.platform.isWindowsPlatform
 import cz.pizavo.omnisign.ui.platform.platformFilePath
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitMode
@@ -61,6 +63,7 @@ import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberDirectoryPickerLauncher
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import omnisign.composeapp.generated.resources.*
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -267,6 +270,7 @@ private fun RenewalJobAddForm(
 	val errorGlobRequired = stringResource(Res.string.renewaljobs_error_glob_required)
 	val errorBufferDaysInvalid = stringResource(Res.string.renewaljobs_error_buffer_days_invalid)
 	val errorBackupsInvalid = stringResource(Res.string.renewaljobs_error_backups_invalid)
+	val errorLogFileNotAbsolute = stringResource(Res.string.renewaljobs_error_log_file_not_absolute)
 
 	val commitGlobs: (String) -> Unit = { text ->
 		val (chips, invalid) = parseGlobChips(text, globChips)
@@ -389,7 +393,7 @@ private fun RenewalJobAddForm(
 				onClearError()
 			},
 			label = { Text(text = stringResource(Res.string.label_log_file_optional)) },
-			placeholder = { Text(text = stringResource(Res.string.renewaljobs_field_log_file_placeholder)) },
+			placeholder = { Text(text = stringResource(renewalJobLogFileExample())) },
 			singleLine = true,
 			modifier = Modifier.weight(1f),
 		)
@@ -439,6 +443,10 @@ private fun RenewalJobAddForm(
 				}
 				if (parsedBackups == null || parsedBackups < 0) {
 					onError(errorBackupsInvalid)
+					return@Button
+				}
+				if (!isBlankOrAbsoluteFilePath(logFile)) {
+					onError(errorLogFileNotAbsolute)
 					return@Button
 				}
 
@@ -722,6 +730,17 @@ private fun GlobChipItem(chip: GlobChip, onRemove: () -> Unit) {
 			)
 		},
 	)
+}
+
+/**
+ * The example shown in the empty log file field of a new renewal job, a path the form accepts on this
+ * platform: on Windows, where a path without a drive is not absolute, one in the local application
+ * data, and elsewhere one in `/var/log`.
+ */
+internal fun renewalJobLogFileExample(): StringResource = if (isWindowsPlatform()) {
+	Res.string.renewaljobs_field_log_file_placeholder_windows
+} else {
+	Res.string.renewaljobs_field_log_file_placeholder
 }
 
 

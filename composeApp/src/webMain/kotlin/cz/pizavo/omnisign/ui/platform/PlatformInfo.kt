@@ -10,3 +10,8 @@ actual fun isLinuxPlatform(): Boolean = false
  */
 actual fun isWebPlatform(): Boolean = true
 
+/**
+ * Wasm/JS implementation — the web platform is never Windows desktop.
+ */
+actual fun isWindowsPlatform(): Boolean = false
+
