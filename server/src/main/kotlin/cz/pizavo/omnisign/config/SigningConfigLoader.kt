@@ -97,7 +97,9 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * @throws IllegalArgumentException if [path] is set but missing/invalid, a referenced
 	 *   profile file or directory is missing, two profiles share a name, a `credentialKey`
 	 *   is present, or an algorithm date is not in the form `YYYY-MM-DD`. [IllegalStateException]
-	 *   if a value references an unset environment variable. Jackson throws on a malformed
+	 *   if a value references an unset environment variable. [IllegalArgumentException] too if the
+	 *   file, or a profile file it names, holds no configuration: it is empty, or holds only
+	 *   comments, a `---` marker, `~` or `null`. Jackson throws on a malformed
 	 *   document, an unknown key, or a key given twice in one mapping of the document or of a
 	 *   profile file.
 	 */
@@ -115,7 +117,11 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 				"signing.yml path or remove signingConfigFile from server.yml."
 		}
 		logger.info { "Loading signing configuration from ${file.absolutePath}" }
-		return assemble(parse(file, SigningConfig::class.java), file.parentFile ?: File("."))
+		val signingConfig = parse(file, SigningConfig::class.java) {
+			"signingConfigFile '$path' holds no configuration: it is empty, or holds only comments, " +
+				"`---`, `~` or `null`. Write the signing policy in it, or remove signingConfigFile from server.yml."
+		}
+		return assemble(signingConfig, file.parentFile ?: File("."))
 	}
 
 	/**
@@ -125,10 +131,16 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * The document is read into a JSON tree first; expansion runs over the tree's string
 	 * values (so YAML comments, already discarded by the parser, are never substituted); the
 	 * tree is then bound to [type] under the strict mapper.
+	 *
+	 * @param emptyMessage The message that refuses a document holding no configuration.
+	 * @throws IllegalArgumentException with [emptyMessage] when the document holds no configuration:
+	 *   it is empty, or holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no
+	 *   object at all.
 	 */
-	private fun <T> parse(file: File, type: Class<T>): T {
+	private fun <T> parse(file: File, type: Class<T>, emptyMessage: () -> String): T {
 		val mapper = mapperFor(file)
 		val tree = mapper.readTree(file.readText(Charsets.UTF_8))
+		require(tree != null && !tree.isNull && !tree.isMissingNode, emptyMessage)
 		substituteTreeValues(tree, env)
 		return mapper.treeToValue(tree, type)
 	}
@@ -255,7 +267,10 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * Parse a single bare [ProfileConfig] from [file], choosing the mapper by extension and
 	 * expanding environment placeholders in its values.
 	 */
-	private fun parseProfile(file: File): ProfileConfig = parse(file, ProfileConfig::class.java)
+	private fun parseProfile(file: File): ProfileConfig = parse(file, ProfileConfig::class.java) {
+		"Profile file '${file.path}' holds no profile: it is empty, or holds only comments, `---`, " +
+			"`~` or `null`. Write a profile in it, or remove it."
+	}
 
 	/**
 	 * Select the JSON mapper for a `.json` file and the YAML mapper otherwise.

@@ -23,8 +23,11 @@ The server resolves its config file from the first source that exists, in order:
    `proxy:`. There is **no classpath fallback** — the bundled `server.example.yml` is documentation
    only and is never auto-loaded.
 
-Three parsing rules protect you from silent misconfiguration:
+Four parsing rules protect you from silent misconfiguration:
 
+- **A file that configures nothing fails startup.** A config file that exists but is empty, or holds
+  only comments, `---`, `~` or `null`, stops the server with a message naming it, rather than leaving
+  it on the built-in defaults. So does such a `signing.yml` or profile file.
 - **Unknown and repeated keys fail startup.** A typo like `auth: { enable: true }` (missing `d`) or
   `tls: { keystorePat: … }` would otherwise silently disable a defense; instead the server refuses
   to start and names the offending key. So does a key given twice in one block: a second `auth:`

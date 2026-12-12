@@ -430,4 +430,37 @@ profiles:
 			ex.message.shouldNotBeNull() shouldNotContain "hunter2"
 		}
 	}
+
+	test("a signing file that holds no configuration fails with a message naming it") {
+		val documents = listOf(
+			"signing.yml" to "",
+			"signing.yml" to "# policy to come\n",
+			"signing.yml" to "~",
+			"signing.json" to "",
+			"signing.json" to "null",
+		)
+		for ((name, content) in documents) {
+			val file = newDir().put(name, content)
+
+			val ex = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }
+
+			ex.message.shouldNotBeNull()
+			ex.message!! shouldContain "signingConfigFile '${file.absolutePath}' holds no configuration"
+			ex.message!! shouldContain "remove signingConfigFile from server.yml"
+		}
+	}
+
+	test("a profile file that holds no profile fails with a message naming it, from the files or a directory") {
+		for (source in listOf("files:\n    - p/empty.yml", "directories:\n    - p")) {
+			val dir = newDir()
+			val profile = dir.put("p/empty.yml", "---\n")
+			val file = dir.put("signing.yml", "profiles:\n  $source\n")
+
+			val ex = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }
+
+			ex.message.shouldNotBeNull()
+			ex.message!! shouldContain "holds no profile"
+			ex.message!! shouldContain profile.name
+		}
+	}
 })

@@ -477,6 +477,26 @@ class ServerConfigLoaderTest : FunSpec({
 			loader.loadFromString("aia:\n  allowPrivateAddress: true")
 		}
 	}
+
+	test("a document that holds no configuration fails with a message saying so") {
+		for (yaml in listOf("", "\n", "# only a comment\n", "---\n", "~", "null", "--- ~\n")) {
+			val message = shouldThrow<IllegalArgumentException> { loader.loadFromString(yaml) }.message
+			message.shouldNotBeNull()
+			message shouldContain "The YAML document holds no configuration"
+		}
+	}
+
+	test("a config file that holds no configuration fails rather than start on the defaults, naming the file") {
+		val file = File.createTempFile("server-empty-", ".yml")
+		file.deleteOnExit()
+		file.writeText("# nothing configured yet\n")
+
+		val message = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }.message
+
+		message.shouldNotBeNull()
+		message shouldContain "The server configuration file ${file.absolutePath} holds no configuration"
+		message shouldContain "server.example.yml"
+	}
 })
 
 
