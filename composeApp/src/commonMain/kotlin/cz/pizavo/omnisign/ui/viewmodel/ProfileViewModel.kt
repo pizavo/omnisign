@@ -3,10 +3,10 @@ package cz.pizavo.omnisign.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import arrow.core.flatMap
+import arrow.core.getOrElse
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
-import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -90,20 +90,30 @@ class ProfileViewModel(
      * Reload the profile list and active profile from the configuration store, as [refresh] does, and
      * show [error] once the list is reloaded, in place of the error a reload clears.
      *
+     * When the stored configuration cannot be read, no profile is listed, the inline new-profile row is
+     * closed, and the read's error is shown in place of [error], with [ProfileListState.configUnreadable]
+     * set until a reload reads the configuration again. Listing the profiles of a configuration read earlier,
+     * or none as if none were stored, would hide that the stored ones are out of reach.
+     *
      * @param error An error to show beside the reloaded list, such as the one a change that preceded the
      *   reload returned, or `null` to show none.
      */
     private suspend fun reload(error: ProfileError? = null) {
         _state.update { it.copy(loading = true, error = null) }
 
-        val appConfig = getConfigUseCase().fold(
-            ifLeft = { null },
-            ifRight = { it },
-        )
-        val activeProfile = appConfig?.activeProfile
-        val globalDisabledHash = appConfig?.global?.disabledHashAlgorithms ?: emptySet()
-        val globalDisabledEnc = appConfig?.global?.disabledEncryptionAlgorithms ?: emptySet()
-        val globalLevel = appConfig?.global?.defaultSignatureLevel ?: SignatureLevel.PADES_BASELINE_B
+        val appConfig = getConfigUseCase().getOrElse { loadError ->
+            _state.update {
+                it.copy(
+                    profiles = emptyList(),
+                    activeProfile = null,
+                    loading = false,
+                    error = ProfileError.Domain(loadError.localizableText()),
+                    configUnreadable = true,
+                    creatingNew = false,
+                )
+            }
+            return
+        }
 
         manageProfileUseCase.list().fold(
             ifLeft = { listError ->
@@ -113,12 +123,13 @@ class ProfileViewModel(
                 _state.update {
                     it.copy(
                         profiles = profiles.values.toList(),
-                        activeProfile = activeProfile,
+                        activeProfile = appConfig.activeProfile,
                         loading = false,
                         error = error,
-                        globalDisabledHashAlgorithms = globalDisabledHash,
-                        globalDisabledEncryptionAlgorithms = globalDisabledEnc,
-                        globalSignatureLevel = globalLevel,
+                        configUnreadable = false,
+                        globalDisabledHashAlgorithms = appConfig.global.disabledHashAlgorithms,
+                        globalDisabledEncryptionAlgorithms = appConfig.global.disabledEncryptionAlgorithms,
+                        globalSignatureLevel = appConfig.global.defaultSignatureLevel,
                     )
                 }
             },
@@ -176,10 +187,11 @@ class ProfileViewModel(
     }
 
     /**
-     * Enter inline profile creation mode, showing the new-profile input row.
+     * Enter inline profile creation mode, showing the new-profile input row, unless the stored configuration
+     * cannot be read ([ProfileListState.configUnreadable]), since no profile could be saved then.
      */
     fun startCreate() {
-        _state.update { it.copy(creatingNew = true, error = null) }
+        _state.update { if (it.configUnreadable) it else it.copy(creatingNew = true, error = null) }
     }
 
     /**

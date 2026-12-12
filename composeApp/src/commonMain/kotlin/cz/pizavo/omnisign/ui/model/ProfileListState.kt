@@ -12,6 +12,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  * @property activeProfile Name of the currently active profile, or `null` if none is selected.
  * @property loading Whether a profile list refresh is in progress.
  * @property error Error from the last failed operation, or `null`; the UI resolves it via `resolve()`.
+ * @property configUnreadable Whether the stored configuration could not be read when the list was last
+ *   loaded. [error] then says why, no profile is listed, and none can be added until a reload reads it.
  * @property creatingNew Whether the inline new-profile row is currently displayed.
  * @property mode Current navigation mode of the panel (list or edit).
  * @property editState Mutable form state when [mode] is [ProfilePanelMode.Editing], `null` otherwise.
@@ -30,6 +32,7 @@ data class ProfileListState(
     val activeProfile: String? = null,
     val loading: Boolean = false,
     val error: ProfileError? = null,
+    val configUnreadable: Boolean = false,
     val creatingNew: Boolean = false,
     val mode: ProfilePanelMode = ProfilePanelMode.Listing,
     val editState: ProfileEditState? = null,

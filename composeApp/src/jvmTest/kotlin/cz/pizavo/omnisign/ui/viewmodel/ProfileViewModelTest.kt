@@ -112,7 +112,26 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
-    test("refresh reports error when list fails") {
+    test("refresh reports a configuration that cannot be read and lists no profile, not one read earlier either") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns
+                    ConfigurationError.LoadFailed(LocalizableText.Literal("disk error")).left()
+            coEvery { configRepository.getCurrentConfig() } returns
+                    AppConfig(profiles = mapOf("dev" to profile("dev")), activeProfile = "dev")
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+
+            val state = vm.state.value
+            state.profiles.shouldBeEmpty()
+            state.activeProfile.shouldBeNull()
+            state.loading shouldBe false
+            state.configUnreadable shouldBe true
+            state.error shouldBe ProfileError.Domain(LocalizableText.Literal("disk error"))
+        }
+    }
+
+    test("startCreate opens no new-profile row while the configuration cannot be read") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns
                     ConfigurationError.LoadFailed(LocalizableText.Literal("disk error")).left()
@@ -120,11 +139,57 @@ class ProfileViewModelTest : FunSpec({
 
             val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
             advanceUntilIdle()
+            vm.startCreate()
+
+            vm.state.value.creatingNew shouldBe false
+            vm.state.value.error shouldBe ProfileError.Domain(LocalizableText.Literal("disk error"))
+        }
+    }
+
+    test("a refresh that cannot read the configuration closes the new-profile row and lists no profile") {
+        runTest(testDispatcher) {
+            val config = AppConfig(profiles = mapOf("dev" to profile("dev")), activeProfile = "dev")
+            coEvery { configRepository.loadConfig() } returnsMany listOf(
+                config.right(),
+                ConfigurationError.LoadFailed(LocalizableText.Literal("disk error")).left(),
+            )
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startCreate()
+            vm.refresh()
+            advanceUntilIdle()
 
             val state = vm.state.value
+            state.creatingNew shouldBe false
             state.profiles.shouldBeEmpty()
-            state.loading shouldBe false
+            state.activeProfile.shouldBeNull()
+            state.configUnreadable shouldBe true
+        }
+    }
+
+    test("a refresh that reads the configuration again lists its profiles and lets a profile be added") {
+        runTest(testDispatcher) {
+            val config = AppConfig(profiles = mapOf("dev" to profile("dev")), activeProfile = "dev")
+            coEvery { configRepository.loadConfig() } returnsMany listOf(
+                ConfigurationError.LoadFailed(LocalizableText.Literal("disk error")).left(),
+                config.right(),
+            )
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.refresh()
+            advanceUntilIdle()
+            vm.startCreate()
+
+            val state = vm.state.value
+            state.configUnreadable shouldBe false
             state.error.shouldBeNull()
+            state.profiles.map { it.name } shouldBe listOf("dev")
+            state.activeProfile shouldBe "dev"
+            state.creatingNew shouldBe true
         }
     }
 
