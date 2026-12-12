@@ -14,6 +14,9 @@ content panel on the right. Clicking a group header selects its first child; cli
 leaf shows the corresponding form.
 
 Changes take effect when you click **Save**; closing the dialog discards those not saved yet.
+Each time it opens, the dialog reads the configuration again. Until it has, its settings cannot be
+changed, apart from [Import & Export](#import--export) and [Language & Region](#language--region);
+when the configuration cannot be read, the dialog says why and they stay that way.
 A field whose value is out of its range is marked in red, and Save refuses it with an error that
 names the field. Save reads the configuration again before it writes, so a setting the dialog does
 not show keeps what the CLI saved while the dialog was open. When part of a save fails, setting up

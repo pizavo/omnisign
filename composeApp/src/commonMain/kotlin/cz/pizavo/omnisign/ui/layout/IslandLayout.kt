@@ -184,6 +184,9 @@ fun IslandLayout(
 	val settingsHasChanges by (settingsViewModel?.hasChanges ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(false)
 	}).collectAsState()
+	val settingsLoaded by (settingsViewModel?.loaded ?: remember {
+		kotlinx.coroutines.flow.MutableStateFlow(true)
+	}).collectAsState()
 	val trustedListRefreshing by (settingsViewModel?.trustedListRefreshing ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(false)
 	}).collectAsState()
@@ -483,6 +486,7 @@ fun IslandLayout(
 						},
 						backupEnabled = settingsViewModel?.canBackup == true,
 						readOnly = isWebPlatform(),
+						loading = !settingsLoaded,
 						onStageTrustedCert = { bytes, type, source ->
 							settingsViewModel?.stageGlobalTrustedCert(bytes, type, source)
 						},

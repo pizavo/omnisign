@@ -33,6 +33,7 @@ import cz.pizavo.omnisign.ui.platform.loadUseNativeTitleBar
 import cz.pizavo.omnisign.ui.platform.saveUseNativeTitleBar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,9 +104,15 @@ class SettingsViewModel(
     private val today: () -> LocalDate = { Clock.System.todayIn(TimeZone.currentSystemDefault()) },
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(GlobalConfigEditState())
+    private val _state = MutableStateFlow(blankEditState())
 
     private val _initialState = MutableStateFlow<GlobalConfigEditState?>(null)
+
+    /**
+     * The run of [load] in flight, cancelled when [load] starts again, so that an older read cannot
+     * replace a newer one.
+     */
+    private var loadJob: Job? = null
 
     /** Observable global config edit state. */
     val state: StateFlow<GlobalConfigEditState> = _state.asStateFlow()
@@ -120,6 +127,15 @@ class SettingsViewModel(
     val hasChanges: StateFlow<Boolean> = combine(_state, _initialState) { current, initial ->
         initial != null && (current.schedulerInstallPending || !current.contentEquals(initial))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * Whether the edit state holds the configuration as it was last loaded or saved: `false` from the
+     * moment [load] starts until it completes, and for good when it fails. The settings dialog keeps
+     * the form view-only while it is `false`, so that nothing typed into it is lost to the values [load]
+     * brings.
+     */
+    val loaded: StateFlow<Boolean> = _initialState.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
      * `true` while any trusted-list refresh is in flight. Drives the Settings
@@ -162,6 +178,11 @@ class SettingsViewModel(
      * Load the current global configuration from the config store and populate
      * the edit state. Call this when the settings dialog is opened.
      *
+     * The edit state starts over at once, from [blankEditState], so the edits of a dialog closed
+     * without saving are gone, and until the configuration is read, as [loaded] tells, [hasChanges]
+     * stays `false`, with nothing for Save to write. A load still running is cancelled, so that its
+     * older read cannot replace this one's.
+     *
      * When renewal jobs and an executable path for the OS scheduler are configured but the scheduler
      * job is not registered, as after a save that failed to register it in a dialog since closed,
      * the job is marked as [GlobalConfigEditState.schedulerInstallPending], so Save is enabled to
@@ -169,7 +190,10 @@ class SettingsViewModel(
      * Linux without a systemd user instance, since no save could register it there.
      */
     fun load() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        _initialState.value = null
+        _state.value = blankEditState()
+        loadJob = viewModelScope.launch {
             getConfigUseCase().fold(
                 ifLeft = { error ->
                     _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) }
@@ -217,6 +241,17 @@ class SettingsViewModel(
             )
         }
     }
+
+    /**
+     * The edit state shown before [load] has read the configuration: every field at its default but
+     * the ones the platform decides, whether trusted certificates can be managed here and whether the
+     * title bar option is offered, so that the dialog keeps its sections while the configuration is
+     * read.
+     */
+    private fun blankEditState(): GlobalConfigEditState = GlobalConfigEditState(
+        trustedCertsAvailable = trustStore != null,
+        showNativeTitleBarOption = isLinuxDesktop,
+    )
 
     /**
      * Apply a field-level transformation to the current [GlobalConfigEditState].
