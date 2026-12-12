@@ -2,6 +2,14 @@
 	<string name="error_config_resolution">Configuration error: %1$s</string>
 	<string name="error_write_signed">Failed to write signed document</string>
 	<string name="error_write_extended">Failed to write extended document</string>
+	<string name="error_write_access_denied">Access was denied: you may not write there, or another program has the file open.</string>
+	<string name="error_write_part_way">The file was being written in place, so it may now be incomplete: %1$s</string>
+	<string name="error_write_directory">The path names a folder, not a file.</string>
+	<string name="error_write_read_only">The file is read-only.</string>
+	<string name="error_write_link_loop">The path is a loop of symbolic links, or a chain of too many.</string>
+	<string name="error_write_folder_gone">The folder to save in is not there, as when its drive was disconnected.</string>
+	<string name="error_write_not_folder">Part of the path is a file, not a folder.</string>
+	<string name="error_write_refused">The file system refused to change the file.</string>
 	<string name="error_revocation_refresh_failed">Revocation data could not be refreshed</string>
 	<string name="error_revocation_lt_degrade">The document already contains LT-level data. Falling back to B-T is not possible because it would degrade the existing signature level.</string>
 	<string name="error_revocation_not_obtained">Revocation data could not be obtained</string>
