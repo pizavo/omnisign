@@ -67,7 +67,8 @@ sealed interface TlBuilderDialogState {
 	 * @property form The form as it was compiled, which
 	 *   [cz.pizavo.omnisign.ui.viewmodel.TlBuilderViewModel.backToForm] returns to, so that the user
 	 *   can correct it without filling it in again, or `null` when there is nothing to correct, as when
-	 *   no compiler is available.
+	 *   no compiler is available. It leaves out the reason an earlier Compile & Save refused the form,
+	 *   which no longer applies once the form has been compiled.
 	 */
 	data class Error(val content: ErrorMessage, val form: Editing? = null) : TlBuilderDialogState
 }

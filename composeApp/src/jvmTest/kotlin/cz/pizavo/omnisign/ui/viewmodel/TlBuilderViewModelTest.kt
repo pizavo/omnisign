@@ -362,6 +362,29 @@ class TlBuilderViewModelTest : FunSpec({
 		}
 	}
 
+	test("Back to form returns to the form without the reason an earlier refusal gave, which no longer applies") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns ConfigurationError.SaveFailed(
+				LocalizableText.Literal("Write failed")
+			).left()
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			vm.addTsp()
+			vm.compile(outPath)
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>().error shouldBe
+				TlValidationError.TspNameRequired(2)
+			vm.removeTsp(1)
+			val form = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
+
+			vm.compile(outPath)
+			advanceUntilIdle()
+			vm.backToForm()
+
+			vm.state.value shouldBe form.copy(error = null)
+		}
+	}
+
 	test("Back to form leaves an error without a form, and every other state, as it is") {
 		runTest(testDispatcher) {
 			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
