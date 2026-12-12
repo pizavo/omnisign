@@ -64,7 +64,11 @@ sealed interface TlBuilderDialogState {
 	 * Compilation failed.
 	 *
 	 * @property content Locale-agnostic error data the UI resolves to display text.
+	 * @property form The form as it was compiled, which
+	 *   [cz.pizavo.omnisign.ui.viewmodel.TlBuilderViewModel.backToForm] returns to, so that the user
+	 *   can correct it without filling it in again, or `null` when there is nothing to correct, as when
+	 *   no compiler is available.
 	 */
-	data class Error(val content: ErrorMessage) : TlBuilderDialogState
+	data class Error(val content: ErrorMessage, val form: Editing? = null) : TlBuilderDialogState
 }
 

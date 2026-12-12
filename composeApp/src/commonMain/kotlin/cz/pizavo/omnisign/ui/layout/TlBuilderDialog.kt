@@ -41,7 +41,7 @@ import org.jetbrains.compose.resources.stringResource
  * - [TlBuilderDialogState.Editing]: scheme info, TSP cards with services, output options.
  * - [TlBuilderDialogState.Compiling]: progress spinner.
  * - [TlBuilderDialogState.Success]: summary with the generated file path.
- * - [TlBuilderDialogState.Error]: error message with details.
+ * - [TlBuilderDialogState.Error]: error message with details, and a way back to the form it kept.
  *
  * @param state Current builder dialog state from [cz.pizavo.omnisign.ui.viewmodel.TlBuilderViewModel].
  * @param onFieldChange Called with a transform to update a field in the [TlBuilderDialogState.Editing] state.
@@ -50,6 +50,7 @@ import org.jetbrains.compose.resources.stringResource
  * @param onAddService Called with the TSP index to add a service to.
  * @param onRemoveService Called with (tspIndex, serviceIndex) to remove.
  * @param onCompile Called when the user clicks "Compile & Save".
+ * @param onBackToForm Called when the user returns from a failed compilation to the form.
  * @param onDismiss Called when the user cancels or closes the dialog.
  */
 @Composable
@@ -61,6 +62,7 @@ fun TlBuilderDialog(
 	onAddService: (Int) -> Unit,
 	onRemoveService: (Int, Int) -> Unit,
 	onCompile: () -> Unit,
+	onBackToForm: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
 	Dialog(
@@ -102,6 +104,7 @@ fun TlBuilderDialog(
 			TlBuilderFooter(
 				state = state,
 				onCompile = onCompile,
+				onBackToForm = onBackToForm,
 				onDismiss = onDismiss,
 			)
 		}
@@ -789,14 +792,15 @@ private fun TlBuilderSuccessContent(state: TlBuilderDialogState.Success) {
 }
 
 /**
- * Footer with Cancel / Compile & Save / Close buttons. While the form is edited, it also shows
- * why the last Compile & Save refused the form, beside the buttons, so the reason is in view
- * however far the form above is scrolled.
+ * Footer with Cancel / Compile & Save / Close buttons, and Back to form after a failed compilation
+ * that kept the form. While the form is edited, it also shows why the last Compile & Save refused
+ * the form, beside the buttons, so the reason is in view however far the form above is scrolled.
  */
 @Composable
 private fun TlBuilderFooter(
 	state: TlBuilderDialogState,
 	onCompile: () -> Unit,
+	onBackToForm: () -> Unit,
 	onDismiss: () -> Unit,
 ) {
 	Row(
@@ -830,11 +834,19 @@ private fun TlBuilderFooter(
 
 			is TlBuilderDialogState.Success,
 			is TlBuilderDialogState.Error -> {
+				val canReturn = state is TlBuilderDialogState.Error && state.form != null
 				Button(
 					text = stringResource(Res.string.action_close),
-					variant = ButtonVariant.Primary,
+					variant = if (canReturn) ButtonVariant.SecondaryOutlined else ButtonVariant.Primary,
 					onClick = onDismiss,
 				)
+				if (canReturn) {
+					Button(
+						text = stringResource(Res.string.tlbuilder_back_to_form),
+						variant = ButtonVariant.Primary,
+						onClick = onBackToForm,
+					)
+				}
 			}
 
 			else -> {}

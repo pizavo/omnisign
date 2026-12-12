@@ -145,7 +145,7 @@ class TlBuilderViewModel(
 	/**
 	 * Validate the current form, compile the trusted list to XML at [outputPath] (chosen via
 	 * the native save dialog), and transition to [TlBuilderDialogState.Success] or
-	 * [TlBuilderDialogState.Error].
+	 * [TlBuilderDialogState.Error], which keeps the form as it was for [backToForm] to return to.
 	 *
 	 * A list to be registered takes as its source the URI the compiler returns for the written
 	 * file, which DSS can load whatever the platform's path syntax, and is handed to the function
@@ -168,6 +168,7 @@ class TlBuilderViewModel(
 				ifLeft = { opError ->
 					_state.value = TlBuilderDialogState.Error(
 						content = ErrorMessage.Domain(opError.localizableText(), opError.details),
+						form = editing,
 					)
 				},
 				ifRight = { sourceUri ->
@@ -195,6 +196,15 @@ class TlBuilderViewModel(
 	fun dismiss() {
 		register = {}
 		_state.value = TlBuilderDialogState.Idle
+	}
+
+	/**
+	 * Return from a failed compilation to the form as it was compiled, so that the user can correct
+	 * what failed, such as a mistyped certificate path or an output file that cannot be written, and
+	 * compile again. No-op unless the dialog shows a [TlBuilderDialogState.Error] that kept the form.
+	 */
+	fun backToForm() {
+		_state.update { current -> (current as? TlBuilderDialogState.Error)?.form ?: current }
 	}
 
 	/**

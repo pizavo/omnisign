@@ -34,6 +34,7 @@
 	<string name="tlbuilder_registered_as_label">Registered as:</string>
 	<string name="tlbuilder_not_registered">Not registered — you can register it manually later.</string>
 	<string name="tlbuilder_compile_and_save">Compile &amp; Save</string>
+	<string name="tlbuilder_back_to_form">Back to form</string>
 	<string name="tlbuilder_validation_name">Name is required.</string>
 	<string name="tlbuilder_validation_territory">Territory code is required.</string>
 	<string name="tlbuilder_validation_scheme_operator">Scheme operator name is required.</string>
