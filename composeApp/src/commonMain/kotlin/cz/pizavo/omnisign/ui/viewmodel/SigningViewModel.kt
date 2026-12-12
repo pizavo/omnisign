@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.signing_rescan_detected
 import omnisign.composeapp.generated.resources.signing_rescan_none
@@ -61,6 +62,8 @@ import omnisign.composeapp.generated.resources.signing_show_diagnostic_info
  * certificates of the tokens unlocked and the files imported in the form, which it cannot
  * list itself, and preserves selection: the current [SigningDialogState.Ready.selectedAlias]
  * is kept when the alias is still present in the refreshed list, otherwise it is cleared.
+ * A cycle that ends while the form is put aside for signing is caught up on once the user
+ * returns to the form, by cancelling the save or aborting after a revocation warning.
  *
  * @param signDocumentUseCase Use-case for performing the signing operation.
  * @param listCertificatesUseCase Use-case for discovering available signing certificates.
@@ -174,6 +177,12 @@ class SigningViewModel(
 	private var pendingUserRescan: Boolean = false
 
 	/**
+	 * Whether a token discovery has ended, since [sign] last put the form aside, without the form
+	 * shown to take the certificate list it found, so that [returnToForm] refreshes the form's list.
+	 */
+	private var refreshMissed: Boolean = false
+
+	/**
 	 * Parent of the work the dialog session runs: the reading [open] starts, and the token unlocks
 	 * and keystore imports its form asks for. [endSession] cancels it as [open] and [dismiss] end
 	 * the session, so nothing a closed or superseded session was still doing can change the one
@@ -193,11 +202,7 @@ class SigningViewModel(
 					} else {
 						val userRescan = pendingUserRescan
 						pendingUserRescan = false
-						refreshCertificatesIfReady()
-						_state.update { current ->
-							if (current is SigningDialogState.Ready) current.copy(refreshing = false)
-							else current
-						}
+						refreshAfterDiscovery()
 						if (userRescan) {
 							emitRescanToast()
 						}
@@ -476,6 +481,7 @@ class SigningViewModel(
 		val config = resolvedConfig ?: return
 
 		lastReadyState = ready
+		refreshMissed = false
 		_state.value = SigningDialogState.Signing
 
 		viewModelScope.launch {
@@ -547,16 +553,14 @@ class SigningViewModel(
 	 * - [SaveOutcome.SavedNameUnknown] — the web download fallback: the file is saved but its final
 	 *   name is unknown, so [signedDocument] stays `null` (the viewer keeps the current document) and
 	 *   the UI surfaces a "not reopened" notice — still a success.
-	 * - [SaveOutcome.Cancelled] — discard the held bytes and return to the form; nothing was written.
+	 * - [SaveOutcome.Cancelled] — discard the held bytes and return to the form ([returnToForm]);
+	 *   nothing was written.
 	 * - [SaveOutcome.Failed] — surface a write error.
 	 */
 	fun completeSave(outcome: SaveOutcome) {
 		val pending = pendingSignature ?: return
 		when (outcome) {
-			is SaveOutcome.Cancelled -> {
-				pendingSignature = null
-				_state.value = lastReadyState ?: SigningDialogState.Idle
-			}
+			is SaveOutcome.Cancelled -> returnToForm()
 
 			is SaveOutcome.Failed -> _state.value = SigningDialogState.Error(
 				content = ErrorMessage.WriteFailed(signed = true, reason = outcome.reason),
@@ -617,15 +621,14 @@ class SigningViewModel(
 	}
 
 	/**
-	 * Abort after a revocation warning and return to the signing form, discarding the held signed
-	 * bytes. Nothing is written to disk — unlike the previous flow, the save dialog never opened, so
-	 * there is no output file to leave behind.
+	 * Abort after a revocation warning and return to the signing form ([returnToForm]), discarding
+	 * the held signed bytes. Nothing is written to disk — unlike the previous flow, the save dialog
+	 * never opened, so there is no output file to leave behind.
 	 *
 	 * Called when the user clicks "Abort" on the revocation warning screen.
 	 */
 	fun abortAfterRevocationWarning() {
-		pendingSignature = null
-		_state.value = lastReadyState ?: SigningDialogState.Idle
+		returnToForm()
 	}
 
 	/**
@@ -807,6 +810,36 @@ class SigningViewModel(
 	}
 
 	/**
+	 * Return to the form [sign] put aside, [lastReadyState], discarding the held signature, or end
+	 * in [SigningDialogState.Idle] when there is no form to return to.
+	 *
+	 * A token discovery that ended while the form was put aside could not refresh its certificate
+	 * list ([refreshMissed]), so the list is refreshed now, with the refresh indicator up until the
+	 * refreshed list is in place, unless another discovery is running, whose end refreshes it. The
+	 * indicator shows whether a discovery is running now, not whether one was when the user signed.
+	 * The refresh runs in the dialog session, so that [dismiss] and [open] drop it.
+	 */
+	private fun returnToForm() {
+		pendingSignature = null
+		val running = tokenService?.discoveryRunning?.value == true
+		val form = lastReadyState?.copy(refreshing = running || refreshMissed)
+		_state.value = form ?: SigningDialogState.Idle
+		if (form != null && refreshMissed && !running) launchInSession { refreshAfterDiscovery() }
+	}
+
+	/**
+	 * Refresh the certificate list of the form shown ([refreshCertificatesIfReady]), then take down
+	 * the refresh indicator, which stays up until the refreshed list is in place.
+	 */
+	private suspend fun refreshAfterDiscovery() {
+		refreshCertificatesIfReady()
+		_state.update { current ->
+			if (current is SigningDialogState.Ready) current.copy(refreshing = false)
+			else current
+		}
+	}
+
+	/**
 	 * Re-fetch the certificate list and merge it into the current [SigningDialogState.Ready]
 	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the same alias is still
 	 * present in the refreshed list (otherwise clearing it).
@@ -820,10 +853,11 @@ class SigningViewModel(
 	 * without unlocking it, is no longer treated as unlocked, and the refresh's listing is shown. The
 	 * list is sorted again in [signingCertificateOrder].
 	 *
-	 * Called from the [tokenService] `discoveryRunning` collector on every transition back to
-	 * `false`, which corresponds to a PKCS#11 rediscovery cycle finishing (startup warmup,
-	 * invalidator-launched rediscovery after a PC/SC reader-state event, or a user-triggered
-	 * [rescan]).
+	 * Called, through [refreshAfterDiscovery], from the [tokenService] `discoveryRunning` collector
+	 * on every transition back to `false`, which corresponds to a PKCS#11 rediscovery cycle finishing
+	 * (startup warmup, invalidator-launched rediscovery after a PC/SC reader-state event, or a
+	 * user-triggered [rescan]), and from [returnToForm] for a cycle that finished while the form was
+	 * put aside for signing.
 	 *
 	 * Always silent (`promptForLocked = false`): a PIN-required token surfaces as a locked
 	 * entry in [SigningDialogState.Ready.lockedTokens], never an unsolicited PIN dialog —
@@ -831,40 +865,43 @@ class SigningViewModel(
 	 * [rescan].  Unlocking a token is an explicit, per-token user action via [unlockToken],
 	 * the sole interactive PIN entry point in the dialog.
 	 *
-	 * Skipped silently when the dialog is not in [SigningDialogState.Ready] (Signing,
-	 * Success, RevocationWarning, Error, Idle) — a background refresh has nothing to update
-	 * while the user is mid-signing or seeing a result.  Also skipped on use-case failure;
-	 * the existing state is retained.
+	 * Skipped when the dialog is not in [SigningDialogState.Ready] (Signing, Success,
+	 * RevocationWarning, Error, Idle), as a refresh has nothing to update while the user is
+	 * mid-signing or seeing a result, and so is a listing that arrives once the form is no longer
+	 * shown; either is recorded in [refreshMissed], so that [returnToForm] refreshes the form the
+	 * user returns to. Also skipped on use-case failure; the existing state is retained. The
+	 * listing is merged once its background work has returned, so the result of a refresh that
+	 * [endSession] cancelled is dropped.
 	 */
 	private suspend fun refreshCertificatesIfReady() {
-		if (_state.value !is SigningDialogState.Ready) return
-		withContext(ioDispatcher) {
-			listCertificatesUseCase(promptForLocked = false).fold(
-				ifLeft = { },
-				ifRight = { discovery ->
-					_state.update { current ->
-						if (current is SigningDialogState.Ready) {
-							val stillLocked = discovery.lockedTokens.mapTo(HashSet()) { it.tokenId }
-							val unlocked = current.unlockedTokens.filterValues { it in stillLocked }
-							val kept = current.certificates.filter {
-								it.alias in unlocked || it.alias in current.importedKeystores
-							}
-							val keptAliases = kept.mapTo(HashSet()) { it.alias }
-							val certificates = (discovery.certificates.filterNot { it.alias in keptAliases } + kept)
-								.sortedWith(signingCertificateOrder)
-							val listedAliases = certificates.mapTo(HashSet()) { it.alias }
-							current.copy(
-								certificates = certificates,
-								tokenWarnings = discovery.tokenWarnings,
-								lockedTokens = discovery.lockedTokens.filterNot { it.tokenId in unlocked.values },
-								unlockedTokens = unlocked,
-								selectedAlias = current.selectedAlias?.takeIf { it in listedAliases },
-							)
-						} else current
-					}
-				},
-			)
+		if (_state.value !is SigningDialogState.Ready) {
+			refreshMissed = true
+			return
 		}
+		val discovery = withContext(ioDispatcher) {
+			listCertificatesUseCase(promptForLocked = false).getOrNull()
+		} ?: return
+		val shown = _state.updateAndGet { current ->
+			if (current is SigningDialogState.Ready) {
+				val stillLocked = discovery.lockedTokens.mapTo(HashSet()) { it.tokenId }
+				val unlocked = current.unlockedTokens.filterValues { it in stillLocked }
+				val kept = current.certificates.filter {
+					it.alias in unlocked || it.alias in current.importedKeystores
+				}
+				val keptAliases = kept.mapTo(HashSet()) { it.alias }
+				val certificates = (discovery.certificates.filterNot { it.alias in keptAliases } + kept)
+					.sortedWith(signingCertificateOrder)
+				val listedAliases = certificates.mapTo(HashSet()) { it.alias }
+				current.copy(
+					certificates = certificates,
+					tokenWarnings = discovery.tokenWarnings,
+					lockedTokens = discovery.lockedTokens.filterNot { it.tokenId in unlocked.values },
+					unlockedTokens = unlocked,
+					selectedAlias = current.selectedAlias?.takeIf { it in listedAliases },
+				)
+			} else current
+		}
+		if (shown !is SigningDialogState.Ready) refreshMissed = true
 	}
 
 	/**

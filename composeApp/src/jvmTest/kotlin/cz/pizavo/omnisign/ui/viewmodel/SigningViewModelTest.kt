@@ -758,6 +758,238 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("returning from the save or a revocation warning lists the certificates a discovery found meanwhile") {
+		for (abort in listOf(false, true)) runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val cardCert = sampleCert.copy(alias = "card-cert")
+			val level = if (abort) SignatureLevel.PADES_BASELINE_LT else SignatureLevel.PADES_BASELINE_B
+			coEvery { configRepository.getCurrentConfig() } returns
+				AppConfig(global = GlobalConfig(defaultSignatureLevel = level))
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany listOf(
+				CertificateDiscoveryResult(certificates = listOf(cardCert, sampleCert)).right(),
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right(),
+			)
+			coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = "PAdES-BASELINE-LT",
+				hasRevocationWarnings = abort,
+			).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "card-cert") }
+			vm.sign()
+			advanceUntilIdle()
+			val aside = vm.state.value
+			if (abort) aside.shouldBeInstanceOf<SigningDialogState.RevocationWarning>()
+			else aside.shouldBeInstanceOf<SigningDialogState.AwaitingSave>()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			if (abort) vm.abortAfterRevocationWarning() else vm.completeSave(SaveOutcome.Cancelled)
+			advanceUntilIdle()
+
+			val form = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			form.certificates shouldBe listOf(sampleCert)
+			form.selectedAlias.shouldBeNull()
+			form.refreshing shouldBe false
+		}
+	}
+
+	test("the form returned to shows the refresh indicator until its list is refreshed and while a discovery runs") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			var listings = 0
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				listings++
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			}
+			coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = "PAdES-BASELINE-B",
+			).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			flow.value = true
+			advanceUntilIdle()
+			vm.sign()
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			vm.completeSave(SaveOutcome.Cancelled)
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().refreshing shouldBe true
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().refreshing shouldBe false
+			listings shouldBe 2
+
+			vm.sign()
+			advanceUntilIdle()
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			flow.value = true
+			advanceUntilIdle()
+			vm.completeSave(SaveOutcome.Cancelled)
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().refreshing shouldBe true
+			listings shouldBe 2
+
+			flow.value = false
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().refreshing shouldBe false
+			listings shouldBe 3
+		}
+	}
+
+	test("the form returned to is not listed again when no discovery ended after Sign was clicked") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			var listings = 0
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				listings++
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			}
+			coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = "PAdES-BASELINE-B",
+			).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			advanceUntilIdle()
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+			vm.sign()
+			advanceUntilIdle()
+			vm.completeSave(SaveOutcome.Cancelled)
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().refreshing shouldBe false
+			listings shouldBe 1
+		}
+	}
+
+	test("a listing that arrives after Sign was clicked is caught up on when the form returns") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val cardCert = sampleCert.copy(alias = "card-cert")
+			val gate = CompletableDeferred<Unit>()
+			var listings = 0
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				val call = ++listings
+				if (call == 2) gate.await()
+				val certificates = if (call == 1) listOf(cardCert, sampleCert) else listOf(sampleCert)
+				CertificateDiscoveryResult(certificates = certificates).right()
+			}
+			coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = "PAdES-BASELINE-B",
+			).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "card-cert") }
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			vm.sign()
+			advanceUntilIdle()
+			gate.complete(Unit)
+			advanceUntilIdle()
+			vm.completeSave(SaveOutcome.Cancelled)
+			advanceUntilIdle()
+
+			val form = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			form.certificates shouldBe listOf(sampleCert)
+			form.selectedAlias.shouldBeNull()
+			form.refreshing shouldBe false
+		}
+	}
+
+	test("the refresh of a form returned to is dropped when the dialog is closed and opened again") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val cardCert = sampleCert.copy(alias = "card-cert")
+			val gate = CompletableDeferred<Unit>()
+			var returned = false
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				if (returned) {
+					withContext(NonCancellable) { gate.await() }
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+				} else CertificateDiscoveryResult(certificates = listOf(cardCert, sampleCert)).right()
+			}
+			coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = "PAdES-BASELINE-B",
+			).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "card-cert") }
+			vm.sign()
+			advanceUntilIdle()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+			returned = true
+			vm.completeSave(SaveOutcome.Cancelled)
+			advanceUntilIdle()
+			returned = false
+			vm.dismiss()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			gate.complete(Unit)
+			advanceUntilIdle()
+
+			val form = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			form.certificates.map { it.alias } shouldContain "card-cert"
+			form.refreshing shouldBe false
+		}
+	}
+
 	test("pendingRenewalOffer is populated after LTA signing with addToRenewalJob checked") {
 		runTest(testDispatcher) {
 			val ltaConfig = AppConfig(
