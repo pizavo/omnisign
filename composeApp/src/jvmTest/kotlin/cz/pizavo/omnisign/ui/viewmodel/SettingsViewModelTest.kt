@@ -346,6 +346,96 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a certificate found unreadable once the dialog is opened again shows no error in it") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val inspected = CompletableDeferred<Unit>()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            coEvery { trustStore.inspect(any()) } coAnswers {
+                withContext(NonCancellable) { inspected.await() }
+                TrustStoreError.parseFailed("Not a certificate").left()
+            }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.stageGlobalTrustedCert(byteArrayOf(1, 2, 3), TrustedCertificateType.CA, "ca.pem")
+            advanceUntilIdle()
+
+            vm.load()
+            advanceUntilIdle()
+            inspected.complete(Unit)
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertAddError.shouldBeNull()
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a save that fails once the dialog is opened again leaves the reopened form alone") {
+        for (certificatesFail in listOf(false, true)) {
+            runTest(testDispatcher) {
+                val trustStore: TrustStore = mockk()
+                val writeFailure = ConfigurationError.saveFailed("The disk is full")
+                val storeFailure = TrustStoreError.storageFailed("Access is denied")
+                var reads = 0
+                val saveRead = CompletableDeferred<Unit>()
+                val reopenRead = CompletableDeferred<Unit>()
+                coEvery { configRepository.loadConfig() } coAnswers {
+                    when (++reads) {
+                        2 -> withContext(NonCancellable) { saveRead.await() }
+                        3 -> reopenRead.await()
+                    }
+                    baseConfig.right()
+                }
+                coEvery { configRepository.getCurrentConfig() } returns baseConfig
+                coEvery { configRepository.saveConfig(any()) } returns
+                    if (certificatesFail) Unit.right() else writeFailure.left()
+                coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+                coEvery { trustStore.add(TrustScope.Global, any(), any(), any()) } returns storeFailure.left()
+                val staged = PendingTrustedCert(
+                    source = "ca.pem",
+                    type = TrustedCertificateType.CA,
+                    bytes = byteArrayOf(1, 2, 3),
+                    fingerprint = "sha256-new",
+                    subjectDN = "CN=new",
+                    notAfter = Instant.parse("2030-01-01T00:00:00Z"),
+                )
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    ioDispatcher = testDispatcher, trustStore = trustStore,
+                )
+                vm.load()
+                advanceUntilIdle()
+                vm.updateState {
+                    it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512, pendingTrustedCertAdds = listOf(staged))
+                }
+                vm.save()
+                advanceUntilIdle()
+
+                vm.load()
+                advanceUntilIdle()
+                saveRead.complete(Unit)
+                advanceUntilIdle()
+
+                coVerify(exactly = if (certificatesFail) 1 else 0) {
+                    trustStore.add(TrustScope.Global, any(), any(), any())
+                }
+                vm.state.value shouldBe GlobalConfigEditState(trustedCertsAvailable = true)
+
+                reopenRead.complete(Unit)
+                advanceUntilIdle()
+
+                vm.state.value.error.shouldBeNull()
+                vm.loaded.value shouldBe true
+                vm.hasChanges.value shouldBe false
+            }
+        }
+    }
+
     test("a certificate that cannot be read is not staged, and the form says why") {
         runTest(testDispatcher) {
             val trustStore: TrustStore = mockk()

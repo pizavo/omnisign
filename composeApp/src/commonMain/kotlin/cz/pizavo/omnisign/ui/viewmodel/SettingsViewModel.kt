@@ -279,7 +279,8 @@ class SettingsViewModel(
      * scope (in the baseline minus pending removals, or already staged), nothing is staged and an
      * "already trusted" message is surfaced via [GlobalConfigEditState.trustedCertAddError]. A parse
      * failure surfaces the same way. A no-op when no trust store backend is present. A certificate
-     * still being read when the dialog is opened again is not staged, nor its failure shown.
+     * still being read when [load] runs again, as when the dialog is opened again or an archive is
+     * imported, is not staged, nor its failure shown.
      *
      * @param bytes Raw certificate file content (PEM or DER).
      * @param type Trust role to grant when applied.
@@ -342,14 +343,15 @@ class SettingsViewModel(
      * was. A password stored before such a failure stays in the form, and the next save stores it
      * again.
      *
-     * When the dialog is opened again while the save runs, the save still writes everything, the OS
-     * scheduler job and the staged certificate changes included, but leaves the reopened form alone:
-     * [load] waits for the save and reads what it wrote.
+     * When [load] runs again while the save runs, as when the dialog is opened again or an archive is
+     * imported, the save still writes everything, the OS scheduler job and the staged certificate
+     * changes included, its failures too, but leaves the form [load] reads alone: [load] waits for
+     * the save and reads what it wrote.
      *
      * @param onSuccess Callback invoked once the configuration, the OS scheduler job and the staged
      *   certificate changes are all saved, so the caller can dismiss the dialog. It is not invoked
-     *   when any of them failed, nor when the form was edited while the save ran, nor when the dialog
-     *   was opened again meanwhile, which then stays open.
+     *   when any of them failed, nor when the form was edited while the save ran, nor when [load] ran
+     *   again meanwhile, as when the dialog was opened again, which then stays open.
      */
     fun save(onSuccess: () -> Unit = {}) {
         val current = _state.value
@@ -391,8 +393,8 @@ class SettingsViewModel(
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. When the dialog was opened again
-     * since [session], the form, its baseline and [onSuccess] are left alone, as [save] tells.
+     * job at all, as on Linux without a systemd user instance. When [load] ran again since
+     * [session], the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, installed) = withContext(ioDispatcher) {
@@ -473,9 +475,10 @@ class SettingsViewModel(
     }
 
     /**
-     * Apply [transform] to the edit state, unless the dialog was opened again since [session], the
-     * run of [load] that read the form a save or a staged certificate started from, so that what
-     * they bring after a reopening stays out of the reopened dialog's form.
+     * Apply [transform] to the edit state, unless [load] ran again since [session], the run of it
+     * that read the form a save or a staged certificate started from, as when the dialog was opened
+     * again or an archive imported, so that what they bring after that stays out of the form read
+     * since.
      *
      * @return Whether the edit state was updated.
      */
