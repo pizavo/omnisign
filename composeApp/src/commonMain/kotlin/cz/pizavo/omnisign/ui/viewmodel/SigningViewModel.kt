@@ -399,6 +399,11 @@ class SigningViewModel(
 	 * signing picks the first. The entry the list shows under an alias is then the one [sign]
 	 * signs with.
 	 *
+	 * The best of the file's certificates, in [signingCertificateOrder], is then selected, as
+	 * [unlockToken] selects the best of the token's, so that the file just imported is the one Sign
+	 * signs with; a file without certificates keeps the selection. A warning that an earlier import
+	 * of [filePath] failed is replaced by the next failure's, and removed once the file is imported.
+	 *
 	 * The result reaches only the session that asked for it: when [open] or [dismiss] ends that
 	 * session first, it is dropped.
 	 *
@@ -406,18 +411,20 @@ class SigningViewModel(
 	 */
 	fun loadPkcs12File(filePath: String) {
 		if (_state.value !is SigningDialogState.Ready) return
+		val warningId = "file-$filePath"
 		launchInSession {
 			withContext(ioDispatcher) { loadFileCertificatesUseCase(filePath) }.fold(
 				ifLeft = { error ->
 					_state.update { current ->
 						if (current is SigningDialogState.Ready) {
 							current.copy(
-								tokenWarnings = current.tokenWarnings + TokenDiscoveryWarning(
-									tokenId = "file-$filePath",
-									tokenName = filePath.substringAfterLast('/').substringAfterLast('\\'),
-									message = error.localizableText(),
-									details = error.details,
-								),
+								tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == warningId } +
+									TokenDiscoveryWarning(
+										tokenId = warningId,
+										tokenName = filePath.substringAfterLast('/').substringAfterLast('\\'),
+										message = error.localizableText(),
+										details = error.details,
+									),
 							)
 						} else current
 					}
@@ -431,9 +438,11 @@ class SigningViewModel(
 								.sortedWith(signingCertificateOrder)
 							current.copy(
 								certificates = merged,
+								tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == warningId },
 								importedKeystores = current.importedKeystores +
 									imported.associate { it.alias to filePath },
-								selectedAlias = current.selectedAlias ?: merged.firstOrNull()?.alias,
+								selectedAlias = imported.minWithOrNull(signingCertificateOrder)?.alias
+									?: current.selectedAlias,
 							)
 						} else current
 					}
