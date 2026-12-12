@@ -113,8 +113,8 @@ class SettingsViewModel(
      * The run of [load] in flight, cancelled when [load] starts again, so that an older read cannot
      * replace a newer one. It also marks the dialog session: what a save or a staged certificate
      * brings reaches the form only while the session it started in lasts, as [updateStateWithin]
-     * checks. [load] starts a new session, and an import ends the one before as soon as it puts the
-     * form aside, leaving `null` until it reads the configuration again.
+     * checks. [load] starts a new session, and an import ends the current one as soon as it puts the
+     * form aside, leaving `null` until the reload that follows the import starts the next one.
      */
     private var loadJob: Job? = null
 
@@ -203,10 +203,11 @@ class SettingsViewModel(
     }
 
     /**
-     * Put the form aside until the configuration is read again: a load still running is cancelled
-     * and its session ends, so that a save or a staged certificate started in it leaves the form alone,
-     * and the edit state starts over from [blankEditState] with no baseline, so that the form is
-     * view-only and Save has nothing to write, as [loaded] tells.
+     * Put the form aside until the configuration is read again: the dialog session ends, whether its
+     * load is still running, which is cancelled, or has finished, so that a save or a staged
+     * certificate started in it leaves the form alone, and the edit state starts over from
+     * [blankEditState] with no baseline, so that the form is view-only and Save has nothing to
+     * write, as [loaded] tells.
      */
     private fun clearForm() {
         loadJob?.cancel()
