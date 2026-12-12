@@ -97,6 +97,13 @@ A document that is already at B-T has nothing to fall back to, as continuing at 
 another timestamp: the dialog says that the revocation data could not be obtained, and the document
 is left as it was.
 
+### No newer revocation data
+
+If **Refresh revocation data** finds that the issuer has published nothing newer than the signature,
+the dialog says so before the **Save As** dialog opens: saving keeps the result, but refreshing again
+before the time the warning names achieves just as little. An extension that adds a timestamp or the
+document's first revocation data goes straight to saving, and lists the same warning with the result.
+
 ## 6. Review the result
 
 On success, the dialog shows:
