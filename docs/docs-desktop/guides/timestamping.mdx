@@ -84,6 +84,12 @@ dismissed — and only once the extended bytes exist does a native **Save As** d
 with a suggested name based on the input file (e.g. `contract-extended`). Because the file is written
 only at that final step, cancelling the save writes nothing and returns you to the form.
 
+If you save over a file that is there, such as the document you extended, OmniSign writes the new one
+into a file beside it and then puts that file in its place in one step, so a save that fails, on a full
+disk for example, leaves the file there as it was. A file it cannot replace so, such as one with other
+names (hard links), is overwritten directly instead; if that fails part way, the error says that the
+file may now be incomplete.
+
 ### Revocation warning
 
 If the extension targets B-LT and revocation data cannot be retrieved, OmniSign shows a

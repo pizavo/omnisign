@@ -1,4 +1,4 @@
-package cz.pizavo.omnisign.cli
+package cz.pizavo.omnisign.data.util
 
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -12,7 +12,7 @@ import java.lang.invoke.MethodHandle
  * @param name The name of the function.
  * @param descriptor The function's parameters and return value.
  */
-internal fun kernel32Function(name: String, descriptor: FunctionDescriptor): MethodHandle {
+fun kernel32Function(name: String, descriptor: FunctionDescriptor): MethodHandle {
 	val function = SymbolLookup.libraryLookup("kernel32", Arena.global()).find(name).orElseThrow()
 	return Linker.nativeLinker().downcallHandle(function, descriptor)
 }
