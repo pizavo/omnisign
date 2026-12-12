@@ -1395,6 +1395,17 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
+        revocationDataMissing:
+          type: boolean
+          description: >
+            Whether the extension could not embed the revocation data the requested level needs, so
+            the returned document stays below that level.
+        revocationNotRefreshed:
+          type: boolean
+          description: >
+            Whether the revocation data the extension embedded still does not postdate the
+            signature it has to cover, so the run obtained nothing the document did not already
+            have, though the document keeps its level.
 
     DocumentTimestampInfo:
       type: object

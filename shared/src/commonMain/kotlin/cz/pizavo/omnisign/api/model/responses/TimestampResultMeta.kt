@@ -19,10 +19,16 @@ import kotlinx.serialization.Serializable
  *   [newLevel] needs, so the returned document did not reach it. Mirrors
  *   [cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationDataMissing] so a client can
  *   warn — or refuse to store the result — without parsing warning strings.
+ * @property revocationNotRefreshed Whether the revocation data the extension embedded still does not
+ *   postdate the signature it has to cover, so the run obtained nothing the document did not already
+ *   have, though the document keeps its level. Mirrors
+ *   [cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationNotRefreshed] so a client can
+ *   say so before it offers to save the result, as the desktop app does.
  */
 @Serializable
 data class TimestampResultMeta(
 	val newLevel: String,
 	val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
 	val revocationDataMissing: Boolean = false,
+	val revocationNotRefreshed: Boolean = false,
 )
