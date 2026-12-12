@@ -48,6 +48,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
 import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
+import kotlin.io.path.Path
+import kotlin.io.path.absolutePathString
 
 /**
  * Unit tests for [SettingsViewModel].
@@ -1415,6 +1417,7 @@ class SettingsViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns baseConfig
             val saved = mutableListOf<AppConfig>()
             coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+            val logFile = Path("renewal.log").absolutePathString()
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
@@ -1428,7 +1431,7 @@ class SettingsViewModelTest : FunSpec({
                 it.copy(
                     schedulerHour = "5",
                     schedulerMinute = "45",
-                    schedulerLogFile = "/tmp/renewal.log",
+                    schedulerLogFile = logFile,
                     stalenessNotificationEnabled = false,
                     stalenessThresholdDays = "21",
                 )
@@ -1441,7 +1444,7 @@ class SettingsViewModelTest : FunSpec({
             lastSave.schedulerConfig.cliExecutablePath shouldBe "/opt/omnisign/bin/OmniSign"
             lastSave.schedulerConfig.runAtHour shouldBe 5
             lastSave.schedulerConfig.runAtMinute shouldBe 45
-            lastSave.schedulerConfig.logFilePath shouldBe "/tmp/renewal.log"
+            lastSave.schedulerConfig.logFilePath shouldBe logFile
             lastSave.schedulerConfig.stalenessNotificationEnabled shouldBe false
             lastSave.schedulerConfig.stalenessThresholdDays shouldBe 21
         }
