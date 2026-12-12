@@ -49,7 +49,11 @@ editor. In the **Signature** panel, open a signature's or timestamp's
 **shield icon** <AppIcon name="shield_plus" label="Add to trusted certificates" />. With no profile
 active it goes to the **global** store; with a profile active, you choose **Global** or the active
 profile. The trust role is taken from context — **CA** from a signature's chain, **TSA** from a
-timestamp's. Unlike the profile editor and Settings, this commits immediately (there is no staging).
+timestamp's. A certificate keeps any role it already has there: one trusted as **Any** or in the
+same role is left as it is, with a message saying it is already trusted, and one trusted in the
+other role becomes **Any**. In a profile, the role the global store gives a certificate counts as
+a role it has. Unlike the profile editor and Settings, this commits immediately (there is no
+staging).
 
 ## Empty state
 
