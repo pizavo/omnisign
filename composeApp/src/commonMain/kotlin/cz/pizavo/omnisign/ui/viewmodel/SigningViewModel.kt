@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning
 import cz.pizavo.omnisign.domain.repository.signingCertificateOrder
 import cz.pizavo.omnisign.domain.service.Pkcs11DiagnosticSnapshot
 import cz.pizavo.omnisign.domain.service.TokenService
@@ -171,6 +172,14 @@ class SigningViewModel(
 	 */
 	private var pendingUserRescan: Boolean = false
 
+	/**
+	 * Parent of the work the dialog session runs: the reading [open] starts, and the token unlocks
+	 * and keystore imports its form asks for. [endSession] cancels it as [open] and [dismiss] end
+	 * the session, so nothing a closed or superseded session was still doing can change the one
+	 * after it.
+	 */
+	private var sessionJob: Job = SupervisorJob(viewModelScope.coroutineContext.job)
+
 	init {
 		tokenService?.let { service ->
 			viewModelScope.launch {
@@ -205,6 +214,13 @@ class SigningViewModel(
 	 * [SigningDialogState.Ready] on success, or to [SigningDialogState.Error]
 	 * on failure.
 	 *
+	 * The session an earlier open started ends first, as [dismiss] ends it: what it is still
+	 * reading, and the token unlocks and keystore imports its form asked for, are cancelled. What
+	 * this open reads is applied on the calling thread once the work on `ioDispatcher` returns, so
+	 * a session that has ended cannot change the dialog, even when its discovery could not be
+	 * interrupted and ran to the end. A configuration that cannot be resolved, or a level that
+	 * needs the timestamping the server does not offer, is shown without waiting for the discovery.
+	 *
 	 * @param document Document loaded by the viewer; its bytes are forwarded to the signing
 	 *   use case and its `filePath` (when present) seeds the suggested output path on the
 	 *   desktop. On the web target [PdfDocumentInfo.filePath] is `null`; the dialog falls
@@ -217,82 +233,77 @@ class SigningViewModel(
 	 *   to `true` (desktop / no server gating), where the resolved level is honored as-is.
 	 */
 	fun open(document: PdfDocumentInfo, allowTimestamping: Boolean = true) {
+		endSession()
 		currentDocument = document
 		signedDocument = null
 		pendingSignature = null
 		_state.value = SigningDialogState.Loading
 
-		viewModelScope.launch {
-			withContext(ioDispatcher) {
-				coroutineScope {
-					val appConfigDeferred = async { configRepository.getCurrentConfig() }
-					val discoveryDeferred = async { listCertificatesUseCase(promptForLocked = false) }
+		launchInSession {
+			val discoveryDeferred = async(ioDispatcher) { listCertificatesUseCase(promptForLocked = false) }
+			val appConfig = withContext(ioDispatcher) { configRepository.getCurrentConfig() }
+			cachedRenewalJobs = appConfig.renewalJobs.values.toList()
+			val activeProfile = appConfig.activeProfile
+			activeProfileName = activeProfile
+			val profileConfig = activeProfile?.let { appConfig.profiles[it] }
 
-					val appConfig = appConfigDeferred.await()
-					cachedRenewalJobs = appConfig.renewalJobs.values.toList()
-					val activeProfile = appConfig.activeProfile
-					activeProfileName = activeProfile
-					val profileConfig = activeProfile?.let { appConfig.profiles[it] }
+			val configResult = ResolvedConfig.resolve(
+				global = appConfig.global,
+				profile = profileConfig,
+				operationOverrides = null,
+			)
 
-					val configResult = ResolvedConfig.resolve(
-						global = appConfig.global,
-						profile = profileConfig,
-						operationOverrides = null,
+			configResult.fold(
+				ifLeft = { error ->
+					_state.value = SigningDialogState.Error(
+						content = ErrorMessage.ConfigResolution(error.localizableText()),
 					)
-
-					configResult.fold(
+				},
+				ifRight = { config ->
+					resolvedConfig = config
+					if (!allowTimestamping && config.signatureLevel != SignatureLevel.PADES_BASELINE_B) {
+						_state.value = SigningDialogState.TimestampingUnavailable(
+							profileName = activeProfile,
+							requiredLevel = config.signatureLevel,
+						)
+						return@fold
+					}
+					discoveryDeferred.await().fold(
 						ifLeft = { error ->
 							_state.value = SigningDialogState.Error(
-								content = ErrorMessage.ConfigResolution(error.localizableText()),
+								content = ErrorMessage.Domain(error.localizableText(), error.details),
 							)
 						},
-						ifRight = { config ->
-							resolvedConfig = config
-							if (!allowTimestamping && config.signatureLevel != SignatureLevel.PADES_BASELINE_B) {
-								_state.value = SigningDialogState.TimestampingUnavailable(
-									profileName = activeProfile,
-									requiredLevel = config.signatureLevel,
-								)
-								return@fold
-							}
-							discoveryDeferred.await().fold(
-								ifLeft = { error ->
-									_state.value = SigningDialogState.Error(
-										content = ErrorMessage.Domain(error.localizableText(), error.details),
-									)
-								},
-								ifRight = { discovery ->
-									val level = config.signatureLevel
-									val addSigTs = allowTimestamping && level != SignatureLevel.PADES_BASELINE_B
-									val addArchTs = allowTimestamping && level == SignatureLevel.PADES_BASELINE_LTA
+						ifRight = { discovery ->
+							val level = config.signatureLevel
+							val addSigTs = allowTimestamping && level != SignatureLevel.PADES_BASELINE_B
+							val addArchTs = allowTimestamping && level == SignatureLevel.PADES_BASELINE_LTA
 
-									val sourceName = document.filePath ?: document.name
-									val restoredAlias = lastSelectedAlias
-										?.takeIf { alias -> discovery.certificates.any { it.alias == alias } }
-									val ready = SigningDialogState.Ready(
-										certificates = discovery.certificates,
-										tokenWarnings = discovery.tokenWarnings,
-										lockedTokens = discovery.lockedTokens,
-										selectedAlias = restoredAlias,
-										hashAlgorithm = null,
-										addSignatureTimestamp = addSigTs,
-										addArchivalTimestamp = addArchTs,
-										configHashAlgorithm = config.hashAlgorithm,
-										configAddSignatureTimestamp = addSigTs,
-										configAddArchivalTimestamp = addArchTs,
-										configSignatureLevel = level,
-										disabledHashAlgorithms = config.disabledHashAlgorithms,
-										suggestedName = suggestedSaveName(sourceName, "-signed"),
-										inputDirectory = document.filePath?.let { parentDirectory(it) },
-									)
-									lastReadyState = ready
-									_state.value = ready
-								},
+							val sourceName = document.filePath ?: document.name
+							val restoredAlias = lastSelectedAlias
+								?.takeIf { alias -> discovery.certificates.any { it.alias == alias } }
+							val ready = SigningDialogState.Ready(
+								certificates = discovery.certificates,
+								tokenWarnings = discovery.tokenWarnings,
+								lockedTokens = discovery.lockedTokens,
+								selectedAlias = restoredAlias,
+								hashAlgorithm = null,
+								addSignatureTimestamp = addSigTs,
+								addArchivalTimestamp = addArchTs,
+								configHashAlgorithm = config.hashAlgorithm,
+								configAddSignatureTimestamp = addSigTs,
+								configAddArchivalTimestamp = addArchTs,
+								configSignatureLevel = level,
+								disabledHashAlgorithms = config.disabledHashAlgorithms,
+								suggestedName = suggestedSaveName(sourceName, "-signed"),
+								inputDirectory = document.filePath?.let { parentDirectory(it) },
 							)
+							lastReadyState = ready
+							_state.value = ready
 						},
 					)
-				}
-			}
+				},
+			)
 		}
 	}
 
@@ -329,44 +340,46 @@ class SigningViewModel(
 	 * can retry. Any previous warning for the same token is replaced to avoid stacking
 	 * duplicate messages.
 	 *
+	 * The result reaches only the session that asked for it: when [open] or [dismiss] ends that
+	 * session first, it is dropped, even when the token's login could not be interrupted.
+	 *
 	 * @param tokenId Stable identifier of the token to unlock.
 	 */
 	fun unlockToken(tokenId: String) {
 		if (_state.value !is SigningDialogState.Ready) return
-		viewModelScope.launch {
-			withContext(ioDispatcher) {
-				unlockTokenUseCase(tokenId).fold(
-					ifLeft = { error ->
-						_state.update { current ->
-							if (current is SigningDialogState.Ready) {
-								current.copy(
-									tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == tokenId } +
-											cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning(
-												tokenId = tokenId,
-												tokenName = current.lockedTokens.find { it.tokenId == tokenId }?.tokenName ?: tokenId,
-												message = error.localizableText(),
-												details = error.details,
-											),
-								)
-							} else current
-						}
-					},
-					ifRight = { certs ->
-						_state.update { current ->
-							if (current is SigningDialogState.Ready) {
-								val merged = (current.certificates + certs).sortedWith(signingCertificateOrder)
-								current.copy(
-									certificates = merged,
-									lockedTokens = current.lockedTokens.filterNot { it.tokenId == tokenId },
-									tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == tokenId },
-									selectedAlias = certs.minWithOrNull(signingCertificateOrder)?.alias
-										?: current.selectedAlias,
-								)
-							} else current
-						}
-					},
-				)
-			}
+		launchInSession {
+			withContext(ioDispatcher) { unlockTokenUseCase(tokenId) }.fold(
+				ifLeft = { error ->
+					_state.update { current ->
+						if (current is SigningDialogState.Ready) {
+							current.copy(
+								tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == tokenId } +
+										TokenDiscoveryWarning(
+											tokenId = tokenId,
+											tokenName = current.lockedTokens.find { it.tokenId == tokenId }?.tokenName
+												?: tokenId,
+											message = error.localizableText(),
+											details = error.details,
+										),
+							)
+						} else current
+					}
+				},
+				ifRight = { certs ->
+					_state.update { current ->
+						if (current is SigningDialogState.Ready) {
+							val merged = (current.certificates + certs).sortedWith(signingCertificateOrder)
+							current.copy(
+								certificates = merged,
+								lockedTokens = current.lockedTokens.filterNot { it.tokenId == tokenId },
+								tokenWarnings = current.tokenWarnings.filterNot { it.tokenId == tokenId },
+								selectedAlias = certs.minWithOrNull(signingCertificateOrder)?.alias
+									?: current.selectedAlias,
+							)
+						} else current
+					}
+				},
+			)
 		}
 	}
 
@@ -386,44 +399,46 @@ class SigningViewModel(
 	 * signing picks the first. The entry the list shows under an alias is then the one [sign]
 	 * signs with.
 	 *
+	 * The result reaches only the session that asked for it: when [open] or [dismiss] ends that
+	 * session first, it is dropped.
+	 *
 	 * @param filePath Absolute path to the PKCS#12 (.p12 / .pfx) file.
 	 */
 	fun loadPkcs12File(filePath: String) {
 		if (_state.value !is SigningDialogState.Ready) return
-		viewModelScope.launch {
-			withContext(ioDispatcher) {
-				loadFileCertificatesUseCase(filePath).fold(
-					ifLeft = { error ->
-						_state.update { current ->
-							if (current is SigningDialogState.Ready) {
-								current.copy(
-									tokenWarnings = current.tokenWarnings + cz.pizavo.omnisign.domain.repository.TokenDiscoveryWarning(
-										tokenId = "file-$filePath",
-										tokenName = filePath.substringAfterLast('/').substringAfterLast('\\'),
-										message = error.localizableText(),
-										details = error.details,
-									),
-								)
-							} else current
-						}
-					},
-					ifRight = { certs ->
-						_state.update { current ->
-							if (current is SigningDialogState.Ready) {
-								val imported = certs.distinctBy { it.alias }
-								val importedAliases = imported.mapTo(HashSet()) { it.alias }
-								val merged = (current.certificates.filterNot { it.alias in importedAliases } + imported)
-									.sortedWith(signingCertificateOrder)
-								current.copy(
-									certificates = merged,
-									importedKeystores = current.importedKeystores + imported.associate { it.alias to filePath },
-									selectedAlias = current.selectedAlias ?: merged.firstOrNull()?.alias,
-								)
-							} else current
-						}
-					},
-				)
-			}
+		launchInSession {
+			withContext(ioDispatcher) { loadFileCertificatesUseCase(filePath) }.fold(
+				ifLeft = { error ->
+					_state.update { current ->
+						if (current is SigningDialogState.Ready) {
+							current.copy(
+								tokenWarnings = current.tokenWarnings + TokenDiscoveryWarning(
+									tokenId = "file-$filePath",
+									tokenName = filePath.substringAfterLast('/').substringAfterLast('\\'),
+									message = error.localizableText(),
+									details = error.details,
+								),
+							)
+						} else current
+					}
+				},
+				ifRight = { certs ->
+					_state.update { current ->
+						if (current is SigningDialogState.Ready) {
+							val imported = certs.distinctBy { it.alias }
+							val importedAliases = imported.mapTo(HashSet()) { it.alias }
+							val merged = (current.certificates.filterNot { it.alias in importedAliases } + imported)
+								.sortedWith(signingCertificateOrder)
+							current.copy(
+								certificates = merged,
+								importedKeystores = current.importedKeystores +
+									imported.associate { it.alias to filePath },
+								selectedAlias = current.selectedAlias ?: merged.firstOrNull()?.alias,
+							)
+						} else current
+					}
+				},
+			)
 		}
 	}
 
@@ -603,16 +618,38 @@ class SigningViewModel(
 	/**
 	 * Dismiss the signing dialog and reset the state to [SigningDialogState.Idle].
 	 *
+	 * Ends the dialog session: what it is still doing, the reading [open] started and the token
+	 * unlocks and keystore imports its form asked for, is cancelled, so none of it can bring the
+	 * form back or reach the session [open] starts next.
+	 *
 	 * The [pendingRenewalOffer] is intentionally retained so the UI can still
 	 * display the renewal job assignment dialog after the signing dialog closes.
 	 */
 	fun dismiss() {
+		endSession()
 		_state.value = SigningDialogState.Idle
 		resolvedConfig = null
 		activeProfileName = null
 		lastReadyState = null
 		pendingSignature = null
 		signedDocument = null
+	}
+
+	/**
+	 * End the current dialog session: cancel what it is still doing, and give the next session a
+	 * new [sessionJob] for its work.
+	 */
+	private fun endSession() {
+		sessionJob.cancel()
+		sessionJob = SupervisorJob(viewModelScope.coroutineContext.job)
+	}
+
+	/**
+	 * Launch [block] on the ViewModel's scope as work of the current dialog session, so that
+	 * [endSession] cancels it with the rest of the session.
+	 */
+	private fun launchInSession(block: suspend CoroutineScope.() -> Unit) {
+		viewModelScope.launch(sessionJob, block = block)
 	}
 
 	/**

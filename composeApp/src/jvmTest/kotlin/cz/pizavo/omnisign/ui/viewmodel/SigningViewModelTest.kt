@@ -47,8 +47,10 @@ import io.mockk.slot
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.withContext
 import kotlin.time.Instant
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.signing_rescan_detected
@@ -92,6 +94,12 @@ class SigningViewModelTest : FunSpec({
 	val appConfig = AppConfig(
 		global = GlobalConfig(),
 		profiles = emptyMap(),
+	)
+
+	/** A ViewModel over the spec's mocks, running its background work on [testDispatcher]. */
+	fun newViewModel(): SigningViewModel = SigningViewModel(
+		signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService,
+		ioDispatcher = testDispatcher,
 	)
 
 	beforeEach {
@@ -319,6 +327,150 @@ class SigningViewModelTest : FunSpec({
 			vm.dismiss()
 
 			vm.state.value.shouldBeInstanceOf<SigningDialogState.Idle>()
+		}
+	}
+
+	test("a session closed or replaced while it reads cannot change the one that follows") {
+		runTest(testDispatcher) {
+			for (closedFirst in listOf(true, false)) {
+				val gate = CompletableDeferred<Unit>()
+				var configReads = 0
+				coEvery { configRepository.getCurrentConfig() } coAnswers {
+					if (configReads++ == 0) {
+						withContext(NonCancellable) { gate.await() }
+						AppConfig(
+							global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512),
+							profiles = mapOf("a" to ProfileConfig(name = "a")),
+							activeProfile = "a",
+						)
+					} else {
+						AppConfig(profiles = mapOf("b" to ProfileConfig(name = "b")), activeProfile = "b")
+					}
+				}
+				var discoveries = 0
+				coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+					if (discoveries++ == 0) {
+						withContext(NonCancellable) { gate.await() }
+						CertificateDiscoveryResult(certificates = listOf(sampleCert.copy(alias = "a-cert"))).right()
+					} else {
+						CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+					}
+				}
+				val signed = slot<SigningParameters>()
+				coEvery { signingRepository.signDocument(capture(signed)) } returns SigningResult(
+					outputBytes = ByteArray(0),
+					outputName = "B-signed.pdf",
+					signatureId = "sig-1",
+					signatureLevel = "PAdES-BASELINE-B",
+				).right()
+
+				val vm = newViewModel()
+				vm.open(sampleDoc(filePath = "/docs/a/A.pdf", name = "A.pdf"))
+				advanceUntilIdle()
+				if (closedFirst) vm.dismiss()
+				vm.open(sampleDoc(filePath = "/docs/b/B.pdf", name = "B.pdf"))
+				advanceUntilIdle()
+				gate.complete(Unit)
+				advanceUntilIdle()
+
+				val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+				state.suggestedName shouldBe "B-signed"
+				state.inputDirectory shouldBe "/docs/b"
+				state.certificates.map { it.alias } shouldBe listOf("test-cert")
+				state.configHashAlgorithm shouldBe HashAlgorithm.SHA256
+
+				vm.updateState { it.copy(selectedAlias = "test-cert") }
+				vm.sign()
+				advanceUntilIdle()
+
+				signed.captured.inputName shouldBe "B.pdf"
+				signed.captured.profileName shouldBe "b"
+				signed.captured.hashAlgorithm shouldBe HashAlgorithm.SHA256
+			}
+		}
+	}
+
+	test("a dialog closed while it reads stays closed when the reading ends") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				withContext(NonCancellable) { gate.await() }
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.dismiss()
+			gate.complete(Unit)
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Idle>()
+		}
+	}
+
+	test("an unlock or import a closed session asked for cannot change the one that follows") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			val lockedToken = LockedTokenInfo(
+				tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11",
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(
+						certificates = listOf(sampleCert),
+						lockedTokens = listOf(lockedToken),
+					).right()
+			coEvery { signingRepository.unlockToken("pkcs11-1") } coAnswers {
+				withContext(NonCancellable) { gate.await() }
+				listOf(sampleCert.copy(alias = "smartcard-cert", tokenType = "PKCS11")).right()
+			}
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/bad.p12") } coAnswers {
+				withContext(NonCancellable) { gate.await() }
+				SigningError.TokenAccessError(text = LocalizableText.Literal("Wrong password")).left()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			vm.loadPkcs12File("/tmp/bad.p12")
+			advanceUntilIdle()
+			vm.dismiss()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			gate.complete(Unit)
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates.map { it.alias } shouldBe listOf("test-cert")
+			state.lockedTokens shouldBe listOf(lockedToken)
+			state.tokenWarnings shouldHaveSize 0
+			state.selectedAlias.shouldBeNull()
+		}
+	}
+
+	test("a configuration that cannot be used is reported without waiting for the certificates") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+				global = GlobalConfig(
+					defaultHashAlgorithm = HashAlgorithm.SHA512,
+					disabledHashAlgorithms = setOf(HashAlgorithm.SHA512),
+				),
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				withContext(NonCancellable) { gate.await() }
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Error>()
+				.content.shouldBeInstanceOf<ErrorMessage.ConfigResolution>()
+			gate.complete(Unit)
+			advanceUntilIdle()
 		}
 	}
 
@@ -983,6 +1135,7 @@ class SigningViewModelTest : FunSpec({
 			state.lockedTokens.first().tokenId shouldBe "pkcs11-1"
 			state.tokenWarnings shouldHaveSize 1
 			state.tokenWarnings.first().message.english() shouldBe "PIN cancelled"
+			state.tokenWarnings.first().tokenName shouldBe "Smart Card"
 		}
 	}
 
