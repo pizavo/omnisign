@@ -4,6 +4,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
 import ch.qos.logback.classic.Level
@@ -20,6 +22,7 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.PDPageContentStream
 import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.slf4j.LoggerFactory
 import java.io.ByteArrayOutputStream
@@ -29,8 +32,8 @@ import kotlin.coroutines.EmptyCoroutineContext
  * UI tests for the desktop [rememberPdfPageBitmap]: a page is rendered at the width it is shown at, whatever its size
  * on paper or its rotation, and a page too large for that is held to the longest side; a new width keeps the bitmap
  * of the previous one until its own is rendered, while a new page starts from nothing; a render cut short by a newer
- * width neither replaces the newer page nor logs a failure; and a document that cannot be read gives a logged failure
- * rather than an exception.
+ * width neither replaces the newer page nor logs a failure; a page keeps its colours; and a document that cannot be
+ * read, or has no pages, gives a logged failure rather than an exception.
  */
 @OptIn(ExperimentalTestApi::class)
 class PdfPageRendererTest : FunSpec({
@@ -41,6 +44,23 @@ class PdfPageRendererTest : FunSpec({
 	fun blankPdf(pages: Int, width: Float = 100f, height: Float = 200f, degrees: Int = 0): ByteArray =
 		PDDocument().use { document ->
 			repeat(pages) { document.addPage(PDPage(PDRectangle(width, height)).apply { rotation = degrees }) }
+			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+		}
+
+	/**
+	 * Builds a PDF of one page 100 by 200 points, white but for a red top left quarter and a blue bottom right one.
+	 */
+	fun quarteredPdf(): ByteArray =
+		PDDocument().use { document ->
+			val page = PDPage(PDRectangle(100f, 200f)).also { document.addPage(it) }
+			PDPageContentStream(document, page).use { content ->
+				content.setNonStrokingColor(1f, 0f, 0f)
+				content.addRect(0f, 100f, 50f, 100f)
+				content.fill()
+				content.setNonStrokingColor(0f, 0f, 1f)
+				content.addRect(50f, 0f, 50f, 100f)
+				content.fill()
+			}
 			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
 		}
 
@@ -173,6 +193,24 @@ class PdfPageRendererTest : FunSpec({
 		returned shouldNotContain PdfPageBitmap.Failed
 		widthOf(returned.last()) shouldBe 200
 		warnings.shouldBeEmpty()
+	}
+
+	test("a page keeps its colours: red stays red, blue stays blue and white stays white") {
+		val page = renderOnce(quarteredPdf(), pageIndex = 0, widthPx = 100)
+
+		val pixels = (page as PdfPageBitmap.Rendered).bitmap.toPixelMap()
+		pixels[25, 50].toArgb() shouldBe 0xFFFF0000.toInt()
+		pixels[75, 150].toArgb() shouldBe 0xFF0000FF.toInt()
+		pixels[75, 50].toArgb() shouldBe 0xFFFFFFFF.toInt()
+		pixels[25, 150].toArgb() shouldBe 0xFFFFFFFF.toInt()
+	}
+
+	test("a document without pages gives a logged failure rather than an exception") {
+		var page: PdfPageBitmap = PdfPageBitmap.Rendering
+		val warnings = warningsDuring { page = renderOnce(blankPdf(pages = 0), pageIndex = 0, widthPx = 100) }
+
+		page shouldBe PdfPageBitmap.Failed
+		warnings shouldBe listOf("Could not render a page of the PDF document")
 	}
 
 	test("a document that cannot be read gives a logged failure rather than an exception") {

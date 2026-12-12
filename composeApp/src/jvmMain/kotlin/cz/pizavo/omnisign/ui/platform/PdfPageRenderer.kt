@@ -7,15 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.apache.pdfbox.Loader
 import org.apache.pdfbox.rendering.PDFRenderer
-import java.io.ByteArrayOutputStream
-import javax.imageio.ImageIO
 import kotlin.coroutines.CoroutineContext
 
 private val logger = KotlinLogging.logger {}
@@ -75,7 +72,7 @@ internal fun rememberRenderedPage(
 /**
  * Renders page [pageIndex] of [pdfData] at the scale [pageRenderScale] gives for a page
  * [widthPx] pixels wide, measuring the page as PDFBox renders it: its crop box, turned
- * by its rotation.
+ * by its rotation. The rendered page becomes a bitmap through [toPageBitmap].
  *
  * @param pdfData Raw bytes of the PDF document.
  * @param pageIndex Zero-based page index to render.
@@ -92,8 +89,5 @@ private fun renderPage(pdfData: ByteArray, pageIndex: Int, widthPx: Int): ImageB
             pageWidth = if (turned) box.height else box.width,
             pageHeight = if (turned) box.width else box.height,
         )
-        val buffered = PDFRenderer(document).renderImage(pageIndex, scale)
-        val stream = ByteArrayOutputStream()
-        ImageIO.write(buffered, "PNG", stream)
-        org.jetbrains.skia.Image.makeFromEncoded(stream.toByteArray()).toComposeImageBitmap()
+        PDFRenderer(document).renderImage(pageIndex, scale).toPageBitmap()
     }
