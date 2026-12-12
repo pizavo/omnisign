@@ -33,7 +33,7 @@ sealed interface TimestampDialogState {
 	 * @property unavailableTypes Timestamp types omitted from the dropdown because they do not
 	 *   apply at [currentLevel] (e.g. once the document has a document timestamp, extending back to
 	 *   B-LT would be a level degradation DSS rejects, so [TimestampType.SIGNATURE_TIMESTAMP] is not
-	 *   offered).
+	 *   offered). The option the dialog opens on, [timestampType], is never one of them.
 	 * @property suggestedName Default file-name stem (no extension) for the save dialog, e.g. `contract-extended`.
 	 * @property inputDirectory Source-document directory used as the save dialog's initial location; `null` on the web target.
 	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job after a successful LTA extension.
