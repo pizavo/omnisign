@@ -151,6 +151,10 @@ class TimestampViewModel(
 	 * [open] would report that error rather than use the result. A failed inspection is not kept
 	 * either, so that [open] tries again and reports the error if it persists.
 	 *
+	 * The result is kept once the work on `ioDispatcher` returns, so a pre-fetch that a later
+	 * document replaced is dropped, even when its inspection could not be interrupted and ran to the
+	 * end, and cannot take the place of the later document's.
+	 *
 	 * @param document The newly loaded document, or `null` when no document is open.
 	 */
 	fun onDocumentChanged(document: PdfDocumentInfo?) {
@@ -158,12 +162,11 @@ class TimestampViewModel(
 		cachedInspection = null
 		prefetchJob = if (document != null && prefetchInspection) {
 			viewModelScope.launch {
-				withContext(ioDispatcher) {
+				cachedInspection = withContext(ioDispatcher) {
 					val config = resolveActiveConfig(configRepository.getCurrentConfig()).getOrNull()
-						?: return@withContext
-					getDocumentTimestampInfoUseCase(document.data, config).onRight { info ->
-						cachedInspection = Inspection(document, config, info)
-					}
+						?: return@withContext null
+					getDocumentTimestampInfoUseCase(document.data, config).getOrNull()
+						?.let { info -> Inspection(document, config, info) }
 				}
 			}
 		} else {
