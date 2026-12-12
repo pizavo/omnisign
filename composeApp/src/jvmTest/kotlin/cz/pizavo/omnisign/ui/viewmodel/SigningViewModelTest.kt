@@ -1,5 +1,10 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -48,6 +53,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
 import kotlinx.coroutines.withContext
@@ -471,6 +477,60 @@ class SigningViewModelTest : FunSpec({
 				.content.shouldBeInstanceOf<ErrorMessage.ConfigResolution>()
 			gate.complete(Unit)
 			advanceUntilIdle()
+		}
+	}
+
+	test("a level the server cannot timestamp is reported without waiting for the certificates") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+				global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } coAnswers {
+				withContext(NonCancellable) { gate.await() }
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc(), allowTimestamping = false)
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.TimestampingUnavailable>()
+			gate.complete(Unit)
+			advanceUntilIdle()
+		}
+	}
+
+	test("clearing the ViewModel cancels what its dialog session is still doing") {
+		runTest(testDispatcher) {
+			val unlockCancelled = CompletableDeferred<Unit>()
+			val lockedToken = LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11")
+			val listing = CertificateDiscoveryResult(
+				certificates = listOf(sampleCert),
+				lockedTokens = listOf(lockedToken),
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returns listing.right()
+			coEvery { signingRepository.unlockToken("pkcs11-1") } coAnswers {
+				try {
+					awaitCancellation()
+				} finally {
+					unlockCancelled.complete(Unit)
+				}
+			}
+			val owner = object : ViewModelStoreOwner {
+				override val viewModelStore = ViewModelStore()
+			}
+			val vm = ViewModelProvider.create(owner, viewModelFactory { initializer { newViewModel() } })
+				.get(SigningViewModel::class)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			owner.viewModelStore.clear()
+			advanceUntilIdle()
+
+			unlockCancelled.isCompleted shouldBe true
 		}
 	}
 
