@@ -355,6 +355,12 @@ class TimestampViewModel(
 	 * shown an error, and is left as it was: continuing at B-T would add only another timestamp to a
 	 * B-T document, and would lower the level of one that has LT data.
 	 *
+	 * An extension that only refreshes the revocation data of a document that already has LT data, and
+	 * finds nothing newer than the signature, goes to [TimestampDialogState.RevocationNotRefreshed]
+	 * before the save prompt. Any other extension adds a timestamp or the revocation data the document
+	 * lacked, however old that data is, so it goes to the save prompt, and the warning that the data
+	 * predates the signature is listed with the result.
+	 *
 	 * **No file is written here** — the produced bytes are held in [pendingExtension] and persisted
 	 * only once the user picks a destination, after which [completeSave] finishes the flow, so the
 	 * save dialog is the last step and aborting writes nothing.
@@ -407,6 +413,8 @@ class TimestampViewModel(
 						}
 					},
 					ifRight = { result ->
+						val isRefresh = targetLevel == SignatureLevel.PADES_BASELINE_LT &&
+							documentAlreadyContainsLtData
 						holdExtension(
 							result = result,
 							addToRenewalJob = ready.addToRenewalJob,
@@ -418,7 +426,7 @@ class TimestampViewModel(
 								outputHeld = true,
 							)
 
-							result.revocationNotRefreshed -> TimestampDialogState.RevocationNotRefreshed(
+							result.revocationNotRefreshed && isRefresh -> TimestampDialogState.RevocationNotRefreshed(
 								warnings = result.annotatedWarnings.map { it.summary },
 							)
 

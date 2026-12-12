@@ -103,6 +103,11 @@ sealed interface TimestampDialogState {
 	 * to refresh could not be improved on: the issuer has published nothing newer than the signature,
 	 * so the operation embedded nothing the document did not already carry.
 	 *
+	 * Reached only by such a refresh, an extension to B-LT of a document that already carries long-term
+	 * validation material. An extension that adds a timestamp or the document's first revocation data
+	 * has gained something, however old that data is, so it goes straight to [AwaitingSave], and its
+	 * [Success] lists the same warning.
+	 *
 	 * Shown *before* the save prompt rather than as a warning after it, because it changes what the
 	 * user should do next rather than merely describing what happened. Repeating the extension now
 	 * will achieve exactly as little, and [warnings] carries the time after which it will not — the
