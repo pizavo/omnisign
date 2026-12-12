@@ -25,7 +25,6 @@ import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.ui.model.SignaturePanelState
 import cz.pizavo.omnisign.ui.model.localized
-import cz.pizavo.omnisign.ui.model.localizedMessage
 import cz.pizavo.omnisign.ui.model.localizedMessages
 import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
 import cz.pizavo.omnisign.ui.platform.formattedDate
@@ -215,7 +214,7 @@ private fun ReportDetails(report: ValidationReport, alertIfNotEuLotl: Boolean) {
                         tint = LumoTheme.colors.warning,
                     )
                     Text(
-                        text = warning.localizedMessage(),
+                        text = warning.localized(),
                         style = LumoTheme.typography.body2,
                         color = LumoTheme.colors.warning,
                     )

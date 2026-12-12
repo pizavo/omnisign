@@ -208,25 +208,18 @@ private val WARNING_COUNT_PLURAL: Map<MessageKey, PluralStringResource> = mapOf(
 	MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED to Res.plurals.warning_affected_trusted_lists,
 )
 
-/** Resolve this text to the active locale: translated Compose Resource if present, else bundled English. */
-@Composable
-fun LocalizableText.localized(): String = when (this) {
-	is LocalizableText.Literal -> value
-	is LocalizableText.Keyed -> MESSAGE_RES[key]?.let { stringResource(it, *args.toTypedArray()) } ?: english()
-}
-
 /**
- * Resolve a single message [LocalizableText] to the active locale.
+ * Resolve this text to the active locale: the translated Compose Resource if there is one, else the
+ * bundled English.
  *
- * Behaves like [localized], with one addition for sanitized-warning summaries: for a
- * [LocalizableText.Keyed] whose category embeds an affected-entity count (see [WARNING_COUNT_PLURAL]),
- * the count is read back from the first argument — the English count phrase the sanitizer baked for
- * headless callers — and re-rendered as a locale-correct plural, so a translated sentence reads
- * "2 certifikáty" rather than the English "2 certificates" spliced in. Any further arguments (e.g. a
- * locale-independent due time) pass through. Untranslated keys fall back to the bundled English.
+ * A sanitized warning whose sentence embeds an affected-entity count (see [WARNING_COUNT_PLURAL])
+ * carries, as its first argument, the English count phrase the sanitizer bakes for headless callers.
+ * The count is read back from that phrase and rendered as a locale-correct plural, so a translated
+ * sentence reads "2 certifikáty" rather than the English "2 certificates" spliced in, wherever the
+ * warning is shown. Any further arguments (e.g. a locale-independent due time) pass through.
  */
 @Composable
-fun LocalizableText.localizedMessage(): String = when (this) {
+fun LocalizableText.localized(): String = when (this) {
 	is LocalizableText.Literal -> value
 	is LocalizableText.Keyed -> {
 		val res = MESSAGE_RES[key]
@@ -244,23 +237,22 @@ fun LocalizableText.localizedMessage(): String = when (this) {
 }
 
 /**
- * Resolve each message in this list to the active locale via [localizedMessage]. A `@Composable`
- * for-loop, because [localizedMessage] cannot be invoked inside a `map` lambda.
+ * Resolve each message in this list to the active locale via [localized].
  */
 @Composable
 fun List<LocalizableText>.localizedMessages(): List<String> {
 	val resolved = ArrayList<String>(size)
-	for (message in this) resolved += message.localizedMessage()
+	for (message in this) resolved += message.localized()
 	return resolved
 }
 
 /**
- * Resolve a sanitized warning's [AnnotatedWarning.summary] to the active locale via [localizedMessage],
+ * Resolve a sanitized warning's [AnnotatedWarning.summary] to the active locale via [localized],
  * which re-derives the plural count from the baked count phrase (equal to the [AnnotatedWarning.affectedIds]
  * count). [localizedCountPhrase] locates the same phrase for the clickable span.
  */
 @Composable
-fun AnnotatedWarning.localizedSummary(): String = summary.localizedMessage()
+fun AnnotatedWarning.localizedSummary(): String = summary.localized()
 
 /**
  * The localized, pluralized count phrase (e.g. "2 certificates") a warning's summary embeds, or null

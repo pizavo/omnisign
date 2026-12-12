@@ -114,25 +114,36 @@ CLI has an option that remedies an error, `cliHint()` in `cli/OperationErrorHint
 
 `LocalizableTextResolver.kt` in `composeApp/commonMain/ui/model/` is the bridge. It holds a
 `MESSAGE_RES` map from `MessageKey` to Compose resource, a `WARNING_COUNT_PLURAL` map from the
-count-bearing warning keys to a `PluralStringResource`, and three composable extensions. The plain
-one:
+count-bearing warning keys to a `PluralStringResource`, and the composable extension that resolves a
+text:
 
 ```kotlin
 @Composable
 fun LocalizableText.localized(): String = when (this) {
     is LocalizableText.Literal -> value
-    is LocalizableText.Keyed  -> MESSAGE_RES[key]?.let { stringResource(it, *args.toTypedArray()) }
-        ?: english()
+    is LocalizableText.Keyed -> {
+        val res = MESSAGE_RES[key]
+        val plural = WARNING_COUNT_PLURAL[key]
+        when {
+            res == null -> english()
+            plural == null -> stringResource(res, *args.toTypedArray())
+            else -> {
+                val count = args.firstOrNull()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 1
+                val phrase = pluralStringResource(plural, count, count)
+                stringResource(res, phrase, *args.drop(1).toTypedArray())
+            }
+        }
+    }
 }
 ```
 
 Note the fallback: a key with no Compose resource silently renders its English template rather than
 crashing or showing a raw enum name.
 
-`localizedMessage()` adds one thing for sanitized warnings: it reads the count back out of the English
-count phrase the sanitizer baked into the first argument and re-renders it as a locale-correct plural,
-so a Czech sentence reads "2 certifikáty" rather than "2 certificates". `localizedMessages()` is the
-`@Composable` for-loop over a list, because `localizedMessage()` cannot be called inside `map`.
+The last branch is for sanitized warnings whose sentence embeds a count: it reads the count back out
+of the English count phrase the sanitizer baked into the first argument and re-renders it as a
+locale-correct plural, so a Czech sentence reads "2 certifikáty" rather than "2 certificates", wherever
+the warning is shown. `localizedMessages()` resolves a list of texts the same way.
 
 ## Headless JVM surfaces: `ResourceBundle`
 
