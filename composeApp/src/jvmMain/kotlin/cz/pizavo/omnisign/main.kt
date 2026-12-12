@@ -290,6 +290,9 @@ fun main(args: Array<String> = emptyArray()) {
 		}.onFailure {
 			logger.warn(it) { "Could not register the macOS open-file handler — associations will not open documents" }
 		}
+		runCatching { closeWindowsOnQuit(java.awt.Desktop.getDesktop()) }.onFailure {
+			logger.warn(it) { "Could not set the macOS quit strategy — quitting will not save the window's place" }
+		}
 	}
 
 	application {
