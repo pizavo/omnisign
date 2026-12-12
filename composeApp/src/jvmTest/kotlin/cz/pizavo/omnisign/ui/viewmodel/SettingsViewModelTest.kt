@@ -2653,6 +2653,64 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a Save still running when an archive is imported leaves the form the import put aside") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            val importedConfig = baseConfig.copy(renewalJobs = mapOf("nightly" to job))
+            val saveHeld = CompletableDeferred<Unit>()
+            val syncHeld = CompletableDeferred<Unit>()
+            var imported = false
+            var syncReadHeld = false
+            var writes = 0
+            coEvery { archive.importFullConfig(any()) } answers {
+                imported = true
+                Unit.right()
+            }
+            coEvery { configRepository.loadConfig() } coAnswers {
+                if (imported && !syncReadHeld) {
+                    syncReadHeld = true
+                    syncHeld.await()
+                }
+                (if (imported) importedConfig else baseConfig).right()
+            }
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } coAnswers {
+                writes++
+                if (writes == 1) saveHeld.await()
+                Unit.right()
+            }
+            every { schedulerPort.isInstalled() } returns false
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+            vm.save()
+            advanceUntilIdle()
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+            saveHeld.complete(Unit)
+            advanceUntilIdle()
+            val writesBySave = writes
+
+            vm.loaded.value shouldBe false
+            vm.hasChanges.value shouldBe false
+            vm.save()
+            advanceUntilIdle()
+            syncHeld.complete(Unit)
+            advanceUntilIdle()
+
+            writes shouldBe writesBySave
+            vm.loaded.value shouldBe true
+            vm.state.value.renewalJobs shouldBe listOf(job)
+        }
+    }
+
     test("an imported run time or log file that Save refuses is shown, and the OS scheduler job is left as it was") {
         runTest(testDispatcher) {
             val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))

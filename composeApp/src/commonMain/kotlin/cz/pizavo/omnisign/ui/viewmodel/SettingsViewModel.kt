@@ -112,8 +112,9 @@ class SettingsViewModel(
     /**
      * The run of [load] in flight, cancelled when [load] starts again, so that an older read cannot
      * replace a newer one. It also marks the dialog session: what a save or a staged certificate
-     * brings reaches the form only while [load] has not started again since, as [updateStateWithin]
-     * checks.
+     * brings reaches the form only while the session it started in lasts, as [updateStateWithin]
+     * checks. [load] starts a new session, and an import ends the one before as soon as it puts the
+     * form aside, leaving `null` until it reads the configuration again.
      */
     private var loadJob: Job? = null
 
@@ -202,19 +203,22 @@ class SettingsViewModel(
     }
 
     /**
-     * Put the form aside until the configuration is read again: a load still running is cancelled,
+     * Put the form aside until the configuration is read again: a load still running is cancelled
+     * and its session ends, so that a save or a staged certificate started in it leaves the form alone,
      * and the edit state starts over from [blankEditState] with no baseline, so that the form is
      * view-only and Save has nothing to write, as [loaded] tells.
      */
     private fun clearForm() {
         loadJob?.cancel()
+        loadJob = null
         _initialState.value = null
         _state.value = blankEditState()
     }
 
     /**
-     * Run [load], showing [shownError] in the form it reads, as the reason an import could not register
-     * the OS scheduler job, unless the configuration cannot be read, which shows its own error.
+     * Run [load], showing [shownError] in the form it reads, as the reason an import did not register
+     * the OS scheduler job, the OS scheduler having failed or the archive's run time or log file being
+     * one a save refuses, unless the configuration cannot be read, which shows its own error.
      */
     private fun loadShowing(shownError: SettingsError?) {
         clearForm()
@@ -411,8 +415,8 @@ class SettingsViewModel(
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. When [load] ran again since
-     * [session], the form, its baseline and [onSuccess] are left alone, as [save] tells.
+     * job at all, as on Linux without a systemd user instance. When [session] has ended since, as
+     * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, installed) = withContext(ioDispatcher) {
@@ -493,10 +497,10 @@ class SettingsViewModel(
     }
 
     /**
-     * Apply [transform] to the edit state, unless [load] ran again since [session], the run of it
-     * that read the form a save or a staged certificate started from, as when the dialog was opened
-     * again or an archive imported, so that what they bring after that stays out of the form read
-     * since.
+     * Apply [transform] to the edit state, unless [session], the run of [load] that read the form a
+     * save or a staged certificate started from, has ended since: [load] ran again, as when the
+     * dialog was opened again, or an import put the form aside. What they bring after that stays out
+     * of the form.
      *
      * @return Whether the edit state was updated.
      */
@@ -674,7 +678,8 @@ class SettingsViewModel(
      *
      * The form is put aside as soon as the archive is imported, view-only and with nothing for Save
      * to write, so that a Save clicked while the job is synced cannot write the form the import
-     * replaced over the imported configuration.
+     * replaced over the imported configuration. A save that was still running when the archive was
+     * imported leaves the form aside too, rather than make it the baseline of the next Save.
      *
      * @param bytes The ZIP archive bytes chosen by the user.
      */
