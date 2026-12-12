@@ -93,6 +93,10 @@ warning dialog listing the affected certificates and the issues encountered. You
 - **Continue anyway** — accept the fallback to B-T (signature timestamp without embedded
   revocation data).
 
+A document that is already at B-T has nothing to fall back to, as continuing at B-T would add only
+another timestamp: the dialog says that the revocation data could not be obtained, and the document
+is left as it was.
+
 ## 6. Review the result
 
 On success, the dialog shows:

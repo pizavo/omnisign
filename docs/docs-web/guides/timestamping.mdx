@@ -55,7 +55,9 @@ Click **Extend**. The document is uploaded, extended server-side, and held in me
 
 If the extension to B-LT fails because revocation information could not be obtained, the dialog shows
 the same revocation warning as [signing](signing.mdx#revocation-warning), letting you abort or continue
-anyway.
+anyway. A document that is already at B-T has nothing to fall back to, as continuing at B-T would add
+only another timestamp: the dialog says that the revocation data could not be obtained, and the
+document is left as it was.
 
 ## 5. Save the result
 

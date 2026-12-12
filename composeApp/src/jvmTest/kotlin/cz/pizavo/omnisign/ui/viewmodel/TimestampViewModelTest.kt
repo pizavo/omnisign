@@ -769,6 +769,33 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
+	test("extend to LT with revocation error leaves a B-T document unchanged, offering no B-T fallback") {
+		runTest(testDispatcher) {
+			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns hasSigTsOnly.right()
+			coEvery { archivingRepository.extendDocument(any()) } returns
+					ArchivingError.RevocationInfoError(
+						text = LocalizableText.Literal("Failed to obtain revocation information"),
+						details = "OCSP responder unreachable",
+					).left()
+
+			val vm = buildVm()
+			vm.onDocumentChanged(sampleDoc())
+			advanceUntilIdle()
+
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>().timestampType shouldBe
+					TimestampType.SIGNATURE_TIMESTAMP
+			vm.extend()
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Error>()
+			state.content shouldBe ErrorMessage.RevocationNotObtained("OCSP responder unreachable")
+			coVerify(exactly = 1) { archivingRepository.extendDocument(any()) }
+		}
+	}
+
 	test("extend to LTA with revocation error shows Error not RevocationWarning") {
 		runTest(testDispatcher) {
 			coEvery { archivingRepository.extendDocument(any()) } returns
