@@ -14,6 +14,8 @@ import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import java.io.File
+import java.nio.file.attribute.PosixFilePermissions
+import kotlin.io.path.getPosixFilePermissions
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.koin.core.Koin
 import org.koin.dsl.koinApplication
@@ -21,7 +23,8 @@ import org.koin.dsl.koinApplication
 /**
  * Verifies the session database the server's DI graph opens: the graph creates the database's
  * directory when it is missing, and stops with a message naming a directory it cannot create, rather
- * than leaving SQLite to report later that it cannot open the file.
+ * than leaving SQLite to report later that it cannot open the file. On Linux and macOS, it keeps the
+ * database to the server's account.
  */
 class ServerSessionsDatabaseBindingTest : FunSpec({
 
@@ -67,6 +70,16 @@ class ServerSessionsDatabaseBindingTest : FunSpec({
 		withServerGraph(dbFile) { koin -> koin.get<Database>() }
 
 		dbFile.parentFile.isDirectory shouldBe true
+	}
+
+	test("on Linux and macOS, the database the graph opens is the server account's alone").config(
+		enabledIf = { !System.getProperty("os.name").lowercase().contains("win") },
+	) {
+		val dbFile = tempdir().resolve("home").resolve("omnisign").resolve("sessions.db")
+
+		withServerGraph(dbFile) { koin -> koin.get<Database>() }
+
+		dbFile.toPath().getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rw-------")
 	}
 
 	test("a directory that cannot be created stops the opening with a message naming it") {

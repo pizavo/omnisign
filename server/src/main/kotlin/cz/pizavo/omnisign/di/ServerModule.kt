@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.auth.PkceVerifierStore
 import cz.pizavo.omnisign.auth.RefreshTokenStore
 import cz.pizavo.omnisign.auth.ServerPasswordCallback
 import cz.pizavo.omnisign.auth.createSessionsDbDirectory
+import cz.pizavo.omnisign.auth.restrictSessionsDbToOwner
 import cz.pizavo.omnisign.auth.sessionsDbFile
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ReadOnlyConfigRepository
@@ -104,7 +105,8 @@ import java.nio.file.Path
  *   [MIN_NONCE_KEY_BYTES] bytes — startup fails otherwise.
  * - [Database] singleton: SQLite connection rooted at [sessionsDbFile]. Created lazily
  *   on first injection, after [createSessionsDbDirectory] has created the parent directory if
- *   it does not exist, or failed naming it when it cannot be created. Each connection sets
+ *   it does not exist, or failed naming it when it cannot be created, and after
+ *   [restrictSessionsDbToOwner] has kept the file to the server's account. Each connection sets
  *   `PRAGMA busy_timeout` ([SQLITE_BUSY_TIMEOUT_MS]) so that when two session writes contend
  *   for the same row — two browser tabs firing `/auth/refresh` on the same cookie at once —
  *   the loser waits for the winner to commit and then reads an already-consumed row (a clean
@@ -206,6 +208,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 	single<Database> {
 		val dbFile = sessionsDbFile()
 		createSessionsDbDirectory(dbFile)
+		restrictSessionsDbToOwner(dbFile)
 		Database.connect(
 			"jdbc:sqlite:${dbFile.absolutePath}",
 			driver = "org.sqlite.JDBC",
