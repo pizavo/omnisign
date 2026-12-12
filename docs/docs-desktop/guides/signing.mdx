@@ -116,7 +116,9 @@ per-token action). When the rescan settles, a toast confirms the outcome:
 While the signing dialog is open, inserting or removing a smart card — or plugging or
 unplugging a reader — refreshes the certificate list automatically. A small inline
 indicator is shown during the refresh, and your current selection is kept if that
-certificate is still available afterward. These background refreshes are **silent** (no
+certificate is still available afterward. A refresh, automatic or after a **Rescan**, keeps
+the certificates of a token you unlocked while the token stays inserted, and those imported
+from a PKCS#12 file until the dialog is closed. These background refreshes are **silent** (no
 toast and no PIN prompt), which is what distinguishes them from a manual **Rescan**.
 
 :::note

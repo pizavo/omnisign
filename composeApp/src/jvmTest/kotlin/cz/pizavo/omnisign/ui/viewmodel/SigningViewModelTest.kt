@@ -1609,6 +1609,165 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("a refresh keeps an unlocked token's certificates and their selection while it lists the token as locked") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val lockedToken = LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11")
+			val unlockedCert = sampleCert.copy(alias = "smartcard-cert", subjectDN = "CN=Card", isQualified = true)
+			val atOpen = CertificateDiscoveryResult(
+				certificates = listOf(sampleCert),
+				lockedTokens = listOf(lockedToken),
+			)
+			coEvery { signingRepository.unlockToken("pkcs11-1") } returns listOf(unlockedCert).right()
+			val insertedCert = sampleCert.copy(alias = "inserted-cert", subjectDN = "CN=Inserted")
+			val afterInsert = atOpen.copy(certificates = listOf(sampleCert, insertedCert))
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany
+				listOf(atOpen.right(), afterInsert.right())
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates.map { it.alias } shouldBe listOf("smartcard-cert", "inserted-cert", "test-cert")
+			state.lockedTokens shouldHaveSize 0
+			state.selectedAlias shouldBe "smartcard-cert"
+		}
+	}
+
+	test("an unlocked token's certificates go with its card, and the token is locked again once it is back") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val lockedToken = LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11")
+			val unlockedCert = sampleCert.copy(alias = "smartcard-cert", subjectDN = "CN=Card", isQualified = true)
+			val atOpen = CertificateDiscoveryResult(
+				certificates = listOf(sampleCert),
+				lockedTokens = listOf(lockedToken),
+			)
+			coEvery { signingRepository.unlockToken("pkcs11-1") } returns listOf(unlockedCert).right()
+			val afterRemoval = CertificateDiscoveryResult(certificates = listOf(sampleCert))
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany
+				listOf(atOpen.right(), afterRemoval.right(), atOpen.right())
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val removed = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			removed.certificates.map { it.alias } shouldBe listOf("test-cert")
+			removed.lockedTokens shouldHaveSize 0
+			removed.selectedAlias.shouldBeNull()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val reinserted = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			reinserted.certificates.map { it.alias } shouldBe listOf("test-cert")
+			reinserted.lockedTokens shouldBe listOf(lockedToken)
+		}
+	}
+
+	test("a refresh that lists an unlocked token's certificates itself shows them as it lists them") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val lockedToken = LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11")
+			val unlockedCert = sampleCert.copy(alias = "smartcard-cert", subjectDN = "CN=Card", isQualified = true)
+			val atOpen = CertificateDiscoveryResult(
+				certificates = listOf(sampleCert),
+				lockedTokens = listOf(lockedToken),
+			)
+			coEvery { signingRepository.unlockToken("pkcs11-1") } returns listOf(unlockedCert).right()
+			val listedCert = unlockedCert.copy(subjectDN = "CN=Card (listed)")
+			val listed = CertificateDiscoveryResult(certificates = listOf(sampleCert, listedCert))
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany
+				listOf(atOpen.right(), listed.right(), atOpen.right())
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates shouldBe listOf(listedCert, sampleCert)
+			state.lockedTokens shouldHaveSize 0
+			state.selectedAlias shouldBe "smartcard-cert"
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val relocked = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			relocked.certificates shouldBe listOf(sampleCert)
+			relocked.lockedTokens shouldBe listOf(lockedToken)
+		}
+	}
+
+	test("a refresh keeps the certificates imported from a file, in place of any it lists under their alias") {
+		runTest(testDispatcher) {
+			val flow = MutableStateFlow(false)
+			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			val fileCert = sampleCert.copy(alias = "file-cert", subjectDN = "CN=File", isQualified = true)
+			val clashing = CertificateDiscoveryResult(
+				certificates = listOf(sampleCert, fileCert.copy(subjectDN = "CN=Listed", isQualified = null)),
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returnsMany listOf(
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right(),
+				clashing.right(),
+			)
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/cert.p12") } returns listOf(fileCert).right()
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+
+			flow.value = true
+			advanceUntilIdle()
+			flow.value = false
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates shouldBe listOf(fileCert, sampleCert)
+			state.importedKeystores shouldBe mapOf("file-cert" to "/tmp/cert.p12")
+			state.selectedAlias shouldBe "file-cert"
+		}
+	}
+
 	test("auto-refresh uses promptForLocked=false so background events do not trigger a PIN dialog") {
 		runTest(testDispatcher) {
 			val flow = MutableStateFlow(false)

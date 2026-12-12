@@ -61,6 +61,10 @@ sealed interface SigningDialogState {
 	 * @property importedKeystores The PKCS#12 file each certificate imported through
 	 *   [cz.pizavo.omnisign.ui.viewmodel.SigningViewModel.loadPkcs12File] came from, keyed by its alias, so
 	 *   that signing with one of them signs from its file rather than searching the tokens.
+	 * @property unlockedTokens The token each certificate listed by unlocking it through
+	 *   [cz.pizavo.omnisign.ui.viewmodel.SigningViewModel.unlockToken] came from, keyed by its alias, so that
+	 *   a refresh of the list, which lists the token as locked again, keeps its certificates while the token
+	 *   is present.
 	 * @property hashAlgorithm Hash algorithm override, or `null` to use the resolved config default.
 	 * @property addSignatureTimestamp Whether to include a signature timestamp and revocation data (B-LT),
 	 *   or the signature timestamp alone while a B-T level of the configuration is kept (see
@@ -82,8 +86,9 @@ sealed interface SigningDialogState {
 	 * @property refreshing `true` while a background PKCS#11 discovery cycle is in flight after the
 	 *   dialog has already opened — typically triggered by a PC/SC reader-state event (card inserted /
 	 *   removed, reader plugged / unplugged).  The UI binds a small inline indicator to this flag and
-	 *   re-fetches the certificate list once it returns to `false`, preserving the current
-	 *   [selectedAlias] when it is still present in the refreshed list.
+	 *   re-fetches the certificate list once it returns to `false`, keeping the certificates of
+	 *   [importedKeystores] and of the [unlockedTokens] still present, and the current [selectedAlias]
+	 *   when it is still listed.
 	 */
 	data class Ready(
 		val certificates: List<AvailableCertificateInfo> = emptyList(),
@@ -91,6 +96,7 @@ sealed interface SigningDialogState {
 		val lockedTokens: List<LockedTokenInfo> = emptyList(),
 		val selectedAlias: String? = null,
 		val importedKeystores: Map<String, String> = emptyMap(),
+		val unlockedTokens: Map<String, String> = emptyMap(),
 		val hashAlgorithm: HashAlgorithm? = null,
 		val addSignatureTimestamp: Boolean = true,
 		val addArchivalTimestamp: Boolean = false,
