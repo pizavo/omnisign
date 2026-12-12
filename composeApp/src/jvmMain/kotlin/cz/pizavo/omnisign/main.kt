@@ -33,6 +33,7 @@ import io.github.vinceglb.filekit.PlatformFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.decodeToImageBitmap
@@ -40,8 +41,10 @@ import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.mp.KoinPlatform.getKoin
 import java.awt.Frame
+import java.awt.GraphicsEnvironment
 import java.awt.MouseInfo
 import java.awt.Point
+import java.awt.Rectangle
 import java.awt.event.MouseAdapter
 import java.io.File
 import java.util.Locale
@@ -442,6 +445,13 @@ private fun runHeadlessRenewal() {
 private val TitleBarClientAreaListener = object : MouseAdapter() {}
 
 /**
+ * The bounds of every screen connected now, in the AWT coordinates that Compose gives a window's position in as
+ * density-independent pixels.
+ */
+private fun connectedScreenBounds(): List<Rectangle> =
+	GraphicsEnvironment.getLocalGraphicsEnvironment().screenDevices.map { it.defaultConfiguration.bounds }
+
+/**
  * Window backed by JBR's Custom Title Bar API.
  *
  * On **Windows and macOS** the window is **decorated**: the OS keeps its native
@@ -462,16 +472,23 @@ private val TitleBarClientAreaListener = object : MouseAdapter() {}
  *   (via `_NET_WM_MOVERESIZE`), giving native drag with edge-snapping.
  * - Double-click on drag areas toggles maximize / restore.
  *
+ * The window opens with the floating size and position, and the placement, that [WindowStateStore] saved when
+ * it last closed. A saved position at which its title bar would be off every connected screen, as after the
+ * monitor it was on was disconnected, gives way to the platform's default, and a minimised window records no
+ * position, as Windows parks it off screen.
+ *
  * @param onCloseRequest Callback invoked when the window close is requested.
  */
 @Composable
 private fun JbrDecoratedWindow(onCloseRequest: () -> Unit) {
 	val windowStateStore = remember { getKoin().get<WindowStateStore>() }
 	val persisted = remember { windowStateStore.load() }
+	val initialPosition = remember {
+		persisted?.reachablePosition(connectedScreenBounds()) ?: WindowPosition.PlatformDefault
+	}
 	val windowState = rememberWindowState(
 		placement = persisted?.placement ?: WindowPlacement.Floating,
-		position = persisted?.let { WindowPosition.Absolute(it.x.dp, it.y.dp) }
-			?: WindowPosition.PlatformDefault,
+		position = initialPosition,
 		size = persisted?.let { DpSize(it.width.dp, it.height.dp) }
 			?: DpSize(800.dp, 600.dp),
 	)
@@ -489,12 +506,11 @@ private fun JbrDecoratedWindow(onCloseRequest: () -> Unit) {
 	val windowIconPainter = remember(windowIcon) { windowIcon?.let { BitmapPainter(it) } }
 	
 	LaunchedEffect(Unit) {
-		snapshotFlow { Triple(windowState.placement, windowState.size, windowState.position) }
-			.collect { (placement, size, position) ->
-				if (placement == WindowPlacement.Floating) {
-					lastFloatingSize = size
-					lastFloatingPosition = position
-				}
+		snapshotFlow { windowState.floatingGeometry() }
+			.filterNotNull()
+			.collect { (size, position) ->
+				lastFloatingSize = size
+				lastFloatingPosition = position
 			}
 	}
 	
