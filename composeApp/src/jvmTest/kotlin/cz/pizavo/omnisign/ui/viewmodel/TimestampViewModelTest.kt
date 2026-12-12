@@ -404,6 +404,34 @@ class TimestampViewModelTest : FunSpec({
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>()
 			state.currentLevel shouldBe SignatureLevel.PADES_BASELINE_T
 			state.unavailableTypes shouldBe setOf(TimestampType.SIGNATURE_TIMESTAMP)
+			state.timestampType shouldBe TimestampType.ARCHIVAL_TIMESTAMP
+		}
+	}
+
+	test("a B-T document stamped by a document timestamp opens on the archival option and extends to B-LTA") {
+		runTest(testDispatcher) {
+			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns DocumentTimestampInfo(
+				hasDocumentTimestamp = true,
+				containsLtData = false,
+				level = SignatureLevel.PADES_BASELINE_T,
+			).right()
+			val parameters = slot<ArchivingParameters>()
+			coEvery { archivingRepository.extendDocument(capture(parameters)) } returns
+					ArchivingResult(
+						outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+						newSignatureLevel = "PAdES-BASELINE-LTA",
+					).right()
+
+			val vm = buildVm()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Ready>()
+			state.unavailableTypes shouldBe setOf(TimestampType.SIGNATURE_TIMESTAMP)
+			state.timestampType shouldBe TimestampType.ARCHIVAL_TIMESTAMP
+			vm.extend()
+			advanceUntilIdle()
+			parameters.captured.targetLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
 		}
 	}
 

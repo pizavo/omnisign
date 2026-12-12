@@ -265,7 +265,7 @@ class TimestampViewModel(
 			emptySet()
 		}
 		val ready = TimestampDialogState.Ready(
-			timestampType = defaultTypeFor(currentLevel),
+			timestampType = defaultTypeFor(currentLevel, unavailableTypes),
 			currentLevel = currentLevel,
 			unavailableTypes = unavailableTypes,
 			ltMaterialUsable = info.ltMaterialUsable,
@@ -286,9 +286,8 @@ class TimestampViewModel(
 	 * document's structure instead. They are a labelling fallback, not a conformance claim: a
 	 * document timestamp maps to B-LTA because that is the level whose options the dialog must then
 	 * offer — [TimestampDialogState.Ready.unavailableTypes] withdraws the B-LT option for the same
-	 * structural reason, and the two have to agree or the dialog would default to an option it has
-	 * disabled. There is no `containsLtData` branch, because that flag is itself derived from the
-	 * level and so can never be `true` while the level is `null`.
+	 * structural reason. There is no `containsLtData` branch, because that flag is itself derived
+	 * from the level and so can never be `true` while the level is `null`.
 	 *
 	 * @param info The inspected timestamp state of the document.
 	 * @return The PAdES level the document is currently at.
@@ -300,11 +299,14 @@ class TimestampViewModel(
 	}
 
 	/**
-	 * The extension option pre-selected when the dialog opens for a document at [currentLevel].
+	 * The extension option pre-selected when the dialog opens for a document at [currentLevel]: one
+	 * of the options it offers, never one of [unavailableTypes].
 	 *
 	 * A B-T document most likely needs only revocation data added, so the B-LT option
-	 * ([TimestampType.SIGNATURE_TIMESTAMP]) is the default there; every other level defaults to the
-	 * archival option — the natural next step, and the only enabled one at B-LTA.
+	 * ([TimestampType.SIGNATURE_TIMESTAMP]) is the default there, unless the dialog withdraws that
+	 * option, as it does for a document that carries a document timestamp, a B-T one included. Such
+	 * a document, like every other level, defaults to the archival option — the natural next step,
+	 * which adds the revocation data too, and the only enabled one at B-LTA.
 	 *
 	 * Deliberately *not* influenced by [DocumentTimestampInfo.ltMaterialUsable]. Unusable validation
 	 * material means the data was issued after the signing certificate expired — and since a
@@ -314,10 +316,11 @@ class TimestampViewModel(
 	 * instead and leaves the choice alone.
 	 *
 	 * @param currentLevel The document's current PAdES level.
+	 * @param unavailableTypes The options the dialog withdraws for the document.
 	 * @return The timestamp type to pre-select.
 	 */
-	private fun defaultTypeFor(currentLevel: SignatureLevel): TimestampType =
-		if (currentLevel == SignatureLevel.PADES_BASELINE_T) {
+	private fun defaultTypeFor(currentLevel: SignatureLevel, unavailableTypes: Set<TimestampType>): TimestampType =
+		if (currentLevel == SignatureLevel.PADES_BASELINE_T && TimestampType.SIGNATURE_TIMESTAMP !in unavailableTypes) {
 			TimestampType.SIGNATURE_TIMESTAMP
 		} else {
 			TimestampType.ARCHIVAL_TIMESTAMP
