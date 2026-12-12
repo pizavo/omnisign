@@ -336,7 +336,7 @@ private fun SignatureAccordion(
 ) {
     SectionAccordion(
         title = stringResource(Res.string.signature_accordion_title, index + 1, total, signature.signedBy),
-        indication = signature.indication,
+        indication = shownIndication(signature),
         initiallyExpanded = false,
         precedingIcon = trustTierIcon(signature.trustTier),
         precedingTint = trustTierColor(signature.trustTier),
@@ -357,7 +357,10 @@ private fun SignatureAccordion(
             modifier = Modifier.padding(start = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            LabelValue(label = stringResource(Res.string.signature_label_indication), value = formatIndication(signature.indication))
+            LabelValue(
+                label = stringResource(Res.string.signature_label_indication),
+                value = formatIndication(shownIndication(signature)),
+            )
             signature.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
             LabelValue(label = stringResource(Res.string.signature_label_signed_by), value = signature.signedBy)
             LabelValue(label = stringResource(Res.string.signature_label_level), value = signature.signatureLevel)
@@ -540,13 +543,13 @@ private fun ViewFullCertificateAction(chain: List<CertificateChainLink>, trustRo
  *
  * PAdES allows at most one signature timestamp per signature, so this renders
  * a flat accordion instead of a nested group. The shield icon reflects the
- * timestamp's own validation indication.
+ * timestamp's indication as [shownIndication] gives it.
  */
 @Composable
 private fun SignatureTimestampAccordion(timestamp: TimestampValidationResult) {
     SectionAccordion(
         title = stringResource(Res.string.label_signature_timestamp),
-        indication = timestamp.indication,
+        indication = shownIndication(timestamp),
         initiallyExpanded = true,
         trailingIcon = if (timestamp.euLotlBacked) Res.drawable.icon_eu else null,
         trailingTint = LumoTheme.colors.icons.euStars,
@@ -556,7 +559,10 @@ private fun SignatureTimestampAccordion(timestamp: TimestampValidationResult) {
             modifier = Modifier.padding(start = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            LabelValue(label = stringResource(Res.string.signature_label_indication), value = formatIndication(timestamp.indication))
+            LabelValue(
+                label = stringResource(Res.string.signature_label_indication),
+                value = formatIndication(shownIndication(timestamp)),
+            )
             timestamp.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
             LabelValue(label = stringResource(Res.string.signature_label_production_time), value = timestamp.productionTime.formattedDateTime())
             timestamp.qualification?.let { LabelValue(label = stringResource(Res.string.signature_label_qualification), value = it) }
@@ -608,7 +614,7 @@ private fun TimestampAccordion(
 ) {
     SectionAccordion(
         title = stringResource(Res.string.signature_timestamp_accordion_title, index + 1, total, localizedTimestampType(timestamp.type)),
-        indication = timestamp.indication,
+        indication = shownIndication(timestamp),
         initiallyExpanded = false,
         trailingIcon = if (timestamp.euLotlBacked) Res.drawable.icon_eu else null,
         trailingTint = LumoTheme.colors.icons.euStars,
@@ -618,7 +624,10 @@ private fun TimestampAccordion(
             modifier = Modifier.padding(start = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            LabelValue(label = stringResource(Res.string.signature_label_indication), value = formatIndication(timestamp.indication))
+            LabelValue(
+                label = stringResource(Res.string.signature_label_indication),
+                value = formatIndication(shownIndication(timestamp)),
+            )
             timestamp.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
             LabelValue(label = stringResource(Res.string.signature_label_production_time), value = timestamp.productionTime.formattedDateTime())
             timestamp.qualification?.let { LabelValue(label = stringResource(Res.string.signature_label_qualification), value = it) }
@@ -633,10 +642,11 @@ private fun TimestampAccordion(
 }
 
 /**
- * Accordion header with a shield icon reflecting the [indication], a title, then up to two
- * trailing decoration icons — [precedingIcon] (e.g. the qualification rosette) followed by
- * [trailingIcon] (e.g. the EU-LOTL emblem) — each with an optional hover tooltip, and a chevron.
- * Used for top-level groups and individual signature/timestamp items.
+ * Accordion header with a shield icon reflecting the [indication], whose label is the icon's content
+ * description, a title, then up to two trailing decoration icons — [precedingIcon] (e.g. the
+ * qualification rosette) followed by [trailingIcon] (e.g. the EU-LOTL emblem) — each with an
+ * optional hover tooltip, and a chevron. Used for top-level groups and individual
+ * signature/timestamp items.
  */
 @Composable
 private fun SectionAccordion(
@@ -667,7 +677,7 @@ private fun SectionAccordion(
             ) {
                 Icon(
                     painter = painterResource(indicationIcon(indication)),
-                    contentDescription = null,
+                    contentDescription = formatIndication(indication),
                     modifier = Modifier.size(18.dp),
                     tint = indicationColor(indication),
                 )
@@ -914,27 +924,56 @@ private fun trustTierColor(tier: SignatureTrustTier): Color = when (tier) {
 }
 
 /**
- * Derive an aggregate [ValidationIndication] for a list of signatures.
+ * Derive an aggregate [ValidationIndication] for a list of signatures, each counted as
+ * [shownIndication] gives it.
  * All passed → [ValidationIndication.TOTAL_PASSED], any failed →
  * [ValidationIndication.TOTAL_FAILED], otherwise [ValidationIndication.INDETERMINATE].
  */
 private fun aggregateSignatureIndication(
     signatures: List<SignatureValidationResult>,
 ): ValidationIndication = when {
-    signatures.all { it.indication == ValidationIndication.TOTAL_PASSED } -> ValidationIndication.TOTAL_PASSED
-    signatures.any { it.indication == ValidationIndication.TOTAL_FAILED } -> ValidationIndication.TOTAL_FAILED
+    signatures.all { shownIndication(it) == ValidationIndication.TOTAL_PASSED } -> ValidationIndication.TOTAL_PASSED
+    signatures.any { shownIndication(it) == ValidationIndication.TOTAL_FAILED } -> ValidationIndication.TOTAL_FAILED
     else -> ValidationIndication.INDETERMINATE
 }
 
 /**
- * Derive an aggregate [ValidationIndication] for a list of timestamps.
+ * Derive an aggregate [ValidationIndication] for a list of timestamps, each counted as
+ * [shownIndication] gives it.
  * All passed → [ValidationIndication.TOTAL_PASSED], any failed →
  * [ValidationIndication.TOTAL_FAILED], otherwise [ValidationIndication.INDETERMINATE].
  */
 private fun aggregateTimestampIndication(
     timestamps: List<TimestampValidationResult>,
 ): ValidationIndication = when {
-    timestamps.all { it.indication == ValidationIndication.TOTAL_PASSED } -> ValidationIndication.TOTAL_PASSED
-    timestamps.any { it.indication == ValidationIndication.TOTAL_FAILED } -> ValidationIndication.TOTAL_FAILED
+    timestamps.all { shownIndication(it) == ValidationIndication.TOTAL_PASSED } -> ValidationIndication.TOTAL_PASSED
+    timestamps.any { shownIndication(it) == ValidationIndication.TOTAL_FAILED } -> ValidationIndication.TOTAL_FAILED
     else -> ValidationIndication.INDETERMINATE
+}
+
+/**
+ * The indication the panel shows for [signature]: [ValidationIndication.INDETERMINATE] when DSS
+ * passed it but the trust policy distrusts the anchor its chain ends at for signing
+ * ([SignatureValidationResult.policyUntrusted]), as the overall result counts it, and DSS's own
+ * indication otherwise.
+ */
+internal fun shownIndication(signature: SignatureValidationResult): ValidationIndication =
+    shownIndication(signature.indication, signature.policyUntrusted)
+
+/**
+ * The indication the panel shows for [timestamp]: [ValidationIndication.INDETERMINATE] when DSS
+ * passed it but the trust policy distrusts the anchor its chain ends at for timestamping
+ * ([TimestampValidationResult.policyUntrusted]), and DSS's own indication otherwise.
+ */
+internal fun shownIndication(timestamp: TimestampValidationResult): ValidationIndication =
+    shownIndication(timestamp.indication, timestamp.policyUntrusted)
+
+/**
+ * [indication] as the panel shows it: a pass that the trust policy distrusts ([policyUntrusted])
+ * becomes [ValidationIndication.INDETERMINATE], while a failure or an indeterminate result stays as
+ * DSS gave it.
+ */
+private fun shownIndication(indication: ValidationIndication, policyUntrusted: Boolean): ValidationIndication = when {
+    policyUntrusted && indication == ValidationIndication.TOTAL_PASSED -> ValidationIndication.INDETERMINATE
+    else -> indication
 }
