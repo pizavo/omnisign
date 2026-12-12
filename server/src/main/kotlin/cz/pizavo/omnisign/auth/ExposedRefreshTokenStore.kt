@@ -37,7 +37,8 @@ private val logger = KotlinLogging.logger {}
  *
  * Hashing makes the at-rest copy non-replayable: a leaked `sessions.db`, a backup, or a
  * read-only SQL injection yields digests rather than usable bearer credentials. File
- * permissions on the database file remain the first line of defence; this is the second.
+ * permissions on the database file, which [restrictSessionsDbToOwner] keeps to the server's
+ * account, remain the first line of defence; this is the second.
  *
  * Single-use rotation is enforced on the DELETE's row count, not on the preceding SELECT.
  * [consume] returns the principal only when its own DELETE reports a row removed, so two

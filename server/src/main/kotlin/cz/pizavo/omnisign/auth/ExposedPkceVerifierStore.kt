@@ -31,11 +31,12 @@ private val logger = KotlinLogging.logger {}
  * inside the same transaction as the lookup, so the verifier is genuinely single-use —
  * a replayed callback URL gets nothing on the second hit.
  *
- * On-disk verifier exposure: the sessions database file is created with the
- * default umask (typically `0600` on Linux deployments). Combined with the 5-minute
- * TTL and single-use semantics this puts the at-rest exposure window in the same
- * order as in-memory storage; the threat models differ only when an attacker has
- * file-system read access without process memory access, which is unusual.
+ * On-disk verifier exposure: the server keeps the sessions database file to its own
+ * account ([restrictSessionsDbToOwner] makes it `0600` where the file system has POSIX
+ * permissions). Combined with the 5-minute TTL and single-use semantics this puts the
+ * at-rest exposure window in the same order as in-memory storage; the threat models
+ * differ only when an attacker has file-system read access without process memory
+ * access, which is unusual.
  *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL +
  * driver change at the [Database.Companion.connect] call site; this class's code is
