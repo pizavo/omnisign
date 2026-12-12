@@ -1186,6 +1186,50 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
+	test("the B-T fallback keeps the renewal-job choice, as a B-T output still owes its B-LT step") {
+		runTest(testDispatcher) {
+			coEvery { archivingRepository.extendDocument(any()) } answers {
+				if (firstArg<ArchivingParameters>().targetLevel == SignatureLevel.PADES_BASELINE_T) {
+					ArchivingResult(
+						outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+						newSignatureLevel = "PAdES-BASELINE-T",
+					).right()
+				} else {
+					ArchivingError.RevocationInfoError(
+						text = LocalizableText.Literal("Failed to obtain revocation information"),
+					).left()
+				}
+			}
+
+			for (addToRenewalJob in listOf(true, false)) {
+				val assigner = RenewalJobAssigner(configRepository)
+				val vm = TimestampViewModel(
+					extendUseCase, getTimestampInfoUseCase, configRepository, assigner, testDispatcher,
+				)
+				vm.onDocumentChanged(sampleDoc())
+				advanceUntilIdle()
+
+				vm.open(sampleDoc())
+				advanceUntilIdle()
+
+				vm.updateState {
+					it.copy(timestampType = TimestampType.SIGNATURE_TIMESTAMP, addToRenewalJob = addToRenewalJob)
+				}
+				vm.extend()
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>()
+
+				vm.acceptRevocationWarning()
+				advanceUntilIdle()
+				vm.completeSave(SaveOutcome.Saved(extendedPath))
+				advanceUntilIdle()
+
+				vm.state.value.shouldBeInstanceOf<TimestampDialogState.Success>().newLevel shouldBe "PAdES-BASELINE-T"
+				(vm.pendingRenewalOffer.value != null) shouldBe addToRenewalJob
+			}
+		}
+	}
+
 	test("whether a job covers the extended file is checked on the I/O dispatcher, never on the main one") {
 		runTest(testDispatcher) {
 			val ioScheduler = TestCoroutineScheduler()

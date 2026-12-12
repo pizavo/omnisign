@@ -449,7 +449,8 @@ class TimestampViewModel(
 	 *
 	 * Otherwise the B-LT attempt produced no output at all, so continuing re-runs the extension at
 	 * [SignatureLevel.PADES_BASELINE_T]. On success the bytes are held and the dialog advances to
-	 * [TimestampDialogState.AwaitingSave] to pick a save location.
+	 * [TimestampDialogState.AwaitingSave] to pick a save location. The renewal-job choice made on the
+	 * form carries over, as a B-T output still owes its B-LT step.
 	 *
 	 * [TimestampDialogState.RevocationNotRefreshed] is the third caller and behaves like the held-bytes
 	 * case: the extension succeeded and only failed to improve on what was already embedded, so
@@ -470,6 +471,7 @@ class TimestampViewModel(
 		}
 		val document = dialogDocument ?: return
 		val config = resolvedConfig ?: return
+		val addToRenewalJob = lastReadyState?.addToRenewalJob == true
 
 		_state.value = TimestampDialogState.Extending
 
@@ -490,7 +492,7 @@ class TimestampViewModel(
 						)
 					},
 					ifRight = { result ->
-						holdAndAwaitSave(result = result, addToRenewalJob = false, isArchival = false)
+						holdAndAwaitSave(result = result, addToRenewalJob = addToRenewalJob, isArchival = false)
 					},
 				)
 			}
@@ -503,8 +505,9 @@ class TimestampViewModel(
 	 * that produce output the user should save without further questions.
 	 *
 	 * @param addToRenewalJob Whether the user opted the output into a renewal job.
-	 * @param isArchival Whether this is an archival (B-LTA) extension — a renewal offer only applies
-	 *   there, so the B-T fallback passes `false`.
+	 * @param isArchival Whether this is an archival (B-LTA) extension, which the B-T fallback is not.
+	 *   It does not gate the renewal offer: a B-T output still owes its B-LT step, so the fallback
+	 *   passes on the choice the user made on the form.
 	 */
 	private fun holdAndAwaitSave(result: ArchivingResult, addToRenewalJob: Boolean, isArchival: Boolean) {
 		holdExtension(result, addToRenewalJob, isArchival)
