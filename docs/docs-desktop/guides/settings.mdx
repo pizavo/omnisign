@@ -311,7 +311,12 @@ configuration.
   `omnisign config export --all` writes it: one with only the global settings or a single profile
   is refused with an error that says what it holds, and so is one whose manifest or certificates
   cannot be read, or one that unpacks to more than 64 MiB. A refused archive changes nothing, and
-  neither does a file that cannot be read at all, which gets an error as well.
+  neither does a file that cannot be read at all, which gets an error as well. Importing also sets
+  up the [renewal scheduler](#scheduler) for the archive's renewal jobs, with its run time and log
+  file, or removes it when the archive has none, as a save does; when it cannot be set up, the
+  dialog says why. A run time or log file that **Save** refuses, such as a relative log path, sets
+  nothing up: the dialog shows the same error, and the scheduler stays as it was until you correct
+  the field and save.
 
 ### Appearance (Linux)
 

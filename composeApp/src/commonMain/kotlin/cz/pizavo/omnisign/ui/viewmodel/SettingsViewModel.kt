@@ -52,8 +52,9 @@ import kotlin.time.Instant
  * and saved back via [ConfigRepository] alongside the global config.
  *
  * When a [SchedulerPort] is available, the OS-level renewal scheduler is
- * automatically installed or removed on save depending on whether renewal jobs
- * are configured and an executable path is available (auto-detected or manual).
+ * automatically installed or removed on save, and when a configuration archive is
+ * imported, depending on whether renewal jobs are configured and an executable path
+ * is available (auto-detected or manual).
  *
  * @param getConfigUseCase Use-case for reading the current application configuration.
  * @param setGlobalConfigUseCase Use-case for updating and persisting the global configuration.
@@ -111,8 +112,9 @@ class SettingsViewModel(
     /**
      * The run of [load] in flight, cancelled when [load] starts again, so that an older read cannot
      * replace a newer one. It also marks the dialog session: what a save or a staged certificate
-     * brings reaches the form only while [load] has not started again since, as [updateStateWithin]
-     * checks.
+     * brings reaches the form only while the session it started in lasts, as [updateStateWithin]
+     * checks. [load] starts a new session, and an import ends the current one as soon as it puts the
+     * form aside, leaving `null` until the reload that follows the import starts the next one.
      */
     private var loadJob: Job? = null
 
@@ -197,9 +199,30 @@ class SettingsViewModel(
      * Linux without a systemd user instance, since no save could register it there.
      */
     fun load() {
+        loadShowing(shownError = null)
+    }
+
+    /**
+     * Put the form aside until the configuration is read again: the dialog session ends, whether its
+     * load is still running, which is cancelled, or has finished, so that a save or a staged
+     * certificate started in it leaves the form alone, and the edit state starts over from
+     * [blankEditState] with no baseline, so that the form is view-only and Save has nothing to
+     * write, as [loaded] tells.
+     */
+    private fun clearForm() {
         loadJob?.cancel()
+        loadJob = null
         _initialState.value = null
         _state.value = blankEditState()
+    }
+
+    /**
+     * Run [load], showing [shownError] in the form it reads, as the reason an import did not register
+     * the OS scheduler job, the OS scheduler having failed or the archive's run time or log file being
+     * one a save refuses, unless the configuration cannot be read, which shows its own error.
+     */
+    private fun loadShowing(shownError: SettingsError?) {
+        clearForm()
         val runningSave = saveJob
         loadJob = viewModelScope.launch {
             runningSave?.join()
@@ -243,7 +266,7 @@ class SettingsViewModel(
                             useNativeTitleBar = loadUseNativeTitleBar() ?: false,
                             showNativeTitleBarOption = true,
                         ) else it
-                    }
+                    }.copy(error = shownError)
                     _state.value = editState
                     _initialState.value = editState
                 },
@@ -393,8 +416,8 @@ class SettingsViewModel(
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. When [load] ran again since
-     * [session], the form, its baseline and [onSuccess] are left alone, as [save] tells.
+     * job at all, as on Linux without a systemd user instance. When [session] has ended since, as
+     * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, installed) = withContext(ioDispatcher) {
@@ -475,10 +498,10 @@ class SettingsViewModel(
     }
 
     /**
-     * Apply [transform] to the edit state, unless [load] ran again since [session], the run of it
-     * that read the form a save or a staged certificate started from, as when the dialog was opened
-     * again or an archive imported, so that what they bring after that stays out of the form read
-     * since.
+     * Apply [transform] to the edit state, unless [session], the run of [load] that read the form a
+     * save or a staged certificate started from, has ended since: [load] ran again, as when the
+     * dialog was opened again, or an import put the form aside. What they bring after that stays out
+     * of the form.
      *
      * @return Whether the edit state was updated.
      */
@@ -552,17 +575,21 @@ class SettingsViewModel(
      * Synchronize the OS scheduler with the current edit state.
      *
      * When renewal jobs exist and an executable path is available (auto-detected or
-     * manually entered), the scheduler is installed (or updated). Otherwise, the
-     * scheduler is uninstalled.
+     * manually entered), the scheduler is installed (or updated), unless its run time or log file
+     * is one a save refuses, as [GlobalConfigEditState.schedulerFieldError] tells: that error is
+     * returned instead, and the scheduler is left as it was. A save refuses such a field before it
+     * gets here, so only an import meets it. Otherwise, the scheduler is uninstalled.
      * If the [schedulerPort] is not available the method is a no-op.
      *
-     * @return A [SettingsError.SchedulerInstallFailed] when the scheduler install failed,
-     *   or `null` on success (including the uninstall path).
+     * @return The error of a run time or log file a save refuses, a
+     *   [SettingsError.SchedulerInstallFailed] when the scheduler install failed, or `null` on
+     *   success (including the uninstall path).
      */
-    private fun syncScheduler(editState: GlobalConfigEditState): SettingsError.SchedulerInstallFailed? {
+    private fun syncScheduler(editState: GlobalConfigEditState): SettingsError? {
         val port = schedulerPort ?: return null
         val exePath = editState.effectiveSchedulerExecutablePath
         if (editState.renewalJobs.isNotEmpty() && exePath != null) {
+            editState.schedulerFieldError?.let { return it }
             return try {
                 val defaults = SchedulerConfig()
                 port.install(
@@ -642,6 +669,19 @@ class SettingsViewModel(
      * the edit state so the dialog reflects the imported values. Failures are surfaced via
      * [state]'s `error`.
      *
+     * Before the reload, the OS scheduler job is synced with the imported configuration, as a save
+     * syncs it with the form: registered for the imported renewal jobs, with the archive's run time
+     * and log file, or removed when there are none or no executable path is known. A job that could
+     * not be registered is shown as the error of the reloaded form, which [load] marks as
+     * [GlobalConfigEditState.schedulerInstallPending] like any job it finds missing, so that Save
+     * can try again. A run time or log file that a save refuses registers nothing: it is shown as
+     * that error instead, and the job is left as it was until a save with the field put right.
+     *
+     * The form is put aside as soon as the archive is imported, view-only and with nothing for Save
+     * to write, so that a Save clicked while the job is synced cannot write the form the import
+     * replaced over the imported configuration. A save that was still running when the archive was
+     * imported leaves the form aside too, rather than make it the baseline of the next Save.
+     *
      * @param bytes The ZIP archive bytes chosen by the user.
      */
     fun importConfiguration(bytes: ByteArray) {
@@ -650,9 +690,33 @@ class SettingsViewModel(
         viewModelScope.launch {
             withContext(ioDispatcher) { archive.importFullConfig(bytes) }.fold(
                 ifLeft = { error -> _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) } },
-                ifRight = { load() },
+                ifRight = {
+                    clearForm()
+                    loadShowing(shownError = syncImportedScheduler())
+                },
             )
         }
     }
+
+    /**
+     * Sync the OS scheduler job with the configuration an import just wrote, as [syncScheduler]
+     * syncs it with a saved form, on the [ioDispatcher]. Nothing is synced when the configuration
+     * cannot be read, as the reload then shows.
+     *
+     * @return The reason the job was not registered, or `null`.
+     */
+    private suspend fun syncImportedScheduler(): SettingsError? =
+        getConfigUseCase().fold(
+            ifLeft = { null },
+            ifRight = { appConfig ->
+                val imported = GlobalConfigEditState.from(
+                    config = appConfig.global,
+                    renewalJobs = appConfig.renewalJobs,
+                    schedulerConfig = appConfig.schedulerConfig,
+                    schedulerAutoDetectedPath = autoDetectedExecutablePath,
+                )
+                withContext(ioDispatcher) { syncScheduler(imported) }
+            },
+        )
 }
 
