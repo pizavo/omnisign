@@ -123,8 +123,8 @@ object RadioButtonDefaults {
         RadioButtonColors(
             selectedColor = LumoTheme.colors.primary,
             unselectedColor = LumoTheme.colors.primary,
-            disabledSelectedColor = LumoTheme.colors.disabled,
-            disabledUnselectedColor = LumoTheme.colors.disabled,
+            disabledSelectedColor = LumoTheme.colors.textDisabled,
+            disabledUnselectedColor = LumoTheme.colors.textDisabled,
         )
 }
 

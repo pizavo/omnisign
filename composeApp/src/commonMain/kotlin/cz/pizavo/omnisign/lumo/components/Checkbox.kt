@@ -285,14 +285,14 @@ object CheckboxDefaults {
             uncheckedCheckmarkColor = LumoTheme.colors.transparent,
             checkedBoxColor = LumoTheme.colors.primary,
             uncheckedBoxColor = LumoTheme.colors.transparent,
-            disabledCheckedBoxColor = LumoTheme.colors.disabled,
+            disabledCheckedBoxColor = LumoTheme.colors.textDisabled,
             disabledUncheckedBoxColor = LumoTheme.colors.transparent,
-            disabledIndeterminateBoxColor = LumoTheme.colors.disabled,
+            disabledIndeterminateBoxColor = LumoTheme.colors.textDisabled,
             checkedBorderColor = LumoTheme.colors.primary,
             uncheckedBorderColor = LumoTheme.colors.primary,
-            disabledBorderColor = LumoTheme.colors.disabled,
-            disabledUncheckedBorderColor = LumoTheme.colors.disabled,
-            disabledIndeterminateBorderColor = LumoTheme.colors.disabled,
+            disabledBorderColor = LumoTheme.colors.textDisabled,
+            disabledUncheckedBorderColor = LumoTheme.colors.textDisabled,
+            disabledIndeterminateBorderColor = LumoTheme.colors.textDisabled,
         )
 }
 

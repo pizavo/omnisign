@@ -90,6 +90,15 @@ data class IconColors(
     val certConnector: Color,
 )
 
+/**
+ * The colour roles of a theme.
+ *
+ * Three roles serve disabled controls, which is also how a read-only form shows its inputs. [disabled] fills and
+ * outlines a disabled control, fainter than an enabled control's outline, yet visible against [surface].
+ * [onDisabled] is the content drawn on that fill or in a disabled field, such as a button's label or a field's
+ * value. [textDisabled] is disabled text, such as a field's label, and the marks that tell the value of a disabled
+ * checkbox, switch or radio button. Both have to stay readable, at 3:1 or more against [surface].
+ */
 @Immutable
 data class Colors(
     val primary: Color,
@@ -138,7 +147,7 @@ internal val LightColors =
         onSuccess = White,
         warning = Yellow700,
         onWarning = Black,
-        disabled = Gray100,
+        disabled = Gray300,
         onDisabled = Gray500,
         background = Gray200,
         onBackground = Black,
@@ -148,7 +157,7 @@ internal val LightColors =
         black = Black,
         text = Black,
         textSecondary = Gray700,
-        textDisabled = Gray400,
+        textDisabled = Gray500,
         scrim = Color.Black.copy(alpha = 0.32f),
         elevation = Gray700,
         icons = IconColors(
