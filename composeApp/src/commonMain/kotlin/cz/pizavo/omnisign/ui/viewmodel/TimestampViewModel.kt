@@ -350,11 +350,14 @@ class TimestampViewModel(
 	 *
 	 * Transitions from [TimestampDialogState.Ready] through [TimestampDialogState.Extending] to
 	 * either [TimestampDialogState.AwaitingSave] (success), [TimestampDialogState.RevocationWarning]
-	 * (a B-LT extension that failed to obtain revocation data, when the document has no LT data yet),
-	 * or [TimestampDialogState.Error]. **No file is written here** — the produced bytes are held in
-	 * [pendingExtension] and persisted only once the user picks a destination, after which
-	 * [completeSave] finishes the flow, so the save dialog is the last step and aborting writes
-	 * nothing.
+	 * (a B-LT extension of a document below B-T that failed to obtain revocation data, which may then
+	 * continue at B-T), or [TimestampDialogState.Error]. A document at B-T or above that fails so is
+	 * shown an error, and is left as it was: continuing at B-T would add only another timestamp to a
+	 * B-T document, and would lower the level of one that has LT data.
+	 *
+	 * **No file is written here** — the produced bytes are held in [pendingExtension] and persisted
+	 * only once the user picks a destination, after which [completeSave] finishes the flow, so the
+	 * save dialog is the last step and aborting writes nothing.
 	 */
 	fun extend() {
 		val ready = _state.value as? TimestampDialogState.Ready ?: return
@@ -383,6 +386,10 @@ class TimestampViewModel(
 							if (documentAlreadyContainsLtData) {
 								_state.value = TimestampDialogState.Error(
 									content = ErrorMessage.RevocationRefreshFailed(error.details),
+								)
+							} else if (ready.currentLevel != SignatureLevel.PADES_BASELINE_B) {
+								_state.value = TimestampDialogState.Error(
+									content = ErrorMessage.RevocationNotObtained(error.details),
 								)
 							} else {
 								_state.value = TimestampDialogState.RevocationWarning(

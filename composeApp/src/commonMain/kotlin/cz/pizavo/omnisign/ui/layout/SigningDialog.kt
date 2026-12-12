@@ -703,6 +703,8 @@ internal fun ErrorContent(error: ErrorMessage) {
 		is ErrorMessage.ConfigResolution -> stringResource(Res.string.error_config_resolution, error.text.localized()) to null
 		is ErrorMessage.WriteFailed -> stringResource(if (error.signed) Res.string.error_write_signed else Res.string.error_write_extended) to error.reason
 		is ErrorMessage.RevocationRefreshFailed -> stringResource(Res.string.error_revocation_refresh_failed) to (stringResource(Res.string.error_revocation_lt_degrade) + (error.domainDetails?.let { "\n\n$it" } ?: ""))
+		is ErrorMessage.RevocationNotObtained -> stringResource(Res.string.error_revocation_not_obtained) to
+			(stringResource(Res.string.error_revocation_t_unchanged) + (error.domainDetails?.let { "\n\n$it" } ?: ""))
 		ErrorMessage.CompilerUnavailable -> stringResource(Res.string.error_compiler_unavailable) to null
 	}
 	Column(

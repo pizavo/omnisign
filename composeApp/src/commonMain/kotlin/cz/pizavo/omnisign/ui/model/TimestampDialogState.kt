@@ -80,8 +80,9 @@ sealed interface TimestampDialogState {
 	 *
 	 * - **The extension failed outright** ([outputHeld] `false`) — DSS could not reach the CRL/OCSP
 	 *   endpoints at all and threw, so no bytes exist. Continuing re-runs the extension at B-T.
-	 *   Only reachable when the document does not already contain LT-level data; if it does, an
-	 *   [Error] is shown instead.
+	 *   Only reachable for a document below B-T: for one at B-T or above, an [Error] is shown instead,
+	 *   as continuing at B-T would add only another timestamp to it, or lower the level of one that
+	 *   already contains LT-level data.
 	 * - **The extension produced a document below its target level** ([outputHeld] `true`) — DSS
 	 *   obtained no usable revocation data but still wrote a DSS dictionary, so the bytes exist and
 	 *   are held in the ViewModel. Continuing saves them as they are; nothing is re-run.
