@@ -125,6 +125,24 @@ class TlBuilderViewModel(
 	}
 
 	/**
+	 * Compile the trusted list into the file [chooseDestination] asks the user for. The form is
+	 * checked first, as [compile] checks it, so a form that cannot be compiled says why without the
+	 * user going through the save dialog: [chooseDestination] is called only once the form is
+	 * complete and a compiler is bound, and when it returns `null`, because the user cancelled, the
+	 * form stays as it was.
+	 *
+	 * @param chooseDestination Asks the user where to save the compiled XML and returns the
+	 *   absolute path, or `null` when they cancel.
+	 */
+	fun compileToChosenFile(chooseDestination: suspend () -> String?) {
+		val editing = _state.value as? TlBuilderDialogState.Editing ?: return
+		if (compilerFor(editing) == null) return
+		viewModelScope.launch {
+			chooseDestination()?.let { compile(it) }
+		}
+	}
+
+	/**
 	 * Validate the current form, compile the trusted list to XML at [outputPath] (chosen via
 	 * the native save dialog), and transition to [TlBuilderDialogState.Success] or
 	 * [TlBuilderDialogState.Error].
@@ -137,18 +155,7 @@ class TlBuilderViewModel(
 	 */
 	fun compile(outputPath: String) {
 		val editing = _state.value as? TlBuilderDialogState.Editing ?: return
-		val error = validate(editing)
-		if (error != null) {
-			_state.value = editing.copy(error = error)
-			return
-		}
-
-		if (compilerPort == null) {
-			_state.value = TlBuilderDialogState.Error(
-				content = ErrorMessage.CompilerUnavailable,
-			)
-			return
-		}
+		val compiler = compilerFor(editing) ?: return
 
 		_state.value = TlBuilderDialogState.Compiling
 		val draft = toDraft(editing)
@@ -156,7 +163,7 @@ class TlBuilderViewModel(
 
 		viewModelScope.launch {
 			withContext(ioDispatcher) {
-				compilerPort.compileTo(draft, outputPath)
+				compiler.compileTo(draft, outputPath)
 			}.fold(
 				ifLeft = { opError ->
 					_state.value = TlBuilderDialogState.Error(
@@ -188,6 +195,23 @@ class TlBuilderViewModel(
 	fun dismiss() {
 		register = {}
 		_state.value = TlBuilderDialogState.Idle
+	}
+
+	/**
+	 * The compiler to compile [editing] with, or `null` once the dialog shows why the form cannot be
+	 * compiled: its first [TlValidationError], or [ErrorMessage.CompilerUnavailable] when no compiler
+	 * is bound.
+	 */
+	private fun compilerFor(editing: TlBuilderDialogState.Editing): TrustedListCompilerPort? {
+		val error = validate(editing)
+		if (error != null) {
+			_state.value = editing.copy(error = error)
+			return null
+		}
+		if (compilerPort == null) {
+			_state.value = TlBuilderDialogState.Error(content = ErrorMessage.CompilerUnavailable)
+		}
+		return compilerPort
 	}
 
 	/**

@@ -433,6 +433,75 @@ class TlBuilderViewModelTest : FunSpec({
 		cleared.error.shouldBeNull()
 		cleared.name shouldBe "new-name"
 	}
+
+	test("an incomplete form says what is missing without asking where to save") {
+		runTest(testDispatcher) {
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState().copy(schemeName = "") }
+			var asked = 0
+			vm.compileToChosenFile {
+				asked++
+				outPath
+			}
+			advanceUntilIdle()
+
+			asked shouldBe 0
+			(vm.state.value as TlBuilderDialogState.Editing).error shouldBe TlValidationError.SchemeNameRequired
+			verify(exactly = 0) { compilerPort.compileTo(any(), any()) }
+		}
+	}
+
+	test("a complete form asks where to save once and compiles into the file chosen") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			var asked = 0
+			vm.compileToChosenFile {
+				asked++
+				outPath
+			}
+			advanceUntilIdle()
+
+			asked shouldBe 1
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Success>().outputFile shouldBe outPath
+			verify(exactly = 1) { compilerPort.compileTo(any(), eq(outPath)) }
+		}
+	}
+
+	test("cancelling the save dialog compiles nothing and leaves the form as it was") {
+		runTest(testDispatcher) {
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			val before = vm.state.value
+			vm.compileToChosenFile { null }
+			advanceUntilIdle()
+
+			vm.state.value shouldBe before
+			verify(exactly = 0) { compilerPort.compileTo(any(), any()) }
+		}
+	}
+
+	test("without a compiler, Compile & Save says so without asking where to save") {
+		runTest(testDispatcher) {
+			val vm = TlBuilderViewModel(compilerPort = null, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			var asked = 0
+			vm.compileToChosenFile {
+				asked++
+				outPath
+			}
+			advanceUntilIdle()
+
+			asked shouldBe 0
+			val error = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>()
+			error.content shouldBe ErrorMessage.CompilerUnavailable
+		}
+	}
 })
 
 /**
