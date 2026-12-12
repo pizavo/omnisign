@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import arrow.core.getOrElse
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
 import cz.pizavo.omnisign.domain.model.config.requiredTrustedSourceIds
@@ -179,6 +180,11 @@ class SignatureViewModel(
      * Request signature information for the currently loaded document.
      *
      * No-op when there is no document loaded or when a load is already in progress.
+     *
+     * When the active configuration cannot be resolved, as when the hash algorithm it selects is also disabled,
+     * nothing is validated: the panel shows why as a configuration error
+     * ([SignaturePanelState.Error.fromConfiguration]), as the CLI and the signing and timestamping dialogs do,
+     * where a validation without the configuration would run with no trust anchors, revocation checks or policy.
      */
     fun loadSignatures() {
         val document = currentDocument ?: return
@@ -187,16 +193,23 @@ class SignatureViewModel(
 
         _state.update { SignaturePanelState.Loading }
         validationJob = viewModelScope.launch {
-            var alertIfNotEuLotl = false
-            val result = withContext(ioDispatcher) {
+            val outcome: SignaturePanelState = withContext(ioDispatcher) {
                 val appConfig = configRepository.getCurrentConfig()
                 val resolvedConfig = ResolvedConfig.resolve(
                     global = appConfig.global,
                     profile = appConfig.activeProfile?.let { appConfig.profiles[it] },
                     operationOverrides = null,
-                ).getOrNull()
-                _requiredIds.value = resolvedConfig?.requiredTrustedSourceIds() ?: emptySet()
-                alertIfNotEuLotl = resolvedConfig?.validation?.let { it.useEuLotl != false && it.alertIfNotEuLotl == true } == true
+                ).getOrElse { error ->
+                    _requiredIds.value = emptySet()
+                    return@withContext SignaturePanelState.Error(
+                        text = error.localizableText(),
+                        fromConfiguration = true,
+                    )
+                }
+                _requiredIds.value = resolvedConfig.requiredTrustedSourceIds()
+                val alertIfNotEuLotl = resolvedConfig.validation.let {
+                    it.useEuLotl != false && it.alertIfNotEuLotl == true
+                }
                 validateDocumentUseCase(
                     ValidationParameters(
                         inputBytes = document.data,
@@ -205,20 +218,12 @@ class SignatureViewModel(
                         profileName = appConfig.activeProfile,
                         rawReportFormats = RawReportFormat.entries.toSet(),
                     )
+                ).fold(
+                    ifLeft = { error -> SignaturePanelState.Error(text = error.localizableText()) },
+                    ifRight = { report -> SignaturePanelState.Loaded(report, alertIfNotEuLotl = alertIfNotEuLotl) },
                 )
             }
-            result.fold(
-                ifLeft = { error ->
-                    _state.update {
-                        SignaturePanelState.Error(
-                            text = error.localizableText(),
-                        )
-                    }
-                },
-                ifRight = { report ->
-                    _state.update { SignaturePanelState.Loaded(report, alertIfNotEuLotl = alertIfNotEuLotl) }
-                },
-            )
+            _state.update { outcome }
         }
     }
 

@@ -65,7 +65,11 @@ fun SignaturePanel(
             is SignaturePanelState.Idle -> IdleContent(hasDocument = state.hasDocument)
             is SignaturePanelState.Loading -> LoadingContent()
             is SignaturePanelState.Loaded -> ReportContent(report = state.report, alertIfNotEuLotl = state.alertIfNotEuLotl)
-            is SignaturePanelState.Error -> ErrorContent(text = state.text, onRetry = onLoadSignatures)
+            is SignaturePanelState.Error -> ErrorContent(
+                text = state.text,
+                fromConfiguration = state.fromConfiguration,
+                onRetry = onLoadSignatures,
+            )
         }
     }
 }
@@ -117,13 +121,17 @@ private fun LoadingContent() {
  * Error state with a selectable message and a retry button.
  *
  * The failure message is wrapped in a [SelectableContent] so it can be copied (e.g.
- * into a bug report); the retry [Button] stays outside the selection scope.
+ * into a bug report); the retry [Button] stays outside the selection scope. A message
+ * [fromConfiguration] is introduced as a configuration error, as the signing and
+ * timestamping dialogs introduce one.
  */
 @Composable
 private fun ErrorContent(
     text: LocalizableText,
+    fromConfiguration: Boolean,
     onRetry: () -> Unit,
 ) {
+    val reason = text.localized()
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -131,7 +139,7 @@ private fun ErrorContent(
     ) {
         SelectableContent {
             Text(
-                text = text.localized(),
+                text = if (fromConfiguration) stringResource(Res.string.error_config_resolution, reason) else reason,
                 style = LumoTheme.typography.body2,
                 color = LumoTheme.colors.error,
             )

@@ -39,7 +39,9 @@ sealed interface SignaturePanelState {
      * Validation failed with an error.
      *
      * @property text Locale-agnostic error text the UI resolves to display text.
+     * @property fromConfiguration Whether [text] says why the active configuration could not be resolved, so that
+     *   nothing was validated; the panel then shows it as a configuration error.
      */
-    data class Error(val text: LocalizableText) : SignaturePanelState
+    data class Error(val text: LocalizableText, val fromConfiguration: Boolean = false) : SignaturePanelState
 }
 

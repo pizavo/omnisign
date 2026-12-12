@@ -3,6 +3,12 @@ package cz.pizavo.omnisign.ui.viewmodel
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
@@ -20,6 +26,7 @@ import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
 import cz.pizavo.omnisign.ui.model.SignaturePanelState
+import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotContain
@@ -30,6 +37,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -233,6 +241,86 @@ class SignatureViewModelTest : FunSpec({
 
             val state = vm.state.value.shouldBeInstanceOf<SignaturePanelState.Error>()
             state.text shouldBe LocalizableText.Literal("Corrupted PDF")
+            state.fromConfiguration shouldBe false
+        }
+    }
+
+    test("a configuration that cannot be resolved is shown as a configuration error and nothing is validated") {
+        runTest(testDispatcher) {
+            val global = GlobalConfig(disabledHashAlgorithms = setOf(HashAlgorithm.SHA512))
+            val configs = listOf(
+                AppConfig(global = global.copy(defaultHashAlgorithm = HashAlgorithm.SHA512)),
+                AppConfig(
+                    global = global,
+                    profiles = mapOf("strict" to ProfileConfig(name = "strict", hashAlgorithm = HashAlgorithm.SHA512)),
+                    activeProfile = "strict",
+                ),
+            )
+            coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+            for (config in configs) {
+                coEvery { configRepository.getCurrentConfig() } returns config
+                val refusal = ResolvedConfig.resolve(
+                    global = config.global,
+                    profile = config.activeProfile?.let { config.profiles[it] },
+                    operationOverrides = null,
+                ).shouldBeLeft()
+                val vm = SignatureViewModel(useCase, configRepository, testDispatcher)
+                vm.onDocumentChanged(samplePdfDoc("/path/to/signed.pdf"))
+                vm.loadSignatures()
+                advanceUntilIdle()
+
+                vm.state.value shouldBe SignaturePanelState.Error(refusal.localizableText(), fromConfiguration = true)
+            }
+            coVerify(exactly = 0) { validationRepository.validateDocument(any()) }
+        }
+    }
+
+    test("once the configuration cannot be resolved, validation waits for none of the trusted lists it named") {
+        runTest(testDispatcher) {
+            val running = MutableStateFlow<Set<TrustedSourceId>>(emptySet())
+            val port = mockk<TrustedListRefreshPort>()
+            every { port.running } returns running
+            every { port.trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher, port)
+            advanceUntilIdle()
+            coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+                global = GlobalConfig(
+                    defaultHashAlgorithm = HashAlgorithm.SHA512,
+                    disabledHashAlgorithms = setOf(HashAlgorithm.SHA512),
+                ),
+            )
+            vm.onDocumentChanged(samplePdfDoc("/path/to/signed.pdf"))
+            vm.loadSignatures()
+            advanceUntilIdle()
+
+            running.value = setOf(TrustedSourceId.EuLotl)
+            advanceUntilIdle()
+
+            vm.validationBlocked.value shouldBe false
+        }
+    }
+
+    test("a validation waits for the trusted lists of the configuration it reads") {
+        runTest(testDispatcher) {
+            val running = MutableStateFlow<Set<TrustedSourceId>>(setOf(TrustedSourceId.EuLotl))
+            val port = mockk<TrustedListRefreshPort>()
+            every { port.running } returns running
+            every { port.trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
+            coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+                global = GlobalConfig(validation = ValidationConfig(useEuLotl = false)),
+            )
+            coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher, port)
+            advanceUntilIdle()
+            vm.validationBlocked.value shouldBe false
+
+            coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+            vm.onDocumentChanged(samplePdfDoc("/path/to/signed.pdf"))
+            vm.loadSignatures()
+            advanceUntilIdle()
+
+            vm.validationBlocked.value shouldBe true
         }
     }
 

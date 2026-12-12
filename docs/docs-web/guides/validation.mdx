@@ -33,6 +33,10 @@ one's report.
 If the request fails — the server is down, unreachable, or refuses it — the panel shows the error with
 a **Retry** button. It is the only place in the app that offers one.
 
+If the server's configuration for the active profile cannot be used, for example because the hash
+algorithm it selects is also among the disabled ones, the panel sends nothing and shows a
+configuration error that names the cause. Only the server's administrator can correct it.
+
 ## 3. Read the results
 
 The report is rendered exactly as in the desktop app: an overall badge (**VALID**, **INDETERMINATE**,
