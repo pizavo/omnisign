@@ -171,7 +171,7 @@ private fun ProfileListContent(
 
     ProfileToolbar(
         hasActiveProfile = state.activeProfile != null,
-        creatingNew = state.creatingNew,
+        addEnabled = !state.creatingNew && !state.configUnreadable,
         readOnly = readOnly,
         onAdd = onAdd,
         onDeselectActive = onDeselectActive,
@@ -190,7 +190,7 @@ private fun ProfileListContent(
             }
         }
 
-        if (state.profiles.isEmpty() && !state.creatingNew && !state.loading) {
+        if (state.profiles.isEmpty() && !state.creatingNew && !state.loading && !state.configUnreadable) {
             Text(
                 text = stringResource(Res.string.profiles_no_profiles),
                 style = LumoTheme.typography.body2,
@@ -218,7 +218,8 @@ private fun ProfileListContent(
  * Toolbar row rendered above the profile list with Add and Deselect actions.
  *
  * @param hasActiveProfile Whether any profile is currently active.
- * @param creatingNew Whether the inline creation row is currently displayed.
+ * @param addEnabled Whether the add-profile button is enabled: not while the inline creation row is displayed,
+ *   nor while the configuration cannot be read.
  * @param readOnly When `true`, the Add-profile button is hidden (config is read-only on web).
  * @param onAdd Called when the add-profile button is clicked.
  * @param onDeselectActive Called when the Deselect button is clicked.
@@ -226,7 +227,7 @@ private fun ProfileListContent(
 @Composable
 private fun ProfileToolbar(
     hasActiveProfile: Boolean,
-    creatingNew: Boolean,
+    addEnabled: Boolean,
     readOnly: Boolean,
     onAdd: () -> Unit,
     onDeselectActive: () -> Unit,
@@ -247,7 +248,7 @@ private fun ProfileToolbar(
                         minHeight = RowButtonSize,
                     ),
                     variant = IconButtonVariant.Ghost,
-                    enabled = !creatingNew,
+                    enabled = addEnabled,
                     onClick = onAdd,
                     contentPadding = RowButtonPadding,
                 ) {
