@@ -88,10 +88,11 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 	 *
 	 * @param path Optional explicit path to the YAML file.
 	 * @return Parsed [ServerConfig], or a default instance when no config file is found.
+	 * @throws IllegalArgumentException when the file found holds no configuration, as [bind] tells.
 	 */
 	fun load(path: String? = null): ServerConfig {
-		val rawYaml = readYamlText(path)
-		if (rawYaml == null) {
+		val file = resolveFile(path)
+		if (file == null) {
 			logger.warn {
 				"No server.yml found — using built-in Kotlin defaults, which require an " +
 					"explicit cors: block AND either host: 127.0.0.1 (loopback) or a " +
@@ -102,26 +103,16 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 			}
 			return ServerConfig()
 		}
-		val tree = mapper.readTree(rawYaml)
-		substituteTreeValues(tree, env)
-		return mapper.treeToValue(tree, ServerConfig::class.java)
+		logger.info { "Loading server configuration from ${file.absolutePath}" }
+		return bind(file.readText(Charsets.UTF_8), "The server configuration file ${file.absolutePath}")
 	}
 
 	/**
-	 * Resolve and read the YAML text from the first filesystem source, returning `null`
-	 * when none is found so [load] can fall back to Kotlin defaults.
+	 * Resolve a filesystem config file from the explicit path, environment variable, or CWD,
+	 * returning `null` when none is found so [load] can fall back to Kotlin defaults.
 	 *
 	 * Intentionally does NOT consult the JAR's bundled `/server.example.yml` resource —
 	 * the bundled file is documentation, never auto-loaded. See the class-level KDoc.
-	 */
-	private fun readYamlText(explicitPath: String?): String? {
-		val file = resolveFile(explicitPath) ?: return null
-		logger.info { "Loading server configuration from ${file.absolutePath}" }
-		return file.readText(Charsets.UTF_8)
-	}
-
-	/**
-	 * Resolve a filesystem config file from the explicit path, environment variable, or CWD.
 	 */
 	private fun resolveFile(explicitPath: String?): File? {
 		if (explicitPath != null) {
@@ -151,9 +142,24 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 	 *
 	 * @param yaml YAML content to parse.
 	 * @return Parsed [ServerConfig].
+	 * @throws IllegalArgumentException when [yaml] holds no configuration, as [bind] tells.
 	 */
-	fun loadFromString(yaml: String): ServerConfig {
+	fun loadFromString(yaml: String): ServerConfig = bind(yaml, "The YAML document")
+
+	/**
+	 * Bind the YAML document [yaml] to a [ServerConfig], expanding `${NAME}` placeholders in its
+	 * values first.
+	 *
+	 * @param source What [yaml] was read from, named at the start of the message that refuses it.
+	 * @throws IllegalArgumentException when the document holds no configuration: it is empty, or
+	 *   holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no object at all.
+	 */
+	private fun bind(yaml: String, source: String): ServerConfig {
 		val tree = mapper.readTree(yaml)
+		require(tree != null && !tree.isNull && !tree.isMissingNode) {
+			"$source holds no configuration: it is empty, or holds only comments, `---`, `~` or " +
+				"`null`. Write the server's configuration in it; server.example.yml shows one."
+		}
 		substituteTreeValues(tree, env)
 		return mapper.treeToValue(tree, ServerConfig::class.java)
 	}
