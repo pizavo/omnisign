@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotBeIn
@@ -15,13 +16,16 @@ import io.kotest.matchers.collections.shouldNotContain
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.GetDocumentTimestampInfoUseCase
 import cz.pizavo.omnisign.ui.model.ErrorMessage
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
+import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import cz.pizavo.omnisign.ui.model.TimestampDialogState
 import cz.pizavo.omnisign.ui.model.TimestampType
 import cz.pizavo.omnisign.ui.platform.SaveOutcome
@@ -904,6 +908,77 @@ class TimestampViewModelTest : FunSpec({
 			offer.shouldNotBeNull()
 			offer.outputFile shouldBe "/tmp/signed-extended.pdf"
 			offer.availableProfiles shouldBe listOf("prod")
+		}
+	}
+
+	/**
+	 * Extend a document to B-LTA with Add to renewal job ticked, with the renewal job `nightly` configured and
+	 * every save of the configuration answered by [saved], and return the ViewModel with its renewal offer
+	 * pending.
+	 */
+	suspend fun TestScope.extendWithRenewalOffer(saved: OperationResult<Unit>): TimestampViewModel {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(),
+			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
+		)
+		coEvery { configRepository.saveConfig(any()) } returns saved
+		coEvery { archivingRepository.extendDocument(any()) } returns
+				ArchivingResult(
+					outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+					newSignatureLevel = "PAdES-BASELINE-LTA",
+				).right()
+		val vm = TimestampViewModel(
+			extendUseCase, getTimestampInfoUseCase, configRepository, RenewalJobAssigner(configRepository),
+			testDispatcher,
+		)
+		vm.onDocumentChanged(sampleDoc())
+		advanceUntilIdle()
+		vm.open(sampleDoc())
+		advanceUntilIdle()
+		vm.updateState { it.copy(addToRenewalJob = true) }
+		vm.extend()
+		advanceUntilIdle()
+		vm.completeSave(SaveOutcome.Saved(extendedPath))
+		advanceUntilIdle()
+		vm.pendingRenewalOffer.value.shouldNotBeNull()
+		return vm
+	}
+
+	test("the renewal offer shows a job as assigned once the configuration is saved") {
+		runTest(testDispatcher) {
+			val assigning = extendWithRenewalOffer(saved = Unit.right())
+			assigning.createAndAssignJob(RenewalJob(name = "nightly", globs = listOf(extendedPath)))
+			advanceUntilIdle()
+			assigning.pendingRenewalOffer.value.shouldNotBeNull().error shouldBe
+				RenewalOfferError.JobAlreadyExists("nightly")
+			assigning.assignToExistingJob("nightly")
+			val creating = extendWithRenewalOffer(saved = Unit.right())
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(extendedPath)))
+			advanceUntilIdle()
+
+			for ((vm, jobName) in listOf(assigning to "nightly", creating to "weekly")) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.assignedJobName shouldBe jobName
+				offer.error.shouldBeNull()
+			}
+		}
+	}
+
+	test("the renewal offer says why the configuration was not saved and shows no job as assigned") {
+		runTest(testDispatcher) {
+			val readOnly =
+				RenewalOfferError.SaveFailed(LocalizableText.of(MessageKey.CONFIG_READ_ONLY, "/cfg/config.json"))
+			val assigning = extendWithRenewalOffer(saved = ConfigurationError.readOnly("/cfg/config.json").left())
+			assigning.assignToExistingJob("nightly")
+			val creating = extendWithRenewalOffer(saved = ConfigurationError.readOnly("/cfg/config.json").left())
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(extendedPath)))
+			advanceUntilIdle()
+
+			for (vm in listOf(assigning, creating)) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.error shouldBe readOnly
+				offer.assignedJobName.shouldBeNull()
+			}
 		}
 	}
 

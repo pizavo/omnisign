@@ -8,11 +8,14 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.*
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
@@ -21,6 +24,7 @@ import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.UnlockTokenUseCase
 import cz.pizavo.omnisign.ui.model.ErrorMessage
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
+import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import cz.pizavo.omnisign.ui.model.SigningDialogState
 import cz.pizavo.omnisign.ui.platform.SaveOutcome
 import cz.pizavo.omnisign.ui.toast.ToastService
@@ -656,6 +660,79 @@ class SigningViewModelTest : FunSpec({
 
 			parameters.captured.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_T
 			parameters.captured.addTimestamp shouldBe true
+		}
+	}
+
+	/**
+	 * Sign a document at B-LTA with Add to renewal job ticked, with the renewal job `nightly` configured and
+	 * every save of the configuration answered by [saved], and return the ViewModel with its renewal offer
+	 * pending.
+	 */
+	suspend fun TestScope.signWithRenewalOffer(saved: OperationResult<Unit>): SigningViewModel {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
+			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
+		)
+		coEvery { configRepository.saveConfig(any()) } returns saved
+		coEvery { signingRepository.listAvailableCertificates(false) } returns
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+		coEvery { signingRepository.signDocument(any()) } returns
+				SigningResult(
+					outputBytes = ByteArray(0),
+					outputName = "test-signed.pdf",
+					signatureId = "sig-1",
+					signatureLevel = "PAdES-BASELINE-LTA",
+				).right()
+		val vm = SigningViewModel(
+			signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService,
+			RenewalJobAssigner(configRepository), ioDispatcher = testDispatcher,
+		)
+		vm.open(sampleDoc())
+		advanceUntilIdle()
+		vm.updateState { it.copy(selectedAlias = "test-cert", addToRenewalJob = true) }
+		vm.sign()
+		advanceUntilIdle()
+		vm.completeSave(SaveOutcome.Saved(signedPath))
+		advanceUntilIdle()
+		vm.pendingRenewalOffer.value.shouldNotBeNull()
+		return vm
+	}
+
+	test("the renewal offer shows a job as assigned once the configuration is saved") {
+		runTest(testDispatcher) {
+			val assigning = signWithRenewalOffer(saved = Unit.right())
+			assigning.createAndAssignJob(RenewalJob(name = "nightly", globs = listOf(signedPath)))
+			advanceUntilIdle()
+			assigning.pendingRenewalOffer.value.shouldNotBeNull().error shouldBe
+				RenewalOfferError.JobAlreadyExists("nightly")
+			assigning.assignToExistingJob("nightly")
+			val creating = signWithRenewalOffer(saved = Unit.right())
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(signedPath)))
+			advanceUntilIdle()
+
+			for ((vm, jobName) in listOf(assigning to "nightly", creating to "weekly")) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.assignedJobName shouldBe jobName
+				offer.error.shouldBeNull()
+			}
+		}
+	}
+
+	test("the renewal offer says why the configuration was not saved and shows no job as assigned") {
+		runTest(testDispatcher) {
+			val readOnly =
+				RenewalOfferError.SaveFailed(LocalizableText.of(MessageKey.CONFIG_READ_ONLY, "/cfg/config.json"))
+			val assigning = signWithRenewalOffer(saved = ConfigurationError.readOnly("/cfg/config.json").left())
+			assigning.assignToExistingJob("nightly")
+			val creating = signWithRenewalOffer(saved = ConfigurationError.readOnly("/cfg/config.json").left())
+			creating.createAndAssignJob(RenewalJob(name = "weekly", globs = listOf(signedPath)))
+			advanceUntilIdle()
+
+			for (vm in listOf(assigning, creating)) {
+				val offer = vm.pendingRenewalOffer.value.shouldNotBeNull()
+				offer.error shouldBe readOnly
+				offer.assignedJobName.shouldBeNull()
+			}
 		}
 	}
 
