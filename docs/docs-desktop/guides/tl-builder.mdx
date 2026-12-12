@@ -94,10 +94,10 @@ the signed file with its signing certificate under
 
 ## 4. Compile
 
-Click **Compile & Save** and choose where to write the Trusted List XML in the **Save As**
-dialog (pre-filled with the list name). The compiler validates all required fields and writes
-the file. On success, the dialog shows the output path and — when registration is enabled — the
-resulting trusted list entry that was added.
+Click **Compile & Save**. The builder first checks that every required field is filled in, and
+only then asks where to write the Trusted List XML in the **Save As** dialog (pre-filled with the
+list name); the compiler then writes the file. On success, the dialog shows the output path and —
+when registration is enabled — the resulting trusted list entry that was added.
 
 Two fields are filled in for you and are not shown in the dialog: the status determination approach
 is set to `http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropriate`, the generic approach
@@ -106,7 +106,7 @@ information period is set to `65535` days, the value EU trusted lists carry.
 
 ### Errors
 
-If validation fails (e.g., a required field is empty or a certificate file cannot be read),
-the error message is displayed inline in the form — naming the missing field, and the provider it
-belongs to when it is one of theirs. Compilation errors show a detailed message with optional
-technical details.
+If a required field is empty, no **Save As** dialog opens: the message appears beside
+**Compile & Save**, wherever the form is scrolled, naming the missing field, and the provider it
+belongs to when it is one of theirs. Compilation errors, such as a certificate file that cannot
+be read, show a detailed message with optional technical details.

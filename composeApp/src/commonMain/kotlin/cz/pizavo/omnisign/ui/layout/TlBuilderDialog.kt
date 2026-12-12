@@ -155,15 +155,6 @@ private fun TlBuilderFormContent(
 		contentPadding = PaddingValues(24.dp),
 		verticalArrangement = Arrangement.spacedBy(4.dp),
 	) {
-		if (state.error != null) {
-			Text(
-				text = state.error.resolve(),
-				style = LumoTheme.typography.body2,
-				color = LumoTheme.colors.error,
-			)
-			Spacer(modifier = Modifier.height(8.dp))
-		}
-
 		Text(text = stringResource(Res.string.tlbuilder_scheme_information), style = LumoTheme.typography.h4)
 		Spacer(modifier = Modifier.height(4.dp))
 
@@ -798,7 +789,9 @@ private fun TlBuilderSuccessContent(state: TlBuilderDialogState.Success) {
 }
 
 /**
- * Footer with Cancel / Compile & Save / Close buttons.
+ * Footer with Cancel / Compile & Save / Close buttons. While the form is edited, it also shows
+ * why the last Compile & Save refused the form, beside the buttons, so the reason is in view
+ * however far the form above is scrolled.
  */
 @Composable
 private fun TlBuilderFooter(
@@ -811,9 +804,18 @@ private fun TlBuilderFooter(
 			.fillMaxWidth()
 			.padding(horizontal = 16.dp, vertical = 10.dp),
 		horizontalArrangement = Arrangement.spacedBy(8.dp, alignment = Alignment.End),
+		verticalAlignment = Alignment.CenterVertically,
 	) {
 		when (state) {
 			is TlBuilderDialogState.Editing -> {
+				state.error?.let { error ->
+					Text(
+						text = error.resolve(),
+						style = LumoTheme.typography.body2,
+						color = LumoTheme.colors.error,
+						modifier = Modifier.weight(1f),
+					)
+				}
 				Button(
 					text = stringResource(Res.string.action_cancel),
 					variant = ButtonVariant.SecondaryOutlined,

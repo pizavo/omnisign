@@ -629,13 +629,12 @@ fun IslandLayout(
 						},
 						onCompile = {
 							(tlBuilderState as? TlBuilderDialogState.Editing)?.let { editing ->
-								scope.launch {
-									val path = chooseSaveDestination(
+								tlBuilderViewModel?.compileToChosenFile {
+									chooseSaveDestination(
 										suggestedName = editing.name.ifBlank { "trusted-list" },
 										extension = "xml",
 										initialDirectory = editing.outputDirectory.ifBlank { null },
 									)
-									if (path != null) tlBuilderViewModel?.compile(path)
 								}
 							}
 						},
