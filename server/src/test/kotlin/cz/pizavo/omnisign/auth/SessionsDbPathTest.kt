@@ -165,6 +165,7 @@ class SessionsDbPathTest : FunSpec({
             val failure = shouldThrow<IllegalStateException> { restrictSessionsDbToOwner(dbFile) }
 
             failure.message shouldContain "Cannot keep $dbFile, the sessions database, to the server's account"
+            failure.message shouldContain "point the $SESSIONS_DB_FILE_PROPERTY system property at a file"
             failure.cause.shouldBeInstanceOf<IOException>()
         }
     }
