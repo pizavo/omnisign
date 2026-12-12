@@ -190,6 +190,12 @@ class SigningViewModel(
 	 */
 	private var sessionJob: Job = SupervisorJob(viewModelScope.coroutineContext.job)
 
+	/**
+	 * Tokens whose unlock is still in flight: [unlockToken] asks for the PIN of each at most once at a
+	 * time, so that a second click on a token's Unlock does not queue a second prompt for it.
+	 */
+	private val unlocking = mutableSetOf<String>()
+
 	init {
 		tokenService?.let { service ->
 			viewModelScope.launch {
@@ -351,10 +357,15 @@ class SigningViewModel(
 	 * The result reaches only the session that asked for it: when [open] or [dismiss] ends that
 	 * session first, it is dropped, even when the token's login could not be interrupted.
 	 *
+	 * A second request for a token whose unlock is still in flight, as from a second click on its
+	 * Unlock, is ignored, so that its PIN is asked for once; another token's unlock goes ahead, its
+	 * PIN asked for once the prompt shown is answered.
+	 *
 	 * @param tokenId Stable identifier of the token to unlock.
 	 */
 	fun unlockToken(tokenId: String) {
 		if (_state.value !is SigningDialogState.Ready) return
+		if (!unlocking.add(tokenId)) return
 		launchInSession {
 			withContext(ioDispatcher) { unlockTokenUseCase(tokenId) }.fold(
 				ifLeft = { error ->
@@ -389,7 +400,7 @@ class SigningViewModel(
 					}
 				},
 			)
-		}
+		}.invokeOnCompletion { unlocking -= tokenId }
 	}
 
 	/**
@@ -663,10 +674,11 @@ class SigningViewModel(
 	/**
 	 * Launch [block] on the ViewModel's scope as work of the current dialog session, so that
 	 * [endSession] cancels it with the rest of the session.
+	 *
+	 * @return The job that runs [block].
 	 */
-	private fun launchInSession(block: suspend CoroutineScope.() -> Unit) {
+	private fun launchInSession(block: suspend CoroutineScope.() -> Unit): Job =
 		viewModelScope.launch(sessionJob, block = block)
-	}
 
 	/**
 	 * Add the output file as a glob pattern to an existing renewal job.

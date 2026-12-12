@@ -415,6 +415,70 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("a second unlock of a token still being unlocked is ignored, and one after it ends goes ahead") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			var unlocks = 0
+			val lockedToken = LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(
+						certificates = listOf(sampleCert),
+						lockedTokens = listOf(lockedToken),
+					).right()
+			coEvery { signingRepository.unlockToken("pkcs11-1") } coAnswers {
+				unlocks++
+				gate.await()
+				SigningError.TokenAccessError(text = LocalizableText.Literal("Wrong PIN")).left()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+			unlocks shouldBe 1
+
+			gate.complete(Unit)
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			unlocks shouldBe 2
+		}
+	}
+
+	test("an unlock of another token goes ahead while one is still in flight") {
+		runTest(testDispatcher) {
+			val gate = CompletableDeferred<Unit>()
+			val unlocked = mutableListOf<String>()
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(
+						certificates = listOf(sampleCert),
+						lockedTokens = listOf(
+							LockedTokenInfo(tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11"),
+							LockedTokenInfo(tokenId = "pkcs11-2", tokenName = "USB Token", tokenTypeName = "PKCS11"),
+						),
+					).right()
+			coEvery { signingRepository.unlockToken(any()) } coAnswers {
+				unlocked += firstArg<String>()
+				gate.await()
+				SigningError.TokenAccessError(text = LocalizableText.Literal("Wrong PIN")).left()
+			}
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.unlockToken("pkcs11-1")
+			vm.unlockToken("pkcs11-2")
+			advanceUntilIdle()
+
+			unlocked shouldBe listOf("pkcs11-1", "pkcs11-2")
+			gate.complete(Unit)
+			advanceUntilIdle()
+		}
+	}
+
 	test("an unlock or import a closed session asked for cannot change the one that follows") {
 		runTest(testDispatcher) {
 			val gate = CompletableDeferred<Unit>()

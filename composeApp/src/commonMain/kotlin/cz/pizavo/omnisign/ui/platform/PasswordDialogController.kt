@@ -5,10 +5,13 @@ import kotlinx.coroutines.flow.StateFlow
 /**
  * Pending password request exposed to the Compose UI layer.
  *
+ * Each request is its own: two with the same prompt and title are not equal, so that each is shown in a
+ * dialog of its own and its answer reaches it alone.
+ *
  * @property prompt Message shown to the user describing what the password is for.
  * @property title Dialog title text.
  */
-data class PasswordDialogRequest(
+class PasswordDialogRequest(
 	val prompt: String,
 	val title: String,
 )
@@ -17,8 +20,8 @@ data class PasswordDialogRequest(
  * Platform-agnostic controller for the password dialog.
  *
  * The Compose UI observes [request] and renders a [cz.pizavo.omnisign.ui.layout.PasswordDialog]
- * when non-null. On confirmation or cancellation the UI calls [complete] to dismiss
- * the dialog and unblock the background thread that initiated the request.
+ * when non-null. On confirmation or cancellation the UI calls [complete] with the request it shows
+ * to dismiss the dialog and unblock the background thread that initiated the request.
  *
  * The JVM implementation (`ComposePasswordCallback`)
  * bridges this to the blocking [cz.pizavo.omnisign.platform.PasswordCallback] interface
@@ -36,10 +39,12 @@ interface PasswordDialogController {
 	val request: StateFlow<PasswordDialogRequest?>
 
 	/**
-	 * Complete the current password request.
+	 * Complete [request], if it is the request pending; an answer to a request already answered, as
+	 * from a second click on its dialog, is dropped.
 	 *
+	 * @param request The request the answer was given for.
 	 * @param password The password entered by the user, or `null` to signal cancellation.
 	 */
-	fun complete(password: String?)
+	fun complete(request: PasswordDialogRequest, password: String?)
 }
 

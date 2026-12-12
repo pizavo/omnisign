@@ -643,12 +643,7 @@ fun IslandLayout(
 				}
 				
 				passwordRequest?.let { req ->
-					PasswordDialog(
-						title = req.title,
-						prompt = req.prompt,
-						onConfirm = { passwordController?.complete(it) },
-						onCancel = { passwordController?.complete(null) },
-					)
+					PasswordPrompt(request = req, controller = passwordController)
 				}
 				
 				BoxWithConstraints(
