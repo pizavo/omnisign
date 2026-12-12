@@ -9,7 +9,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
-import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.port.RenewalActivityProbe
@@ -387,16 +386,7 @@ fun IslandLayout(
 	val activeProfileName = profileState.activeProfile
 	val trustedCertAdder = remember(trustStore, activeProfileName) {
 		trustStore?.takeIf { !it.readOnly }?.let { store ->
-			TrustedCertificateAdder(activeProfileName = activeProfileName) { der, toActiveProfile, type ->
-				withContext(Dispatchers.Default) {
-					store.add(
-						scope = TrustScope.of(if (toActiveProfile) activeProfileName else null),
-						certBytes = der,
-						type = type,
-						source = "validation report",
-					).fold(ifLeft = { it.message }, ifRight = { null })
-				}
-			}
+			TrustedCertificateAdder(activeProfileName = activeProfileName, store = store)
 		}
 	}
 

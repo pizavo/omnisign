@@ -59,6 +59,7 @@ import cz.pizavo.omnisign.lumo.components.VerticalDivider
 import cz.pizavo.omnisign.lumo.components.rememberTooltipState
 import cz.pizavo.omnisign.ui.model.CertificateExportFormat
 import cz.pizavo.omnisign.ui.model.localized
+import cz.pizavo.omnisign.ui.model.toToastText
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
 import cz.pizavo.omnisign.ui.platform.chooseSaveDestination
 import cz.pizavo.omnisign.ui.platform.writeBytesToPath
@@ -577,9 +578,10 @@ private fun localizedCertLabel(label: String): String {
 /**
  * Header control that adds the selected certificate ([der]) to the trust store via [adder] with the
  * given [trustRole]. With no profile selected it commits straight to the global scope on click; with
- * a profile selected it opens a small menu to choose Global or that profile. The outcome is reported
- * with a toast. Hidden entirely when no [TrustedCertificateAdder] is provided (e.g. platforms without
- * a trust store).
+ * a profile selected it opens a small menu to choose Global or that profile. A toast says what was
+ * done: added, left as it was because the certificate is already trusted there, or made trusted for
+ * any role because it was trusted for the other one; or why it failed. Hidden entirely when no
+ * [TrustedCertificateAdder] is provided (e.g. platforms without a trust store).
  */
 @Composable
 private fun CertificateTrustButton(
@@ -594,10 +596,7 @@ private fun CertificateTrustButton(
     fun commit(toActiveProfile: Boolean) {
         expanded = false
         scope.launch {
-            val error = adder.add(der, toActiveProfile, trustRole)
-            toast?.show(
-                ToastMessage(if (error == null) ToastText.Resource(Res.string.certdetails_trust_success) else ToastText.Resource(Res.string.certdetails_trust_failed, listOf(error))),
-            )
+            toast?.show(ToastMessage(adder.add(der, toActiveProfile, trustRole).toToastText()))
         }
     }
 

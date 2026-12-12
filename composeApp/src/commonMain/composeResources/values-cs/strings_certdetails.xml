@@ -7,6 +7,7 @@
 	<string name="certdetails_trusted_label">Důvěryhodný</string>
 	<string name="certdetails_trust_success">Přidáno mezi důvěryhodné certifikáty.</string>
 	<string name="certdetails_trust_failed">Nelze přidat: %1$s</string>
+	<string name="certdetails_trust_widened">Již důvěryhodný jako %1$s; nyní důvěryhodný jako ANY.</string>
 	<string name="certdetails_trust_add_tooltip">Přidat mezi důvěryhodné certifikáty</string>
 	<string name="certdetails_scope_global">Globální</string>
 	<string name="certdetails_trusted_via_anchor">Kotva důvěry, důvěryhodný prostřednictvím %1$s</string>
