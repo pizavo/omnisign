@@ -342,6 +342,77 @@ class TlBuilderViewModelTest : FunSpec({
 		error.content shouldBe ErrorMessage.CompilerUnavailable
 	}
 
+	test("a failed compilation keeps the form, and Back to form returns to it as it was") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns ConfigurationError.SaveFailed(
+				LocalizableText.Literal("Write failed")
+			).left()
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			val form = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
+			vm.compile(outPath)
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>().form shouldBe form
+			vm.backToForm()
+
+			vm.state.value shouldBe form
+		}
+	}
+
+	test("Back to form returns to the form without the reason an earlier refusal gave, which no longer applies") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns ConfigurationError.SaveFailed(
+				LocalizableText.Literal("Write failed")
+			).left()
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState() }
+			vm.addTsp()
+			vm.compile(outPath)
+			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>().error shouldBe
+				TlValidationError.TspNameRequired(2)
+			vm.removeTsp(1)
+			val form = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
+
+			vm.compile(outPath)
+			advanceUntilIdle()
+			vm.backToForm()
+
+			vm.state.value shouldBe form.copy(error = null)
+		}
+	}
+
+	test("Back to form leaves an error without a form, and every other state, as it is") {
+		runTest(testDispatcher) {
+			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()
+			val unavailable = TlBuilderViewModel(compilerPort = null, testDispatcher)
+			unavailable.open {}
+			unavailable.updateState { validEditingState() }
+			unavailable.compile(outPath)
+			val error = unavailable.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>()
+			error.form.shouldBeNull()
+			unavailable.backToForm()
+			unavailable.state.value shouldBe error
+
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.backToForm()
+			vm.state.value shouldBe TlBuilderDialogState.Idle
+			vm.open {}
+			vm.updateState { validEditingState() }
+			val form = vm.state.value
+			vm.backToForm()
+			vm.state.value shouldBe form
+			vm.compile(outPath)
+			advanceUntilIdle()
+			val success = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Success>()
+			vm.backToForm()
+			vm.state.value shouldBe success
+		}
+	}
+
 	test("a list compiled for registration is added once, through the function the builder was opened with") {
 		runTest(testDispatcher) {
 			every { compilerPort.compileTo(any(), any()) } returns writtenUri.right()

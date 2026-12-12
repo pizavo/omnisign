@@ -34,6 +34,7 @@
 	<string name="tlbuilder_registered_as_label">Zaregistrované ako:</string>
 	<string name="tlbuilder_not_registered">Nezaregistrované – môžete ho zaregistrovať manuálne neskôr.</string>
 	<string name="tlbuilder_compile_and_save">Zostaviť a uložiť</string>
+	<string name="tlbuilder_back_to_form">Späť na formulár</string>
 	<string name="tlbuilder_validation_name">Názov je povinný.</string>
 	<string name="tlbuilder_validation_territory">Kód územia je povinný.</string>
 	<string name="tlbuilder_validation_scheme_operator">Názov prevádzkovateľa schémy je povinný.</string>
