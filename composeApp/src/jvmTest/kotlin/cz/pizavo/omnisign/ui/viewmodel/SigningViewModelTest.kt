@@ -1296,6 +1296,88 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("the best certificate of an imported file is selected, not the one heading the list") {
+		runTest(testDispatcher) {
+			val cardCert = sampleCert.copy(alias = "card-cert", tokenType = "PKCS11", isQualified = true, isQscd = true)
+			val olderFileCert = sampleCert.copy(alias = "older-file-cert", subjectDN = "CN=Older", tokenType = "FILE")
+			val newerFileCert = olderFileCert.copy(
+				alias = "newer-file-cert",
+				subjectDN = "CN=Newer",
+				validTo = Instant.parse("2029-01-01T00:00:00Z"),
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(cardCert)).right()
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/cert.p12") } returns
+					listOf(olderFileCert, newerFileCert).right()
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias.shouldBeNull()
+
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates.map { it.alias } shouldBe listOf("card-cert", "newer-file-cert", "older-file-cert")
+			state.selectedAlias shouldBe "newer-file-cert"
+		}
+	}
+
+	test("an imported file's certificate is selected in place of the one selected before") {
+		runTest(testDispatcher) {
+			val fileCert = sampleCert.copy(alias = "file-cert", subjectDN = "CN=File", tokenType = "FILE")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/cert.p12") } returns listOf(fileCert).right()
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().selectedAlias shouldBe "file-cert"
+		}
+	}
+
+	test("a failed import's warning gives way to the next import of the same file, and stays for another file") {
+		runTest(testDispatcher) {
+			val wrongPassword: OperationResult<List<AvailableCertificateInfo>> =
+				SigningError.TokenAccessError(text = LocalizableText.Literal("Wrong password")).left()
+			val cancelled: OperationResult<List<AvailableCertificateInfo>> =
+				SigningError.TokenAccessError(text = LocalizableText.Literal("Password cancelled")).left()
+			val fileCert = sampleCert.copy(alias = "file-cert", subjectDN = "CN=File", tokenType = "FILE")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/other.p12") } returns
+					SigningError.TokenAccessError(text = LocalizableText.Literal("Not a keystore")).left()
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/cert.p12") } returnsMany
+					listOf(wrongPassword, cancelled, listOf(fileCert).right())
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			vm.loadPkcs12File("/tmp/other.p12")
+			advanceUntilIdle()
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>().tokenWarnings
+				.map { it.tokenName to it.message.english() } shouldBe
+				listOf("other.p12" to "Not a keystore", "cert.p12" to "Password cancelled")
+
+			vm.loadPkcs12File("/tmp/cert.p12")
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.tokenWarnings.map { it.message.english() } shouldBe listOf("Not a keystore")
+			state.selectedAlias shouldBe "file-cert"
+		}
+	}
+
 	test("sign signs a certificate imported from a file from that file, though another file was imported after it") {
 		runTest(testDispatcher) {
 			coEvery { signingRepository.listAvailableCertificates(false) } returns
