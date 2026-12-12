@@ -1,10 +1,15 @@
 package cz.pizavo.omnisign.ui.layout
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -21,7 +26,8 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * UI tests for [SettingsDialog]: a trusted list the Trusted List builder compiles from Settings is
- * staged into the global trusted lists being edited, as one added with the add form is.
+ * staged into the global trusted lists being edited, as one added with the add form is, and the form
+ * is view-only while the configuration is still being read.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -55,5 +61,39 @@ class SettingsDialogTest : FunSpec({
 		}
 
 		staged.customTrustedLists shouldBe listOf(kept, built)
+	}
+
+	test("while the configuration is read, no toggle of the form can be changed") {
+		val uriHandler = object : UriHandler {
+			/** Open nothing: a test never leaves the dialog. */
+			override fun openUri(uri: String) = Unit
+		}
+
+		/** The number of toggles in the Signing defaults that can be changed, while [loading] or once loaded. */
+		fun changeableToggles(loading: Boolean): Int {
+			var count = 0
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+						LumoTheme {
+							SettingsDialog(
+								state = GlobalConfigEditState(),
+								hasChanges = false,
+								onFieldChange = {},
+								onSave = {},
+								onDismiss = {},
+								initialCategory = SettingsCategory.SigningDefaults,
+								loading = loading,
+							)
+						}
+					}
+				}
+				count = onAllNodes(isToggleable() and isEnabled()).fetchSemanticsNodes().size
+			}
+			return count
+		}
+
+		changeableToggles(loading = true) shouldBe 0
+		(changeableToggles(loading = false) > 0) shouldBe true
 	}
 })

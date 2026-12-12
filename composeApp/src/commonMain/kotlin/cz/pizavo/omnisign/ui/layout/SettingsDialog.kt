@@ -107,6 +107,9 @@ private const val MaxTimeoutDigits = 9
  *   and date format are client-owned runtime UI preferences, not server config — and the Save button
  *   is hidden only while there are no pending changes, so those preferences remain savable. Used by
  *   the web target, whose configuration is server-owned.
+ * @param loading When `true`, the configuration is still being read: the settings render view-only, as
+ *   [readOnly] renders them, so that nothing typed is lost to the values the read brings, while the
+ *   navigation, the Backup panel and the **Language & Region** panel stay as they are.
  * @param onStageTrustedCert Called with the picked certificate bytes, type, and source path to stage
  *   a global-scope trusted-certificate addition. The certificate is parsed and deduplicated by the
  *   ViewModel before it is staged; the change is committed to the store on Save.
@@ -137,6 +140,7 @@ fun SettingsDialog(
 	onImportConfig: () -> Unit = {},
 	backupEnabled: Boolean = false,
 	readOnly: Boolean = false,
+	loading: Boolean = false,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 	languageTag: String? = null,
 	dateFormat: DateFormat = DateFormat.SYSTEM,
@@ -177,7 +181,7 @@ fun SettingsDialog(
 				
 				VerticalDivider()
 				
-				CompositionLocalProvider(LocalReadOnly provides readOnly) {
+				CompositionLocalProvider(LocalReadOnly provides (readOnly || loading)) {
 					SettingsContentPanel(
 						category = selectedCategory,
 						state = state,

@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -27,6 +28,7 @@ import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.SettingsError
+import cz.pizavo.omnisign.ui.model.TrustedCertAddError
 import kotlin.time.Instant
 import cz.pizavo.omnisign.ui.platform.ReadOutcome
 import cz.pizavo.omnisign.ui.platform.SaveOutcome
@@ -41,11 +43,14 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
@@ -158,6 +163,298 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldNotBeNull()
+        }
+    }
+
+    test("load drops the edits of a dialog closed unsaved and offers nothing to save until it has read") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+            advanceUntilIdle()
+            vm.hasChanges.value shouldBe true
+
+            val read = CompletableDeferred<OperationResult<AppConfig>>()
+            coEvery { configRepository.loadConfig() } coAnswers { read.await() }
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value shouldBe GlobalConfigEditState(trustedCertsAvailable = false)
+            vm.hasChanges.value shouldBe false
+            vm.loaded.value shouldBe false
+
+            read.complete(baseConfig.right())
+            advanceUntilIdle()
+
+            vm.state.value.defaultHashAlgorithm shouldBe HashAlgorithm.SHA256
+            vm.hasChanges.value shouldBe false
+            vm.loaded.value shouldBe true
+        }
+    }
+
+    test("a load that fails keeps nothing of a dialog closed unsaved and offers nothing to save") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+            coEvery { configRepository.loadConfig() } returns
+                ConfigurationError.InvalidConfiguration(LocalizableText.Literal("corrupt file")).left()
+
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.error.shouldNotBeNull()
+            vm.state.value.copy(error = null) shouldBe GlobalConfigEditState(trustedCertsAvailable = false)
+            vm.hasChanges.value shouldBe false
+            vm.loaded.value shouldBe false
+        }
+    }
+
+    test("a load still reading cannot replace what a later load read") {
+        runTest(testDispatcher) {
+            val older = CompletableDeferred<OperationResult<AppConfig>>()
+            coEvery { configRepository.loadConfig() } coAnswers { older.await() }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            val newer = baseConfig.copy(global = baseGlobal.copy(defaultHashAlgorithm = HashAlgorithm.SHA384))
+            coEvery { configRepository.loadConfig() } returns newer.right()
+            vm.load()
+            advanceUntilIdle()
+
+            older.complete(baseConfig.right())
+            advanceUntilIdle()
+
+            vm.state.value.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+            vm.loaded.value shouldBe true
+        }
+    }
+
+    test("until the configuration is read, the form keeps the sections the platform offers") {
+        runTest(testDispatcher) {
+            val read = CompletableDeferred<OperationResult<AppConfig>>()
+            coEvery { configRepository.loadConfig() } coAnswers { read.await() }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, trustStore = mockk(relaxed = true),
+                isLinuxDesktop = true, ioDispatcher = testDispatcher,
+            )
+            val blank = GlobalConfigEditState(trustedCertsAvailable = true, showNativeTitleBarOption = true)
+            vm.state.value shouldBe blank
+
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value shouldBe blank
+            read.cancel()
+        }
+    }
+
+    test("a save still running as the dialog opens again leaves its form alone, which then shows what it wrote") {
+        runTest(testDispatcher) {
+            var stored = baseConfig
+            var reads = 0
+            val saveRead = CompletableDeferred<Unit>()
+            val reopenRead = CompletableDeferred<Unit>()
+            coEvery { configRepository.loadConfig() } coAnswers {
+                val read = stored
+                when (++reads) {
+                    2 -> withContext(NonCancellable) { saveRead.await() }
+                    3 -> reopenRead.await()
+                }
+                read.right()
+            }
+            coEvery { configRepository.getCurrentConfig() } coAnswers { stored }
+            coEvery { configRepository.saveConfig(any()) } coAnswers {
+                stored = firstArg()
+                Unit.right()
+            }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+            var successes = 0
+            vm.save(onSuccess = { successes++ })
+            advanceUntilIdle()
+
+            vm.load()
+            advanceUntilIdle()
+            saveRead.complete(Unit)
+            advanceUntilIdle()
+
+            stored.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+            vm.state.value shouldBe GlobalConfigEditState(trustedCertsAvailable = false)
+            vm.loaded.value shouldBe false
+            vm.hasChanges.value shouldBe false
+            vm.save()
+            advanceUntilIdle()
+            stored.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+
+            reopenRead.complete(Unit)
+            advanceUntilIdle()
+
+            vm.state.value.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+            vm.loaded.value shouldBe true
+            vm.hasChanges.value shouldBe false
+            successes shouldBe 0
+        }
+    }
+
+    test("a certificate still being read as the dialog opens again is not staged in its form") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val inspected = CompletableDeferred<Unit>()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            coEvery { trustStore.inspect(any()) } coAnswers {
+                withContext(NonCancellable) { inspected.await() }
+                TrustedCertificate(
+                    fingerprint = "sha256-new",
+                    subjectDN = "CN=new",
+                    notBefore = Instant.parse("2024-01-01T00:00:00Z"),
+                    notAfter = Instant.parse("2030-01-01T00:00:00Z"),
+                    type = TrustedCertificateType.CA,
+                ).right()
+            }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.stageGlobalTrustedCert(byteArrayOf(1, 2, 3), TrustedCertificateType.CA, "ca.pem")
+            advanceUntilIdle()
+
+            vm.load()
+            advanceUntilIdle()
+            inspected.complete(Unit)
+            advanceUntilIdle()
+
+            vm.state.value.pendingTrustedCertAdds.shouldBeEmpty()
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a certificate found unreadable once the dialog is opened again shows no error in it") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val inspected = CompletableDeferred<Unit>()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            coEvery { trustStore.inspect(any()) } coAnswers {
+                withContext(NonCancellable) { inspected.await() }
+                TrustStoreError.parseFailed("Not a certificate").left()
+            }
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.stageGlobalTrustedCert(byteArrayOf(1, 2, 3), TrustedCertificateType.CA, "ca.pem")
+            advanceUntilIdle()
+
+            vm.load()
+            advanceUntilIdle()
+            inspected.complete(Unit)
+            advanceUntilIdle()
+
+            vm.state.value.trustedCertAddError.shouldBeNull()
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("a save that fails once the dialog is opened again leaves the reopened form alone") {
+        for (certificatesFail in listOf(false, true)) {
+            runTest(testDispatcher) {
+                val trustStore: TrustStore = mockk()
+                val writeFailure = ConfigurationError.saveFailed("The disk is full")
+                val storeFailure = TrustStoreError.storageFailed("Access is denied")
+                var reads = 0
+                val saveRead = CompletableDeferred<Unit>()
+                val reopenRead = CompletableDeferred<Unit>()
+                coEvery { configRepository.loadConfig() } coAnswers {
+                    when (++reads) {
+                        2 -> withContext(NonCancellable) { saveRead.await() }
+                        3 -> reopenRead.await()
+                    }
+                    baseConfig.right()
+                }
+                coEvery { configRepository.getCurrentConfig() } returns baseConfig
+                coEvery { configRepository.saveConfig(any()) } returns
+                    if (certificatesFail) Unit.right() else writeFailure.left()
+                coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+                coEvery { trustStore.add(TrustScope.Global, any(), any(), any()) } returns storeFailure.left()
+                val staged = PendingTrustedCert(
+                    source = "ca.pem",
+                    type = TrustedCertificateType.CA,
+                    bytes = byteArrayOf(1, 2, 3),
+                    fingerprint = "sha256-new",
+                    subjectDN = "CN=new",
+                    notAfter = Instant.parse("2030-01-01T00:00:00Z"),
+                )
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore,
+                    ioDispatcher = testDispatcher, trustStore = trustStore,
+                )
+                vm.load()
+                advanceUntilIdle()
+                vm.updateState {
+                    it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512, pendingTrustedCertAdds = listOf(staged))
+                }
+                vm.save()
+                advanceUntilIdle()
+
+                vm.load()
+                advanceUntilIdle()
+                saveRead.complete(Unit)
+                advanceUntilIdle()
+
+                coVerify(exactly = if (certificatesFail) 1 else 0) {
+                    trustStore.add(TrustScope.Global, any(), any(), any())
+                }
+                vm.state.value shouldBe GlobalConfigEditState(trustedCertsAvailable = true)
+
+                reopenRead.complete(Unit)
+                advanceUntilIdle()
+
+                vm.state.value.error.shouldBeNull()
+                vm.loaded.value shouldBe true
+                vm.hasChanges.value shouldBe false
+            }
+        }
+    }
+
+    test("a certificate that cannot be read is not staged, and the form says why") {
+        runTest(testDispatcher) {
+            val trustStore: TrustStore = mockk()
+            val failure = TrustStoreError.parseFailed("Not a certificate")
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+            coEvery { trustStore.inspect(any()) } returns failure.left()
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore,
+                ioDispatcher = testDispatcher, trustStore = trustStore,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.stageGlobalTrustedCert(byteArrayOf(1, 2, 3), TrustedCertificateType.CA, "ca.pem")
+            advanceUntilIdle()
+
+            vm.state.value.pendingTrustedCertAdds.shouldBeEmpty()
+            vm.state.value.trustedCertAddError shouldBe TrustedCertAddError.Domain(failure.text)
         }
     }
 
@@ -606,6 +903,13 @@ class SettingsViewModelTest : FunSpec({
             val keyringDispatcher = StandardTestDispatcher(TestCoroutineScheduler())
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = keyringDispatcher)
+            vm.load()
+            repeat(10) {
+                advanceUntilIdle()
+                keyringDispatcher.scheduler.advanceUntilIdle()
+            }
+            advanceUntilIdle()
+            vm.loaded.value shouldBe true
             vm.updateState {
                 it.copy(
                     timestampEnabled = true,
@@ -1699,6 +2003,7 @@ class SettingsViewModelTest : FunSpec({
 
             vm.state.value.error shouldBe SettingsError.Domain(failure.text)
             vm.state.value.schedulerInstallPending shouldBe true
+            vm.state.value.schedulerInstalled shouldBe false
         }
     }
 

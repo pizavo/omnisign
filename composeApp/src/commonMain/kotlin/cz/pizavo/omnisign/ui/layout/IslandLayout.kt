@@ -184,6 +184,9 @@ fun IslandLayout(
 	val settingsHasChanges by (settingsViewModel?.hasChanges ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(false)
 	}).collectAsState()
+	val settingsLoaded by (settingsViewModel?.loaded ?: remember {
+		kotlinx.coroutines.flow.MutableStateFlow(true)
+	}).collectAsState()
 	val trustedListRefreshing by (settingsViewModel?.trustedListRefreshing ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(false)
 	}).collectAsState()
@@ -291,6 +294,9 @@ fun IslandLayout(
 	val trustedCertsState by (trustedCertsViewModel?.state ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(TrustedCertsPanelState())
 	}).collectAsState()
+	LaunchedEffect(settingsLoaded) {
+		if (settingsLoaded) trustedCertsViewModel?.refresh()
+	}
 	
 	val tlBuilderViewModel: TlBuilderViewModel? = if (isWebPlatform()) null else koinViewModelOrNull { koin ->
 		TlBuilderViewModel(koin.getOrNull<TrustedListCompilerPort>())
@@ -409,7 +415,6 @@ fun IslandLayout(
 					onOpenFile = { filePickerLauncher.launch() },
 					onOpenSettings = {
 						settingsViewModel?.load()
-						trustedCertsViewModel?.refresh()
 						settingsLanguageBaseline = languageTag
 						settingsFormatBaseline = dateFormat
 						showSettingsDialog = true
@@ -483,6 +488,7 @@ fun IslandLayout(
 						},
 						backupEnabled = settingsViewModel?.canBackup == true,
 						readOnly = isWebPlatform(),
+						loading = !settingsLoaded,
 						onStageTrustedCert = { bytes, type, source ->
 							settingsViewModel?.stageGlobalTrustedCert(bytes, type, source)
 						},

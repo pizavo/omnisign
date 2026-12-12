@@ -33,6 +33,7 @@ import cz.pizavo.omnisign.ui.platform.loadUseNativeTitleBar
 import cz.pizavo.omnisign.ui.platform.saveUseNativeTitleBar
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,9 +104,20 @@ class SettingsViewModel(
     private val today: () -> LocalDate = { Clock.System.todayIn(TimeZone.currentSystemDefault()) },
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(GlobalConfigEditState())
+    private val _state = MutableStateFlow(blankEditState())
 
     private val _initialState = MutableStateFlow<GlobalConfigEditState?>(null)
+
+    /**
+     * The run of [load] in flight, cancelled when [load] starts again, so that an older read cannot
+     * replace a newer one. It also marks the dialog session: what a save or a staged certificate
+     * brings reaches the form only while [load] has not started again since, as [updateStateWithin]
+     * checks.
+     */
+    private var loadJob: Job? = null
+
+    /** The run of [save] started last, which [load] waits for, so that it reads what the save wrote. */
+    private var saveJob: Job? = null
 
     /** Observable global config edit state. */
     val state: StateFlow<GlobalConfigEditState> = _state.asStateFlow()
@@ -120,6 +132,15 @@ class SettingsViewModel(
     val hasChanges: StateFlow<Boolean> = combine(_state, _initialState) { current, initial ->
         initial != null && (current.schedulerInstallPending || !current.contentEquals(initial))
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    /**
+     * Whether the edit state holds the configuration as it was last loaded or saved: `false` from the
+     * moment [load] starts until it completes, and for good when it fails. The settings dialog keeps
+     * the form view-only while it is `false`, so that nothing typed into it is lost to the values [load]
+     * brings.
+     */
+    val loaded: StateFlow<Boolean> = _initialState.map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /**
      * `true` while any trusted-list refresh is in flight. Drives the Settings
@@ -162,6 +183,13 @@ class SettingsViewModel(
      * Load the current global configuration from the config store and populate
      * the edit state. Call this when the settings dialog is opened.
      *
+     * The edit state starts over at once, from [blankEditState], so the edits of a dialog closed
+     * without saving are gone, and until the configuration is read, as [loaded] tells, [hasChanges]
+     * stays `false`, with nothing for Save to write. A load still running is cancelled, so that its
+     * older read cannot replace this one's. A save still running, as when the dialog was closed
+     * while it saved, is waited for, so that the configuration read is the one it wrote; it leaves
+     * the form alone, as [save] tells.
+     *
      * When renewal jobs and an executable path for the OS scheduler are configured but the scheduler
      * job is not registered, as after a save that failed to register it in a dialog since closed,
      * the job is marked as [GlobalConfigEditState.schedulerInstallPending], so Save is enabled to
@@ -169,7 +197,12 @@ class SettingsViewModel(
      * Linux without a systemd user instance, since no save could register it there.
      */
     fun load() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        _initialState.value = null
+        _state.value = blankEditState()
+        val runningSave = saveJob
+        loadJob = viewModelScope.launch {
+            runningSave?.join()
             getConfigUseCase().fold(
                 ifLeft = { error ->
                     _state.update { it.copy(error = SettingsError.Domain(error.localizableText())) }
@@ -219,6 +252,17 @@ class SettingsViewModel(
     }
 
     /**
+     * The edit state shown before [load] has read the configuration: every field at its default but
+     * the ones the platform decides, whether trusted certificates can be managed here and whether the
+     * title bar option is offered, so that the dialog keeps its sections while the configuration is
+     * read.
+     */
+    private fun blankEditState(): GlobalConfigEditState = GlobalConfigEditState(
+        trustedCertsAvailable = trustStore != null,
+        showNativeTitleBarOption = isLinuxDesktop,
+    )
+
+    /**
      * Apply a field-level transformation to the current [GlobalConfigEditState].
      *
      * @param transform Function that receives the current edit state and returns the updated one.
@@ -234,7 +278,9 @@ class SettingsViewModel(
      * staged row can show its subject and expiry. If its fingerprint is already trusted in the global
      * scope (in the baseline minus pending removals, or already staged), nothing is staged and an
      * "already trusted" message is surfaced via [GlobalConfigEditState.trustedCertAddError]. A parse
-     * failure surfaces the same way. A no-op when no trust store backend is present.
+     * failure surfaces the same way. A no-op when no trust store backend is present. A certificate
+     * still being read when [load] runs again, as when the dialog is opened again or an archive is
+     * imported, is not staged, nor its failure shown.
      *
      * @param bytes Raw certificate file content (PEM or DER).
      * @param type Trust role to grant when applied.
@@ -242,11 +288,16 @@ class SettingsViewModel(
      */
     fun stageGlobalTrustedCert(bytes: ByteArray, type: TrustedCertificateType, source: String) {
         val store = trustStore ?: return
+        val session = loadJob
         viewModelScope.launch {
             withContext(ioDispatcher) { store.inspect(bytes) }.fold(
-                ifLeft = { error -> _state.update { it.copy(trustedCertAddError = TrustedCertAddError.Domain(error.localizableText())) } },
+                ifLeft = { error ->
+                    updateStateWithin(session) {
+                        it.copy(trustedCertAddError = TrustedCertAddError.Domain(error.localizableText()))
+                    }
+                },
                 ifRight = { parsed ->
-                    _state.update { current ->
+                    updateStateWithin(session) { current ->
                         val trustedFingerprints = current.trustedCertificates
                             .filter { it.fingerprint !in current.pendingTrustedCertRemovals }
                             .map { it.fingerprint } +
@@ -275,10 +326,11 @@ class SettingsViewModel(
     /**
      * Persist the current edit state as the global configuration.
      *
-     * Nothing happens while a save is already running. A field whose value is out of its range, as
-     * [GlobalConfigEditState.invalidFieldError] names it, becomes the error and nothing is saved, and
-     * so does a TSA password to store when the [credentialStore] keeps passwords in memory only, as
-     * the configuration would then name a password that is gone once the application closes.
+     * Nothing happens while a save is already running, nor before [load] has read the configuration,
+     * so that the blank form shown until then is never written. A field whose value is out of its
+     * range, as [GlobalConfigEditState.invalidFieldError] names it, becomes the error and nothing is
+     * saved, and so does a TSA password to store when the [credentialStore] keeps passwords in memory
+     * only, as the configuration would then name a password that is gone once the application closes.
      *
      * Otherwise a newly entered TSA password is stored in the OS credential store first, which can
      * wait for the keyring to be unlocked. The configuration is then read again, so that what the CLI
@@ -291,13 +343,19 @@ class SettingsViewModel(
      * was. A password stored before such a failure stays in the form, and the next save stores it
      * again.
      *
+     * When [load] runs again while the save runs, as when the dialog is opened again or an archive is
+     * imported, the save still writes everything, the OS scheduler job and the staged certificate
+     * changes included, its failures too, but leaves the form [load] reads alone: [load] waits for
+     * the save and reads what it wrote.
+     *
      * @param onSuccess Callback invoked once the configuration, the OS scheduler job and the staged
      *   certificate changes are all saved, so the caller can dismiss the dialog. It is not invoked
-     *   when any of them failed, nor when the form was edited while the save ran.
+     *   when any of them failed, nor when the form was edited while the save ran, nor when [load] ran
+     *   again meanwhile, as when the dialog was opened again, which then stays open.
      */
     fun save(onSuccess: () -> Unit = {}) {
         val current = _state.value
-        if (current.saving) return
+        if (current.saving || _initialState.value == null) return
         val refusal = current.invalidFieldError
             ?: SettingsError.TsaPasswordNotKept.takeIf {
                 current.storesTimestampPassword && credentialStore?.isPersistent == false
@@ -307,16 +365,19 @@ class SettingsViewModel(
             return
         }
         _state.update { it.copy(saving = true, error = null) }
-        viewModelScope.launch {
+        val session = loadJob
+        saveJob = viewModelScope.launch {
             withContext(ioDispatcher) { storeTsaPasswordIfNeeded(current) }
                 .flatMap { getConfigUseCase() }
                 .flatMap { setGlobalConfigUseCase { current.appliedTo(this, today()) } }
                 .flatMap { saveAppLevelConfig(current) }
                 .fold(
                     ifLeft = { error ->
-                        _state.update { it.copy(saving = false, error = SettingsError.Domain(error.localizableText())) }
+                        updateStateWithin(session) {
+                            it.copy(saving = false, error = SettingsError.Domain(error.localizableText()))
+                        }
                     },
-                    ifRight = { finishSave(current, onSuccess) },
+                    ifRight = { finishSave(current, session, onSuccess) },
                 )
         }
     }
@@ -332,9 +393,10 @@ class SettingsViewModel(
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance.
+     * job at all, as on Linux without a systemd user instance. When [load] ran again since
+     * [session], the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
-    private suspend fun finishSave(saved: GlobalConfigEditState, onSuccess: () -> Unit) {
+    private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, installed) = withContext(ioDispatcher) {
             val err = syncScheduler(saved)
             val inst = try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
@@ -355,7 +417,7 @@ class SettingsViewModel(
         }
         val schedulerInstallPending = schedulerError != null && schedulerAvailable()
         if (certError != null) {
-            _state.update {
+            updateStateWithin(session) {
                 it.copy(
                     saving = false,
                     error = SettingsError.Domain(certError.localizableText()),
@@ -383,7 +445,7 @@ class SettingsViewModel(
             pendingTrustedCertRemovals = emptySet(),
             trustedCertAddError = null,
         ).let { if (passwordKept) it.copy(timestampPassword = Sensitive("")) else it }
-        _state.update { live ->
+        val stillOpen = updateStateWithin(session) { live ->
             live.copy(
                 saving = false,
                 error = schedulerError,
@@ -407,8 +469,26 @@ class SettingsViewModel(
                 }
             }
         }
+        if (!stillOpen) return
         _initialState.value = baseline
         if (schedulerError == null && _state.value.contentEquals(baseline)) onSuccess()
+    }
+
+    /**
+     * Apply [transform] to the edit state, unless [load] ran again since [session], the run of it
+     * that read the form a save or a staged certificate started from, as when the dialog was opened
+     * again or an archive imported, so that what they bring after that stays out of the form read
+     * since.
+     *
+     * @return Whether the edit state was updated.
+     */
+    private fun updateStateWithin(
+        session: Job?,
+        transform: (GlobalConfigEditState) -> GlobalConfigEditState,
+    ): Boolean {
+        if (loadJob !== session) return false
+        _state.update(transform)
+        return true
     }
 
     /**
