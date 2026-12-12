@@ -51,5 +51,10 @@ fun VerticalDivider(
 
 object DividerDefaults {
     val Thickness: Dp = 1.dp
-    val color: Color @Composable get() = LumoTheme.colors.surface
+
+    /**
+     * The colour of a divider: the theme's outline, which stands out from the surface of the cards, dialogs and
+     * menus that dividers are drawn on.
+     */
+    val color: Color @Composable get() = LumoTheme.colors.outline
 }
