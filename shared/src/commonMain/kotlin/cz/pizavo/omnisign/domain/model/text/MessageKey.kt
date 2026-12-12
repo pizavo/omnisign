@@ -325,6 +325,9 @@ enum class MessageKey {
 	/** No profile with the requested name exists (arg: profile name). */
 	CONFIG_PROFILE_NOT_FOUND,
 
+	/** A profile with the name a new profile was given exists already (arg: profile name). */
+	CONFIG_PROFILE_EXISTS,
+
 	/** No profile with the requested name was found for a trusted-list operation (arg: profile name). */
 	CONFIG_NO_PROFILE_NAMED,
 

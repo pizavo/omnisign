@@ -52,6 +52,39 @@ class ManageProfileUseCase(
     suspend fun upsert(profile: ProfileConfig): OperationResult<Unit> {
         profile.disabledOverrideError()?.let { return it.left() }
         val current = configRepository.loadConfig().getOrElse { return it.left() }
+        return save(profile, current)
+    }
+
+    /**
+     * Create a profile, refusing a name a stored profile already has.
+     *
+     * Behaves as [upsert] does for a name no stored profile owns. When a stored profile owns the name of
+     * [profile], as its key or as its [ProfileConfig.name] ([ownedProfileScopeNames]), nothing is dropped or
+     * saved and [ConfigurationError.profileExists] is returned, so creating a profile never replaces a stored
+     * one, and every setting it holds, with a new one. [upsert] is the way to replace a profile on purpose.
+     *
+     * @param profile The profile to create.
+     * @return Unit on success, or an error, such as the one naming a stored profile that has the name.
+     */
+    suspend fun create(profile: ProfileConfig): OperationResult<Unit> {
+        profile.disabledOverrideError()?.let { return it.left() }
+        val current = configRepository.loadConfig().getOrElse { return it.left() }
+        if (profile.name in current.profiles.ownedProfileScopeNames()) {
+            return ConfigurationError.profileExists(profile.name).left()
+        }
+        return save(profile, current)
+    }
+
+    /**
+     * Save [profile] into [current] under the profile's name. When no stored profile owns that name, every
+     * trust scope no profile owns is dropped first, as [upsert] describes, and when that fails, nothing is
+     * saved.
+     *
+     * @param profile The profile to save.
+     * @param current The stored configuration, as [ConfigRepository.loadConfig] has just read it.
+     * @return Unit on success or an error.
+     */
+    private suspend fun save(profile: ProfileConfig, current: AppConfig): OperationResult<Unit> {
         val owned = current.profiles.ownedProfileScopeNames()
         if (profile.name !in owned) {
             trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }

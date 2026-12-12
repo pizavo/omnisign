@@ -127,6 +127,84 @@ class ManageProfileUseCaseTest : FunSpec({
 		saved.captured.profiles["p1"]?.hashAlgorithm shouldBe HashAlgorithm.SHA512
 	}
 
+	test("create saves a profile of a new name beside the stored ones") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(profiles = mapOf("home" to profile("home"))).right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.create(profile("work", hash = HashAlgorithm.SHA512)).shouldBeRight()
+
+		saved.captured.profiles.keys shouldBe setOf("home", "work")
+		saved.captured.profiles["work"]?.hashAlgorithm shouldBe HashAlgorithm.SHA512
+	}
+
+	test("create refuses a name a stored profile has, and drops and saves nothing") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(
+			profiles = mapOf("thesis" to profile("thesis", hash = HashAlgorithm.SHA512)),
+		).right()
+
+		useCase.create(profile("thesis")).shouldBeLeft() shouldBe ConfigurationError.profileExists("thesis")
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { trustStore.clearProfileScope(any()) }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("create refuses the name of a profile stored under another key") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(
+			profiles = mapOf("old-key" to profile("thesis")),
+		).right()
+
+		useCase.create(profile("thesis")).shouldBeLeft() shouldBe ConfigurationError.profileExists("thesis")
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("create refuses the key a stored profile is filed under, whatever that profile's name") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(
+			profiles = mapOf("thesis" to profile("other")),
+		).right()
+
+		useCase.create(profile("thesis")).shouldBeLeft() shouldBe ConfigurationError.profileExists("thesis")
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("create of a new name drops every trust scope no profile owns before it saves the profile") {
+		coEvery { configRepository.loadConfig() } returns baseConfig.copy(profiles = mapOf("home" to profile("home"))).right()
+		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+		coEvery { trustStore.scopes() } returns
+			setOf<TrustScope>(TrustScope.Profile("home"), TrustScope.Profile("work")).right()
+		coEvery { trustStore.clearProfileScope(any()) } returns Unit.right()
+
+		useCase.create(profile("work")).shouldBeRight()
+
+		coVerifyOrder {
+			trustStore.clearProfileScope("work")
+			configRepository.saveConfig(match { "work" in it.profiles })
+		}
+		coVerify(exactly = 0) { trustStore.clearProfileScope("home") }
+	}
+
+	test("create drops no trust scope and saves nothing when the stored configuration cannot be read") {
+		val failure = ConfigurationError.loadFailed(details = "config.json is not valid JSON")
+		coEvery { configRepository.loadConfig() } returns failure.left()
+		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+
+		useCase.create(profile("work")).shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("create rejects a profile that disables its own hash algorithm override before reading anything") {
+		val selfDisabling = profile("p1", hash = HashAlgorithm.SHA256, disabledHash = setOf(HashAlgorithm.SHA256))
+
+		useCase.create(selfDisabling).shouldBeLeft()
+
+		coVerify(exactly = 0) { configRepository.loadConfig() }
+	}
+
 	test("upsert rejects profile that disables its own hash algorithm override") {
 		useCase.upsert(
 			profile("bad", hash = HashAlgorithm.SHA384, disabledHash = setOf(HashAlgorithm.SHA384))

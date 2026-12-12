@@ -252,6 +252,8 @@ internal object EnglishMessages {
 				"in the form YYYY-MM-DD, such as 2027-12-31"
 		MessageKey.CONFIG_PROFILE_NOT_FOUND ->
 			"Profile '%1\$s' does not exist"
+		MessageKey.CONFIG_PROFILE_EXISTS ->
+			"Profile '%1\$s' already exists; choose another name or edit that profile"
 		MessageKey.CONFIG_NO_PROFILE_NAMED ->
 			"No profile named '%1\$s' found"
 		MessageKey.CONFIG_TRUSTED_LIST_NOT_FOUND ->

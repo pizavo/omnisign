@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -436,6 +437,27 @@ class ProfileViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.profiles.first().name shouldBe "trimmed"
+        }
+    }
+
+    test("confirmCreate refuses a name a stored profile has, keeps the row open and leaves that profile alone") {
+        runTest(testDispatcher) {
+            val thesis = ProfileConfig(name = "thesis", hashAlgorithm = HashAlgorithm.SHA512)
+            val config = AppConfig(profiles = mapOf("thesis" to thesis))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startCreate()
+            vm.confirmCreate(" thesis ")
+            advanceUntilIdle()
+
+            val state = vm.state.value
+            state.error shouldBe ProfileError.Domain(LocalizableText.of(MessageKey.CONFIG_PROFILE_EXISTS, "thesis"))
+            state.creatingNew shouldBe true
+            state.profiles shouldBe listOf(thesis)
+            coVerify(exactly = 0) { configRepository.saveConfig(any()) }
         }
     }
 

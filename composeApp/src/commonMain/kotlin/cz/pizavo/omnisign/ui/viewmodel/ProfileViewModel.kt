@@ -204,8 +204,9 @@ class ProfileViewModel(
     /**
      * Confirm creation of a new profile with the given [name].
      *
-     * The name must not be blank. On success the creation row is hidden and the
-     * profile list is refreshed.
+     * The name must not be blank, and no stored profile may have it: [ManageProfileUseCase.create] refuses
+     * a name that is taken rather than replace that profile, and its error is shown with the creation row
+     * left open. On success the creation row is hidden and the profile list is refreshed.
      *
      * @param name The name for the new profile.
      */
@@ -216,7 +217,7 @@ class ProfileViewModel(
         }
         viewModelScope.launch {
             val profile = ProfileConfig(name = name.trim())
-            manageProfileUseCase.upsert(profile).fold(
+            manageProfileUseCase.create(profile).fold(
                 ifLeft = { error ->
                     _state.update { it.copy(error = ProfileError.Domain(error.localizableText())) }
                 },
