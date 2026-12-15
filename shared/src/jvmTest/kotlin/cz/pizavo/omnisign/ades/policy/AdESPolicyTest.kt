@@ -5,6 +5,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -40,7 +42,8 @@ import kotlin.time.Instant
  * `YYYY-MM-DD` is passed over with a warning in the log, so DSS never reads it as no date at all.
  * A date is written only where that format reads it back as the same day, whatever the JVM's
  * default time zone. An override of a hash algorithm takes effect under its constant as under the
- * name DSS gives it.
+ * name DSS gives it. An expiry level the constraints leave unset keeps the policy's own, a custom
+ * policy file's above all.
  */
 class AdESPolicyTest : FunSpec({
 	
@@ -165,6 +168,61 @@ class AdESPolicyTest : FunSpec({
 		signatureSuite(policy.load(null, null) as EtsiValidationPolicy)
 			.shouldNotBeNull()
 			.algorithmsExpirationDateAfterUpdateLevel shouldBe Level.WARN
+	}
+	
+	/**
+	 * A policy file holding the default ETSI policy with its algorithm expiry levels set to [level]
+	 * and [levelAfterUpdate] in place of `FAIL` and `WARN`.
+	 */
+	fun policyFileWithLevels(level: String, levelAfterUpdate: String): File {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val tag = Regex("<AlgoExpirationDate [^>]*>").find(xml).shouldNotBeNull().value
+		val changed = tag.replace(" Level=\"FAIL\"", " Level=\"$level\"")
+			.replace(" LevelAfterUpdate=\"WARN\"", " LevelAfterUpdate=\"$levelAfterUpdate\"")
+		changed shouldNotBe tag
+		return tempfile(suffix = ".xml").apply { writeText(xml.replace(tag, changed)) }
+	}
+	
+	/**
+	 * The expiry levels, before and after the policy update date, of the signature suite of the
+	 * policy [file] holds, or of the default policy when it is null, under [constraints].
+	 */
+	fun levelsUnder(file: File?, constraints: AlgorithmConstraintsConfig): Pair<Level?, Level?> {
+		val suite = signatureSuite(policy.load(file, constraints) as EtsiValidationPolicy).shouldNotBeNull()
+		return suite.algorithmsExpirationDateLevel to suite.algorithmsExpirationDateAfterUpdateLevel
+	}
+	
+	test("a custom policy file keeps its own expiry levels under constraints that set none") {
+		val file = policyFileWithLevels(level = "INFORM", levelAfterUpdate = "FAIL")
+		val constraints = AlgorithmConstraintsConfig(
+			policyUpdateDate = "2026-11-12",
+			expirationDateOverrides = mapOf("SHA1" to "2020-01-01"),
+		)
+		
+		levelsUnder(file, constraints) shouldBe (Level.INFORM to Level.FAIL)
+	}
+	
+	test("a level the constraints set replaces a custom policy file's, and the other keeps the file's") {
+		val file = policyFileWithLevels(level = "INFORM", levelAfterUpdate = "FAIL")
+		
+		val before = AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN)
+		val afterUpdate = AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN)
+		
+		levelsUnder(file, before) shouldBe (Level.WARN to Level.FAIL)
+		levelsUnder(file, afterUpdate) shouldBe (Level.INFORM to Level.WARN)
+	}
+	
+	test("a configuration that sets no level leaves a custom policy file its own levels once resolved") {
+		val file = policyFileWithLevels(level = "INFORM", levelAfterUpdate = "FAIL")
+		val constraints = ResolvedConfig.resolve(global = GlobalConfig(), profile = null, operationOverrides = null)
+			.getOrNull().shouldNotBeNull().validation.algorithmConstraints
+		
+		levelsUnder(file, constraints) shouldBe (Level.INFORM to Level.FAIL)
+	}
+	
+	test("the default policy keeps its FAIL and WARN levels under constraints that set none") {
+		levelsUnder(null, AlgorithmConstraintsConfig(policyUpdateDate = "2026-11-12")) shouldBe
+			(Level.FAIL to Level.WARN)
 	}
 	
 	test("load applies policyUpdateDate to policy update date when stamped") {

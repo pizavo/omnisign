@@ -12,7 +12,8 @@ import io.kotest.matchers.shouldBe
 /**
  * Verifies how [ValidationConfig] settings, [AlgorithmConstraintsConfig] among them, merge across the
  * global, profile, and operation layers, an override of a hash algorithm whichever spelling each
- * layer uses.
+ * layer uses, and that an expiration severity no layer sets stays unset rather than taking
+ * [AlgorithmConstraintsConfig.DEFAULT], so that a custom validation policy keeps its own.
  */
 class ResolvedConfigTest : FunSpec({
 	
@@ -42,10 +43,22 @@ class ResolvedConfigTest : FunSpec({
 	).getOrElse { error -> throw AssertionError("Unexpected resolution failure: ${error.message}") }
 		.validation.algorithmConstraints
 	
-	test("all-null global resolves to DEFAULT severity values") {
-		val result = resolve(global = AlgorithmConstraintsConfig())
-		result.expirationLevel shouldBe AlgorithmConstraintsConfig.DEFAULT.expirationLevel
-		result.expirationLevelAfterUpdate shouldBe AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate
+	test("a severity no layer sets stays unset, leaving the validation policy its own") {
+		val result = resolve(
+			global = AlgorithmConstraintsConfig(),
+			profile = AlgorithmConstraintsConfig(policyUpdateDate = "2026-11-12"),
+			operation = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA1" to "2020-01-01")),
+		)
+		result.expirationLevel.shouldBeNull()
+		result.expirationLevelAfterUpdate.shouldBeNull()
+	}
+	
+	test("a severity set in one layer only is resolved while the other stays unset") {
+		val result = resolve(
+			profile = AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL),
+		)
+		result.expirationLevel.shouldBeNull()
+		result.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.FAIL
 	}
 	
 	test("global with explicit values propagates them") {

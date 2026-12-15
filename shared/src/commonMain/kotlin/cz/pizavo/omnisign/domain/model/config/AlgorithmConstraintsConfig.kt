@@ -12,14 +12,16 @@ import kotlinx.serialization.Serializable
  *
  * **Null means inherit.** All severity fields are nullable so that a profile or
  * operation override can set only the fields it cares about and let the rest fall
- * through to the layer below (operation → profile → global → [DEFAULT]).
+ * through to the layer below (operation → profile → global). A severity no layer sets stays
+ * unset in [ResolvedConfig], which leaves the validation policy's own level in force.
  * This mirrors how every other profile-overridable field works in the config model.
  *
  * **Defaults**
  *
  * [DEFAULT] holds the canonical built-in values matching the default ETSI validation policy of
- * DSS 6.5.1. It is the terminal fallback in [ResolvedConfig] resolution and the reference for
- * displaying "default" vs "overridden" in the UI.
+ * DSS 6.5.1. The pre-signing check reads a severity no layer sets as the one in [DEFAULT], and the
+ * UI shows it as the default. Resolution does not fill it in, so that a custom validation policy
+ * file keeps the levels it sets.
  *
  * **Signing pre-check vs. validation**
  *
@@ -45,9 +47,11 @@ import kotlinx.serialization.Serializable
  * the server's `signing.yml` refuse one, as [invalidDate] finds it.
  *
  * @property expirationLevel Severity when an algorithm expired **before or on**
- *   [policyUpdateDate].  Null means inherit from the layer below.
+ *   [policyUpdateDate].  Null means inherit from the layer below, and in the bottom layer the
+ *   validation policy's own level.
  * @property expirationLevelAfterUpdate Severity when an algorithm expired **after**
- *   [policyUpdateDate].  Null means inherit from the layer below.
+ *   [policyUpdateDate].  Null means inherit from the layer below, and in the bottom layer the
+ *   validation policy's own level.
  * @property policyUpdateDate ISO-8601 date string stamped automatically on every change.
  *   Null defers to the DSS built-in default.
  * @property expirationDateOverrides Per-algorithm expiration date overrides, from a key to an
@@ -93,8 +97,9 @@ data class AlgorithmConstraintsConfig(
 		/**
 		 * Canonical built-in defaults matching the behaviour of the DSS 6.5.1 default ETSI policy.
 		 *
-		 * Used as the terminal fallback during config layer resolution and as the
-		 * reference for displaying "default" vs "overridden" in the UI.
+		 * Used by the pre-signing check for a severity no configuration layer sets, and as the
+		 * reference for displaying "default" vs "overridden" in the UI. Resolution leaves such a
+		 * severity unset, so that a custom validation policy file keeps its own.
 		 */
 		val DEFAULT = AlgorithmConstraintsConfig(
 			expirationLevel = AlgorithmConstraintLevel.FAIL,

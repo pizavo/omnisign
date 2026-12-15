@@ -135,6 +135,10 @@ policy file given with `--validation-policy DEFAULT_ETSI`, and saves nothing the
 `CUSTOM_FILE` without a file of their own. [`validate -p`](../commands/validate) validates one
 document against another policy file.
 
+The policy file's own expiration severities apply until `--algo-expiration-level` or
+`--algo-expiration-level-after-update` sets one, in the configuration or in a profile. A severity
+set there replaces the file's, and one left unset keeps it.
+
 ### Expiration date overrides
 
 `--algo-expiry-override` changes the date after which the validation policy no longer accepts an

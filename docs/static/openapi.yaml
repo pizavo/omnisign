@@ -2185,10 +2185,12 @@ components:
       required: [expirationDateOverrides]
       properties:
         expirationLevel:
+          description: Null inherits from the layer below, and where no layer sets it leaves the validation policy's own level, FAIL in the default ETSI policy.
           oneOf:
             - $ref: '#/components/schemas/AlgorithmConstraintLevel'
             - type: 'null'
         expirationLevelAfterUpdate:
+          description: Null inherits from the layer below, and where no layer sets it leaves the validation policy's own level, WARN in the default ETSI policy.
           oneOf:
             - $ref: '#/components/schemas/AlgorithmConstraintLevel'
             - type: 'null'

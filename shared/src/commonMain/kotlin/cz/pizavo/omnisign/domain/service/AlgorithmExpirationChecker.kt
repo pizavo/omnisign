@@ -51,7 +51,9 @@ enum class AlgorithmStatus {
  *    [AlgorithmConstraintsConfig.expirationLevel] determines the outcome.
  *
  * In both cases [AlgorithmConstraintLevel.FAIL] maps to [AlgorithmStatus.EXPIRED_FAIL];
- * any other level maps to [AlgorithmStatus.EXPIRED_WARN].
+ * any other level maps to [AlgorithmStatus.EXPIRED_WARN]. A level the configuration leaves
+ * unset, as [cz.pizavo.omnisign.domain.model.config.ResolvedConfig] leaves one no layer sets,
+ * is the one in [AlgorithmConstraintsConfig.DEFAULT], the default ETSI policy's.
  */
 class AlgorithmExpirationChecker {
 	

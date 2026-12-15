@@ -389,7 +389,9 @@ data class GlobalConfigEditState(
 	 * CLI or an import set there: the algorithm expiration date overrides, the policy update date
 	 * and the trusted certificate references. A save that changes either algorithm expiration
 	 * level, compared with what [base] resolves to, stamps the policy update date with [today], as
-	 * [AlgorithmConstraintsConfig.stampedToday] asks of every constraint change.
+	 * [AlgorithmConstraintsConfig.stampedToday] asks of every constraint change. A level the dialog
+	 * shows as [base] resolves it is saved as [base] holds it, so one [base] leaves unset stays
+	 * unset, and a custom validation policy keeps its own level until the dialog changes it.
 	 *
 	 * A default signature level the two timestamp checkboxes cannot express, B-T, is kept the same
 	 * way: it shows as the signature timestamp ticked, as B-LT does, and is kept unless the boxes are
@@ -404,8 +406,9 @@ data class GlobalConfigEditState(
 	fun appliedTo(base: GlobalConfig, today: LocalDate): GlobalConfig {
 		val constraints = base.validation.algorithmConstraints
 		val unset = AlgorithmConstraintsConfig.DEFAULT
-		val levelsChanged = algoExpirationLevel != (constraints.expirationLevel ?: unset.expirationLevel) ||
-				algoExpirationLevelAfterUpdate != (constraints.expirationLevelAfterUpdate ?: unset.expirationLevelAfterUpdate)
+		val levelChanged = algoExpirationLevel != (constraints.expirationLevel ?: unset.expirationLevel)
+		val levelAfterUpdateChanged = algoExpirationLevelAfterUpdate !=
+			(constraints.expirationLevelAfterUpdate ?: unset.expirationLevelAfterUpdate)
 		return base.copy(
 			defaultHashAlgorithm = defaultHashAlgorithm,
 			defaultEncryptionAlgorithm = defaultEncryptionAlgorithm,
@@ -428,9 +431,13 @@ data class GlobalConfigEditState(
 				alertIfNotEuLotl = alertIfNotEuLotl,
 				customTrustedLists = customTrustedLists,
 				algorithmConstraints = constraints.copy(
-					expirationLevel = algoExpirationLevel,
-					expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate,
-				).let { if (levelsChanged) it.stampedToday(today) else it },
+					expirationLevel = if (levelChanged) algoExpirationLevel else constraints.expirationLevel,
+					expirationLevelAfterUpdate = if (levelAfterUpdateChanged) {
+						algoExpirationLevelAfterUpdate
+					} else {
+						constraints.expirationLevelAfterUpdate
+					},
+				).let { if (levelChanged || levelAfterUpdateChanged) it.stampedToday(today) else it },
 			),
 			customPkcs11Libraries = customPkcs11Libraries,
 			pkcs11ProbeTimeoutSeconds = (pkcs11ProbeTimeout.toLongOrNull() ?: DEFAULTS.pkcs11ProbeTimeoutSeconds)

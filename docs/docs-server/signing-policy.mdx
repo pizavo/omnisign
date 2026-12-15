@@ -103,7 +103,9 @@ With `policyType: CUSTOM_FILE`, the server validates under the DSS validation po
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file
 is missing, unreadable or not a validation policy, every validation request fails with
 `500 INVALID_POLICY`. The response does not name the file. The server's log does, at ERROR level,
-with the reason the file cannot be used.
+with the reason the file cannot be used. The file's own expiration levels apply unless
+`algorithmConstraints.expirationLevel` or `expirationLevelAfterUpdate` sets one, which then
+replaces the file's.
 
 A key in `algorithmConstraints.expirationDateOverrides` is an algorithm name, or `NAME:KEY_SIZE`
 for one key-size entry of an algorithm the validation policy dates by key size, such as

@@ -89,7 +89,9 @@ open class AdESPolicy {
 	
 	/**
 	 * Patch the algorithm expiration levels on every [CryptographicSuite] section exposed
-	 * by [policy] via the public [CryptographicSuite] interface.
+	 * by [policy] via the public [CryptographicSuite] interface. A level [config] leaves unset is
+	 * not written, so the policy keeps its own: a custom policy file the level it sets, and the
+	 * default ETSI policy the one in [AlgorithmConstraintsConfig.DEFAULT].
 	 *
 	 * Also applies [AlgorithmConstraintsConfig.policyUpdateDate] and
 	 * [AlgorithmConstraintsConfig.expirationDateOverrides] directly on the JAXB
@@ -111,13 +113,12 @@ open class AdESPolicy {
 	) {
 		if (policy !is EtsiValidationPolicy) return
 		
-		val dssLevel = (config.expirationLevel ?: AlgorithmConstraintsConfig.DEFAULT.expirationLevel!!).toDss()
-		val dssLevelAfterUpdate = (config.expirationLevelAfterUpdate
-			?: AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate!!).toDss()
+		val dssLevel = config.expirationLevel?.toDss()
+		val dssLevelAfterUpdate = config.expirationLevelAfterUpdate?.toDss()
 		
 		collectCryptographicSuites(policy).forEach { suite ->
-			suite.algorithmsExpirationDateLevel = dssLevel
-			suite.setAlgorithmsExpirationTimeAfterPolicyUpdateLevel(dssLevelAfterUpdate)
+			dssLevel?.let { suite.algorithmsExpirationDateLevel = it }
+			dssLevelAfterUpdate?.let { suite.setAlgorithmsExpirationTimeAfterPolicyUpdateLevel(it) }
 		}
 		
 		val algoExpirationDate = policy.cryptographic?.algoExpirationDate ?: return
