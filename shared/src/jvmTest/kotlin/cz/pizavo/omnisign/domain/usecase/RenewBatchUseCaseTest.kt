@@ -3,6 +3,9 @@ package cz.pizavo.omnisign.domain.usecase
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.WriteRefusedException
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -50,10 +53,14 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
@@ -108,6 +115,7 @@ class RenewBatchUseCaseTest : FunSpec({
     val grantingLock: RenewalLock = mockk { every { tryAcquire() } returns AutoCloseable {} }
     val runRecordStore: RenewalRunRecordStore = mockk(relaxed = true)
     val configFile = "/home/user/.config/omnisign/config.json"
+    val fileReplacement = "cz.pizavo.omnisign.data.file.FileReplacementKt"
 
     beforeTest {
         clearMocks(archivingRepository, configRepository, runRecordStore)
@@ -1568,6 +1576,123 @@ class RenewBatchUseCaseTest : FunSpec({
             "doc.pdf.20230101T000000Z.bak",
             "doc.pdf.bak",
         )
+    }
+
+    test("a read-only document is reported before the timestamp server is called, and gains no backup").config(
+        enabledIf = { System.getProperty("user.name") != "root" },
+    ) {
+        val dir = subDir("read-only")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        file.setWritable(false)
+
+        val result = try {
+            renewIn(dir, backups = 3)
+        } finally {
+            file.setWritable(true)
+        }
+
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the document is read-only, or this account may " +
+            "not write to it, so the timestamp server was not called; the original was left unchanged"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a renewed document that cannot replace the original leaves no backup behind, and the error says why") {
+        val dir = subDir("replace-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val log = File(subDir("replace-refused-log"), "job.log")
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 3, logFile = log.absolutePath)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws
+                AccessDeniedException(File(dir, ".omnisign-1.tmp").path, file.path, null)
+            useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val reason = "the renewed document could not replace the original: this account may not replace it, " +
+            "or a program has it open (AccessDeniedException); the original was left unchanged"
+        result.errors shouldBe 1
+        result.jobs.single().errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe reason
+        log.readText() shouldContain "[ERROR] ${file.absolutePath} — $reason"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("the error of a renewed document that cannot replace the original names the reason and its type") {
+        val dir = subDir("replace-reasons")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        val reasons = listOf(
+            WriteRefusedException(file.toPath(), WriteRefusedException.Refusal.READ_ONLY) to
+                "it is read-only (WriteRefusedException)",
+            FileSystemException(file.path) to "the file system refused the change (FileSystemException)",
+            IOException("Input/output error") to "Input/output error (IOException)",
+            IOException() to "an input or output error occurred (IOException)",
+        )
+
+        mockkStatic(fileReplacement)
+        try {
+            reasons.forEach { (failure, reason) ->
+                every { replaceFileContents(any(), any()) } throws failure
+                renewIn(dir).jobs.single().files.single().message shouldBe
+                    "the renewed document could not replace the original: $reason; the original was left unchanged"
+            }
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+    }
+
+    test("a write in place that fails part way keeps the backup to restore the document from, and names it") {
+        val dir = subDir("incomplete-write")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = listOf("20200101T000000Z", "20200102T000000Z", "20200103T000000Z")
+            .map { File(dir, "doc.pdf.$it.bak").apply { writeText("OLDER") } }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws
+                IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            renewIn(dir, backups = 3)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val backups = dir.listFiles { f -> f.name.endsWith(".bak") }!!.map { it.name }.sorted()
+        backups.dropLast(1) shouldContainExactly older.drop(1).map { it.name }
+        File(dir, backups.last()).readText() shouldBe "ORIGINAL"
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
+            "original in place and the write failed part way: No space left on device (IOException), so the " +
+            "original may be incomplete; restore it from its backup ${backups.last()}"
+    }
+
+    test("a write in place that fails part way, in a job that keeps no backups, says there is none to restore") {
+        val dir = subDir("incomplete-write-no-backup")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws
+                IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
+            "original in place and the write failed part way: No space left on device (IOException), so the " +
+            "original may be incomplete; the job keeps no backups to restore it from"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
     test("keeps the original and errors when the renewed output still needs renewal") {

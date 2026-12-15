@@ -4,6 +4,7 @@ import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
@@ -42,7 +43,9 @@ import java.io.IOError
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.FileVisitOption
 import java.nio.file.FileVisitResult
@@ -60,6 +63,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
 import kotlin.io.path.readAttributes
 import kotlin.io.path.writeBytes
@@ -93,6 +97,11 @@ private val logger = KotlinLogging.logger {}
  * file with other names (hard links) or one whose owner the renewing account cannot give a new file,
  * the original is written in place. A new file of the renewal's own would take the renewing account
  * as its owner and be readable by it alone, locking out everyone else who reads the archive.
+ *
+ * A document that may not be written to is reported before the timestamp server is called
+ * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. When
+ * the write fails all the same, the backup made just before it is deleted again where the original
+ * was left as it was, and kept where a write in place may have left it incomplete ([settleFailedWrite]).
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -695,7 +704,7 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        val writabilityError = probeDirectoryWritable(file)
+                        val writabilityError = documentWriteRefusal(file) ?: probeDirectoryWritable(file)
                         if (writabilityError != null) {
                             totalErrors++
                             jobErrors++
@@ -844,9 +853,8 @@ class RenewBatchUseCase(
                                 val newSeal = sealed?.assessment
                                     ?: renewedAssessment.takeIf { targetLevel == SignatureLevel.PADES_BASELINE_LTA }
                                 val bornDue = newSeal?.let { bornDueWarning(it, tsaUrl, job.renewalBufferDays) }
-                                if (job.backupRetention > 0) {
-                                    val backupError = runCatching { writeBackup(file, inputBytes) }.exceptionOrNull()
-                                    if (backupError != null) {
+                                val backup = if (job.backupRetention > 0) {
+                                    runCatching { writeBackup(file, inputBytes) }.getOrElse { backupError ->
                                         totalErrors++
                                         jobErrors++
                                         logFileError(job.logFile, path, "backup failed: ${backupError.message}")
@@ -859,18 +867,21 @@ class RenewBatchUseCase(
                                         )
                                         return@fold
                                     }
+                                } else {
+                                    null
                                 }
                                 val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
                                     .exceptionOrNull()
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
-                                    logFileError(job.logFile, path, "renewal failed: ${writeError.message}")
+                                    val reason = settleFailedWrite(file, writeError, backup, job.backupRetention)
+                                    logFileError(job.logFile, path, reason)
                                     fileStatuses.add(
                                         RenewFileStatus(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
-                                            message = writeError.message,
+                                            message = reason,
                                         )
                                     )
                                     return@fold
@@ -1432,6 +1443,75 @@ class RenewBatchUseCase(
                     .onFailure { logger.warn(it) { "Could not delete writability-probe file $p" } }
             }
         }
+    }
+
+    /**
+     * Say why [file], a document due for renewal, may not be written to, before the expensive timestamp
+     * call: it is read-only, as the read-only attribute makes a file on Windows, or this account may not
+     * write to it. [replaceFileContents] refuses such a file, so without this check every run would pay
+     * for a timestamp it cannot keep for as long as the document stays so.
+     *
+     * @param file The document about to be renewed.
+     * @return `null` when [file] may be written to, or a human-readable reason it may not.
+     */
+    private fun documentWriteRefusal(file: File): String? =
+        if (file.toPath().isWritable()) {
+            null
+        } else {
+            "the document is read-only, or this account may not write to it, so the timestamp server " +
+                "was not called; the original was left unchanged"
+        }
+
+    /**
+     * Settle a renewal whose bytes could not replace [file], and say why. When [file] was left as it
+     * was, the [backup] written of it just before only repeats it, so it is deleted again: a document
+     * that cannot be written to would otherwise gain a backup with every run. When a write in place
+     * failed part way ([IncompleteWriteException]), [file] may be incomplete, so the backup, the copy to
+     * restore it from, is kept and named, and the oldest beyond [retention] are deleted as after a
+     * renewal.
+     *
+     * @param file The document that was being renewed.
+     * @param error What [replaceFileContents] threw.
+     * @param backup The backup written of [file] before the write, or `null` when the job keeps none.
+     * @param retention How many backups of each document the job keeps.
+     * @return Why the document was not renewed and what became of it, for the job's log and its row.
+     */
+    private fun settleFailedWrite(file: File, error: Throwable, backup: File?, retention: Int): String {
+        val reason = writeFailureReason(error)
+        if (error !is IncompleteWriteException) {
+            if (backup != null) {
+                runCatching { backup.toPath().deleteIfExists() }
+                    .onFailure { logger.warn(it) { "Could not delete the backup $backup of an unchanged document" } }
+            }
+            return "the renewed document could not replace the original: $reason; the original was left unchanged"
+        }
+        val restore = if (backup == null) {
+            "the job keeps no backups to restore it from"
+        } else {
+            runCatching { pruneBackups(file, retention) }
+                .onFailure { logger.warn(it) { "Could not prune old backups for ${file.absolutePath}" } }
+            "restore it from its backup ${backup.name}"
+        }
+        return "the renewed document was being written over the original in place and the write failed " +
+            "part way: $reason, so the original may be incomplete; $restore"
+    }
+
+    /**
+     * Why writing a renewed document failed, as the CLI words a failed write: the reason the file system
+     * gave, or, for a failure it gives none for, what the type of the exception tells, and then that
+     * type, which the bare message of a failed move, the two paths it moved between, leaves out.
+     *
+     * @param error What [replaceFileContents] threw; of an [IncompleteWriteException], the failure
+     *   inside it.
+     */
+    private fun writeFailureReason(error: Throwable): String {
+        val failure = (error as? IncompleteWriteException)?.failure ?: error
+        val reason = (failure as? FileSystemException)?.reason ?: when (failure) {
+            is AccessDeniedException -> "this account may not replace it, or a program has it open"
+            is FileSystemException -> "the file system refused the change"
+            else -> failure.message ?: "an input or output error occurred"
+        }
+        return "$reason (${failure::class.simpleName})"
     }
 
     /**

@@ -115,7 +115,19 @@ A file no new file can stand in for is written in place instead, which keeps all
 other names (hard links), which then all name the renewed document, and one whose owner the account
 running `renew` cannot give a new file, as in a folder several accounts share. A write in place that
 fails part way may leave the file incomplete; the job's backups (`schedule job add --backups`, three
-by default) hold the original to restore it from.
+by default) hold the original to restore it from, and the error names the one to use.
+
+A document that is read-only, or that the account running `renew` may not write to, is reported
+before the timestamp server is called, so no timestamp is paid for that could not be kept:
+
+```
+[ERROR] /archive/a.pdf — the document is read-only, or this account may not write to it, so the
+        timestamp server was not called; the original was left unchanged
+```
+
+When the renewed document cannot replace the original all the same, as when a program holds the file
+open, the error says why, and the backup made of the original just before is deleted again, as the
+original is unchanged, so a document that cannot be written to does not gain a backup with every run.
 
 ## When a folder cannot be reached
 
