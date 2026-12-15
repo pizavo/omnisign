@@ -24,6 +24,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -147,6 +148,7 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.TokenAccessError>()
+			.text shouldBe LocalizableText.of(MessageKey.SIGNING_NO_CERT_FOUND)
 	}
 	
 	test("signDocument returns TokenAccessError when requested alias is absent") {
@@ -172,9 +174,10 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.TokenAccessError>()
+			.text shouldBe LocalizableText.of(MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS, "nonexistent-alias")
 	}
 
-	test("signDocument returns TokenAccessError when signing token creation fails") {
+	test("signDocument returns the error a signing token failed to open with, not that no certificate was found") {
 		val tokenInfo = TokenInfo(id = "t1", name = "Test Token", type = TokenType.FILE, requiresPin = false)
 		val certEntry = CertificateEntry(
 			alias = "my-cert", subjectDN = "CN=Test", issuerDN = "CN=CA",
@@ -198,8 +201,80 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError.TokenAccessError>()
+			.text shouldBe LocalizableText.Literal("PIN incorrect")
 	}
 	
+	test("signDocument returns the error a token failed to open with once the user entered its PIN") {
+		val tokenInfo = TokenInfo(id = "pin-file", name = "PIN Token", type = TokenType.FILE, requiresPin = true)
+		val refusal = SigningError.createSigningTokenFailed(details = "keystore password was incorrect")
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
+		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
+		coEvery { credentialStore.getPassword(any(), "pin-file") } returns null
+		coEvery { tokenService.requestPin(tokenInfo) } returns "1234"
+		coEvery { tokenService.openSigningToken(tokenInfo, "1234") } returns refusal.left()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("input-pin.pdf").readBytes(),
+			inputName = "input-pin.pdf",
+			addTimestamp = false
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldBe refusal
+	}
+
+	test("signDocument passes over a token that failed to open and takes the key on the next token") {
+		val (cardA, cardB) = twoCards("NEXT")
+		val refusal = SigningError.createSigningTokenFailed(details = "CKR_PIN_INCORRECT")
+		val tokenOfB = signingTokenFor(userCertificateOf(cardB))
+		val dssTokenOfB = tokenOfB.getDssToken() as eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(cardA, cardB).right()
+		coEvery { tokenService.probeTokenPresent(cardA) } returns true
+		coEvery { tokenService.probeTokenPresent(cardB) } returns true
+		coEvery { credentialStore.getPassword(any(), cardA.id) } returns null
+		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
+		coEvery { tokenService.requestPin(cardA) } returns "pin-a"
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
+		coEvery { tokenService.openSigningToken(cardA, "pin-a") } returns refusal.left()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns tokenOfB.right()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("next-card.pdf").readBytes(),
+			inputName = "next-card.pdf",
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldNotBe refusal
+		io.mockk.verify { dssTokenOfB.close() }
+	}
+
+	test("signDocument reports that no certificate was found when every token opened without a key") {
+		val emptyToken = TokenInfo(id = "empty-file", name = "Empty", type = TokenType.FILE, requiresPin = false)
+		val foreignToken = TokenInfo(id = "foreign-file", name = "Foreign", type = TokenType.FILE, requiresPin = false)
+		val emptySigningToken = signingTokenFor()
+		val emptyDssToken = emptySigningToken.getDssToken() as eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(emptyToken, foreignToken).right()
+		coEvery { tokenService.probeTokenPresent(emptyToken) } returns true
+		coEvery { tokenService.probeTokenPresent(foreignToken) } returns true
+		coEvery { tokenService.openSigningToken(emptyToken, "") } returns emptySigningToken.right()
+		coEvery { tokenService.openSigningToken(foreignToken, "") } returns
+			mockk<SigningToken> { every { getDssToken() } returns Any() }.right()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("no-key.pdf").readBytes(),
+			inputName = "no-key.pdf",
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldBe SigningError.noCertificateFound()
+		io.mockk.verify { emptyDssToken.close() }
+	}
+
 	test("listAvailableCertificates aggregates from multiple tokens") {
 		val tokenInfo1 = TokenInfo(id = "t1", name = "Token 1", type = TokenType.FILE, requiresPin = false)
 		val tokenInfo2 = TokenInfo(id = "t2", name = "Token 2", type = TokenType.WINDOWS_MY, requiresPin = false)
@@ -523,17 +598,17 @@ class DssSigningRepositoryTest : FunSpec({
 
 	test("signDocument falls back to the all-slots probe to find an alias in a non-pinned slot") {
 		val card = TokenInfo(
-			id = "pkcs11-XYZ", name = "Card", type = TokenType.PKCS11,
+			id = "pkcs11-FALLBACK", name = "Card", type = TokenType.PKCS11,
 			path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 0L,
 		)
 		val slotBToken = card.copy(pkcs11SlotId = 12L)
 		val slotACert = CertificateEntry(
-			alias = "Other-1@pkcs11-XYZ", subjectDN = "CN=Other", issuerDN = "CN=CA",
+			alias = "Other-1@pkcs11-FALLBACK", subjectDN = "CN=Other", issuerDN = "CN=CA",
 			serialNumber = "1", validFrom = Instant.parse("2024-01-01T00:00:00Z"), validTo = Instant.parse("2026-01-01T00:00:00Z"),
 			keyUsages = emptyList(), tokenInfo = card, pkcs11SlotId = 0L,
 		)
 		val slotBCert = CertificateEntry(
-			alias = "User-7@pkcs11-XYZ", subjectDN = "CN=User", issuerDN = "CN=CA",
+			alias = "User-7@pkcs11-FALLBACK", subjectDN = "CN=User", issuerDN = "CN=CA",
 			serialNumber = "7", validFrom = Instant.parse("2024-01-01T00:00:00Z"), validTo = Instant.parse("2026-01-01T00:00:00Z"),
 			keyUsages = emptyList(), tokenInfo = slotBToken, pkcs11SlotId = 12L,
 		)
@@ -541,7 +616,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(card) } returns true
-		coEvery { credentialStore.getPassword(any(), "pkcs11-XYZ") } returns "1234"
+		coEvery { credentialStore.getPassword(any(), "pkcs11-FALLBACK") } returns "1234"
 		coEvery { tokenService.openSigningToken(card, "1234") } returns signingTokenFor(slotACert).right()
 		coEvery { tokenService.listCertificatesNoLogin(card) } returns listOf(slotACert, slotBCert).right()
 		coEvery { tokenService.openSigningToken(slotBToken, "1234") } returns signingTokenFor(slotBCert).right()
@@ -549,7 +624,7 @@ class DssSigningRepositoryTest : FunSpec({
 		val params = SigningParameters(
 			inputBytes = tmpFile("fallback-input.pdf").readBytes(),
 			inputName = "fallback-input.pdf",
-			certificateAlias = "User-7@pkcs11-XYZ",
+			certificateAlias = "User-7@pkcs11-FALLBACK",
 			addTimestamp = false,
 		)
 
@@ -558,6 +633,58 @@ class DssSigningRepositoryTest : FunSpec({
 		io.mockk.coVerify { tokenService.openSigningToken(card, "1234") }
 		io.mockk.coVerify { tokenService.listCertificatesNoLogin(card) }
 		io.mockk.coVerify { tokenService.openSigningToken(slotBToken, "1234") }
+	}
+
+	test("signDocument returns the error the alias's token failed to open with when no other slot holds the alias") {
+		val card = TokenInfo(
+			id = "pkcs11-NOSLOT", name = "Card", type = TokenType.PKCS11,
+			path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 0L,
+		)
+		val refusal = SigningError.createSigningTokenFailed(details = "CKR_TOKEN_NOT_RECOGNIZED")
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+		coEvery { tokenService.probeTokenPresent(card) } returns true
+		coEvery { credentialStore.getPassword(any(), card.id) } returns null
+		coEvery { tokenService.requestPin(card) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns refusal.left()
+		coEvery { tokenService.listCertificatesNoLogin(card) } returns emptyList<CertificateEntry>().right()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("no-slot.pdf").readBytes(),
+			inputName = "no-slot.pdf",
+			certificateAlias = "User-7@pkcs11-NOSLOT",
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldBe refusal
+		io.mockk.coVerify { tokenService.listCertificatesNoLogin(card) }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(match { it.id == card.id }, any()) }
+	}
+
+	test("signDocument does not open the pinned slot again when the probe finds the alias there") {
+		val card = TokenInfo(
+			id = "pkcs11-SAMESLOT", name = "Card", type = TokenType.PKCS11,
+			path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 0L,
+		)
+		val listed = userCertificateOf(card)
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+		coEvery { tokenService.probeTokenPresent(card) } returns true
+		coEvery { credentialStore.getPassword(any(), card.id) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns signingTokenFor().right()
+		coEvery { tokenService.listCertificatesNoLogin(card) } returns listOf(listed).right()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("same-slot.pdf").readBytes(),
+			inputName = "same-slot.pdf",
+			certificateAlias = listed.alias,
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(listed.alias)
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(match { it.id == card.id }, any()) }
 	}
 
 	test("signDocument asks only the selected certificate's token for a PIN") {
