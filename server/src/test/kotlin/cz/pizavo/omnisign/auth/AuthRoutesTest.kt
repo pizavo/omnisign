@@ -302,7 +302,8 @@ private fun <R> withJwksServer(keyIssuer: String? = null, block: (jwksUri: Strin
 
 /**
  * Integration tests for the `/auth` route group, verifying login discovery, JWT
- * session endpoints, and authentication enforcement on protected routes.
+ * session endpoints, and the health route staying public. That every protected API route needs
+ * a valid token is checked by [cz.pizavo.omnisign.plugins.RoutingTest].
  *
  * Tests run in a [testApplication] with [AuthConfig] injected via a custom [ServerConfig]
  * so no real IdP is required.
@@ -567,36 +568,6 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("protected API route returns 401 without token when auth.enabled is true") {
-		testApplication {
-			application { module(authTestConfig(authConfig), authTestSecrets()) }
-			val response = client.post("/api/v1/validate")
-			response.status shouldBe HttpStatusCode.Unauthorized
-		}
-	}
-	
-	test("protected API route is accessible with valid token when auth.enabled is true") {
-		testApplication {
-			application { module(authTestConfig(authConfig), authTestSecrets()) }
-			
-			val jwtService = JwtSessionService(authConfig.session, jwtSecret)
-			val token = jwtService.issue(
-				AuthenticatedPrincipal(
-					userId = "u2",
-					email = "admin@example.com",
-					displayName = null,
-					providerName = "test",
-					authTime = kotlin.time.Clock.System.now(),
-				),
-			)
-			
-			val response = client.post("/api/v1/validate") {
-				bearerAuth(token)
-			}
-			response.status shouldNotBe HttpStatusCode.Unauthorized
-		}
-	}
-	
 	test("health endpoint is always accessible without authentication") {
 		testApplication {
 			application { module(authTestConfig(authConfig), authTestSecrets()) }
