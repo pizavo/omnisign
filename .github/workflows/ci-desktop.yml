@@ -32,6 +32,9 @@ on:
 permissions:
   contents: read
 
+env:
+  WIX_VERSION: '6.0.2'
+
 jobs:
   build:
     name: Desktop — ${{ matrix.os }}
@@ -116,6 +119,51 @@ jobs:
           docker run --rm -v "$PWD/composeApp/build/compose/binaries/main/rpm:/pkg:ro" fedora:latest sh -ec '
             dnf install -y -q --setopt=install_weak_deps=False --setopt=tsflags=noscripts /pkg/*.rpm
           '
+
+      - name: Install WiX
+        if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
+        run: |
+          dotnet tool install --global wix --version ${{ env.WIX_VERSION }}
+          wix extension add --global WixToolset.UI.wixext/${{ env.WIX_VERSION }}
+          wix extension add --global WixToolset.Util.wixext/${{ env.WIX_VERSION }}
+
+      - name: Build the MSI
+        if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
+        run: ./gradlew :composeApp:packageMsi
+
+      # Installs the MSI for the current user and uninstalls it again, as a user would. The app must
+      # land in a folder of its own under %LOCALAPPDATA%\Programs, and the uninstall, which deletes
+      # that folder with everything in it, must leave the logs and the trusted-list cache alone.
+      - name: Check the MSI installs the app apart from its data
+        if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem composeApp/build/compose/binaries/main/msi/*.msi).FullName
+          $data = Join-Path $env:LOCALAPPDATA omnisign
+          $kept = 'logs/omnisign.log', 'tl-cache/kept.xml'
+          foreach ($file in $kept) {
+            New-Item -ItemType File -Force -Path (Join-Path $data $file) -Value kept | Out-Null
+          }
+          function Invoke-Msiexec($action, $name) {
+            $log = Join-Path $env:RUNNER_TEMP $name
+            $arguments = $action, "`"$msi`"", '/qn', '/l*v', "`"$log`""
+            $run = Start-Process msiexec -Wait -PassThru -ArgumentList $arguments
+            if ($run.ExitCode -ne 0) {
+              Get-Content $log -Tail 60
+              throw "msiexec $action failed with exit code $($run.ExitCode)"
+            }
+          }
+          Invoke-Msiexec /i install.log
+          $program = Join-Path $env:LOCALAPPDATA Programs/OmniSign
+          if (-not (Test-Path (Join-Path $program OmniSign.exe))) {
+            Get-ChildItem $env:LOCALAPPDATA -Directory | Select-Object -ExpandProperty Name
+            throw "the MSI did not install OmniSign.exe into $program"
+          }
+          Invoke-Msiexec /x uninstall.log
+          if (Test-Path $program) { throw "the uninstall left $program behind" }
+          foreach ($file in $kept) {
+            if (-not (Test-Path (Join-Path $data $file))) { throw "the uninstall deleted $file from $data" }
+          }
 
       - name: Verify third-party notices
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
