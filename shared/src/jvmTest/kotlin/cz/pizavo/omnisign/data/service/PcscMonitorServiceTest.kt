@@ -6,11 +6,13 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import java.security.Security
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.smartcardio.ATR
 import javax.smartcardio.Card
@@ -21,12 +23,30 @@ import javax.smartcardio.CardTerminals
 /**
  * Verifies [PcscMonitorService.currentReaders] tolerates failures gracefully, shapes the
  * snapshots correctly, and recovers from the JDK stale-PC/SC-context defect via
- * [PcscContextRecovery].
+ * [PcscContextRecovery], and that the watcher waits for a PC/SC stack it cannot reach and stops
+ * on a failure it cannot classify.
+ *
+ * The readers are mocks, and the one terminal factory built is a [FakeTerminalFactorySpi] of a
+ * type only this spec's provider offers, so these tests never reach the real smart-card stack.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class PcscMonitorServiceTest : FunSpec({
 
+	beforeSpec { Security.addProvider(FakeTerminalFactorySpi.Registration()) }
+
+	afterSpec { Security.removeProvider(FakeTerminalFactorySpi.NAME) }
+
 	afterEach { unmockkAll() }
+
+	/**
+	 * A recovery that classifies failures as the real one does but reaches neither the JDK's
+	 * context nor its terminal factories: its reset finds no class, and no provider offers its
+	 * terminal type.
+	 */
+	fun inertRecovery() = PcscContextRecovery(
+		terminalsClassName = "cz.pizavo.omnisign.data.service.MissingPcscTerminals",
+		terminalType = "OmniSign-None",
+	)
 
 	test("currentReaders returns empty list when terminals provider returns null") {
 		val service = PcscMonitorService(terminalsProvider = { null })
@@ -172,7 +192,7 @@ class PcscMonitorServiceTest : FunSpec({
 		}
 	}
 
-	test("stale-context reset re-emits a card change that occurred during the stale window") {
+	test("stale-context reset re-emits each card change that occurred during a stale window") {
 		runTest {
 			val cardPresent = AtomicBoolean(false)
 			val reader = mockk<CardTerminal>()
@@ -203,8 +223,160 @@ class PcscMonitorServiceTest : FunSpec({
 			cardPresent.set(true)
 			testScheduler.advanceTimeBy(10_000)
 			testScheduler.runCurrent()
+			cardPresent.set(false)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
 
-			events.any { it is PcscEvent.CardInserted } shouldBe true
+			events shouldBe listOf(
+				PcscEvent.CardInserted(PcscReader("SafeNet Token JC 0", cardPresent = true, atrHex = null)),
+				PcscEvent.CardRemoved(PcscReader("SafeNet Token JC 0", cardPresent = false, atrHex = null)),
+			)
+		}
+	}
+
+	test("currentReaders opens the readers through a terminal factory of its recovery by default") {
+		val reader = mockk<CardTerminal>()
+		every { reader.name } returns "Reader 0"
+		every { reader.isCardPresent } returns false
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } returns listOf(reader)
+		FakeTerminalFactorySpi.terminals = terminals
+		FakeTerminalFactorySpi.failure = null
+
+		val service = PcscMonitorService(recovery = PcscContextRecovery(terminalType = FakeTerminalFactorySpi.TYPE))
+
+		service.currentReaders() shouldBe listOf(PcscReader(name = "Reader 0", cardPresent = false, atrHex = null))
+	}
+
+	test("watcher starts while the PC/SC stack is unreachable and reports its readers once it can be reached") {
+		runTest {
+			val cardPresent = AtomicBoolean(false)
+			val reader = mockk<CardTerminal>()
+			every { reader.name } returns "Late Reader"
+			every { reader.isCardPresent } answers { cardPresent.get() }
+			every { reader.connect("*") } throws CardException("mute")
+			val terminals = mockk<CardTerminals>()
+			every { terminals.list() } returns listOf(reader)
+			every { terminals.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("SCARD_E_NO_READERS_AVAILABLE"))
+			val reachable = AtomicBoolean(false)
+
+			val service = PcscMonitorService(
+				recovery = inertRecovery(),
+				terminalsProvider = { if (reachable.get()) terminals else null },
+				scope = backgroundScope,
+			)
+
+			val events = mutableListOf<PcscEvent>()
+			backgroundScope.launch { service.events.collect { events += it } }
+
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+			events.shouldBeEmpty()
+
+			reachable.set(true)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+			events shouldBe listOf(PcscEvent.ReaderConnected("Late Reader"))
+
+			cardPresent.set(true)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+
+			events shouldBe listOf(
+				PcscEvent.ReaderConnected("Late Reader"),
+				PcscEvent.CardInserted(PcscReader("Late Reader", cardPresent = true, atrHex = null)),
+			)
+		}
+	}
+
+	test("watcher stops when waitForChange fails for a reason it cannot classify") {
+		runTest {
+			val terminals = mockk<CardTerminals>()
+			every { terminals.list() } returns emptyList()
+			every { terminals.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("SCARD_F_INTERNAL_ERROR"))
+
+			val service = PcscMonitorService(
+				recovery = inertRecovery(),
+				terminalsProvider = { terminals },
+				scope = backgroundScope,
+			)
+
+			backgroundScope.launch { service.events.collect {} }
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+
+			verify(exactly = 1) { terminals.waitForChange(any()) }
+		}
+	}
+
+	test("watcher keeps waiting when no readers open after a context reset, then emits the card inserted meanwhile") {
+		runTest {
+			val cardPresent = AtomicBoolean(false)
+			val reader = mockk<CardTerminal>()
+			every { reader.name } returns "Token Reader"
+			every { reader.isCardPresent } answers { cardPresent.get() }
+			every { reader.connect("*") } throws CardException("mute")
+
+			val stale = mockk<CardTerminals>()
+			every { stale.list() } returns listOf(reader)
+			every { stale.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("SCARD_E_SERVICE_STOPPED"))
+			val reopened = mockk<CardTerminals>()
+			every { reopened.list() } returns listOf(reader)
+			every { reopened.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("SCARD_E_NO_READERS_AVAILABLE"))
+
+			val recovery = spyk(inertRecovery())
+			every { recovery.resetContext() } returns true
+			val opened = ArrayDeque(listOf(stale, null, null))
+
+			val service = PcscMonitorService(
+				recovery = recovery,
+				terminalsProvider = { if (opened.isEmpty()) reopened else opened.removeFirst() },
+				scope = backgroundScope,
+			)
+
+			val events = mutableListOf<PcscEvent>()
+			backgroundScope.launch { service.events.collect { events += it } }
+
+			testScheduler.runCurrent()
+			cardPresent.set(true)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+
+			events shouldBe listOf(PcscEvent.CardInserted(PcscReader("Token Reader", cardPresent = true, atrHex = null)))
+			verify(exactly = 1) { recovery.resetContext() }
+		}
+	}
+
+	test("watcher polls while waitForChange finds no reader and emits ReaderConnected when one appears") {
+		runTest {
+			val reader = mockk<CardTerminal>()
+			every { reader.name } returns "USB Reader"
+			every { reader.isCardPresent } returns false
+			val readerPresent = AtomicBoolean(false)
+			val terminals = mockk<CardTerminals>()
+			every { terminals.list() } answers { if (readerPresent.get()) listOf(reader) else emptyList() }
+			every { terminals.waitForChange(any()) } throws IllegalStateException("No terminals available")
+
+			val service = PcscMonitorService(
+				recovery = inertRecovery(),
+				terminalsProvider = { terminals },
+				scope = backgroundScope,
+			)
+
+			val events = mutableListOf<PcscEvent>()
+			backgroundScope.launch { service.events.collect { events += it } }
+
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+			readerPresent.set(true)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+
+			events shouldBe listOf(PcscEvent.ReaderConnected("USB Reader"))
 		}
 	}
 })

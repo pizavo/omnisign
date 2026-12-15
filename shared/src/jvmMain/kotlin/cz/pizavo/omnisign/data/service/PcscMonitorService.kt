@@ -11,10 +11,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import javax.smartcardio.CardException
 import javax.smartcardio.CardTerminal
 import javax.smartcardio.CardTerminals
-import javax.smartcardio.TerminalFactory
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -28,33 +26,38 @@ import kotlin.time.Duration.Companion.milliseconds
  *    coroutine that loops on [CardTerminals.waitForChange] and emits [PcscEvent] values for
  *    every observed change.
  *
- * The service silently no-ops when the platform PC/SC stack is unreachable (e.g. `pcscd` is
- * not running on Linux, or no smart-card driver is installed).  In that case [currentReaders]
- * returns an empty list and [events] emits nothing — diagnostics still render gracefully.
+ * The service degrades quietly while the platform PC/SC stack is unreachable (e.g. `pcscd`
+ * is not running on Linux, the Windows *Smart Card* service is stopped because no reader is
+ * attached, or no smart-card driver is installed).  In that case [currentReaders] returns an
+ * empty list and [events] emits nothing, so diagnostics still render gracefully; the watcher
+ * keeps trying to open the readers, and emits their events once the stack can be reached.
  *
  * The event coroutine runs on a [SupervisorJob] tied to a private scope so individual loop
- * failures don't propagate up; the loop logs the failure and exits, leaving [currentReaders]
- * functional.  Restarting the loop is not currently supported (the typical failure mode is
- * `pcscd` going down for the rest of the session).
+ * failures don't propagate up.  The loop survives a stack that goes away and comes back, but
+ * a failure it cannot classify ends it: it logs the failure and exits, leaving
+ * [currentReaders] functional, and is not restarted.
  *
- * @property terminalsProvider Hook used by tests to inject a fake [CardTerminals].  In
- *   production it defaults to [TerminalFactory.getDefault].
- * @property pollTimeoutMillis How long [CardTerminals.waitForChange] blocks per iteration
- *   before re-polling.  Short enough to react to shutdown promptly; long enough to avoid
- *   busy-spinning.  Defaults to 30 seconds.
  * @property recovery Recovers the JDK process-wide PC/SC context after the
  *   `sun.security.smartcardio` stale-context defect so [currentReaders] and the watch
  *   loop resume within the same JVM session instead of degrading until restart.  See
  *   [PcscContextRecovery].
+ * @property terminalsProvider Opens the readers, returning `null` while the PC/SC stack
+ *   cannot be reached.  It is called anew by every [currentReaders], after every context
+ *   reset and on every retry while the stack is unreachable.  Defaults to
+ *   [PcscContextRecovery.openTerminals], which builds a new terminal factory on each call;
+ *   tests inject a fake [CardTerminals].
+ * @property pollTimeoutMillis How long [CardTerminals.waitForChange] blocks per iteration
+ *   before re-polling.  Short enough to react to shutdown promptly; long enough to avoid
+ *   busy-spinning.  Defaults to 30 seconds.
  * @property scope Coroutine scope the background watcher runs on.  Defaults to a private
  *   [SupervisorJob]-backed [Dispatchers.IO] scope so collector failures never propagate
  *   and the daemon threads don't keep the JVM alive; tests override with a `TestScope`
  *   so the no-readers poll can be advanced in virtual time.
  */
 class PcscMonitorService(
-	private val terminalsProvider: () -> CardTerminals? = { defaultTerminals() },
-	private val pollTimeoutMillis: Long = DEFAULT_POLL_TIMEOUT_MILLIS,
 	private val recovery: PcscContextRecovery = PcscContextRecovery(),
+	private val terminalsProvider: () -> CardTerminals? = recovery::openTerminals,
+	private val pollTimeoutMillis: Long = DEFAULT_POLL_TIMEOUT_MILLIS,
 	private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
 ) : AutoCloseable {
 
@@ -136,8 +139,8 @@ class PcscMonitorService(
 	/**
 	 * Lazily starts a single background coroutine that loops on [CardTerminals.waitForChange]
 	 * and emits [PcscEvent] values via [_events].  Idempotent — repeated calls reuse the
-	 * existing watcher.  When [terminalsProvider] returns `null` (no PC/SC stack) the watcher
-	 * is not started and [events] simply never emits.
+	 * existing watcher.  The watcher starts even when [terminalsProvider] cannot open the
+	 * readers yet; it then keeps trying until the PC/SC stack can be reached.
 	 */
 	private fun ensureWatcherRunning() {
 		val current = watcher
@@ -145,12 +148,19 @@ class PcscMonitorService(
 		synchronized(this) {
 			val rechecked = watcher
 			if (rechecked != null && rechecked.isActive) return
-			val terminals = runCatching { terminalsProvider() }.getOrNull() ?: run {
-				logger.warn { "PC/SC monitor: no terminal factory available — watcher will NOT start (smart-card hot-insert events will not fire)" }
-				return
+			val terminals = acquireTerminals()
+			if (terminals == null) {
+				logger.info {
+					"PC/SC monitor: PC/SC stack unreachable — watcher starting anyway, retrying every " +
+						"$RECOVERY_BACKOFF_MILLIS ms until the smart-card service can be reached"
+				}
+			} else {
+				val initialReaders = runCatching { terminals.list() }.getOrDefault(emptyList())
+				logger.info {
+					"PC/SC monitor: watcher starting — initial reader count=${initialReaders.size}, " +
+						"names=${initialReaders.map { it.name }}"
+				}
 			}
-			val initialReaders = runCatching { terminals.list() }.getOrDefault(emptyList())
-			logger.info { "PC/SC monitor: watcher starting — initial reader count=${initialReaders.size}, names=${initialReaders.map { it.name }}" }
 			watcher = scope.launch { runWatchLoop(terminals) }
 		}
 	}
@@ -160,50 +170,70 @@ class PcscMonitorService(
 	 * snapshot, emit diff events.  Uses [CardTerminals.waitForChange] when supported so
 	 * the loop blocks until the OS reports a change rather than busy-polling.
 	 *
+	 * While no terminals are open, because the PC/SC stack could not be reached at the start
+	 * or after a context reset, the loop waits [RECOVERY_BACKOFF_MILLIS], asks
+	 * [terminalsProvider] again, and once the readers open, emits every difference from the
+	 * last snapshot it took, so that the reader whose arrival started the smart-card service
+	 * triggers rediscovery.
+	 *
 	 * [CardTerminals.waitForChange] failures are classified into three cases so the
 	 * watcher survives the conditions that previously killed it:
 	 *
 	 * - **Stale context** (`SCARD_E_NO_SERVICE` / `SCARD_E_SERVICE_STOPPED` /
 	 *   `SCARD_E_INVALID_HANDLE`): the JDK's process-wide context is dead.  Reset it via
-	 *   [recovery], rebuild [CardTerminals], then **emit any reader-state change that
+	 *   [recovery], open the readers anew, then **emit any reader-state change that
 	 *   occurred during the stale window** before resuming — a hot-plug there is
 	 *   invisible to [CardTerminals.waitForChange], so without this it would be silently
-	 *   absorbed into the new baseline and never trigger rediscovery.
-	 * - **No readers** ([PcscContextRecovery.NO_READERS_AVAILABLE]): the context is
-	 *   healthy but the reader set is empty, so [CardTerminals.waitForChange] cannot
-	 *   block on it.  Degrade to a fixed-interval snapshot poll ([emitSnapshotDiff] +
-	 *   [NO_READERS_POLL_INTERVAL_MILLIS]) so a hot-insert from a no-reader start is
-	 *   still detected; the next loop turn resumes the event-driven wait once a reader
-	 *   exists, or routes to the stale path if the service has since stopped.
+	 *   absorbed into the new baseline and never trigger rediscovery.  When the readers
+	 *   cannot be opened yet, the loop waits for the stack as above; when the context cannot
+	 *   be reset at all, it stops.
+	 * - **No readers** ([isEmptyReaderSet]): the context is healthy but the reader set is
+	 *   empty, so [CardTerminals.waitForChange] cannot block on it.  Degrade to a
+	 *   fixed-interval snapshot poll ([emitSnapshotDiff] + [NO_READERS_POLL_INTERVAL_MILLIS])
+	 *   so a hot-insert from a no-reader start is still detected; the next loop turn resumes
+	 *   the event-driven wait once a reader exists, or routes to the stale path if the
+	 *   service has since stopped.
 	 * - **Anything else**: terminate the loop as before.
 	 *
-	 * @param initialTerminals The terminals acquired at watcher start; rebuilt in place
-	 *   after a stale-context recovery.
+	 * @param initialTerminals The terminals acquired at watcher start, or `null` when the
+	 *   PC/SC stack could not be reached then; reopened after a stale-context recovery.
 	 */
-	private suspend fun runWatchLoop(initialTerminals: CardTerminals) {
+	private suspend fun runWatchLoop(initialTerminals: CardTerminals?) {
 		var terminals = initialTerminals
-		var previous = snapshot(terminals)
+		var previous = terminals?.let { snapshot(it) }.orEmpty()
 		try {
 			while (true) {
-				val poll = runCatching { terminals.waitForChange(pollTimeoutMillis) }
+				val watched = terminals
+				if (watched == null) {
+					delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
+					terminals = acquireTerminals()?.also {
+						logger.info { "PC/SC monitor: PC/SC stack reachable — watching its readers" }
+						previous = emitSnapshotDiff(it, previous)
+					}
+					continue
+				}
+				val poll = runCatching { watched.waitForChange(pollTimeoutMillis) }
 				val failure = poll.exceptionOrNull()
 				when {
 					failure != null && recovery.isStaleContext(failure) -> {
 						logger.info { "PC/SC watcher hit a stale context ($failure) — resetting and rebuilding the reader watcher" }
-						terminals = recoverTerminals() ?: run {
+						if (!recovery.resetContext()) {
 							logger.warn { "PC/SC watcher could not recover the context; reader-state events will not resume until restart" }
 							return
 						}
-						val postReset = snapshot(terminals)
-						if (postReset != previous) {
-							logStaleResetRecovery(previous, postReset)
-							emitDiff(previous, postReset)
+						delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
+						terminals = acquireTerminals()?.also {
+							val postReset = snapshot(it)
+							if (postReset != previous) {
+								logStaleResetRecovery(previous, postReset)
+								emitDiff(previous, postReset)
+							}
+							previous = postReset
 						}
-						previous = postReset
 					}
 
-					failure != null && recovery.causeChainContains(failure, PcscContextRecovery.NO_READERS_AVAILABLE) -> {
-						previous = emitSnapshotDiff(terminals, previous)
+					failure != null && isEmptyReaderSet(failure) -> {
+						previous = emitSnapshotDiff(watched, previous)
 						delay(NO_READERS_POLL_INTERVAL_MILLIS)
 					}
 
@@ -213,7 +243,7 @@ class PcscMonitorService(
 					}
 
 					else -> {
-						val current = snapshot(terminals)
+						val current = snapshot(watched)
 						if (poll.getOrDefault(false) || current != previous) {
 							emitDiff(previous, current)
 							previous = current
@@ -225,6 +255,19 @@ class PcscMonitorService(
 			logger.warn(e) { "PC/SC watcher loop terminated; PCSCEvent flow will no longer emit" }
 		}
 	}
+
+	/**
+	 * Whether a [CardTerminals.waitForChange] failure means that the reader set is empty
+	 * rather than that the context is broken: the PC/SC
+	 * [PcscContextRecovery.NO_READERS_AVAILABLE] code anywhere in its `cause` chain, or the
+	 * [IllegalStateException] the JDK throws when the reader list it has just read is empty.
+	 *
+	 * @param failure The throwable [CardTerminals.waitForChange] threw.
+	 * @return `true` when the watch loop should poll snapshots until a reader appears.
+	 */
+	private fun isEmptyReaderSet(failure: Throwable): Boolean =
+		failure is IllegalStateException ||
+			recovery.causeChainContains(failure, PcscContextRecovery.NO_READERS_AVAILABLE)
 
 	/**
 	 * Take a fresh [snapshot] and emit a [PcscEvent] for every difference from
@@ -279,18 +322,10 @@ class PcscMonitorService(
 	}
 
 	/**
-	 * Reset the stale PC/SC context and re-acquire a fresh [CardTerminals], pausing
-	 * briefly first so a genuinely-down smart-card service cannot spin the watch loop
-	 * hot.
-	 *
-	 * @return the rebuilt terminals, or `null` when the context could not be reset or no
-	 *   terminals factory is available — the watcher then stops until restart.
+	 * Open the readers through [terminalsProvider], or return `null` when it fails or the
+	 * PC/SC stack cannot be reached.
 	 */
-	private suspend fun recoverTerminals(): CardTerminals? {
-		if (!recovery.resetContext()) return null
-		delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
-		return runCatching { terminalsProvider() }.getOrNull()
-	}
+	private fun acquireTerminals(): CardTerminals? = runCatching { terminalsProvider() }.getOrNull()
 
 	/**
 	 * Read the current snapshot of every reader.  Returns an empty map when enumeration
@@ -361,10 +396,11 @@ class PcscMonitorService(
 		const val DEFAULT_POLL_TIMEOUT_MILLIS = 30_000L
 
 		/**
-		 * Pause after a stale-context reset before re-acquiring terminals in the watch
-		 * loop.  Bounds the loop to one recovery attempt every couple of seconds when the
-		 * smart-card service is genuinely down, instead of hot-spinning on a context that
-		 * cannot yet be re-established.
+		 * Pause before each attempt of the watch loop to open the readers: after a
+		 * stale-context reset, and between attempts while the PC/SC stack cannot be reached.
+		 * Bounds the loop to one attempt every couple of seconds when the smart-card service
+		 * is genuinely down, instead of hot-spinning on a context that cannot yet be
+		 * re-established.
 		 */
 		const val RECOVERY_BACKOFF_MILLIS = 2_000L
 
@@ -381,17 +417,5 @@ class PcscMonitorService(
 		 * are infrequent and subscribers are expected to be reactive UI code.
 		 */
 		const val EVENTS_BUFFER_CAPACITY = 16
-
-		/**
-		 * Default terminals factory: returns the JDK-shipped [TerminalFactory] terminals
-		 * instance, or `null` when the PC/SC stack cannot be queried (no driver, missing
-		 * `pcscd`, etc.).  Wrapping in `runCatching` because some JREs throw at this layer
-		 * rather than just returning an empty list.
-		 */
-		fun defaultTerminals(): CardTerminals? = runCatching {
-			TerminalFactory.getDefault().terminals()
-		}.recoverCatching { e ->
-			if (e is CardException) null else throw e
-		}.getOrNull()
 	}
 }

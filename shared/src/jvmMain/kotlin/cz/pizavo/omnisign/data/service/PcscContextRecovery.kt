@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.data.service
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import javax.smartcardio.CardTerminals
+import javax.smartcardio.TerminalFactory
 
 /**
  * Recovers, from inside the running JVM, from the JDK `sun.security.smartcardio`
@@ -15,17 +17,22 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * field is then **never re-established for the lifetime of the JVM**: every subsequent
  * `CardTerminals.list()` / `waitForChange()` throws `SCARD_E_SERVICE_STOPPED` (or
  * `SCARD_E_INVALID_HANDLE`), even after the service recovers, the reader is plugged in,
- * or the user triggers a manual rescan.  The only remedy the JDK itself offers is a full
- * JVM restart.
+ * or the user triggers a manual rescan.  Only `PCSCTerminals.initContext()` establishes
+ * the context, and only while the field is `0`; the JDK calls it from nowhere but the
+ * constructor of its `PC/SC` terminal factory.  [TerminalFactory.getDefault] builds that
+ * factory once, when the class first loads, and if PC/SC could not be reached then, it
+ * keeps the empty `None` type instead for the life of the JVM: its `list()` returns no
+ * reader and its `waitForChange()` throws [IllegalStateException].  The only remedy the
+ * JDK itself offers is a full JVM restart.
  *
- * This class breaks that dead-handle latch: when the stale-context signature is detected
- * ([isStaleContext]), [resetContext] reflectively zeroes `PCSCTerminals.contextId` and
- * re-invokes its `initContext()`, so the very next enumeration runs a fresh
- * `SCardEstablishContext`.  Zeroing the field is the load-bearing step — a zero context
- * forces the JDK to re-establish on next use; the explicit `initContext()` re-invoke is
- * only an optimisation so the *current* retry succeeds rather than needing one more
- * round-trip.  The reset also empties the JDK's static reader cache, whose readers keep
- * the handle they were built with, so that readers listed after it use the new context.
+ * This class breaks both latches.  [openTerminals] builds a new `PC/SC` factory on every
+ * call, which establishes the context whenever the field is `0`.  When the stale-context
+ * signature is detected ([isStaleContext]), [resetContext] reflectively zeroes
+ * `PCSCTerminals.contextId`, re-invokes its `initContext()` so that the current retry can
+ * succeed at once, and empties the JDK's static reader cache, whose readers keep the
+ * handle they were built with, so that readers listed after it use the new context.
+ * Zeroing the field establishes nothing by itself: when the re-invoke fails because the
+ * service is still down, the first [openTerminals] after it comes back does.
  *
  * All reflection is best-effort and fully guarded.  When the JDK internals are
  * unreachable — most commonly because the JVM was not started with
@@ -38,10 +45,58 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  *   and the reader cache, the JDK's `sun.security.smartcardio.PCSCTerminals`; a spec names a
  *   stand-in with the same static members, so that [resetContext] never reaches the real
  *   smart-card stack.
+ * @property terminalType The terminal factory type [openTerminals] asks
+ *   [TerminalFactory.getInstance] for, the JDK's `PC/SC`; a spec names a type that only a
+ *   stand-in provider offers, so that no factory of the JDK is built.
  */
 class PcscContextRecovery(
 	private val terminalsClassName: String = PCSC_TERMINALS_CLASS,
+	private val terminalType: String = PCSC_TERMINAL_TYPE,
 ) {
+
+	/**
+	 * The reason of the last [openTerminals] failure that was logged, or `null` once the
+	 * readers have opened since; keeps a watcher that retries every few seconds from logging
+	 * the same failure over and over.
+	 */
+	@Volatile
+	private var loggedOpenFailure: String? = null
+
+	/**
+	 * Open the PC/SC readers through a newly built terminal factory, or return `null` while
+	 * the platform's PC/SC stack cannot be reached.
+	 *
+	 * [TerminalFactory.getInstance] builds a factory on every call, and the factory's
+	 * constructor establishes the context when it is `0`: at the first use, after a
+	 * [resetContext] whose re-establishment failed, and while the JVM's default factory is
+	 * stuck on the `None` type.  A caller that opens the readers again after a failure thus
+	 * reaches a stack that has come back since, without a restart.  A failure is logged at
+	 * DEBUG when its reason differs from the last one logged.
+	 *
+	 * @return The new factory's terminals, or `null` when no factory can be built, as while
+	 *   the smart-card service is down or no PC/SC library is installed.
+	 */
+	fun openTerminals(): CardTerminals? =
+		try {
+			TerminalFactory.getInstance(terminalType, null).terminals().also { loggedOpenFailure = null }
+		} catch (e: Throwable) {
+			logOpenFailure(e)
+			null
+		}
+
+	/**
+	 * Log, at DEBUG, why [openTerminals] could build no terminal factory, unless the same
+	 * reason was logged last.
+	 *
+	 * @param failure The throwable [TerminalFactory.getInstance] threw; its cause, when it has
+	 *   one, names the PC/SC failure, such as `SCARD_E_NO_SERVICE`.
+	 */
+	private fun logOpenFailure(failure: Throwable) {
+		val reason = (failure.cause ?: failure).toString()
+		if (reason == loggedOpenFailure) return
+		loggedOpenFailure = reason
+		logger.debug(failure) { "PC/SC stack unreachable; no $terminalType terminal factory could be built" }
+	}
 
 	/**
 	 * Whether [error], or any throwable in its `cause` chain, carries the JDK stale
@@ -85,18 +140,18 @@ class PcscContextRecovery(
 	}
 
 	/**
-	 * Reflectively clear the cached static PC/SC context so the next `javax.smartcardio`
-	 * enumeration re-establishes it.
+	 * Reflectively clear the cached static PC/SC context and establish a new one.
 	 *
 	 * Zeroes `sun.security.smartcardio.PCSCTerminals.contextId` (the dead handle), then
 	 * re-invokes its `static synchronized initContext()`, which calls
 	 * `SCardEstablishContext` afresh because the field is now `0`, and empties the reader
 	 * cache ([clearTerminalCache]).  All three steps run under the monitor of the
 	 * `PCSCTerminals` class, which its `static synchronized` methods take too, so no reader
-	 * can be cached with the old handle in between.  Clearing the field is the part that
-	 * actually matters and is reported as success even when the immediate re-establish
-	 * still fails (service genuinely down): the latch is broken, so a later call retries
-	 * cleanly instead of being stuck on the original dead handle forever.
+	 * can be cached with the old handle in between.  The reset is reported as a success even
+	 * when the re-invoke fails (service genuinely down): with the field `0`, the next
+	 * [openTerminals] establishes the context once the service is back, where terminals
+	 * opened before would keep failing, since a `list()` or `waitForChange()` on a zero
+	 * context establishes none.
 	 *
 	 * @return `true` if the stale handle was cleared (recovery is now possible); `false`
 	 *   if the JDK internals could not be reached — in which case the JVM almost
@@ -119,10 +174,7 @@ class PcscContextRecovery(
 				contextId.isAccessible = true
 				val stale = contextId.getLong(null)
 				contextId.setLong(null, 0L)
-				logger.info {
-					"Cleared stale PC/SC context handle (was $stale) — the next reader enumeration " +
-						"will re-establish it"
-				}
+				logger.info { "Cleared stale PC/SC context handle (was $stale)" }
 				true
 			} catch (e: Throwable) {
 				logger.warn(e) {
@@ -141,7 +193,7 @@ class PcscContextRecovery(
 			} catch (e: Throwable) {
 				logger.debug(e) {
 					"PC/SC context cleared but the immediate re-establish failed (smart-card service " +
-						"still unavailable); a later enumeration will retry once the service is back"
+						"still unavailable); the next terminal factory will establish it once the service is back"
 				}
 			}
 			clearTerminalCache(pcscTerminals)
@@ -183,6 +235,12 @@ class PcscContextRecovery(
 		 * reader cache, the default of [terminalsClassName].
 		 */
 		const val PCSC_TERMINALS_CLASS = "sun.security.smartcardio.PCSCTerminals"
+
+		/**
+		 * The JDK's terminal factory type for the platform's PC/SC stack, the default of
+		 * [terminalType].
+		 */
+		const val PCSC_TERMINAL_TYPE = "PC/SC"
 
 		/**
 		 * PC/SC return code raised when the context is valid but no readers are

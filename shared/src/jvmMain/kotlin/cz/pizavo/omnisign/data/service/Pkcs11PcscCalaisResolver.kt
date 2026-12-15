@@ -5,7 +5,7 @@ import com.sun.jna.platform.win32.WinReg
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import javax.smartcardio.CardTerminal
-import javax.smartcardio.TerminalFactory
+import javax.smartcardio.CardTerminals
 
 /**
  * Windows-only resolver: maps the cards in connected PC/SC readers to their PKCS#11
@@ -26,9 +26,15 @@ import javax.smartcardio.TerminalFactory
  *   `sun.security.smartcardio` stale-context defect so [resolvePkcs11Paths] can
  *   re-enumerate readers within the same JVM session instead of returning empty until
  *   restart.  See [PcscContextRecovery].
+ * @property terminalsProvider Opens the readers, returning `null` while the PC/SC stack
+ *   cannot be reached; called for every enumeration and again for the retry after a
+ *   context reset.  Defaults to [PcscContextRecovery.openTerminals], which builds a new
+ *   terminal factory on each call, so that a stack that comes back is reached without a
+ *   restart; tests inject a fake [CardTerminals].
  */
 class Pkcs11PcscCalaisResolver(
 	private val pcscRecovery: PcscContextRecovery = PcscContextRecovery(),
+	private val terminalsProvider: () -> CardTerminals? = pcscRecovery::openTerminals,
 ) {
 
 	/**
@@ -106,20 +112,21 @@ class Pkcs11PcscCalaisResolver(
 	 * caches a dead context and every later `list()` throws `SCARD_E_SERVICE_STOPPED`
 	 * for the rest of the session — including the user's manual rescan.  On that
 	 * signature [pcscRecovery] clears the stale handle and the enumeration is retried
-	 * exactly once.  `SCARD_E_NO_READERS_AVAILABLE` is the benign "no token plugged in"
-	 * case — on the first attempt **and** after the reset retry — and degrades to a
-	 * clean empty list logged at INFO (no warning / stack trace).  A genuinely
-	 * persistent failure that survives the reset is logged at WARN with its stack trace
-	 * and degrades to an empty list so discovery falls back to the user-supplied escape
-	 * hatches in [Pkcs11CandidateCollector.collectCandidates].
+	 * exactly once, through newly opened terminals ([listReaders]).  While the PC/SC stack
+	 * cannot be reached at all, the list is empty.  `SCARD_E_NO_READERS_AVAILABLE` is the
+	 * benign "no token plugged in" case — on the first attempt **and** after the reset
+	 * retry — and degrades to a clean empty list logged at INFO (no warning / stack
+	 * trace).  A genuinely persistent failure that survives the reset is logged at WARN
+	 * with its stack trace and degrades to an empty list so discovery falls back to the
+	 * user-supplied escape hatches in [Pkcs11CandidateCollector.collectCandidates].
 	 */
 	private fun listPcscTerminals(): List<CardTerminal> {
 		return try {
-			TerminalFactory.getDefault().terminals().list()
+			listReaders()
 		} catch (e: Exception) {
 			if (pcscRecovery.isStaleContext(e) && pcscRecovery.resetContext()) {
 				logger.info { "pcscCalais: stale PC/SC context detected — reset and retrying enumeration" }
-				runCatching { TerminalFactory.getDefault().terminals().list() }
+				runCatching { listReaders() }
 					.onFailure { retry ->
 						if (pcscRecovery.causeChainContains(retry, PcscContextRecovery.NO_READERS_AVAILABLE)) {
 							logger.info { "pcscCalais: no PC/SC readers detected after context reset" }
@@ -135,6 +142,21 @@ class Pkcs11PcscCalaisResolver(
 				emptyList()
 			}
 		}
+	}
+
+	/**
+	 * List the readers of terminals newly opened through [terminalsProvider].
+	 *
+	 * @return The readers the PC/SC stack reports, or none while it cannot be reached.
+	 * @throws javax.smartcardio.CardException When the enumeration fails, as it does on a
+	 *   stale context.
+	 */
+	private fun listReaders(): List<CardTerminal> {
+		val terminals = terminalsProvider() ?: run {
+			logger.info { "pcscCalais: PC/SC stack unreachable (no smart-card service or PC/SC library)" }
+			return emptyList()
+		}
+		return terminals.list()
 	}
 
 	/**
