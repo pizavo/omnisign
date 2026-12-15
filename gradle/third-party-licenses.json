@@ -42,6 +42,11 @@
 			"url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
 			"text": "LGPL-2.1.txt"
 		},
+		"LGPL-2.1-only": {
+			"name": "GNU Lesser General Public License, version 2.1 only",
+			"url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html",
+			"text": "LGPL-2.1.txt"
+		},
 		"MPL-2.0": {
 			"name": "Mozilla Public License, Version 2.0",
 			"url": "https://www.mozilla.org/MPL/2.0/",
@@ -100,10 +105,10 @@
 		{
 			"name": "Logback",
 			"groups": ["ch.qos.logback"],
-			"license": "LGPL-2.1-or-later",
+			"license": "LGPL-2.1-only",
 			"copyright": "Copyright © 1999-2024 QOS.ch Sarl",
 			"homepage": "https://logback.qos.ch",
-			"election": "Dual-licensed EPL-1.0 or LGPL-2.1. OmniSign takes the LGPL-2.1 branch: EPL-1.0 is not compatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work."
+			"election": "Dual-licensed EPL-2.0 or LGPL-2.1-only, with no later LGPL version offered. OmniSign takes LGPL-2.1-only: Logback's EPL-2.0 grant names no Secondary License, which leaves it incompatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work."
 		},
 		{
 			"name": "veraPDF",

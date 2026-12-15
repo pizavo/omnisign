@@ -25,11 +25,11 @@ projects linked below and from the same place this distribution was obtained.
   Copyright © 2015 European Commission, provided under the CEF programme.
   Ships in: cli, server, desktop.
   Full text: [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt). Source: <https://github.com/esig/dss>.
-- **Logback** is used under the GNU Lesser General Public License, version 2.1 or later.
+- **Logback** is used under the GNU Lesser General Public License, version 2.1 only.
   Copyright © 1999-2024 QOS.ch Sarl.
   Ships in: cli, server, desktop.
   Full text: [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt). Source: <https://logback.qos.ch>.
-  Dual-licensed EPL-1.0 or LGPL-2.1. OmniSign takes the LGPL-2.1 branch: EPL-1.0 is not compatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work.
+  Dual-licensed EPL-2.0 or LGPL-2.1-only, with no later LGPL version offered. OmniSign takes LGPL-2.1-only: Logback's EPL-2.0 grant names no Secondary License, which leaves it incompatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work.
 - **Mozilla Rhino** is used under the Mozilla Public License, Version 2.0.
   Copyright © The Mozilla Foundation.
   Ships in: cli, server, desktop.
@@ -55,7 +55,8 @@ projects linked below and from the same place this distribution was obtained.
 | BSD License (upstream does not state which variant) | 1 | 1 |
 | Bouncy Castle Licence (MIT-style) | 1 | 3 |
 | Eclipse Distribution License, Version 1.0 | 1 | 7 |
-| GNU Lesser General Public License, version 2.1 or later | 2 | 44 |
+| GNU Lesser General Public License, version 2.1 only | 1 | 2 |
+| GNU Lesser General Public License, version 2.1 or later | 1 | 42 |
 | MIT License | 9 | 17 |
 | Mozilla Public License, Version 2.0 | 2 | 7 |
 | **Total** | **62** | **373** |
@@ -966,6 +967,25 @@ Ships in: cli, server, desktop.
 
 </details>
 
+### GNU Lesser General Public License, version 2.1 only
+
+SPDX identifier `LGPL-2.1-only` — <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html> — full text in [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt).
+
+#### Logback
+
+Copyright © 1999-2024 QOS.ch Sarl.
+Homepage: <https://logback.qos.ch>.
+Ships in: cli, server, desktop.
+
+Licence election: Dual-licensed EPL-2.0 or LGPL-2.1-only, with no later LGPL version offered. OmniSign takes LGPL-2.1-only: Logback's EPL-2.0 grant names no Secondary License, which leaves it incompatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work.
+
+<details><summary>2 artifact(s)</summary>
+
+- `ch.qos.logback:logback-classic:1.6.6` — cli, desktop, server
+- `ch.qos.logback:logback-core:1.6.6` — cli, desktop, server
+
+</details>
+
 ### GNU Lesser General Public License, version 2.1 or later
 
 SPDX identifier `LGPL-2.1-or-later` — <https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html> — full text in [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt).
@@ -1022,21 +1042,6 @@ The published POM names only "GNU Lesser General Public License"; the version an
 - `eu.europa.ec.joinup.sd-dss:specs-validation-report:6.5.1` — cli, desktop, server
 - `eu.europa.ec.joinup.sd-dss:specs-xades:6.5.1` — cli, desktop, server
 - `eu.europa.ec.joinup.sd-dss:specs-xmldsig:6.5.1` — cli, desktop, server
-
-</details>
-
-#### Logback
-
-Copyright © 1999-2024 QOS.ch Sarl.
-Homepage: <https://logback.qos.ch>.
-Ships in: cli, server, desktop.
-
-Licence election: Dual-licensed EPL-1.0 or LGPL-2.1. OmniSign takes the LGPL-2.1 branch: EPL-1.0 is not compatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work.
-
-<details><summary>2 artifact(s)</summary>
-
-- `ch.qos.logback:logback-classic:1.6.6` — cli, desktop, server
-- `ch.qos.logback:logback-core:1.6.6` — cli, desktop, server
 
 </details>
 
