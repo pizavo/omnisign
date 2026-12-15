@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.data.service
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -9,9 +13,15 @@ import io.mockk.mockk
 import io.mockk.spyk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import org.slf4j.LoggerFactory
 import java.security.Security
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.smartcardio.ATR
@@ -24,7 +34,7 @@ import javax.smartcardio.CardTerminals
  * Verifies [PcscMonitorService.currentReaders] tolerates failures gracefully, shapes the
  * snapshots correctly, and recovers from the JDK stale-PC/SC-context defect via
  * [PcscContextRecovery], and that the watcher waits for a PC/SC stack it cannot reach and stops
- * on a failure it cannot classify.
+ * on a failure it cannot classify and when the monitor is closed.
  *
  * The readers are mocks, and the one terminal factory built is a [FakeTerminalFactorySpi] of a
  * type only this spec's provider offers, so these tests never reach the real smart-card stack.
@@ -47,6 +57,37 @@ class PcscMonitorServiceTest : FunSpec({
 		terminalsClassName = "cz.pizavo.omnisign.data.service.MissingPcscTerminals",
 		terminalType = "OmniSign-None",
 	)
+
+	/** Run [block] and return every event the monitor's logger emitted meanwhile, down to DEBUG. */
+	suspend fun eventsLoggedDuring(block: suspend () -> Unit): List<ILoggingEvent> {
+		val logbackLogger = LoggerFactory.getLogger(PcscMonitorService::class.java.name) as Logger
+		val previousLevel = logbackLogger.level
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logbackLogger.addAppender(it)
+		}
+		logbackLogger.level = Level.DEBUG
+		try {
+			block()
+		} finally {
+			logbackLogger.level = previousLevel
+			logbackLogger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.toList()
+	}
+
+	/**
+	 * Start the watcher of [service], which runs on [scope], wait until it has asked [terminals]
+	 * for a change, close the service, and wait at most five seconds for the watcher to end.
+	 */
+	suspend fun closeOncePolled(service: PcscMonitorService, scope: CoroutineScope, terminals: CardTerminals) {
+		service.events
+		verify(timeout = 5_000) { terminals.waitForChange(any()) }
+		val watcher = scope.coroutineContext.job.children.single()
+		service.close()
+		withTimeout(5_000) { watcher.join() }
+	}
 
 	test("currentReaders returns empty list when terminals provider returns null") {
 		val service = PcscMonitorService(terminalsProvider = { null })
@@ -418,5 +459,33 @@ class PcscMonitorServiceTest : FunSpec({
 
 			events shouldBe listOf(PcscEvent.ReaderConnected("USB Reader"))
 		}
+	}
+
+	test("close stops a watcher whose readers report no change") {
+		val reader = mockk<CardTerminal>()
+		every { reader.name } returns "Reader 0"
+		every { reader.isCardPresent } returns false
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } returns listOf(reader)
+		every { terminals.waitForChange(any()) } answers {
+			Thread.sleep(10)
+			false
+		}
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+
+		closeOncePolled(service, scope, terminals)
+	}
+
+	test("close stops a watcher that polls an empty reader set, without logging a failure") {
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } returns emptyList()
+		every { terminals.waitForChange(any()) } throws IllegalStateException("No terminals available")
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+
+		val events = eventsLoggedDuring { closeOncePolled(service, scope, terminals) }
+
+		events.filter { it.level.isGreaterOrEqual(Level.WARN) }.shouldBeEmpty()
 	}
 })

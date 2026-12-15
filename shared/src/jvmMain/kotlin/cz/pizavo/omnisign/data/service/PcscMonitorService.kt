@@ -6,13 +6,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.smartcardio.CardTerminal
 import javax.smartcardio.CardTerminals
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -70,17 +73,18 @@ class PcscMonitorService(
 	private var watcher: Job? = null
 
 	/**
-	 * Cancel the background watcher coroutine and any pending [CardTerminals.waitForChange] iteration.
+	 * Cancel the background watcher coroutine.
 	 *
-	 * Used by hosts with a bounded lifecycle (notably the Ktor server's `testApplication`
-	 * teardown) to stop the watcher when the application stops, instead of leaking the
-	 * coroutine across test boundaries. After [close] the service can no longer emit
-	 * events — [events] subscribers see no further values and the snapshot path
+	 * The watcher checks for cancellation on every turn of its loop, so it ends as soon as
+	 * the [CardTerminals.waitForChange] it is blocked in returns, at most [pollTimeoutMillis]
+	 * later, or at once while it pauses between polls.  After [close] the service can no
+	 * longer emit events — [events] subscribers see no further values and the snapshot path
 	 * ([currentReaders]) still works because it does not depend on the watcher.
 	 *
-	 * Production daemons (desktop, long-running server) call this at JVM shutdown so the
-	 * background coroutine is cleanly cancelled rather than relying on the daemon-thread
-	 * default. Safe to call multiple times; cancelling an already-cancelled scope is a
+	 * Only the server calls this, when its application stops, the teardown of a
+	 * `testApplication` included, so that the watcher does not outlive it.  The desktop app
+	 * never does: its watcher runs on the daemon threads of [Dispatchers.IO], which end with
+	 * the JVM.  Safe to call multiple times; cancelling an already-cancelled scope is a
 	 * no-op.
 	 */
 	override fun close() {
@@ -196,6 +200,11 @@ class PcscMonitorService(
 	 *   service has since stopped.
 	 * - **Anything else**: terminate the loop as before.
 	 *
+	 * The loop checks on every turn whether its coroutine has been cancelled ([close]), since
+	 * a turn whose [CardTerminals.waitForChange] reports no change, or whose events fit in the
+	 * buffer, never suspends; a cancellation that ends a pause is passed on rather than logged
+	 * as a failure.
+	 *
 	 * @param initialTerminals The terminals acquired at watcher start, or `null` when the
 	 *   PC/SC stack could not be reached then; reopened after a stale-context recovery.
 	 */
@@ -203,7 +212,7 @@ class PcscMonitorService(
 		var terminals = initialTerminals
 		var previous = terminals?.let { snapshot(it) }.orEmpty()
 		try {
-			while (true) {
+			while (currentCoroutineContext().isActive) {
 				val watched = terminals
 				if (watched == null) {
 					delay(RECOVERY_BACKOFF_MILLIS.milliseconds)
@@ -252,6 +261,8 @@ class PcscMonitorService(
 					}
 				}
 			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Throwable) {
 			logger.warn(e) { "PC/SC watcher loop terminated; PCSCEvent flow will no longer emit" }
 		}
