@@ -41,11 +41,13 @@ interface TokenService {
     /**
      * Trigger a manual rescan of all discoverable tokens.
      *
-     * Clears every cached probe and candidate result, then re-runs the full discovery
-     * cycle in the background.  Intended for the "Rescan tokens" UI affordance covering
-     * the edge case where the user installs new PKCS#11 middleware *while the app is
-     * running*: PC/SC events fire only for hardware state changes, so filesystem-level
-     * installs would otherwise stay invisible until app restart.
+     * Clears every cached probe and candidate result and closes the sessions of the tokens
+     * the user unlocked, then re-runs the full discovery cycle in the background.  Intended
+     * for the "Rescan tokens" UI affordance covering the edge case where the user installs
+     * new PKCS#11 middleware *while the app is running*: PC/SC events fire only for hardware
+     * state changes, so filesystem-level installs would otherwise stay invisible until app
+     * restart.  For the same reason a token that is not a smart card can be unplugged and
+     * plugged back in unseen, keeping a session that no longer works until the rescan closes it.
      *
      * Fire-and-forget: returns immediately.  Progress and completion are observable via
      * [discoveryRunning] — UI consumers that already react to that flow get the loader

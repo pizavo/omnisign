@@ -232,8 +232,7 @@ class DssSigningRepository(
 				val logSession = logCapture.start()
 				try {
 					val dataToSign: ToBeSigned = service.getDataToSign(document, signatureParams)
-					val signatureValue: SignatureValue =
-						tokenConnection.sign(dataToSign, signatureParams.signatureAlgorithm, privateKey)
+					val signatureValue = signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm)
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					
 					signingWarnings += statusAlert.drain()
@@ -290,7 +289,28 @@ class DssSigningRepository(
 			}
 		}
 	}
-	
+
+	/**
+	 * Sign [dataToSign] with the key that [resolved] holds, using [algorithm].
+	 *
+	 * An unlocked session that [resolved] borrowed from the [sessionCache] and that fails to sign
+	 * is closed and dropped from the cache rather than handed back, as the token it was opened on
+	 * is most likely gone: a token that is not a smart card can be unplugged and plugged back in
+	 * without any PC/SC event, which leaves a session that no longer works. The next signature then
+	 * opens the token again and asks for its PIN instead of failing the same way.
+	 */
+	@Suppress("TooGenericExceptionCaught")
+	private suspend fun signWith(
+		resolved: ResolvedKey,
+		dataToSign: ToBeSigned,
+		algorithm: SignatureAlgorithm,
+	): SignatureValue = try {
+		resolved.token.sign(dataToSign, algorithm, resolved.privateKey)
+	} catch (e: Exception) {
+		resolved.borrowedFrom?.let { sessionCache.invalidate(it) }
+		throw e
+	}
+
 	@Suppress("TooGenericExceptionCaught")
 	override suspend fun listAvailableCertificates(
 		promptForLocked: Boolean,
@@ -903,7 +923,8 @@ class DssSigningRepository(
 	 * @property borrowedFrom The id of the token whose unlocked session [Pkcs11SessionCache] lent
 	 *   [token], or null when [token] is transient. A borrowed session is handed back to the cache
 	 *   after signing and **not** closed (the cache closes it once it goes unused, on card removal or
-	 *   at shutdown); a transient token is closed right after signing.
+	 *   at shutdown), unless it failed to sign, when [signWith] closes it and drops it from the
+	 *   cache; a transient token is closed right after signing.
 	 */
 	private data class ResolvedKey(
 		val privateKey: DSSPrivateKeyEntry,

@@ -4,7 +4,9 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -18,7 +20,8 @@ import java.io.File
 
 /**
  * Verifies the event-type → cache-invalidation policy and the proactive-rediscovery
- * launch implemented by [Pkcs11CacheInvalidator.handleEvent].
+ * launch implemented by [Pkcs11CacheInvalidator.handleEvent], and that a manual
+ * [Pkcs11CacheInvalidator.rescan] closes the unlocked sessions along with the caches.
  *
  * The tests drive [Pkcs11CacheInvalidator.handleEvent] directly rather than going
  * through the [PcscMonitorService.events] flow so the assertions stay deterministic
@@ -35,8 +38,8 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 	/**
 	 * The collaborators a test needs to drive and assert on: the invalidator under test,
 	 * the [Pkcs11Discoverer] mock (rediscovery seam), the shared [Pkcs11ProbeCache] mock
-	 * (probe-cache seam), the [Pkcs11CandidateCollector] mock (candidate-cache seam), and
-	 * the [ConfigRepository] mock.
+	 * (probe-cache seam), the [Pkcs11CandidateCollector] mock (candidate-cache seam), the
+	 * [ConfigRepository] mock, and the [Pkcs11SessionCache] of unlocked sessions.
 	 */
 	data class Fixture(
 		val invalidator: Pkcs11CacheInvalidator,
@@ -44,6 +47,7 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 		val probeCache: Pkcs11ProbeCache,
 		val candidateCollector: Pkcs11CandidateCollector,
 		val configRepository: ConfigRepository,
+		val sessionCache: Pkcs11SessionCache,
 	)
 
 	/**
@@ -69,6 +73,8 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 		val configRepository = mockk<ConfigRepository>()
 		coEvery { configRepository.getCurrentConfig() } returns config
 
+		val sessionCache = Pkcs11SessionCache(scope = backgroundScope)
+
 		// `backgroundScope` is auto-cancelled at the end of `runTest`, so the
 		// indefinitely-suspending `events.collect` collector coroutine doesn't trip
 		// `UncompletedCoroutinesError`.  The launched rediscovery coroutines run on
@@ -81,10 +87,11 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 			candidateCollector = candidateCollector,
 			configRepository = configRepository,
 			appDataPkcs11Dir = dropDir,
+			sessionCache = sessionCache,
 			scope = backgroundScope,
 			candidateCacheIsCardDependent = candidateCacheIsCardDependent,
 		)
-		return Fixture(invalidator, discoverer, probeCache, candidateCollector, configRepository)
+		return Fixture(invalidator, discoverer, probeCache, candidateCollector, configRepository, sessionCache)
 	}
 
 	test("CardInserted invalidates only the probe cache on a card-independent platform") {
@@ -184,6 +191,24 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 			// first suspension point, so discoverTokens has not been called yet —
 			// confirming the launch is fire-and-forget rather than blocking handleEvent.
 			coVerify(exactly = 0) { discoverer.discoverTokens(any(), any()) }
+		}
+	}
+
+	test("rescan closes every unlocked session along with the caches, and runs discovery again") {
+		runTest {
+			val fixture = newFixture()
+			val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			fixture.sessionCache.put("pkcs11-USB", Pkcs11SessionCache.CachedSession(token, emptyList()))
+
+			fixture.invalidator.rescan()
+			testScheduler.runCurrent()
+
+			fixture.sessionCache.get("pkcs11-USB").shouldBeNull()
+			verify(exactly = 1) { token.close() }
+			verify(exactly = 1) { fixture.discoverer.invalidateCache() }
+			coVerify(exactly = 1) {
+				fixture.discoverer.discoverTokens(dropDir, listOf("Test" to "/tmp/test.so"))
+			}
 		}
 	}
 

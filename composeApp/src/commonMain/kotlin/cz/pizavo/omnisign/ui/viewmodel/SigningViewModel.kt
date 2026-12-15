@@ -741,7 +741,9 @@ class SigningViewModel(
 	 * otherwise trigger (typically a runtime PKCS#11 middleware install).
 	 *
 	 * The refresh is silent: a newly-detected PIN-required token surfaces as a locked entry,
-	 * not a PIN prompt.  Sets [pendingUserRescan] only so the auto-refresh collector emits a
+	 * not a PIN prompt, and so does a token unlocked earlier that keeps its certificates
+	 * private, as the rescan closes the sessions of unlocked tokens ([TokenService.rescanTokens]).
+	 * Sets [pendingUserRescan] only so the auto-refresh collector emits a
 	 * user-visible acknowledgement toast ([emitRescanToast]) once the cycle settles,
 	 * distinguishing this explicit action from background PC/SC refreshes (which stay
 	 * silent).  Unlocking a discovered token remains an explicit, per-token user action via
