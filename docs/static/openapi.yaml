@@ -1406,6 +1406,11 @@ components:
             Whether the revocation data the extension embedded still does not postdate the
             signature it has to cover, so the run obtained nothing the document did not already
             have, though the document keeps its level.
+        achievedLevelUnknown:
+          type: boolean
+          description: >
+            Whether the level the returned document reached could not be read back from it, so
+            that `newLevel` only repeats the requested level. Absent, it reads as false.
 
     DocumentTimestampInfo:
       type: object

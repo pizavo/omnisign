@@ -86,7 +86,11 @@ class RemoteArchivingRepository(
                 annotatedWarnings = meta.annotatedWarnings,
                 rawWarnings = meta.annotatedWarnings.map { it.summary.english() },
                 revocationDataMissing = meta.revocationDataMissing,
-                achievedLevel = SignatureLevel.entries.firstOrNull { it.name == meta.newLevel },
+                achievedLevel = if (meta.achievedLevelUnknown) {
+                    null
+                } else {
+                    SignatureLevel.entries.firstOrNull { it.name == meta.newLevel }
+                },
                 revocationNotRefreshed = meta.revocationNotRefreshed,
             )
         }.mapLeftSuspend { exception ->

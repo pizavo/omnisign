@@ -153,6 +153,7 @@ fun Route.timestampRoutes() {
 						annotatedWarnings = result.annotatedWarnings,
 						revocationDataMissing = result.revocationDataMissing,
 						revocationNotRefreshed = result.revocationNotRefreshed,
+						achievedLevelUnknown = result.achievedLevel == null,
 					)
 					call.response.header("X-OmniSign-Result", asciiJson(serverJson.encodeToString(meta)))
 					call.respondBytes(result.outputBytes, ContentType.Application.Pdf)
