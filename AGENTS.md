@@ -138,15 +138,19 @@ Requires **JDK 25+**. All JVM tasks need `--enable-native-access=ALL-UNNAMED` (a
 
 ## Testing
 
-Framework: **Kotest 6** (FunSpec style) + **MockK** + **Arrow Kotest matchers** (`shouldBeLeft()` / `shouldBeRight()`). Tests live in `src/jvmTest` (shared, composeApp), `src/test` (cli, server), plus `src/commonTest` (`shared` has ~20 specs there, run as part of `:shared:jvmTest`).
+Framework: **Kotest 6** (FunSpec style) + **MockK** + **Arrow Kotest matchers** (`shouldBeLeft()` / `shouldBeRight()`). Tests live in `src/jvmTest` (shared, composeApp), `src/test` (cli, server), plus `src/commonTest` (`shared` has ~20 specs there, run as part of `:shared:jvmTest`). The web target's specs live in `shared/src/wasmJsTest` and `composeApp/src/webTest` and run only in the two `wasmJsBrowserTest` tasks below, which no JVM task compiles: run them too after changing `wasmJsMain`, `webMain`, or common code the web app uses.
 
 ```powershell
 .\gradlew.bat :shared:jvmTest
 .\gradlew.bat :cli:test
 .\gradlew.bat :server:test
 .\gradlew.bat :composeApp:jvmTest
+.\gradlew.bat :shared:wasmJsBrowserTest
+.\gradlew.bat :composeApp:wasmJsBrowserTest
 .\gradlew.bat :konsistTest:test
 ```
+
+The two `wasmJsBrowserTest` tasks run the web specs in a headless Chrome through karma, which finds an installed Chrome or Chromium; where neither is installed, set `CHROME_BIN` to the executable of another Chromium-based browser, such as Brave or Edge. `--tests` does not narrow them: each runs every browser spec of its module.
 
 `:konsistTest:test` runs no product code. It parses the Kotlin sources of every module with Konsist and checks them against the coding conventions below: KDoc on every class, interface, object and non-override function; one top-level declaration per file (a sealed hierarchy counts as one), named after it; `object` only in the allowed cases; and no `java.time`, `java.util.UUID`, `java.nio.file.Files` or `Paths` imports. Generated Lumo code is skipped. Violations that predate a rule, or that stay on purpose, are listed in `konsistTest/src/test/resources/known-violations.txt`. The check fails on a violation the list lacks and on a listed line that no longer occurs, and prints the lines to add or delete. Fix new code instead of listing it, and delete a line once its violation is fixed.
 

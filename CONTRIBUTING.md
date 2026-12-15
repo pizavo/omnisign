@@ -24,7 +24,17 @@ Run the tests for the module you touched:
 ./gradlew :cli:test
 ./gradlew :server:test
 ./gradlew :composeApp:jvmTest
+./gradlew :shared:wasmJsBrowserTest
+./gradlew :composeApp:wasmJsBrowserTest
 ```
+
+The last two run the web app's specs, in `shared/src/wasmJsTest` and `composeApp/src/webTest`, which
+none of the JVM tasks compiles: run them when you change the web client (`shared/src/wasmJsMain`,
+`composeApp/src/webMain`) or common code it uses. They need Chrome or Chromium; with another
+Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executable.
+
+`./gradlew :konsistTest:test` checks the coding conventions of every module, and CI requires it to
+pass.
 
 ## Commit messages — Conventional Commits (required)
 
