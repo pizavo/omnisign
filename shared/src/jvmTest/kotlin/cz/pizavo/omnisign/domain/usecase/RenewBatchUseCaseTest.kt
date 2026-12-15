@@ -55,6 +55,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.spyk
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.File
@@ -1557,6 +1558,26 @@ class RenewBatchUseCaseTest : FunSpec({
 
         file.readText() shouldBe "RENEWED"
         dir.listFiles { f -> f.name.endsWith(".bak") }!!.toList().shouldBeEmpty()
+    }
+
+    test("a renewal whose backup cannot be written leaves the original as it was, and says why") {
+        val dir = subDir("backup-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val log = File(subDir("backup-refused-log"), "job.log")
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 3, logFile = log.absolutePath)
+        val uc = spyk(useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job))))
+        every { uc.writeBackup(any(), any()) } throws IOException("No space left on device")
+
+        val result = uc().shouldNotBeNull()
+
+        result.errors shouldBe 1
+        result.renewed shouldBe 0
+        result.jobs.single().errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "Backup failed: No space left on device"
+        log.readText() shouldContain "[ERROR] ${file.absolutePath} — backup failed: No space left on device"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
