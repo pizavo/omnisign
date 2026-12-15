@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.model.result.RenewalNeed
@@ -54,7 +55,17 @@ import io.mockk.verify
 import java.io.File
 import java.io.IOException
 import java.nio.file.FileSystems
+import java.nio.file.attribute.DosFileAttributeView
+import java.nio.file.attribute.DosFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.io.path.createLinkPointingTo
+import kotlin.io.path.fileAttributesView
+import kotlin.io.path.fileStore
+import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.readAttributes
+import kotlin.io.path.readText
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -76,6 +87,8 @@ class RenewBatchUseCaseTest : FunSpec({
     } else {
         null
     }
+    val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+    val dos = !posix && tmpDir.toPath().fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -104,9 +117,28 @@ class RenewBatchUseCaseTest : FunSpec({
     )
     val baseConfig = AppConfig(global = baseGlobal)
 
+    /** The use case under test, reading [appConfig] as the configuration and the shared mocks for the rest. */
     fun useCaseWith(appConfig: AppConfig): RenewBatchUseCase {
         coEvery { configRepository.getCurrentConfig() } returns appConfig
         return RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore)
+    }
+
+    /** Have the archive find [file] due for a re-timestamp, which turns it into a B-LTA document holding [renewed]. */
+    fun dueForRenewal(file: File, renewed: String = "RENEWED") {
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } returns ArchivingResult(
+            outputBytes = renewed.toByteArray(),
+            outputName = file.name,
+            newSignatureLevel = "PAdES-BASELINE-LTA",
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+    }
+
+    /** Run the one job `j` over the PDFs in [dir], keeping [backups] backups of each, and return its result. */
+    suspend fun renewIn(dir: File, backups: Int = 0): RenewBatchResult {
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = backups)
+        return useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
     }
 
     test("returns null when requested job name does not exist") {
@@ -1248,6 +1280,44 @@ class RenewBatchUseCaseTest : FunSpec({
 
         sentinel.readText() shouldBe "ORIGINAL"
         dir.listFiles { f -> f.isFile }!!.toList().shouldBeEmpty()
+    }
+
+    test("a renewed document keeps its POSIX permissions, rather than becoming readable by the renewing account alone")
+        .config(enabledIf = { posix }) {
+            val dir = subDir("keep-permissions")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            file.toPath().setPosixFilePermissions(PosixFilePermissions.fromString("rw-r-----"))
+            dueForRenewal(file)
+
+            renewIn(dir).renewed shouldBe 1
+
+            file.readText() shouldBe "RENEWED"
+            PosixFilePermissions.toString(file.toPath().getPosixFilePermissions()) shouldBe "rw-r-----"
+        }
+
+    test("a renewed document keeps the hidden flag Windows sets on it").config(enabledIf = { dos }) {
+        val dir = subDir("keep-hidden")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        file.toPath().fileAttributesView<DosFileAttributeView>().setHidden(true)
+        dueForRenewal(file)
+
+        renewIn(dir).renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        file.toPath().readAttributes<DosFileAttributes>().isHidden shouldBe true
+    }
+
+    test("a renewed document with other names (hard links) is renewed under each of them") {
+        val dir = subDir("keep-hard-link")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val elsewhere = File(subDir("keep-hard-link-elsewhere"), "copy.pdf").toPath()
+            .createLinkPointingTo(file.toPath())
+        dueForRenewal(file)
+
+        renewIn(dir).renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        elsewhere.readText() shouldBe "RENEWED"
     }
 
     test("returns an alreadyRunning result and does no work when the lock is held") {

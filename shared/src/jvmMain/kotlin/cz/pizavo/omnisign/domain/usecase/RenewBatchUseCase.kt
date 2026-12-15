@@ -4,6 +4,7 @@ import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
@@ -80,6 +81,14 @@ private val logger = KotlinLogging.logger {}
  * when [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel] read back out of the
  * produced bytes is below B-LTA. Overwriting an archive with a weaker document would not just lose
  * ground — the fresh timestamp resets the renewal clock, hiding the gap until it too ages.
+ *
+ * A renewed document replaces the original through [replaceFileContents], the writer the CLI and the
+ * desktop app save documents with. Where a new file can take the original's place with its owner,
+ * group and permissions, or on Windows its access control list and its hidden and system flags, the
+ * renewed bytes go into one and it is moved over the original in one step; where none can, as for a
+ * file with other names (hard links) or one whose owner the renewing account cannot give a new file,
+ * the original is written in place. A new file of the renewal's own would take the renewing account
+ * as its owner and be readable by it alone, locking out everyone else who reads the archive.
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -847,7 +856,8 @@ class RenewBatchUseCase(
                                         return@fold
                                     }
                                 }
-                                val writeError = runCatching { writeAtomically(file, finalBytes) }.exceptionOrNull()
+                                val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
+                                    .exceptionOrNull()
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
@@ -1262,18 +1272,22 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Atomically replace [target]'s contents with [bytes].
+     * Atomically replace [target]'s contents with [bytes], as [writeBackup] writes a backup.
      *
      * The bytes are written and flushed to a temporary file in [target]'s own directory and
      * then moved over [target] with [StandardCopyOption.ATOMIC_MOVE]. The existing file is never
      * truncated in place, so an interrupted run — a crash, a kill, power loss, or a full disk —
-     * can never leave a half-written or empty file where a valid archive used to be: a reader
-     * sees either the original document or the fully renewed one. The temporary file shares the
-     * target's directory so the move stays on one filesystem (a cross-device move cannot be
+     * can never leave a half-written or empty file under [target]'s name. The temporary file shares
+     * the target's directory so the move stays on one filesystem (a cross-device move cannot be
      * atomic) and is removed again if any step fails.
      *
+     * The file it leaves belongs to the renewing account and is readable and writable by it alone,
+     * as a new temporary file is, which keeps a backup of a confidential document from reaching
+     * anyone else. A renewed document is written through [replaceFileContents] instead, which keeps
+     * the original's owner, group and permissions.
+     *
      * @param target The file whose contents are replaced.
-     * @param bytes The complete renewed document.
+     * @param bytes The complete contents.
      */
     internal fun writeAtomically(target: File, bytes: ByteArray) {
         val targetPath = target.toPath()

@@ -296,7 +296,10 @@ enable it for your account), and the warning is gone the next time you open Sett
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file
 below B-LTA as soon as the step it still owes can be taken, a B-LTA file when its archival timestamp
-falls within the job's buffer window — and appends to the scheduler log file when one is set. Jobs
+falls within the job's buffer window — and appends to the scheduler log file when one is set. A
+renewed file replaces the original as a document you save over does (see
+[Output file](signing.mdx#output-file)), and keeps the original's owner, group and permissions, or
+on Windows its access control list and its hidden and system flags. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
 

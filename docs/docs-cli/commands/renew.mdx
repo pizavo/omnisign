@@ -103,6 +103,20 @@ Terminal files are counted separately from errors, and do not make a run unsucce
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
 something no run can fix — including the staleness warning, which would then never clear.
 
+## How a renewed file is written
+
+A renewed document goes into a new file beside the original, which then takes the original's place
+in one step, so a run that fails or is stopped part way leaves the original as it was. The new file
+first takes the original's owner, group and permissions, or on Windows its access control list and
+its hidden and system flags, so the people and programs that read the archive can still read it. For
+that moment the disk holds both files, so it needs room for the renewed one beside the original.
+
+A file no new file can stand in for is written in place instead, which keeps all of that: one with
+other names (hard links), which then all name the renewed document, and one whose owner the account
+running `renew` cannot give a new file, as in a folder several accounts share. A write in place that
+fails part way may leave the file incomplete; the job's backups (`schedule job add --backups`, three
+by default) hold the original to restore it from.
+
 ## When a folder cannot be reached
 
 A glob is searched from the folder before its first wildcard, `/srv/archive` in
