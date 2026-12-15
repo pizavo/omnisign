@@ -8,11 +8,16 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
 import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
 import java.lang.foreign.ValueLayout
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
 import java.nio.charset.StandardCharsets
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
@@ -35,6 +40,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.fileAttributesView
 import kotlin.io.path.fileStore
@@ -59,7 +66,9 @@ import kotlin.io.path.writeText
  * the file with the permissions and links a write in place would. Where no new file can stand in for
  * the old one, it verifies that the file is written in place instead: a device, a file with other names, a file in
  * a directory where no new file can be made, a file with an access control list of its own, and a file Windows
- * compresses where a new file beside it would not be, or the other way round.
+ * compresses where a new file beside it would not be, or the other way round; that the file of a Unix domain socket,
+ * which no write can open, is left as it was; and that a file Windows keeps as a reparse point holding data, as cloud
+ * storage keeps its placeholders, is replaced as a regular file is, while a link or special file it keeps so is not.
  *
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
  * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
@@ -393,6 +402,40 @@ class FileReplacementTest : FunSpec({
 		received.get(10, TimeUnit.SECONDS).decodeToString() shouldBe "signed"
 		pipe.readAttributes<BasicFileAttributes>().isOther shouldBe true
 		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("leaves the file of a Unix domain socket as it was, which no write can open, and nothing beside it") {
+		val dir = createTempDirectory("os")
+		val socket = dir.resolve("out.pdf")
+		try {
+			ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { server ->
+				server.bind(UnixDomainSocketAddress.of(socket))
+
+				shouldThrow<FileSystemException> { replaceFileContents(socket, "signed".toByteArray()) }
+
+				socket.readAttributes<BasicFileAttributes>().isOther shouldBe true
+				dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+			}
+		} finally {
+			socket.deleteIfExists()
+			dir.deleteIfExists()
+		}
+	}
+
+	test("writes in place a file that is not a regular one, unless Windows keeps it as a reparse point holding data") {
+		val regular = mockk<BasicFileAttributes> { every { isRegularFile } returns true }
+		val other = mockk<BasicFileAttributes> { every { isRegularFile } returns false }
+		val cloudPlaceholder = 0x9000601A.toInt()
+		val deduplicated = 0x80000013.toInt()
+		val socket = 0x80000023.toInt()
+		val wslLink = 0xA000001D.toInt()
+
+		regular.isWrittenInPlace { error("A regular file has no reparse tag to read") } shouldBe false
+		other.isWrittenInPlace { null } shouldBe true
+		other.isWrittenInPlace { cloudPlaceholder } shouldBe false
+		other.isWrittenInPlace { deduplicated } shouldBe false
+		other.isWrittenInPlace { socket } shouldBe true
+		other.isWrittenInPlace { wslLink } shouldBe true
 	}
 
 	test("says that a write in place which failed part way may have left the file incomplete").config(

@@ -4,6 +4,8 @@ import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.file.replaceFileContents
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.error_write_access_denied
 import omnisign.composeapp.generated.resources.error_write_directory
@@ -27,13 +29,15 @@ private val logger = KotlinLogging.logger {}
  * JVM actual that writes [bytes] to the file at [path] through [replaceFileContents], creating the directories it
  * needs: into a new file beside it, which then takes its place in one step, so that a write that fails, on a full
  * disk or a share that drops for example, leaves a file that was there as it was instead of cut short. A file no new
- * file can stand in for, such as one with other names (hard links), is written in place.
+ * file can stand in for, such as one with other names (hard links), is written in place. The write runs on
+ * [Dispatchers.IO], so that forcing the file to disk, which can take seconds on a slow stick or share, never holds up
+ * the thread that asked for it, as the UI thread does.
  *
  * Returns why the write failed ([writeFailureReason]) so the calling ViewModel can surface it in its error state.
  * Catches all [Throwable]s defensively — disk-write failures (permission, full volume, locked file) should never
- * crash the signing flow.
+ * crash the signing flow — except the cancellation of the caller, which reaches it as it would without the write.
  */
-actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? =
+actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? = withContext(Dispatchers.IO) {
 	try {
 		replaceFileContents(Path(path), bytes)
 		null
@@ -41,6 +45,7 @@ actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? =
 		logger.warn(e) { "Writing the chosen file failed" }
 		e.writeFailureReason()
 	}
+}
 
 /**
  * Why writing a file failed, for the user. A write in place that failed part way ([IncompleteWriteException]) says

@@ -60,7 +60,10 @@ private val OWNER_ONLY: FileAttribute<Set<PosixFilePermission>> = PosixFilePermi
  * and the desktop app does when the user saves over the original. The new file shares the directory, so that the
  * move stays on one file system, has a short name, so that it fits wherever the file does, takes the owner, group
  * and permissions of the file it replaces, or on Windows its hidden and system flags, before a byte is written to it
- * ([createReplacement]), and is removed again when a step fails.
+ * ([createReplacement]), and is removed again when a step fails. Until the move, the disk holds both files, so a disk
+ * without room for the new one beside the old fails the write, and the old one stays as it was. A file that Windows
+ * keeps as a reparse point holding its data, as OneDrive and other cloud storage may keep theirs, is replaced as a
+ * regular file is ([isWrittenInPlace]).
  *
  * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
  * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the process open, such as
@@ -112,7 +115,8 @@ internal fun replaceFileContents(
 	when {
 		attributes == null -> Unit
 		attributes.isDirectory -> throw WriteRefusedException(path, WriteRefusedException.Refusal.DIRECTORY)
-		!attributes.isRegularFile -> return writeInPlace(openInPlace(path), path, bytes, sync = false)
+		attributes.isWrittenInPlace { windowsReparseTag(followLinks(path.toAbsolutePath())) } ->
+			return writeInPlace(openInPlace(path), path, bytes, sync = false)
 		!path.isWritable() -> throw WriteRefusedException(path, WriteRefusedException.Refusal.READ_ONLY)
 	}
 	val target = followLinks(path.toAbsolutePath())
@@ -276,6 +280,22 @@ internal fun sameCompressionAndEncryption(first: Int, second: Int): Boolean =
 
 /** The attributes Windows keeps for the file at this path, as the bits of its `dos:attributes`. */
 private fun Path.windowsAttributes(): Int = getAttribute("dos:attributes") as Int
+
+/**
+ * Whether the file these attributes describe, which is not a directory, is written in place because no new file is to
+ * take its place: a device, a pipe, a socket, or a special file or a link that Windows keeps as a reparse point, all
+ * of which Java counts as neither a regular file nor a directory. Java counts so too a file that Windows keeps as a
+ * reparse point holding a file's data ([holdsFileData]), a placeholder of OneDrive or other cloud storage or a file
+ * that deduplication or a storage manager moved, which holds a document as a regular file does and is replaced as one.
+ *
+ * @param reparseTag Reads the tag of the reparse point the file is on Windows ([windowsReparseTag]), `null` for a
+ *   file that is none and off Windows; it is called only for a file that is not a regular one.
+ */
+internal fun BasicFileAttributes.isWrittenInPlace(reparseTag: () -> Int?): Boolean {
+	if (isRegularFile) return false
+	val tag = reparseTag() ?: return true
+	return !holdsFileData(tag)
+}
 
 /**
  * Move [replacement] over [target], atomically where the file system supports that, and in one move that replaces
