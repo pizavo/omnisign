@@ -21,8 +21,10 @@ import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldBeNull
@@ -33,6 +35,7 @@ import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
 import kotlinx.serialization.json.Json
+import kotlin.io.path.writeText
 
 /**
  * Integration tests for [systemRoutes]: health check, capabilities, security headers,
@@ -61,6 +64,18 @@ class SystemRoutesTest : FunSpec({
         signingKeystorePassword = null,
         oidcClientSecrets = emptyMap(),
     )
+    val signingConfig = tempdir().toPath().resolve("signing.yml").also { path ->
+        path.writeText(
+            """
+            profiles:
+              inline:
+                - name: fast
+                  hashAlgorithm: SHA256
+                - name: strict
+                  hashAlgorithm: SHA512
+            """.trimIndent(),
+        )
+    }
 
     test("GET /api/v1/health returns 200") {
         testApplication {
@@ -157,9 +172,20 @@ class SystemRoutesTest : FunSpec({
         }
     }
 
-    test("GET /api/v1/capabilities returns empty profiles to unauthenticated callers when auth enabled") {
+    test("GET /api/v1/capabilities hides the profile names from unauthenticated callers when auth enabled") {
         testApplication {
-            application { module(ServerConfig(listen = ListenConfig(host = "127.0.0.1"), auth = authConfig, operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)), cors = CorsConfig(allowedOrigins = listOf("*"))), authSecrets) }
+            application {
+                module(
+                    ServerConfig(
+                        listen = ListenConfig(host = "127.0.0.1"),
+                        auth = authConfig,
+                        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                        cors = CorsConfig(allowedOrigins = listOf("*")),
+                        signingConfigFile = signingConfig.toString(),
+                    ),
+                    authSecrets,
+                )
+            }
             val response = client.get("/api/v1/capabilities")
             response.status shouldBe HttpStatusCode.OK
             val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
@@ -167,9 +193,20 @@ class SystemRoutesTest : FunSpec({
         }
     }
 
-    test("GET /api/v1/capabilities returns profiles to authenticated callers when auth enabled") {
+    test("GET /api/v1/capabilities returns the profile names to authenticated callers when auth enabled") {
         testApplication {
-            application { module(ServerConfig(listen = ListenConfig(host = "127.0.0.1"), auth = authConfig, operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)), cors = CorsConfig(allowedOrigins = listOf("*"))), authSecrets) }
+            application {
+                module(
+                    ServerConfig(
+                        listen = ListenConfig(host = "127.0.0.1"),
+                        auth = authConfig,
+                        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                        cors = CorsConfig(allowedOrigins = listOf("*")),
+                        signingConfigFile = signingConfig.toString(),
+                    ),
+                    authSecrets,
+                )
+            }
 
             val jwtService = JwtSessionService(authConfig.session, jwtSecret)
             val token = jwtService.issue(
@@ -188,6 +225,26 @@ class SystemRoutesTest : FunSpec({
             response.status shouldBe HttpStatusCode.OK
             val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
             body.authEnabled shouldBe true
+            body.profiles shouldContainExactlyInAnyOrder listOf("fast", "strict")
+        }
+    }
+
+    test("GET /api/v1/capabilities returns the profile names to every caller when auth is not enabled") {
+        testApplication {
+            application {
+                module(
+                    ServerConfig(
+                        listen = ListenConfig(host = "127.0.0.1"),
+                        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                        cors = CorsConfig(allowedOrigins = listOf("*")),
+                        signingConfigFile = signingConfig.toString(),
+                    ),
+                )
+            }
+            val response = client.get("/api/v1/capabilities")
+            response.status shouldBe HttpStatusCode.OK
+            val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
+            body.profiles shouldContainExactlyInAnyOrder listOf("fast", "strict")
         }
     }
 
