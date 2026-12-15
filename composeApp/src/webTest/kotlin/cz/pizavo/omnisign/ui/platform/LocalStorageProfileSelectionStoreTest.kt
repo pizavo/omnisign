@@ -7,7 +7,9 @@ import kotlinx.browser.localStorage
 /**
  * Verifies [LocalStorageProfileSelectionStore] round-trips the active-profile selection through the
  * browser's real `localStorage`, and that clearing it removes the entry rather than storing an empty
- * sentinel — a stored blank would read back as a selection the UI could never highlight.
+ * sentinel — a stored blank would read back as a selection the UI could never highlight — and that
+ * a browser refusing the site its storage, entirely or only for a write it has no room for, makes it
+ * read no selection and keep none rather than throw.
  */
 class LocalStorageProfileSelectionStoreTest : FunSpec({
 
@@ -58,5 +60,24 @@ class LocalStorageProfileSelectionStoreTest : FunSpec({
 		LocalStorageProfileSelectionStore().write("qualified")
 
 		localStorage.getItem(key) shouldBe "qualified"
+	}
+
+	test("reads no selection and keeps none, without throwing, when the browser refuses the site its storage") {
+		localStorage.setItem(key, "qualified")
+		val store = LocalStorageProfileSelectionStore()
+
+		withLocalStorageRefused {
+			store.read() shouldBe null
+			store.write("basic")
+			store.write(null)
+		}
+
+		localStorage.getItem(key) shouldBe "qualified"
+	}
+
+	test("keeps no selection, without throwing, when the browser has no room to store it") {
+		withStorageWritesRefused { LocalStorageProfileSelectionStore().write("qualified") }
+
+		localStorage.getItem(key) shouldBe null
 	}
 })

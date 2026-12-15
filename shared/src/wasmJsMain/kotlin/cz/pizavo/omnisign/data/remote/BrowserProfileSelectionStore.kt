@@ -17,6 +17,12 @@ package cz.pizavo.omnisign.data.remote
  * Implementations live in the consuming module (composeApp/webMain) so the
  * `kotlinx.browser` dependency does not leak into the shared module. The
  * interface stays here so [RemoteConfigRepository] can depend on it.
+ *
+ * Neither function throws: when the browser refuses the site its storage, as one
+ * set to block the data of sites does, an implementation reads no selection and
+ * keeps none. [RemoteConfigRepository] reads the selection while it loads the
+ * server's configuration, and would otherwise report that configuration as
+ * unreadable although the server sent it.
  */
 interface BrowserProfileSelectionStore {
 	/**

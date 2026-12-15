@@ -14,8 +14,10 @@ import kotlinx.browser.localStorage
  *
  * The fallback cases matter most. Each accessor swallows every exception and answers with a default,
  * so a value corrupted by a half-finished write — or written by an older build with an incompatible
- * shape — must degrade to "no preference" rather than take the app down on boot. A swallow that
- * broad can only be trusted if it is exercised.
+ * shape — must degrade to "no preference" rather than take the app down on boot. So must a browser
+ * that refuses the site its storage, whether it refuses every access, as one set to block the data of
+ * sites does, or only a write it has no room for; its refusal reaches Kotlin as a `JsException`,
+ * which is no [Exception]. A swallow that broad can only be trusted if it is exercised.
  */
 class WebPreferencesStoreTest : FunSpec({
 
@@ -82,5 +84,32 @@ class WebPreferencesStoreTest : FunSpec({
 		localStorage.setItem(formatKey, """{"dateFormat":"FORMAT_FROM_A_NEWER_BUILD"}""")
 
 		readFormatPreference() shouldBe null
+	}
+
+	test("reads the defaults and keeps nothing, without throwing, when the browser refuses the site its storage") {
+		localStorage.setItem(uiKey, """{"isDark":true}""")
+
+		withLocalStorageRefused {
+			writeUiPreferences(UiPreferences(isDark = false, languageTag = "cs"))
+			writeFormatPreference(DateFormat.DMY_DOT)
+			saveThemePreference(false)
+
+			readUiPreferences() shouldBe UiPreferences()
+			readFormatPreference() shouldBe null
+			loadUiPreferences() shouldBe UiPreferences(format = FormatPreferences(DateFormat.SYSTEM))
+		}
+
+		localStorage.getItem(uiKey) shouldBe """{"isDark":true}"""
+		localStorage.getItem(formatKey) shouldBe null
+	}
+
+	test("keeps no preference, without throwing, when the browser has no room to store it") {
+		withStorageWritesRefused {
+			writeUiPreferences(UiPreferences(isDark = true))
+			writeFormatPreference(DateFormat.DMY_DOT)
+		}
+
+		localStorage.getItem(uiKey) shouldBe null
+		localStorage.getItem(formatKey) shouldBe null
 	}
 })

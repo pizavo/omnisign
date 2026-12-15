@@ -18,36 +18,35 @@ private val json = Json {
 
 /**
  * Wasm/JS implementation — reads the chrome preferences from the browser's `localStorage`, returning
- * defaults when nothing is stored or the value cannot be parsed.
+ * defaults when nothing is stored, the value cannot be parsed, or the browser refuses the site its
+ * storage ([withLocalStorage]).
  */
-internal actual fun readUiPreferences(): UiPreferences = try {
+internal actual fun readUiPreferences(): UiPreferences = withLocalStorage(UiPreferences()) {
 	localStorage.getItem(UI_KEY)?.let { json.decodeFromString(UiPreferences.serializer(), it) } ?: UiPreferences()
-} catch (_: Exception) {
-	UiPreferences()
 }
 
 /**
- * Wasm/JS implementation — writes the chrome preferences to the browser's `localStorage`. The
+ * Wasm/JS implementation — writes the chrome preferences to the browser's `localStorage`, keeping
+ * nothing when the browser refuses the site its storage ([withLocalStorage]). The
  * [UiPreferences.format] field is `@Transient`, so it is never serialized here.
  */
-internal actual fun writeUiPreferences(preferences: UiPreferences) {
-	try {
-		localStorage.setItem(UI_KEY, json.encodeToString(UiPreferences.serializer(), preferences))
-	} catch (_: Exception) {
-	}
+internal actual fun writeUiPreferences(preferences: UiPreferences) = withLocalStorage(Unit) {
+	localStorage.setItem(UI_KEY, json.encodeToString(UiPreferences.serializer(), preferences))
 }
 
-/** Wasm/JS implementation — reads the date format from the browser's `localStorage`. */
-internal actual fun readFormatPreference(): DateFormat? = try {
+/**
+ * Wasm/JS implementation — reads the date format from the browser's `localStorage`, or none when
+ * none is stored, the value cannot be parsed, or the browser refuses the site its storage
+ * ([withLocalStorage]).
+ */
+internal actual fun readFormatPreference(): DateFormat? = withLocalStorage(null) {
 	localStorage.getItem(FORMAT_KEY)?.let { json.decodeFromString(FormatPreferences.serializer(), it).dateFormat }
-} catch (_: Exception) {
-	null
 }
 
-/** Wasm/JS implementation — writes the date format to the browser's `localStorage`. */
-internal actual fun writeFormatPreference(dateFormat: DateFormat) {
-	try {
-		localStorage.setItem(FORMAT_KEY, json.encodeToString(FormatPreferences.serializer(), FormatPreferences(dateFormat)))
-	} catch (_: Exception) {
-	}
+/**
+ * Wasm/JS implementation — writes the date format to the browser's `localStorage`, keeping nothing
+ * when the browser refuses the site its storage ([withLocalStorage]).
+ */
+internal actual fun writeFormatPreference(dateFormat: DateFormat) = withLocalStorage(Unit) {
+	localStorage.setItem(FORMAT_KEY, json.encodeToString(FormatPreferences.serializer(), FormatPreferences(dateFormat)))
 }
