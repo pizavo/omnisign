@@ -351,6 +351,46 @@ class PcscMonitorServiceTest : FunSpec({
 		}
 	}
 
+	test("watcher resets the context and goes on watching when Windows reports an invalid handle") {
+		runTest {
+			val cardPresent = AtomicBoolean(false)
+			val reader = mockk<CardTerminal>()
+			every { reader.name } returns "Token Reader"
+			every { reader.isCardPresent } answers { cardPresent.get() }
+			every { reader.connect("*") } throws CardException("mute")
+
+			val stale = mockk<CardTerminals>()
+			every { stale.list() } returns listOf(reader)
+			every { stale.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("WINDOWS_ERROR_INVALID_HANDLE"))
+			val reopened = mockk<CardTerminals>()
+			every { reopened.list() } returns listOf(reader)
+			every { reopened.waitForChange(any()) } throws
+				CardException("waitForChange() failed", RuntimeException("SCARD_E_NO_READERS_AVAILABLE"))
+
+			val recovery = spyk(inertRecovery())
+			every { recovery.resetContext() } returns true
+			val opened = ArrayDeque(listOf(stale))
+
+			val service = PcscMonitorService(
+				recovery = recovery,
+				terminalsProvider = { opened.removeFirstOrNull() ?: reopened },
+				scope = backgroundScope,
+			)
+
+			val events = mutableListOf<PcscEvent>()
+			backgroundScope.launch { service.events.collect { events += it } }
+
+			testScheduler.runCurrent()
+			cardPresent.set(true)
+			testScheduler.advanceTimeBy(10_000)
+			testScheduler.runCurrent()
+
+			events shouldBe listOf(PcscEvent.CardInserted(PcscReader("Token Reader", cardPresent = true, atrHex = null)))
+			verify(exactly = 1) { recovery.resetContext() }
+		}
+	}
+
 	test("watcher polls while waitForChange finds no reader and emits ReaderConnected when one appears") {
 		runTest {
 			val reader = mockk<CardTerminal>()

@@ -180,7 +180,8 @@ class PcscMonitorService(
 	 * watcher survives the conditions that previously killed it:
 	 *
 	 * - **Stale context** (`SCARD_E_NO_SERVICE` / `SCARD_E_SERVICE_STOPPED` /
-	 *   `SCARD_E_INVALID_HANDLE`): the JDK's process-wide context is dead.  Reset it via
+	 *   `SCARD_E_INVALID_HANDLE`, or Windows' `WINDOWS_ERROR_INVALID_HANDLE`; see
+	 *   [PcscContextRecovery.isStaleContext]): the JDK's process-wide context is dead.  Reset it via
 	 *   [recovery], open the readers anew, then **emit any reader-state change that
 	 *   occurred during the stale window** before resuming — a hot-plug there is
 	 *   invisible to [CardTerminals.waitForChange], so without this it would be silently

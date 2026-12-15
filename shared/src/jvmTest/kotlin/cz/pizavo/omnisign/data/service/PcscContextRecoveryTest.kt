@@ -181,6 +181,11 @@ class PcscContextRecoveryTest : FunSpec({
 		recovery.isStaleContext(top) shouldBe true
 	}
 
+	test("isStaleContext is true for WINDOWS_ERROR_INVALID_HANDLE, Windows' answer for a handle it no longer knows") {
+		val error = CardException("waitForChange() failed", RuntimeException("WINDOWS_ERROR_INVALID_HANDLE"))
+		recovery.isStaleContext(error) shouldBe true
+	}
+
 	test("isStaleContext is false for an unrelated smart-card failure") {
 		val error = CardException("Mute card", RuntimeException("boom"))
 		recovery.isStaleContext(error) shouldBe false

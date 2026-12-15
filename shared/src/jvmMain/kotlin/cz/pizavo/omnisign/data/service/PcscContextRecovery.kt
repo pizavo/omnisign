@@ -16,9 +16,10 @@ import javax.smartcardio.TerminalFactory
  * `SCARD_E_NO_SERVICE`, or yields a handle the service later invalidates.  The static
  * field is then **never re-established for the lifetime of the JVM**: every subsequent
  * `CardTerminals.list()` / `waitForChange()` throws `SCARD_E_SERVICE_STOPPED` (or
- * `SCARD_E_INVALID_HANDLE`), even after the service recovers, the reader is plugged in,
- * or the user triggers a manual rescan.  Only `PCSCTerminals.initContext()` establishes
- * the context, and only while the field is `0`; the JDK calls it from nowhere but the
+ * `SCARD_E_INVALID_HANDLE`, which Windows may report as `WINDOWS_ERROR_INVALID_HANDLE`),
+ * even after the service recovers, the reader is plugged in, or the user triggers a
+ * manual rescan.  Only `PCSCTerminals.initContext()` establishes the context, and only
+ * while the field is `0`; the JDK calls it from nowhere but the
  * constructor of its `PC/SC` terminal factory.  [TerminalFactory.getDefault] builds that
  * factory once, when the class first loads, and if PC/SC could not be reached then, it
  * keeps the empty `None` type instead for the life of the JVM: its `list()` returns no
@@ -101,7 +102,8 @@ class PcscContextRecovery(
 	/**
 	 * Whether [error], or any throwable in its `cause` chain, carries the JDK stale
 	 * PC/SC context signature: a `SCARD_E_NO_SERVICE`, `SCARD_E_SERVICE_STOPPED` or
-	 * `SCARD_E_INVALID_HANDLE` PC/SC return code.
+	 * `SCARD_E_INVALID_HANDLE` PC/SC return code, or the `WINDOWS_ERROR_INVALID_HANDLE`
+	 * the JDK reports when Windows answers with its own invalid-handle code instead.
 	 *
 	 * Note `SCARD_E_NO_READERS_AVAILABLE` is deliberately **not** a stale signature: the
 	 * context is healthy, there are simply no readers attached, and a [resetContext]
@@ -264,12 +266,15 @@ class PcscContextRecovery(
 		 * will never recover without a [resetContext]: the service was down when the
 		 * context was established (`SCARD_E_NO_SERVICE`), the service stopped after a
 		 * valid context existed (`SCARD_E_SERVICE_STOPPED`), or the handle is otherwise
-		 * no longer valid (`SCARD_E_INVALID_HANDLE`).
+		 * no longer valid (`SCARD_E_INVALID_HANDLE`, or `WINDOWS_ERROR_INVALID_HANDLE`, the
+		 * name the JDK gives Windows' `ERROR_INVALID_HANDLE`, which the smart-card service
+		 * returns for a handle it no longer knows in place of the PC/SC code).
 		 */
 		val STALE_CONTEXT_CODES = listOf(
 			"SCARD_E_NO_SERVICE",
 			"SCARD_E_SERVICE_STOPPED",
 			"SCARD_E_INVALID_HANDLE",
+			"WINDOWS_ERROR_INVALID_HANDLE",
 		)
 	}
 }
