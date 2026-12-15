@@ -20,7 +20,8 @@ import kotlin.io.encoding.Base64
  * written as it is, so that an export imports into an older build unless it holds a name that no build
  * could read before. The exception is a name that itself starts with [PREFIX], which is encoded so
  * that it does not read back decoded. A name whose rest is not UTF-8 text in unpadded URL-safe Base64,
- * which this processor never writes, is read as it stands.
+ * which this processor never writes, is read as it stands. One whose rest is, in an export written before
+ * this processor existed, which wrote every name as it stood, reads back as the name its rest encodes.
  */
 class ConfigXmlNameProcessor : XmlNameProcessor {
 
