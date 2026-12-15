@@ -47,6 +47,7 @@ class DiagnosePkcs11Test : FunSpec({
 		result.stdout shouldContain "subject: [subject 1]"
 		result.stdout shouldContain "issuer:  ${fixture.issuer}"
 		result.stdout shouldContain "java.home:                ~/.jdks/jbr-25.0.1"
+		result.stdout shouldContain "probe timeout:            45 s"
 	}
 
 	test("prints the values themselves with --unredacted, without the note") {

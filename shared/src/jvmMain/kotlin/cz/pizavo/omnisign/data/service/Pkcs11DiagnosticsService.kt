@@ -31,8 +31,9 @@ import java.util.concurrent.TimeUnit
  *   no-login certificate probes.
  * @property pcscMonitor PC/SC monitor queried via [PcscMonitorService.currentReaders] to
  *   list the connected readers and their card state in the report.
- * @property probeTimeoutSeconds Maximum time to wait for a single library probe before
- *   forcibly killing the subprocess.  Defaults to [Pkcs11Prober.DEFAULT_PROBE_TIMEOUT_SECONDS].
+ * @property probeTimeout The probe timeout the probe-spawning services share.  [runDiagnostics]
+ *   sets it from `GlobalConfig.pkcs11ProbeTimeoutSeconds`, as discovery does, and kills each
+ *   library probe that takes longer.
  * @property externalCommandTimeoutSeconds Maximum time to wait for `p11-kit` / `pkg-config`
  *   helper commands.  Short by design — diagnostics should not stall on a hung tool.
  */
@@ -43,17 +44,18 @@ class Pkcs11DiagnosticsService(
 	private val configRepository: ConfigRepository,
 	private val pcscMonitor: PcscMonitorService,
 	private val noLoginProbe: Pkcs11NoLoginCertProbe = Pkcs11NoLoginCertProbe(),
-	private val probeTimeoutSeconds: Long = Pkcs11Prober.DEFAULT_PROBE_TIMEOUT_SECONDS,
+	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
 	private val externalCommandTimeoutSeconds: Long = DEFAULT_EXTERNAL_COMMAND_TIMEOUT_SECONDS,
 ) {
 
 	/**
 	 * Run the full diagnostic sweep and return a structured report.
 	 *
-	 * Steps, in order: collect environment, enumerate candidates per layer, query
-	 * `pkg-config` / `p11-kit` (Linux), enumerate PC/SC readers, run a fresh subprocess
-	 * probe per merged candidate **sequentially**, and finally compute the deduplicated
-	 * [cz.pizavo.omnisign.domain.service.TokenInfo] list via [Pkcs11TokenInfoDeduplicator.buildTokenInfoList].
+	 * Steps, in order: load the configuration and apply its probe timeout, collect environment,
+	 * enumerate candidates per layer, query `pkg-config` / `p11-kit` (Linux), enumerate PC/SC
+	 * readers, run a fresh subprocess probe per merged candidate **sequentially**, and finally
+	 * compute the deduplicated [cz.pizavo.omnisign.domain.service.TokenInfo] list via
+	 * [Pkcs11TokenInfoDeduplicator.buildTokenInfoList].
 	 *
 	 * @param appDataPkcs11Dir Optional drop directory for user-placed PKCS#11 libraries;
 	 *   when omitted, the platform-appropriate default under `<appData>/omnisign/pkcs11/`
@@ -65,10 +67,13 @@ class Pkcs11DiagnosticsService(
 	): Pkcs11DiagnosticsReport {
 		val startNanos = System.nanoTime()
 
-		val environment = collectEnvironment()
+		val config = configRepository.getCurrentConfig()
+		probeTimeout.update(config.global.pkcs11ProbeTimeoutSeconds)
+		val timeoutSeconds = probeTimeout.seconds
+
+		val environment = collectEnvironment(timeoutSeconds)
 		val effectiveDropDir = appDataPkcs11Dir ?: pkcs11DropDir()
 
-		val config = configRepository.getCurrentConfig()
 		val userLibraries = config.global.customPkcs11Libraries.map { it.name to it.path }
 
 		val osLower = System.getProperty("os.name").lowercase()
@@ -88,7 +93,7 @@ class Pkcs11DiagnosticsService(
 
 		val probeOutcomes = mutableListOf<Pkcs11DiagnosticsReport.ProbeOutcome>()
 		val probedTriples = mergedCandidates.map { candidate ->
-			val identities = runTimedProbe(candidate.name, candidate.path, probeOutcomes)
+			val identities = runTimedProbe(candidate.name, candidate.path, timeoutSeconds, probeOutcomes)
 			Triple(candidate.name, candidate.path, identities)
 		}
 
@@ -107,7 +112,7 @@ class Pkcs11DiagnosticsService(
 			.map { token -> noLoginProbe.enumerate(token.name, token.path!!, token.pkcs11SlotId) }
 
 		val rawNoLoginCertificates = mergedCandidates.map { candidate ->
-			val result = runCatching { prober.runCertProbe(candidate.path, probeTimeoutSeconds) }.getOrNull()
+			val result = runCatching { prober.runCertProbe(candidate.path, timeoutSeconds) }.getOrNull()
 			Pkcs11DiagnosticsReport.RawNoLoginCertScan(
 				libraryPath = candidate.path,
 				subprocessSucceeded = result is Pkcs11SubprocessResult.Success,
@@ -136,8 +141,10 @@ class Pkcs11DiagnosticsService(
 	/**
 	 * Build the [Pkcs11DiagnosticsReport.Environment] block from JVM system properties and
 	 * the [java.lang.management.RuntimeMXBean] argument list.
+	 *
+	 * @param probeTimeoutSeconds The probe timeout the report's probes run with.
 	 */
-	private fun collectEnvironment(): Pkcs11DiagnosticsReport.Environment {
+	private fun collectEnvironment(probeTimeoutSeconds: Long): Pkcs11DiagnosticsReport.Environment {
 		val classpath = System.getProperty("java.class.path") ?: ""
 		val jvmArgs = runCatching { ManagementFactory.getRuntimeMXBean().inputArguments }.getOrDefault(emptyList())
 		val nativeAccessFlag = jvmArgs.any { arg -> arg.startsWith("--enable-native-access") }
@@ -150,6 +157,7 @@ class Pkcs11DiagnosticsService(
 			javaHome = System.getProperty("java.home") ?: "unknown",
 			classpathChars = classpath.length,
 			nativeAccessFlagPresent = nativeAccessFlag,
+			probeTimeoutSeconds = probeTimeoutSeconds,
 		)
 	}
 
@@ -196,17 +204,18 @@ class Pkcs11DiagnosticsService(
 	}
 
 	/**
-	 * Run a single timed subprocess probe for [libraryPath], record the outcome in
-	 * [outcomes], and return the parsed token identities so the dedup helper can apply
-	 * its rules to them.
+	 * Run a single timed subprocess probe for [libraryPath], killed after [timeoutSeconds],
+	 * record the outcome in [outcomes], and return the parsed token identities so the dedup
+	 * helper can apply its rules to them.
 	 */
 	private fun runTimedProbe(
 		name: String,
 		libraryPath: String,
+		timeoutSeconds: Long,
 		outcomes: MutableList<Pkcs11DiagnosticsReport.ProbeOutcome>,
 	): List<Pkcs11TokenIdentity> {
 		val startNanos = System.nanoTime()
-		val result = runCatching { prober.runProbe(libraryPath, probeTimeoutSeconds) }.getOrNull()
+		val result = runCatching { prober.runProbe(libraryPath, timeoutSeconds) }.getOrNull()
 		val totalMillis = (System.nanoTime() - startNanos) / NANOS_PER_MILLI
 
 		val (outcome, identities) = when (result) {

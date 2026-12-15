@@ -77,6 +77,7 @@ val jvmRepositoryModule = module {
 			configRepository = get(),
 			pcscMonitor = get(),
 			noLoginProbe = get(),
+			probeTimeout = get(),
 		)
 	}
 	single {

@@ -5,14 +5,14 @@ import com.sun.jna.platform.win32.WinReg
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import javax.smartcardio.CardTerminal
-import javax.smartcardio.TerminalFactory
+import javax.smartcardio.CardTerminals
 
 /**
  * Windows-only resolver: maps the cards in connected PC/SC readers to their PKCS#11
  * middleware library paths via the Calais registry.
  *
- * For every reader with a card inserted it reads the card's ATR and looks the matching
- * `Pkcs11Lib` path up in
+ * For every reader with a card inserted it reads the card's ATR and looks up the
+ * `Pkcs11Lib` path of the card registered with a matching ATR in
  * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`.  Only library paths that
  * actually exist on disk are returned; naming and merging into the candidate set is the
  * caller's ([Pkcs11CandidateCollector]) concern.
@@ -26,9 +26,20 @@ import javax.smartcardio.TerminalFactory
  *   `sun.security.smartcardio` stale-context defect so [resolvePkcs11Paths] can
  *   re-enumerate readers within the same JVM session instead of returning empty until
  *   restart.  See [PcscContextRecovery].
+ * @property terminalsProvider Opens the readers, returning `null` while the PC/SC stack
+ *   cannot be reached; called for every enumeration and again for the retry after a
+ *   context reset.  Defaults to [PcscContextRecovery.openTerminals], which builds a new
+ *   terminal factory on each call, so that a stack that comes back is reached without a
+ *   restart; tests inject a fake [CardTerminals].
+ * @property calaisCards Reads the cards registered in the Calais registry, each entry's
+ *   values by the name of its subkey, with `ATR` and `ATRMask` as byte arrays and
+ *   `Pkcs11Lib` as text.  Defaults to reading the registry ([readCalaisCards]); tests pass
+ *   entries instead.
  */
 class Pkcs11PcscCalaisResolver(
 	private val pcscRecovery: PcscContextRecovery = PcscContextRecovery(),
+	private val terminalsProvider: () -> CardTerminals? = pcscRecovery::openTerminals,
+	private val calaisCards: () -> Map<String, Map<String, Any>> = { readCalaisCards() },
 ) {
 
 	/**
@@ -71,8 +82,9 @@ class Pkcs11PcscCalaisResolver(
 				}
 				val card = terminal.connect("*")
 				try {
-					val atrHex = card.atr.bytes.joinToString("") { "%02X".format(it) }
-					val resolvedPath = resolveFromAtr(atrHex)
+					val atr = card.atr.bytes
+					val atrHex = atr.joinToString("") { "%02X".format(it) }
+					val resolvedPath = resolveFromAtr(atr, atrHex)
 					when {
 						resolvedPath == null -> logger.warn { "pcscCalais: reader='${terminal.name}' atr=$atrHex - no matching Pkcs11Lib in Calais registry" }
 						!File(resolvedPath).exists() -> logger.warn { "pcscCalais: reader='${terminal.name}' atr=$atrHex resolved to '$resolvedPath' but the file does not exist on disk" }
@@ -106,20 +118,21 @@ class Pkcs11PcscCalaisResolver(
 	 * caches a dead context and every later `list()` throws `SCARD_E_SERVICE_STOPPED`
 	 * for the rest of the session — including the user's manual rescan.  On that
 	 * signature [pcscRecovery] clears the stale handle and the enumeration is retried
-	 * exactly once.  `SCARD_E_NO_READERS_AVAILABLE` is the benign "no token plugged in"
-	 * case — on the first attempt **and** after the reset retry — and degrades to a
-	 * clean empty list logged at INFO (no warning / stack trace).  A genuinely
-	 * persistent failure that survives the reset is logged at WARN with its stack trace
-	 * and degrades to an empty list so discovery falls back to the user-supplied escape
-	 * hatches in [Pkcs11CandidateCollector.collectCandidates].
+	 * exactly once, through newly opened terminals ([listReaders]).  While the PC/SC stack
+	 * cannot be reached at all, the list is empty.  `SCARD_E_NO_READERS_AVAILABLE` is the
+	 * benign "no token plugged in" case — on the first attempt **and** after the reset
+	 * retry — and degrades to a clean empty list logged at INFO (no warning / stack
+	 * trace).  A genuinely persistent failure that survives the reset is logged at WARN
+	 * with its stack trace and degrades to an empty list so discovery falls back to the
+	 * user-supplied escape hatches in [Pkcs11CandidateCollector.collectCandidates].
 	 */
 	private fun listPcscTerminals(): List<CardTerminal> {
 		return try {
-			TerminalFactory.getDefault().terminals().list()
+			listReaders()
 		} catch (e: Exception) {
 			if (pcscRecovery.isStaleContext(e) && pcscRecovery.resetContext()) {
 				logger.info { "pcscCalais: stale PC/SC context detected — reset and retrying enumeration" }
-				runCatching { TerminalFactory.getDefault().terminals().list() }
+				runCatching { listReaders() }
 					.onFailure { retry ->
 						if (pcscRecovery.causeChainContains(retry, PcscContextRecovery.NO_READERS_AVAILABLE)) {
 							logger.info { "pcscCalais: no PC/SC readers detected after context reset" }
@@ -138,37 +151,115 @@ class Pkcs11PcscCalaisResolver(
 	}
 
 	/**
-	 * Look up the PKCS#11 library for a card by its ATR hex string in
-	 * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`.
+	 * List the readers of terminals newly opened through [terminalsProvider].
 	 *
-	 * Prefers the subkey whose stored `ATR` exactly matches [atrHex]; falls back to the
-	 * first subkey with an existing `Pkcs11Lib` path when no exact match is found.
-	 * Returns null when the hive is inaccessible or no entry is found.
+	 * @return The readers the PC/SC stack reports, or none while it cannot be reached.
+	 * @throws javax.smartcardio.CardException When the enumeration fails, as it does on a
+	 *   stale context.
 	 */
-	private fun resolveFromAtr(atrHex: String): String? {
-		val root = "SOFTWARE\\Microsoft\\Cryptography\\Calais\\SmartCards"
-		runCatching {
-			val subKeys = Advapi32Util.registryGetKeys(WinReg.HKEY_LOCAL_MACHINE, root)
-			var fallback: String? = null
-
-			for (subKey in subKeys) {
-				runCatching {
-					val values = Advapi32Util.registryGetValues(
-						WinReg.HKEY_LOCAL_MACHINE, "$root\\$subKey"
-					)
-					val pkcs11 = (values["Pkcs11Lib"] ?: values["Crypto Provider"]) as? String
-						?: return@runCatching
-					if (fallback == null && File(pkcs11).exists()) fallback = pkcs11
-					val atr = values["ATR"] as? String ?: return@runCatching
-					if (atr.replace(" ", "").equals(atrHex, ignoreCase = true)) return pkcs11
-				}
-			}
-			return fallback
+	private fun listReaders(): List<CardTerminal> {
+		val terminals = terminalsProvider() ?: run {
+			logger.info { "pcscCalais: PC/SC stack unreachable (no smart-card service or PC/SC library)" }
+			return emptyList()
 		}
-		return null
+		return terminals.list()
+	}
+
+	/**
+	 * Look up the PKCS#11 library of a card with the ATR [atr] among the cards registered in
+	 * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards` ([calaisCards]).
+	 *
+	 * The first entry whose `ATR` matches [atr] under its `ATRMask` ([atrMatches]), as
+	 * Windows matches a card to its registration, gives its `Pkcs11Lib`.  Only that value
+	 * names a library: an entry without it, such as one that names only a `Crypto Provider`,
+	 * is passed over.  When no entry with a library matches, the first `Pkcs11Lib` that
+	 * exists on disk is returned instead and logged at INFO as a guess, which serves a card
+	 * that no middleware registered on a computer with only one vendor's middleware.
+	 *
+	 * @param atr The card's answer to reset.
+	 * @param atrHex [atr] in hexadecimal, for the log.
+	 * @return The library of the matching entry, the guess, or `null` when the registry
+	 *   cannot be read or names no library.
+	 */
+	private fun resolveFromAtr(atr: ByteArray, atrHex: String): String? {
+		val cards = runCatching { calaisCards() }.getOrElse { e ->
+			logger.warn(e) { "pcscCalais: could not read the Calais registry" }
+			return null
+		}
+		var guess: Pair<String, String>? = null
+		for ((name, values) in cards) {
+			val library = values[PKCS11_LIB_VALUE] as? String ?: continue
+			if (atrMatches(atr, values[ATR_VALUE], values[ATR_MASK_VALUE])) {
+				logger.info { "pcscCalais: atr=$atrHex matches the registered card '$name'" }
+				return library
+			}
+			if (guess == null && File(library).exists()) guess = name to library
+		}
+		return guess?.let { (name, library) ->
+			logger.info {
+				"pcscCalais: atr=$atrHex matches no registered card; guessing '$library', the PKCS#11 " +
+					"library registered for '$name'"
+			}
+			library
+		}
 	}
 
 	private companion object {
 		val logger = KotlinLogging.logger {}
+
+		/**
+		 * The registry key, under `HKEY_LOCAL_MACHINE`, that holds a subkey for every smart card
+		 * registered on the computer.
+		 */
+		const val CALAIS_CARDS_KEY = "SOFTWARE\\Microsoft\\Cryptography\\Calais\\SmartCards"
+
+		/**
+		 * The value of a registered card that names its PKCS#11 library.
+		 */
+		const val PKCS11_LIB_VALUE = "Pkcs11Lib"
+
+		/**
+		 * The value of a registered card that holds its ATR, a `REG_BINARY`.
+		 */
+		const val ATR_VALUE = "ATR"
+
+		/**
+		 * The optional value of a registered card that holds the mask its ATR is compared
+		 * under, a `REG_BINARY` as long as the ATR.
+		 */
+		const val ATR_MASK_VALUE = "ATRMask"
+
+		/**
+		 * Read every card registered under [CALAIS_CARDS_KEY], each entry's values by the name
+		 * of its subkey; JNA reads a `REG_BINARY` value, as `ATR` and `ATRMask` are, as a byte
+		 * array.  An entry whose values cannot be read is left out.
+		 *
+		 * @return The registered cards' values by card name.
+		 * @throws com.sun.jna.platform.win32.Win32Exception When the key cannot be read.
+		 */
+		fun readCalaisCards(): Map<String, Map<String, Any>> =
+			Advapi32Util.registryGetKeys(WinReg.HKEY_LOCAL_MACHINE, CALAIS_CARDS_KEY).mapNotNull { name ->
+				runCatching {
+					name to Advapi32Util.registryGetValues(WinReg.HKEY_LOCAL_MACHINE, "$CALAIS_CARDS_KEY\\$name")
+				}.getOrNull()
+			}.toMap()
+
+		/**
+		 * Whether a card's [atr] matches the [registered] ATR of a Calais entry under the
+		 * entry's [mask]: the registered ATR is a byte array as long as [atr], and the two agree
+		 * in every bit the mask sets, or in every bit when the entry has no mask.  A mask that
+		 * is not a byte array as long as [atr] matches nothing.
+		 *
+		 * @param atr The card's answer to reset.
+		 * @param registered The entry's `ATR` value.
+		 * @param mask The entry's `ATRMask` value, or `null` when it has none.
+		 * @return `true` when the entry describes the card.
+		 */
+		fun atrMatches(atr: ByteArray, registered: Any?, mask: Any?): Boolean {
+			if (registered !is ByteArray || registered.size != atr.size) return false
+			if (mask == null) return registered.contentEquals(atr)
+			if (mask !is ByteArray || mask.size != atr.size) return false
+			return atr.indices.all { ((atr[it].toInt() xor registered[it].toInt()) and mask[it].toInt()) == 0 }
+		}
 	}
 }

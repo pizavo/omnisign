@@ -20,8 +20,9 @@ import io.mockk.verify
 
 /**
  * Verifies [Pkcs11DiagnosticsService] correctly classifies subprocess outcomes, builds the
- * per-layer breakdown from the injected [Pkcs11CandidateCollector] helpers, and routes the
- * final token list through the shared dedup helper ([Pkcs11TokenInfoDeduplicator.buildTokenInfoList]).
+ * per-layer breakdown from the injected [Pkcs11CandidateCollector] helpers, routes the
+ * final token list through the shared dedup helper ([Pkcs11TokenInfoDeduplicator.buildTokenInfoList]),
+ * and probes with the configured probe timeout, which it reports.
  *
  * The probe seam is the injected [Pkcs11Prober] mock.
  */
@@ -52,6 +53,11 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 	fun newPcscMonitor(): PcscMonitorService = mockk<PcscMonitorService>().also { monitor ->
 		every { monitor.currentReaders() } returns emptyList()
+	}
+
+	/** A configuration whose `pkcs11ProbeTimeoutSeconds` is [seconds]. */
+	fun configRepoWithProbeTimeout(seconds: Long): ConfigRepository = mockk<ConfigRepository>().also { repo ->
+		coEvery { repo.getCurrentConfig() } returns AppConfig(global = GlobalConfig(pkcs11ProbeTimeoutSeconds = seconds))
 	}
 
 	test("runDiagnostics returns a populated environment block") {
@@ -210,5 +216,46 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 		val report = service.runDiagnostics()
 
 		(report.totalElapsedMillis >= 0L) shouldBe true
+	}
+
+	test("runDiagnostics applies the configured probe timeout before it collects and probes the libraries") {
+		val probeTimeout = Pkcs11ProbeTimeout()
+		val timeoutsSeenByCollection = mutableListOf<Long>()
+		val collector = newCandidateCollector()
+		every { collector.discoverViaOs(any(), any()) } answers {
+			timeoutsSeenByCollection += probeTimeout.seconds
+			emptyList()
+		}
+		every { collector.collectCandidates(any(), any()) } answers {
+			timeoutsSeenByCollection += probeTimeout.seconds
+			listOf("Lib" to "/test/lib.so")
+		}
+		val prober = newProber()
+		every { prober.runCertProbe("/test/lib.so", 42) } returns Pkcs11SubprocessResult.Success(pid = 7L, stdout = "")
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, configRepoWithProbeTimeout(42), newPcscMonitor(),
+			probeTimeout = probeTimeout,
+		).runDiagnostics()
+
+		timeoutsSeenByCollection shouldBe listOf(42L, 42L)
+		verify { prober.runProbe("/test/lib.so", 42) }
+		report.rawNoLoginCertificates.single().subprocessSucceeded shouldBe true
+		report.environment.probeTimeoutSeconds shouldBe 42
+	}
+
+	test("runDiagnostics probes with the configured probe timeout clamped to the range discovery accepts") {
+		val collector = newCandidateCollector()
+		every { collector.collectCandidates(any(), any()) } returns listOf("Lib" to "/test/lib.so")
+		val prober = newProber()
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, configRepoWithProbeTimeout(1000), newPcscMonitor(),
+			probeTimeout = Pkcs11ProbeTimeout(),
+		).runDiagnostics()
+
+		verify { prober.runProbe("/test/lib.so", Pkcs11ProbeTimeout.MAX_SECONDS) }
+		verify { prober.runCertProbe("/test/lib.so", Pkcs11ProbeTimeout.MAX_SECONDS) }
+		report.environment.probeTimeoutSeconds shouldBe Pkcs11ProbeTimeout.MAX_SECONDS
 	}
 })

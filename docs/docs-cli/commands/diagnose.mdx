@@ -26,8 +26,10 @@ keystore, and never calls `C_Login` (no PIN is requested).
 
 ### What the report covers
 
-- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, and whether
-  `--enable-native-access` is present.
+- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, whether
+  `--enable-native-access` is present, and the probe timeout: how long each library probe may
+  take before it is stopped, which `--pkcs11-probe-timeout` of
+  [`config set`](../configuration/overview#config-set) sets for discovery and for this report.
 - **Candidate sources** — the PKCS#11 libraries discovery would consider, grouped by layer:
   OS-native discovery, the drop directory, and user-supplied (`config pkcs11 add`) entries — plus
   the merged, de-duplicated candidate list.
@@ -35,9 +37,9 @@ keystore, and never calls `C_Login` (no PIN is requested).
   out-of-process source of truth on Linux.
 - **PC/SC readers** — the card readers the OS reports (empty usually means `pcscd`/winscard is
   unreachable or no reader is connected).
-- **Per-candidate probes** — each library is probed in an isolated subprocess; the report shows the
-  outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`), wall-clock time, and any token
-  identities found.
+- **Per-candidate probes** — each library is probed in an isolated subprocess, stopped after the
+  probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`),
+  wall-clock time, and any token identities found.
 - **Final tokens** — the tokens exactly as discovery would emit them, including whether each
   requires a PIN.
 - **No-login enumeration** — whether each token's certificates are readable without a PIN.

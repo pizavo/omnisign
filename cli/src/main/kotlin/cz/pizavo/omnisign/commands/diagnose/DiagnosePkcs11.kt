@@ -84,7 +84,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 
 	/**
 	 * Append the Environment section: the operating system, the JVM's bitness, version and home, the classpath size,
-	 * and whether native access is enabled.
+	 * whether native access is enabled, and how long each library probe may take.
 	 */
 	private fun StringBuilder.appendEnvironment(env: Pkcs11DiagnosticsReport.Environment) {
 		appendLine()
@@ -97,6 +97,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine("  classpath length:         ${env.classpathChars} chars")
 		val nativeAccess = if (env.nativeAccessFlagPresent) "yes" else "not detected"
 		appendLine("  --enable-native-access:   $nativeAccess")
+		appendLine("  probe timeout:            ${env.probeTimeoutSeconds} s")
 	}
 
 	private fun StringBuilder.appendCandidatesByLayer(layers: Pkcs11DiagnosticsReport.CandidatesByLayer) {
