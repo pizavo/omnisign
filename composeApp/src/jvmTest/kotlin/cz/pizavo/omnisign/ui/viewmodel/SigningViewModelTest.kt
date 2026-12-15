@@ -44,6 +44,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.justRun
@@ -2074,12 +2075,14 @@ class SigningViewModelTest : FunSpec({
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, localTokenService, ioDispatcher = testDispatcher)
 			vm.open(sampleDoc())
 			advanceUntilIdle()
+			clearMocks(signingRepository, answers = false)
 
 			flow.value = true
+			advanceUntilIdle()
 			flow.value = false
 			advanceUntilIdle()
 
-			io.mockk.coVerify(atLeast = 1) { signingRepository.listAvailableCertificates(false) }
+			io.mockk.coVerify(exactly = 1) { signingRepository.listAvailableCertificates(false) }
 			io.mockk.coVerify(exactly = 0) { signingRepository.listAvailableCertificates(true) }
 		}
 	}
@@ -2088,11 +2091,20 @@ class SigningViewModelTest : FunSpec({
 		runTest(testDispatcher) {
 			val flow = MutableStateFlow(false)
 			val localTokenService = mockk<TokenService>().also { every { it.discoveryRunning } returns flow }
+			clearMocks(signingRepository, answers = false)
 
-			SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, localTokenService, ioDispatcher = testDispatcher)
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
+				localTokenService, ioDispatcher = testDispatcher,
+			)
+			advanceUntilIdle()
 			flow.value = true
+			advanceUntilIdle()
 			flow.value = false
 			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Idle>()
+			io.mockk.coVerify(exactly = 0) { signingRepository.listAvailableCertificates(any()) }
 		}
 	}
 
