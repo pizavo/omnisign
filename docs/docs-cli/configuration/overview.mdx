@@ -256,6 +256,14 @@ full import that leaves out one of your profiles drops that profile's trusted ce
 a profile it adds starts with only the certificates the archive holds for it. An archive that
 unpacks to more than 64 MiB is refused.
 
+A legacy plain file from a version that kept trusted certificates inside the configuration has them
+moved into the trust store, and the configuration is saved without them: the certificates of the
+global settings become global trusted certificates, and those of a profile the profile's own. Each is
+read before anything changes. One that is not Base64, does not decode to a certificate, or is not the
+certificate whose `fingerprint` its entry pins is refused with an error that gives its place in the
+list, and nothing changes. An entry with only a `path`, or with no certificate at all, stays in the
+configuration as it is.
+
 ## Related pages
 
 | Topic                                | Description                                               |

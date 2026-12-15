@@ -250,6 +250,10 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_PROFILE_ALGORITHM_DATE_INVALID ->
 			"The algorithm constraint %2\$s of profile '%1\$s' holds '%3\$s', which is not a date " +
 				"in the form YYYY-MM-DD, such as 2027-12-31"
+		MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"A trusted certificate in the global settings cannot be read"
+		MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"A trusted certificate in profile '%1\$s' cannot be read"
 		MessageKey.CONFIG_PROFILE_NOT_FOUND ->
 			"Profile '%1\$s' does not exist"
 		MessageKey.CONFIG_PROFILE_EXISTS ->

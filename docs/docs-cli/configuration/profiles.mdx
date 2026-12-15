@@ -130,6 +130,11 @@ nothing changes. The certificates an archive lists for the profile it holds are 
 imported profile; any it lists for the global settings or for another profile are left out. An
 archive that unpacks to more than 64 MiB is refused.
 
+A legacy plain profile file from a version that kept trusted certificates inside the configuration
+has them moved into the trust store as the trusted certificates of the profile, under the name it is
+imported with, and the profile is saved without them. One that cannot be read, or that is not the
+certificate its `fingerprint` pins, is refused, as `config import` refuses it, and nothing changes.
+
 ## Examples
 
 ```bash

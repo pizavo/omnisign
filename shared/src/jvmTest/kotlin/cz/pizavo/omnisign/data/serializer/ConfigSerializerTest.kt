@@ -10,6 +10,8 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -48,7 +50,8 @@ import kotlin.io.path.writeText
  * format reads a hand-written file: what YAML takes
  * for null, a number, or a boolean, how XML writes an empty set, and what every format refuses,
  * a document of another kind of configuration than the one asked for among it, with details that
- * show the names the document holds escaped and cut.
+ * show the names the document holds escaped and cut. Every format reads the certificate an export made
+ * before the trust store kept under `certificateBase64` as the inline value of the reference.
  */
 class ConfigSerializerTest : FunSpec({
 	
@@ -320,6 +323,101 @@ class ConfigSerializerTest : FunSpec({
 				),
 			),
 		)
+	}
+
+	test("every format reads the certificateBase64 of a trusted certificate an export made before the trust store holds as its inline value, and writes it as inline") {
+		val exports = mapOf(
+			"JSON" to """
+				{
+				  "global" : {
+				    "validation" : {
+				      "trustedCertificates" : [ {
+				        "name" : "Legacy root",
+				        "type" : "CA",
+				        "certificateBase64" : "TGVnYWN5IHJvb3Q=",
+				        "subjectDN" : "CN=Legacy root"
+				      } ]
+				    }
+				  },
+				  "profiles" : {
+				    "work" : {
+				      "name" : "work",
+				      "validation" : {
+				        "trustedCertificates" : [ {
+				          "name" : "Legacy TSA",
+				          "type" : "TSA",
+				          "certificateBase64" : "TGVnYWN5IFRTQQ==",
+				          "subjectDN" : "CN=Legacy TSA"
+				        } ]
+				      }
+				    }
+				  }
+				}
+			""".trimIndent(),
+			"YAML" to """
+				global:
+				  validation:
+				    trustedCertificates:
+				    - name: Legacy root
+				      type: CA
+				      certificateBase64: TGVnYWN5IHJvb3Q=
+				      subjectDN: CN=Legacy root
+				profiles:
+				  work:
+				    name: work
+				    validation:
+				      trustedCertificates:
+				      - name: Legacy TSA
+				        type: TSA
+				        certificateBase64: TGVnYWN5IFRTQQ==
+				        subjectDN: CN=Legacy TSA
+			""".trimIndent(),
+			"XML" to """
+				<AppConfig>
+				  <global>
+				    <validation>
+				      <trustedCertificates>
+				        <trustedCertificates>
+				          <name>Legacy root</name>
+				          <type>CA</type>
+				          <certificateBase64>TGVnYWN5IHJvb3Q=</certificateBase64>
+				          <subjectDN>CN=Legacy root</subjectDN>
+				        </trustedCertificates>
+				      </trustedCertificates>
+				    </validation>
+				  </global>
+				  <profiles>
+				    <work>
+				      <name>work</name>
+				      <validation>
+				        <trustedCertificates>
+				          <trustedCertificates>
+				            <name>Legacy TSA</name>
+				            <type>TSA</type>
+				            <certificateBase64>TGVnYWN5IFRTQQ==</certificateBase64>
+				            <subjectDN>CN=Legacy TSA</subjectDN>
+				          </trustedCertificates>
+				        </trustedCertificates>
+				      </validation>
+				    </work>
+				  </profiles>
+				</AppConfig>
+			""".trimIndent(),
+		)
+
+		for (serializer in serializers) {
+			withClue(serializer.format.name) {
+				val config = serializer.deserializeApp(exports.getValue(serializer.format.name)).shouldBeRight()
+
+				config.global.validation.trustedCertificates shouldBe
+					listOf(TrustedCertificateRef(inline = "TGVnYWN5IHJvb3Q=", type = TrustedCertificateType.CA))
+				config.profiles.getValue("work").validation?.trustedCertificates shouldBe
+					listOf(TrustedCertificateRef(inline = "TGVnYWN5IFRTQQ==", type = TrustedCertificateType.TSA))
+				val written = serializer.serializeApp(config).shouldBeRight()
+				written shouldContain "TGVnYWN5IHJvb3Q="
+				written shouldNotContain "certificateBase64"
+			}
+		}
 	}
 
 	test("XML reads an empty set element as an empty set, however it is written") {
