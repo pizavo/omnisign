@@ -14,11 +14,13 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *
  * Example `server.yml` snippet. Note: secret-bearing fields (`session.secret`, OIDC
  * `clientSecret`) are resolved from environment variables — they cannot appear in YAML.
- * See [ServerSecrets] for the env-var names.
+ * See [ServerSecrets] for the env-var names. The exception is [oauthStateSecret], a YAML
+ * field that references its variable instead of holding the key.
  *
  * ```yaml
  * auth:
  *   enabled: true
+ *   oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"
  *   session:
  *     issuer: omnisign
  *     tokenExpirySeconds: 300   # the default; raise only for clients that cannot refresh
