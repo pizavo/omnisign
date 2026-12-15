@@ -8,20 +8,28 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import java.io.File
 
 /**
  * Verifies [Pkcs11CandidateCollector] filename heuristics, vendor-name derivation, proxy-path
  * recognition, the OS-source fan-out, and the candidate-enumeration cache.
  *
- * The PC/SC + Calais branch ([Pkcs11PcscCalaisResolver]) is Windows-only and not exercised
- * here; the Linux libp11-kit branch ([Pkcs11LibP11KitModuleResolver]) is driven through a
- * mock so no discovery subprocess is spawned.  These tests cover the OS-agnostic surface, the
+ * The Windows PC/SC + Calais branch ([Pkcs11PcscCalaisResolver]) and the Linux libp11-kit
+ * branch ([Pkcs11LibP11KitModuleResolver]) are driven through mocks, so no PC/SC context is
+ * opened and no discovery subprocess is spawned.  These tests cover the OS-agnostic surface, the
  * Linux module-enumeration branch, and the macOS p11-kit-proxy branch.
  */
 class Pkcs11CandidateCollectorTest : FunSpec({
 
+	/**
+	 * A collector whose Windows and Linux sources find nothing, without a PC/SC context or a
+	 * subprocess.
+	 */
 	fun collector() = Pkcs11CandidateCollector(
+		pcscCalaisResolver = mockk<Pkcs11PcscCalaisResolver> {
+			every { resolvePkcs11Paths() } returns emptyList()
+		},
 		libP11KitModuleResolver = mockk<Pkcs11LibP11KitModuleResolver> {
 			every { resolveModulePaths() } returns emptyList()
 		},
@@ -177,6 +185,21 @@ class Pkcs11CandidateCollectorTest : FunSpec({
 
 		(first === second) shouldBe false
 		first shouldBe second
+	}
+
+	test("collectCandidates does not cache a list an invalidation overtook, so the next call collects again") {
+		val lib = File.createTempFile("eTPKCS11", ".dll").also { it.deleteOnExit() }
+		val c = spyk(collector())
+		var collections = 0
+		every { c.discoverViaOs(any(), any()) } answers {
+			if (++collections == 1) c.invalidateCandidates()
+			emptyList()
+		}
+
+		c.collectCandidates(userPkcs11Libraries = listOf("Test" to lib.absolutePath))
+		c.collectCandidates(userPkcs11Libraries = listOf("Test" to lib.absolutePath))
+
+		collections shouldBe 2
 	}
 
 	test("collectCandidates uses distinct cache entries for different user-library inputs") {

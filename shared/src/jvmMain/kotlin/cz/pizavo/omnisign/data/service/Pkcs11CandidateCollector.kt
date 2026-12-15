@@ -45,6 +45,19 @@ class Pkcs11CandidateCollector(
 	private val candidateCache = ConcurrentHashMap<CandidateCacheKey, List<Pair<String, String>>>()
 
 	/**
+	 * Guards [generation] and each write to [candidateCache], so that no [invalidateCandidates]
+	 * falls between the check of a candidate list's generation and its write.
+	 */
+	private val lock = Any()
+
+	/**
+	 * How many times [invalidateCandidates] has cleared [candidateCache]; a candidate list is
+	 * cached only while the generation its collection started in is still current.
+	 */
+	@Volatile
+	private var generation = 0L
+
+	/**
 	 * Composite cache key reflecting the inputs that determine the candidate list.
 	 *
 	 * @property dropDirPath Absolute path of the app-data drop directory, or `null` when none.
@@ -63,10 +76,15 @@ class Pkcs11CandidateCollector(
 	 *
 	 * Used when the set of installed PKCS#11 libraries may have changed — typically a
 	 * smart-card reader being plugged in or unplugged, which can alter PC/SC + Calais
-	 * mappings or which p11-kit modules are reachable.
+	 * mappings or which p11-kit modules are reachable.  A collection still running when this
+	 * is called does not cache its list, as it may have read the readers and cards from before
+	 * the change.
 	 */
 	fun invalidateCandidates() {
-		candidateCache.clear()
+		synchronized(lock) {
+			generation++
+			candidateCache.clear()
+		}
 		logger.debug { "Candidate cache cleared" }
 	}
 
@@ -86,7 +104,8 @@ class Pkcs11CandidateCollector(
 	 * dominant cost on every dialog open and the cache turns second-and-onward opens into
 	 * a sub-millisecond lookup.  Cache entries live indefinitely; [Pkcs11CacheInvalidator]
 	 * clears them on reader plug / unplug events, and explicit user rescans go through
-	 * [invalidateCandidates].
+	 * [invalidateCandidates].  A list whose collection [invalidateCandidates] overtook is
+	 * returned but not cached.
 	 *
 	 * @param appDataPkcs11Dir Optional drop directory; every PKCS#11-named file found here is
 	 *   added to the candidate list without any config change.
@@ -106,10 +125,13 @@ class Pkcs11CandidateCollector(
 			logger.debug { "Candidate cache hit (${it.size} entry(-ies))" }
 			return it
 		}
+		val collectedIn = generation
 		val os = System.getProperty("os.name").lowercase()
 		val jvmIs64Bit = System.getProperty("sun.arch.data.model") == "64"
 		val candidates = collectCandidatesUncached(os, jvmIs64Bit, appDataPkcs11Dir, userPkcs11Libraries)
-		candidateCache[cacheKey] = candidates
+		synchronized(lock) {
+			if (generation == collectedIn) candidateCache[cacheKey] = candidates
+		}
 		return candidates
 	}
 

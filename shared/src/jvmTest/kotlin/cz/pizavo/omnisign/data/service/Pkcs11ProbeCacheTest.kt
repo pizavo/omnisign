@@ -10,7 +10,7 @@ import io.mockk.mockk
  * Verifies [Pkcs11ProbeCache]'s probe delegation, crash-blacklist short-circuit, and the
  * caching invariants: successful non-empty probes are cached, empty/blacklisted ones are
  * not, [Pkcs11ProbeCache.primeCache] seeds the cache, and [Pkcs11ProbeCache.invalidateProbes]
- * forces a re-probe.
+ * forces a re-probe and keeps a probe that it overtook from caching what it read.
  *
  * The probe seam is the injected [Pkcs11Prober]; only [Pkcs11Prober.probeIdentities] is
  * exercised, so the subprocess-level methods return inert defaults.
@@ -100,8 +100,54 @@ class Pkcs11ProbeCacheTest : FunSpec({
 		)
 		val cache = Pkcs11ProbeCache(prober = proberOf { error("should not be called") })
 
-		cache.primeCache("/lib.so", identities)
+		cache.primeCache("/lib.so", identities, cache.generation)
 		cache.probeLibrary("/lib.so") shouldBe identities
+	}
+
+	test("primeCache leaves out identities probed before an invalidation") {
+		val cache = Pkcs11ProbeCache(prober = proberOf { emptyList() })
+		val probedIn = cache.generation
+
+		cache.invalidateProbes()
+		cache.primeCache(
+			"/lib.so",
+			listOf(Pkcs11TokenIdentity(label = "Removed", serialNumber = "SN-GONE", libraryPath = "/lib.so")),
+			probedIn,
+		)
+
+		cache.cachedProbes() shouldBe emptyMap()
+	}
+
+	test("the generation counts the invalidations, and primeCache caches identities probed in the current one") {
+		val identities = listOf(
+			Pkcs11TokenIdentity(label = "Inserted", serialNumber = "SN-NEW", libraryPath = "/lib.so")
+		)
+		val cache = Pkcs11ProbeCache(prober = proberOf { error("should not be called") })
+
+		cache.invalidateProbes()
+		cache.invalidateProbes()
+		cache.generation shouldBe 2L
+		cache.primeCache("/lib.so", identities, cache.generation)
+
+		cache.probeLibrary("/lib.so") shouldBe identities
+	}
+
+	test("probeLibrary does not cache a result an invalidation overtook, so the next call probes again") {
+		val calls = java.util.concurrent.atomic.AtomicInteger(0)
+		val identities = listOf(
+			Pkcs11TokenIdentity(label = "Removed", serialNumber = "SN-GONE", libraryPath = "/lib.so")
+		)
+		lateinit var cache: Pkcs11ProbeCache
+		cache = Pkcs11ProbeCache(prober = proberOf {
+			if (calls.incrementAndGet() == 1) cache.invalidateProbes()
+			identities
+		})
+
+		cache.probeLibrary("/lib.so") shouldBe identities
+		cache.cachedProbes() shouldBe emptyMap()
+		cache.probeLibrary("/lib.so")
+
+		calls.get() shouldBe 2
 	}
 
 	test("invalidateProbes forces the next probeLibrary to run the prober again") {

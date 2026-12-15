@@ -165,6 +165,7 @@ class Pkcs11WarmupService(
 		logger.debug { "Warmup probing '$name' at '$libraryPath'" }
 
 		val timeoutSeconds = probeTimeout.seconds
+		val probedIn = probeCache.generation
 		try {
 			when (val result = prober.runProbe(libraryPath, timeoutSeconds)) {
 				null -> {
@@ -194,10 +195,10 @@ class Pkcs11WarmupService(
 
 				is Pkcs11SubprocessResult.Success -> {
 					val identities = prober.parseIdentities(result.stdout, libraryPath)
-					probeCache.primeCache(libraryPath, identities)
+					probeCache.primeCache(libraryPath, identities, probedIn)
 					logger.info {
 						"Warmup validated '$name' — library loads cleanly in subprocess " +
-								"(${identities.size} identity(-ies) cached)"
+								"(${identities.size} identity(-ies) found)"
 					}
 				}
 			}
