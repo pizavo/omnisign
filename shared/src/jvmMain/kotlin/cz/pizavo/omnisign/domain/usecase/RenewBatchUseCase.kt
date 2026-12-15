@@ -103,8 +103,8 @@ private val logger = KotlinLogging.logger {}
  * the write, the original is copied beside it ([writeBackup]): as a backup the job keeps, or, in a job
  * that keeps none, until the write has succeeded, since a write in place that fails part way or is
  * killed would otherwise leave nothing to restore the document from. When the write fails all the same,
- * that copy is deleted again where the original was left as it was, and kept where a write in place may
- * have left it incomplete ([settleFailedWrite]).
+ * that copy is deleted again where the original still holds what it held before the write, and kept
+ * otherwise, whatever the writer threw ([settleFailedWrite]).
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -905,7 +905,9 @@ class RenewBatchUseCase(
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
-                                    val reason = settleFailedWrite(file, writeError, originalCopy, job.backupRetention)
+                                    val reason = settleFailedWrite(
+                                        file, writeError, originalCopy, inputBytes, job.backupRetention,
+                                    )
                                     logFileError(job.logFile, path, reason)
                                     fileStatuses.add(
                                         RenewFileStatus(
@@ -1502,23 +1504,32 @@ class RenewBatchUseCase(
         }
 
     /**
-     * Settle a renewal whose bytes could not replace [file], and say why. When [file] was left as it
-     * was, the [originalCopy] written of it just before only repeats it, so it is deleted again: a
-     * document that cannot be written to would otherwise gain a copy with every run. When a write in
-     * place failed part way ([IncompleteWriteException]), [file] may be incomplete, so the copy to
-     * restore it from is kept and named: a backup, after which the oldest beyond [retention] are deleted
-     * as after a renewal, or, in a job that keeps no backups, the one copy there is, which pruning to
-     * none would delete.
+     * Settle a renewal whose bytes could not replace [file], and say why. The [originalCopy] written of
+     * [file] just before is deleted again only when [file] still holds [originalBytes]: it then only
+     * repeats the original, and a document that cannot be written to would otherwise gain a copy with
+     * every run. Otherwise [file] may be incomplete, so the copy to restore it from is kept and named: a
+     * write in place that failed part way says so ([IncompleteWriteException]), but what the writer does
+     * not wrap, such as an [OutOfMemoryError] after the file was cut, can leave it incomplete as well, so
+     * the type of the failure alone cannot tell that [file] is unchanged. The copy is a backup, after
+     * which the oldest beyond [retention] are deleted as after a renewal, or, in a job that keeps no
+     * backups, the one copy there is, which pruning to none would delete.
      *
      * @param file The document that was being renewed.
      * @param error What [replaceFileContents] threw.
      * @param originalCopy The copy of [file] written before the write ([writeBackup]).
+     * @param originalBytes What [file] held before the write.
      * @param retention How many backups of each document the job keeps.
      * @return Why the document was not renewed and what became of it, for the job's log and its row.
      */
-    private fun settleFailedWrite(file: File, error: Throwable, originalCopy: File, retention: Int): String {
+    private fun settleFailedWrite(
+        file: File,
+        error: Throwable,
+        originalCopy: File,
+        originalBytes: ByteArray,
+        retention: Int,
+    ): String {
         val reason = writeFailureReason(error)
-        if (error !is IncompleteWriteException) {
+        if (file.holds(originalBytes)) {
             runCatching { originalCopy.toPath().deleteIfExists() }
                 .onFailure { logger.warn(it) { "Could not delete $originalCopy, a copy of an unchanged document" } }
             return "the renewed document could not replace the original: $reason; the original was left unchanged"
@@ -1530,9 +1541,21 @@ class RenewBatchUseCase(
         } else {
             "restore it from ${originalCopy.name}, the copy of it made before the write"
         }
-        return "the renewed document was being written over the original in place and the write failed " +
-            "part way: $reason, so the original may be incomplete; $restore"
+        val damage = if (error is IncompleteWriteException) {
+            "the renewed document was being written over the original in place and the write failed part " +
+                "way: $reason, so the original may be incomplete"
+        } else {
+            "the renewed document could not replace the original: $reason, and the original may have been changed"
+        }
+        return "$damage; $restore"
     }
+
+    /**
+     * Whether this file can be read and holds exactly [bytes], the sign [settleFailedWrite] takes that a
+     * failed write left it as it was.
+     */
+    private fun File.holds(bytes: ByteArray): Boolean =
+        runCatching { readBytes().contentEquals(bytes) }.getOrDefault(false)
 
     /**
      * Why writing a renewed document failed, as the CLI words a failed write: the reason the file system

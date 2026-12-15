@@ -1725,8 +1725,10 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } throws
-                IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
             renewIn(dir, backups = 3)
         } finally {
             unmockkStatic(fileReplacement)
@@ -1749,8 +1751,10 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } throws
-                IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
             renewIn(dir)
         } finally {
             unmockkStatic(fileReplacement)
@@ -1762,6 +1766,72 @@ class RenewBatchUseCaseTest : FunSpec({
         result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
             "original in place and the write failed part way: No space left on device (IOException), so the " +
             "original may be incomplete; restore it from ${copy.name}, the copy of it made before the write"
+    }
+
+    test("a failed write that cut the document keeps the copy and names it, whatever the writer threw") {
+        val dir = subDir("unwrapped-cut")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw OutOfMemoryError("Java heap space")
+            }
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Java heap space (OutOfMemoryError), and the original may have been changed; restore it " +
+            "from ${copy.name}, the copy of it made before the write"
+    }
+
+    test("a failed write that left the document as it was keeps no copy, whatever the writer threw") {
+        val dir = subDir("unwrapped-intact")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws OutOfMemoryError("Java heap space")
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Java heap space (OutOfMemoryError); the original was left unchanged"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a failed write that took the document away keeps the backup and names it") {
+        val dir = subDir("write-removed")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.delete()
+                throw IOException("Input/output error")
+            }
+            renewIn(dir, backups = 3)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val backup = dir.listFiles { f -> f.name.endsWith(".bak") }!!.single()
+        backup.readText() shouldBe "ORIGINAL"
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Input/output error (IOException), and the original may have been changed; restore it " +
+            "from its backup ${backup.name}"
     }
 
     test("keeps the original and errors when the renewed output still needs renewal") {
