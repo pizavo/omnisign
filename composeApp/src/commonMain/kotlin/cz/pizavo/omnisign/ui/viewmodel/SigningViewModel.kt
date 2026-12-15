@@ -341,8 +341,8 @@ class SigningViewModel(
 	/**
 	 * Unlock a PIN-protected token and merge its certificates into the Ready state.
 	 *
-	 * Prompts the user for the token PIN and, on success, merges the discovered certificates
-	 * into [SigningDialogState.Ready.certificates] in
+	 * Prompts the user for the token PIN and, on success, merges the token's certificates that can
+	 * sign, the only ones [UnlockTokenUseCase] hands on, into [SigningDialogState.Ready.certificates] in
 	 * [cz.pizavo.omnisign.domain.repository.signingCertificateOrder] — re-sorting the whole
 	 * list rather than appending, so a late unlock cannot strand its certificates below
 	 * lower-ranked ones — and removes the token from [SigningDialogState.Ready.lockedTokens].
@@ -406,8 +406,9 @@ class SigningViewModel(
 	/**
 	 * Load certificates from a PKCS#12 file and merge them into the Ready state.
 	 *
-	 * Prompts the user for the file password and, on success, merges the discovered
-	 * certificates into [SigningDialogState.Ready.certificates] in
+	 * Prompts the user for the file password and, on success, merges the file's certificates
+	 * that can sign, the only ones [LoadFileCertificatesUseCase] hands on, into
+	 * [SigningDialogState.Ready.certificates] in
 	 * [cz.pizavo.omnisign.domain.repository.signingCertificateOrder], re-sorting the whole
 	 * list rather than appending, and records [filePath] for each of them in
 	 * [SigningDialogState.Ready.importedKeystores], so that [sign] signs from the file.
@@ -421,8 +422,9 @@ class SigningViewModel(
 	 *
 	 * The best of the file's certificates, in [signingCertificateOrder], is then selected, as
 	 * [unlockToken] selects the best of the token's, so that the file just imported is the one Sign
-	 * signs with; a file without certificates keeps the selection. A warning that an earlier import
-	 * of [filePath] failed is replaced by the next failure's, and removed once the file is imported.
+	 * signs with; a file without a certificate that can sign keeps the selection. A warning that an
+	 * earlier import of [filePath] failed is replaced by the next failure's, and removed once the file
+	 * is imported.
 	 *
 	 * The result reaches only the session that asked for it: when [open] or [dismiss] ends that
 	 * session first, it is dropped.

@@ -1572,6 +1572,71 @@ class SigningViewModelTest : FunSpec({
 		}
 	}
 
+	test("an unlocked token's certificate that can only encrypt is neither offered nor selected") {
+		runTest(testDispatcher) {
+			val lockedToken = LockedTokenInfo(
+				tokenId = "pkcs11-1", tokenName = "Smart Card", tokenTypeName = "PKCS11",
+			)
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(
+						certificates = listOf(sampleCert),
+						lockedTokens = listOf(lockedToken),
+					).right()
+			val signingCert = sampleCert.copy(alias = "card-signing", subjectDN = "CN=Card", tokenType = "PKCS11")
+			val encryptionCert = signingCert.copy(
+				alias = "card-encryption",
+				validTo = Instant.parse("2035-01-01T00:00:00Z"),
+				keyUsages = listOf("keyEncipherment"),
+			)
+			coEvery { signingRepository.unlockToken("pkcs11-1") } returns listOf(encryptionCert, signingCert).right()
+
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase,
+				configRepository, tokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			vm.unlockToken("pkcs11-1")
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates.map { it.alias } shouldBe listOf("card-signing", "test-cert")
+			state.selectedAlias shouldBe "card-signing"
+			state.unlockedTokens.keys shouldBe setOf("card-signing")
+		}
+	}
+
+	test("an imported file's certificate that can only encrypt is neither offered nor selected") {
+		runTest(testDispatcher) {
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			val signingCert = sampleCert.copy(alias = "file-signing", subjectDN = "CN=File", tokenType = "FILE")
+			val encryptionCert = signingCert.copy(
+				alias = "file-encryption",
+				validTo = Instant.parse("2035-01-01T00:00:00Z"),
+				keyUsages = listOf("keyEncipherment"),
+			)
+			coEvery { signingRepository.loadCertificatesFromFile("/tmp/mixed.p12") } returns
+					listOf(encryptionCert, signingCert).right()
+
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase,
+				configRepository, tokenService, ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			vm.loadPkcs12File("/tmp/mixed.p12")
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Ready>()
+			state.certificates.map { it.alias } shouldBe listOf("file-signing", "test-cert")
+			state.selectedAlias shouldBe "file-signing"
+			state.importedKeystores.keys shouldBe setOf("file-signing")
+		}
+	}
+
 	test("loadPkcs12File failure adds warning") {
 		runTest(testDispatcher) {
 			coEvery { signingRepository.listAvailableCertificates(false) } returns

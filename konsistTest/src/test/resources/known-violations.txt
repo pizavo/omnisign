@@ -39,7 +39,6 @@ function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt readCodeParam
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt replaceUrl
 function-without-kdoc server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock.advance
-function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ListCertificatesUseCase.kt ListCertificatesUseCase.isSigningCapable
 function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.createDssToken
