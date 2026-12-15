@@ -258,10 +258,7 @@ private fun HelpSupportSection(
             contentDescription = stringResource(Res.string.help_cd_export_logs),
             onClick = {
                 scope.launch {
-                    val exported = exportSupportLogArchive()
-                    toast?.show(
-                        ToastMessage(ToastText.Resource(if (exported) Res.string.help_toast_logs_exported else Res.string.help_toast_logs_cancelled)),
-                    )
+                    toast?.show(logExportToast(exportSupportLogArchive()))
                 }
             },
         )

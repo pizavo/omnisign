@@ -19,14 +19,16 @@ expect fun isSupportLogAvailable(): Boolean
 expect fun openSupportLogDirectory(): Boolean
 
 /**
- * Bundles the current and rotated log files plus a small diagnostics header
- * (app version, OS, JVM, debug-logging state) into a single `.zip` and writes
- * it to a user-chosen location via a native save dialog.
+ * Asks for a location through a native save dialog, then bundles the newest log
+ * files, as many as fit in a size an issue on GitHub takes as an attachment,
+ * plus a small diagnostics header (app version, OS, JVM, debug-logging state,
+ * the logs left out) into a single `.zip` and writes it there.
  *
- * @return `true` if the user picked a destination and the archive was written,
- *   `false` if the dialog was cancelled or support logging is unavailable.
+ * @return [SaveOutcome.Saved] once the archive is written, [SaveOutcome.Failed]
+ *   with why when it could not be made or written, and [SaveOutcome.Cancelled]
+ *   when the dialog was dismissed or support logging is unavailable.
  */
-expect suspend fun exportSupportLogArchive(): Boolean
+expect suspend fun exportSupportLogArchive(): SaveOutcome
 
 /**
  * Whether debug (DEBUG-level) logging is currently enabled for the

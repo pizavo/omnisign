@@ -5,18 +5,13 @@ import ch.qos.logback.classic.LoggerContext
 import cz.pizavo.omnisign.BuildConfig
 import cz.pizavo.omnisign.data.repository.appConfigDirectory
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.github.vinceglb.filekit.FileKit
-import io.github.vinceglb.filekit.dialogs.openFileSaver
-import io.github.vinceglb.filekit.write
+import kotlinx.coroutines.Dispatchers
 import org.slf4j.LoggerFactory
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Path
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Properties
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.inputStream
@@ -160,44 +155,35 @@ actual fun openSupportLogDirectory(): Boolean {
 }
 
 /**
- * JVM implementation — zips the log files plus a `diagnostics.txt` header into
- * a single archive written through FileKit's native save dialog.
+ * JVM implementation — asks for a destination through the native save dialog first, and only then builds the
+ * archive of [supportLogArchive] and writes it there, both on [Dispatchers.IO], so that the window keeps responding
+ * and a dismissed dialog builds nothing. A failure to build or to write the archive is reported with why
+ * ([SaveOutcome.Failed]), apart from a dismissed dialog ([SaveOutcome.Cancelled]).
  */
-actual suspend fun exportSupportLogArchive(): Boolean {
-    val dir = logDir() ?: return false
-    val logFiles = dir.listFiles { file ->
-        file.isFile && (file.name == "omnisign.log" || file.name.endsWith(".log") || file.name.endsWith(".log.gz"))
-    }?.sortedBy { it.name } ?: emptyList()
+actual suspend fun exportSupportLogArchive(): SaveOutcome {
+    val dir = logDir() ?: return SaveOutcome.Cancelled
+    return exportSupportLogArchive(dir.toPath(), ::diagnosticsHeader) { chooseSaveDestination(it, "zip", null) }
+}
 
-    val bytes = try {
-        ByteArrayOutputStream().also { buffer ->
-            ZipOutputStream(buffer).use { zip ->
-                zip.putNextEntry(ZipEntry("diagnostics.txt"))
-                zip.write(diagnosticsHeader().encodeToByteArray())
-                zip.closeEntry()
-                for (file in logFiles) {
-                    zip.putNextEntry(ZipEntry(file.name))
-                    file.inputStream().use { it.copyTo(zip) }
-                    zip.closeEntry()
-                }
-            }
-        }.toByteArray()
-    } catch (e: Exception) {
-        logger.warn(e) { "Failed to build support log archive from $dir" }
-        return false
-    }
-
+/**
+ * Export the logs in [dir] as [exportSupportLogArchive] does: ask [choose] for a destination, suggesting a name
+ * stamped with the time, and only once it gives one build the archive of [supportLogArchive] with the diagnostics
+ * of [header] and write it there, both on [Dispatchers.IO]. `internal` so that a spec can export without a dialog.
+ *
+ * @param dir The folder of the logs.
+ * @param header Makes the diagnostics the archive opens with.
+ * @param choose Asks for the destination, given the name to suggest, and returns its path, or `null` when the user
+ *   picked none.
+ * @return How the export ended.
+ */
+internal suspend fun exportSupportLogArchive(
+    dir: Path,
+    header: () -> String,
+    choose: suspend (suggestedName: String) -> String?,
+): SaveOutcome {
     val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
-    val destination = FileKit.openFileSaver(
-        suggestedName = "omnisign-logs-$stamp",
-        defaultExtension = "zip",
-    ) ?: return false
-    return try {
-        destination.write(bytes)
-        true
-    } catch (e: Exception) {
-        logger.warn(e) { "Failed to write support log archive" }
-        false
+    return saveToChosenPath(choose = { choose("omnisign-logs-$stamp") }, context = Dispatchers.IO) {
+        supportLogArchive(dir, header())
     }
 }
 

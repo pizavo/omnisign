@@ -20,5 +20,6 @@
 	<string name="help_label_version">v%1$s</string>
 	<string name="help_toast_logs_exported">Protokoly exportovány.</string>
 	<string name="help_toast_logs_cancelled">Export protokolů zrušen.</string>
+	<string name="help_toast_logs_failed">Protokoly se nepodařilo exportovat: %1$s</string>
 	<string name="help_toast_open_folder_failed">Složku s protokoly se nepodařilo otevřít.</string>
 </resources>

@@ -15,7 +15,7 @@ actual fun openSupportLogDirectory(): Boolean = false
 /**
  * Wasm/web stub — no log files to archive.
  */
-actual suspend fun exportSupportLogArchive(): Boolean = false
+actual suspend fun exportSupportLogArchive(): SaveOutcome = SaveOutcome.Cancelled
 
 /**
  * Wasm/web stub — log levels cannot be controlled without a Logback backend.
