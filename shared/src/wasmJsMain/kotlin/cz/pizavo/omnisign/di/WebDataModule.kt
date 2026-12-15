@@ -60,8 +60,9 @@ import org.koin.dsl.module
  * @param serverBaseUrl Origin of the OmniSign server (e.g.
  *   `"https://omnisign.example.com"`). All HTTP requests are issued relative
  *   to this URL. When empty, the Ktor client treats requests as relative to
- *   the browser's current origin — the same-origin deployment topology where
- *   the server hosts both the web bundle and the API.
+ *   the browser's current origin — the same-origin deployment topology, where
+ *   a reverse proxy serves the web bundle and passes `/api/v1` and `/auth`
+ *   through to the server, which has no route for static files.
  * @param languageProvider Supplies the UI language tag advertised on every request via the standard
  *   `Accept-Language` header, evaluated per request so it tracks the current preference. Returns
  *   `null` (the default) to send no header, in which case the server localizes to its own default

@@ -79,8 +79,11 @@ signing and validation are HTTP calls.
 
 Which server it calls is baked in at **build time**: `generateBuildConfig` reads the
 `OMNISIGN_SERVER_URL` environment variable into `BuildConfig.SERVER_URL`. Leaving it unset means
-*same origin*, which is correct when one OmniSign Server hosts both the bundle and the `/api/v1`
-routes. For a separate development server, set it explicitly:
+*same origin*: the development server then passes `/api` and `/auth` through to the server at
+`http://localhost:18080`, or at the address the `OMNISIGN_DEV_API_TARGET` environment variable names,
+as a reverse proxy in front of the bundle and the server does in a same-origin deployment. The server
+itself serves no web files. To call the server directly instead, set `OMNISIGN_SERVER_URL`; the
+server's [`cors`](/server/configuration#cors) settings must then allow `http://localhost:8080`:
 
 ```bash
 OMNISIGN_SERVER_URL=http://localhost:18080 ./gradlew :composeApp:wasmJsBrowserDevelopmentRun
