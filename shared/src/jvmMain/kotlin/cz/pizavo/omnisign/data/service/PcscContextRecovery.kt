@@ -24,7 +24,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * `SCardEstablishContext`.  Zeroing the field is the load-bearing step — a zero context
  * forces the JDK to re-establish on next use; the explicit `initContext()` re-invoke is
  * only an optimisation so the *current* retry succeeds rather than needing one more
- * round-trip.
+ * round-trip.  The reset also empties the JDK's static reader cache, whose readers keep
+ * the handle they were built with, so that readers listed after it use the new context.
  *
  * All reflection is best-effort and fully guarded.  When the JDK internals are
  * unreachable — most commonly because the JVM was not started with
@@ -32,8 +33,15 @@ import io.github.oshai.kotlinlogging.KotlinLogging
  * logs the actionable hint and returns `false` rather than throwing, so callers fall
  * back to their existing graceful-degradation path (an empty reader list) exactly as
  * they did before this class existed.
+ *
+ * @property terminalsClassName Binary name of the class that holds the process-wide context
+ *   and the reader cache, the JDK's `sun.security.smartcardio.PCSCTerminals`; a spec names a
+ *   stand-in with the same static members, so that [resetContext] never reaches the real
+ *   smart-card stack.
  */
-class PcscContextRecovery {
+class PcscContextRecovery(
+	private val terminalsClassName: String = PCSC_TERMINALS_CLASS,
+) {
 
 	/**
 	 * Whether [error], or any throwable in its `cause` chain, carries the JDK stale
@@ -82,10 +90,13 @@ class PcscContextRecovery {
 	 *
 	 * Zeroes `sun.security.smartcardio.PCSCTerminals.contextId` (the dead handle), then
 	 * re-invokes its `static synchronized initContext()`, which calls
-	 * `SCardEstablishContext` afresh because the field is now `0`.  Clearing the field is
-	 * the part that actually matters and is reported as success even when the immediate
-	 * re-establish still fails (service genuinely down): the latch is broken, so a later
-	 * call retries cleanly instead of being stuck on the original dead handle forever.
+	 * `SCardEstablishContext` afresh because the field is now `0`, and empties the reader
+	 * cache ([clearTerminalCache]).  All three steps run under the monitor of the
+	 * `PCSCTerminals` class, which its `static synchronized` methods take too, so no reader
+	 * can be cached with the old handle in between.  Clearing the field is the part that
+	 * actually matters and is reported as success even when the immediate re-establish
+	 * still fails (service genuinely down): the latch is broken, so a later call retries
+	 * cleanly instead of being stuck on the original dead handle forever.
 	 *
 	 * @return `true` if the stale handle was cleared (recovery is now possible); `false`
 	 *   if the JDK internals could not be reached — in which case the JVM almost
@@ -93,50 +104,85 @@ class PcscContextRecovery {
 	 */
 	fun resetContext(): Boolean {
 		val pcscTerminals = try {
-			Class.forName("sun.security.smartcardio.PCSCTerminals")
+			Class.forName(terminalsClassName)
 		} catch (e: Throwable) {
 			logger.warn(e) {
-				"Could not load sun.security.smartcardio.PCSCTerminals to reset the stale PC/SC " +
+				"Could not load $terminalsClassName to reset the stale PC/SC " +
 					"context; the JDK smart-card internals are unavailable on this runtime"
 			}
 			return false
 		}
 
-		val cleared = try {
-			val contextId = pcscTerminals.getDeclaredField("contextId")
-			contextId.isAccessible = true
-			val stale = contextId.getLong(null)
-			contextId.setLong(null, 0L)
-			logger.info {
-				"Cleared stale PC/SC context handle (was $stale) — the next reader enumeration " +
-					"will re-establish it"
+		synchronized(pcscTerminals) {
+			val cleared = try {
+				val contextId = pcscTerminals.getDeclaredField("contextId")
+				contextId.isAccessible = true
+				val stale = contextId.getLong(null)
+				contextId.setLong(null, 0L)
+				logger.info {
+					"Cleared stale PC/SC context handle (was $stale) — the next reader enumeration " +
+						"will re-establish it"
+				}
+				true
+			} catch (e: Throwable) {
+				logger.warn(e) {
+					"Could not reflectively reset the stale PC/SC context; start the JVM with " +
+						"--add-opens java.smartcardio/sun.security.smartcardio=ALL-UNNAMED so smart-card " +
+						"recovery works without a restart"
+				}
+				false
 			}
-			true
-		} catch (e: Throwable) {
-			logger.warn(e) {
-				"Could not reflectively reset the stale PC/SC context; start the JVM with " +
-					"--add-opens java.smartcardio/sun.security.smartcardio=ALL-UNNAMED so smart-card " +
-					"recovery works without a restart"
-			}
-			false
-		}
-		if (!cleared) return false
+			if (!cleared) return false
 
-		try {
-			val initContext = pcscTerminals.getDeclaredMethod("initContext")
-			initContext.isAccessible = true
-			initContext.invoke(null)
-		} catch (e: Throwable) {
-			logger.debug(e) {
-				"PC/SC context cleared but the immediate re-establish failed (smart-card service " +
-					"still unavailable); a later enumeration will retry once the service is back"
+			try {
+				val initContext = pcscTerminals.getDeclaredMethod("initContext")
+				initContext.isAccessible = true
+				initContext.invoke(null)
+			} catch (e: Throwable) {
+				logger.debug(e) {
+					"PC/SC context cleared but the immediate re-establish failed (smart-card service " +
+						"still unavailable); a later enumeration will retry once the service is back"
+				}
 			}
+			clearTerminalCache(pcscTerminals)
 		}
 		return true
 	}
 
+	/**
+	 * Empty the JDK's static reader cache, `PCSCTerminals.terminals`, so that the next
+	 * enumeration builds each reader with the context [resetContext] has just established.
+	 *
+	 * `PCSCTerminals.list()` hands out readers from this map of reader names to weak
+	 * references, and each reader, a `TerminalImpl`, keeps the context handle it was built
+	 * with in a final field that `isCardPresent()` and `connect()` use.  Until the garbage
+	 * collector clears those references, a reader listed after a reset would still use the
+	 * dead handle: it would look empty, and a card inserted in it would go unnoticed.  A
+	 * failure is logged and leaves the reset itself standing.
+	 *
+	 * @param pcscTerminals The class that holds the cache, whose monitor the caller holds.
+	 */
+	private fun clearTerminalCache(pcscTerminals: Class<*>) {
+		try {
+			val terminals = pcscTerminals.getDeclaredField("terminals")
+			terminals.isAccessible = true
+			(terminals.get(null) as MutableMap<*, *>).clear()
+		} catch (e: Throwable) {
+			logger.warn(e) {
+				"Could not empty the JDK's PC/SC reader cache; readers listed before the context " +
+					"reset may keep using the dead handle until the garbage collector drops them"
+			}
+		}
+	}
+
 	companion object {
 		private val logger = KotlinLogging.logger {}
+
+		/**
+		 * Binary name of the JDK class that holds the process-wide PC/SC context and the
+		 * reader cache, the default of [terminalsClassName].
+		 */
+		const val PCSC_TERMINALS_CLASS = "sun.security.smartcardio.PCSCTerminals"
 
 		/**
 		 * PC/SC return code raised when the context is valid but no readers are

@@ -1,20 +1,74 @@
 package cz.pizavo.omnisign.data.service
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.maps.shouldBeEmpty
+import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.shouldBe
 import javax.smartcardio.CardException
 
 /**
  * Verifies [PcscContextRecovery.isStaleContext] recognises the JDK stale-PC/SC-context
- * signature anywhere in the `cause` chain and rejects unrelated failures.
+ * signature anywhere in the `cause` chain and rejects unrelated failures, and that
+ * [PcscContextRecovery.resetContext] resets the context and empties the reader cache.
  *
- * Only the pure classifier is unit-tested here: [PcscContextRecovery.resetContext]
- * mutates a JDK-internal static via reflection and is exercised end-to-end (with a
- * mocked recovery) by `PcscMonitorServiceTest`, keeping these tests hermetic.
+ * The reset runs against [FakePcscTerminals], a stand-in with the static members of the
+ * JDK's `PCSCTerminals`, so these tests never reach the real smart-card stack.
  */
 class PcscContextRecoveryTest : FunSpec({
 
 	val recovery = PcscContextRecovery()
+
+	/**
+	 * Give [FakePcscTerminals] an established context, a handle for the next one, and a cached
+	 * reader built with the established context.
+	 */
+	fun establishFakeContext() {
+		FakePcscTerminals.contextId = 7L
+		FakePcscTerminals.nextContextId = 8L
+		FakePcscTerminals.terminals.clear()
+		FakePcscTerminals.terminals.clearedUnderClassMonitor = null
+		FakePcscTerminals.terminals["Reader 0"] = "reader built with context 7"
+	}
+
+	test("resetContext re-establishes the context and empties the reader cache under the class monitor") {
+		establishFakeContext()
+
+		PcscContextRecovery(FakePcscTerminals::class.java.name).resetContext() shouldBe true
+
+		FakePcscTerminals.contextId shouldBe 8L
+		FakePcscTerminals.terminals.shouldBeEmpty()
+		FakePcscTerminals.terminals.clearedUnderClassMonitor shouldBe true
+	}
+
+	test("resetContext empties the reader cache and reports the reset when no context can be established yet") {
+		establishFakeContext()
+		FakePcscTerminals.nextContextId = 0L
+
+		PcscContextRecovery(FakePcscTerminals::class.java.name).resetContext() shouldBe true
+
+		FakePcscTerminals.contextId shouldBe 0L
+		FakePcscTerminals.terminals.shouldBeEmpty()
+	}
+
+	test("resetContext still reports the reset when the reader cache cannot be reached") {
+		FakePcscTerminals.WithoutCache.contextId = 3L
+
+		PcscContextRecovery(FakePcscTerminals.WithoutCache::class.java.name).resetContext() shouldBe true
+
+		FakePcscTerminals.WithoutCache.contextId shouldBe 9L
+	}
+
+	test("resetContext reports failure, and leaves the reader cache, when the class has no context field") {
+		establishFakeContext()
+
+		PcscContextRecovery(String::class.java.name).resetContext() shouldBe false
+
+		FakePcscTerminals.terminals shouldContainKey "Reader 0"
+	}
+
+	test("resetContext reports failure when the class cannot be loaded") {
+		PcscContextRecovery("cz.pizavo.omnisign.data.service.MissingPcscTerminals").resetContext() shouldBe false
+	}
 
 	test("isStaleContext is true when the top-level message carries SCARD_E_NO_SERVICE") {
 		recovery.isStaleContext(CardException("SCARD_E_NO_SERVICE")) shouldBe true
