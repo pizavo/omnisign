@@ -115,6 +115,9 @@ in one step, so a run that fails or is stopped part way leaves the original as i
 first takes the original's owner, group and permissions, or on Windows its access control list and
 its hidden and system flags, so the people and programs that read the archive can still read it. For
 that moment the disk holds both files, so it needs room for the renewed one beside the original.
+On Linux and macOS, the new file does not take the original's access control list entries, those
+that `setfacl` (or `chmod +a` on macOS) adds, nor its extended attributes, so a renewed document
+loses them unless it is written in place, as described next.
 
 A file no new file can stand in for is written in place instead, which keeps all of that: one with
 other names (hard links), which then all name the renewed document, and one whose owner the account
