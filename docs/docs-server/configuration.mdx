@@ -162,6 +162,10 @@ operations:
 `certificateAliases` takes the aliases exactly as
 [`GET /api/v1/certificates`](/server/api/list-certificates) lists them, in the form
 `<common name>-<serial number in hex>@<source id>`. A label you gave the key yourself never matches.
+The common name stands in the alias as the certificate holds it, where the certificate's subject
+escapes some characters with a backslash: the certificate whose subject is
+`CN=ACME\, s.r.o.,O=ACME,C=CZ` has an alias such as `ACME, s.r.o.-1f3a@pkcs11-5A3C0F12`. Keep each
+alias in quotes, as in the example above, since a common name may hold a comma.
 With `certificateAliases` set, a sign request that names no certificate signs with the only listed
 alias. When the list holds several, the request has to name one, and is otherwise rejected with
 `400 MISSING_CERTIFICATE_ALIAS`.

@@ -12,6 +12,11 @@ private const val RADIX_HEX = 16
 /**
  * Deterministic certificate alias: `<CN>-<serialHex>@<tokenInfo.id>`.
  *
+ * `<CN>` is the subject's common name as [commonNameOf] reads it from the RFC 2253 form of the
+ * subject, the form [cz.pizavo.omnisign.domain.service.CertificateEntry.subjectDN] holds too: the
+ * name as the certificate holds it, its escapes read (`ACME, s.r.o.`, not `ACME\, s.r.o.`), or
+ * `certificate` when the subject has no common name.
+ *
  * The leading `<CN>-<serialHex>` is derived purely from the certificate; the trailing
  * `@<tokenInfo.id>` records *which source* the certificate was read from.  [TokenInfo.id]
  * is stable for a given source — `pkcs11-<tokenSerial>` for a hardware token (the physical

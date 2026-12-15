@@ -17,6 +17,11 @@ import kotlin.time.Instant
  * distinguish the same certificate present on more than one source. [alias] embeds the
  * same provenance (`…@<sourceId>`) so selection and signing resolve to the chosen source.
  *
+ * [subjectDN] and [issuerDN] are written as RFC 2253 specifies (`X500Principal.getName()`),
+ * the form [alias] takes its common name from, so the name
+ * [cz.pizavo.omnisign.domain.model.value.commonNameOf] reads from [subjectDN] is the one in
+ * [alias].
+ *
  * [pkcs11SlotId] carries the PKCS#11 slot the certificate lives in (`null` for non-PKCS#11
  * sources) so the UI can hand it back as
  * [cz.pizavo.omnisign.domain.model.parameters.SigningParameters.certificateSlotId]; signing

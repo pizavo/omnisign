@@ -174,7 +174,7 @@ class CertificateRoutesTest : FunSpec({
 		body.certificates[0].alias shouldBe "token-a"
 		val fromKeystore = body.certificates[1]
 		fromKeystore.tokenType shouldBe "FILE"
-		fromKeystore.subjectDN shouldBe signer.subjectX500Principal.toString()
+		fromKeystore.subjectDN shouldBe signer.subjectX500Principal.name
 		fromKeystore.alias shouldEndWith "@keystore-${keystore.name}"
 	}
 

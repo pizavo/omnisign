@@ -109,8 +109,8 @@ class TimestampHashAlgorithmE2ETest : FunSpec({
 	)
 	val certEntry = CertificateEntry(
 		alias = pkcs11CertAlias(signerCert, fileToken),
-		subjectDN = signerCert.subjectX500Principal.toString(),
-		issuerDN = signerCert.issuerX500Principal.toString(),
+		subjectDN = signerCert.subjectX500Principal.name,
+		issuerDN = signerCert.issuerX500Principal.name,
 		serialNumber = signerCert.serialNumber.toString(),
 		validFrom = signerCert.notBefore.toKotlinInstant(),
 		validTo = signerCert.notAfter.toKotlinInstant(),
