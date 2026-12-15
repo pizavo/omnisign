@@ -27,7 +27,8 @@ private const val NAME_SURROGATE: Int = 0x20000000
  * The tags of the reparse points that stand for special files rather than hold data: `IO_REPARSE_TAG_AF_UNIX`, a Unix
  * domain socket; `IO_REPARSE_TAG_LX_FIFO`, `IO_REPARSE_TAG_LX_CHR` and `IO_REPARSE_TAG_LX_BLK`, a FIFO and the devices
  * of WSL; `IO_REPARSE_TAG_NFS`, a special file of the NFS server; and `IO_REPARSE_TAG_APPEXECLINK`, an alias that
- * starts an app.
+ * starts an app. Java cannot read the attributes of such an alias, so [replaceFileContents] takes one for a file that
+ * does not exist rather than look up its tag.
  */
 private val SPECIAL_FILE_TAGS: Set<Int> =
 	longArrayOf(0x80000023, 0x80000024, 0x80000025, 0x80000026, 0x80000014, 0x8000001B).map { it.toInt() }.toSet()

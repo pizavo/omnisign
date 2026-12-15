@@ -63,7 +63,9 @@ private val OWNER_ONLY: FileAttribute<Set<PosixFilePermission>> = PosixFilePermi
  * ([createReplacement]), and is removed again when a step fails. Until the move, the disk holds both files, so a disk
  * without room for the new one beside the old fails the write, and the old one stays as it was. A file that Windows
  * keeps as a reparse point holding its data, as OneDrive and other cloud storage may keep theirs, is replaced as a
- * regular file is ([isWrittenInPlace]).
+ * regular file is ([isWrittenInPlace]). A file the file system can neither describe nor let the process open, such as
+ * an app execution alias on Windows, is taken for one that does not exist, so the new file is moved into its place
+ * unless the system refuses that.
  *
  * Where no new file can stand in for the old one, the bytes are written into the file in place: into a device or
  * pipe, such as `/dev/null`, or anything else the file system cannot describe but lets the process open, such as
