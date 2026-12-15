@@ -188,7 +188,8 @@ reflects over constructors and ignores kotlinx annotations, so a property that m
 exported file needs an explicit mixin in `JacksonConfigSerializer.kt`;
 `@kotlinx.serialization.Transient` alone will not hide it. A mapper that reads YAML starts from
 `configYamlMapperBuilder()`, which selects the YAML 1.2 core schema; Jackson's default schema reads `~`
-as text.
+as text. Pass each document through `refuseYamlAliases` before reading it: Jackson's YAML parser hands
+an alias over as its anchor's name rather than the value the anchor marks.
 
 If the value is a password, PIN, or secret, its type is `Sensitive<T>` and it needs that mixin:
 `JacksonConfigSerializer` registers `SensitiveJacksonSerializer`, so an export that reaches a
