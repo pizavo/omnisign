@@ -73,7 +73,7 @@ class RemoteTrustStore(
 		type: TrustedCertificateType,
 	): OperationResult<Unit> = readOnlyError()
 
-	override suspend fun findBySource(source: String): OperationResult<String?> = readOnlyError()
+	override suspend fun findBySource(source: String): OperationResult<List<String>> = readOnlyError()
 
 	override suspend fun scopes(): OperationResult<Set<TrustScope>> = readOnlyError()
 

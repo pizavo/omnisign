@@ -144,9 +144,12 @@ data; configuring it as a target would silently produce B-B.
 PEM/DER file, relative to `signing.yml`) or `inline` (Base64 DER, in which line breaks and spaces
 are ignored, so a wrapped PEM body pasted as a YAML block works), plus a required `type`
 (`ANY`/`CA`/`TSA`) and an optional `fingerprint` integrity pin, checked before the certificate is
-stored. The bytes are copied into the trust directory, so the source file may be removed afterward.
-A fatal reconcile condition (integrity mismatch, unresolvable reference, a trust directory whose
-index cannot be read) aborts startup.
+stored. The bytes are copied into the trust directory, so the source file may be removed afterward:
+the entry then keeps the certificate the file held when the server last read it. Should the store
+hold more than one certificate that once came from that file, and the server cannot tell which one
+the entry stands for, it does not start until the file is restored or the entry pins the
+`fingerprint` of the certificate to trust. A fatal reconcile condition (integrity mismatch,
+unresolvable reference, a trust directory whose index cannot be read) aborts startup.
 
 A signature anchored at one of these certificates counts as trusted only when the anchor has the
 type `CA` or `ANY`, and a timestamp only when its anchor has `TSA` or `ANY`. An anchor that a

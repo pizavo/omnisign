@@ -29,7 +29,10 @@ private val logger = KotlinLogging.logger {}
  *   the bytes; a present `fingerprint` pin that does not match the certificate fails startup before
  *   the certificate is stored.
  * - a `path` whose file is gone: resolve the fingerprint from the pin, else from the stored
- *   provenance, and reference the stored copy (logged at INFO). If neither resolves, fail startup.
+ *   provenance, and reference the stored copy (logged at INFO). Of the stored certificates that
+ *   came from the path, the provenance names the one the scope already references, or else the
+ *   only one there is. If neither resolves, or more than one certificate could be meant, fail
+ *   startup.
  *
  * Any fatal condition is logged at ERROR and rethrown as [IllegalStateException] so the server
  * stops at startup rather than serving with incomplete or wrong trust. A store that cannot be used,
@@ -132,16 +135,11 @@ class TrustReconciler(private val trustStore: TrustStore) {
 
 	/**
 	 * Reference a stored certificate when its declared source file is gone, resolving the
-	 * fingerprint from the pin or the stored provenance. The failure is put down to a missing copy
-	 * only when the store has none; any other gives the store's own message.
+	 * fingerprint from the pin or the stored provenance ([storedCopyOf]). The failure is put down to
+	 * a missing copy only when the store has none; any other gives the store's own message.
 	 */
 	private suspend fun referenceStored(scope: TrustScope, ref: TrustedCertificateRef): String {
-		val fingerprint = ref.fingerprint
-			?: trustStore.findBySource(ref.path!!).getOrElse { fatal("look up ${ref.path}", it.message) }
-			?: fatal(
-				"resolve trusted certificate ${ref.path}",
-				"its source file is gone, no fingerprint is pinned, and no stored copy records it",
-			)
+		val fingerprint = ref.fingerprint ?: storedCopyOf(scope, ref.path!!)
 		trustStore.reference(scope, fingerprint, ref.type).getOrElse { error ->
 			fatal(
 				"reference stored certificate $fingerprint in ${scope.label()}",
@@ -156,6 +154,35 @@ class TrustReconciler(private val trustStore: TrustStore) {
 			"Trusted certificate source '${ref.path}' is gone; using the stored copy $fingerprint in ${scope.label()}"
 		}
 		return fingerprint
+	}
+
+	/**
+	 * The fingerprint of the stored certificate that [path], whose file is gone, stands for in
+	 * [scope] when its reference pins none. A certificate keeps every path it was read from, so
+	 * once the file at [path] has been replaced, the certificate it held before still records it
+	 * while something else references that certificate. Of the certificates that came from [path],
+	 * the one [scope] already references is taken, as it is what the file held when the scope last
+	 * read it; a path new to [scope] takes the only one there is. Startup fails when none came from
+	 * [path], and when more than one could be meant: referencing the wrong one would have the
+	 * reconcile drop the right one from [scope], and the store delete it if nothing else references
+	 * it.
+	 */
+	private suspend fun storedCopyOf(scope: TrustScope, path: String): String {
+		val recorded = trustStore.findBySource(path).getOrElse { fatal("look up $path", it.message) }
+		val referenced = trustStore.list(scope).getOrElse { fatal("list ${scope.label()}", it.message) }
+			.map { it.fingerprint }
+			.filter { it in recorded }
+		val candidates = referenced.ifEmpty { recorded }
+		return candidates.singleOrNull() ?: fatal(
+			"resolve trusted certificate $path",
+			if (candidates.isEmpty()) {
+				"its source file is gone, no fingerprint is pinned, and no stored copy records it"
+			} else {
+				"its source file is gone, no fingerprint is pinned, and ${candidates.size} stored certificates " +
+					"came from it (${candidates.joinToString()}); restore the file, or pin the fingerprint " +
+					"of the one to trust"
+			},
+		)
 	}
 
 	/**

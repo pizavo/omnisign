@@ -139,16 +139,19 @@ interface TrustStore {
 	): OperationResult<Unit>
 
 	/**
-	 * Find the fingerprint of a stored certificate whose recorded provenance includes [source] (an
-	 * origin path, or `"inline"`).
+	 * Find the fingerprints of the stored certificates whose recorded provenance includes [source]
+	 * (an origin path, or `"inline"`).
 	 *
-	 * Lets the server boot-time reconcile resolve an unpinned `path` reference to its stored copy
-	 * after the original source file has been deleted.
+	 * A certificate keeps every source it was added from, so once the file at a path has been
+	 * replaced, the certificate it held before records that path as well as the one it holds now,
+	 * for as long as something references it. Lets the server boot-time reconcile resolve an
+	 * unpinned `path` reference to its stored copy after the original source file has been
+	 * deleted, choosing among them itself.
 	 *
 	 * @param source Provenance string to match against each certificate's recorded sources.
-	 * @return The matching fingerprint, or `null` when no stored certificate records [source].
+	 * @return The matching fingerprints, empty when no stored certificate records [source].
 	 */
-	suspend fun findBySource(source: String): OperationResult<String?>
+	suspend fun findBySource(source: String): OperationResult<List<String>>
 
 	/**
 	 * List every scope that currently holds at least one reference.
