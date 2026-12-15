@@ -27,6 +27,16 @@ class LaunchdSchedulerServiceTest : FunSpec({
 		plist shouldNotContain "StandardOutPath"
 	}
 
+	test("renderPlist sets RunAtLoad, so a run missed while the Mac was off is made up at the next login") {
+		val plist = service.renderPlist("/usr/local/bin/omnisign", 2, 0, null)
+		plist shouldContain "\t</dict>\n\t<key>RunAtLoad</key>\n\t<true/>\n</dict>\n</plist>"
+	}
+
+	test("renderPlist keeps RunAtLoad in the agent's own dictionary when it redirects output to a log file") {
+		val plist = service.renderPlist("/usr/local/bin/omnisign", 2, 0, "/var/log/omnisign.log")
+		plist shouldContain "\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardOutPath</key>\n"
+	}
+
 	test("renderPlist redirects output to the log file when provided") {
 		val plist = service.renderPlist("/usr/local/bin/omnisign", 2, 0, "/var/log/omnisign.log")
 		plist shouldContain "<key>StandardOutPath</key>"

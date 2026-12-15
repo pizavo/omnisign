@@ -274,11 +274,13 @@ Configure the OS-level daily scheduler that runs renewal jobs automatically.
 ![Scheduler settings](/img/desktop/settings-scheduler.avif)
 
 The scheduler uses **Task Scheduler** on Windows, **systemd user timers** on Linux, and
-**launchd** on macOS. Each catches up a run missed while the machine was off or asleep,
-executing it once as soon as the machine is next available rather than skipping it until the
-next day. (On Linux a systemd user instance is required; where none exists — containers, some
-WSL setups — OmniSign instead prints the command to schedule renewal with another tool.) The
-current installation status is shown as a read-only indicator. Every save installs the scheduler
+**launchd** on macOS. A run missed while the computer was off or asleep is made up once, as soon
+as the computer is next available, rather than skipped until the next day. launchd makes up only
+a run missed while the Mac slept, so on macOS the renewal also runs each time you log in, which
+makes up one missed while the Mac was off, and each time a save installs the scheduler. (On
+Linux a systemd user instance is required; where none exists — containers, some WSL setups —
+OmniSign instead prints the command to schedule renewal with another tool.) The current
+installation status is shown as a read-only indicator. Every save installs the scheduler
 while renewal jobs exist and the executable path is known, so when it is not installed then, as
 after a save that could not set it up, Save is enabled as soon as the dialog opens, except on
 Linux without a systemd user instance, where no save could set it up.

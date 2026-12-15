@@ -18,9 +18,11 @@ private val logger = KotlinLogging.logger {}
  * `launchctl bootstrap`. Running as a LaunchAgent rather than a system LaunchDaemon needs no
  * root privileges.
  *
- * launchd provides missed-run catch-up: when the machine is asleep or off at the scheduled
- * time the job runs once on the next wake, and multiple missed intervals are coalesced into a
- * single run.
+ * launchd catches up only a run missed while the Mac slept: it runs the job once when the Mac
+ * wakes, however many intervals it slept through. A run missed while the Mac was off, or while the
+ * user was logged out and the agent was not loaded, waits for the next scheduled time instead, so
+ * the agent also sets `RunAtLoad`: launchd then runs it each time it loads it, at every login and
+ * when [install] loads it, which makes up such a run at the next login.
  */
 class LaunchdSchedulerService : OsSchedulerService {
 
@@ -47,7 +49,9 @@ class LaunchdSchedulerService : OsSchedulerService {
 		plistPath().exists()
 
 	/**
-	 * Render the LaunchAgent property list.
+	 * Render the LaunchAgent property list: the daily `StartCalendarInterval` trigger, and
+	 * `RunAtLoad`, which makes launchd run the job whenever it loads the agent, so that a run missed
+	 * while the Mac was off is made up at the next login (see the class description).
 	 *
 	 * @param cliExecutablePath Absolute path to the OmniSign executable.
 	 * @param runAtHour Hour of day (0–23) for the daily run.
@@ -80,6 +84,8 @@ class LaunchdSchedulerService : OsSchedulerService {
 			appendLine("\t\t<key>Minute</key>")
 			appendLine("\t\t<integer>$runAtMinute</integer>")
 			appendLine("\t</dict>")
+			appendLine("\t<key>RunAtLoad</key>")
+			appendLine("\t<true/>")
 			if (logFilePath != null) {
 				appendLine("\t<key>StandardOutPath</key>")
 				appendLine("\t<string>${logFilePath.escapeXml()}</string>")
