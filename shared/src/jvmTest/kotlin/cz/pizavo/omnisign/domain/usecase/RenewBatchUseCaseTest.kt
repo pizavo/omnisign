@@ -1545,7 +1545,7 @@ class RenewBatchUseCaseTest : FunSpec({
         backups.first().readText() shouldBe "ORIGINAL"
     }
 
-    test("writes no backup when backupRetention is zero") {
+    test("keeps no backup when backupRetention is zero") {
         val dir = subDir("backup-off")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
         coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
@@ -1558,6 +1558,32 @@ class RenewBatchUseCaseTest : FunSpec({
 
         file.readText() shouldBe "RENEWED"
         dir.listFiles { f -> f.name.endsWith(".bak") }!!.toList().shouldBeEmpty()
+    }
+
+    test("a job that keeps no backups copies the original until it is renewed, and leaves older backups alone") {
+        val dir = subDir("transient-copy")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = File(dir, "doc.pdf.20200101T000000Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+        val copiesDuringWrite = mutableListOf<String>()
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                dir.listFiles { f -> f.name.endsWith(".bak") && f.name != older.name }!!
+                    .mapTo(copiesDuringWrite) { it.readText() }
+                callOriginal()
+            }
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.renewed shouldBe 1
+        copiesDuringWrite shouldContainExactly listOf("ORIGINAL")
+        file.readText() shouldBe "RENEWED"
+        older.readText() shouldBe "OLDER"
+        dir.list()!!.sorted() shouldContainExactly listOf("doc.pdf", older.name)
     }
 
     test("a renewal whose backup cannot be written leaves the original as it was, and says why") {
@@ -1576,6 +1602,24 @@ class RenewBatchUseCaseTest : FunSpec({
         result.jobs.single().errors shouldBe 1
         result.jobs.single().files.single().message shouldBe "Backup failed: No space left on device"
         log.readText() shouldContain "[ERROR] ${file.absolutePath} — backup failed: No space left on device"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a renewal in a job that keeps no backups is not written when the original cannot be copied first") {
+        val dir = subDir("copy-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        val uc = spyk(useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job))))
+        every { uc.writeBackup(any(), any()) } throws IOException("No space left on device")
+
+        val result = uc().shouldNotBeNull()
+
+        result.errors shouldBe 1
+        result.renewed shouldBe 0
+        result.jobs.single().files.single().message shouldBe "Could not copy the original to restore it from, " +
+            "should the write fail, so it was left unchanged: No space left on device"
         file.readText() shouldBe "ORIGINAL"
         dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
@@ -1669,6 +1713,7 @@ class RenewBatchUseCaseTest : FunSpec({
         } finally {
             unmockkStatic(fileReplacement)
         }
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
     test("a write in place that fails part way keeps the backup to restore the document from, and names it") {
@@ -1696,9 +1741,10 @@ class RenewBatchUseCaseTest : FunSpec({
             "original may be incomplete; restore it from its backup ${backups.last()}"
     }
 
-    test("a write in place that fails part way, in a job that keeps no backups, says there is none to restore") {
+    test("a write in place that fails part way, in a job that keeps no backups, keeps the copy made before it") {
         val dir = subDir("incomplete-write-no-backup")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = File(dir, "doc.pdf.20200101T000000Z.bak").apply { writeText("OLDER") }
         dueForRenewal(file)
 
         mockkStatic(fileReplacement)
@@ -1710,10 +1756,12 @@ class RenewBatchUseCaseTest : FunSpec({
             unmockkStatic(fileReplacement)
         }
 
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") && f.name != older.name }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        older.readText() shouldBe "OLDER"
         result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
             "original in place and the write failed part way: No space left on device (IOException), so the " +
-            "original may be incomplete; the job keeps no backups to restore it from"
-        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+            "original may be incomplete; restore it from ${copy.name}, the copy of it made before the write"
     }
 
     test("keeps the original and errors when the renewed output still needs renewal") {

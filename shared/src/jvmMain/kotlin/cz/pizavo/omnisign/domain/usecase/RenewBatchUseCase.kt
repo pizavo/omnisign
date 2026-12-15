@@ -99,9 +99,12 @@ private val logger = KotlinLogging.logger {}
  * as its owner and be readable by it alone, locking out everyone else who reads the archive.
  *
  * A document that may not be written to is reported before the timestamp server is called
- * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. When
- * the write fails all the same, the backup made just before it is deleted again where the original
- * was left as it was, and kept where a write in place may have left it incomplete ([settleFailedWrite]).
+ * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
+ * the write, the original is copied beside it ([writeBackup]): as a backup the job keeps, or, in a job
+ * that keeps none, until the write has succeeded, since a write in place that fails part way or is
+ * killed would otherwise leave nothing to restore the document from. When the write fails all the same,
+ * that copy is deleted again where the original was left as it was, and kept where a write in place may
+ * have left it incomplete ([settleFailedWrite]).
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -877,29 +880,32 @@ class RenewBatchUseCase(
                                 val newSeal = sealed?.assessment
                                     ?: renewedAssessment.takeIf { targetLevel == SignatureLevel.PADES_BASELINE_LTA }
                                 val bornDue = newSeal?.let { bornDueWarning(it, tsaUrl, job.renewalBufferDays) }
-                                val backup = if (job.backupRetention > 0) {
-                                    runCatching { writeBackup(file, inputBytes) }.getOrElse { backupError ->
-                                        totalErrors++
-                                        jobErrors++
-                                        logFileError(job.logFile, path, "backup failed: ${backupError.message}")
-                                        fileStatuses.add(
-                                            RenewFileStatus(
-                                                path = path,
-                                                status = RenewFileStatus.Status.ERROR,
-                                                message = "Backup failed: ${backupError.message}",
-                                            )
-                                        )
-                                        return@fold
+                                val copied = runCatching { writeBackup(file, inputBytes) }
+                                val originalCopy = copied.getOrElse { copyError ->
+                                    totalErrors++
+                                    jobErrors++
+                                    val reason = if (job.backupRetention > 0) {
+                                        "backup failed: ${copyError.message}"
+                                    } else {
+                                        "could not copy the original to restore it from, should the write " +
+                                            "fail, so it was left unchanged: ${copyError.message}"
                                     }
-                                } else {
-                                    null
+                                    logFileError(job.logFile, path, reason)
+                                    fileStatuses.add(
+                                        RenewFileStatus(
+                                            path = path,
+                                            status = RenewFileStatus.Status.ERROR,
+                                            message = reason.replaceFirstChar { it.uppercaseChar() },
+                                        )
+                                    )
+                                    return@fold
                                 }
                                 val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
                                     .exceptionOrNull()
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
-                                    val reason = settleFailedWrite(file, writeError, backup, job.backupRetention)
+                                    val reason = settleFailedWrite(file, writeError, originalCopy, job.backupRetention)
                                     logFileError(job.logFile, path, reason)
                                     fileStatuses.add(
                                         RenewFileStatus(
@@ -913,6 +919,9 @@ class RenewBatchUseCase(
                                 if (job.backupRetention > 0) {
                                     runCatching { pruneBackups(file, job.backupRetention) }
                                         .onFailure { logger.warn(it) { "Could not prune old backups for $path" } }
+                                } else {
+                                    runCatching { originalCopy.toPath().deleteIfExists() }
+                                        .onFailure { logger.warn(it) { "Could not delete the copy $originalCopy" } }
                                 }
                                 totalRenewed++
                                 jobRenewed++
@@ -1414,14 +1423,16 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Write a timestamped backup of [originalBytes] beside [file] as `<name>.<utc>.bak`, so a bad
-     * renewal can be rolled back. The name embeds a UTC instant in basic ISO form (no `:`, so it is
-     * a valid filename on Windows). Written via [writeAtomically], so the backup is always complete
-     * or absent.
+     * Write a timestamped copy of [originalBytes] beside [file] as `<name>.<utc>.bak` before the renewed
+     * bytes are written, so a renewal can be rolled back: a backup the job keeps, or, in a job that keeps
+     * none, a copy deleted once the write has succeeded, as a write in place that fails part way or is
+     * killed would otherwise leave nothing to restore the document from. The name embeds a UTC instant in
+     * basic ISO form (no `:`, so it is a valid filename on Windows). Written via [writeAtomically], so
+     * the copy is always complete or absent.
      *
      * @param file The document about to be renewed.
      * @param originalBytes The pre-renewal content to preserve.
-     * @return The backup file that was written.
+     * @return The copy that was written.
      */
     internal fun writeBackup(file: File, originalBytes: ByteArray): File {
         val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toJavaInstant())
@@ -1492,33 +1503,32 @@ class RenewBatchUseCase(
 
     /**
      * Settle a renewal whose bytes could not replace [file], and say why. When [file] was left as it
-     * was, the [backup] written of it just before only repeats it, so it is deleted again: a document
-     * that cannot be written to would otherwise gain a backup with every run. When a write in place
-     * failed part way ([IncompleteWriteException]), [file] may be incomplete, so the backup, the copy to
-     * restore it from, is kept and named, and the oldest beyond [retention] are deleted as after a
-     * renewal.
+     * was, the [originalCopy] written of it just before only repeats it, so it is deleted again: a
+     * document that cannot be written to would otherwise gain a copy with every run. When a write in
+     * place failed part way ([IncompleteWriteException]), [file] may be incomplete, so the copy to
+     * restore it from is kept and named: a backup, after which the oldest beyond [retention] are deleted
+     * as after a renewal, or, in a job that keeps no backups, the one copy there is, which pruning to
+     * none would delete.
      *
      * @param file The document that was being renewed.
      * @param error What [replaceFileContents] threw.
-     * @param backup The backup written of [file] before the write, or `null` when the job keeps none.
+     * @param originalCopy The copy of [file] written before the write ([writeBackup]).
      * @param retention How many backups of each document the job keeps.
      * @return Why the document was not renewed and what became of it, for the job's log and its row.
      */
-    private fun settleFailedWrite(file: File, error: Throwable, backup: File?, retention: Int): String {
+    private fun settleFailedWrite(file: File, error: Throwable, originalCopy: File, retention: Int): String {
         val reason = writeFailureReason(error)
         if (error !is IncompleteWriteException) {
-            if (backup != null) {
-                runCatching { backup.toPath().deleteIfExists() }
-                    .onFailure { logger.warn(it) { "Could not delete the backup $backup of an unchanged document" } }
-            }
+            runCatching { originalCopy.toPath().deleteIfExists() }
+                .onFailure { logger.warn(it) { "Could not delete $originalCopy, a copy of an unchanged document" } }
             return "the renewed document could not replace the original: $reason; the original was left unchanged"
         }
-        val restore = if (backup == null) {
-            "the job keeps no backups to restore it from"
-        } else {
+        val restore = if (retention > 0) {
             runCatching { pruneBackups(file, retention) }
                 .onFailure { logger.warn(it) { "Could not prune old backups for ${file.absolutePath}" } }
-            "restore it from its backup ${backup.name}"
+            "restore it from its backup ${originalCopy.name}"
+        } else {
+            "restore it from ${originalCopy.name}, the copy of it made before the write"
         }
         return "the renewed document was being written over the original in place and the write failed " +
             "part way: $reason, so the original may be incomplete; $restore"
