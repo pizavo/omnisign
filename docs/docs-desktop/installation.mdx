@@ -67,8 +67,9 @@ The upgrade puts new Start-menu and desktop shortcuts in place, but OmniSign pin
 still points at the old folder: unpin it and pin it again. If the
 [renewal scheduler](guides/settings.mdx#scheduler) is set up and a save in **Settings** stored its
 program, OmniSign sets its daily job up again for the new folder the first time it starts after the
-upgrade. If you set it up only through the renewal job offer after signing or timestamping, save a
-change in **Settings** once after the upgrade instead.
+upgrade. Up to 1.16.0, the renewal job offer after signing or timestamping stored no program, so if
+only the offer set the scheduler up, open **Settings** after the upgrade, change the scheduler's run
+time, by a minute say, as Save stays disabled while nothing has changed, and save.
 :::
 
 </TabItem>

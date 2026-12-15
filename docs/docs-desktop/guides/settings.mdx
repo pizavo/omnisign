@@ -308,13 +308,15 @@ before the timestamp server is called, so no timestamp is paid for that could no
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
 
-Each time OmniSign starts, it checks that the program the scheduler starts, as a save last stored
-it, still exists. When it no longer does, as after the app was moved or an upgrade installed it in
-another folder, and renewal jobs exist and the scheduler is installed, OmniSign sets the scheduler
-up again for the program it runs from, with the saved run time and log file, and stores that
-program in its place. A scheduler whose program still exists is left as it is, and so is one set up
-only through the [renewal job offer](signing.mdx#7-renewal-job-offer), since no save has stored its
-program; saving any change here sets it up for the program OmniSign runs from.
+A save here stores the program the scheduler starts, and so does the
+[renewal job offer](signing.mdx#7-renewal-job-offer) when it sets the scheduler up. Each time
+OmniSign starts, it checks that the stored program still exists. When it no longer does, as after
+the app was moved or an upgrade installed it in another folder, and renewal jobs exist and the
+scheduler is installed, OmniSign sets the scheduler up again for the program it runs from, with the
+saved run time and log file, and stores that program in its place. A scheduler whose program still
+exists is left as it is, and so is one whose program was never stored, as when only the renewal job
+offer of OmniSign 1.16.0 or earlier set it up; saving a change here sets it up for the program
+OmniSign runs from.
 
 Below the installation indicator the section reports what the last run actually did — when renewal
 last succeeded, and the last run's outcome with its checked / renewed / error counts. Warning rows
