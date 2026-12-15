@@ -65,6 +65,7 @@ import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
+import java.sql.DriverManager
 import java.util.Base64
 import java.util.Date
 import javax.crypto.Mac
@@ -1092,6 +1093,56 @@ class AuthRoutesTest : FunSpec({
 				location shouldStartWith "https://app.example.com/"
 				Url(location).parameters["code"].shouldNotBeBlank()
 			}
+		}
+	}
+
+	/** How many hand-off codes the sessions database at [db] holds. */
+	fun handoffCodeCount(db: File): Int =
+		DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}").use { connection ->
+			connection.createStatement().use { statement ->
+				statement.executeQuery("SELECT COUNT(*) FROM handoff_codes").use { rows ->
+					rows.next()
+					rows.getInt(1)
+				}
+			}
+		}
+
+	test("OIDC callback refuses a hand-off to a returnTo missing from allowedRedirectUris and issues no code") {
+		withTempSessionsDb { tempDb ->
+			val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+			val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
+			ExposedHandoffCodeStore(database, pkce).initSchema()
+			testApplication {
+				application {
+					module(
+						authTestConfig(callbackAuthConfig(allowedRedirectUris = listOf("https://app.example.com/"))),
+						authTestSecrets(mapOf("github" to githubClientSecret)),
+						githubIdpMockEngine(OCTOCAT_USER_INFO),
+					)
+				}
+				val noRedirect = browser()
+
+				val redirect = noRedirect.get("/auth/redirect/github") {
+					url {
+						parameters.append("returnTo", "https://attacker.example/")
+						parameters.append("handoffChallenge", "challenge-value")
+					}
+				}
+				val state = Url(redirect.headers["Location"]!!).parameters["state"]
+				state.shouldNotBeNull()
+
+				val callback = noRedirect.get("/auth/callback/github") {
+					url {
+						parameters.append("code", "authorization-code-from-idp")
+						parameters.append("state", state)
+					}
+				}
+				callback.status shouldBe HttpStatusCode.BadRequest
+				callback.headers[HttpHeaders.Location].shouldBeNull()
+				Json.parseToJsonElement(callback.bodyAsText()).jsonObject["error"]?.jsonPrimitive?.content shouldBe
+					"REDIRECT_URI_NOT_ALLOWED"
+			}
+			handoffCodeCount(tempDb) shouldBe 0
 		}
 	}
 
