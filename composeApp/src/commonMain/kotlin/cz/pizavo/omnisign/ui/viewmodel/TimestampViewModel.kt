@@ -52,9 +52,9 @@ import kotlinx.coroutines.flow.update
  * unless the document already contains LT-level data, in which case only an
  * error is shown (level degradation is not permitted).
  *
- * When the user checks "Add to renewal job" and the extension produces a B-LTA
- * document, a [RenewalJobOfferState] is populated in [pendingRenewalOffer] so
- * that the UI layer can show a follow-up dialog for renewal job assignment.
+ * When the user checks "Add to renewal job", a [RenewalJobOfferState] is populated in
+ * [pendingRenewalOffer] once the extended document is saved, whatever level it reached, so that
+ * the UI layer can show a follow-up dialog for renewal job assignment.
  *
  * @param extendDocumentUseCase Use case for extending a signed document.
  * @param getDocumentTimestampInfoUseCase Use case for inspecting the document's current timestamp state.
@@ -85,7 +85,7 @@ class TimestampViewModel(
 
 	/**
 	 * When non-null, the UI should show a renewal job assignment dialog for the
-	 * successfully extended B-LTA document. Populated after a successful LTA extension
+	 * successfully extended document, at any level. Populated once the extended document is saved
 	 * when the user checked "Add to renewal job" in the form.
 	 */
 	val pendingRenewalOffer: StateFlow<RenewalJobOfferState?> = _pendingRenewalOffer.asStateFlow()
@@ -690,8 +690,9 @@ class TimestampViewModel(
 	}
 
 	/**
-	 * Populate [_pendingRenewalOffer] when the extension produced a B-LTA document
-	 * and the user opted in to renewal job assignment.
+	 * Populate [_pendingRenewalOffer] when the user opted in to renewal job assignment, whatever
+	 * level the extension produced: an output that stops short of B-LTA still owes a preservation
+	 * step that cannot be taken once its deadline passes, so it needs watching the most.
 	 *
 	 * The offer is built on [ioDispatcher], since finding a job that covers the path reads the file
 	 * system.

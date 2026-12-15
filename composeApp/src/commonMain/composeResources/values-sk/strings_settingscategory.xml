@@ -22,7 +22,7 @@
 	<string name="settingscat_custom_trusted_lists">Dôveryhodné zoznamy</string>
 	<string name="settingscat_custom_trusted_lists_desc">Zaregistrujte externé zdroje XML dôveryhodných zoznamov ETSI TS 119612. Každá položka môže byť adresa HTTPS alebo cesta k lokálnemu súboru. Voliteľný podpisový certifikát overuje XML podpis TL – dôrazne odporúčané pre zoznamy mimo EÚ.</string>
 	<string name="settingscat_archiving">Archivácia</string>
-	<string name="settingscat_archiving_desc">Nakonfigurujte automatickú archívnu obnovu dokumentov B-LTA.</string>
+	<string name="settingscat_archiving_desc">Nakonfigurujte automatickú archívnu obnovu podpísaných dokumentov.</string>
 	<string name="settingscat_renewal_jobs">Úlohy obnovy</string>
 	<string name="settingscat_renewal_jobs_desc">Pomenované úlohy, ktoré automaticky opatria súbory PDF úrovne B-LTA novou časovou pečiatkou, keď sa blíži skončenie platnosti ich archívnej časovej pečiatky. Každá úloha definuje vzory glob pre sledované súbory a rezervu obnovy v dňoch.</string>
 	<string name="settingscat_scheduler">Plánovač</string>

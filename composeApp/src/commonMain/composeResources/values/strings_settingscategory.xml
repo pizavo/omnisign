@@ -22,7 +22,7 @@
 	<string name="settingscat_custom_trusted_lists">Trusted Lists</string>
 	<string name="settingscat_custom_trusted_lists_desc">Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an HTTPS URL or a local file path. An optional signing certificate verifies the TL's XML signature — strongly recommended for non-EU lists.</string>
 	<string name="settingscat_archiving">Archiving</string>
-	<string name="settingscat_archiving_desc">Configure automatic archival renewal of B-LTA documents.</string>
+	<string name="settingscat_archiving_desc">Configure automatic archival renewal of signed documents.</string>
 	<string name="settingscat_renewal_jobs">Renewal Jobs</string>
 	<string name="settingscat_renewal_jobs_desc">Named jobs that automatically re-timestamp B-LTA PDFs when their archival timestamp nears expiry. Each job defines glob patterns for the files to watch and a renewal buffer in days.</string>
 	<string name="settingscat_scheduler">Scheduler</string>

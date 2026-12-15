@@ -46,7 +46,8 @@ class RenewalJobAssigner(
 	 * the file via glob matching. That check reads the file system (see
 	 * [findCoveringJob]), so callers run this off the main thread.
 	 *
-	 * @param outputFile Absolute path to the B-LTA output file.
+	 * @param outputFile Absolute path to the saved output file, at whatever level it was signed or
+	 *   extended.
 	 * @return A fully populated offer state ready for display.
 	 */
 	suspend fun buildOfferState(

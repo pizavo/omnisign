@@ -48,9 +48,9 @@ import omnisign.composeapp.generated.resources.signing_show_diagnostic_info
  * resolve config → discover certificates → build [SigningParameters] → invoke
  * [SignDocumentUseCase] → show the result.
  *
- * When the user checks "Add to renewal job" and the signing produces a B-LTA
- * document, a [RenewalJobOfferState] is populated in [pendingRenewalOffer] so
- * that the UI layer can show a follow-up dialog for renewal job assignment.
+ * When the user checks "Add to renewal job", a [RenewalJobOfferState] is populated in
+ * [pendingRenewalOffer] once the signed document is saved, whatever level it reached, so that the
+ * UI layer can show a follow-up dialog for renewal job assignment.
  *
  * While the dialog is in [SigningDialogState.Ready], the ViewModel observes
  * [TokenService.discoveryRunning] and reacts to background PKCS#11 cycles triggered by PC/SC
@@ -103,7 +103,7 @@ class SigningViewModel(
 
 	/**
 	 * When non-null, the UI should show a renewal job assignment dialog for the
-	 * successfully signed B-LTA document. Populated after a successful LTA signing
+	 * successfully signed document, at any level. Populated once the signed document is saved
 	 * when the user checked "Add to renewal job" in the form.
 	 */
 	val pendingRenewalOffer: StateFlow<RenewalJobOfferState?> = _pendingRenewalOffer.asStateFlow()

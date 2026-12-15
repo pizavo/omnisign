@@ -236,7 +236,9 @@ needed. The path is a clickable link that reveals the folder in your file manage
 
 #### Renewal Jobs
 
-Configure named renewal jobs for automatic archival re-timestamping of B-LTA documents.
+Configure named renewal jobs for the automatic archival renewal of signed documents: a job adds the
+revocation data and archival timestamp a document still lacks, which takes it to B-LTA, and
+re-timestamps a B-LTA document before its archival timestamp expires.
 Each job defines:
 
 | Field         | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -277,8 +279,9 @@ after a save that could not set it up, Save is enabled as soon as the dialog ope
 Linux without a systemd user instance, where no save could set it up.
 
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
-it checks every configured renewal job, re-timestamps the B-LTA files whose archival timestamp
-falls within the job's buffer window, and appends to the scheduler log file when one is set. Jobs
+it checks every configured renewal job and renews each file that owes a preservation step — a file
+below B-LTA as soon as the step it still owes can be taken, a B-LTA file when its archival timestamp
+falls within the job's buffer window — and appends to the scheduler log file when one is set. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
 

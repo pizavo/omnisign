@@ -72,10 +72,11 @@ selects the archival one, which adds the revocation data as well.
 
 ## 4. Add to renewal job
 
-When the selected target is B-LTA, an **Add to renewal job** checkbox appears. Check it to be
-offered automatic archival renewal after a successful extension, ensuring digital continuity. If
-the file you save to is already covered by an existing renewal job's glob patterns, it is renewed
-regardless and no offer is shown.
+Check **Add to renewal job** to be offered automatic archival renewal of the extended document once
+it is saved, whatever the target level, ensuring digital continuity. A document that stops short
+of B-LTA needs renewal the most, since it still owes a preservation step that can no longer be
+taken once its deadline passes. If the file you save to is already covered by an existing renewal
+job's glob patterns, it is renewed regardless and no offer is shown.
 
 ## 5. Extend
 
@@ -123,7 +124,8 @@ Closing the dialog automatically reloads the extended document in the viewer.
 
 ## 7. Renewal job offer
 
-When extending to B-LTA, OmniSign may show a **renewal job offer** dialog. You can:
+When you ticked **Add to renewal job**, OmniSign may show a **renewal job offer** dialog, whatever
+the target level. You can:
 
 - **Assign to an existing job** — select a configured renewal job from the dropdown.
 - **Create a new job** — define a new renewal job with a name, buffer days, an optional profile, an
@@ -136,8 +138,8 @@ The dialog shows the file as added only once the configuration is saved. When th
 cannot be saved, for example because its file is read-only, the dialog says why and the file is not
 added to any job.
 
-The offer appears only when you ticked **Add to renewal job**, the result is B-LTA, and the saved file
-is not already covered by an existing job's glob patterns. If it is already covered, it is renewed by
-that job regardless and no dialog is shown.
+The offer appears only when you ticked **Add to renewal job** and the saved file is not already
+covered by an existing job's glob patterns. If it is already covered, it is renewed by that job
+regardless and no dialog is shown.
 
 
