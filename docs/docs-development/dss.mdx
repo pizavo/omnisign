@@ -290,8 +290,10 @@ When the Commission rotates those keys, refresh it:
 ./gradlew :shared:updateLotlKeystore
 ```
 
-The task downloads the current Official Journal keystore from the DSS demonstrations repository and
-overwrites the bundled copy. Commit the result — it is a build input, not a cache.
+The task downloads the current Official Journal keystore from the DSS demonstrations repository on
+every run and, once the download has finished and opens as a keystore under the password the app
+uses, overwrites the bundled copy; a download that fails either way leaves the bundled copy as it
+was. Commit the result — it is a build input, not a cache.
 
 Beyond the EU LOTL, OmniSign supports custom Trusted Lists and directly-trusted certificates. The
 trust store is app-managed and content-addressed: certificates are stored as `sha256-<hex>.der` files,

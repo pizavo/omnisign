@@ -112,31 +112,33 @@ own commands. The consequence is that command tests need a Koin container; see
 
 ### Reporting a failure
 
-An `OperationError` carries up to three things worth showing, and every command prints them the
-same way — all to stderr, so piping stdout to a file still surfaces the failure:
+A command whose operation fails must end with exit status 1, so that a script or a `set -e` CI step
+can tell the failure from a success by the status alone. Hand the error to `failWith`
+(`cli/src/main/.../cli/CommandFailure.kt`), which prints it to stderr, so piping stdout to a file
+still surfaces the failure, and then throws Clikt's `ProgramResult(1)`:
 
 ```kotlin
 manageTl.upsertTsp(draftName, tsp).fold(
-    ifLeft = { error ->
-        echo("❌ ${error.message}", err = true)
-        error.details?.let { echo("Details: $it", err = true) }
-        error.cause?.message?.takeIf { it != error.details }?.let { echo("Cause: $it", err = true) }
-    },
+    ifLeft = { failWith(it) },
     ifRight = { /* ... */ },
 )
 ```
 
-The `takeIf` matters. Several errors are constructed with `details = e.message`, so printing both
-unguarded repeats the same sentence under two different labels — which reads as though the command
-found two problems.
+Never print an error and return: Clikt then ends the command with status 0, and a script takes the
+failure for a success. `failWith` prints the error's message, its details, and its cause unless
+the cause only repeats the details. Several errors are constructed with `details = e.message`, so
+printing both unguarded would repeat the same sentence under two labels, which reads as though the
+command found two problems. Last comes a hint at the options that remedy the error, for the errors
+that have one. To say what failed before the message, pass a summary:
+`failWith(it, "Failed to save profile")`.
 
-Commands that support `--json` write the same error through `error.toJsonError()` instead of the
-three `echo` calls, so the machine-readable output carries the details and cause too rather than
-just the headline. They encode it, and every other result, with `cliJson`, which writes a property
-that holds its default too, so each key a command documents is in every run's output. Where the
-JSON needs a prefix the human output gets from a literal — `Validate` distinguishes a configuration
-failure from a validation one — add it with `.copy(message = "Configuration Error: ${error.message}")`
-rather than by hand-building the object.
+Commands that support `--json` write the same error through `error.toJsonError()` instead, so the
+machine-readable output carries the details and cause too rather than just the headline, and then
+`throw ProgramResult(1)` themselves. They encode it, and every other result, with `cliJson`, which
+writes a property that holds its default too, so each key a command documents is in every run's
+output. Where the JSON needs a prefix the human output gets from a literal — `Validate`
+distinguishes a configuration failure from a validation one — add it with
+`.copy(message = "Configuration Error: ${error.message}")` rather than by hand-building the object.
 
 ## A new API route
 

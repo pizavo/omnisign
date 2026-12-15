@@ -33,7 +33,8 @@ explains what it looks for and what to do when it fails.
 The two `wasmJsBrowserTest` tasks cover the web target, and they are the only suites that do not run
 on the JVM — Kotlin/Wasm compiles them to a bundle that karma loads into a headless Chrome. They are
 part of `build` like every other test task, so a full build needs a browser available; CI runs them
-in `ci-web.yml`.
+in `ci-web.yml`. Karma finds an installed Chrome or Chromium; to run the suites in another
+Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executable.
 
 | Source set | What it covers |
 | --- | --- |

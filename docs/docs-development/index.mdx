@@ -19,6 +19,7 @@ built on the [EU DSS](https://github.com/esig/dss) library.
 | --- | --- | --- |
 | **JDK 25 or newer** | Everything | The Gradle wrapper runs on it; `--enable-native-access=ALL-UNNAMED` is already wired into `gradle.properties` |
 | **JetBrains Runtime 25** | The desktop target only | `composeApp` pins its JVM toolchain to the JetBrains vendor |
+| **Chrome or Chromium** | The web tests, which `build` runs | Karma runs them in a headless browser; with another Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executable |
 | **Git** | Everything | |
 
 You do **not** need a separate Node.js install to build the web target — the Kotlin/Wasm toolchain
@@ -46,7 +47,8 @@ cd omnisign
 
 On Windows use `gradlew.bat` in place of `./gradlew` throughout this section.
 
-That compiles all four modules, runs their tests, and checks the coding conventions. To skip straight to running something, see
+That compiles all four modules, runs their tests, the web tests in a headless browser among them,
+and checks the coding conventions. To skip straight to running something, see
 [Building and running](building.mdx).
 
 ## Where to go next
@@ -64,9 +66,11 @@ That compiles all four modules, runs their tests, and checks the coding conventi
 | [The UI design system](design-system.mdx) | Lumo, `LocalReadOnly`, and the platform seams |
 | [Releases and CI](releases.mdx) | Per-component versioning, what CI runs on your change, and two traps |
 | [Contributing](contributing.mdx) | Commit format, how release notes are generated, and the pull request flow |
+| [Licensing](licensing.mdx) | OmniSign's licence, how the licences of everything it distributes are tracked, and what to do when a dependency changes |
 
 The [API reference](https://pizavo.github.io/omnisign/api/) is generated from KDoc by Dokka and
-documents every public declaration across the four modules.
+documents the public declarations of the four modules, except the web-only source sets of `shared`
+and `composeApp` (`wasmJsMain`, `webMain`), which Dokka cannot fully process.
 
 :::note[AGENTS.md]
 The repository root also carries an `AGENTS.md`, an exhaustive machine-readable map of the codebase
