@@ -43,6 +43,8 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemLoopException
+import java.nio.file.FileVisitOption
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -53,11 +55,13 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.EnumSet
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.moveTo
+import kotlin.io.path.readAttributes
 import kotlin.io.path.writeBytes
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -1096,6 +1100,15 @@ class RenewBatchUseCase(
      * renewing. Each skipped path is logged to the application log and appended to [logFile] when
      * one is configured, so the gap is never silent.
      *
+     * The walk follows symbolic links, to folders and to files, so that a root that is a link, and an
+     * archive put together from links, are searched through them, and a document reached by two paths
+     * is taken once where the file system tells files apart ([fileIdentity]). It follows each link
+     * where it comes to one, and the links below it from there on, rather than following links
+     * throughout: to find loops, Java then compares every folder with each folder above it, which on
+     * Windows, where files have no key to compare, means opening both, a cost that a large archive on
+     * a network share would pay with every run. A link that leads back to a folder the search is
+     * already in, or whose target is gone, is logged and skipped like an unreadable folder.
+     *
      * What a pattern cannot reach at all is reported instead, as an error row in
      * [ResolvedGlobs.unreachable]: a root that does not exist or is not a directory, which is how a
      * share that went offline or a renamed folder looks; a root that cannot be read; a walk that
@@ -1117,7 +1130,7 @@ class RenewBatchUseCase(
      *   pattern that could not be parsed.
      */
     internal fun resolveGlobs(globs: List<String>, logFile: String? = null): Either<String, ResolvedGlobs> {
-        val seen = LinkedHashSet<String>()
+        val seen = LinkedHashSet<Any>()
         val results = mutableListOf<File>()
         val unreachable = mutableListOf<RenewFileStatus>()
 
@@ -1133,9 +1146,10 @@ class RenewBatchUseCase(
                         null,
                         logFile,
                     )
-                } else if (seen.add(file.absolutePath)) {
-                    results.add(file)
+                    continue
                 }
+                val attributes = runCatching { file.toPath().readAttributes<BasicFileAttributes>() }.getOrNull()
+                if (seen.add(fileIdentity(file.toPath(), attributes))) results.add(file)
                 continue
             }
 
@@ -1164,14 +1178,16 @@ class RenewBatchUseCase(
                 return malformedGlob(glob, "'$tail' is not a valid glob pattern", e, logFile)
             }
 
-            val matched = mutableListOf<Path>()
+            val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
             try {
                 Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        if (attrs.isRegularFile && matcher.matches(rootPath.relativize(file))) {
+                        if (attrs.isSymbolicLink) {
+                            followLink(file)
+                        } else if (attrs.isRegularFile && matcher.matches(rootPath.relativize(file))) {
                             if (file.fileName.toString().endsWith(".pdf", ignoreCase = true)) {
-                                matched.add(file)
+                                matched.add(file to fileIdentity(file, attrs))
                             } else {
                                 nonPdfCount++
                             }
@@ -1179,17 +1195,37 @@ class RenewBatchUseCase(
                         return FileVisitResult.CONTINUE
                     }
 
+                    /**
+                     * Follow the symbolic [link] the walk has come to: search the folder it names, following
+                     * the links in it too, or take the file it names as if it stood where [link] does. A
+                     * link whose target is gone is logged and skipped.
+                     */
+                    private fun followLink(link: Path) {
+                        val target = try {
+                            link.readAttributes<BasicFileAttributes>()
+                        } catch (e: IOException) {
+                            logSkippedLink(link, "what it points to does not exist or cannot be reached", e, logFile)
+                            return
+                        }
+                        if (target.isDirectory) {
+                            Files.walkFileTree(link, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, this)
+                        } else {
+                            visitFile(link, target)
+                        }
+                    }
+
                     override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                        if (file == rootPath) {
-                            unreachable += unreachableGlobPath(
+                        when {
+                            file == rootPath -> unreachable += unreachableGlobPath(
                                 rootPath.toString(),
                                 "the folder cannot be read",
                                 "renewal glob '$glob' checked none of its documents",
                                 exc,
                                 logFile,
                             )
-                        } else {
-                            logSkippedGlobPath(file, exc, logFile)
+                            exc is FileSystemLoopException ->
+                                logSkippedLink(file, "it leads back to a folder the search is already in", exc, logFile)
+                            else -> logSkippedGlobPath(file, exc, logFile)
                         }
                         return FileVisitResult.CONTINUE
                     }
@@ -1203,9 +1239,8 @@ class RenewBatchUseCase(
                     logFile,
                 )
             }
-            matched.sorted().forEach { path ->
-                val abs = path.toAbsolutePath().normalize().toString()
-                if (seen.add(abs)) results.add(path.toFile())
+            matched.sortedBy { it.first }.forEach { (path, identity) ->
+                if (seen.add(identity)) results.add(path.toFile())
             }
             if (nonPdfCount > 0) {
                 logger.info { "Renewal glob '$glob' matched $nonPdfCount non-PDF file(s); renewal handles PDFs only, ignoring them" }
@@ -1245,6 +1280,32 @@ class RenewBatchUseCase(
         logger.warn(cause) { "Renewal could not access $path — skipping it" }
         appendLog(logFile, "[WARN] skipped unreadable path: $path — ${cause.message}")
     }
+
+    /**
+     * Log a symbolic link a glob walk could not follow — once to the application log and, when
+     * configured, to the job's [logFile] — so a document behind it is never silently left out.
+     *
+     * @param link The link that was skipped.
+     * @param problem Why it could not be followed.
+     * @param cause What the file system raised; its type is named in the job's log.
+     * @param logFile The job's optional audit-log file path.
+     */
+    private fun logSkippedLink(link: Path, problem: String, cause: IOException, logFile: String?) {
+        logger.warn(cause) { "Renewal skipped the link $link — $problem" }
+        appendLog(logFile, "[WARN] skipped link: $link — $problem (${cause::class.simpleName})")
+    }
+
+    /**
+     * What tells the file at [path] apart from every other file, so that a document a job reaches by
+     * two paths, through a symbolic link and directly, is checked once: the key the file system gives
+     * the file in [attributes], as Linux and macOS do, or else [path] made absolute, as on Windows,
+     * where files have no such key.
+     *
+     * @param path The path the glob reached the file by.
+     * @param attributes The file's attributes, read through any links, or `null` when they could not be.
+     */
+    private fun fileIdentity(path: Path, attributes: BasicFileAttributes?): Any =
+        attributes?.fileKey() ?: path.toAbsolutePath().normalize().toString()
 
     /**
      * Report [path], a folder or file a renewal glob names, as out of reach: log it to the

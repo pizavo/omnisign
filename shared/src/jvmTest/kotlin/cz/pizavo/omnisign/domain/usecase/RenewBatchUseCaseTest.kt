@@ -60,9 +60,12 @@ import java.nio.file.attribute.DosFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.createLinkPointingTo
+import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.fileAttributesView
 import kotlin.io.path.fileStore
 import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.readAttributes
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
@@ -89,6 +92,14 @@ class RenewBatchUseCaseTest : FunSpec({
     }
     val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
     val dos = !posix && tmpDir.toPath().fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
+    val links = try {
+        File(tmpDir, "probe-link").toPath().createSymbolicLinkPointingTo(File(tmpDir, "probe-target").toPath())
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
+    }
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -1224,6 +1235,101 @@ class RenewBatchUseCaseTest : FunSpec({
 
         uc.resolveGlobs(listOf(named.absolutePath)).shouldBeRight().files.map { it.name } shouldContainExactly
             listOf("report 1.pdf")
+    }
+
+    test("resolveGlobs searches the folder that the folder of a glob is a symbolic link to").config(
+        enabledIf = { links },
+    ) {
+        val target = subDir("linked-root-target")
+        File(target, "doc.pdf").createNewFile()
+        val root = File(subDir("linked-root"), "archive").toPath().createSymbolicLinkPointingTo(target.toPath())
+        val glob = root.toString().replace('\\', '/') + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly
+            listOf(root.resolve("doc.pdf").toFile())
+    }
+
+    test("resolveGlobs follows a symbolic link to a folder below the folder it searches").config(
+        enabledIf = { links },
+    ) {
+        val root = subDir("linked-folder")
+        val elsewhere = subDir("linked-folder-target")
+        File(elsewhere, "doc.pdf").createNewFile()
+        val link = File(root, "more").toPath().createSymbolicLinkPointingTo(elsewhere.toPath())
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly
+            listOf(link.resolve("doc.pdf").toFile())
+    }
+
+    test("resolveGlobs takes a PDF that a symbolic link stands for").config(enabledIf = { links }) {
+        val root = subDir("linked-file")
+        val target = File(subDir("linked-file-target"), "original.pdf").also { it.createNewFile() }
+        val link = File(root, "doc.pdf").toPath().createSymbolicLinkPointingTo(target.toPath())
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(globDir(root))).shouldBeRight().files shouldContainExactly
+            listOf(link.toFile())
+    }
+
+    test("resolveGlobs takes a document it reaches both directly and through a symbolic link once").config(
+        enabledIf = { links && posix },
+    ) {
+        val root = subDir("linked-twice")
+        val doc = File(root, "a/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
+        File(root, "b").toPath().createSymbolicLinkPointingTo(File(root, "a").toPath())
+        val glob = root.absolutePath + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly listOf(doc)
+        useCaseWith(baseConfig).resolveGlobs(listOf(doc.absolutePath, globDir(File(root, "b"))))
+            .shouldBeRight().files shouldContainExactly listOf(doc)
+    }
+
+    test("resolveGlobs logs a symbolic link that leads back to a folder above it and searches that folder once")
+        .config(enabledIf = { links && posix }) {
+            val root = subDir("linked-loop")
+            val doc = File(root, "doc.pdf").also { it.createNewFile() }
+            val loop = File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop")
+                .createSymbolicLinkPointingTo(root.toPath())
+            val log = File(tmpDir, "linked-loop.log")
+            val glob = root.absolutePath + "/**/*.pdf"
+
+            val resolved = try {
+                useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
+            } finally {
+                loop.deleteIfExists()
+            }
+
+            resolved.files shouldContainExactly listOf(doc)
+            resolved.unreachable.shouldBeEmpty()
+            log.readText() shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
+                "back to a folder the search is already in (FileSystemLoopException)"
+        }
+
+    test("resolveGlobs logs a symbolic link whose target is gone").config(enabledIf = { links }) {
+        val root = subDir("linked-gone")
+        val link = File(root, "doc.pdf").toPath().createSymbolicLinkPointingTo(File(root, "missing.pdf").toPath())
+        val log = File(tmpDir, "linked-gone.log")
+
+        val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(globDir(root)), log.absolutePath).shouldBeRight()
+
+        resolved.files.shouldBeEmpty()
+        resolved.unreachable.shouldBeEmpty()
+        log.readText() shouldContain
+            "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
+    }
+
+    test("a document reached through a symbolic link is renewed, and the link is kept").config(
+        enabledIf = { links },
+    ) {
+        val dir = subDir("renew-through-link")
+        val target = File(subDir("renew-through-link-target"), "original.pdf").apply { writeText("ORIGINAL") }
+        val link = File(dir, "doc.pdf").toPath().createSymbolicLinkPointingTo(target.toPath())
+        dueForRenewal(link.toFile())
+
+        renewIn(dir).renewed shouldBe 1
+
+        link.isSymbolicLink() shouldBe true
+        target.readText() shouldBe "RENEWED"
     }
 
     test("probeDirectoryWritable returns null and leaves no probe file for a writable directory") {

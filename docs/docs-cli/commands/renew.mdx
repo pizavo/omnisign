@@ -135,6 +135,11 @@ one, rather than every run reporting success over an archive nothing renews. A f
 a glob is searched from that cannot be read is logged and skipped instead, since some folders, such
 as `System Volume Information` at the root of a Windows drive, cannot be read by any account.
 
+A glob follows symbolic links to folders and to files, and Windows junctions too, so a folder that is
+a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archive put together from
+links are searched through them. A symbolic link whose target is gone, or that leads back to a
+folder the search is already in, is logged and skipped like a folder that cannot be read.
+
 ## When the timestamp server is down
 
 Reaching the TSA is the last thing an extension does, so every document first parses the archive and
