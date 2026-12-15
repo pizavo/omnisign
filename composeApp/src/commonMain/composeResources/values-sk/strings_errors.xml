@@ -2,6 +2,14 @@
 	<string name="error_config_resolution">Chyba konfigurácie: %1$s</string>
 	<string name="error_write_signed">Nepodarilo sa zapísať podpísaný dokument</string>
 	<string name="error_write_extended">Nepodarilo sa zapísať rozšírený dokument</string>
+	<string name="error_write_access_denied">Prístup bol odopretý: do tohto umiestnenia nemôžete zapisovať, alebo má súbor otvorený iný program.</string>
+	<string name="error_write_part_way">Súbor sa zapisoval priamo na svoje miesto, takže teraz môže byť neúplný: %1$s</string>
+	<string name="error_write_directory">Cesta vedie k priečinku, nie k súboru.</string>
+	<string name="error_write_read_only">Súbor je iba na čítanie.</string>
+	<string name="error_write_link_loop">Cesta je slučka symbolických odkazov alebo ich príliš dlhý reťazec.</string>
+	<string name="error_write_folder_gone">Priečinok, do ktorého sa ukladá, tam nie je, napríklad preto, že bol odpojený jeho disk.</string>
+	<string name="error_write_not_folder">Časť cesty je súbor, nie priečinok.</string>
+	<string name="error_write_refused">Systém súborov odmietol súbor zmeniť.</string>
 	<string name="error_revocation_refresh_failed">Údaje o zrušení sa nepodarilo obnoviť</string>
 	<string name="error_revocation_lt_degrade">Dokument už obsahuje údaje úrovne LT. Návrat k B-T nie je možný, pretože by znížil existujúcu úroveň podpisu.</string>
 	<string name="error_revocation_not_obtained">Údaje o zrušení sa nepodarilo získať</string>

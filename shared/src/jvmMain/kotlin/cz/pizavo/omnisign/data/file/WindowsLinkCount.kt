@@ -1,5 +1,6 @@
-package cz.pizavo.omnisign.cli
+package cz.pizavo.omnisign.data.file
 
+import cz.pizavo.omnisign.data.util.kernel32Function
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.MemorySegment
@@ -88,13 +89,4 @@ internal fun windowsLinkCount(path: Path): Int? {
 			closeHandle.invokeExact(handle) as Int
 		}
 	}
-}
-
-/**
- * The name the Windows functions take for [path]: its absolute form, after `\\?\` where it starts with a drive
- * letter, so that it names the file even when it is longer than `MAX_PATH`.
- */
-private fun win32Name(path: Path): String {
-	val absolute = path.toAbsolutePath().normalize().toString()
-	return if (absolute.getOrNull(1) == ':') """\\?\$absolute""" else absolute
 }

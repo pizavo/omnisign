@@ -1,4 +1,4 @@
-package cz.pizavo.omnisign.cli
+package cz.pizavo.omnisign.data.file
 
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
