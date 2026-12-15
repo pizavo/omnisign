@@ -26,7 +26,8 @@ omnisign schedule install [options]
 A run missed while the computer was off or asleep is made up once, as soon as the computer is next
 available, rather than skipped until the next day. launchd makes up only a run missed while the Mac
 slept, so on macOS the job also runs each time you log in, which makes up one missed while the Mac
-was off, and `schedule install` starts a run at once.
+was off, and `schedule install` starts a run at once. On Windows the job also starts while a laptop
+runs on battery, and a run goes on when you unplug it.
 
 ### While you are logged out, on Linux {/* #lingering */}
 
