@@ -11,6 +11,8 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
@@ -581,12 +583,16 @@ class FileTrustStoreTest : FunSpec({
 			bytes.toList()
 	}
 
-	test("findBySource resolves the fingerprint recorded for a source, and null otherwise") {
+	test("findBySource lists every certificate recorded for a source, and none for a source it does not know") {
 		val store = newStore()
-		val fp = store.add(TrustScope.Global, der("Root"), TrustedCertificateType.CA, source = "certs/root.pem")
+		val before = store.add(TrustScope.Global, der("Root"), TrustedCertificateType.CA, source = "certs/root.pem")
 			.shouldBeRight().fingerprint
-		store.findBySource("certs/root.pem").shouldBeRight() shouldBe fp
-		store.findBySource("certs/absent.pem").shouldBeRight() shouldBe null
+		val after = store.add(TrustScope.Profile("p"), der("Next"), TrustedCertificateType.CA, source = "certs/root.pem")
+			.shouldBeRight().fingerprint
+		store.add(TrustScope.Global, der("Other"), TrustedCertificateType.CA, source = "certs/other.pem").shouldBeRight()
+
+		store.findBySource("certs/root.pem").shouldBeRight() shouldContainExactlyInAnyOrder listOf(before, after)
+		store.findBySource("certs/absent.pem").shouldBeRight().shouldBeEmpty()
 	}
 
 	test("scopes lists every non-empty scope") {

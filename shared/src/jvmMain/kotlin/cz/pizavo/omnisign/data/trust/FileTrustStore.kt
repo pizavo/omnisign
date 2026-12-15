@@ -248,10 +248,10 @@ class FileTrustStore(
 		}
 	}
 
-	override suspend fun findBySource(source: String): OperationResult<String?> = mutex.withLock {
+	override suspend fun findBySource(source: String): OperationResult<List<String>> = mutex.withLock {
 		try {
 			ensureIndex().map { index ->
-				index.certs.entries.firstOrNull { source in it.value.sources }?.key
+				index.certs.filterValues { source in it.sources }.keys.toList()
 			}
 		} catch (e: Exception) {
 			fail(e)
