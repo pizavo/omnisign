@@ -301,7 +301,9 @@ renewed file replaces the original as a document you save over does (see
 [Output file](signing.mdx#output-file)), and keeps the original's owner, group and permissions, or
 on Windows its access control list and its hidden and system flags. On Linux and macOS it does not
 keep the original's access control list entries or extended attributes, unless it is overwritten
-directly. A document that is read-only, or that may not be written to, is reported as an error
+directly, and on Linux the group permissions of a document with such entries are their mask, so the
+renewed one gives its owning group the mask's permissions, which may include writing. A document
+that is read-only, or that may not be written to, is reported as an error
 before the timestamp server is called, so no timestamp is paid for that could not be kept. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
