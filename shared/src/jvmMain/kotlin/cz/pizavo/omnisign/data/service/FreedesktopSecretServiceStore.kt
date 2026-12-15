@@ -6,17 +6,9 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 import org.freedesktop.dbus.DBusPath
-import org.purejava.secret.api.Collection
 import org.purejava.secret.api.DBusMessageHandler.DBusResult
 import org.purejava.secret.api.EncryptedSession
-import org.purejava.secret.api.Item
-import org.purejava.secret.api.Prompt
-import org.purejava.secret.api.Service
-import org.purejava.secret.api.handlers.CompletedHandler
 import kotlin.time.Duration.Companion.minutes
 
 private val logger = KotlinLogging.logger {}
@@ -33,17 +25,24 @@ private val logger = KotlinLogging.logger {}
  * and identified by `service` + `account` attributes, matching the same attribute
  * schema that `secret-tool` uses. Storing a password replaces the item that held the old one.
  *
- * A locked default collection is unlocked before it is used. When the provider wants the user to
- * confirm an operation, such as typing the keyring's password to unlock it, it shows its own prompt,
- * and the store waits for the answer for at most [PROMPT_TIMEOUT]; a prompt still open then is
- * dismissed, so a session that cannot show it does not hang. A password that is not stored, whether
- * the call fails or the prompt goes unanswered, makes [setPassword] return a
- * [ConfigurationError.SaveFailed] saying why; a failed read or delete is logged as a warning and
- * otherwise treated as a missing value.
+ * A locked default collection is unlocked before it is used, and a locked item before its password is
+ * read or it is deleted, as a provider that locks items one by one reports them, such as KeePassXC set
+ * to confirm each access. When the provider wants the user to confirm an operation, such as typing the
+ * keyring's password to unlock it, it shows its own prompt, and the store waits for the answer for at
+ * most [PROMPT_TIMEOUT]; a prompt still open then is dismissed, so a session that cannot show it does
+ * not hang. A password that is not stored, whether the call fails or the prompt goes unanswered, makes
+ * [setPassword] return a [ConfigurationError.SaveFailed] saying why; a failed read or delete, an item
+ * that stays locked included, is logged as a warning and otherwise treated as a missing value.
  *
+ * @param client Makes the store's calls on the Secret Service.
  * @see KeyringCredentialStore
  */
-class FreedesktopSecretServiceStore : CredentialStore {
+class FreedesktopSecretServiceStore internal constructor(
+    private val client: SecretServiceClient,
+) : CredentialStore {
+
+    /** A store that reaches the Secret Service on the session bus through the purejava/secret-service library. */
+    constructor() : this(PurejavaSecretServiceClient())
 
     /**
      * Whether the D-Bus Secret Service is reachable.
@@ -52,7 +51,7 @@ class FreedesktopSecretServiceStore : CredentialStore {
      * [setPassword] reports that it stored nothing; the caller is expected to fall back to an
      * in-memory store.
      */
-    val isAvailable: Boolean = checkAvailable()
+    val isAvailable: Boolean = client.isAvailable()
 
     /** Passwords are kept by the Secret Service provider, so they persist whenever it is [isAvailable]. */
     override val isPersistent: Boolean get() = isAvailable
@@ -69,10 +68,11 @@ class FreedesktopSecretServiceStore : CredentialStore {
                     ?: return@withEncryptedSession ConfigurationError.passwordStoreFailed(
                         "The default Secret Service collection is missing, or locked and was not unlocked"
                     ).left()
-                val properties = Item.createProperties("$service/$account", credentialAttributes(service, account))
                 val secret = session.encrypt(password)
                 val result = try {
-                    defaultCollection.createItem(properties, secret, true)
+                    client.createItem(
+                        defaultCollection, "$service/$account", credentialAttributes(service, account), secret, true,
+                    )
                 } finally {
                     secret.clear()
                 }
@@ -106,11 +106,9 @@ class FreedesktopSecretServiceStore : CredentialStore {
 
         return try {
             withEncryptedSession { session ->
-                val defaultCollection = defaultCollection() ?: return@withEncryptedSession null
-                val itemPath = findItemPath(defaultCollection, service, account)
-                    ?: return@withEncryptedSession null
+                val itemPath = unlockedItemPath(service, account, "read") ?: return@withEncryptedSession null
 
-                val secret = Item(itemPath).getSecret(session.session) ?: return@withEncryptedSession null
+                val secret = client.getSecret(itemPath, session.session) ?: return@withEncryptedSession null
                 val chars = session.decrypt(secret)
                 val result = String(chars)
                 secret.clear()
@@ -126,9 +124,8 @@ class FreedesktopSecretServiceStore : CredentialStore {
         if (!isAvailable) return
 
         try {
-            val defaultCollection = defaultCollection() ?: return
-            val itemPath = findItemPath(defaultCollection, service, account) ?: return
-            when (val result = Item(itemPath).delete()) {
+            val itemPath = unlockedItemPath(service, account, "delete") ?: return
+            when (val result = client.deleteItem(itemPath)) {
                 is DBusResult.Success -> {
                     val prompt = result.value()
                     if (prompt.path != NO_OBJECT && completePrompt(prompt) == null) {
@@ -156,81 +153,75 @@ class FreedesktopSecretServiceStore : CredentialStore {
      * Return the collection the `default` alias points to, unlocking it when it is locked, or
      * `null` when there is no default collection or it stays locked.
      */
-    private fun defaultCollection(): Collection? {
-        val svc = Service()
-        val alias = svc.readAlias("default").valueOrNull()
+    private fun defaultCollection(): DBusPath? {
+        val alias = client.readAlias("default").valueOrNull()
         if (alias == null || alias.path == NO_OBJECT) return null
 
-        val collection = Collection(alias)
-        if (collection.isLocked().valueOrNull() == true && !unlock(svc, collection, alias)) return null
-        return collection
+        if (client.isCollectionLocked(alias).valueOrNull() == true &&
+            !unlock(alias) { client.isCollectionLocked(alias) }
+        ) {
+            return null
+        }
+        return alias
     }
 
     /**
-     * Ask [svc] to unlock [collection], found at [path], going through the provider's prompt when
-     * it shows one.
+     * Find the item in the default collection that holds the password of [service] and [account], and
+     * unlock it when the provider reports it locked, as it does for an item it locks on its own.
      *
-     * @return Whether [collection] is unlocked now.
+     * @param operation What the caller is about to do with the item, named in the warning logged when
+     *   the item stays locked.
+     * @return The item's path, or `null` when there is no such item or it stays locked.
      */
-    private fun unlock(svc: Service, collection: Collection, path: DBusPath): Boolean {
-        when (val result = svc.unlock(listOf(path))) {
+    private fun unlockedItemPath(service: String, account: String, operation: String): DBusPath? {
+        val collection = defaultCollection() ?: return null
+        val itemPath = findItemPath(collection, service, account) ?: return null
+        val locked = client.isItemLocked(itemPath).valueOrNull() == true
+        if (locked && !unlock(itemPath) { client.isItemLocked(itemPath) }) {
+            logger.warn {
+                "Did not $operation credential via Secret Service for service=$service account=$account: " +
+                        "its item stayed locked"
+            }
+            return null
+        }
+        return itemPath
+    }
+
+    /**
+     * Ask the Secret Service to unlock the collection or item at [path], going through the provider's
+     * prompt when it shows one.
+     *
+     * @param isLocked Reads whether the object at [path] is locked.
+     * @return Whether the object at [path] is unlocked now.
+     */
+    private fun unlock(path: DBusPath, isLocked: () -> DBusResult<Boolean>): Boolean {
+        when (val result = client.unlock(listOf(path))) {
             is DBusResult.Success -> {
                 val prompt = result.value().b
                 if (prompt.path != NO_OBJECT) completePrompt(prompt)
             }
 
             is DBusResult.Failure -> {
-                logger.warn(result.error()) { "Failed to unlock the Secret Service collection ${path.path}" }
+                logger.warn(result.error()) { "Failed to unlock the Secret Service object ${path.path}" }
                 return false
             }
         }
-        return collection.isLocked().valueOrNull() == false
+        return isLocked().valueOrNull() == false
     }
 
     /**
      * Show the provider's prompt at [path] and wait for the user to answer it, for at most
-     * [PROMPT_TIMEOUT]; a prompt still open after that is dismissed.
+     * [PROMPT_TIMEOUT].
      *
-     * @return The paths of the objects the prompt returned, such as the collections it unlocked or
-     *   the item it created, or `null` when it was dismissed or not answered in time.
+     * @return The paths of the objects the prompt returned, or `null` when it was dismissed or not
+     *   answered in time.
      */
-    private fun completePrompt(path: DBusPath): List<String>? {
-        val prompt = Prompt(path)
-        val answer = CompletableDeferred<List<String>?>()
-        val handler = CompletedHandler { dismissed, result ->
-            answer.complete(if (dismissed) null else objectPaths(result?.value))
-        }
-        prompt.addCompletedHandler(handler)
-        try {
-            prompt.prompt(PROMPT_WINDOW_ID)
-            val paths = runBlocking { withTimeoutOrNull(PROMPT_TIMEOUT) { answer.await() } }
-            when {
-                !answer.isCompleted -> {
-                    prompt.dismiss()
-                    logger.warn {
-                        "Dismissed the Secret Service prompt ${path.path}, which was not answered within $PROMPT_TIMEOUT"
-                    }
-                }
-
-                paths == null -> logger.info { "The Secret Service prompt ${path.path} was dismissed" }
-            }
-            return paths
-        } finally {
-            prompt.removeCompletedHandler(handler)
-        }
-    }
-
-    /** The object paths a prompt returned as its [result]: one path, a list of them, or none. */
-    private fun objectPaths(result: Any?): List<String> = when (result) {
-        is DBusPath -> listOf(result.path)
-        is List<*> -> result.filterIsInstance<DBusPath>().map { it.path }
-        else -> emptyList()
-    }
+    private fun completePrompt(path: DBusPath): List<String>? = client.completePrompt(path, PROMPT_TIMEOUT)
 
     /** Find the item in [collection] that holds the password of [service] and [account]. */
-    private fun findItemPath(collection: Collection, service: String, account: String): DBusPath? {
+    private fun findItemPath(collection: DBusPath, service: String, account: String): DBusPath? {
         val attributes = credentialAttributes(service, account)
-        return collection.searchItems(attributes).valueOrNull()?.firstOrNull()
+        return client.searchItems(collection, attributes).valueOrNull()?.firstOrNull()
     }
 
     /**
@@ -244,10 +235,7 @@ class FreedesktopSecretServiceStore : CredentialStore {
 
     /** Run [block] in a newly opened encrypted session with the Secret Service, closing it after. */
     private fun <T> withEncryptedSession(block: (EncryptedSession) -> T): T {
-        val session = EncryptedSession()
-        session.initialize()
-        session.openSession()
-        session.generateSessionKey()
+        val session = client.openSession()
         try {
             return block(session)
         } finally {
@@ -259,22 +247,7 @@ class FreedesktopSecretServiceStore : CredentialStore {
         /** The path the Secret Service API uses for no object, such as a prompt that is not needed. */
         const val NO_OBJECT = "/"
 
-        /**
-         * The window the provider's prompt is shown for. `0` names none, so the prompt opens on its own;
-         * the library refuses an empty one.
-         */
-        const val PROMPT_WINDOW_ID = "0"
-
         /** How long the store waits for the user to answer the provider's prompt before dismissing it. */
         val PROMPT_TIMEOUT = 2.minutes
-
-        /**
-         * Probes whether the freedesktop Secret Service is reachable on the session D-Bus.
-         */
-        fun checkAvailable(): Boolean = try {
-            Service().isAvailable
-        } catch (_: Throwable) {
-            false
-        }
     }
 }

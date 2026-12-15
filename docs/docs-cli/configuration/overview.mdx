@@ -47,6 +47,11 @@ refuses the write — the command exits with status 1 and saves nothing, not eve
 it was given. Unlock the keyring and run the command again, or pass the password on each run as
 above.
 
+On Linux, a Secret Service provider set to ask before it hands a password to an application, as
+KeePassXC can be, shows its prompt each time a command reads or removes a stored password, even
+while its database is open. OmniSign waits two minutes for the answer; a password whose prompt is
+dismissed or left unanswered is not read, and the command goes on as though none were stored.
+
 If the file exists but cannot be read — a hand edit left it invalid, say, or a newer OmniSign
 version wrote a value this one does not know — `config show` exits with status 1 because the
 configuration cannot be loaded, and so do the commands that look a profile up in it:

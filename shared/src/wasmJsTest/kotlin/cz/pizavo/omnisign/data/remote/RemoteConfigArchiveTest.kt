@@ -1,11 +1,15 @@
 package cz.pizavo.omnisign.data.remote
 
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.testing.mockApiClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
@@ -44,10 +48,18 @@ class RemoteConfigArchiveTest : FunSpec({
 	}
 
 	test("refuses to import without touching the network") {
+		var requests = 0
 		val archive = RemoteConfigArchive(
-			mockApiClient { error("import must not issue a request") },
+			mockApiClient {
+				requests++
+				error("import must not issue a request")
+			},
 		)
 
-		archive.importFullConfig(byteArrayOf(1, 2, 3)).shouldBeLeft()
+		val error = archive.importFullConfig(byteArrayOf(1, 2, 3)).shouldBeLeft()
+
+		requests shouldBe 0
+		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_SAVE_NOT_SUPPORTED_WEB)
 	}
 })

@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.enums.toDomainOrNull
 import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
@@ -196,10 +197,7 @@ class DssSigningRepository(
 			val resolvedKey = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters).getOrElse { return it.left() }
 			} else {
-				resolvePrivateKey(parameters)
-					?: return (parameters.certificateAlias
-						?.let { SigningError.noCertificateFoundForAlias(it) }
-						?: SigningError.noCertificateFound()).left()
+				resolvePrivateKey(parameters).getOrElse { return it.left() }
 			}
 			
 			val tokenConnection = resolvedKey.token
@@ -616,7 +614,11 @@ class DssSigningRepository(
 	 * Return the first [DSSPrivateKeyEntry] that matches the requested alias, looked for on the
 	 * token the alias names, or the first available key of any discovered token when no alias is
 	 * requested, together with its [AbstractSignatureTokenConnection] and the source [TokenType].
-	 * Returns null when no matching key is found.
+	 *
+	 * When no token yields a matching key, the error is the one the last token that could not be
+	 * opened failed with, such as a PKCS#12 file that refuses its password, so that the user learns
+	 * why instead of being told that no certificate was found. Only when every token tried opened is
+	 * the error that no certificate, or none for the requested alias, was found.
 	 *
 	 * Uses a two-pass strategy to avoid unnecessary PIN prompts:
 	 *
@@ -650,14 +652,16 @@ class DssSigningRepository(
 	 */
 	private suspend fun resolvePrivateKey(
 		parameters: SigningParameters
-	): ResolvedKey? {
-		val tokens = tokenService.discoverTokens().getOrNull() ?: return null
+	): OperationResult<ResolvedKey> {
 		val alias = parameters.certificateAlias
+		val noKey = alias?.let { SigningError.noCertificateFoundForAlias(it) } ?: SigningError.noCertificateFound()
+		val tokens = tokenService.discoverTokens().getOrNull() ?: return noKey.left()
 		
 		val presentTokens = tokens
 			.filter { alias == null || alias.endsWith("@${it.id}") }
 			.filter { tokenService.probeTokenPresent(it) }
 		val deferredPinTokens = mutableListOf<TokenInfo>()
+		var openFailure: OperationError? = null
 		
 		for (tokenInfo in presentTokens) {
 			val alreadyUnlocked = tokenInfo.type == TokenType.PKCS11 && sessionCache.get(tokenInfo.id) != null
@@ -668,19 +672,21 @@ class DssSigningRepository(
 				null
 			}
 
-			val result = tryResolveFromToken(tokenInfo, storedPin ?: "", parameters, passwordIsStored = storedPin != null)
-			if (result != null) return result
+			tryResolveFromToken(tokenInfo, storedPin ?: "", parameters, passwordIsStored = storedPin != null)
+				.onLeft { openFailure = it }
+				.getOrNull()?.let { return it.right() }
 			if (storedPin != null && hasRefusedStoredPin(tokenInfo, storedPin)) deferredPinTokens.add(tokenInfo)
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
 			val password = tokenService.requestPin(tokenInfo) ?: continue
 			
-			val result = tryResolveFromToken(tokenInfo, password, parameters, passwordIsStored = false)
-			if (result != null) return result
+			tryResolveFromToken(tokenInfo, password, parameters, passwordIsStored = false)
+				.onLeft { openFailure = it }
+				.getOrNull()?.let { return it.right() }
 		}
 		
-		return null
+		return (openFailure ?: noKey).left()
 	}
 	
 	/**
@@ -703,31 +709,33 @@ class DssSigningRepository(
 	 *
 	 * @param passwordIsStored Whether [password] was read from the [CredentialStore] rather than
 	 *   entered by the user; see [resolveKeyFromSlot].
-	 * @return A [ResolvedKey] when a matching certificate and key are found, null otherwise.
+	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are
+	 *   not, or the error the token failed to open with, at the alias's own slot when it was tried.
 	 */
 	private suspend fun tryResolveFromToken(
 		tokenInfo: TokenInfo,
 		password: String,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
-	): ResolvedKey? {
+	): OperationResult<ResolvedKey?> {
 		val primaryToken = parameters.certificateSlotId
 			?.takeIf { tokenInfo.type == TokenType.PKCS11 }
 			?.let { tokenInfo.copy(pkcs11SlotId = it) }
 			?: tokenInfo
-		resolveKeyFromSlot(primaryToken, password, parameters, passwordIsStored)?.let { return it }
+		val primary = resolveKeyFromSlot(primaryToken, password, parameters, passwordIsStored)
+		if (primary.getOrNull() != null) return primary
 		
 		if (tokenInfo.type != TokenType.PKCS11 ||
 			parameters.certificateSlotId != null ||
 			parameters.certificateAlias == null
 		) {
-			return null
+			return primary
 		}
 		
 		val aliasSlot = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull()
 			?.firstOrNull { it.alias == parameters.certificateAlias }
 			?.pkcs11SlotId
-		if (aliasSlot == null || aliasSlot == tokenInfo.pkcs11SlotId) return null
+		if (aliasSlot == null || aliasSlot == tokenInfo.pkcs11SlotId) return primary
 		
 		return resolveKeyFromSlot(tokenInfo.copy(pkcs11SlotId = aliasSlot), password, parameters, passwordIsStored)
 	}
@@ -741,7 +749,7 @@ class DssSigningRepository(
 	 * the signature hands the session back to the cache, which keeps owning it, and a session that
 	 * holds no matching key is handed back at once.  Otherwise the token is opened by
 	 * [openAndSelectKey], and a [password] read from the [CredentialStore] is submitted through
-	 * [loginWithStoredPin], so a slot that has refused it is not sent it again and `null` is
+	 * [loginWithStoredPin], so a slot that has refused it is not sent it again and no key is
 	 * returned instead.
 	 *
 	 * The key is matched to [SigningParameters.certificateAlias] by [selectSigningKeyByAlias],
@@ -753,27 +761,31 @@ class DssSigningRepository(
 	 *
 	 * @param passwordIsStored Whether [password] was read from the [CredentialStore] rather than
 	 *   entered by the user.
-	 * @return A [ResolvedKey] when a matching certificate and key are present, null otherwise.
+	 * @return A [ResolvedKey] when a matching certificate and key are present, `null` when they are
+	 *   not or the slot refused a stored [password], or the error the token failed to open with.
 	 */
 	private suspend fun resolveKeyFromSlot(
 		tokenInfo: TokenInfo,
 		password: String,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
-	): ResolvedKey? {
+	): OperationResult<ResolvedKey?> {
 		if (tokenInfo.type == TokenType.PKCS11) {
 			val unlocked = sessionCache.borrow(tokenInfo.id)
 			if (unlocked != null) {
 				val key = runCatching { selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo) }
 					.onFailure { sessionCache.release(tokenInfo.id, unlocked.token) }
 					.getOrThrow()
-				if (key != null) return ResolvedKey(key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id)
+				if (key != null) {
+					return ResolvedKey(key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id).right()
+				}
 				sessionCache.release(tokenInfo.id, unlocked.token)
 			}
 		}
 
 		return if (passwordIsStored) {
 			loginWithStoredPin(tokenInfo, password) { openAndSelectKey(tokenInfo, password, parameters) }
+				?: null.right()
 		} else {
 			openAndSelectKey(tokenInfo, password, parameters)
 		}
@@ -789,17 +801,17 @@ class DssSigningRepository(
 	 * when it holds no matching key, or when reading its keys fails, as it does when the token
 	 * refuses [password].
 	 *
-	 * @return A transient [ResolvedKey], or null when the token cannot be opened or holds no
-	 *   matching key.
+	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
+	 *   the token failed to open with.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun openAndSelectKey(
 		tokenInfo: TokenInfo,
 		password: String,
 		parameters: SigningParameters,
-	): ResolvedKey? {
-		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrNull()
-			?.getDssToken() as? AbstractSignatureTokenConnection ?: return null
+	): OperationResult<ResolvedKey?> {
+		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
+			.getDssToken() as? AbstractSignatureTokenConnection ?: return null.right()
 
 		val key = try {
 			selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
@@ -809,10 +821,10 @@ class DssSigningRepository(
 		}
 		if (key == null) {
 			dssToken.close()
-			return null
+			return null.right()
 		}
 
-		return ResolvedKey(key, dssToken, tokenInfo.type)
+		return ResolvedKey(key, dssToken, tokenInfo.type).right()
 	}
 	
 	/**

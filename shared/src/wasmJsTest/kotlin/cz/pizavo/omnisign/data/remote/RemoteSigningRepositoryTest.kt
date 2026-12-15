@@ -240,15 +240,29 @@ class RemoteSigningRepositoryTest : FunSpec({
 	}
 
 	test("refuses every client-side key material operation without touching the network") {
+		var requests = 0
 		val repository = RemoteSigningRepository(
-			mockApiClient { error("no client-side key operation may reach the network") },
+			mockApiClient {
+				requests++
+				error("no client-side key operation may reach the network")
+			},
 		)
 
-		repository.signDocument(
+		val keystoreSigning = repository.signDocument(
 			SigningParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf", keystoreFile = "/keys/id.p12"),
 		).shouldBeLeft()
-		repository.unlockToken("token-1").shouldBeLeft()
-		repository.loadCertificatesFromFile("/keys/id.p12").shouldBeLeft()
-		repository.listCertificatesFromKeystore("/keys/id.p12", Sensitive("secret")).shouldBeLeft()
+		val unlock = repository.unlockToken("token-1").shouldBeLeft()
+		val fileLoad = repository.loadCertificatesFromFile("/keys/id.p12").shouldBeLeft()
+		val keystoreListing = repository.listCertificatesFromKeystore("/keys/id.p12", Sensitive("secret")).shouldBeLeft()
+
+		requests shouldBe 0
+		keystoreSigning.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		keystoreSigning.text shouldBe LocalizableText.of(MessageKey.SIGNING_LOAD_FILE_NOT_SUPPORTED_WEB)
+		unlock.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		unlock.text shouldBe LocalizableText.of(MessageKey.SIGNING_UNLOCK_NOT_SUPPORTED_WEB)
+		fileLoad.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		fileLoad.text shouldBe LocalizableText.of(MessageKey.SIGNING_LOAD_FILE_NOT_SUPPORTED_WEB)
+		keystoreListing.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		keystoreListing.text shouldBe LocalizableText.of(MessageKey.SIGNING_LOAD_FILE_NOT_SUPPORTED_WEB)
 	}
 })
