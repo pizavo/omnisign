@@ -26,7 +26,7 @@ projects linked below and from the same place this distribution was obtained.
   Ships in: cli, server, desktop.
   Full text: [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt). Source: <https://github.com/esig/dss>.
 - **Logback** is used under the GNU Lesser General Public License, version 2.1 only.
-  Copyright © 1999-2024 QOS.ch Sarl.
+  Copyright © 1999-2026 QOS.ch.
   Ships in: cli, server, desktop.
   Full text: [`licenses/LGPL-2.1.txt`](licenses/LGPL-2.1.txt). Source: <https://logback.qos.ch>.
   Dual-licensed EPL-2.0 or LGPL-2.1-only, with no later LGPL version offered. OmniSign takes LGPL-2.1-only: Logback's EPL-2.0 grant names no Secondary License, which leaves it incompatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work.
@@ -474,7 +474,7 @@ Licence election: Dual-licensed Apache-2.0 or EPL-1.0. OmniSign takes Apache-2.0
 
 #### Koin
 
-Copyright © Arrow-kt and Kotzilla.
+Copyright © 2017-present the original author or authors.
 Homepage: <https://insert-koin.io/>.
 Ships in: cli, server, desktop, web.
 
@@ -659,9 +659,11 @@ Reached transitively through SnakeYAML Engine KMP.
 
 #### SQLite JDBC
 
-Copyright © Taro L. Saito and contributors.
+Copyright © Taro L. Saito and contributors; portions Copyright © 2006 David Crawshaw.
 Homepage: <https://github.com/xerial/sqlite-jdbc>.
 Ships in: server.
+
+The code taken from David Crawshaw's SQLiteJDBC is under a BSD 2-clause licence, whose text the jar carries as META-INF/maven/org.xerial/sqlite-jdbc/LICENSE.zentus.
 
 <details><summary>1 artifact(s)</summary>
 
@@ -830,7 +832,7 @@ SPDX identifier `BSD-2-Clause` — <https://opensource.org/license/bsd-2-clause>
 
 #### Stax2 API
 
-Copyright © FasterXML, LLC.
+Copyright © 2008+, FasterXML, LLC.
 Homepage: <https://github.com/FasterXML/stax2-api>.
 Ships in: cli, server, desktop.
 
@@ -842,7 +844,7 @@ Ships in: cli, server, desktop.
 
 #### jkeychain
 
-Copyright © David Silva.
+Copyright © 2011 Conor McDermottroe.
 Homepage: <https://github.com/davidafsilva/jkeychain>.
 Ships in: cli, server, desktop.
 
@@ -873,6 +875,7 @@ Ships in: cli, server, desktop.
 
 #### java-keyring
 
+Copyright © 2012 east301; Copyright © 2016-2023 Rex Hoffman and contributors; Copyright © 2019 Java Keyring.
 Homepage: <https://github.com/javakeyring/java-keyring>.
 Ships in: cli, server, desktop.
 
@@ -884,7 +887,7 @@ Ships in: cli, server, desktop.
 
 #### js-joda
 
-Copyright © 2016 Philipp Thuerwaechter and Pattrick Hueper; Copyright © 2007-present Stephen Colebourne and Michael Nascimento Santos.
+Copyright © 2016 Philipp Thürwächter and Pattrick Hüper; Copyright © 2007-present Stephen Colebourne and Michael Nascimento Santos.
 Homepage: <https://js-joda.github.io/js-joda/>.
 Ships in: web.
 
@@ -898,7 +901,7 @@ Pulled in by the Kotlin/Wasm build of kotlinx-datetime; its copyright headers ar
 
 #### veraPDF XMP core
 
-Copyright © Adobe Systems Incorporated.
+Copyright © 2001-2007 Adobe Systems Incorporated; Copyright © 2015-2026 veraPDF Consortium.
 Homepage: <https://verapdf.org/>.
 Ships in: cli, server, desktop.
 
@@ -916,6 +919,7 @@ SPDX identifier `BSD-unspecified` — <http://www.opensource.org/licenses/bsd-li
 
 #### stax-utils
 
+Copyright © 2004 Christian Niles, unit12.net; Copyright © 2004 Sun Microsystems, Inc.; Copyright © 2006 John Kristian.
 Homepage: <https://github.com/javaee/stax-utils>.
 Ships in: cli, server, desktop.
 
@@ -933,7 +937,7 @@ SPDX identifier `BouncyCastle` — <https://www.bouncycastle.org/licence.html> �
 
 #### Bouncy Castle
 
-Copyright © 2000-2023 The Legion of the Bouncy Castle Inc..
+Copyright © 2000-2026 The Legion of the Bouncy Castle Inc..
 Homepage: <https://www.bouncycastle.org/>.
 Ships in: cli, server, desktop.
 
@@ -951,7 +955,7 @@ SPDX identifier `EDL-1.0` — <https://www.eclipse.org/org/documents/edl-v10.php
 
 #### Jakarta XML Binding and Activation
 
-Copyright © Oracle and/or its affiliates; Copyright © Eclipse Foundation.
+Copyright © 2017, 2018 Oracle and/or its affiliates; Copyright © Contributors to the Eclipse Foundation.
 Homepage: <https://eclipse-ee4j.github.io/jaxb-ri/>.
 Ships in: cli, server, desktop.
 
@@ -973,7 +977,7 @@ SPDX identifier `LGPL-2.1-only` — <https://www.gnu.org/licenses/old-licenses/l
 
 #### Logback
 
-Copyright © 1999-2024 QOS.ch Sarl.
+Copyright © 1999-2026 QOS.ch.
 Homepage: <https://logback.qos.ch>.
 Ships in: cli, server, desktop.
 
@@ -1051,7 +1055,7 @@ SPDX identifier `MIT` — <https://opensource.org/license/mit> — full text in 
 
 #### Auth0 Java JWT and JWKS
 
-Copyright © Auth0, Inc..
+Copyright © 2015 Auth0, Inc. (Java JWT); Copyright © 2016 Auth0, Inc. (JWKS).
 Homepage: <https://github.com/auth0/java-jwt>.
 Ships in: server.
 
@@ -1064,7 +1068,7 @@ Ships in: server.
 
 #### Colormath
 
-Copyright © AJ Alt.
+Copyright © 2021 AJ Alt.
 Homepage: <https://github.com/ajalt/colormath>.
 Ships in: cli.
 
@@ -1076,7 +1080,7 @@ Ships in: cli.
 
 #### FileKit
 
-Copyright © Vince Glb.
+Copyright © 2026 Vincent Guillebaud.
 Homepage: <https://github.com/vinceglb/FileKit>.
 Ships in: desktop, web.
 
@@ -1093,7 +1097,7 @@ Ships in: desktop, web.
 
 #### SLF4J
 
-Copyright © 2004-2024 QOS.ch Sarl.
+Copyright © 2004-2023 QOS.ch.
 Homepage: <https://www.slf4j.org>.
 Ships in: cli, server, desktop.
 
@@ -1106,7 +1110,7 @@ Ships in: cli, server, desktop.
 
 #### dbus-java
 
-Copyright © hypfvieh.
+Copyright © 2005-2006 Matthew Johnson; Copyright © 2017-2021 David M..
 Homepage: <https://github.com/hypfvieh/dbus-java>.
 Ships in: cli, server, desktop.
 
@@ -1119,7 +1123,7 @@ Ships in: cli, server, desktop.
 
 #### jmail
 
-Copyright © Rohan Nagar.
+Copyright © 2021 Rohan Nagar.
 Homepage: <https://github.com/RohanNagar/jmail>.
 Ships in: cli, server, desktop.
 
@@ -1131,7 +1135,7 @@ Ships in: cli, server, desktop.
 
 #### json-sKema
 
-Copyright © Elemer Erosb Sarkozi.
+Copyright © 2023 Bence Erős.
 Homepage: <https://github.com/erosb/json-sKema>.
 Ships in: cli, server, desktop.
 
@@ -1143,7 +1147,7 @@ Ships in: cli, server, desktop.
 
 #### secret-service
 
-Copyright © Ralph Plawetzki.
+Copyright © 2025 Ralph Plawetzki.
 Homepage: <https://github.com/purejava/secret-service>.
 Ships in: cli, server, desktop.
 
@@ -1155,7 +1159,7 @@ Ships in: cli, server, desktop.
 
 #### ws
 
-Copyright © Einar Otto Stangvik and contributors.
+Copyright © 2011 Einar Otto Stangvik; Copyright © 2013 Arnout Kazemier and contributors; Copyright © 2016 Luigi Pinca and contributors.
 Homepage: <https://github.com/websockets/ws>.
 Ships in: web.
 

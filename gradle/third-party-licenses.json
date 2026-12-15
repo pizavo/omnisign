@@ -82,7 +82,7 @@
 			"name": "js-joda",
 			"npmPackages": ["@js-joda/core"],
 			"license": "BSD-3-Clause",
-			"copyright": "Copyright © 2016 Philipp Thuerwaechter and Pattrick Hueper; Copyright © 2007-present Stephen Colebourne and Michael Nascimento Santos",
+			"copyright": "Copyright © 2016 Philipp Thürwächter and Pattrick Hüper; Copyright © 2007-present Stephen Colebourne and Michael Nascimento Santos",
 			"homepage": "https://js-joda.github.io/js-joda/",
 			"notes": "Pulled in by the Kotlin/Wasm build of kotlinx-datetime; its copyright headers are the ones webpack preserves in the bundled composeApp.js.LICENSE.txt."
 		},
@@ -90,7 +90,7 @@
 			"name": "ws",
 			"npmPackages": ["ws"],
 			"license": "MIT",
-			"copyright": "Copyright © Einar Otto Stangvik and contributors",
+			"copyright": "Copyright © 2011 Einar Otto Stangvik; Copyright © 2013 Arnout Kazemier and contributors; Copyright © 2016 Luigi Pinca and contributors",
 			"homepage": "https://github.com/websockets/ws",
 			"notes": "Declared by the Kotlin/Wasm build of the Ktor client as its WebSocket implementation."
 		},
@@ -106,7 +106,7 @@
 			"name": "Logback",
 			"groups": ["ch.qos.logback"],
 			"license": "LGPL-2.1-only",
-			"copyright": "Copyright © 1999-2024 QOS.ch Sarl",
+			"copyright": "Copyright © 1999-2026 QOS.ch",
 			"homepage": "https://logback.qos.ch",
 			"election": "Dual-licensed EPL-2.0 or LGPL-2.1-only, with no later LGPL version offered. OmniSign takes LGPL-2.1-only: Logback's EPL-2.0 grant names no Secondary License, which leaves it incompatible with the GNU GPL family, so it could not be combined with an AGPL-3.0 work."
 		},
@@ -123,7 +123,7 @@
 			"name": "veraPDF XMP core",
 			"artifacts": ["org.verapdf:verapdf-xmp-core-jakarta"],
 			"license": "BSD-3-Clause",
-			"copyright": "Copyright © Adobe Systems Incorporated",
+			"copyright": "Copyright © 2001-2007 Adobe Systems Incorporated; Copyright © 2015-2026 veraPDF Consortium",
 			"homepage": "https://verapdf.org/",
 			"notes": "Licensed separately from the rest of veraPDF: this module is an Adobe XMP derivative under BSD-3-Clause."
 		},
@@ -153,7 +153,7 @@
 			"name": "Bouncy Castle",
 			"groups": ["org.bouncycastle"],
 			"license": "BouncyCastle",
-			"copyright": "Copyright © 2000-2023 The Legion of the Bouncy Castle Inc.",
+			"copyright": "Copyright © 2000-2026 The Legion of the Bouncy Castle Inc.",
 			"homepage": "https://www.bouncycastle.org/"
 		},
 		{
@@ -224,13 +224,14 @@
 			"name": "Stax2 API",
 			"groups": ["org.codehaus.woodstox"],
 			"license": "BSD-2-Clause",
-			"copyright": "Copyright © FasterXML, LLC",
+			"copyright": "Copyright © 2008+, FasterXML, LLC",
 			"homepage": "https://github.com/FasterXML/stax2-api"
 		},
 		{
 			"name": "stax-utils",
 			"groups": ["net.java.dev.stax-utils"],
 			"license": "BSD-unspecified",
+			"copyright": "Copyright © 2004 Christian Niles, unit12.net; Copyright © 2004 Sun Microsystems, Inc.; Copyright © 2006 John Kristian",
 			"homepage": "https://github.com/javaee/stax-utils",
 			"notes": "Reached transitively through veraPDF and dss-pdfa. The published POM names only \"BSD\" and links a page that no longer resolves; the jar carries no licence text. The BSD-3-Clause text is reproduced as the broader of the candidate variants."
 		},
@@ -238,7 +239,7 @@
 			"name": "Jakarta XML Binding and Activation",
 			"groups": ["jakarta.xml.bind", "jakarta.activation", "org.glassfish.jaxb", "com.sun.istack", "org.eclipse.angus"],
 			"license": "EDL-1.0",
-			"copyright": "Copyright © Oracle and/or its affiliates; Copyright © Eclipse Foundation",
+			"copyright": "Copyright © 2017, 2018 Oracle and/or its affiliates; Copyright © Contributors to the Eclipse Foundation",
 			"homepage": "https://eclipse-ee4j.github.io/jaxb-ri/"
 		},
 		{
@@ -356,7 +357,7 @@
 			"name": "Koin",
 			"groups": ["io.insert-koin"],
 			"license": "Apache-2.0",
-			"copyright": "Copyright © Arrow-kt and Kotzilla",
+			"copyright": "Copyright © 2017-present the original author or authors",
 			"homepage": "https://insert-koin.io/"
 		},
 		{
@@ -383,14 +384,14 @@
 			"name": "FileKit",
 			"groups": ["io.github.vinceglb"],
 			"license": "MIT",
-			"copyright": "Copyright © Vince Glb",
+			"copyright": "Copyright © 2026 Vincent Guillebaud",
 			"homepage": "https://github.com/vinceglb/FileKit"
 		},
 		{
 			"name": "SLF4J",
 			"groups": ["org.slf4j"],
 			"license": "MIT",
-			"copyright": "Copyright © 2004-2024 QOS.ch Sarl",
+			"copyright": "Copyright © 2004-2023 QOS.ch",
 			"homepage": "https://www.slf4j.org"
 		},
 		{
@@ -411,7 +412,7 @@
 			"name": "Colormath",
 			"groups": ["com.github.ajalt.colormath"],
 			"license": "MIT",
-			"copyright": "Copyright © AJ Alt",
+			"copyright": "Copyright © 2021 AJ Alt",
 			"homepage": "https://github.com/ajalt/colormath"
 		},
 		{
@@ -481,48 +482,49 @@
 			"name": "Auth0 Java JWT and JWKS",
 			"groups": ["com.auth0"],
 			"license": "MIT",
-			"copyright": "Copyright © Auth0, Inc.",
+			"copyright": "Copyright © 2015 Auth0, Inc. (Java JWT); Copyright © 2016 Auth0, Inc. (JWKS)",
 			"homepage": "https://github.com/auth0/java-jwt"
 		},
 		{
 			"name": "jmail",
 			"groups": ["com.sanctionco.jmail"],
 			"license": "MIT",
-			"copyright": "Copyright © Rohan Nagar",
+			"copyright": "Copyright © 2021 Rohan Nagar",
 			"homepage": "https://github.com/RohanNagar/jmail"
 		},
 		{
 			"name": "json-sKema",
 			"groups": ["com.github.erosb"],
 			"license": "MIT",
-			"copyright": "Copyright © Elemer Erosb Sarkozi",
+			"copyright": "Copyright © 2023 Bence Erős",
 			"homepage": "https://github.com/erosb/json-sKema"
 		},
 		{
 			"name": "dbus-java",
 			"groups": ["com.github.hypfvieh"],
 			"license": "MIT",
-			"copyright": "Copyright © hypfvieh",
+			"copyright": "Copyright © 2005-2006 Matthew Johnson; Copyright © 2017-2021 David M.",
 			"homepage": "https://github.com/hypfvieh/dbus-java"
 		},
 		{
 			"name": "java-keyring",
 			"groups": ["com.github.javakeyring"],
 			"license": "BSD-3-Clause",
+			"copyright": "Copyright © 2012 east301; Copyright © 2016-2023 Rex Hoffman and contributors; Copyright © 2019 Java Keyring",
 			"homepage": "https://github.com/javakeyring/java-keyring"
 		},
 		{
 			"name": "jkeychain",
 			"groups": ["pt.davidafsilva.apple"],
 			"license": "BSD-2-Clause",
-			"copyright": "Copyright © David Silva",
+			"copyright": "Copyright © 2011 Conor McDermottroe",
 			"homepage": "https://github.com/davidafsilva/jkeychain"
 		},
 		{
 			"name": "secret-service",
 			"groups": ["org.purejava"],
 			"license": "MIT",
-			"copyright": "Copyright © Ralph Plawetzki",
+			"copyright": "Copyright © 2025 Ralph Plawetzki",
 			"homepage": "https://github.com/purejava/secret-service"
 		},
 		{
@@ -536,8 +538,9 @@
 			"name": "SQLite JDBC",
 			"groups": ["org.xerial"],
 			"license": "Apache-2.0",
-			"copyright": "Copyright © Taro L. Saito and contributors",
-			"homepage": "https://github.com/xerial/sqlite-jdbc"
+			"copyright": "Copyright © Taro L. Saito and contributors; portions Copyright © 2006 David Crawshaw",
+			"homepage": "https://github.com/xerial/sqlite-jdbc",
+			"notes": "The code taken from David Crawshaw's SQLiteJDBC is under a BSD 2-clause licence, whose text the jar carries as META-INF/maven/org.xerial/sqlite-jdbc/LICENSE.zentus."
 		}
 	]
 }
