@@ -186,9 +186,12 @@ incomplete.
 
 ### Add to renewal job
 
-When the effective level is B-LTA, an **Add to renewal job** checkbox appears. Check it to be
-offered automatic archival renewal after signing. If the file you save to is already covered by
-an existing renewal job's glob patterns, it is renewed regardless and no offer is shown.
+Check **Add to renewal job** to be offered automatic archival renewal of the signed document once
+it is saved, whatever its level. A document below B-LTA needs renewal the most: it still owes a
+preservation step, such as revocation data or an archival timestamp, that can no longer be taken
+once its deadline passes, while a B-LTA document only needs re-timestamping as its archival
+timestamp ages. If the file you save to is already covered by an existing renewal job's glob
+patterns, it is renewed regardless and no offer is shown.
 
 :::tip
 For long-lived documents, use **B-LTA** (Long-Term Archival) to ensure the signature
@@ -242,8 +245,8 @@ inspect it immediately.
 
 ## 7. Renewal job offer
 
-When signing at the B-LTA level, OmniSign may show a **renewal job offer** dialog after
-the success screen. You can:
+When you ticked **Add to renewal job**, OmniSign may show a **renewal job offer** dialog after the
+success screen, whatever the level of the signature. You can:
 
 - **Assign to an existing job** — select a configured renewal job from the dropdown.
 - **Create a new job** — define a new renewal job with a name, buffer days, an optional profile, an

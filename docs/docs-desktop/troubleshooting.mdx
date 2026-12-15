@@ -16,9 +16,13 @@ sidebar. A dedicated section at the end covers the most common hardware-token pr
 The Help panel's **Support** section (desktop only) groups everything you need
 to report a problem:
 
-- **Export logs** — bundles the current and rotated log files plus a small
-  `diagnostics.txt` header (app version, OS, Java) into a single `.zip` and
-  prompts you for a save location. This is the file to attach to a report.
+- **Export logs** — asks you for a save location, then bundles the newest log
+  files plus a small `diagnostics.txt` header (app version, OS, Java) into a
+  single `.zip`. This is the file to attach to a report. It holds at most 20 MB
+  of logs, so that it stays under the 25 MB GitHub takes as an attachment: when
+  the logs are larger, the oldest are left out, and a current log that is larger
+  on its own is cut to its most recent lines. `diagnostics.txt` lists what was
+  cut or left out.
 - **Open folder** — reveals the log directory in your system file manager.
 - **Report an issue on GitHub** — opens a pre-filled new issue with the `bug`
   and `desktop` labels. GitHub cannot attach files from a link, so attach the
@@ -66,8 +70,8 @@ On Linux, an `XDG_STATE_HOME` that is empty or not an absolute path counts as un
 Directory specification asks.
 
 The current log is `omnisign.log`; older days are gzip-compressed
-(`omnisign.YYYY-MM-DD.log.gz`). **Export logs** packages these for you, so you
-normally don't need to open the folder manually.
+(`omnisign.YYYY-MM-DD.log.gz`). **Export logs** packages the newest of these for
+you, so you normally don't need to open the folder manually.
 
 ## Reporting a good issue
 

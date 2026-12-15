@@ -20,5 +20,6 @@
 	<string name="help_label_version">v%1$s</string>
 	<string name="help_toast_logs_exported">Logs exported.</string>
 	<string name="help_toast_logs_cancelled">Log export cancelled.</string>
+	<string name="help_toast_logs_failed">The logs could not be exported: %1$s</string>
 	<string name="help_toast_open_folder_failed">Could not open the log folder.</string>
 </resources>
