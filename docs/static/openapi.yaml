@@ -1255,7 +1255,9 @@ components:
           example: ok
         version:
           type: string
-          description: Application version string (`dev` when unset).
+          description: >
+            The version the server's JAR was built as, such as `2.1.0` for that release, or `dev`
+            when the server runs from compiled classes rather than a JAR.
         organizationName:
           type: [string, 'null']
           description: Operator branding label, when configured.

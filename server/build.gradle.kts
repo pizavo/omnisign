@@ -131,6 +131,20 @@ val bundledLegalFiles: List<File> = listOf(
     rootProject.file("THIRD-PARTY.md"),
 )
 
+/**
+ * Writes the server's version into the manifest of its JAR, which the fat JAR's manifest inherits,
+ * so that `GET /api/v1/health` reports the release that runs; a release build sets the version with
+ * `-PreleaseVersion`. Nothing else stamps it: neither Ktor's plugin nor Shadow adds one.
+ */
+tasks.jar {
+    manifest {
+        attributes(
+            "Implementation-Title" to "OmniSign Server",
+            "Implementation-Version" to project.version.toString(),
+        )
+    }
+}
+
 tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar") {
     exclude(
         "META-INF/LICENSE",
