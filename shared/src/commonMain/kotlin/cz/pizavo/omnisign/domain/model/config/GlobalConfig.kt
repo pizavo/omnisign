@@ -98,7 +98,9 @@ data class GlobalConfig(
 	 * [cz.pizavo.omnisign.domain.model.config.ResolvedConfig] resolution.
 	 *
 	 * Consumers clamp this to a minimum of 1 hour so a misconfigured value cannot
-	 * hammer the European Commission's trusted-list endpoints.
+	 * hammer the European Commission's trusted-list endpoints. A value too large to count
+	 * in milliseconds saturates rather than wrapping round, and then leaves the lists
+	 * without a scheduled refresh.
 	 *
 	 * Defaults to 4 hours, below the 6-hour `TLFreshness` limit that the ETSI validation
 	 * policy applies to eIDAS qualification: DSS compares the validation time against the
