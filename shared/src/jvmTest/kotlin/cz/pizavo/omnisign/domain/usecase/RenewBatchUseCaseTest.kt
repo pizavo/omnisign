@@ -1586,7 +1586,7 @@ class RenewBatchUseCaseTest : FunSpec({
         dir.list()!!.sorted() shouldContainExactly listOf("doc.pdf", older.name)
     }
 
-    test("a renewal whose backup cannot be written leaves the original as it was, and says why") {
+    test("a renewal whose backup cannot be written calls no timestamp server and leaves the original as it was") {
         val dir = subDir("backup-refused")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
         val log = File(subDir("backup-refused-log"), "job.log")
@@ -1597,16 +1597,19 @@ class RenewBatchUseCaseTest : FunSpec({
 
         val result = uc().shouldNotBeNull()
 
+        val reason = "backup failed: No space left on device; the timestamp server was not called and the " +
+            "original was left unchanged"
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
         result.errors shouldBe 1
         result.renewed shouldBe 0
         result.jobs.single().errors shouldBe 1
-        result.jobs.single().files.single().message shouldBe "Backup failed: No space left on device"
-        log.readText() shouldContain "[ERROR] ${file.absolutePath} — backup failed: No space left on device"
+        result.jobs.single().files.single().message shouldBe reason.replaceFirstChar { it.uppercaseChar() }
+        log.readText() shouldContain "[ERROR] ${file.absolutePath} — $reason"
         file.readText() shouldBe "ORIGINAL"
         dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
-    test("a renewal in a job that keeps no backups is not written when the original cannot be copied first") {
+    test("a job that keeps no backups calls no timestamp server for a document it cannot copy first") {
         val dir = subDir("copy-refused")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
         dueForRenewal(file)
@@ -1616,12 +1619,39 @@ class RenewBatchUseCaseTest : FunSpec({
 
         val result = uc().shouldNotBeNull()
 
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
         result.errors shouldBe 1
         result.renewed shouldBe 0
         result.jobs.single().files.single().message shouldBe "Could not copy the original to restore it from, " +
-            "should the write fail, so it was left unchanged: No space left on device"
+            "should the write fail: No space left on device; the timestamp server was not called and the " +
+            "original was left unchanged"
         file.readText() shouldBe "ORIGINAL"
         dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a renewal that ends before its write deletes its copy, whether the job keeps backups or not") {
+        listOf(0, 3).forEach { backups ->
+            val dir = subDir("ends-before-write-$backups")
+            val refused = File(dir, "refused.pdf").apply { writeText("ORIGINAL") }
+            val thrown = File(dir, "thrown.pdf").apply { writeText("ORIGINAL") }
+            val copiesDuringCall = mutableListOf<String>()
+            listOf(refused, thrown).forEach { dueForRenewal(it) }
+            coEvery { archivingRepository.extendDocument(match { it.inputName == refused.name }) } coAnswers {
+                dir.listFiles { f -> f.name.endsWith(".bak") }!!.mapTo(copiesDuringCall) { it.readText() }
+                ArchivingError.TimestampFailed(
+                    text = LocalizableText.Literal("Timestamp server could not be reached."),
+                    kind = TimestampFailureKind.UNREACHABLE,
+                ).left()
+            }
+            coEvery { archivingRepository.extendDocument(match { it.inputName == thrown.name }) } throws
+                IllegalStateException("The archive is not available")
+
+            val result = renewIn(dir, backups)
+
+            result.errors shouldBe 2
+            copiesDuringCall shouldContainExactly listOf("ORIGINAL")
+            dir.list()!!.sorted() shouldContainExactly listOf("refused.pdf", "thrown.pdf")
+        }
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {

@@ -127,6 +127,11 @@ original beside it: as one of the job's backups (`schedule job add --backups`, t
 in a job that keeps none, until the renewed document has been written. When such a write fails, the
 error names the copy to restore the document from.
 
+The copy is made before the timestamp server is called, so a document whose copy cannot be written,
+as on a full disk, is reported without a timestamp being paid for. A renewal that ends before its
+write, as when the timestamp server cannot be reached, deletes the copy again, as the original is
+then as it was, so a document whose renewal keeps failing does not gain a copy with every run.
+
 A document that is read-only, or that the account running `renew` may not write to, is reported
 before the timestamp server is called, so no timestamp is paid for that could not be kept:
 

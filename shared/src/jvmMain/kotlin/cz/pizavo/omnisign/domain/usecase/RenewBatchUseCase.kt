@@ -100,9 +100,11 @@ private val logger = KotlinLogging.logger {}
  *
  * A document that may not be written to is reported before the timestamp server is called
  * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
- * the write, the original is copied beside it ([writeBackup]): as a backup the job keeps, or, in a job
- * that keeps none, until the write has succeeded, since a write in place that fails part way or is
- * killed would otherwise leave nothing to restore the document from. When the write fails all the same,
+ * that call too, the original is copied beside it ([writeBackup]), so that a copy that cannot be
+ * written costs no timestamp: as a backup the job keeps, or, in a job that keeps none, until the write
+ * has succeeded, since a write in place that fails part way or is killed would otherwise leave nothing
+ * to restore the document from. A renewal that ends before its write deletes the copy again, as the
+ * original is then as it was, whether the job keeps backups or not. When the write fails all the same,
  * that copy is deleted again where the original still holds what it held before the write, and kept
  * otherwise, whatever the writer threw ([settleFailedWrite]).
  *
@@ -591,6 +593,16 @@ class RenewBatchUseCase(
             var tsaSealsDueAt: Instant? = null
 
             /**
+             * The copy of the document being renewed that [processFile] made before calling the timestamp
+             * server ([writeBackup]), until it is about to write the renewed bytes; `null` otherwise. A
+             * renewal that ends before then leaves the original as it was, so the copy, which only
+             * repeats it, is deleted again when the document is done with, whether the job keeps backups
+             * or not: a document whose renewal keeps failing, as while the timestamp server cannot be
+             * reached, would otherwise gain a copy with every run.
+             */
+            var unwrittenCopy: File? = null
+
+            /**
              * Note the deadline of a seal the job's timestamp server has just issued, assessed as
              * [seal], when that seal was already due for renewal on arrival. Only the latest such
              * deadline is kept, so a document is passed over only when no seal seen so far would have
@@ -761,6 +773,29 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
+                        val originalCopy = runCatching { writeBackup(file, inputBytes) }.getOrElse { copyError ->
+                            totalErrors++
+                            jobErrors++
+                            val cause = if (job.backupRetention > 0) {
+                                "backup failed: ${copyError.message}"
+                            } else {
+                                "could not copy the original to restore it from, should the write fail: " +
+                                    "${copyError.message}"
+                            }
+                            val reason = "$cause; the timestamp server was not called and the original was left " +
+                                "unchanged"
+                            logFileError(job.logFile, path, reason)
+                            fileStatuses.add(
+                                RenewFileStatus(
+                                    path = path,
+                                    status = RenewFileStatus.Status.ERROR,
+                                    message = reason.replaceFirstChar { it.uppercaseChar() },
+                                )
+                            )
+                            return@fold
+                        }
+                        unwrittenCopy = originalCopy
+
                         extendDocumentUseCase(
                             ArchivingParameters(
                                 inputBytes = inputBytes,
@@ -880,26 +915,7 @@ class RenewBatchUseCase(
                                 val newSeal = sealed?.assessment
                                     ?: renewedAssessment.takeIf { targetLevel == SignatureLevel.PADES_BASELINE_LTA }
                                 val bornDue = newSeal?.let { bornDueWarning(it, tsaUrl, job.renewalBufferDays) }
-                                val copied = runCatching { writeBackup(file, inputBytes) }
-                                val originalCopy = copied.getOrElse { copyError ->
-                                    totalErrors++
-                                    jobErrors++
-                                    val reason = if (job.backupRetention > 0) {
-                                        "backup failed: ${copyError.message}"
-                                    } else {
-                                        "could not copy the original to restore it from, should the write " +
-                                            "fail, so it was left unchanged: ${copyError.message}"
-                                    }
-                                    logFileError(job.logFile, path, reason)
-                                    fileStatuses.add(
-                                        RenewFileStatus(
-                                            path = path,
-                                            status = RenewFileStatus.Status.ERROR,
-                                            message = reason.replaceFirstChar { it.uppercaseChar() },
-                                        )
-                                    )
-                                    return@fold
-                                }
+                                unwrittenCopy = null
                                 val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
                                     .exceptionOrNull()
                                 if (writeError != null) {
@@ -976,6 +992,12 @@ class RenewBatchUseCase(
                             message = reason,
                         )
                     )
+                } finally {
+                    unwrittenCopy?.let { copy ->
+                        runCatching { copy.toPath().deleteIfExists() }
+                            .onFailure { logger.warn(it) { "Could not delete the copy $copy" } }
+                    }
+                    unwrittenCopy = null
                 }
             }
 
@@ -1425,12 +1447,13 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Write a timestamped copy of [originalBytes] beside [file] as `<name>.<utc>.bak` before the renewed
-     * bytes are written, so a renewal can be rolled back: a backup the job keeps, or, in a job that keeps
-     * none, a copy deleted once the write has succeeded, as a write in place that fails part way or is
-     * killed would otherwise leave nothing to restore the document from. The name embeds a UTC instant in
-     * basic ISO form (no `:`, so it is a valid filename on Windows). Written via [writeAtomically], so
-     * the copy is always complete or absent.
+     * Write a timestamped copy of [originalBytes] beside [file] as `<name>.<utc>.bak` before the timestamp
+     * server is called for it, so that a copy that cannot be written, as on a full disk, costs no
+     * timestamp, and a renewal can be rolled back: a backup the job keeps, or, in a job that keeps none, a
+     * copy deleted once the write has succeeded, as a write in place that fails part way or is killed
+     * would otherwise leave nothing to restore the document from. The name embeds a UTC instant in basic
+     * ISO form (no `:`, so it is a valid filename on Windows). Written via [writeAtomically], so the copy
+     * is always complete or absent.
      *
      * @param file The document about to be renewed.
      * @param originalBytes The pre-renewal content to preserve.
