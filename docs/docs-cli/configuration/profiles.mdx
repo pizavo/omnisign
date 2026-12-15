@@ -126,9 +126,11 @@ omnisign config profile import university.zip --name university-backup
 The file must hold a single profile, as `config profile export` writes it. The global settings,
 a full configuration or a file with no OmniSign configuration is refused with an error that says
 what it holds, and so is a profile that disables its own hash or encryption algorithm override;
-nothing changes. The certificates an archive lists for the profile it holds are restored into the
-imported profile; any it lists for the global settings or for another profile are left out. An
-archive that unpacks to more than 64 MiB is refused.
+nothing changes. The certificates an archive lists for the profile it holds replace the trusted
+certificates of the profile it is imported as, as `config import` replaces them. Any it lists for
+the global settings or for another profile are left out, and the trusted certificates of the global
+settings and of your other profiles stay as they are. An archive that unpacks to more than 64 MiB
+is refused.
 
 A legacy plain profile file from a version that kept trusted certificates inside the configuration
 has them moved into the trust store as the trusted certificates of the profile, under the name it is

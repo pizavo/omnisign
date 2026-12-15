@@ -97,7 +97,22 @@ class ExportImportConfigUseCase(
 	 * @param format Format of the supplied text.
 	 * @return Unit on success or an error.
 	 */
-	suspend fun importApp(text: String, format: ConfigFormat): OperationResult<Unit> {
+	suspend fun importApp(text: String, format: ConfigFormat): OperationResult<Unit> =
+		importAppMovingTrust(text, format).map { }
+
+	/**
+	 * Import and replace the entire application configuration from serialized text, as [importApp]
+	 * does, for an archive import, which then replaces the trust of every scope.
+	 *
+	 * @param text Serialized configuration text.
+	 * @param format Format of the supplied text.
+	 * @return The scope and the fingerprint of each certificate the configuration carried inline and the
+	 *   import moved into the [TrustStore], which such an import keeps; or an error.
+	 */
+	internal suspend fun importAppMovingTrust(
+		text: String,
+		format: ConfigFormat,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
 		val config = serializer.deserializeApp(text).getOrElse { return it.left() }
@@ -111,14 +126,16 @@ class ExportImportConfigUseCase(
 		if (!stored.containsAll(imported)) {
 			trustStore.clearOrphanedProfileScopes(stored).getOrElse { return it.left() }
 		}
-		storeInline(inline).getOrElse { return it.left() }
+		val moved = storeInline(inline).getOrElse { return it.left() }
 		val withoutInline = config.copy(
 			global = config.global.withoutInline(),
 			profiles = config.profiles.mapValues { (_, profile) -> profile.withoutInline() },
 		)
 		configRepository.saveConfig(withoutInline).getOrElse { return it.left() }
-		if (imported.containsAll(stored)) return Unit.right()
-		return trustStore.clearOrphanedProfileScopes(imported)
+		if (!imported.containsAll(stored)) {
+			trustStore.clearOrphanedProfileScopes(imported).getOrElse { return it.left() }
+		}
+		return moved.right()
 	}
 	
 	/**
@@ -153,7 +170,22 @@ class ExportImportConfigUseCase(
 	 * @param format Format of the supplied text.
 	 * @return Unit on success or an error.
 	 */
-	suspend fun importGlobal(text: String, format: ConfigFormat): OperationResult<Unit> {
+	suspend fun importGlobal(text: String, format: ConfigFormat): OperationResult<Unit> =
+		importGlobalMovingTrust(text, format).map { }
+
+	/**
+	 * Import and replace the global configuration section from serialized text, as [importGlobal]
+	 * does, for an archive import, which then replaces the trust of the global scope.
+	 *
+	 * @param text Serialized global configuration text.
+	 * @param format Format of the supplied text.
+	 * @return The scope and the fingerprint of each certificate the global section carried inline and
+	 *   the import moved into the [TrustStore], which such an import keeps; or an error.
+	 */
+	internal suspend fun importGlobalMovingTrust(
+		text: String,
+		format: ConfigFormat,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
 		val global = serializer.deserializeGlobal(text).getOrElse { return it.left() }
@@ -161,9 +193,9 @@ class ExportImportConfigUseCase(
 		global.invalidAlgorithmDateError()?.let { return it.left() }
 		val inline = inlineCertificates(TrustScope.Global, global.validation.trustedCertificates)
 			.getOrElse { return it.left() }
-		storeInline(inline).getOrElse { return it.left() }
+		val moved = storeInline(inline).getOrElse { return it.left() }
 		val current = configRepository.getCurrentConfig()
-		return configRepository.saveConfig(current.copy(global = global.withoutInline()))
+		return configRepository.saveConfig(current.copy(global = global.withoutInline())).map { moved }
 	}
 	
 	/**
@@ -245,7 +277,24 @@ class ExportImportConfigUseCase(
 	 * @param overrideName Optional name to use instead of the profile's own.
 	 * @return The name under which the profile was saved, or an error.
 	 */
-	suspend fun saveProfile(profile: ProfileConfig, overrideName: String? = null): OperationResult<String> {
+	suspend fun saveProfile(profile: ProfileConfig, overrideName: String? = null): OperationResult<String> =
+		saveProfileMovingTrust(profile, overrideName).map { (savedName, _) -> savedName }
+
+	/**
+	 * Upsert [profile] into the stored configuration, renamed to [overrideName] when it is given, as
+	 * [saveProfile] does, for an archive import, which then replaces the trust of the scope of the name
+	 * it is saved under.
+	 *
+	 * @param profile The profile [readProfile] read.
+	 * @param overrideName Optional name to use instead of the profile's own.
+	 * @return The name under which the profile was saved, with the scope and the fingerprint of each
+	 *   certificate the profile carried inline and the import moved into the [TrustStore], which such an
+	 *   import keeps; or an error.
+	 */
+	internal suspend fun saveProfileMovingTrust(
+		profile: ProfileConfig,
+		overrideName: String?,
+	): OperationResult<Pair<String, Set<Pair<TrustScope, String>>>> {
 		val finalProfile = if (overrideName != null) profile.copy(name = overrideName) else profile
 		finalProfile.disabledOverrideError()?.let { return it.left() }
 		finalProfile.invalidAlgorithmDateError()?.let { return it.left() }
@@ -258,11 +307,11 @@ class ExportImportConfigUseCase(
 		if (finalProfile.name !in owned) {
 			trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
 		}
-		storeInline(inline).getOrElse { return it.left() }
+		val moved = storeInline(inline).getOrElse { return it.left() }
 		val updated = current.copy(
 			profiles = current.profiles + (finalProfile.name to finalProfile.withoutInline())
 		)
-		return configRepository.saveConfig(updated).map { finalProfile.name }
+		return configRepository.saveConfig(updated).map { finalProfile.name to moved }
 	}
 
 	/**
@@ -319,15 +368,19 @@ class ExportImportConfigUseCase(
 	 * Add [certificates] to the [TrustStore], each to its own scope with its own trust role, recording
 	 * [INLINE_SOURCE] as where it came from.
 	 *
-	 * @return Unit once all are stored, or the error of the first the store did not take, with those
-	 *   before it stored.
+	 * @return The scope and the fingerprint the store gives each certificate once all are stored, or the
+	 *   error of the first the store did not take, with those before it stored.
 	 */
-	private suspend fun storeInline(certificates: List<InlineCertificate>): OperationResult<Unit> {
+	private suspend fun storeInline(
+		certificates: List<InlineCertificate>,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
+		val stored = mutableSetOf<Pair<TrustScope, String>>()
 		for (certificate in certificates) {
-			trustStore.add(certificate.scope, certificate.der, certificate.type, source = INLINE_SOURCE)
+			val added = trustStore.add(certificate.scope, certificate.der, certificate.type, source = INLINE_SOURCE)
 				.getOrElse { return it.left() }
+			stored += certificate.scope to added.fingerprint
 		}
-		return Unit.right()
+		return stored.right()
 	}
 
 	/**

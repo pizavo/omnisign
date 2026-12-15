@@ -59,7 +59,8 @@ import kotlin.time.Instant
  * default or override it carries is among the algorithms the same layer disables, or when it holds an
  * algorithm constraint date that is not in the form `YYYY-MM-DD`. An import that adds a
  * profile drops every trust scope no profile owns before it saves, one that drops a profile drops its
- * scope once it has saved, and one that keeps the stored profiles leaves the trust store alone. An
+ * scope once it has saved, returning the error when it cannot, and one that keeps the stored profiles
+ * leaves the trust store alone. An
  * import that cannot read the stored configuration drops no scope. A profile stored under a key other
  * than its name keeps both scopes, whether a whole configuration or another profile is imported, and one
  * that an import renames does not inherit a leftover scope of its new name.
@@ -470,6 +471,22 @@ class ExportImportConfigUseCaseTest : FunSpec({
 			.shouldBeLeft() shouldBe failure
 
 		coVerify(exactly = 0) { store.clearProfileScope(any()) }
+	}
+
+	test("importApp returns the error of dropping the trust scope of a profile it leaves out, with the configuration saved") {
+		val repository: ConfigRepository = mockk()
+		val failure = TrustStoreError.operationFailed(details = "index not writable")
+		val store = storeWithScopes("p1", "p2")
+		coEvery { store.clearProfileScope("p2") } returns failure.left()
+		coEvery { repository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))).right()
+		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		val serialized = jsonSerializer.serializeApp(baseConfig).shouldBeRight()
+
+		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 1) { repository.saveConfig(match { "p2" !in it.profiles }) }
 	}
 
 	test("importProfile under a new name drops every trust scope no profile owns before it saves, and under a stored name leaves the trust store alone") {
