@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.config
 import com.fasterxml.jackson.annotation.JsonProperty
 import cz.pizavo.omnisign.data.serializer.SensitiveJacksonSerializer
 import cz.pizavo.omnisign.data.serializer.configYamlMapperBuilder
+import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -99,7 +100,8 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 *   is present, or an algorithm date is not in the form `YYYY-MM-DD`. [IllegalStateException]
 	 *   if a value references an unset environment variable. [IllegalArgumentException] too if the
 	 *   file, or a profile file it names, holds no configuration: it is empty, or holds only
-	 *   comments, a `---` marker, `~` or `null`. Jackson throws on a malformed
+	 *   comments, a `---` marker, `~` or `null`, or when either holds a YAML alias, which
+	 *   [refuseYamlAliases] refuses. Jackson throws on a malformed
 	 *   document, an unknown key, or a key given twice in one mapping of the document or of a
 	 *   profile file.
 	 */
@@ -117,7 +119,7 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 				"signing.yml path or remove signingConfigFile from server.yml."
 		}
 		logger.info { "Loading signing configuration from ${file.absolutePath}" }
-		val signingConfig = parse(file, SigningConfig::class.java) {
+		val signingConfig = parse(file, SigningConfig::class.java, "signingConfigFile '$path'") {
 			"signingConfigFile '$path' holds no configuration: it is empty, or holds only comments, " +
 				"`---`, `~` or `null`. Write the signing policy in it, or remove signingConfigFile from server.yml."
 		}
@@ -132,14 +134,17 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * values (so YAML comments, already discarded by the parser, are never substituted); the
 	 * tree is then bound to [type] under the strict mapper.
 	 *
+	 * @param source How the message that refuses a YAML alias in [file] names it.
 	 * @param emptyMessage The message that refuses a document holding no configuration.
 	 * @throws IllegalArgumentException with [emptyMessage] when the document holds no configuration:
 	 *   it is empty, or holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no
-	 *   object at all.
+	 *   object at all; and when it holds a YAML alias, which [refuseYamlAliases] refuses.
 	 */
-	private fun <T> parse(file: File, type: Class<T>, emptyMessage: () -> String): T {
+	private fun <T> parse(file: File, type: Class<T>, source: String, emptyMessage: () -> String): T {
 		val mapper = mapperFor(file)
-		val tree = mapper.readTree(file.readText(Charsets.UTF_8))
+		val text = file.readText(Charsets.UTF_8)
+		mapper.refuseYamlAliases(text, source)
+		val tree = mapper.readTree(text)
 		require(tree != null && !tree.isNull && !tree.isMissingNode, emptyMessage)
 		substituteTreeValues(tree, env)
 		return mapper.treeToValue(tree, type)
@@ -267,7 +272,8 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * Parse a single bare [ProfileConfig] from [file], choosing the mapper by extension and
 	 * expanding environment placeholders in its values.
 	 */
-	private fun parseProfile(file: File): ProfileConfig = parse(file, ProfileConfig::class.java) {
+	private fun parseProfile(file: File): ProfileConfig =
+		parse(file, ProfileConfig::class.java, "Profile file '${file.path}'") {
 		"Profile file '${file.path}' holds no profile: it is empty, or holds only comments, `---`, " +
 			"`~` or `null`. Write a profile in it, or remove it."
 	}

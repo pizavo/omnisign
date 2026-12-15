@@ -50,9 +50,10 @@ import java.net.http.HttpResponse as JdkHttpResponse
  * names and texts outside ASCII as `\uXXXX` escapes, which Netty sends unchanged, and that a JSON
  * parser reads the header back as the result's metadata, letters such as ř and š included. A keyed
  * warning carries its English beside its key, so a web app built without that key can show it, and
- * a timestamped document's header says whether its revocation data could not be refreshed.
+ * a timestamped document's header says whether its revocation data could not be refreshed and
+ * whether the level it reached could not be read back.
  *
- * The first four tests run the routes on Ktor's test engine, which passes a header on as a string.
+ * The first five tests run the routes on Ktor's test engine, which passes a header on as a string.
  * The last signs on Netty, which writes a header one byte per character and turns each character
  * above U+00FF into `?`, and reads the answer with the JDK's HTTP client.
  */
@@ -96,6 +97,7 @@ class ResultHeaderTest : FunSpec({
 			outputName = "přihláška.pdf",
 			newSignatureLevel = "PAdES-BASELINE-T",
 			annotatedWarnings = warnings,
+			achievedLevel = SignatureLevel.PADES_BASELINE_T,
 		).right()
 	}
 
@@ -166,6 +168,7 @@ class ResultHeaderTest : FunSpec({
 			outputBytes = "%PDF-extended".encodeToByteArray(),
 			outputName = "prihlaska.pdf",
 			newSignatureLevel = "PADES_BASELINE_LT",
+			achievedLevel = SignatureLevel.PADES_BASELINE_LT,
 			revocationNotRefreshed = true,
 		).right()
 
@@ -174,6 +177,25 @@ class ResultHeaderTest : FunSpec({
 			json.decodeFromString<TimestampResultMeta>(asciiResultHeader(response)) shouldBe TimestampResultMeta(
 				newLevel = "PADES_BASELINE_LT",
 				revocationNotRefreshed = true,
+			)
+		}
+	}
+
+	test("a timestamped document's result header says when the level it reached could not be read back") {
+		coEvery {
+			archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+		} returns ArchivingResult(
+			outputBytes = "%PDF-extended".encodeToByteArray(),
+			outputName = "prihlaska.pdf",
+			newSignatureLevel = "PADES_BASELINE_LTA",
+			achievedLevel = null,
+		).right()
+
+		post("/api/v1/timestamp", mapOf("targetLevel" to "PADES_BASELINE_LTA")) { response ->
+			response.status shouldBe HttpStatusCode.OK
+			json.decodeFromString<TimestampResultMeta>(asciiResultHeader(response)) shouldBe TimestampResultMeta(
+				newLevel = "PADES_BASELINE_LTA",
+				achievedLevelUnknown = true,
 			)
 		}
 	}

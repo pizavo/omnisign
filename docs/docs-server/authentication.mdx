@@ -27,7 +27,7 @@ auth:
     algorithm: HS512          # HS256 | HS384 | HS512 (HMAC). The planned RS*/ES* are refused.
     issuer: omnisign
     audience: omnisign-api
-    tokenExpirySeconds: 3600         # access-token TTL; the default is 300 (5 min)
+    tokenExpirySeconds: 300          # default: 5 min; raise only for clients that cannot refresh
     refreshTokenLifetimeSeconds: 2592000   # default: 30 days
     maxSessionSeconds: 28800         # default: 8 h from the original SSO login
   providers:

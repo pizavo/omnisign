@@ -13,6 +13,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import tools.jackson.databind.DatabindException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
@@ -22,7 +23,7 @@ import kotlin.io.path.createTempDirectory
 /**
  * Verifies [SigningConfigLoader] parsing, env-var substitution, profile-source folding
  * (inline / files / directories), and the fail-fast contract on misconfiguration, a key given
- * twice in one mapping of the policy or of a profile file among it.
+ * twice in one mapping of the policy or of a profile file and a YAML alias in either among it.
  *
  * YAML fixtures are written column-aligned at the left margin so their literal indentation
  * is the YAML structure, independent of the surrounding Kotlin indentation.
@@ -252,6 +253,37 @@ global:
 		val config = loader.load(file.absolutePath)
 		config.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA256
 		config.profiles.keys shouldContainExactlyInAnyOrder setOf("fast", "archival")
+	}
+
+	test("load refuses a YAML alias, which it would read as its anchor's name, naming the file and where it stands") {
+		val file = newDir().put("signing.yml", """
+global:
+  timestampServer: &tsa
+    url: "http://tsa.example.org/tsr"
+profiles:
+  inline:
+    - name: archival
+      timestampServer: *tsa
+""")
+		val message = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }.message
+
+		message.shouldNotBeNull()
+		message shouldContain "signingConfigFile '${file.absolutePath}' uses the YAML alias *tsa at line 8, column 24."
+	}
+
+	test("load refuses a YAML alias in a profile file, naming that file") {
+		val dir = newDir()
+		dir.put("profiles/archival.yml", "name: &name archival\ndescription: *name\n")
+		val file = dir.put("signing.yml", """
+profiles:
+  files:
+    - profiles/archival.yml
+""")
+		val message = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }.message
+
+		message.shouldNotBeNull()
+		message shouldStartWith "Profile file '"
+		message shouldContain "archival.yml' uses the YAML alias *name at line 2, column 14."
 	}
 
 	test("load reads a tilde TSA password as no password rather than the password ~") {

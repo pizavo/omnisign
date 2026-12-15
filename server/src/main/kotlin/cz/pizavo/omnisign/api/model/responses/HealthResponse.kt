@@ -7,7 +7,8 @@ import kotlinx.serialization.Serializable
  * Health check response.
  *
  * @property status Always `"ok"` when the server is running.
- * @property version Application version string.
+ * @property version The version the server's JAR was built as, which a release build sets, or `dev`
+ *   when the server runs from compiled classes rather than a JAR.
  * @property organizationName Optional deploy-time branding label of the operator running this
  *   server, set via the server's `organizationName` config; `null` when unset. Lets a monitoring probe
  *   or bare API caller identify which deployment answered.

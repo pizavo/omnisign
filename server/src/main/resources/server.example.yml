@@ -71,6 +71,8 @@ development: false
 #   OMNISIGN_OIDC_<NAME>_CLIENT_SECRET        — per-OIDC-provider client_secret
 #                                                (<NAME> = the provider's `name` field uppercased
 #                                                with non-alphanumerics → `_`)
+#   OMNISIGN_OAUTH_NONCE_SECRET               — OAuth2 `state` signing key; the one secret that
+#                                                YAML references, in auth.oauthStateSecret below
 # On Linux and macOS, any secret — these, the TLS and signing keystore passwords below,
 # and an OMNISIGN_ name referenced as ${...} — may instead be kept in a file: set the
 # variable's name followed by _FILE to its path (OMNISIGN_JWT_SECRET_FILE=/run/secrets/jwt),
@@ -87,6 +89,11 @@ development: false
 #   # authentication is off as without this block: the API is open, and the providers
 #   # below are neither contacted nor offered for sign-in.
 #   enabled: true
+#   # HMAC key with which the server signs the OAuth2 `state` parameter, so that it accepts a
+#   # login only if it started that login itself. Required with any provider, and at least
+#   # 64 bytes: generate it with `openssl rand -base64 64` and pass it in
+#   # OMNISIGN_OAUTH_NONCE_SECRET. The server refuses to start without it.
+#   oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"
 #   session:
 #     # algorithm: HS512   # default; options: HS256, HS384, HS512 (HMAC, single-server deployments)
 #     #                    #          RS256, RS384, RS512 (RSA — planned, not yet implemented)
@@ -96,7 +103,12 @@ development: false
 #     # (e.g., multi-instance or third-party integrations). See JwtAlgorithmType KDoc.
 #     issuer: omnisign
 #     audience: omnisign-api
-#     tokenExpirySeconds: 3600
+#     # Access tokens last 5 minutes by default, and the web app renews them with its refresh
+#     # token. Raise this only for an API client that cannot refresh: a stolen access token
+#     # stays usable until it expires.
+#     tokenExpirySeconds: 300                # default
+#     refreshTokenLifetimeSeconds: 2592000   # default: 30 days
+#     maxSessionSeconds: 28800               # default: 8 hours from the sign-in at the identity provider
 #     # HMAC signing secret resolved from OMNISIGN_JWT_SECRET (required when auth.enabled: true).
 #
 #   # Return URLs the OmniSign web app may be handed back to after a browser login.

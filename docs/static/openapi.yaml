@@ -1255,7 +1255,9 @@ components:
           example: ok
         version:
           type: string
-          description: Application version string (`dev` when unset).
+          description: >
+            The version the server's JAR was built as, such as `2.1.0` for that release, or `dev`
+            when the server runs from compiled classes rather than a JAR.
         organizationName:
           type: [string, 'null']
           description: Operator branding label, when configured.
@@ -1406,6 +1408,11 @@ components:
             Whether the revocation data the extension embedded still does not postdate the
             signature it has to cover, so the run obtained nothing the document did not already
             have, though the document keeps its level.
+        achievedLevelUnknown:
+          type: boolean
+          description: >
+            Whether the level the returned document reached could not be read back from it, so
+            that `newLevel` only repeats the requested level. Absent, it reads as false.
 
     DocumentTimestampInfo:
       type: object

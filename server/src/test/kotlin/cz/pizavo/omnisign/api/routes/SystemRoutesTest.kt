@@ -258,6 +258,22 @@ class SystemRoutesTest : FunSpec({
         }
     }
 
+    test("GET /api/v1/health reports dev when run from compiled classes, not the version of Ktor's JAR") {
+        testApplication {
+            application {
+                module(
+                    ServerConfig(
+                        listen = ListenConfig(host = "127.0.0.1"),
+                        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                        cors = CorsConfig(allowedOrigins = listOf("*")),
+                    ),
+                )
+            }
+            val body = json.decodeFromString<HealthResponse>(client.get("/api/v1/health").bodyAsText())
+            body.version shouldBe "dev"
+        }
+    }
+
     test("GET /api/v1/health surfaces the configured operator organization name") {
         testApplication {
             application { module(ServerConfig(listen = ListenConfig(host = "127.0.0.1"), organizationName = "Microsoft", operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)), cors = CorsConfig(allowedOrigins = listOf("*")))) }

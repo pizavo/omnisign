@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.config
 
 import cz.pizavo.omnisign.data.serializer.SensitiveJacksonSerializer
 import cz.pizavo.omnisign.data.serializer.configYamlMapperBuilder
+import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.github.oshai.kotlinlogging.KotlinLogging
 import tools.jackson.databind.DeserializationFeature
@@ -88,7 +89,8 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 	 *
 	 * @param path Optional explicit path to the YAML file.
 	 * @return Parsed [ServerConfig], or a default instance when no config file is found.
-	 * @throws IllegalArgumentException when the file found holds no configuration, as [bind] tells.
+	 * @throws IllegalArgumentException when the file found holds no configuration, or a YAML alias,
+	 *   as [bind] tells.
 	 */
 	fun load(path: String? = null): ServerConfig {
 		val file = resolveFile(path)
@@ -152,9 +154,11 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 	 *
 	 * @param source What [yaml] was read from, named at the start of the message that refuses it.
 	 * @throws IllegalArgumentException when the document holds no configuration: it is empty, or
-	 *   holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no object at all.
+	 *   holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no object at all;
+	 *   and when it holds a YAML alias, which [refuseYamlAliases] refuses.
 	 */
 	private fun bind(yaml: String, source: String): ServerConfig {
+		mapper.refuseYamlAliases(yaml, source)
 		val tree = mapper.readTree(yaml)
 		require(tree != null && !tree.isNull && !tree.isMissingNode) {
 			"$source holds no configuration: it is empty, or holds only comments, `---`, `~` or " +

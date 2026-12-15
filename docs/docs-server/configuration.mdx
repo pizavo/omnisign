@@ -37,7 +37,9 @@ Four parsing rules protect you from silent misconfiguration:
   booleans, and `yes`, `no`, `on`, or `off` on a boolean key fails startup. `~` and an empty value mean
   null, which a number or boolean key refuses rather than reading as `0` or `false`: a blank `port:`
   cannot bind a random port. A second document after `---` also fails startup rather than being
-  ignored.
+  ignored, and so does an alias (`*name`), in a merge key (`<<: *name`) too: the parser would read
+  the anchor's name in place of the value the anchor marks, so write the value out wherever it is
+  needed.
 - **`${VAR}` substitution** — any string *value* may reference an environment variable as `${NAME}`
   (`[A-Z_][A-Z0-9_]*`), expanded at load. Keys and comments are never substituted; a referenced-but-
   unset variable fails startup. Use this for non-secret values like an external URL — and for

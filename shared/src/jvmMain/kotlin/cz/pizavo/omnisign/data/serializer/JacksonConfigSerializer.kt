@@ -126,6 +126,9 @@ abstract class JacksonConfigSerializer(
 	 * null would break the import later, when it saved the configuration or merged the section into
 	 * it, so it fails here like any other document that cannot be read.
 	 *
+	 * A YAML document that holds an alias fails as well, as [refuseYamlAliases] explains: the alias
+	 * would be bound as the name of its anchor.
+	 *
 	 * @param text The serialized configuration.
 	 * @param type The class to bind [text] to.
 	 * @param expected The kind of configuration [type] holds.
@@ -134,7 +137,10 @@ abstract class JacksonConfigSerializer(
 	 *   be read or holds only null.
 	 */
 	private fun <T : Any> deserialize(text: String, type: Class<T>, expected: ConfigDocumentKind): OperationResult<T> {
-		val document = runCatching { mapper.readTree(text) }.getOrElse { return deserializeError(it).left() }
+		val document = runCatching {
+			mapper.refuseYamlAliases(text, "The document")
+			mapper.readTree(text)
+		}.getOrElse { return deserializeError(it).left() }
 		if (document is ObjectNode) {
 			val found = kindOf(document).getOrElse { details ->
 				return ConfigurationError.documentKindMismatch(expected, null, details).left()

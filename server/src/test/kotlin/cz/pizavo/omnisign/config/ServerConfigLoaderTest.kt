@@ -486,6 +486,25 @@ class ServerConfigLoaderTest : FunSpec({
 		}
 	}
 
+	test("load refuses a YAML alias, which it would read as its anchor's name, naming the file and where it stands") {
+		val file = File.createTempFile("server-alias-", ".yml")
+		file.deleteOnExit()
+		file.writeText("listen:\n  host: &bind 127.0.0.1\nproxy:\n  enabled: true\n  trusted: [*bind]\n")
+
+		val message = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }.message
+
+		message.shouldNotBeNull()
+		message shouldContain
+			"The server configuration file ${file.absolutePath} uses the YAML alias *bind at line 5, column 13."
+	}
+
+	test("an anchor that no alias refers to reads as the value it marks") {
+		val config = loader.loadFromString("listen: &listen\n  host: &host 0.0.0.0\n  port: 18090\n")
+
+		config.listen.host shouldBe "0.0.0.0"
+		config.listen.port shouldBe 18090
+	}
+
 	test("a config file that holds no configuration fails rather than start on the defaults, naming the file") {
 		val file = File.createTempFile("server-empty-", ".yml")
 		file.deleteOnExit()

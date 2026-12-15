@@ -50,17 +50,23 @@ internal const val HEALTH_PATH: String = "/api/v1/health"
  * `organizationName` (from [ServerConfig.organizationName]) and the fixed `poweredBy` OmniSign
  * attribution. The label is normalized (blank → absent) once here and shared by both routes so the
  * two can never drift, letting an API-only deployment surface its identity without a web frontend.
+ *
+ * The health response's `version` is the `Implementation-Version` that the build writes into the
+ * manifest of the server's JAR, read through a class of OmniSign's own: the handler's receiver is
+ * Ktor's, whose package would report Ktor's version wherever the libraries keep their own JARs.
+ * The server reports `dev` when it runs from compiled classes, as under `gradlew :server:run`.
  */
 fun Route.systemRoutes() {
 	val serverConfig by inject<ServerConfig>()
 	val configRepository by inject<ConfigRepository>()
 	val creditsReader by inject<ThirdPartyCreditsReader>()
 	val organizationName = serverConfig.organizationName?.takeIf { it.isNotBlank() }
+	val version = HealthResponse::class.java.`package`?.implementationVersion ?: "dev"
 
 	get(HEALTH_PATH) {
 		call.respond(
 			HealthResponse(
-				version = javaClass.`package`?.implementationVersion ?: "dev",
+				version = version,
 				organizationName = organizationName,
 			),
 		)

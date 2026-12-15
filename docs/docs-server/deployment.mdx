@@ -61,11 +61,14 @@ the PKCS#11 drop folder `pkcs11` in `.config/omnisign`, and the trusted-list cac
 `.cache/omnisign`) — and sets
 `OMNISIGN_SERVER_CONFIG=/app/config/server.yml`. It runs as the non-root user `omnisign`, so every
 mounted directory must be readable by that user, and `/app/trusted-certs` and `/app/data` must be
-writable by it. Mount all three, and pass every secret with `-e`, or in a file as shown below:
+writable by it. Mount all three, and pass every secret with `-e`, or in a file as shown below. The
+examples assume a reverse proxy on the host that terminates TLS;
+[Listen address](#container-listen-address) says what `server.yml` needs for that, and for TLS in
+the server itself.
 
 ```bash
 docker run -d --name omnisign-server \
-  -p 18080:18080 \
+  -p 127.0.0.1:18080:18080 \
   -v "$(pwd)/config:/app/config" \
   -v omnisign-trusted-certs:/app/trusted-certs \
   -v omnisign-data:/app/data \
@@ -91,7 +94,7 @@ sudo chown -R <uid> /etc/omnisign/secrets
 sudo chmod -R u=rwX,go= /etc/omnisign/secrets     # directory 700, files 600
 
 docker run -d --name omnisign-server \
-  -p 18080:18080 \
+  -p 127.0.0.1:18080:18080 \
   -v "$(pwd)/config:/app/config" \
   -v omnisign-trusted-certs:/app/trusted-certs \
   -v omnisign-data:/app/data \
@@ -108,16 +111,57 @@ A secret that Docker swarm, Docker Compose or Kubernetes mounts needs its owner 
 
 Inside `server.yml`, point `signingConfigFile` at `/app/config/signing.yml`. Leave `trustStoreDir`
 unset — the default relative `trusted-certs` resolves to the image's `/app/trusted-certs` volume, so
-the reconciled store persists with no config change. Add `-p 18443:18443` when terminating TLS
-in-process: port 18080 then redirects every request to HTTPS on 18443, except `/api/v1/health`,
-which the image's `HEALTHCHECK` probes at `http://localhost:18080`. The redirect names the port the
-server itself listens on for TLS, so publish 18443 under the same number, or put a
-[reverse proxy](#reverse-proxy) in front.
+the reconciled store persists with no config change.
 
 If the server signs from a [file keystore](configuration#operations) rather than a PKCS#11 token,
 place the `.p12` on the mounted volume, point `operations.signingKeystorePath` at it, and pass its
 password with `-e OMNISIGN_SIGNING_KEYSTORE_PASSWORD="…"`, or in the file that
 `OMNISIGN_SIGNING_KEYSTORE_PASSWORD_FILE` names.
+
+### Listen address {/* #container-listen-address */}
+
+Inside the container, the server must listen on all interfaces: `-p` forwards connections to the
+container's network interface, never to its loopback. With the default `listen.host: 127.0.0.1` the
+published port reaches nothing, though the image's health check, which probes from inside the
+container, still passes. A server that listens beyond loopback starts only with `tls:` or with
+`proxy.enabled: true` (see [Security → Transport security](security#transport-security)).
+
+Behind a reverse proxy on the host, as in the examples above, publish the port on the host's
+loopback only (`-p 127.0.0.1:18080:18080`), so that nothing reaches the plain-HTTP API around the
+proxy, and trust the address the proxy's connections arrive from. That is the gateway of the
+container's Docker network, not `127.0.0.1`, because Docker forwards each connection into the
+container from there. A server that trusts `127.0.0.1` ignores `X-Forwarded-For` and counts every
+request against the gateway's address, so all users share one rate-limit quota: by default, 20
+requests a minute to sign in or renew a session, and 200 to the rest of the API.
+
+```yaml
+# /app/config/server.yml
+listen:
+  host: 0.0.0.0
+proxy:
+  enabled: true
+  trusted: ["172.17.0.1/32"]   # the gateway of Docker's default network; see the command below
+```
+
+```bash
+docker network inspect bridge --format '{{range .IPAM.Config}}{{.Gateway}}{{end}}'
+```
+
+A container started by Docker Compose is on the project's own network instead: inspect that one. A
+proxy in another container connects from that container's address. Put both on a user-defined
+network created with `--subnet`, give the proxy a fixed address with `--ip`, trust that address, and
+publish no port of OmniSign's.
+
+When the server terminates TLS itself, publish both ports (`-p 18080:18080 -p 18443:18443`). Port
+18080 then redirects every request to HTTPS on 18443, except `/api/v1/health`, which the image's
+`HEALTHCHECK` probes at `http://localhost:18080`. The redirect names the port the server itself
+listens on for TLS, so publish 18443 under the same number.
+
+The health check always probes port 18080, so keep `listen.port` at its default inside the container
+and choose the host's port with `-p`, as in `-p 127.0.0.1:9000:18080`. A server that listens on
+another port needs a `--health-cmd` that probes it, such as
+`--health-cmd 'wget -qO- http://localhost:9000/api/v1/health || exit 1'`, or Docker reports the
+container as unhealthy.
 
 ## Bare-metal service
 
@@ -230,7 +274,9 @@ sudo systemctl enable --now omnisign-server
 The recommended production topology terminates TLS at a reverse proxy and runs OmniSign on loopback.
 Set `proxy.enabled: true` with the proxy's source IP in `proxy.trusted`, keep `listen.host:
 127.0.0.1`, and set `OMNISIGN_EXTERNAL_URL` to the public URL so OAuth2 redirect URIs are correct
-(see [Security → Reverse proxy](security#reverse-proxy)).
+(see [Security → Reverse proxy](security#reverse-proxy)). In a container, the server listens on
+`0.0.0.0` and trusts the Docker network's gateway instead, as
+[Docker → Listen address](#container-listen-address) explains.
 
 ```nginx
 server {

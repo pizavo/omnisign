@@ -24,8 +24,9 @@ A fully-commented template ships as **`signing.example.yml`** (in `server/src/ma
   instead of the second replacing the first: a second `validation:` under `global:` would otherwise
   drop the trusted certificates of the first.
 - **Values must say what they mean**, under the [same rules as `server.yml`](configuration#resolution-order):
-  a boolean key takes only `true` or `false`, a null for a number or boolean fails startup, and so does
-  a second document in the file.
+  a boolean key takes only `true` or `false`, a null for a number or boolean fails startup, and so do
+  a second document in the file and an alias (`*name`), such as one that would share a
+  `timestampServer` block between profiles.
 
 ## `global`
 

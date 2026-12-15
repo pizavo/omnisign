@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * extended PDF itself is the response body. Lives in `shared` so both the server (which
  * encodes it) and the web client (which decodes it) reference one definition.
  *
- * @property newLevel The PAdES level after timestamping/extension.
+ * @property newLevel The PAdES level after timestamping/extension, or the requested level when
+ *   [achievedLevelUnknown] holds.
  * @property annotatedWarnings Warnings enriched with the DSS identifiers of the affected
  *   certificates or timestamps. Each [AnnotatedWarning.summary] is a localizable text a client
  *   renders in the active locale (falling back to English), and the per-warning identifier set
@@ -24,6 +25,11 @@ import kotlinx.serialization.Serializable
  *   have, though the document keeps its level. Mirrors
  *   [cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationNotRefreshed] so a client can
  *   say so before it offers to save the result, as the desktop app does.
+ * @property achievedLevelUnknown Whether the level the returned document reached could not be read
+ *   back from it, so that [newLevel] only repeats the requested level. Mirrors a `null`
+ *   [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel], so a client can refuse to
+ *   act on an unconfirmed result rather than take [newLevel] for the level reached. A header without
+ *   it, as a server older than this field sends, reads as a confirmed level.
  */
 @Serializable
 data class TimestampResultMeta(
@@ -31,4 +37,5 @@ data class TimestampResultMeta(
 	val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
 	val revocationDataMissing: Boolean = false,
 	val revocationNotRefreshed: Boolean = false,
+	val achievedLevelUnknown: Boolean = false,
 )

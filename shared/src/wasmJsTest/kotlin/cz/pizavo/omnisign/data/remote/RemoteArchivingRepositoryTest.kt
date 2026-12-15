@@ -64,6 +64,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		result.outputBytes.decodeToString() shouldBe "%PDF-extended"
 		result.outputName shouldBe "signed.pdf"
 		result.newSignatureLevel shouldBe "PADES_BASELINE_LTA"
+		result.achievedLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
 	}
 
 	test("reads back the letters the server writes as escapes in the metadata header") {
@@ -173,6 +174,31 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 		result.revocationNotRefreshed shouldBe true
 		result.revocationDataMissing shouldBe false
+	}
+
+	test("leaves the level reached unknown when the server could not read it back from the document") {
+		val repository = RemoteArchivingRepository(
+			mockApiClient {
+				respond(
+					content = byteArrayOf(1),
+					headers = headersOf(
+						"X-OmniSign-Result",
+						"""{"newLevel":"PADES_BASELINE_LTA","achievedLevelUnknown":true}""",
+					),
+				)
+			},
+		)
+
+		val result = repository.extendDocument(
+			ArchivingParameters(
+				inputBytes = byteArrayOf(1),
+				inputName = "a.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_LTA,
+			),
+		).shouldBeRight()
+
+		result.newSignatureLevel shouldBe "PADES_BASELINE_LTA"
+		result.achievedLevel shouldBe null
 	}
 
 	test("reads the server's revocation failure as the error the dialog offers to continue at B-T after") {

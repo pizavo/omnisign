@@ -331,6 +331,24 @@ class ConfigSerializerTest : FunSpec({
 		}
 	}
 
+	test("YAML refuses an alias, which it would read as its anchor's name, naming the alias and where it stands") {
+		val error = YamlConfigSerializer()
+			.deserializeApp("schedulerConfig:\n  runAtHour: &hour 3\nactiveProfile: *hour\n")
+			.shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.details.shouldNotBeNull() shouldContain "The document uses the YAML alias *hour at line 3, column 16."
+	}
+
+	test("YAML reads an anchor that no alias refers to as the value it marks") {
+		val config = YamlConfigSerializer()
+			.deserializeApp("activeProfile: &name work\nschedulerConfig: &scheduler\n  runAtHour: 5\n")
+			.shouldBeRight()
+
+		config.activeProfile shouldBe "work"
+		config.schedulerConfig.runAtHour shouldBe 5
+	}
+
 	test("YAML keeps a quoted tilde as text") {
 		YamlConfigSerializer().deserializeApp("activeProfile: \"~\"").shouldBeRight().activeProfile shouldBe "~"
 	}

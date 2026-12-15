@@ -48,6 +48,17 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:jvmTest :server:test :server:buildFatJar
 
+      # GET /api/v1/health reports the version in the fat JAR's manifest, so a JAR built without one
+      # would report every release as `dev`.
+      - name: Check that the fat JAR carries its version
+        if: steps.detect.outputs.relevant == 'true'
+        run: |
+          if ! unzip -p server/build/libs/server-all.jar META-INF/MANIFEST.MF | tr -d '\r' \
+            | grep -q '^Implementation-Version: [0-9]'; then
+            echo "::error::The manifest of server-all.jar carries no Implementation-Version."
+            exit 1
+          fi
+
       - name: Verify third-party notices
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew generateThirdPartyNotices -PnoticesCheck=true
