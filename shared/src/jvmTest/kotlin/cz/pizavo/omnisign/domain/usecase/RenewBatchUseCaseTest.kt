@@ -2245,6 +2245,161 @@ class RenewBatchUseCaseTest : FunSpec({
         interrupted.unrecoverablePaths shouldContainExactly listOf("/archive/lost.pdf")
     }
 
+    test("a successful run of one job among several leaves the last success and the failures since it") {
+        val dir = subDir("one-job-ok")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val config = baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-other")))),
+            )
+        )
+        val lastSuccess = Clock.System.now() - 3.days
+        val notified = Clock.System.now() - 2.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 3,
+            lastStaleNotifiedAt = notified,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
+
+        result.success shouldBe true
+        result.stalenessAlert.shouldBeNull()
+        val record = saved.last()
+        record.outcome shouldBe RenewalRunOutcome.SUCCESS
+        record.renewed shouldBe 1
+        record.lastSuccessAt shouldBe lastSuccess
+        record.failuresSinceSuccess shouldBe 3
+        record.lastStaleNotifiedAt shouldBe notified
+    }
+
+    test("a successful run of one job among several warns when no run of every job has succeeded for too long") {
+        val dir = subDir("one-job-stale")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val config = baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-stale-other")))),
+            )
+        )
+        val lastSuccess = Clock.System.now() - 30.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 29,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
+
+        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 30
+        val record = saved.last()
+        record.lastSuccessAt shouldBe lastSuccess
+        record.lastStaleNotifiedAt.shouldNotBeNull()
+        record.failuresSinceSuccess shouldBe 29
+    }
+
+    test("a run naming the only job configured counts as a run of every job") {
+        val dir = subDir("only-job")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val job = RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0)
+        val lastSuccess = Clock.System.now() - 3.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 3,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to job)))(jobName = "a").shouldNotBeNull()
+
+        val record = saved.last()
+        record.failuresSinceSuccess shouldBe 0
+        (record.lastSuccessAt.shouldNotBeNull() > lastSuccess) shouldBe true
+    }
+
+    test("runs that check none of a job's documents keep its terminal documents already reported in the record") {
+        val dirA = subDir("carry-a")
+        val dirB = subDir("carry-b")
+        dueForRenewal(File(dirA, "doc.pdf").apply { writeText("ORIGINAL") })
+        val reported = File(dirB, "expired.pdf").apply { writeText("EXPIRED") }.absolutePath
+        val jobA = RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0)
+        val jobB = RenewalJob(name = "b", globs = listOf(globDir(dirB)))
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.SUCCESS,
+            unrecoverablePaths = listOf(reported),
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to jobA, "b" to jobB)))
+
+        uc(jobName = "a")
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to jobA, "b" to jobB.copy(profile = "missing"))))()
+        saved.last().jobs.single { it.name == "b" }.errors shouldBe 1
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk on fire") }
+        val locked = RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, runRecordStore)
+        locked().shouldNotBeNull().lockError shouldBe "disk on fire"
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        coEvery { configRepository.loadConfig() } returns ConfigurationError.unreadable(configFile).left()
+        uc().shouldNotBeNull().configError.shouldNotBeNull()
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+    }
+
+    test("a terminal document reported before leaves the record once a run finds it no longer terminal") {
+        val dir = subDir("no-longer-terminal")
+        val replaced = File(dir, "replaced.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(replaced.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.SUCCESS,
+            unrecoverablePaths = listOf(replaced.absolutePath, "/archive/elsewhere.pdf"),
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
+
+        saved.last().unrecoverablePaths shouldContainExactly listOf("/archive/elsewhere.pdf")
+    }
+
+    test("a terminal document is announced once, also across a run of another job alone") {
+        val dirA = subDir("announce-a")
+        val dirB = subDir("announce-b")
+        dueForRenewal(File(dirA, "doc.pdf").apply { writeText("ORIGINAL") })
+        val expired = File(dirB, "expired.pdf").apply { writeText("EXPIRED") }
+        coEvery { archivingRepository.needsArchivalRenewal(expired.absolutePath, any(), any()) } returns
+            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 1.days).right()
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(dirB))),
+            )
+        )
+        val store = FileRenewalRunRecordStore(File(tmpDir, "announce-once.json").toPath())
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 1
+        uc(jobName = "a").shouldNotBeNull()
+        uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 0
+    }
+
     test("resolveGlobs reports an unparseable pattern instead of throwing it at the whole batch") {
         val dir = subDir("bad-glob")
         val uc = useCaseWith(baseConfig)

@@ -64,6 +64,11 @@ renewed when its timestamps age.
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
 | `--dry-run`        | Report which files need renewal without modifying any file.            |
 
+A run of one job among several (`--job`) shows in [`schedule status`](schedule#schedule-status) as the
+last run, but when it succeeds it does not move the last successful run, reset the count of
+unsuccessful runs or clear the staleness warning, as the jobs it leaves out may still be failing; only
+a successful run of every job does. A run of one job that fails counts as unsuccessful like any other.
+
 A job may decline to bring up documents that carry no long-term validation material, with
 `schedule job add --no-promote` (see [`schedule job add`](schedule#schedule-job-add-options)). Such files are
 then reported as skipped by policy, never silently ignored.
@@ -224,11 +229,13 @@ notification after the job completes:
 - **Full failure** — `"N file(s) could not be re-timestamped. Digital continuity may be at risk."`
 - **Terminal documents** — raised alongside the outcome above when a run finds documents whose
   deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
-  announced again, since the condition cannot be acted on and cannot change.
+  announced again, also after runs that did not check it, such as a run of another job alone, since
+  the condition cannot be acted on and cannot change.
 
 Two further notifications are run-wide rather than per-job, so they ignore the per-job opt-in:
 
-- **Renewal has stalled** — no run has succeeded for the configured number of days (14 by default).
+- **Renewal has stalled** — no run of every job has succeeded for the configured number of days (14
+  by default).
 - **Runs keep being interrupted** — three runs in a row were stopped before they could finish, which
   a restart or a shutdown landing on the scheduled time will do. A single interruption is not
   announced; the next run normally completes and nothing is wrong. Raised once per streak rather than

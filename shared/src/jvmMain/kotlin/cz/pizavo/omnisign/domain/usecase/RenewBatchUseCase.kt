@@ -209,7 +209,7 @@ class RenewBatchUseCase(
      *   [RenewBatchResult.configError] when the configuration could not be loaded, or `null` when the
      *   requested [jobName] does not exist. A completed run or a lock-skipped run additionally
      *   carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long without a
-     *   success.
+     *   successful run of every job.
      */
     suspend operator fun invoke(
         jobName: String? = null,
@@ -219,20 +219,20 @@ class RenewBatchUseCase(
             renewalLock.tryAcquire()
         } catch (e: Exception) {
             val result = RenewBatchResult(lockError = e.message ?: "the renewal lock could not be acquired")
-            recordRun(result, emitStaleness = false)
+            recordRun(BatchRun(result), emitStaleness = false)
             return result
         }
         if (lock == null) return RenewBatchResult(alreadyRunning = true, stalenessAlert = recordSkippedRun())
         return try {
             if (!dryRun) markRunStarted()
-            val result = runBatch(jobName, dryRun)
+            val run = runBatch(jobName, dryRun)
             when {
-                result == null -> {
+                run == null -> {
                     if (!dryRun) clearRunMarker()
                     null
                 }
-                dryRun -> result
-                else -> result.copy(stalenessAlert = recordRun(result, emitStaleness = result.configError == null))
+                dryRun -> run.result
+                else -> run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
             }
         } finally {
             lock.close()
@@ -330,10 +330,20 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Persist a [RenewalRunRecord] summarising [result], carrying the last-success timestamp forward
+     * Persist a [RenewalRunRecord] summarising [run], carrying the last-success timestamp forward
      * and counting consecutive failures since it. Never called for dry-runs or for runs skipped
      * because another run held the lock. A persistence failure is logged and otherwise ignored, so
      * status bookkeeping can never break a run.
+     *
+     * Only a successful run of every job is a success here. A run of one job among several
+     * ([BatchRun.partial]) is recorded as the last run, but when it succeeds it leaves
+     * [RenewalRunRecord.lastSuccessAt], [RenewalRunRecord.failuresSinceSuccess] and
+     * [RenewalRunRecord.lastStaleNotifiedAt] as they were, as it cannot tell whether the jobs it left
+     * out still fail; when it fails, it counts as a failure like any other run.
+     *
+     * The terminal documents the previous record holds that this run did not check
+     * ([BatchRun.assessedPaths]) are carried into the new one beside those the run found, so a
+     * document already reported is not announced again after a run that never looked at it.
      *
      * Writing this record also clears [RenewalRunRecord.runStartedAt]. An interrupted run never
      * reaches this point, so the marker [markRunStarted] set survives only when the run died.
@@ -345,14 +355,15 @@ class RenewBatchUseCase(
      * at most once per threshold window. Staleness is wall-clock time since [RenewalRunRecord.lastSuccessAt] —
      * including time the machine was off, since the renewal buffer expires in real time — yet a
      * powered-off machine never trips it, because staleness is only evaluated when a run actually
-     * executes and a successful run resets the clock. Lock-skipped runs evaluate it too, via
-     * [recordSkippedRun].
+     * executes and a successful run of every job resets the clock. Lock-skipped runs evaluate it too,
+     * via [recordSkippedRun].
      *
-     * @param result The run to record.
+     * @param run The run to record.
      * @param emitStaleness Whether to evaluate and return the staleness alert for this run.
      * @return A [StalenessAlert] when one should be shown for this run, otherwise `null`.
      */
-    private suspend fun recordRun(result: RenewBatchResult, emitStaleness: Boolean): StalenessAlert? {
+    private suspend fun recordRun(run: BatchRun, emitStaleness: Boolean): StalenessAlert? {
+        val result = run.result
         return try {
             val now = Clock.System.now()
             val previous = runRecordStore.load()
@@ -362,18 +373,26 @@ class RenewBatchUseCase(
                 else -> RenewalRunOutcome.SUCCESS
             }
             val succeeded = outcome == RenewalRunOutcome.SUCCESS
-            val lastSuccessAt = if (succeeded) now else previous?.lastSuccessAt
+            val advances = succeeded && !run.partial
+            val lastSuccessAt = if (advances) now else previous?.lastSuccessAt
             val previousNotifiedAt = previous?.lastStaleNotifiedAt
-            val staleAlert = if (!succeeded && emitStaleness) {
+            val staleAlert = if (!advances && emitStaleness) {
                 decideStaleness(now, lastSuccessAt, previousNotifiedAt)
             } else {
                 null
             }
             val nextNotifiedAt = when {
-                succeeded -> null
+                advances -> null
                 staleAlert != null -> now
                 else -> previousNotifiedAt
             }
+            val previousFailures = previous?.failuresSinceSuccess ?: 0
+            val failuresSinceSuccess = when {
+                advances -> 0
+                succeeded -> previousFailures
+                else -> previousFailures + 1
+            }
+            val carriedTerminal = previous?.unrecoverablePaths.orEmpty().filterNot { it in run.assessedPaths }
 
             val errorDetails = result.jobs.flatMap { job ->
                 job.files
@@ -398,13 +417,13 @@ class RenewBatchUseCase(
                     skipped = result.skipped,
                     errors = result.errors,
                     unrecoverable = result.unrecoverable,
-                    unrecoverablePaths = result.unrecoverablePaths,
+                    unrecoverablePaths = result.unrecoverablePaths + carriedTerminal,
                     failureReason = result.lockError ?: result.configError,
                     errorDetails = errorDetails,
                     warnings = warnings,
                     jobs = jobs,
                     lastSuccessAt = lastSuccessAt,
-                    failuresSinceSuccess = if (succeeded) 0 else (previous?.failuresSinceSuccess ?: 0) + 1,
+                    failuresSinceSuccess = failuresSinceSuccess,
                     lastStaleNotifiedAt = nextNotifiedAt,
                     runStartedAt = null,
                     consecutiveInterruptions = 0,
@@ -477,13 +496,16 @@ class RenewBatchUseCase(
 
     /**
      * Execute the configured renewal jobs while the [RenewalLock] is held; see [invoke] for the
-     * parameters and return value.
+     * parameters.
+     *
+     * @return The run's result, with what [recordRun] needs besides it, or `null` when the requested
+     *   job does not exist.
      */
-    private suspend fun runBatch(jobName: String?, dryRun: Boolean): RenewBatchResult? {
+    private suspend fun runBatch(jobName: String?, dryRun: Boolean): BatchRun? {
         val appConfig = configRepository.loadConfig().getOrElse { error ->
             val reason = error.message.removeSuffix(".") + error.details?.let { " ($it)" }.orEmpty()
             logger.error { "Renewal did not start — $reason" }
-            return RenewBatchResult(dryRun = dryRun, configError = reason)
+            return BatchRun(RenewBatchResult(dryRun = dryRun, configError = reason))
         }
 
         val jobsToRun = if (jobName != null) {
@@ -503,6 +525,7 @@ class RenewBatchUseCase(
             .getOrNull()
             .orEmpty()
         val terminalPaths = mutableListOf<String>()
+        val assessedPaths = mutableSetOf<String>()
         val jobResults = mutableListOf<RenewJobResult>()
 
         /**
@@ -618,6 +641,7 @@ class RenewBatchUseCase(
                         )
                     },
                     ifRight = { assessment ->
+                        assessedPaths += path
                         when (assessment.need) {
                             RenewalNeed.NOT_NEEDED -> {
                                 totalSkipped++
@@ -957,15 +981,19 @@ class RenewBatchUseCase(
             )
         }
 
-        return RenewBatchResult(
-            checked = totalChecked,
-            renewed = totalRenewed,
-            skipped = totalSkipped,
-            errors = totalErrors,
-            unrecoverable = totalUnrecoverable,
-            unrecoverablePaths = terminalPaths,
-            dryRun = dryRun,
-            jobs = jobResults,
+        return BatchRun(
+            result = RenewBatchResult(
+                checked = totalChecked,
+                renewed = totalRenewed,
+                skipped = totalSkipped,
+                errors = totalErrors,
+                unrecoverable = totalUnrecoverable,
+                unrecoverablePaths = terminalPaths,
+                dryRun = dryRun,
+                jobs = jobResults,
+            ),
+            assessedPaths = assessedPaths,
+            partial = jobsToRun.size < appConfig.renewalJobs.size,
         )
     }
 
@@ -1762,6 +1790,22 @@ class RenewBatchUseCase(
     internal data class ResolvedGlobs(
         val files: List<File>,
         val unreachable: List<RenewFileStatus>,
+    )
+
+    /**
+     * What a run of [runBatch] did, as [recordRun] needs it to write the run record.
+     *
+     * @property result What the run reports to its caller.
+     * @property assessedPaths The documents whose renewal check answered in this run. A terminal
+     *   document reported before that is not among them was not looked at, by a run of another job, a
+     *   job that could not run or a run that could not start, so it stays in the record.
+     * @property partial `true` when the run left configured jobs out, as a run of one job among
+     *   several does: its success says nothing about the jobs it did not run.
+     */
+    private data class BatchRun(
+        val result: RenewBatchResult,
+        val assessedPaths: Set<String> = emptySet(),
+        val partial: Boolean = false,
     )
 
     companion object {

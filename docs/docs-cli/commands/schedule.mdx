@@ -77,8 +77,10 @@ Last run: 13/08/2026 02:00 — completed with errors (checked 42, renewed 3, ski
 Renewal runs in a separate process started by the OS scheduler, so this is where you find out what it
 did. Three lines are worth knowing:
 
-- **Last successful run** — the clock the staleness warning measures against. `never` means no run has
-  ever completed cleanly.
+- **Last successful run** — when a run of every job last completed cleanly: the clock the staleness
+  warning measures against. A run of one job among several ([`renew --job`](renew#options)) shows as
+  the last run but does not move it, as the jobs it left out may still be failing. `never` means no
+  run of every job has completed cleanly yet.
 - **Last run** — its outcome and counts. `interrupted` means the run began and was killed before it
   could finish, which is what a restart landing on the scheduled time does.
 - **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
