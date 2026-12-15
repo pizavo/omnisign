@@ -1,7 +1,9 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.net.URI
+import java.security.KeyStore
 import java.util.zip.ZipFile
+import kotlin.io.path.moveTo
 
 plugins {
 	alias(libs.plugins.kotlin.multiplatform)
@@ -170,21 +172,40 @@ tasks.named<Test>("jvmTest") {
  * ```
  * ./gradlew :shared:updateLotlKeystore
  * ```
+ *
+ * The task keeps no state, so every run downloads the keystore: Gradle would otherwise take the task
+ * for up to date, and skip it, while its output file and the build logic are unchanged, though only a
+ * download can tell whether the EC has rotated its keys since the last run. The keystore is written
+ * into the task's temporary directory first and moved over the bundled one only once the download has
+ * finished and opens as a PKCS#12 keystore holding at least one certificate, under the password the
+ * app opens it with (`DssServiceFactory.OJ_KEYSTORE_PASSWORD`), so a transfer that fails part-way, or
+ * a page served in its place, leaves the bundled keystore as it was.
  */
 val updateLotlKeystore = tasks.register("updateLotlKeystore") {
 	group = "verification"
 	description = "Downloads the latest OJ keystore from the DSS demonstrations repository."
 	val keystoreTarget = layout.projectDirectory.file("src/jvmMain/resources/lotl-keystore.p12")
 	outputs.file(keystoreTarget)
+	doNotTrackState("Only a download can tell whether the upstream keystore has changed since the last run")
 	doLast {
 		val url = URI.create(
 			"https://raw.githubusercontent.com/esig/dss-demonstrations/master" +
 			"/dss-demo-webapp/src/main/resources/keystore.p12"
 		).toURL()
-		keystoreTarget.asFile.parentFile.mkdirs()
+		val download = temporaryDir.resolve("lotl-keystore.p12")
 		url.openStream().use { input ->
-			keystoreTarget.asFile.outputStream().use { output -> input.copyTo(output) }
+			download.outputStream().use { output -> input.copyTo(output) }
 		}
+		val certificates = runCatching {
+			download.inputStream().use { input ->
+				KeyStore.getInstance("PKCS12").apply { load(input, "dss-password".toCharArray()) }.size()
+			}
+		}.getOrElse {
+			throw GradleException("The file downloaded from $url does not open as the OJ keystore", it)
+		}
+		if (certificates == 0) throw GradleException("The keystore downloaded from $url holds no certificate")
+		keystoreTarget.asFile.parentFile.mkdirs()
+		download.toPath().moveTo(keystoreTarget.asFile.toPath(), overwrite = true)
 		logger.lifecycle("OJ keystore updated → ${keystoreTarget.asFile}")
 	}
 }

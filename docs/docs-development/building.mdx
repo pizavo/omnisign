@@ -232,8 +232,11 @@ full build needs a browser available, unlike every other test task. Run the JVM 
 if you do not have one; see [Testing](testing.mdx#the-browser-suites).
 
 `updateLotlKeystore` downloads the current Official Journal keystore from the DSS demonstrations
-repository into `shared/src/jvmMain/resources/lotl-keystore.p12`. Run it when the European Commission
-rotates the LOTL signing keys, and commit the result.
+repository into `shared/src/jvmMain/resources/lotl-keystore.p12`. It downloads on every run, since
+Gradle never takes it for up to date, and replaces the bundled file only once the download has
+finished and opens as a keystore under the password the app uses; otherwise it fails and leaves the
+bundled file as it was. Run it when the European Commission rotates the LOTL signing keys, and commit
+the result.
 
 `regenerateDssMessages` rebuilds the Czech or Slovak DSS message bundle against the DSS version on
 the classpath, merging the translations in the additions file; see
