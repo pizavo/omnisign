@@ -27,3 +27,12 @@ val signingCertificateOrder: Comparator<AvailableCertificateInfo> =
 	compareBy<AvailableCertificateInfo> { CertificateTrustTier.of(it.isQualified, it.isQscd).sortRank }
 		.thenByDescending { it.validTo }
 		.thenBy { commonNameOf(it.subjectDN)?.takeIf { name -> name.isNotEmpty() } ?: it.subjectDN }
+
+/**
+ * These certificates as they are offered for signing: the ones that [isSigningCapable], in
+ * [signingCertificateOrder]. Every source of certificates to sign with hands them on this way,
+ * discovery, a token unlocked on demand and a PKCS#12 file alike, so that none offers a certificate
+ * another would leave out.
+ */
+fun List<AvailableCertificateInfo>.offeredForSigning(): List<AvailableCertificateInfo> =
+	filter { it.isSigningCapable() }.sortedWith(signingCertificateOrder)

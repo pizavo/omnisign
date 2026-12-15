@@ -89,12 +89,16 @@ open class AdESPolicy {
 	
 	/**
 	 * Patch the algorithm expiration levels on every [CryptographicSuite] section exposed
-	 * by [policy] via the public [CryptographicSuite] interface.
+	 * by [policy] via the public [CryptographicSuite] interface. A level [config] leaves unset is
+	 * not written, so the policy keeps its own: a custom policy file the level it sets, and the
+	 * default ETSI policy the one in [AlgorithmConstraintsConfig.DEFAULT].
 	 *
 	 * Also applies [AlgorithmConstraintsConfig.policyUpdateDate] and
 	 * [AlgorithmConstraintsConfig.expirationDateOverrides] directly on the JAXB
 	 * `AlgoExpirationDate` object so that DSS validation honors the same dates as the
-	 * pre-signing check. How each override reaches the `Algo` entries is described at
+	 * pre-signing check. The overrides name each hash algorithm the way the policy does
+	 * ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), since DSS reads an `Algo` entry only
+	 * by its own name. How each override reaches the `Algo` entries is described at
 	 * [applyPerAlgorithmDateOverrides].
 	 *
 	 * Each date is written in the policy's own date format, as [policyDate] describes, since DSS
@@ -109,13 +113,12 @@ open class AdESPolicy {
 	) {
 		if (policy !is EtsiValidationPolicy) return
 		
-		val dssLevel = (config.expirationLevel ?: AlgorithmConstraintsConfig.DEFAULT.expirationLevel!!).toDss()
-		val dssLevelAfterUpdate = (config.expirationLevelAfterUpdate
-			?: AlgorithmConstraintsConfig.DEFAULT.expirationLevelAfterUpdate!!).toDss()
+		val dssLevel = config.expirationLevel?.toDss()
+		val dssLevelAfterUpdate = config.expirationLevelAfterUpdate?.toDss()
 		
 		collectCryptographicSuites(policy).forEach { suite ->
-			suite.algorithmsExpirationDateLevel = dssLevel
-			suite.setAlgorithmsExpirationTimeAfterPolicyUpdateLevel(dssLevelAfterUpdate)
+			dssLevel?.let { suite.algorithmsExpirationDateLevel = it }
+			dssLevelAfterUpdate?.let { suite.setAlgorithmsExpirationTimeAfterPolicyUpdateLevel(it) }
 		}
 		
 		val algoExpirationDate = policy.cryptographic?.algoExpirationDate ?: return
@@ -134,7 +137,11 @@ open class AdESPolicy {
 		}
 		
 		if (config.expirationDateOverrides.isNotEmpty()) {
-			applyPerAlgorithmDateOverrides(algoExpirationDate, config.expirationDateOverrides, format)
+			applyPerAlgorithmDateOverrides(
+				algoExpirationDate,
+				config.withPolicyAlgorithmNames().expirationDateOverrides,
+				format,
+			)
 		}
 	}
 	

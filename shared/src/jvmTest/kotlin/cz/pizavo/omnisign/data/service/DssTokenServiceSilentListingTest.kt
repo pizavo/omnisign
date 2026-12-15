@@ -1,0 +1,66 @@
+package cz.pizavo.omnisign.data.service
+
+import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.service.TokenInfo
+import cz.pizavo.omnisign.platform.PasswordCallback
+import eu.europa.esig.dss.model.DSSException
+import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+
+/**
+ * Verifies that [DssTokenService] closes a PKCS#11 token it lists without prompting, whether its keys can be read or
+ * not, so that a listing that fails, as on a stale PIN, leaves no provider or session behind; and that a token that
+ * cannot be closed then still reports why its keys could not be read. The token is a MockK
+ * [AbstractSignatureTokenConnection] that the service opens through its token factory.
+ */
+class DssTokenServiceSilentListingTest : FunSpec({
+
+	val card = TokenInfo(
+		id = "pkcs11-SILENT", name = "Card", type = TokenType.PKCS11,
+		path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
+	)
+
+	/** A token service that opens [token] for every PKCS#11 token. */
+	fun service(token: AbstractSignatureTokenConnection) = DssTokenService(
+		mockk<PasswordCallback>(),
+		openPkcs11Token = { _, _ -> token },
+	)
+
+	test("a token listed without prompting is closed once its keys are read") {
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+
+		service(token).loadCertificatesSilent(card, "1234").shouldBeRight().shouldBeEmpty()
+
+		verify(exactly = 1) { token.close() }
+	}
+
+	test("a token whose keys cannot be read without prompting is closed, and the error says why") {
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } throws DSSException("Bad password for PKCS11")
+		}
+
+		service(token).loadCertificatesSilent(card, "0000").shouldBeLeft().details shouldBe "Bad password for PKCS11"
+
+		verify(exactly = 1) { token.close() }
+	}
+
+	test("a token that cannot be closed after its keys could not be read still reports why they could not") {
+		val token = mockk<AbstractSignatureTokenConnection> {
+			every { keys } throws DSSException("Bad password for PKCS11")
+			every { close() } throws IllegalStateException("The provider could not be removed")
+		}
+
+		val error = service(token).loadCertificatesSilent(card, "0000").shouldBeLeft()
+
+		error.details shouldBe "Bad password for PKCS11"
+		error.cause?.suppressed?.map { it.message } shouldBe listOf("The provider could not be removed")
+		verify(exactly = 1) { token.close() }
+	}
+})

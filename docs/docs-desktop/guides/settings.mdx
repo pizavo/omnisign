@@ -163,6 +163,10 @@ A fourth level, **IGNORE**, skips the check silently with no message; it is inte
 in the app — so an expired algorithm is never hidden without a trace — and is reserved for config
 files (CLI / server).
 
+The defaults are the levels of the default ETSI policy. With a custom validation policy, the
+policy file's own level applies until you change it here, and a level you change replaces the
+file's.
+
 The policy update date is the day the constraints last changed: saving a change to either level
 sets it to today, as the CLI's `config set` does. Saving keeps the
 [expiration date overrides](/cli/configuration/overview#expiration-date-overrides) set with the CLI,

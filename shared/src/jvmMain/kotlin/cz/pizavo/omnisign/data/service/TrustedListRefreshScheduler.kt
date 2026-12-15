@@ -10,6 +10,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
+import kotlin.time.Duration.Companion.hours
 
 private val logger = KotlinLogging.logger {}
 
@@ -128,12 +129,18 @@ class TrustedListRefreshScheduler(
 	 * Apply the configured refresh interval and ensure every distinct trusted
 	 * source is acquired (offline-first). Shared by [run] and [refreshNow].
 	 *
+	 * The interval is raised to at least [MIN_INTERVAL_HOURS] and converted to milliseconds through
+	 * [kotlin.time.Duration], which saturates at [Long.MAX_VALUE] where multiplying the hours would
+	 * wrap round: a wrapped negative interval would run the refreshes back to back over a cache that
+	 * never expires, and a wrapped tiny one would refresh back to back. An interval too long to count
+	 * in milliseconds therefore leaves the lists without a scheduled refresh, as it asks.
+	 *
 	 * @return the resolved refresh interval in milliseconds.
 	 */
 	private suspend fun prime(): Long {
 		val appConfig = configRepository.getCurrentConfig()
 		val intervalHours = appConfig.global.trustedListRefreshIntervalHours.coerceAtLeast(MIN_INTERVAL_HOURS)
-		val intervalMillis = intervalHours * MILLIS_PER_HOUR
+		val intervalMillis = intervalHours.hours.inWholeMilliseconds
 		factory.configureTrustedListRefreshInterval(intervalMillis)
 
 		val (useEuLotl, customTls) = collectDistinctSources(appConfig)
@@ -174,7 +181,6 @@ class TrustedListRefreshScheduler(
 
 	private companion object {
 		const val MIN_INTERVAL_HOURS = 1L
-		const val MILLIS_PER_HOUR = 60L * 60L * 1000L
 
 		/** Short interval between refreshes while a source is failing to load, so a reconnect recovers fast. */
 		const val RETRY_INTERVAL_MS = 5L * 60L * 1000L

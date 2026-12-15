@@ -342,13 +342,28 @@ class DssTokenService(
 	override suspend fun requestPassword(prompt: String, title: String): String? =
 		passwordCallback.requestPassword(prompt, title)
 
+	/**
+	 * Open [tokenInfo] with [password], list the certificates of its keys, and close it again, so that
+	 * a listing never holds the token open.
+	 *
+	 * A token whose keys cannot be read, as when it refuses a stale PIN, is closed before the error is
+	 * returned. A PKCS#11 token registers its provider before it logs in, and only closing it removes
+	 * the provider and ends its session on the card, so every failed listing would otherwise leave one
+	 * of each behind until the process exits. A failure to close it then is added to the error as a
+	 * suppressed exception, as [unlock] adds it, so the error still says why the keys could not be read.
+	 */
 	private fun loadCertificatesInternal(
 		tokenInfo: TokenInfo,
 		password: String?,
 	): OperationResult<List<CertificateEntry>> {
 		return try {
 			val token = createDssToken(tokenInfo, password)
-			val certificates = token.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+			val certificates = try {
+				token.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+			} catch (e: Throwable) {
+				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
+				throw e
+			}
 			token.close()
 			certificates.right()
 		} catch (e: Exception) {

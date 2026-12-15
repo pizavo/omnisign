@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.domain.service
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -18,6 +19,8 @@ import kotlinx.datetime.plus
  * `UpdateDate` is the date the cryptographic suites in the validation policy were **last updated**.
  * - Algorithms whose expiry date is **after** `UpdateDate` → use lenient [AlgorithmConstraintsConfig.expirationLevelAfterUpdate].
  * - Algorithms whose expiry date is **before or on** `UpdateDate` → use strict [AlgorithmConstraintsConfig.expirationLevel].
+ *
+ * An override names a hash algorithm by its constant or by the name the validation policy gives it.
  */
 class AlgorithmExpirationCheckerTest : FunSpec({
 	
@@ -163,6 +166,16 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 			LocalDate(2040, 6, 15)
 	}
 	
+	test("an override names a SHA-3 algorithm by its constant or by the validation policy's name alike") {
+		for (key in listOf("SHA3_256", "SHA3-256")) {
+			withClue(key) {
+				val config = defaultConfig.copy(expirationDateOverrides = mapOf(key to "2020-01-01"))
+				checker.effectiveExpirationDate(HashAlgorithm.SHA3_256, config) shouldBe LocalDate(2020, 1, 1)
+				checker.check(HashAlgorithm.SHA3_256, config, today) shouldBe AlgorithmStatus.EXPIRED_FAIL
+			}
+		}
+	}
+
 	test("effectiveExpirationDate falls back to bundled date when no override") {
 		checker.effectiveExpirationDate(HashAlgorithm.RIPEMD160, defaultConfig) shouldBe
 			HashAlgorithm.RIPEMD160.expirationDate

@@ -186,7 +186,8 @@ data class ResolvedConfig(
 		 * same name, the higher-priority layer's entry is kept.
 		 *
 		 * [ValidationConfig.algorithmConstraints] is merged field-by-field: each nullable
-		 * severity field falls through operation → profile → global → [AlgorithmConstraintsConfig.DEFAULT].
+		 * severity field falls through operation → profile → global, and stays null when no layer
+		 * sets it, as [mergeAlgorithmConstraints] describes.
 		 * [AlgorithmConstraintsConfig.expirationDateOverrides] is merged additively so that
 		 * all three layers contribute overrides, with higher-priority layers winning on key
 		 * collisions.
@@ -289,36 +290,38 @@ data class ResolvedConfig(
 		 * Merge [AlgorithmConstraintsConfig] layers in priority order: operation > profile > global.
 		 *
 		 * Each nullable severity field falls through the layers until a non-null value is
-		 * found, with [AlgorithmConstraintsConfig.DEFAULT] as the terminal fallback so the
-		 * result always has non-null severities.
+		 * found. A severity no layer sets stays null, so that the validation policy keeps its own:
+		 * a custom policy file the one it sets, which a default filled in here would replace, and
+		 * the default ETSI policy the one in [AlgorithmConstraintsConfig.DEFAULT]. The pre-signing
+		 * check reads such a severity as the one in [AlgorithmConstraintsConfig.DEFAULT].
 		 *
 		 * [AlgorithmConstraintsConfig.policyUpdateDate] uses highest-priority-wins (the most
 		 * recently updated layer's stamp takes effect).
 		 *
 		 * [AlgorithmConstraintsConfig.expirationDateOverrides] is merged additively — global
 		 * entries are the base, profile entries override them, operation entries override those.
+		 * Each layer names its hash algorithms the way the validation policy does first
+		 * ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), so a layer overrides the date
+		 * a lower one gives an algorithm whichever spelling either uses.
 		 */
 		private fun mergeAlgorithmConstraints(
 			global: AlgorithmConstraintsConfig,
 			profile: AlgorithmConstraintsConfig?,
 			operation: AlgorithmConstraintsConfig?
 		): AlgorithmConstraintsConfig {
-			val defaults = AlgorithmConstraintsConfig.DEFAULT
 			return AlgorithmConstraintsConfig(
 				expirationLevel = operation?.expirationLevel
 					?: profile?.expirationLevel
-					?: global.expirationLevel
-					?: defaults.expirationLevel,
+					?: global.expirationLevel,
 				expirationLevelAfterUpdate = operation?.expirationLevelAfterUpdate
 					?: profile?.expirationLevelAfterUpdate
-					?: global.expirationLevelAfterUpdate
-					?: defaults.expirationLevelAfterUpdate,
+					?: global.expirationLevelAfterUpdate,
 				policyUpdateDate = operation?.policyUpdateDate
 					?: profile?.policyUpdateDate
 					?: global.policyUpdateDate,
-				expirationDateOverrides = global.expirationDateOverrides
-						+ (profile?.expirationDateOverrides ?: emptyMap())
-						+ (operation?.expirationDateOverrides ?: emptyMap())
+				expirationDateOverrides = global.withPolicyAlgorithmNames().expirationDateOverrides
+						+ (profile?.withPolicyAlgorithmNames()?.expirationDateOverrides ?: emptyMap())
+						+ (operation?.withPolicyAlgorithmNames()?.expirationDateOverrides ?: emptyMap())
 			)
 		}
 	}

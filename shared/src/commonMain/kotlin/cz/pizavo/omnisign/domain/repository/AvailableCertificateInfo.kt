@@ -40,3 +40,21 @@ data class AvailableCertificateInfo(
     val isQscd: Boolean? = null,
     val pkcs11SlotId: Long? = null,
 )
+
+/**
+ * Whether this certificate can sign a document, the test every list of certificates offered for
+ * signing applies, as [offeredForSigning] applies it.
+ *
+ * A certificate can sign when its X.509 key usage extension contains `digitalSignature` or
+ * `nonRepudiation`, or when the extension is absent **and** the certificate is not self-signed, its
+ * subject DN differing from its issuer DN. The second rule covers sources such as the Windows MY
+ * store, whose MSCAPI bridge does not expose key usage bits, and leaves out self-signed device and
+ * development certificates. A certificate whose key usage allows only encryption or key agreement
+ * cannot sign.
+ */
+fun AvailableCertificateInfo.isSigningCapable(): Boolean =
+    if (keyUsages.isNotEmpty()) {
+        keyUsages.any { it == "digitalSignature" || it == "nonRepudiation" }
+    } else {
+        subjectDN != issuerDN
+    }

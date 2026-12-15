@@ -25,7 +25,9 @@ import kotlin.time.Instant
 
 /**
  * Unit tests for [GlobalConfigEditState] computed properties and mapping, including what a save
- * keeps of the configuration it is applied to and when it stamps the policy update date.
+ * keeps of the configuration it is applied to and when it stamps the policy update date. A save
+ * leaves an algorithm expiration level the configuration does not set unset until the dialog
+ * changes it, so that a custom validation policy keeps its own.
  */
 class GlobalConfigEditStateTest : FunSpec({
 
@@ -433,9 +435,7 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		validation.checkRevocation shouldBe false
 		validation.trustedCertificates shouldBe base.validation.trustedCertificates
-		validation.algorithmConstraints shouldBe base.validation.algorithmConstraints.copy(
-			expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
-		)
+		validation.algorithmConstraints shouldBe base.validation.algorithmConstraints
 	}
 
 	test("appliedTo stamps the policy update date with today when the expiration level changes") {
@@ -466,6 +466,50 @@ class GlobalConfigEditStateTest : FunSpec({
 
 		constraints.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.INFORM
 		constraints.policyUpdateDate shouldBe "2026-11-14"
+	}
+
+	test("appliedTo keeps the levels a configuration leaves unset unset while the dialog shows them as loaded") {
+		val base = GlobalConfig()
+
+		val constraints = GlobalConfigEditState.from(base).copy(checkRevocation = false)
+			.appliedTo(base, today).validation.algorithmConstraints
+
+		constraints shouldBe AlgorithmConstraintsConfig()
+	}
+
+	test("appliedTo writes only the level the dialog changes, leaving the other unset") {
+		val base = GlobalConfig()
+
+		val changedLevel = GlobalConfigEditState.from(base)
+			.copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
+			.appliedTo(base, today).validation.algorithmConstraints
+		val changedAfterUpdate = GlobalConfigEditState.from(base)
+			.copy(algoExpirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL)
+			.appliedTo(base, today).validation.algorithmConstraints
+
+		changedLevel.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
+		changedLevel.expirationLevelAfterUpdate.shouldBeNull()
+		changedAfterUpdate.expirationLevel.shouldBeNull()
+		changedAfterUpdate.expirationLevelAfterUpdate shouldBe AlgorithmConstraintLevel.FAIL
+	}
+
+	test("appliedTo keeps a level the configuration sets when the dialog leaves it alone") {
+		val base = GlobalConfig(
+			validation = ValidationConfig(
+				algorithmConstraints = AlgorithmConstraintsConfig(
+					expirationLevel = AlgorithmConstraintLevel.FAIL,
+					expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+					policyUpdateDate = "2026-11-12",
+				),
+			),
+		)
+
+		GlobalConfigEditState.from(base).copy(algoExpirationLevel = AlgorithmConstraintLevel.WARN)
+			.appliedTo(base, today).validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig(
+				expirationLevel = AlgorithmConstraintLevel.WARN,
+				expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+				policyUpdateDate = "2026-11-14",
+			)
 	}
 
 	test("appliedTo leaves the policy update date alone when the levels are the ones the configuration resolves to") {

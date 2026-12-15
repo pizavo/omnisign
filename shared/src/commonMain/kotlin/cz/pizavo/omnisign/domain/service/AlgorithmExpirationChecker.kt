@@ -51,7 +51,9 @@ enum class AlgorithmStatus {
  *    [AlgorithmConstraintsConfig.expirationLevel] determines the outcome.
  *
  * In both cases [AlgorithmConstraintLevel.FAIL] maps to [AlgorithmStatus.EXPIRED_FAIL];
- * any other level maps to [AlgorithmStatus.EXPIRED_WARN].
+ * any other level maps to [AlgorithmStatus.EXPIRED_WARN]. A level the configuration leaves
+ * unset, as [cz.pizavo.omnisign.domain.model.config.ResolvedConfig] leaves one no layer sets,
+ * is the one in [AlgorithmConstraintsConfig.DEFAULT], the default ETSI policy's.
  */
 class AlgorithmExpirationChecker {
 	
@@ -96,12 +98,14 @@ class AlgorithmExpirationChecker {
 	 * Return the effective expiration date for [algorithm], consulting
 	 * [AlgorithmConstraintsConfig.expirationDateOverrides] before the bundled
 	 * [HashAlgorithm.expirationDate] snapshot. An override whose date [algorithmConstraintDate]
-	 * cannot read counts as no override, as it does in the validation policy.
+	 * cannot read counts as no override, as it does in the validation policy. The overrides are read
+	 * as the validation policy reads them ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), so
+	 * an override names [algorithm] by its constant or by its [HashAlgorithm.dssName] alike.
 	 */
 	fun effectiveExpirationDate(
 		algorithm: HashAlgorithm,
 		config: AlgorithmConstraintsConfig,
-	): LocalDate? = config.expirationDateOverrides[algorithm.name]
+	): LocalDate? = config.withPolicyAlgorithmNames().expirationDateOverrides[algorithm.dssName]
 		?.let { algorithmConstraintDate(it) }
 		?: algorithm.expirationDate
 	
