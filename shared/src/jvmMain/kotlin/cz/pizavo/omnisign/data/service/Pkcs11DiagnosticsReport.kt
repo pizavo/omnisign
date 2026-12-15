@@ -46,7 +46,8 @@ data class Pkcs11DiagnosticsReport(
 ) {
 
 	/**
-	 * JVM and operating-system facts captured at diagnostics time.
+	 * JVM and operating-system facts captured at diagnostics time, and the probe timeout in
+	 * effect.
 	 *
 	 * @property osName Value of `os.name` system property (e.g. "Windows 11", "Linux").
 	 * @property osArch Value of `os.arch` system property.
@@ -58,6 +59,9 @@ data class Pkcs11DiagnosticsReport(
 	 *   (a known signal that the subprocess probe must use the native-launcher fallback).
 	 * @property nativeAccessFlagPresent Whether `--enable-native-access=ALL-UNNAMED` was
 	 *   resolved on the command line (heuristic via `RuntimeMXBean.inputArguments`).
+	 * @property probeTimeoutSeconds How long, in seconds, each library probe of the report could
+	 *   take before its subprocess was killed: the configured `pkcs11ProbeTimeoutSeconds`,
+	 *   clamped to the range discovery accepts.
 	 */
 	data class Environment(
 		val osName: String,
@@ -68,6 +72,7 @@ data class Pkcs11DiagnosticsReport(
 		val javaHome: String,
 		val classpathChars: Int,
 		val nativeAccessFlagPresent: Boolean,
+		val probeTimeoutSeconds: Long,
 	)
 
 	/**

@@ -57,6 +57,7 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 			javaHome = "$home/.jdks/jbr-25.0.1",
 			classpathChars = 4096,
 			nativeAccessFlagPresent = true,
+			probeTimeoutSeconds = 45,
 		),
 		candidatesByLayer = CandidatesByLayer(
 			osNative = listOf(Candidate("opensc-pkcs11.so", "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so", true, 1024)),
