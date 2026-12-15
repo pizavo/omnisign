@@ -21,7 +21,7 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *   enabled: true
  *   session:
  *     issuer: omnisign
- *     tokenExpirySeconds: 3600
+ *     tokenExpirySeconds: 300   # the default; raise only for clients that cannot refresh
  *     # secret resolved from OMNISIGN_JWT_SECRET
  *   providers:
  *     - type: oidc
