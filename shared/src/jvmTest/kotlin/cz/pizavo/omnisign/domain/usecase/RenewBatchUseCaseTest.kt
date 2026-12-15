@@ -1633,7 +1633,7 @@ class RenewBatchUseCaseTest : FunSpec({
         File(dir, "doc.pdf.bak").writeText("unrelated manual backup")
 
         val uc = useCaseWith(baseConfig)
-        uc.pruneBackups(file, 2)
+        uc.pruneBackups(file, 2, File(dir, "doc.pdf.20230101T000000Z.bak"))
 
         val remaining = dir.listFiles { f -> f.name.endsWith(".bak") }!!.map { it.name }.sorted()
         remaining shouldContainExactly listOf(
@@ -1641,6 +1641,19 @@ class RenewBatchUseCaseTest : FunSpec({
             "doc.pdf.20230101T000000Z.bak",
             "doc.pdf.bak",
         )
+    }
+
+    test("pruning after a renewal keeps the backup it has just made, though an older one bears a later time") {
+        val dir = subDir("prune-clock-back")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val later = File(dir, "doc.pdf.29991231T235959Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+
+        val result = renewIn(dir, backups = 1)
+
+        result.renewed shouldBe 1
+        dir.listFiles { f -> f.name.endsWith(".bak") }!!.single().readText() shouldBe "ORIGINAL"
+        later.exists() shouldBe false
     }
 
     test("a read-only document is reported before the timestamp server is called, and gains no backup").config(
@@ -1716,7 +1729,7 @@ class RenewBatchUseCaseTest : FunSpec({
         dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
-    test("a write in place that fails part way keeps the backup to restore the document from, and names it") {
+    test("a write in place that fails part way keeps and names the backup to restore from, and prunes none") {
         val dir = subDir("incomplete-write")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
         val older = listOf("20200101T000000Z", "20200102T000000Z", "20200103T000000Z")
@@ -1735,7 +1748,7 @@ class RenewBatchUseCaseTest : FunSpec({
         }
 
         val backups = dir.listFiles { f -> f.name.endsWith(".bak") }!!.map { it.name }.sorted()
-        backups.dropLast(1) shouldContainExactly older.drop(1).map { it.name }
+        backups.dropLast(1) shouldContainExactly older.map { it.name }
         File(dir, backups.last()).readText() shouldBe "ORIGINAL"
         result.errors shouldBe 1
         result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
@@ -1766,6 +1779,29 @@ class RenewBatchUseCaseTest : FunSpec({
         result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
             "original in place and the write failed part way: No space left on device (IOException), so the " +
             "original may be incomplete; restore it from ${copy.name}, the copy of it made before the write"
+    }
+
+    test("a write in place that fails part way prunes none, though an older backup bears a later time") {
+        val dir = subDir("failed-write-clock-back")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val later = File(dir, "doc.pdf.29991231T235959Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
+            renewIn(dir, backups = 1)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") && f.name != later.name }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        later.readText() shouldBe "OLDER"
+        result.jobs.single().files.single().message shouldEndWith "restore it from its backup ${copy.name}"
     }
 
     test("a failed write that cut the document keeps the copy and names it, whatever the writer threw") {

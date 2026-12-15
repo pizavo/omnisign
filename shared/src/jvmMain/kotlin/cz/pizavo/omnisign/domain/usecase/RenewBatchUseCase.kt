@@ -919,7 +919,7 @@ class RenewBatchUseCase(
                                     return@fold
                                 }
                                 if (job.backupRetention > 0) {
-                                    runCatching { pruneBackups(file, job.backupRetention) }
+                                    runCatching { pruneBackups(file, job.backupRetention, originalCopy) }
                                         .onFailure { logger.warn(it) { "Could not prune old backups for $path" } }
                                 } else {
                                     runCatching { originalCopy.toPath().deleteIfExists() }
@@ -1444,20 +1444,26 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Delete the oldest timestamped backups of [file], keeping only the newest [retention]. Only the
-     * backups this class writes — named `<file.name>.<utc-timestamp>.bak` — are considered, so an
-     * unrelated `.bak` file is never touched; basic-ISO timestamps sort chronologically by name.
+     * Delete the oldest timestamped backups of [file], keeping [fresh], the backup this renewal has just
+     * made, and the newest others up to [retention] in all. [fresh] is kept whatever its name: after the
+     * clock has gone back, an older backup may bear a later instant, and keeping the newest names alone
+     * would delete the backup of what the document held just before it was renewed. Only the backups
+     * this class writes — named `<file.name>.<utc-timestamp>.bak` — are considered, so an unrelated
+     * `.bak` file is never touched; basic-ISO timestamps sort chronologically by name.
      *
      * @param file The renewed document whose sibling backups should be pruned.
-     * @param retention The number of newest backups to keep.
+     * @param retention The number of backups to keep, [fresh] among them; at least 1.
+     * @param fresh The backup this renewal made ([writeBackup]).
      */
-    internal fun pruneBackups(file: File, retention: Int) {
+    internal fun pruneBackups(file: File, retention: Int, fresh: File) {
         val pattern = Regex("^${Regex.escape(file.name)}\\.\\d{8}T\\d{6}Z\\.bak$")
-        val backups = file.absoluteFile.parentFile
-            ?.listFiles { candidate -> candidate.isFile && pattern.matches(candidate.name) }
+        val others = file.absoluteFile.parentFile
+            ?.listFiles { candidate ->
+                candidate.isFile && candidate.name != fresh.name && pattern.matches(candidate.name)
+            }
             ?.sortedBy { it.name }
             ?: return
-        backups.dropLast(retention).forEach { it.delete() }
+        others.dropLast(retention - 1).forEach { it.delete() }
     }
 
     /**
@@ -1510,9 +1516,9 @@ class RenewBatchUseCase(
      * every run. Otherwise [file] may be incomplete, so the copy to restore it from is kept and named: a
      * write in place that failed part way says so ([IncompleteWriteException]), but what the writer does
      * not wrap, such as an [OutOfMemoryError] after the file was cut, can leave it incomplete as well, so
-     * the type of the failure alone cannot tell that [file] is unchanged. The copy is a backup, after
-     * which the oldest beyond [retention] are deleted as after a renewal, or, in a job that keeps no
-     * backups, the one copy there is, which pruning to none would delete.
+     * the type of the failure alone cannot tell that [file] is unchanged. The copy is a backup the job
+     * keeps, or, in a job that keeps no backups, the one copy there is. No backup is pruned after a
+     * failed write, so that none of those that may be needed, the copy least of all, is deleted.
      *
      * @param file The document that was being renewed.
      * @param error What [replaceFileContents] threw.
@@ -1535,8 +1541,6 @@ class RenewBatchUseCase(
             return "the renewed document could not replace the original: $reason; the original was left unchanged"
         }
         val restore = if (retention > 0) {
-            runCatching { pruneBackups(file, retention) }
-                .onFailure { logger.warn(it) { "Could not prune old backups for ${file.absolutePath}" } }
             "restore it from its backup ${originalCopy.name}"
         } else {
             "restore it from ${originalCopy.name}, the copy of it made before the write"
