@@ -34,6 +34,9 @@ import org.jetbrains.compose.resources.stringResource
  * configure anything. When auto-detection is unavailable (e.g. launched via
  * `java -jar`), a manual text field with a file picker is shown as a fallback.
  *
+ * Below the installation status, a warning says when the job stops running while the user is
+ * logged out, as [GlobalConfigEditState.schedulerNeedsLingering] tells, and how to keep it running.
+ *
  * @param state Current global config edit state containing scheduler fields.
  * @param onFieldChange Called with a transform to update the edit state.
  */
@@ -63,6 +66,26 @@ fun SchedulerSection(
 		InfoTooltip(
 			text = stringResource(Res.string.scheduler_auto_install_tooltip),
 		)
+	}
+
+	if (state.schedulerNeedsLingering) {
+		Spacer(modifier = Modifier.height(8.dp))
+		Row(
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+		) {
+			Icon(
+				painter = painterResource(Res.drawable.icon_alert_warning),
+				contentDescription = null,
+				tint = LumoTheme.colors.warning,
+				modifier = Modifier.size(14.dp),
+			)
+			Text(
+				text = stringResource(Res.string.scheduler_needs_lingering),
+				style = LumoTheme.typography.body2,
+				color = LumoTheme.colors.warning,
+			)
+		}
 	}
 
 	state.renewalRunRecord?.let { record ->

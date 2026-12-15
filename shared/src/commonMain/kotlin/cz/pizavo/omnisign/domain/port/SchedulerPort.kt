@@ -41,6 +41,14 @@ interface SchedulerPort {
 	 * user instance. Finding out may start a process, so call it off the main thread.
 	 */
 	fun isAvailable(): Boolean
+
+	/**
+	 * Return `true` if the daily renewal job stops running while the user is logged out until
+	 * lingering is enabled for their account (`loginctl enable-linger`), as a systemd user timer on
+	 * Linux does, so that a run missed meanwhile waits for their next login; `false` elsewhere and
+	 * when it cannot be found out. Finding out may start a process, so call it off the main thread.
+	 */
+	fun needsLingering(): Boolean
 }
 
 

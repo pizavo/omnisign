@@ -92,6 +92,10 @@ import kotlinx.datetime.LocalDate
  *   whose OS scheduler can register the job at all, which on Linux takes a systemd user instance. It
  *   counts as an unsaved change, so Save stays enabled to register the job, and is left out of
  *   [contentEquals].
+ * @property schedulerNeedsLingering Whether the registered OS scheduler job stops running while the
+ *   user is logged out, as a systemd user timer does on Linux until lingering is enabled for their
+ *   account (read-only, queried on load and after a save while the job is registered, and `false`
+ *   while it is not).
  * @property renewalRunRecord Status of the most recent renewal batch run (read-only, queried on load), or `null` when none has run or no backend is available.
  * @property renewalRunInFlight Whether a renewal run is executing right now (read-only, queried on
  *   load). Tells a [RenewalRunRecord.runStartedAt] marker belonging to a live run apart from one a
@@ -152,6 +156,7 @@ data class GlobalConfigEditState(
 	val stalenessThresholdDays: String = SCHEDULER_DEFAULTS.stalenessThresholdDays.toString(),
 	val schedulerInstalled: Boolean = false,
 	val schedulerInstallPending: Boolean = false,
+	val schedulerNeedsLingering: Boolean = false,
 	val renewalRunRecord: RenewalRunRecord? = null,
 	val renewalRunInFlight: Boolean = false,
 	val saving: Boolean = false,

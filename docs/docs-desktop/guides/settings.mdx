@@ -285,6 +285,13 @@ while renewal jobs exist and the executable path is known, so when it is not ins
 after a save that could not set it up, Save is enabled as soon as the dialog opens, except on
 Linux without a systemd user instance, where no save could set it up.
 
+On Linux the scheduler runs in your own systemd service manager, which stops when you log out
+unless lingering is enabled for your account. Without lingering, renewal does not run while you are
+logged out, and a run missed meanwhile is made up at your next login; a warning below the
+installation status then says so. To let renewal run while you are logged out, run
+`loginctl enable-linger` in a terminal (where the system does not let you, an administrator can
+enable it for your account), and the warning is gone the next time you open Settings.
+
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file
 below B-LTA as soon as the step it still owes can be taken, a B-LTA file when its archival timestamp

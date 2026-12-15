@@ -24,13 +24,14 @@ import kotlin.io.path.writeText
 
 /**
  * Verifies the unit-file rendering, the log file checks, the escaping of the paths, the
- * no-systemd guidance and the systemd probe of [SystemdSchedulerService].
+ * no-systemd guidance, the systemd probe and the lingering query of [SystemdSchedulerService].
  *
  * The install, uninstall and probe tests give the service a stand-in for `systemctl` that records
- * its arguments and exits with a chosen code, and the install and uninstall tests a temporary home
- * folder too, so they never reach a real systemd instance or touch the user's units, and they run
- * on every platform. The relative log file the refusal test passes lies under the build folder, so
- * that a fault letting it through, as a mutation test plants, leaves no file in the source tree.
+ * its arguments and exits with a chosen code, the lingering tests one for `loginctl` that also
+ * writes a chosen answer, and the install and uninstall tests a temporary home folder too, so they
+ * never reach a real systemd instance or touch the user's units, and they run on every platform.
+ * The relative log file the refusal test passes lies under the build folder, so that a fault
+ * letting it through, as a mutation test plants, leaves no file in the source tree.
  */
 class SystemdSchedulerServiceTest : FunSpec({
 
@@ -58,6 +59,27 @@ class SystemdSchedulerServiceTest : FunSpec({
 		} else {
 			val script = dir / "systemctl"
 			script.writeText("#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$calls'\nexit $exitCode\n")
+			script.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
+			script.toString()
+		}
+	}
+
+	/**
+	 * Write a stand-in for `loginctl` into [dir] that appends the arguments of each call to [calls],
+	 * one call a line, writes [answer] and exits with [exitCode]: a batch file on Windows, a shell
+	 * script elsewhere.
+	 *
+	 * @return The command to run as `loginctl`.
+	 */
+	fun fakeLoginctl(dir: Path, calls: Path, answer: String, exitCode: Int): String {
+		dir.createDirectories()
+		return if (isWindows()) {
+			val script = dir / "loginctl.cmd"
+			script.writeText("@echo %*>>\"$calls\"\r\n@echo $answer\r\n@exit /b $exitCode\r\n")
+			script.toString()
+		} else {
+			val script = dir / "loginctl"
+			script.writeText("#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$calls'\nprintf '%s\\n' '$answer'\nexit $exitCode\n")
 			script.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
 			script.toString()
 		}
@@ -353,5 +375,43 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val missing = tempdir().toPath() / "no-systemctl"
 
 		SystemdSchedulerService(systemctl = missing.toString()).isAvailable().shouldBeFalse()
+	}
+
+	test("needsLingering asks loginctl about the user it was given, and is true when lingering is off") {
+		val dir = tempdir().toPath()
+		val calls = dir / "calls.txt"
+		val loginctl = fakeLoginctl(dir / "bin", calls, "Linger=no", 0)
+
+		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeTrue()
+		recorded(calls) shouldContainExactly listOf("show-user jan --property=Linger")
+	}
+
+	test("needsLingering is false when loginctl answers that lingering is on") {
+		val dir = tempdir().toPath()
+		val loginctl = fakeLoginctl(dir / "bin", dir / "calls.txt", "Linger=yes", 0)
+
+		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeFalse()
+	}
+
+	test("needsLingering is false when loginctl fails, as for a user logind does not know") {
+		val dir = tempdir().toPath()
+		val loginctl = fakeLoginctl(dir / "bin", dir / "calls.txt", "Linger=no", 1)
+
+		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeFalse()
+	}
+
+	test("needsLingering is false where loginctl cannot be started, and install registers the timer there") {
+		val home = tempdir().toPath()
+		val systemd = SystemdSchedulerService(
+			userHome = home,
+			systemctl = fakeSystemctl(home / "bin", home / "calls.txt", 0),
+			loginctl = (home / "no-loginctl").toString(),
+		)
+
+		systemd.needsLingering().shouldBeFalse()
+		systemd.install(exe, 2, 0, null)
+
+		systemd.isInstalled().shouldBeTrue()
+		recorded(home / "calls.txt").last() shouldBe "--user enable --now omnisign-renewal.timer"
 	}
 })

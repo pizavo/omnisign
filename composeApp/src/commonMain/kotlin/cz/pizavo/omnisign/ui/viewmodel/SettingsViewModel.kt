@@ -196,7 +196,9 @@ class SettingsViewModel(
      * job is not registered, as after a save that failed to register it in a dialog since closed,
      * the job is marked as [GlobalConfigEditState.schedulerInstallPending], so Save is enabled to
      * register it. It is not marked where the OS scheduler cannot register the job at all, as on
-     * Linux without a systemd user instance, since no save could register it there.
+     * Linux without a systemd user instance, since no save could register it there. Whether a
+     * registered job stops running while the user is logged out is read too, as
+     * [GlobalConfigEditState.schedulerNeedsLingering] tells.
      */
     fun load() {
         loadShowing(shownError = null)
@@ -235,6 +237,7 @@ class SettingsViewModel(
                     val installed = withContext(ioDispatcher) {
                         try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
                     }
+                    val needsLingering = schedulerNeedsLingering(installed)
                     val runRecord = withContext(ioDispatcher) {
                         try { renewalRunRecordStore?.load() } catch (_: Exception) { null }
                     }
@@ -260,6 +263,7 @@ class SettingsViewModel(
                             renewalRunInFlight = runInFlight,
                             schedulerInstallPending = !installed && it.renewalJobs.isNotEmpty() &&
                                     it.effectiveSchedulerExecutablePath != null && schedulerAvailable(),
+                            schedulerNeedsLingering = needsLingering,
                         )
                     }.let {
                         if (isLinuxDesktop) it.copy(
@@ -416,7 +420,9 @@ class SettingsViewModel(
      * taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
-     * job at all, as on Linux without a systemd user instance. When [session] has ended since, as
+     * job at all, as on Linux without a systemd user instance. Whether the job, once registered,
+     * stops running while the user is logged out is read again, as
+     * [GlobalConfigEditState.schedulerNeedsLingering] tells. When [session] has ended since, as
      * [updateStateWithin] tells, the form, its baseline and [onSuccess] are left alone, as [save] tells.
      */
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
@@ -425,6 +431,7 @@ class SettingsViewModel(
             val inst = try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
             err to inst
         }
+        val needsLingering = schedulerNeedsLingering(installed)
         if (isLinuxDesktop) saveUseNativeTitleBar(saved.useNativeTitleBar)
 
         val store = trustStore
@@ -446,6 +453,7 @@ class SettingsViewModel(
                     error = SettingsError.Domain(certError.localizableText()),
                     schedulerInstalled = installed,
                     schedulerInstallPending = schedulerInstallPending,
+                    schedulerNeedsLingering = needsLingering,
                 )
             }
             return
@@ -461,6 +469,7 @@ class SettingsViewModel(
             saving = false,
             error = schedulerError,
             schedulerInstalled = installed,
+            schedulerNeedsLingering = needsLingering,
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
             trustedCertificates = newBaseline,
@@ -474,6 +483,7 @@ class SettingsViewModel(
                 error = schedulerError,
                 schedulerInstalled = installed,
                 schedulerInstallPending = schedulerInstallPending,
+                schedulerNeedsLingering = needsLingering,
                 hasStoredPassword = passwordStored,
                 loadedTimestampServer = savedServer,
                 trustedCertificates = newBaseline,
@@ -618,6 +628,17 @@ class SettingsViewModel(
     private suspend fun schedulerAvailable(): Boolean = withContext(ioDispatcher) {
         try { schedulerPort?.isAvailable() == true } catch (_: Exception) { false }
     }
+
+    /**
+     * Whether the OS scheduler job, when [installed], stops running while the user is logged out, as
+     * [SchedulerPort.needsLingering] tells, asked on the [ioDispatcher] as finding out may start a
+     * process: `false` while the job is not installed, without a [schedulerPort], and when asking
+     * fails.
+     */
+    private suspend fun schedulerNeedsLingering(installed: Boolean): Boolean =
+        installed && withContext(ioDispatcher) {
+            try { schedulerPort?.needsLingering() == true } catch (_: Exception) { false }
+        }
 
     /**
      * Whether the Backup section works: on the desktop both export and import, on the web only the

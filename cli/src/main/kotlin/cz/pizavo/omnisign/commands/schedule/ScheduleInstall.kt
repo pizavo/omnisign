@@ -17,6 +17,11 @@ import org.koin.core.component.inject
  * The CLI executable path is resolved automatically from the current process.  When the
  * process was launched via `java -jar`, the path cannot be determined unambiguously and
  * `--cli-path` must be supplied explicitly.
+ *
+ * Once the job is registered, a warning on stderr says when it stops running while the user is
+ * logged out, as a systemd user timer does where lingering is off for the user's account
+ * ([OsSchedulerService.needsLingering]), and how to keep it running. A server the job is set up on
+ * over SSH would otherwise renew nothing from the moment the user logs out until they log in again.
  */
 class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 	private val scheduler: OsSchedulerService by inject()
@@ -72,6 +77,17 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 		echo("   Binary : $resolvedCliPath")
 		echo("   Time   : %02d:%02d".format(hour, minute))
 		logFile?.let { echo("   Log    : $it") }
+		if (scheduler.needsLingering()) echo(LINGERING_WARNING, err = true)
+	}
+
+	companion object {
+		/** The warning printed when the job stops running while the user is logged out. */
+		private const val LINGERING_WARNING =
+			"⚠️  The job runs only while you are logged in: systemd stops your user services when\n" +
+				"   your last session ends, so a run missed while you are logged out waits for your\n" +
+				"   next login. To keep it running while you are logged out, as on a server, enable\n" +
+				"   lingering for your account, or ask an administrator to:\n" +
+				"     loginctl enable-linger \$USER"
 	}
 }
 
