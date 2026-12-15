@@ -1,16 +1,135 @@
 package cz.pizavo.omnisign.data.service
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.Key
+import java.security.KeyStore
+import java.security.KeyStoreSpi
+import java.security.Provider
+import java.security.cert.Certificate
+import java.util.Collections
+import java.util.Date
+import java.util.Enumeration
+import javax.security.auth.callback.CallbackHandler
+import javax.security.auth.callback.PasswordCallback
+import javax.security.auth.login.LoginException
 
 /**
- * Verifies the deterministic, SunPKCS#11-free contract of [Pkcs11NoLoginCertProbe]:
- * a non-existent library short-circuits to a not-loaded result without ever touching
- * the security provider, so the probe is safe to call from the diagnostics sweep.
+ * Verifies that [Pkcs11NoLoginCertProbe] never logs in to a token: a missing library short-circuits without touching
+ * the security provider; a token that requires a login is reported as needing one and is sent no PIN; a token that
+ * takes its PIN on its own pad is not asked to log in, so its pad never prompts; and a token that requires no login
+ * is listed.
+ *
+ * The tokens are [FakeTokenKeyStore]s, which log in on load as SunPKCS#11's key store does in JDK 25
+ * (`P11KeyStore.engineLoad` and `login`, and `SunPKCS11.login`), honouring `keyStoreCompatibilityMode` from the inline
+ * configuration the probe passes, and record each `C_Login` they would call instead of calling one.
  */
 class Pkcs11NoLoginCertProbeTest : FunSpec({
+
+	/**
+	 * A token's key store that logs in on load as SunPKCS#11's does, recording in [logins] the PIN of every `C_Login` it
+	 * would call, `null` for a login on the token's own pad.
+	 *
+	 * @property loginRequired Whether the token reports `CKF_LOGIN_REQUIRED`.
+	 * @property protectedPath Whether the token reports `CKF_PROTECTED_AUTHENTICATION_PATH`, taking its PIN on its pad.
+	 * @property entries The token's entries, by alias, visible once the key store has loaded.
+	 */
+	class FakeTokenKeyStore(
+		private val loginRequired: Boolean,
+		private val protectedPath: Boolean,
+		private val entries: Map<String, Certificate?> = emptyMap(),
+	) : KeyStoreSpi() {
+
+		/** The inline SunPKCS#11 configuration the key store was opened with. */
+		var configuration = ""
+
+		/** The PIN of each `C_Login` the key store would have called, `null` for a login on the pad. */
+		val logins = mutableListOf<String?>()
+
+		override fun engineLoad(stream: InputStream?, password: CharArray?) =
+			login(password?.let { pin -> CallbackHandler { (it.single() as PasswordCallback).password = pin } })
+
+		override fun engineLoad(param: KeyStore.LoadStoreParameter?) =
+			login(
+				when (val protection = param?.protectionParameter) {
+					is KeyStore.CallbackHandlerProtection -> protection.callbackHandler
+					is KeyStore.PasswordProtection -> protection.password?.let { pin ->
+						CallbackHandler { (it.single() as PasswordCallback).password = pin }
+					}
+					else -> throw IllegalArgumentException("unsupported ProtectionParameter")
+				},
+			)
+
+		/**
+		 * Log in with [handler] as `P11KeyStore.login` and `SunPKCS11.login` do, wrapping a refusal as
+		 * `P11KeyStore.engineLoad` does.
+		 */
+		private fun login(handler: CallbackHandler?) {
+			try {
+				val compatibilityMode = "keyStoreCompatibilityMode=false" !in configuration
+				if (protectedPath && handler != null && !compatibilityMode) {
+					throw LoginException("can not specify password if token supports protected authentication path")
+				}
+				if (!loginRequired) return
+				if (protectedPath) {
+					logins += null
+					return
+				}
+				if (handler == null) {
+					throw LoginException(
+						"no password provided, and no callback handler available for retrieving password",
+					)
+				}
+				val request = PasswordCallback("PKCS11 Token Password: ", false)
+				try {
+					handler.handle(arrayOf(request))
+				} catch (e: Exception) {
+					throw LoginException("Unable to perform password callback").apply { initCause(e) }
+				}
+				logins += request.password?.concatToString()
+			} catch (e: LoginException) {
+				throw IOException("load failed", e)
+			}
+		}
+
+		override fun engineAliases(): Enumeration<String> = Collections.enumeration(entries.keys)
+		override fun engineContainsAlias(alias: String?): Boolean = alias in entries
+		override fun engineSize(): Int = entries.size
+		override fun engineGetCertificate(alias: String?): Certificate? = entries[alias]
+		override fun engineIsKeyEntry(alias: String?): Boolean = false
+		override fun engineIsCertificateEntry(alias: String?): Boolean = alias in entries
+		override fun engineGetKey(alias: String?, password: CharArray?): Key? = null
+		override fun engineGetCertificateChain(alias: String?): Array<Certificate>? = null
+		override fun engineGetCreationDate(alias: String?): Date? = null
+		override fun engineGetCertificateAlias(cert: Certificate?): String? = null
+		override fun engineSetKeyEntry(alias: String?, key: Key?, password: CharArray?, chain: Array<out Certificate>?) =
+			throw UnsupportedOperationException()
+		override fun engineSetKeyEntry(alias: String?, key: ByteArray?, chain: Array<out Certificate>?) =
+			throw UnsupportedOperationException()
+		override fun engineSetCertificateEntry(alias: String?, cert: Certificate?) =
+			throw UnsupportedOperationException()
+		override fun engineDeleteEntry(alias: String?) = throw UnsupportedOperationException()
+		override fun engineStore(stream: OutputStream?, password: CharArray?) = throw UnsupportedOperationException()
+	}
+
+	val provider = object : Provider("FakePkcs11", "1.0", "A provider whose key stores are fake tokens") {}
+
+	/** A probe whose key store is [token], opened with the configuration the probe passes. */
+	fun probeOver(token: FakeTokenKeyStore) = Pkcs11NoLoginCertProbe(
+		openKeyStore = { config ->
+			token.configuration = config
+			object : KeyStore(token, provider, "PKCS11") {}
+		},
+	)
+
+	/** An existing file standing in for a PKCS#11 library, which no fake token loads. */
+	fun library(): String = tempfile("fake-pkcs11", ".dll").absolutePath
 
 	test("enumerate reports not-loaded for a missing library without invoking SunPKCS11") {
 		val result = Pkcs11NoLoginCertProbe().enumerate(
@@ -25,5 +144,37 @@ class Pkcs11NoLoginCertProbeTest : FunSpec({
 		result.tokenName shouldBe "Phantom Token"
 		result.libraryPath shouldBe "/does/not/exist/eTPKCS11.dll"
 		result.slotId shouldBe 3L
+	}
+
+	test("a token that requires a login is reported as needing one, and no PIN is sent to it") {
+		val token = FakeTokenKeyStore(loginRequired = true, protectedPath = false)
+
+		val result = probeOver(token).enumerate("eToken", library(), 1L)
+
+		result.loaded shouldBe false
+		result.error!! shouldContain "requires a login"
+		result.entries.shouldBeEmpty()
+		token.logins.shouldBeEmpty()
+	}
+
+	test("a token that takes its PIN on its own pad is not asked to log in, so its pad never prompts") {
+		val token = FakeTokenKeyStore(loginRequired = true, protectedPath = true)
+
+		val result = probeOver(token).enumerate("Pad token", library(), 2L)
+
+		result.loaded shouldBe false
+		result.error!! shouldContain "protected authentication path"
+		token.logins.shouldBeEmpty()
+	}
+
+	test("a token that requires no login is listed") {
+		val token = FakeTokenKeyStore(loginRequired = false, protectedPath = false, entries = mapOf("Signing" to null))
+
+		val result = probeOver(token).enumerate("Open token", library(), null)
+
+		result.loaded shouldBe true
+		result.error shouldBe null
+		result.entries.map { it.alias } shouldBe listOf("Signing")
+		token.logins.shouldBeEmpty()
 	}
 })

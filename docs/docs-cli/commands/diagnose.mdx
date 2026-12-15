@@ -42,7 +42,11 @@ keystore, and never calls `C_Login` (no PIN is requested).
   wall-clock time, and any token identities found.
 - **Final tokens** — the tokens exactly as discovery would emit them, including whether each
   requires a PIN.
-- **No-login enumeration** — whether each token's certificates are readable without a PIN.
+- **No-login enumeration** — whether each token's certificates are readable without a PIN, read
+  twice: through Java's PKCS#11 key store, which lists nothing on a token that requires a login or
+  takes its PIN on a reader's PIN pad and reports such a token as not viable, and straight from each
+  library in a separate process, which lists the certificates any token shows before a login.
+  Neither sends a PIN, and neither makes a PIN pad ask for one.
 
 ### Using it in a bug report
 
