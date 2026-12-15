@@ -7,8 +7,9 @@ import io.kotest.matchers.shouldBe
 import kotlinx.datetime.LocalDate
 
 /**
- * Verifies how [algorithmConstraintDate] reads a date of an [AlgorithmConstraintsConfig], and how
- * [invalidDate] finds the first date it cannot read.
+ * Verifies how [algorithmConstraintDate] reads a date of an [AlgorithmConstraintsConfig], how
+ * [invalidDate] finds the first date it cannot read, and how
+ * [AlgorithmConstraintsConfig.withPolicyAlgorithmNames] names the hash algorithms of the overrides.
  */
 class AlgorithmConstraintsConfigTest : FunSpec({
 
@@ -48,5 +49,33 @@ class AlgorithmConstraintsConfigTest : FunSpec({
 			policyUpdateDate = "2026-02-01",
 			expirationDateOverrides = linkedMapOf("SHA1" to "2012-08-01", "RSA:1900" to "2030", "SHA224" to "x"),
 		).invalidDate() shouldBe ("expirationDateOverrides.RSA:1900" to "2030")
+	}
+
+	test("withPolicyAlgorithmNames names a hash algorithm as the validation policy does and keeps every other key") {
+		AlgorithmConstraintsConfig(
+			expirationDateOverrides = linkedMapOf(
+				"SHA3_256" to "2030-01-01",
+				"SHA3-384" to "2031-01-01",
+				"SHA256" to "2032-01-01",
+				"RSA:1900" to "2033-01-01",
+				"SHA1" to "2034-01-01",
+				"sha3_512" to "2035-01-01",
+			),
+		).withPolicyAlgorithmNames().expirationDateOverrides shouldBe mapOf(
+			"SHA3-256" to "2030-01-01",
+			"SHA3-384" to "2031-01-01",
+			"SHA256" to "2032-01-01",
+			"RSA:1900" to "2033-01-01",
+			"SHA1" to "2034-01-01",
+			"sha3_512" to "2035-01-01",
+		)
+	}
+
+	test("withPolicyAlgorithmNames lets the later of two spellings of one algorithm count") {
+		for ((first, second) in listOf("SHA3-256" to "SHA3_256", "SHA3_256" to "SHA3-256")) {
+			AlgorithmConstraintsConfig(
+				expirationDateOverrides = linkedMapOf(first to "2030-01-01", second to "2031-01-01"),
+			).withPolicyAlgorithmNames().expirationDateOverrides shouldBe mapOf("SHA3-256" to "2031-01-01")
+		}
 	}
 })

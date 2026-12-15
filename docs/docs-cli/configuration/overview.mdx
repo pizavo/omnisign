@@ -158,7 +158,8 @@ such as `2030` or `31.12.2030`, or a value without `=`, fails the command, and n
   bounds them too.
 - An algorithm dated by key size can be named in any spelling DSS reads it by, such as
   `PLAIN_ECDSA` for `PLAIN-ECDSA` or `EC` for `ECDSA`. A hash algorithm is named the way the policy
-  names it, such as `SHA3-256`.
+  names it, such as `SHA3-256`, or the way `--hash-algorithm` does, such as `SHA3_256`: either
+  reaches both the policy and the check made before signing.
 
 ```bash
 omnisign config set \

@@ -94,7 +94,9 @@ open class AdESPolicy {
 	 * Also applies [AlgorithmConstraintsConfig.policyUpdateDate] and
 	 * [AlgorithmConstraintsConfig.expirationDateOverrides] directly on the JAXB
 	 * `AlgoExpirationDate` object so that DSS validation honors the same dates as the
-	 * pre-signing check. How each override reaches the `Algo` entries is described at
+	 * pre-signing check. The overrides name each hash algorithm the way the policy does
+	 * ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), since DSS reads an `Algo` entry only
+	 * by its own name. How each override reaches the `Algo` entries is described at
 	 * [applyPerAlgorithmDateOverrides].
 	 *
 	 * Each date is written in the policy's own date format, as [policyDate] describes, since DSS
@@ -134,7 +136,11 @@ open class AdESPolicy {
 		}
 		
 		if (config.expirationDateOverrides.isNotEmpty()) {
-			applyPerAlgorithmDateOverrides(algoExpirationDate, config.expirationDateOverrides, format)
+			applyPerAlgorithmDateOverrides(
+				algoExpirationDate,
+				config.withPolicyAlgorithmNames().expirationDateOverrides,
+				format,
+			)
 		}
 	}
 	

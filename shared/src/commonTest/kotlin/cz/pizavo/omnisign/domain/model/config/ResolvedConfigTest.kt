@@ -11,7 +11,8 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies how [ValidationConfig] settings, [AlgorithmConstraintsConfig] among them, merge across the
- * global, profile, and operation layers.
+ * global, profile, and operation layers, an override of a hash algorithm whichever spelling each
+ * layer uses.
  */
 class ResolvedConfigTest : FunSpec({
 	
@@ -148,6 +149,14 @@ class ResolvedConfigTest : FunSpec({
 		).expirationDateOverrides["RIPEMD160"] shouldBe "2040-01-01"
 	}
 	
+	test("a layer overrides the date a lower one gives a hash algorithm, whichever spelling either uses") {
+		resolve(
+			global = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA3-256" to "2030-01-01")),
+			profile = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA3_256" to "2031-01-01")),
+			operation = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA3-256" to "2032-01-01"))
+		).expirationDateOverrides shouldBe mapOf("SHA3-256" to "2032-01-01")
+	}
+
 	test("global overrides are present when profile has none") {
 		resolve(
 			global = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01")),

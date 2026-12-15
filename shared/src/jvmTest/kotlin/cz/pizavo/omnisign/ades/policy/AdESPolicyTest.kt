@@ -39,7 +39,8 @@ import kotlin.time.Instant
  * constraints is written in the policy's own date format, and one that is not in the form
  * `YYYY-MM-DD` is passed over with a warning in the log, so DSS never reads it as no date at all.
  * A date is written only where that format reads it back as the same day, whatever the JVM's
- * default time zone.
+ * default time zone. An override of a hash algorithm takes effect under its constant as under the
+ * name DSS gives it.
  */
 class AdESPolicyTest : FunSpec({
 	
@@ -221,6 +222,12 @@ class AdESPolicyTest : FunSpec({
 		digestExpiry(DigestAlgorithm.SHA224, mapOf("SHA224" to "2026-01-01")) shouldBe "2026-01-01"
 	}
 	
+	test("an override for a SHA-3 algorithm sets its date under its constant and under the policy's name") {
+		digestExpiry(DigestAlgorithm.SHA3_256, mapOf("SHA3_256" to "2030-12-31")) shouldBe "2030-12-31"
+		digestExpiry(DigestAlgorithm.SHA3_256, mapOf("SHA3-256" to "2031-06-30")) shouldBe "2031-06-30"
+		expiryEntries(mapOf("SHA3_512" to "2030-12-31")).none { it.value == "SHA3_512" } shouldBe true
+	}
+
 	test("an override with a key size moves only that tier, for the keys it is the latest tier of") {
 		val overrides = mapOf("RSA:1900" to "2030-12-31")
 		

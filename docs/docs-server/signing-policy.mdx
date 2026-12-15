@@ -107,7 +107,9 @@ with the reason the file cannot be used.
 
 A key in `algorithmConstraints.expirationDateOverrides` is an algorithm name, or `NAME:KEY_SIZE`
 for one key-size entry of an algorithm the validation policy dates by key size, such as
-`"RSA:1900"` (quoted, because of the colon). A bare name of such an algorithm only moves its
+`"RSA:1900"` (quoted, because of the colon). A hash algorithm is named the way the validation
+policy names it, such as `SHA3-256`, or the way `defaultHashAlgorithm` does, such as `SHA3_256`.
+A bare name of an algorithm dated by key size only moves its
 dates earlier, so it never makes a weak key acceptable again. The CLI's
 [expiration date overrides](/cli/configuration/overview#expiration-date-overrides) section explains
 how the entries combine.

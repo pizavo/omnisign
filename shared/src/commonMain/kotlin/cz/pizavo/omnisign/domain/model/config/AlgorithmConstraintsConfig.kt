@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.domain.model.config
 
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig.Companion.DEFAULT
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import kotlinx.datetime.LocalDate
 import kotlinx.serialization.Serializable
 
@@ -53,8 +54,9 @@ import kotlinx.serialization.Serializable
  *   ISO-8601 date. The key is an algorithm name, or `NAME:SIZE` for one key-size entry of an
  *   algorithm the validation policy dates by key size, such as `RSA:1900`. A bare name of such an
  *   algorithm only moves its dates earlier; `AdESPolicy` describes how the entries combine. Only
- *   hash algorithm dates reach the pre-signing check. Merged additively across layers during
- *   resolution.
+ *   hash algorithm dates reach the pre-signing check. A [HashAlgorithm] may be named by its
+ *   constant or by the name the validation policy gives it, `SHA3_256` or `SHA3-256`, as
+ *   [withPolicyAlgorithmNames] describes. Merged additively across layers during resolution.
  */
 @Serializable
 data class AlgorithmConstraintsConfig(
@@ -72,6 +74,20 @@ data class AlgorithmConstraintsConfig(
 	 */
 	fun stampedToday(today: LocalDate): AlgorithmConstraintsConfig =
 		copy(policyUpdateDate = today.toString())
+
+	/**
+	 * Return a copy of this config whose [expirationDateOverrides] name every [HashAlgorithm] by the
+	 * name the validation policy gives it, its [HashAlgorithm.dssName], also where a key names it by
+	 * its constant: `SHA3_256` becomes `SHA3-256`. The two differ only for the SHA-3 algorithms. DSS
+	 * reads an entry of the policy only by its own name, so the pre-signing check and the validation
+	 * policy both read the overrides through this, and find the same date whichever spelling the
+	 * configuration uses. Where both spellings of one algorithm are keys, the one listed later counts.
+	 * Every other key is kept as it is.
+	 */
+	fun withPolicyAlgorithmNames(): AlgorithmConstraintsConfig =
+		copy(expirationDateOverrides = expirationDateOverrides.mapKeys { (key, _) ->
+			HashAlgorithm.entries.firstOrNull { it.name == key }?.dssName ?: key
+		})
 	
 	companion object {
 		/**

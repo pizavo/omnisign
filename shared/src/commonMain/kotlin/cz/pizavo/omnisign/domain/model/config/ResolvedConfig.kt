@@ -297,6 +297,9 @@ data class ResolvedConfig(
 		 *
 		 * [AlgorithmConstraintsConfig.expirationDateOverrides] is merged additively — global
 		 * entries are the base, profile entries override them, operation entries override those.
+		 * Each layer names its hash algorithms the way the validation policy does first
+		 * ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), so a layer overrides the date
+		 * a lower one gives an algorithm whichever spelling either uses.
 		 */
 		private fun mergeAlgorithmConstraints(
 			global: AlgorithmConstraintsConfig,
@@ -316,9 +319,9 @@ data class ResolvedConfig(
 				policyUpdateDate = operation?.policyUpdateDate
 					?: profile?.policyUpdateDate
 					?: global.policyUpdateDate,
-				expirationDateOverrides = global.expirationDateOverrides
-						+ (profile?.expirationDateOverrides ?: emptyMap())
-						+ (operation?.expirationDateOverrides ?: emptyMap())
+				expirationDateOverrides = global.withPolicyAlgorithmNames().expirationDateOverrides
+						+ (profile?.withPolicyAlgorithmNames()?.expirationDateOverrides ?: emptyMap())
+						+ (operation?.withPolicyAlgorithmNames()?.expirationDateOverrides ?: emptyMap())
 			)
 		}
 	}
