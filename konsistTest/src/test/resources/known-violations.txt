@@ -42,7 +42,6 @@ function-without-kdoc server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscove
 function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.createDssToken
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.loadCertificatesInternal
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11DiagnosticsService.kt Pkcs11DiagnosticsService.isLinux
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildSchemeInformation
