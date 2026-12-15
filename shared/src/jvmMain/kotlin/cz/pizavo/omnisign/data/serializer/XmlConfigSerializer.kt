@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import tools.jackson.databind.SerializationFeature
 import tools.jackson.databind.module.SimpleModule
+import tools.jackson.dataformat.xml.XmlFactory
 import tools.jackson.dataformat.xml.XmlMapper
 
 /**
@@ -18,9 +19,13 @@ import tools.jackson.dataformat.xml.XmlMapper
  * constants to an `EnumSet`, whose deserializer skips that rule and refuses the string. Mapping [Set]
  * to [LinkedHashSet] keeps every set on the general collection path, so an exported
  * `<disabledHashAlgorithms/>` reads back.
+ *
+ * A map key becomes the name of the element that holds its value, so the factory encodes a key that
+ * is not an element name, such as a profile name with a space, through [ConfigXmlNameProcessor] and
+ * decodes it again on reading.
  */
 class XmlConfigSerializer : JacksonConfigSerializer(
-	mapperBuilder = XmlMapper.builder()
+	mapperBuilder = XmlMapper.builder(XmlFactory.builder().xmlNameProcessor(ConfigXmlNameProcessor()).build())
 		.enable(SerializationFeature.INDENT_OUTPUT)
 		.changeDefaultPropertyInclusion { JsonInclude.Value.construct(JsonInclude.Include.NON_NULL, JsonInclude.Include.NON_NULL) }
 		.addModule(SimpleModule().addAbstractTypeMapping(Set::class.java, LinkedHashSet::class.java))

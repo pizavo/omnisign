@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
@@ -43,7 +44,8 @@ import kotlin.io.path.writeText
 
 /**
  * Verifies symmetric serialize→deserialize round-trips and invalid-input handling
- * for JSON, YAML, and XML serializers, and how each format reads a hand-written file: what YAML takes
+ * for JSON, YAML, and XML serializers, names that are not XML element names included, and how each
+ * format reads a hand-written file: what YAML takes
  * for null, a number, or a boolean, how XML writes an empty set, and what every format refuses,
  * a document of another kind of configuration than the one asked for among it, with details that
  * show the names the document holds escaped and cut.
@@ -235,6 +237,38 @@ class ConfigSerializerTest : FunSpec({
 			val text = serializer.serializeApp(populatedApp).shouldBeRight()
 			serializer.deserializeApp(text).shouldBeRight() shouldBe populatedApp
 		}
+	}
+
+	test("every format round-trips profile, draft, renewal job and override names that are not XML element names") {
+		val names = listOf("2 Production & test", "a/b (c)", "cz:qualified", "base64_tag_QQ", "Výchozí", "🔏 seal")
+		val config = AppConfig(
+			global = GlobalConfig(
+				validation = ValidationConfig(
+					algorithmConstraints = AlgorithmConstraintsConfig(
+						expirationDateOverrides = names.associateWith { "2030-01-01" } + ("RSA:1900" to "2030-12-31"),
+					),
+				),
+			),
+			profiles = names.associateWith { ProfileConfig(name = it) },
+			tlDrafts = names.associateWith { CustomTrustedListDraft(name = it) },
+			renewalJobs = names.associateWith { RenewalJob(name = it, globs = listOf("/srv/*.pdf")) },
+		)
+		for (serializer in serializers) {
+			withClue(serializer.format) {
+				val text = serializer.serializeApp(config).shouldBeRight()
+				serializer.deserializeApp(text).shouldBeRight() shouldBe config
+			}
+		}
+	}
+
+	test("XML writes a name that is already an element name as it is, so that an older build reads the export") {
+		val config = AppConfig(profiles = listOf("Výchozí", "work_2").associateWith { ProfileConfig(name = it) })
+
+		val text = XmlConfigSerializer().serializeApp(config).shouldBeRight()
+
+		text shouldContain "<Výchozí>"
+		text shouldContain "<work_2>"
+		text shouldNotContain "base64_tag_"
 	}
 
 	test("XML reads a default AppConfig as exported before the move to Jackson 3, keeping the validation values it spells out") {
