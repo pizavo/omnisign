@@ -113,7 +113,7 @@ class Pkcs11WarmupServiceTest : FunSpec({
 		signal.value.shouldBeTrue()
 	}
 
-	test("warmup does not blacklist a timed-out library (retried via subprocess on demand)") {
+	test("warmup does not blacklist a timed-out library") {
 		val blacklist = newImmediateBlacklist()
 		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
 		every { collector.collectCandidates(any(), any()) } returns listOf("Hung Lib" to "/test/hung.so")

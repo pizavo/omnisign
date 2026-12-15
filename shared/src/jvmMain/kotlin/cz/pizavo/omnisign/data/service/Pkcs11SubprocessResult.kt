@@ -5,8 +5,8 @@ package cz.pizavo.omnisign.data.service
  *
  * Produced by [Pkcs11SubprocessProber].  Each caller interprets it differently:
  * - [Pkcs11WarmupService]: [Success] → log validation + prime the probe cache;
- *   [Crashed] → [Pkcs11CrashBlacklist.registerCrashed]; [TimedOut] → no record
- *   (retried on demand).
+ *   [Crashed] → [Pkcs11CrashBlacklist.registerCrashed]; [TimedOut] → no record (the next
+ *   discovery cycle, which a PC/SC event or a manual rescan starts, probes it again).
  * - [Pkcs11Prober.probeIdentities]: [Success] → parse [Success.stdout] for
  *   [Pkcs11TokenIdentity] rows; any failure → empty list.
  */

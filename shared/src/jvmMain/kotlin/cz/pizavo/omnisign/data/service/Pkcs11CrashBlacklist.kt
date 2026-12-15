@@ -26,8 +26,8 @@ import kotlin.time.Instant
  *   the next read or write — a transient flake never poisons the lib forever.
  *
  * **Timeouts are intentionally not blacklisted** — see [Pkcs11WarmupService.warmupSingleLibrary].
- * A transient hang during warmup should not disable a healthy library; discovery
- * subprocess-probes on demand instead.
+ * A transient hang during warmup should not disable a healthy library; the next discovery
+ * cycle, which a PC/SC card or reader event or a manual rescan starts, probes it again.
  *
  * Thread-safety: [ConcurrentHashMap.compute] is atomic, so concurrent calls to
  * [registerCrashed] and [isCrashed] cannot corrupt the per-path record.

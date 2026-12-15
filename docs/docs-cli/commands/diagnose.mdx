@@ -83,4 +83,9 @@ If a candidate library is listed but its probe shows `CRASHED` or `TIMED OUT`, t
 present but failing to initialize — often a 32-bit/64-bit mismatch or a missing native dependency.
 A library that is missing entirely usually means it needs registering with
 [`config pkcs11 add`](../configuration/pkcs11) or dropping into the drop directory.
+
+A library whose probe times out when a command starts is left out of that command, so `sign` and
+`certificates list` do not find its tokens. Middleware that was only slow to load, as it can be just
+after the computer starts, is found when you run the command again; for middleware that is always
+slow, raise the timeout with `config set --pkcs11-probe-timeout`.
 :::

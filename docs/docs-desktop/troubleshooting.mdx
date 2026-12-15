@@ -114,6 +114,9 @@ Common fixes:
    whose probe *times out* on a low-powered machine, increase **Probe timeout** under
    **Settings → Tokens → PKCS#11 Libraries**. This only helps middleware that is merely slow to
    initialize — a library that always times out regardless is likely incompatible, so remove it
-   and rely on a registered driver (such as OpenSC) instead.
+   and rely on a registered driver (such as OpenSC) instead. A library whose probe timed out is
+   probed again only when a card or reader is inserted or removed or when you use **Rescan
+   tokens**, so its token stays missing until then: rescan after raising the timeout, or once the
+   middleware has finished loading, which can take a while after the computer starts.
 5. **Load the key from a file instead.** If you have a `.p12` / `.pfx` export, use the import
    button <AppIcon name="upload" label="Import PKCS#12 file" /> in the signing dialog to sign without the token.
