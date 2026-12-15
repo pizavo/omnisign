@@ -858,7 +858,8 @@ class SigningViewModel(
 	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the same alias is still
 	 * present in the refreshed list (otherwise clearing it).
 	 *
-	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again,
+	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again
+	 * once the session the unlock opened has closed (until then it lists that session's certificates),
 	 * and it knows nothing of the files imported with [loadPkcs12File]. Their certificates therefore
 	 * stay listed, in place of any the refresh lists under the same alias, as on import: an imported
 	 * one until the dialog is closed, and an unlocked token's while the refresh lists the token as

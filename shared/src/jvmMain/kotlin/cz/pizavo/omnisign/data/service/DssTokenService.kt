@@ -176,11 +176,16 @@ class DssTokenService(
 	/**
 	 * Load certificates from [tokenInfo], prompting for credentials via [PasswordCallback]
 	 * when the token requires a PIN and none is supplied.
+	 *
+	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
+	 * ([unlockedCertificates]) before any PIN is asked for, as a PIN entered then would not be
+	 * checked: the token is already logged in.
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
 		password: String?,
 	): OperationResult<List<CertificateEntry>> {
+		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		val resolvedPassword = when {
 			password != null -> password
 			isProtectedAuthPathLibrary(tokenInfo) -> ""
@@ -212,6 +217,18 @@ class DssTokenService(
 	}
 
 	/**
+	 * The certificates of the keys that the unlocked session of [tokenInfo] holds, or null when
+	 * [tokenInfo] is not a PKCS#11 token or no session of it is open in the [sessionCache].
+	 *
+	 * Reading them sends nothing to the token, and counts as a use of the session
+	 * ([Pkcs11SessionCache.get]), whose idle time then starts again.
+	 */
+	private suspend fun unlockedCertificates(tokenInfo: TokenInfo): List<CertificateEntry>? {
+		if (tokenInfo.type != TokenType.PKCS11) return null
+		return sessionCache.get(tokenInfo.id)?.keys?.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }
+	}
+
+	/**
 	 * Load a PKCS#11 token's certificates while **keeping its authenticated session open** in
 	 * the [sessionCache] for reuse by the immediately-following signature.
 	 *
@@ -224,7 +241,8 @@ class DssTokenService(
 	 * The session is **not** closed here — the cache owns its lifetime and closes it once it goes
 	 * unused, on card removal ([Pkcs11CacheInvalidator]) or at process shutdown. Passive discovery
 	 * ([loadCertificatesSilent], [listCertificatesNoLogin]) is deliberately *not* routed through
-	 * this path, so background listing never holds a card open.
+	 * this path, so background listing never opens a session: [listCertificatesNoLogin] lists the
+	 * certificates of one only while it is already open.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
@@ -276,9 +294,18 @@ class DssTokenService(
 	): OperationResult<List<CertificateEntry>> = loadCertificatesInternal(tokenInfo, password)
 
 	/**
-	 * Enumerate a PKCS#11 token's public certificate objects without `C_Login`.
+	 * Enumerate a PKCS#11 token's public certificate objects without `C_Login`, along with the
+	 * certificates of a session of the token unlocked earlier and still open.
 	 *
-	 * Runs the out-of-process `--certs` probe ([Pkcs11Prober.runCertProbe]) so a misbehaving
+	 * A token kept unlocked in the [sessionCache] is listed from its session first
+	 * ([unlockedCertificates]), which sends nothing to the token; without it, a token whose
+	 * certificates are private objects would be listed as locked again after it was unlocked, and
+	 * unlocking it again would ask for a PIN that its open session leaves unchecked. The public
+	 * certificates the probe lists then follow, those already listed from the session left out, as
+	 * they have the same alias.
+	 *
+	 * The public ones are read by [publicCertificates]. It runs the out-of-process `--certs` probe
+	 * ([Pkcs11Prober.runCertProbe]) so a misbehaving
 	 * module cannot crash this JVM, killing it after the configured [probeTimeout] as discovery
 	 * kills its probes, parses the returned DER, and builds [CertificateEntry]s
 	 * whose [CertificateEntry.alias] is the same deterministic, content-derived value the
@@ -295,19 +322,29 @@ class DssTokenService(
 	 * token's PIN and then log in to the other token's slot with it, spending one of that token's
 	 * PIN attempts.
 	 *
-	 * Returns an empty list (never an error) for non-PKCS#11 tokens, a token whose id carries no
-	 * serial or a blank one, which would match the slot of every token that reports none, when the
-	 * probe fails, or when the token exposes no public certificates — callers then fall back to
-	 * the PIN-prompt path.
+	 * Returns an empty list (never an error) for non-PKCS#11 tokens, and for a token with no open
+	 * session whose id carries no serial or a blank one, which would match the slot of every token
+	 * that reports none, whose probe fails, or which exposes no public certificates — callers then
+	 * fall back to the PIN-prompt path.
 	 */
 	override suspend fun listCertificatesNoLogin(
 		tokenInfo: TokenInfo,
 	): OperationResult<List<CertificateEntry>> {
 		if (tokenInfo.type != TokenType.PKCS11) return emptyList<CertificateEntry>().right()
-		val libraryPath = tokenInfo.path ?: return emptyList<CertificateEntry>().right()
+		val unlocked = unlockedCertificates(tokenInfo).orEmpty()
+		return (unlocked + publicCertificates(tokenInfo)).distinctBy { it.alias }.right()
+	}
+
+	/**
+	 * The certificates the `--certs` probe lists as public objects in the slots of the PKCS#11
+	 * token [tokenInfo], as [listCertificatesNoLogin] describes, or an empty list when the token's
+	 * id carries no serial or a blank one, or the probe fails.
+	 */
+	private fun publicCertificates(tokenInfo: TokenInfo): List<CertificateEntry> {
+		val libraryPath = tokenInfo.path ?: return emptyList()
 		val serial = tokenInfo.pkcs11TokenSerial()?.let(::normalizeSerial)?.takeIf { it.isNotEmpty() }
-			?: return emptyList<CertificateEntry>().right()
-		val certs = runCatching {
+			?: return emptyList()
+		return runCatching {
 			val result = prober.runCertProbe(libraryPath, probeTimeout.seconds)
 			if (result is Pkcs11SubprocessResult.Success) {
 				val ownSlots = prober.parseIdentities(result.stdout, libraryPath)
@@ -320,7 +357,6 @@ class DssTokenService(
 				emptyList()
 			}
 		}.getOrDefault(emptyList())
-		return certs.right()
 	}
 
 	override suspend fun getSigningToken(

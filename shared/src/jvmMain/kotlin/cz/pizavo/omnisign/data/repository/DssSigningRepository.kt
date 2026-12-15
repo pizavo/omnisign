@@ -411,8 +411,10 @@ class DssSigningRepository(
 	 * Tries an unauthenticated listing via [TokenService.listCertificatesNoLogin]: when the token
 	 * exposes public certificate objects (verified for Czech qualified tokens) those are returned
 	 * so the certificate is selectable immediately and the PIN is deferred to signing, where the
-	 * shared deterministic alias resolves the same key.  When that yields nothing — certs are
-	 * private, or the probe failed — the token is reported as locked instead.
+	 * shared deterministic alias resolves the same key.  A token the user unlocked earlier whose
+	 * session is still open is listed with the certificates of that session too.  When that yields
+	 * nothing — certs are private and the token is not unlocked, or the probe failed — the token is
+	 * reported as locked instead.
 	 */
 	private suspend fun discoverWithoutLogin(token: TokenInfo): CertificateDiscoveryResult {
 		val noLoginCerts = tokenService.listCertificatesNoLogin(token)

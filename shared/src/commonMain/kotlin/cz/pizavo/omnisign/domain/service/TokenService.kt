@@ -67,6 +67,10 @@ interface TokenService {
     /**
      * Load certificates from a specific token.
      *
+     * A token the user unlocked earlier whose session is still open is listed from that
+     * session, with no PIN asked for: the token is already logged in, so a PIN entered then
+     * would not be checked.
+     *
      * @param tokenInfo Token to load certificates from
      * @param password Password/PIN for the token (if required)
      * @return List of certificates or error
@@ -94,9 +98,11 @@ interface TokenService {
      * List a token's certificate objects **without** authenticating (`C_Login` is never
      * called, no PIN is requested).
      *
-     * Returns only certificates that are public objects on the token — the basis for
+     * Returns the certificates that are public objects on the token — the basis for
      * showing a certificate in the signing dialog before the user enters a PIN, deferring
-     * authentication to the actual signing operation.  An empty list means none could be
+     * authentication to the actual signing operation — and, for a token the user unlocked
+     * earlier whose session is still open, the certificates of that session's keys, so that
+     * such a token is not listed as locked again.  An empty list means none could be
      * listed this way: the token keeps its certificates private, or the implementation
      * cannot read them, or tell which slots hold this token, without a login.  Callers
      * should then fall back to the PIN-prompt path.
