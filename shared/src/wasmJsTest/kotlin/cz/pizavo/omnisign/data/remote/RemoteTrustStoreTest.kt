@@ -2,14 +2,19 @@ package cz.pizavo.omnisign.data.remote
 
 import cz.pizavo.omnisign.api.model.responses.TrustedCertificateResponse
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.testing.mockApiClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -92,18 +97,32 @@ class RemoteTrustStoreTest : FunSpec({
 	}
 
 	test("refuses every mutating operation because the server's trust is provider-authored") {
+		var requests = 0
 		val store = RemoteTrustStore(
-			mockApiClient { error("no mutating operation may reach the network") },
+			mockApiClient {
+				requests++
+				error("no mutating operation may reach the network")
+			},
 		)
 
-		store.add(TrustScope.Global, byteArrayOf(1), TrustedCertificateType.CA, source = null).shouldBeLeft()
-		store.remove(TrustScope.Global, "a1b2c3").shouldBeLeft()
-		store.inspect(byteArrayOf(1)).shouldBeLeft()
-		store.setType(TrustScope.Global, "a1b2c3", TrustedCertificateType.TSA).shouldBeLeft()
-		store.clearProfileScope("qualified").shouldBeLeft()
-		store.resolve(TrustScope.Global).shouldBeLeft()
-		store.reference(TrustScope.Global, "a1b2c3", TrustedCertificateType.CA).shouldBeLeft()
-		store.findBySource("lotl").shouldBeLeft()
-		store.scopes().shouldBeLeft()
+		val refusals = listOf(
+			store.add(TrustScope.Global, byteArrayOf(1), TrustedCertificateType.CA, source = null),
+			store.remove(TrustScope.Global, "a1b2c3"),
+			store.inspect(byteArrayOf(1)),
+			store.setType(TrustScope.Global, "a1b2c3", TrustedCertificateType.TSA),
+			store.clearProfileScope("qualified"),
+			store.resolve(TrustScope.Global),
+			store.reference(TrustScope.Global, "a1b2c3", TrustedCertificateType.CA),
+			store.findBySource("lotl"),
+			store.scopes(),
+		).map { it.shouldBeLeft() }
+
+		requests shouldBe 0
+		refusals.forEach { refusal ->
+			refusal.shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+			refusal.text shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+			refusal.cause shouldBe null
+			refusal.details.shouldNotBeNull() shouldContain "read-only"
+		}
 	}
 })

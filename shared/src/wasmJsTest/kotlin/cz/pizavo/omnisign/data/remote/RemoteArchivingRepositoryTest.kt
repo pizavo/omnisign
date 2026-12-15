@@ -337,10 +337,18 @@ class RemoteArchivingRepositoryTest : FunSpec({
 	}
 
 	test("refuses the renewal scan because the web client has no filesystem") {
+		var requests = 0
 		val repository = RemoteArchivingRepository(
-			mockApiClient { error("the renewal scan must not reach the network") },
+			mockApiClient {
+				requests++
+				error("the renewal scan must not reach the network")
+			},
 		)
 
-		repository.needsArchivalRenewal("/documents/a.pdf", renewalBufferDays = 30).shouldBeLeft()
+		val error = repository.needsArchivalRenewal("/documents/a.pdf", renewalBufferDays = 30).shouldBeLeft()
+
+		requests shouldBe 0
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.ARCHIVING_WEB_RENEWAL_UNSUPPORTED)
 	}
 })
