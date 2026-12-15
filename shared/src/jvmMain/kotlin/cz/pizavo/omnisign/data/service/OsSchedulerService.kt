@@ -48,6 +48,18 @@ interface OsSchedulerService {
 	 */
 	fun isAvailable(): Boolean = true
 
+	/**
+	 * Return true if the daily renewal job stops running while the user is logged out because
+	 * lingering is off for their account, as a systemd user timer does: the user's service manager,
+	 * and the timer with it, runs only while they have a session, unless `loginctl enable-linger`
+	 * keeps it running. A run missed while they are logged out then waits for their next login.
+	 *
+	 * The default suits the schedulers that have no such setting, Task Scheduler on Windows and
+	 * launchd on macOS; the systemd implementation asks `loginctl`, and finding out may start a
+	 * process. False also when it cannot be found out.
+	 */
+	fun needsLingering(): Boolean = false
+
 	companion object {
 		/** Identifier for the registered job — the Windows task name and the systemd unit base name. */
 		const val JOB_TAG = "omnisign-renewal"

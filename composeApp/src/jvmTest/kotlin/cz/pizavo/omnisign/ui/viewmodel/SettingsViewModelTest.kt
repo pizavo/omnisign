@@ -2268,6 +2268,118 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("load tells whether the registered job stops while the user is logged out, asking on the IO dispatcher") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } returns true
+            val io = InPlaceDispatcher()
+            var askedOnIo: Boolean? = null
+            every { schedulerPort.needsLingering() } answers { askedOnIo = io.running; true }
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort, ioDispatcher = io,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            askedOnIo shouldBe true
+            vm.state.value.schedulerNeedsLingering shouldBe true
+            vm.hasChanges.value shouldBe false
+        }
+    }
+
+    test("load asks nothing about lingering while the job is not registered") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } returns false
+            every { schedulerPort.needsLingering() } returns true
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.schedulerNeedsLingering shouldBe false
+            verify(exactly = 0) { schedulerPort.needsLingering() }
+        }
+    }
+
+    test("load shows no lingering warning, nor an error, when it cannot find out") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } returns true
+            every { schedulerPort.needsLingering() } throws IllegalStateException("loginctl hung up")
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.schedulerNeedsLingering shouldBe false
+            vm.state.value.error shouldBe null
+        }
+    }
+
+    test("save tells whether the job it registered stops while the user is logged out") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            coEvery { configRepository.getCurrentConfig() } returns baseConfig
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            every { schedulerPort.isInstalled() } returns false andThen true
+            every { schedulerPort.needsLingering() } returns true
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.state.value.schedulerNeedsLingering shouldBe false
+
+            val job = RenewalJob(name = "nightly", globs = listOf("/docs/**/*.pdf"))
+            vm.updateState { it.copy(renewalJobs = listOf(job)) }
+            vm.save()
+            advanceUntilIdle()
+
+            vm.state.value.schedulerNeedsLingering shouldBe true
+        }
+    }
+
+    test("save drops the lingering warning once it removed the job") {
+        runTest(testDispatcher) {
+            val job = RenewalJob(name = "old", globs = listOf("/old/**"))
+            val config = baseConfig.copy(
+                renewalJobs = mapOf("old" to job),
+                schedulerConfig = SchedulerConfig(cliExecutablePath = "/usr/bin/omnisign"),
+            )
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+            coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+            every { schedulerPort.isInstalled() } returns true andThen false
+            every { schedulerPort.needsLingering() } returns true
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+            vm.state.value.schedulerNeedsLingering shouldBe true
+
+            vm.updateState { it.copy(renewalJobs = emptyList()) }
+            vm.save()
+            advanceUntilIdle()
+
+            verify { schedulerPort.uninstall() }
+            vm.state.value.schedulerNeedsLingering shouldBe false
+        }
+    }
+
     test("load populates useNativeTitleBar and showNativeTitleBarOption when isLinuxDesktop is true") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()

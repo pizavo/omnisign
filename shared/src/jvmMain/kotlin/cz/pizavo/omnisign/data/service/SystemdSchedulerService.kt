@@ -23,8 +23,15 @@ private val logger = KotlinLogging.logger {}
  * [install] writes two unit files under `~/.config/systemd/user/`: a `oneshot` `*.service`
  * that runs `omnisign renew`, and a `*.timer` with a daily `OnCalendar` trigger and
  * `Persistent=true`. `Persistent=true` provides missed-run catch-up — a run skipped because
- * the machine was off or asleep at the scheduled time is executed once the machine is next
- * available, and multiple missed activations are coalesced into a single run.
+ * the machine was off or asleep at the scheduled time is executed once the timer runs again, and
+ * multiple missed activations are coalesced into a single run.
+ *
+ * The timer runs in the user's own service manager, which systemd starts at their first login and
+ * stops when their last session ends, unless lingering is enabled for their account. Without it,
+ * the timer neither fires nor catches up while the user is logged out, as on a server they set the
+ * job up on over SSH, and a missed run waits for their next login. [install] registers the timer
+ * either way, and [needsLingering] tells, through `loginctl`, whether that is so, so that the CLI
+ * and the desktop app can warn about it.
  *
  * A log file is checked before anything is registered. The user's service manager opens it
  * itself before every run, and a run whose log file it cannot open fails without OmniSign
@@ -44,10 +51,16 @@ private val logger = KotlinLogging.logger {}
  *   user's unless the caller names another; tests do, so that they never touch the user's units.
  * @param systemctl The `systemctl` command this service runs; tests run a stand-in instead, so that
  *   they never reach the user's systemd instance.
+ * @param loginctl The `loginctl` command [needsLingering] runs; tests run a stand-in instead, as
+ *   they do for [systemctl].
+ * @param userName The account whose lingering [needsLingering] asks about, the current user's
+ *   unless the caller names another.
  */
 class SystemdSchedulerService(
 	private val userHome: Path = Path(System.getProperty("user.home")),
 	private val systemctl: String = "systemctl",
+	private val loginctl: String = "loginctl",
+	private val userName: String = System.getProperty("user.name"),
 ) : OsSchedulerService {
 
 	override fun install(
@@ -86,6 +99,36 @@ class SystemdSchedulerService(
 	 * containers, on WSL without systemd and on distributions without systemd.
 	 */
 	override fun isAvailable(): Boolean = isSystemdAvailable()
+
+	/**
+	 * Whether lingering is off for [userName], so that the timer stops while they are logged out, as
+	 * `loginctl show-user` tells (see [lingeringOff]). A system without `loginctl` says nothing either
+	 * way, and gives false.
+	 */
+	override fun needsLingering(): Boolean =
+		try {
+			val process = ProcessBuilder(loginctl, "show-user", userName, "--property=Linger")
+				.redirectErrorStream(true)
+				.start()
+			val output = process.inputStream.bufferedReader().readText()
+			lingeringOff(process.waitFor(), output)
+		} catch (e: IOException) {
+			logger.debug(e) { "loginctl is not available on this host" }
+			false
+		}
+
+	/**
+	 * Whether `loginctl show-user <user> --property=Linger`, which exited with [exitCode] and wrote
+	 * [output], says that lingering is off for the user: it succeeded, and one of its lines is
+	 * `Linger=no`. A failure, as for a user logind does not know, and any other answer say nothing
+	 * either way, and give false, so that no warning rests on a guess.
+	 *
+	 * @param exitCode The exit code of `loginctl`.
+	 * @param output What `loginctl` wrote, its standard error included.
+	 * @return `true` when lingering is off for the user.
+	 */
+	internal fun lingeringOff(exitCode: Int, output: String): Boolean =
+		exitCode == 0 && output.lineSequence().any { it.trim() == "Linger=no" }
 
 	/**
 	 * Render the `oneshot` service unit that runs `omnisign renew`.

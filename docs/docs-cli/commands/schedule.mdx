@@ -23,6 +23,32 @@ omnisign schedule install [options]
 | `--minute <0-59>`   | Minute at which the job runs. Default: `0`                                                                                                                                                                                         |
 | `--log-file <path>` | Absolute path to an append-only log file for renewal output. On Linux, install creates the file and its missing folders, and refuses a relative path or a file it cannot write to, as every run would fail before OmniSign starts. |
 
+A run missed while the computer was off or asleep is made up once, as soon as the computer is next
+available, rather than skipped until the next day. launchd makes up only a run missed while the Mac
+slept, so on macOS the job also runs each time you log in, which makes up one missed while the Mac
+was off, and `schedule install` starts a run at once. On Windows the job also starts while a laptop
+runs on battery, and a run goes on when you unplug it.
+
+### While you are logged out, on Linux {/* #lingering */}
+
+On Linux the job is a systemd user timer, which runs in your own service manager. systemd starts that
+manager at your first login and stops it when your last session ends, unless lingering is enabled
+for your account. Without lingering, the job does not run while you are logged out, as on a server
+you set it up on over SSH and then left, and a run missed meanwhile waits for your next login.
+`schedule install` then warns on stderr once the job is installed:
+
+```
+⚠️  The job runs only while you are logged in: systemd stops your user services when
+   your last session ends, so a run missed while you are logged out waits for your
+   next login. To keep it running while you are logged out, as on a server, enable
+   lingering for your account, or ask an administrator to:
+     loginctl enable-linger $USER
+```
+
+Lingering keeps your service manager running from boot to shutdown, so the job runs at its time
+whether you are logged in or not. Where `loginctl` is missing or cannot tell, the job is installed
+without a warning.
+
 ## `schedule uninstall`
 
 Remove the daily `omnisign renew` OS job if it exists.

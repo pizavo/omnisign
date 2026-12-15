@@ -29,5 +29,8 @@ class SchedulerPortAdapter(
 
 	override fun isAvailable(): Boolean =
 		delegate.isAvailable()
+
+	override fun needsLingering(): Boolean =
+		delegate.needsLingering()
 }
 

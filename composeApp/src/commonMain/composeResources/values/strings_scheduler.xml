@@ -1,6 +1,7 @@
 <resources>
 	<string name="scheduler_installed">Scheduler is installed</string>
 	<string name="scheduler_not_installed">Scheduler is not installed</string>
+	<string name="scheduler_needs_lingering">Renewal runs only while you are logged in, so a run missed while you are logged out waits for your next login. To let it run while you are logged out, run 'loginctl enable-linger' in a terminal.</string>
 	<string name="scheduler_auto_install_tooltip">The scheduler is automatically installed when renewal jobs are configured, and removed when all renewal jobs are deleted.</string>
 	<string name="scheduler_executable_label">Executable:</string>
 	<string name="scheduler_cli_path_label">OmniSign executable path</string>

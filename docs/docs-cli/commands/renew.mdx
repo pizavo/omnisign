@@ -207,13 +207,15 @@ Two further notifications are run-wide rather than per-job, so they ignore the p
 :::note[Why an interrupted run is announced from the *next* run]
 A process that is killed executes no further code, so it cannot report its own death — no run record,
 no notification, no log entry is written. The following run is the first thing able to notice, which
-is also why the count needs a few days to build up. On a machine that was switched off at the
-scheduled time the catch-up run fires shortly after boot, so the notification arrives while you are
-at the computer.
+is also why the count needs a few days to build up. On a computer that was switched off at the
+scheduled time, the catch-up run fires when you next start it or log in, so the notification arrives
+while you are at the computer.
 :::
 
 Disable notifications per job with `schedule job add --no-notify` (recommended for headless
-server deployments).
+server deployments). On a Linux server, also enable lingering for the account that installed the
+job, or it runs only while that account is logged in (see
+[`schedule install`](schedule#lingering)).
 
 ## JSON output
 

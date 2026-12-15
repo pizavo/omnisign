@@ -17,14 +17,16 @@ import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.label_log_file_optional
 import omnisign.composeapp.generated.resources.scheduler_log_file_placeholder_windows
+import omnisign.composeapp.generated.resources.scheduler_needs_lingering
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 
 /**
- * UI tests for the log file field of [SchedulerSection]: a path that is not absolute is marked with the reason the
- * settings cannot be saved until it is one, and the field's example is a path it accepts.
+ * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
+ * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
+ * the user is logged out is called out.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -45,6 +47,27 @@ class SchedulerSectionTest : FunSpec({
 		}
 
 		state.schedulerLogFile shouldBe absolute
+	}
+
+	test("a job that stops while the user is logged out is called out, with how to keep it running") {
+		val lingering = getString(Res.string.scheduler_needs_lingering)
+		runComposeUiTest {
+			setContent {
+				Column {
+					SchedulerSection(
+						state = GlobalConfigEditState(schedulerInstalled = true, schedulerNeedsLingering = true),
+						onFieldChange = {},
+					)
+				}
+			}
+			onNodeWithText(lingering).assertExists()
+		}
+		runComposeUiTest {
+			setContent {
+				Column { SchedulerSection(state = GlobalConfigEditState(schedulerInstalled = true), onFieldChange = {}) }
+			}
+			onNodeWithText(lingering).assertDoesNotExist()
+		}
 	}
 
 	test("the log file's example is a path the field accepts, the one for Windows written with backslashes") {

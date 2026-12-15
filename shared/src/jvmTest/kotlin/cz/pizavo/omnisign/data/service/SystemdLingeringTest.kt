@@ -1,0 +1,46 @@
+package cz.pizavo.omnisign.data.service
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+
+/**
+ * Verifies how [SystemdSchedulerService] reads the answer `loginctl show-user` gives about lingering,
+ * which decides whether the CLI and the desktop app warn that the renewal timer stops while the
+ * user is logged out, and that the schedulers without such a setting never ask for it.
+ *
+ * Reading an answer starts no process, so these tests run on every platform. The tests that run a
+ * stand-in for `loginctl` are in [SystemdSchedulerServiceTest].
+ */
+class SystemdLingeringTest : FunSpec({
+
+	val service = SystemdSchedulerService()
+
+	test("lingering is off when loginctl succeeds and answers Linger=no") {
+		service.lingeringOff(0, "Linger=no\n").shouldBeTrue()
+	}
+
+	test("lingering is off when the answer comes with a Windows line ending or among other lines") {
+		service.lingeringOff(0, "Linger=no\r\n").shouldBeTrue()
+		service.lingeringOff(0, "Name=jan\nLinger=no\nState=active\n").shouldBeTrue()
+	}
+
+	test("lingering is not off when loginctl answers Linger=yes") {
+		service.lingeringOff(0, "Linger=yes\n").shouldBeFalse()
+	}
+
+	test("a failed loginctl says nothing either way, whatever it wrote, as for a user logind does not know") {
+		service.lingeringOff(1, "Failed to get user: User jan is not logged in or lingering.\n").shouldBeFalse()
+		service.lingeringOff(1, "Linger=no\n").shouldBeFalse()
+	}
+
+	test("an answer without a Linger=no line says nothing either way") {
+		service.lingeringOff(0, "").shouldBeFalse()
+		service.lingeringOff(0, "Linger=nothing\nNoLinger=no\n").shouldBeFalse()
+	}
+
+	test("Task Scheduler and launchd have no lingering to ask for") {
+		WindowsTaskSchedulerService().needsLingering().shouldBeFalse()
+		LaunchdSchedulerService().needsLingering().shouldBeFalse()
+	}
+})

@@ -19,4 +19,13 @@ class SchedulerPortAdapterTest : FunSpec({
 		adapter.isAvailable().shouldBeTrue()
 		adapter.isAvailable().shouldBeFalse()
 	}
+
+	test("needsLingering passes on whether the job stops while the user is logged out") {
+		val service = mockk<OsSchedulerService>()
+		every { service.needsLingering() } returnsMany listOf(true, false)
+		val adapter = SchedulerPortAdapter(service)
+
+		adapter.needsLingering().shouldBeTrue()
+		adapter.needsLingering().shouldBeFalse()
+	}
 })

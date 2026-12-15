@@ -18,7 +18,10 @@ import kotlin.io.encoding.Base64
  *
  * The registered task sets `StartWhenAvailable`, so a daily run missed while the machine was
  * off or asleep is caught up once the machine is next available instead of being skipped
- * until the next day.
+ * until the next day. It also sets `AllowStartIfOnBatteries` and `DontStopIfGoingOnBatteries`:
+ * by default Task Scheduler neither starts a task while the computer runs on battery nor lets one
+ * that started on mains power go on once it is unplugged, so on a laptop used unplugged both the
+ * run and its catch-up would be skipped, and pulling the charger would stop a run part way.
  *
  * **isInstalled** and **uninstall** use the lightweight `schtasks` CLI instead
  * because their arguments are simple strings with no quoting ambiguity, and
@@ -70,7 +73,9 @@ class WindowsTaskSchedulerService(
 	 * The task settings enable `StartWhenAvailable`, so a run missed because the machine was
 	 * off or asleep at [startTime] is executed as soon as the machine is next available rather
 	 * than skipped until the following day. Task Scheduler coalesces multiple missed
-	 * occurrences into a single catch-up run.
+	 * occurrences into a single catch-up run. They also let the task start while the computer
+	 * runs on battery, and keep running when it is unplugged, which Task Scheduler's defaults
+	 * forbid.
 	 *
 	 * The script turns PowerShell's progress records off, stops at its first error, and writes that
 	 * error's message to standard output, encoded as UTF-8, before it exits with 1, so that
@@ -91,6 +96,7 @@ class WindowsTaskSchedulerService(
 			append(" -Argument '${args.escapeSingleQuote()}'")
 			append("; \$trigger = New-ScheduledTaskTrigger -Daily -At '${startTime}'")
 			append("; \$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable")
+			append(" -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries")
 			append("; Register-ScheduledTask")
 			append(" -TaskName '${taskName.escapeSingleQuote()}'")
 			append(" -Action \$action -Trigger \$trigger -Settings \$settings -Force | Out-Null")
