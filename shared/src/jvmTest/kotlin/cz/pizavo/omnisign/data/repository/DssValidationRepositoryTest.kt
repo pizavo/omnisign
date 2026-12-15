@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -14,23 +15,30 @@ import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
-import eu.europa.esig.dss.enumerations.Indication
+import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.model.InMemoryDocument
+import eu.europa.esig.dss.model.TimestampBinary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
+import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.KeyStoreCertificateSource
+import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
+import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
@@ -46,9 +54,21 @@ import io.mockk.every
 import io.mockk.mockk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.x509.AlgorithmIdentifier
+import org.bouncycastle.cert.jcajce.JcaCertStore
+import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoGeneratorBuilder
+import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
+import org.bouncycastle.tsp.TimeStampRequestGenerator
+import org.bouncycastle.tsp.TimeStampTokenGenerator
 import java.io.File
+import java.math.BigInteger
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.cert.X509Certificate
+import java.util.Date
 import java.util.Locale
 import java.util.Properties
 
@@ -71,6 +91,12 @@ import java.util.Properties
  * A custom policy file is the policy a document is validated under, and a custom policy without a
  * usable file fails validation with [ValidationError.InvalidPolicy] instead of falling back to the
  * default policy.
+ *
+ * Signed and timestamped documents are validated against the anchors a [FileTrustStore] holds, as the
+ * apps validate them, with the test CA's revocation list at hand: a signature or timestamp the store
+ * anchors passes, one over a document changed afterwards fails, one without an anchor is
+ * indeterminate, and a signature anchored at a CA the store trusts for timestamps only keeps the
+ * document from being valid.
  */
 class DssValidationRepositoryTest : FunSpec({
 
@@ -431,36 +457,131 @@ class DssValidationRepositoryTest : FunSpec({
 		}
 	}
 
-	// ── DSS Indication mapping ──────────────────────────────────────────────
+	/** The password of every committed end-to-end key store. */
+	val fixturePassword = "test1234".toCharArray()
 
-	fun mapIndication(raw: Indication): ValidationIndication = when (raw) {
-		Indication.TOTAL_PASSED, Indication.PASSED -> ValidationIndication.TOTAL_PASSED
-		Indication.TOTAL_FAILED, Indication.FAILED -> ValidationIndication.TOTAL_FAILED
-		else -> ValidationIndication.INDETERMINATE
+	/** The committed end-to-end PKCS#12 key store [name], loaded. */
+	fun fixtureKeyStore(name: String): KeyStore = KeyStore.getInstance("PKCS12").apply {
+		val stream = DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/$name")
+			?: error("Missing test fixture /e2e/$name")
+		stream.use { load(it, fixturePassword) }
 	}
 
-	test("Indication.TOTAL_PASSED maps to TOTAL_PASSED") {
-		mapIndication(Indication.TOTAL_PASSED) shouldBe ValidationIndication.TOTAL_PASSED
+	val caKeyStore = fixtureKeyStore("ca.test.p12")
+	val caAlias: String = caKeyStore.aliases().nextElement()
+	val caCert = caKeyStore.getCertificate(caAlias) as X509Certificate
+
+	/** The test CA's revocation list, which revokes nothing and is current while the spec runs. */
+	val caCrl: ByteArray = TestPki(caCert, caKeyStore.getKey(caAlias, fixturePassword) as PrivateKey).buildCrl(
+		thisUpdate = Date(System.currentTimeMillis() - 86_400_000L),
+		nextUpdate = Date(System.currentTimeMillis() + 3650 * 86_400_000L),
+	).encoded
+
+	val tsaKeyStore = fixtureKeyStore("tsa.test.p12")
+	val tsaAlias: String = tsaKeyStore.aliases().nextElement()
+
+	/**
+	 * Stamps with the committed test TSA's key in this process, as a timestamp server would answer DSS, so
+	 * that no test needs a network.
+	 */
+	val offlineTsp = TSPSource { digestAlgorithm, digest ->
+		val chain = tsaKeyStore.getCertificateChain(tsaAlias).map { it as X509Certificate }
+		val key = tsaKeyStore.getKey(tsaAlias, fixturePassword) as PrivateKey
+		val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
+		val generator = TimeStampTokenGenerator(
+			JcaSimpleSignerInfoGeneratorBuilder().build("SHA256withRSA", key, chain.first()),
+			JcaDigestCalculatorProviderBuilder().build().get(sha256),
+			ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
+		).apply { addCertificates(JcaCertStore(chain)) }
+		val request = TimeStampRequestGenerator().apply { setCertReq(true) }
+			.generate(ASN1ObjectIdentifier(digestAlgorithm.oid), digest)
+		TimestampBinary(generator.generate(request, BigInteger.ONE, Date()).encoded)
 	}
 
-	test("Indication.PASSED maps to TOTAL_PASSED") {
-		mapIndication(Indication.PASSED) shouldBe ValidationIndication.TOTAL_PASSED
+	/** An unsigned PDF with a document timestamp from [offlineTsp] over it. */
+	fun timestampedPdf(): ByteArray {
+		val service = PAdESService(CommonCertificateVerifier(true)).apply {
+			setPdfObjFactory(PdfBoxNativeObjectFactory())
+			setTspSource(offlineTsp)
+		}
+		val document = InMemoryDocument(unsignedPdf("to-timestamp.pdf").readBytes())
+		return service.timestamp(document, PAdESTimestampParameters()).openStream().use { it.readBytes() }
 	}
 
-	test("Indication.TOTAL_FAILED maps to TOTAL_FAILED") {
-		mapIndication(Indication.TOTAL_FAILED) shouldBe ValidationIndication.TOTAL_FAILED
+	/** [pdf] with the version digit of its `%PDF-1.x` header changed, a byte every signature and timestamp covers. */
+	fun tampered(pdf: ByteArray): ByteArray {
+		String(pdf, 0, 7, Charsets.US_ASCII) shouldBe "%PDF-1."
+		return pdf.copyOf().also { it[7] = if (it[7] == '7'.code.toByte()) '6'.code.toByte() else '7'.code.toByte() }
 	}
 
-	test("Indication.FAILED maps to TOTAL_FAILED") {
-		mapIndication(Indication.FAILED) shouldBe ValidationIndication.TOTAL_FAILED
+	/** A trust store holding each of [anchors]' certificates in the global scope, trusted for its role. */
+	suspend fun storeWith(vararg anchors: Pair<X509Certificate, TrustedCertificateType>): FileTrustStore =
+		FileTrustStore(tempdir().toPath()).also { store ->
+			anchors.forEach { (cert, type) -> store.add(TrustScope.Global, cert.encoded, type).shouldBeRight() }
+		}
+
+	/**
+	 * A repository whose verifier trusts the anchors [store] resolves, built from them as the production
+	 * factory builds them, and reads the test CA's revocation list offline, so that the revocation status of
+	 * a chain the store anchors is settled.
+	 */
+	fun storeRepository(store: FileTrustStore): DssValidationRepository {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
+		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
+			val verifier = offlineVerifier().apply {
+				DssServiceFactory.buildTrustedCertSource(secondArg<List<ResolvedTrustAnchor>>())
+					?.let { setTrustedCertSources(it) }
+				crlSource = ExternalResourcesCRLSource(InMemoryDocument(caCrl))
+			}
+			CertificateVerifierResult(verifier)
+		}
+		return DssValidationRepository(factory, store, DssWarningSanitizer())
 	}
 
-	test("Indication.INDETERMINATE maps to INDETERMINATE") {
-		mapIndication(Indication.INDETERMINATE) shouldBe ValidationIndication.INDETERMINATE
+	/** Validate [pdf] with [repository] and return the report. */
+	suspend fun reportOf(repository: DssValidationRepository, pdf: ByteArray): ValidationReport =
+		repository.validateDocument(ValidationParameters(inputBytes = pdf, inputName = "document.pdf")).shouldBeRight()
+
+	test("a signature the trust store anchors, by a signer the CA has not revoked, makes the document valid") {
+		val report = reportOf(storeRepository(storeWith(caCert to TrustedCertificateType.CA)), signedPdf())
+
+		report.signatures.single().indication shouldBe ValidationIndication.TOTAL_PASSED
+		report.overallResult shouldBe ValidationResult.VALID
 	}
 
-	test("Indication.NO_SIGNATURE_FOUND maps to INDETERMINATE") {
-		mapIndication(Indication.NO_SIGNATURE_FOUND) shouldBe ValidationIndication.INDETERMINATE
+	test("a signature over a document changed after signing makes it invalid, though the trust store anchors it") {
+		val report = reportOf(storeRepository(storeWith(caCert to TrustedCertificateType.CA)), tampered(signedPdf()))
+
+		report.signatures.single().indication shouldBe ValidationIndication.TOTAL_FAILED
+		report.overallResult shouldBe ValidationResult.INVALID
+	}
+
+	test("a signature no trust anchor vouches for leaves the document indeterminate") {
+		val report = reportOf(storeRepository(storeWith()), signedPdf())
+
+		report.signatures.single().indication shouldBe ValidationIndication.INDETERMINATE
+		report.overallResult shouldBe ValidationResult.INDETERMINATE
+	}
+
+	test("a signature anchored at a CA the trust store trusts for timestamps only leaves the document indeterminate") {
+		val report = reportOf(storeRepository(storeWith(caCert to TrustedCertificateType.TSA)), signedPdf())
+
+		val signature = report.signatures.single()
+		signature.indication shouldBe ValidationIndication.TOTAL_PASSED
+		signature.policyUntrusted.shouldBeTrue()
+		report.overallResult shouldBe ValidationResult.INDETERMINATE
+	}
+
+	test("an anchored document timestamp passes, fails over a changed document, and is indeterminate unanchored") {
+		val anchored = storeRepository(storeWith(caCert to TrustedCertificateType.TSA))
+		val timestamped = timestampedPdf()
+
+		reportOf(anchored, timestamped).timestamps.single().indication shouldBe ValidationIndication.TOTAL_PASSED
+		reportOf(anchored, tampered(timestamped)).timestamps.single().indication shouldBe
+			ValidationIndication.TOTAL_FAILED
+		reportOf(storeRepository(storeWith()), timestamped).timestamps.single().indication shouldBe
+			ValidationIndication.INDETERMINATE
 	}
 })
 
