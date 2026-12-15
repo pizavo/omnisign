@@ -238,6 +238,20 @@ class TrustReconcilerTest : FunSpec({
 			.map { it.der.toList() } shouldBe listOf(current.toList())
 	}
 
+	test("a gone source file stands for the certificate that came from it, not for another one the scope holds") {
+		val configDir = newDir()
+		val storeDir = newDir()
+		val file = configDir.resolve("ca.pem")
+
+		file.writeBytes(current)
+		boot(storeDir, configDir, configOf(listOf(fromFile)))
+		file.deleteExisting()
+		boot(storeDir, configDir, configOf(listOf(keptInline, fromFile)))
+
+		referencedIn(storeDir, TrustScope.Global) shouldContainExactlyInAnyOrder
+			listOf(fingerprintOf(rotatedOut), fingerprintOf(current))
+	}
+
 	test("a gone source file aborts startup, changing nothing, when the scope holds two certificates from it") {
 		val configDir = newDir()
 		val storeDir = newDir()
