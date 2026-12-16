@@ -164,7 +164,8 @@ internal addresses, because they process their own user's documents.
   sign-in or other requests.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
-  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent.
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,
+  and the `Server` header reads `OmniSign`, naming neither the framework nor a version.
 - A client-supplied `X-Request-Id` is accepted only if it matches `[a-z0-9+/=-]` and is 1–64
   characters; anything else is replaced by a server-generated UUIDv7. The character check keeps a
   client from writing spaces, `|` or control characters into the ID, which the access-log line of
