@@ -16,7 +16,8 @@ group = "cz.pizavo.omnisign"
 version = project.findProperty("releaseVersion")?.toString() ?: "1.9.0"
 
 /**
- * Compiles, tests and runs the CLI on a JDK 25 toolchain, whichever JDK runs Gradle itself.
+ * Compiles, tests, runs and packages the CLI on a JDK 25 toolchain, whichever JDK runs Gradle itself;
+ * the jpackage tasks take jpackage from it through [jpackageBinPath].
  *
  * Without it the Kotlin plugin takes the bytecode target from the Gradle JVM, so a build started on
  * a newer JDK would emit class files that a Java 25 runtime refuses to load.
@@ -484,7 +485,16 @@ abstract class JPackageTask @Inject constructor(private val execOps: ExecOperati
 	private data class DynamicLinkage(val needed: List<String>, val soname: String?)
 }
 
-val jpackageBinPath: String = "${System.getProperty("java.home")}/bin/jpackage"
+/**
+ * The jpackage of the JDK 25 toolchain the CLI is compiled with, not of whichever JDK runs Gradle.
+ *
+ * jpackage bundles the runtime of its own JDK and combines its own WiX fragments with the templates
+ * in `src/main/jpackage/win`, which follow JDK 25's, so a newer JDK running Gradle would otherwise
+ * produce a package that differs from the one CI builds, and a JDK without jpackage none at all. The
+ * desktop app likewise takes jpackage from its own toolchain, the JBR.
+ */
+val jpackageBinPath: Provider<String> = javaToolchains.launcherFor(java.toolchain)
+	.map { it.metadata.installationPath.file("bin/jpackage").asFile.absolutePath }
 val shadowJarTask = tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar")
 val shadowJarFile: Provider<RegularFile> = shadowJarTask.flatMap { it.archiveFile }
 val jpackageResourcesDir: String = layout.projectDirectory.dir("src/main/jpackage").asFile.absolutePath
