@@ -167,6 +167,21 @@ are three reasons:
 Saxon-HE has no entry in `third-party-licenses.json`. If a dependency change brings it back,
 `generateThirdPartyNotices` fails on it rather than shipping it unnoticed.
 
+## Libraries inside a component
+
+Two components carry other projects' code inside their own binaries rather than as artifacts of
+their own. Skiko's native and WebAssembly libraries contain Skia and the libraries Skia builds on,
+and MuPDF's WebAssembly binary contains FreeType and the other libraries MuPDF builds on. Neither
+project publishes a list of what its binary contains, so the copyright lines of both entries in
+`third-party-licenses.json` name the main library and link to the upstream file or folder that names
+the rest, at the revision OmniSign ships: Skia's `DEPS` file at the commit Skiko is built from, and
+MuPDF's `thirdparty` folder at the release tag. The copyright line is the field that the Credits
+dialog, `omnisign credits`, `THIRD-PARTY.md` and the credits pages all show.
+
+Update the link whenever Skiko or MuPDF is updated. `ThirdPartyComponentTest` fails until Skiko's
+link names the Skia commit that `org.jetbrains.skiko.Version.skia` reports and MuPDF's names the
+version of the `mupdf` npm package that the web build ships.
+
 ## Regenerating after a dependency change
 
 ```bash

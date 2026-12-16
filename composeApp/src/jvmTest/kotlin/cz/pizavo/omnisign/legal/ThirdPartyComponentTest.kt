@@ -7,9 +7,12 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.core.spec.style.FunSpec
 import kotlinx.serialization.json.Json
+import org.jetbrains.skiko.Version
 
 /**
  * Pins the contract between the root `:generateThirdPartyNotices` task and [ThirdPartyComponent]
@@ -21,12 +24,19 @@ import kotlinx.serialization.json.Json
  * dialog depends on are present, including the licence attributions that the weak-copyleft
  * dependencies legally require the application to display.
  *
+ * Skiko and MuPDF carry other libraries inside their binaries, so their credits name those and
+ * link to the upstream list of them at the revision that ships. The tests compare each link with
+ * the Skia revision Skiko reports and with the MuPDF version the build passes in as
+ * `omnisign.test.mupdfVersion`, so that updating either library without its link fails here.
+ *
  * The identical copy the CLI and server read from the JVM classpath is covered separately by
  * `ThirdPartyCreditsReaderTest` in `shared`.
  */
 class ThirdPartyComponentTest : FunSpec({
 
     val resourcePath = "composeResources/omnisign.composeapp.generated.resources/files/third-party-credits.json"
+
+    val mupdfVersionProperty = "omnisign.test.mupdfVersion"
 
     val json = Json { ignoreUnknownKeys = true }
 
@@ -80,6 +90,28 @@ class ThirdPartyComponentTest : FunSpec({
         mupdf.homepage.shouldNotBeNull().shouldNotBeBlank()
 
         loadComponents().filter { "desktop" in it.surfaces }.map { it.name } shouldNotContain "MuPDF"
+    }
+
+    test("Skiko's credit names the libraries inside it, listed at the Skia revision it is built from") {
+        val skiaCommit = checkNotNull(Regex("""^m\d+-([0-9a-f]+)""").find(Version.skia)) {
+            "Unexpected Skia version ${Version.skia}"
+        }.groupValues[1]
+        val copyright = loadComponents().single { it.name == "Skiko" }.copyright.shouldNotBeNull()
+
+        copyright shouldContain "contain Skia and other third-party libraries"
+        copyright shouldContain "at the revision Skiko ${Version.skiko} is built from: "
+        copyright shouldContain "https://github.com/JetBrains/skia/blob/$skiaCommit"
+        copyright shouldEndWith "/DEPS"
+    }
+
+    test("MuPDF's credit names the libraries inside it, listed at the release the web build ships") {
+        val mupdfVersion = checkNotNull(System.getProperty(mupdfVersionProperty)) {
+            "$mupdfVersionProperty is not set; run the spec through :composeApp:jvmTest"
+        }
+        val copyright = loadComponents().single { it.name == "MuPDF" }.copyright.shouldNotBeNull()
+
+        copyright shouldContain "contains FreeType and other third-party libraries"
+        copyright shouldEndWith "https://github.com/ArtifexSoftware/mupdf/tree/$mupdfVersion/thirdparty"
     }
 
     test("DSS is listed under the LGPL with its copyright and source location") {

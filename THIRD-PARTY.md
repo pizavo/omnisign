@@ -35,7 +35,7 @@ projects linked below and from the same place this distribution was obtained.
   Ships in: cli, server, desktop.
   Full text: [`licenses/MPL-2.0.txt`](licenses/MPL-2.0.txt). Source: <https://github.com/mozilla/rhino>.
 - **MuPDF** is used under the GNU Affero General Public License, version 3 or later.
-  Copyright © Artifex Software, Inc..
+  Copyright © Artifex Software, Inc. Its WebAssembly binary contains FreeType and other third-party libraries, drawn from those in the thirdparty folder of MuPDF 1.27.0: https://github.com/ArtifexSoftware/mupdf/tree/1.27.0/thirdparty.
   Ships in: web.
   Full text: [`licenses/AGPL-3.0.txt`](licenses/AGPL-3.0.txt). Source: <https://mupdf.com/>.
 - **veraPDF** is used under the Mozilla Public License, Version 2.0.
@@ -49,7 +49,7 @@ projects linked below and from the same place this distribution was obtained.
 | Licence | Components | Artifacts |
 |---|---:|---:|
 | GNU Affero General Public License, version 3 or later | 1 | 1 |
-| Apache License, Version 2.0 | 39 | 284 |
+| Apache License, Version 2.0 | 39 | 281 |
 | BSD 2-Clause "Simplified" License | 2 | 2 |
 | BSD 3-Clause "New" License | 4 | 7 |
 | BSD License (upstream does not state which variant) | 1 | 1 |
@@ -59,7 +59,7 @@ projects linked below and from the same place this distribution was obtained.
 | GNU Lesser General Public License, version 2.1 or later | 1 | 42 |
 | MIT License | 9 | 17 |
 | Mozilla Public License, Version 2.0 | 2 | 7 |
-| **Total** | **62** | **373** |
+| **Total** | **62** | **370** |
 
 Per surface:
 
@@ -68,7 +68,7 @@ Per surface:
 | cli | 38 | 142 |
 | server | 51 | 212 |
 | desktop | 41 | 189 |
-| web | 13 | 92 |
+| web | 13 | 89 |
 
 ## Components by licence
 
@@ -78,7 +78,7 @@ SPDX identifier `AGPL-3.0-or-later` — <https://www.gnu.org/licenses/agpl-3.0.h
 
 #### MuPDF
 
-Copyright © Artifex Software, Inc..
+Copyright © Artifex Software, Inc. Its WebAssembly binary contains FreeType and other third-party libraries, drawn from those in the thirdparty folder of MuPDF 1.27.0: https://github.com/ArtifexSoftware/mupdf/tree/1.27.0/thirdparty.
 Homepage: <https://mupdf.com/>.
 Ships in: web.
 
@@ -537,11 +537,10 @@ Copyright © JetBrains s.r.o..
 Homepage: <https://ktor.io/>.
 Ships in: server, web.
 
-<details><summary>53 artifact(s)</summary>
+<details><summary>50 artifact(s)</summary>
 
 - `io.ktor:ktor-call-id-jvm:3.6.1` — server
 - `io.ktor:ktor-client-cio-jvm:3.6.1` — server
-- `io.ktor:ktor-client-cio-wasm-js:3.6.1` — web
 - `io.ktor:ktor-client-content-negotiation-jvm:3.6.1` — server
 - `io.ktor:ktor-client-content-negotiation-wasm-js:3.6.1` — web
 - `io.ktor:ktor-client-core-jvm:3.6.1` — server
@@ -556,8 +555,6 @@ Ships in: server, web.
 - `io.ktor:ktor-io-wasm-js:3.6.1` — web
 - `io.ktor:ktor-network-jvm:3.6.1` — server
 - `io.ktor:ktor-network-tls-jvm:3.6.1` — server
-- `io.ktor:ktor-network-tls-wasm-js:3.6.1` — web
-- `io.ktor:ktor-network-wasm-js:3.6.1` — web
 - `io.ktor:ktor-openapi-schema-jvm:3.6.1` — server
 - `io.ktor:ktor-openapi-schema-wasm-js:3.6.1` — web
 - `io.ktor:ktor-serialization-jvm:3.6.1` — server
@@ -673,7 +670,7 @@ The code taken from David Crawshaw's SQLiteJDBC is under a BSD 2-clause licence,
 
 #### Skiko
 
-Copyright © JetBrains s.r.o..
+Copyright © JetBrains s.r.o. Its native and WebAssembly binaries contain Skia and other third-party libraries, drawn from those that Skia's DEPS file names at the revision Skiko 0.150.2 is built from: https://github.com/JetBrains/skia/blob/a3f509bf52564dc8b27940bebe599d77ac0c4ae3/DEPS.
 Homepage: <https://github.com/JetBrains/skiko>.
 Ships in: desktop, web.
 

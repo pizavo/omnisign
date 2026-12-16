@@ -16,7 +16,8 @@ group = "cz.pizavo.omnisign"
 version = project.findProperty("releaseVersion")?.toString() ?: "1.9.0"
 
 /**
- * Compiles, tests and runs the CLI on a JDK 25 toolchain, whichever JDK runs Gradle itself.
+ * Compiles, tests, runs and packages the CLI on a JDK 25 toolchain, whichever JDK runs Gradle itself;
+ * the jpackage tasks take jpackage from it through [jpackageBinPath].
  *
  * Without it the Kotlin plugin takes the bytecode target from the Gradle JVM, so a build started on
  * a newer JDK would emit class files that a Java 25 runtime refuses to load.
@@ -28,22 +29,27 @@ kotlin {
 /**
  * Resolves the platform-native crash-dump directory at Gradle evaluation time.
  *
- * Mirrors the desktop `resolveLogDir()` logic so that `-XX:ErrorFile` points to a
- * `crashes/` subdirectory of the application log folder.  The CLI does not write
- * application logs to files, but crash dumps share the same parent structure for
- * discoverability.  For `gradle run` the path is always correct; for jpackage
- * distributions, the JVM falls back to `/tmp` if the baked path is not writable.
+ * Mirrors the desktop app's `desktopLogDirectory()` in `DesktopLogDirectory.kt`, a blank `LOCALAPPDATA`
+ * or `XDG_STATE_HOME` and a relative `XDG_STATE_HOME` counting as unset, so that `-XX:ErrorFile`
+ * points to a `crashes/` subdirectory of the application log folder. The CLI does not write
+ * application logs to files, but crash dumps share the same parent structure for discoverability.
+ *
+ * Used only by the `run` task, which creates the directory before it starts, since HotSpot creates
+ * none. The start scripts and the jpackage builds intentionally omit `-XX:ErrorFile`, because the
+ * path resolved here is the build host's, which would not exist for whoever runs them elsewhere.
+ * Without the flag, HotSpot writes crash dumps to the working directory, or to the temporary
+ * directory when it cannot.
  */
 fun resolveCrashDir(): String {
 	val userHome = System.getProperty("user.home")
 	val os = System.getProperty("os.name").lowercase()
 	val logDir = when {
 		os.contains("win") ->
-			File(System.getenv("LOCALAPPDATA") ?: "$userHome/AppData/Local", "omnisign/logs")
+			File(System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: "$userHome/AppData/Local", "omnisign/logs")
 		os.contains("mac") ->
 			File(userHome, "Library/Logs/omnisign")
 		else ->
-			File(System.getenv("XDG_STATE_HOME") ?: "$userHome/.local/state", "omnisign")
+			File(System.getenv("XDG_STATE_HOME")?.takeIf { it.startsWith("/") } ?: "$userHome/.local/state", "omnisign")
 	}
 	return File(logDir, "crashes").absolutePath
 }
@@ -143,18 +149,25 @@ application {
 		"--enable-native-access=ALL-UNNAMED",
 		"--add-modules=java.smartcardio",
 		"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
-		"-XX:ErrorFile=${resolveCrashDir()}/hs_err_pid%p.log",
 	)
 	applicationName = "omnisign"
 }
 
+/**
+ * Runs the CLI from the build with the JVM options its packages pass, plus `-XX:ErrorFile` pointing
+ * at [resolveCrashDir], which it creates first so that HotSpot can write a crash dump there.
+ */
 tasks.named<JavaExec>("run") {
+	val crashDir = resolveCrashDir()
 	jvmArgs(
 		"--enable-native-access=ALL-UNNAMED",
 		"--add-modules=java.smartcardio",
 		"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
-		"-XX:ErrorFile=${resolveCrashDir()}/hs_err_pid%p.log",
+		"-XX:ErrorFile=$crashDir/hs_err_pid%p.log",
 	)
+	doFirst {
+		File(crashDir).mkdirs()
+	}
 	if (System.getProperty("os.name", "").lowercase().contains("win")) {
 		jvmArgs("--add-modules=jdk.crypto.mscapi")
 	}
@@ -484,22 +497,36 @@ abstract class JPackageTask @Inject constructor(private val execOps: ExecOperati
 	private data class DynamicLinkage(val needed: List<String>, val soname: String?)
 }
 
-val jpackageBinPath: String = "${System.getProperty("java.home")}/bin/jpackage"
+/**
+ * The jpackage of the JDK 25 toolchain the CLI is compiled with, not of whichever JDK runs Gradle.
+ *
+ * jpackage bundles the runtime of its own JDK and combines its own WiX fragments with the templates
+ * in `src/main/jpackage/win`, which follow JDK 25's, so a newer JDK running Gradle would otherwise
+ * produce a package that differs from the one CI builds, and a JDK without jpackage none at all. The
+ * desktop app likewise takes jpackage from its own toolchain, the JBR.
+ */
+val jpackageBinPath: Provider<String> = javaToolchains.launcherFor(java.toolchain)
+	.map { it.metadata.installationPath.file("bin/jpackage").asFile.absolutePath }
 val shadowJarTask = tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar")
 val shadowJarFile: Provider<RegularFile> = shadowJarTask.flatMap { it.archiveFile }
 val jpackageResourcesDir: String = layout.projectDirectory.dir("src/main/jpackage").asFile.absolutePath
 val iconsDir: File = rootProject.file("assets/icons")
 
 /**
- * Copies only the shadow JAR into a dedicated staging directory used as the jpackage {@code --input}.
+ * Stages only the shadow JAR in a dedicated directory used as the jpackage {@code --input}.
  * This prevents the thin CLI JAR from also appearing on the packaged application's classpath,
  * which would otherwise cause duplicate resource warnings (e.g. {@code logback.xml}).
+ *
+ * It is a [Sync] rather than a [Copy], so the directory holds the current inputs and nothing else.
+ * The shadow JAR's name carries the version, and jpackage puts every JAR in its input other than the
+ * main one on the classpath, so a JAR that a build of an earlier version left there would otherwise
+ * ship as well, with a stale second copy of every class, service file and `logback.xml`.
  *
  * The third-party legal files are staged alongside it under {@code legal/}, so the installed
  * package carries the licence of every bundled library as readable files and not only inside the
  * fat JAR. They are plain text and Markdown, so unlike a second JAR they never reach the classpath.
  */
-val prepareJpackageInput = tasks.register<Copy>("prepareJpackageInput") {
+val prepareJpackageInput = tasks.register<Sync>("prepareJpackageInput") {
 	group = "distribution"
 	description = "Stages the shadow JAR and the third-party legal files into build/jpackage/input."
 	dependsOn(shadowJarTask)
@@ -552,7 +579,9 @@ tasks.named<Test>("test") {
  * Upgrade code identifying the CLI to the Windows Installer across versions.
  *
  * Must stay fixed for upgrades and uninstalls to track the same product, and must differ from the
- * desktop app's own `upgradeUuid`; jpackage otherwise derives one that is not stable across builds.
+ * desktop app's own `upgradeUuid`. jpackage otherwise derives it from the vendor and the name, so
+ * renaming either would orphan existing installs: a new MSI would not recognise the installed CLI as
+ * an earlier version of itself, and both would stay registered side by side.
  */
 val windowsUpgradeUuid = "8dd0e055-1fb3-4664-90a4-d39e502930f3"
 

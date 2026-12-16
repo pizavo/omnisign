@@ -74,7 +74,7 @@
 			"name": "MuPDF",
 			"npmPackages": ["mupdf"],
 			"license": "AGPL-3.0-or-later",
-			"copyright": "Copyright © Artifex Software, Inc.",
+			"copyright": "Copyright © Artifex Software, Inc. Its WebAssembly binary contains FreeType and other third-party libraries, drawn from those in the thirdparty folder of MuPDF 1.27.0: https://github.com/ArtifexSoftware/mupdf/tree/1.27.0/thirdparty",
 			"homepage": "https://mupdf.com/",
 			"notes": "Renders PDF pages in the web build, where PDFBox is unavailable because it needs a JVM. Distributed under the same licence as OmniSign itself, so no additional obligation arises beyond this attribution and the source availability the AGPL already requires."
 		},
@@ -290,7 +290,7 @@
 			"name": "Skiko",
 			"groups": ["org.jetbrains.skiko"],
 			"license": "Apache-2.0",
-			"copyright": "Copyright © JetBrains s.r.o.",
+			"copyright": "Copyright © JetBrains s.r.o. Its native and WebAssembly binaries contain Skia and other third-party libraries, drawn from those that Skia's DEPS file names at the revision Skiko 0.150.2 is built from: https://github.com/JetBrains/skia/blob/a3f509bf52564dc8b27940bebe599d77ac0c4ae3/DEPS",
 			"homepage": "https://github.com/JetBrains/skiko"
 		},
 		{

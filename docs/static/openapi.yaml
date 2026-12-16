@@ -1354,7 +1354,7 @@ components:
           example: LGPL-2.1.txt
         copyright:
           type: [string, 'null']
-          description: Copyright line, absent when the component states none.
+          description: Copyright line, absent when the component states none. Where the component's binaries contain other libraries, it goes on to say so and links to the upstream list of them.
         homepage:
           type: [string, 'null']
           format: uri

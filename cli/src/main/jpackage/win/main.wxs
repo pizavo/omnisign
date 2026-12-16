@@ -30,7 +30,10 @@
          IncludeMaximum="yes" on the UpgradeVersion entry ensures that the same
          version is also covered, so reinstalling a different build of the same
          version removes the old build cleanly.
-         Downgrades are still blocked unless jpackage passes JpAllowDowngrades.
+         Downgrades are allowed as well: jpackage defines JpAllowDowngrades for
+         every application installer, so installing an older MSI removes a newer
+         installed version the same way an upgrade removes an older one, and the
+         JpDisallowDowngrade action below is never compiled in.
     Update this file if upgrading the JDK and jpackage changes its default main.wxs.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
