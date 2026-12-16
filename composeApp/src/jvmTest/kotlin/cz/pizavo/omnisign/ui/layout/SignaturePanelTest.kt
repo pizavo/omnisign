@@ -37,7 +37,8 @@ import kotlin.time.Instant
  * Tests for how [SignaturePanel] shows a signature or a timestamp that DSS passed but the trust policy distrusts: as
  * indeterminate in its shield, in the shield of its group and in its Indication row, as the overall result counts it,
  * while a failure stays a failure; how it shows a configuration that cannot be used, as a configuration error; and
- * that the dates of a revocation check name their month in the UI language, as the panel's other dates do.
+ * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; and that
+ * the overall results agree in gender in Czech and Slovak.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -186,5 +187,37 @@ class SignaturePanelTest : FunSpec({
 		} finally {
 			Locale.setDefault(locale)
 		}
+	}
+
+	/**
+	 * The overall result badges [SignaturePanel] shows under the language [tag] for a valid, an invalid and an
+	 * indeterminate document, each the one of the Czech and Slovak badge texts it shows. The JVM's default locale,
+	 * which the desktop's [LocalAppLocale] sets, is restored afterwards.
+	 */
+	fun overallBadges(tag: String): List<String> {
+		val locale = Locale.getDefault()
+		try {
+			return listOf(ValidationResult.VALID, ValidationResult.INVALID, ValidationResult.INDETERMINATE).map {
+				val state = SignaturePanelState.Loaded(report.copy(overallResult = it))
+				var badge = ""
+				runComposeUiTest {
+					setContent {
+						CompositionLocalProvider(LocalAppLocale provides tag) {
+							SignaturePanel(state, onLoadSignatures = {})
+						}
+					}
+					badge = listOf("PLATNÝ", "NEPLATNÝ", "NEURČITÝ", "NEURČITÉ")
+						.single { text -> onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+				}
+				badge
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+	}
+
+	test("the Slovak overall results agree in gender, as the Czech ones do") {
+		mapOf("cs" to overallBadges("cs"), "sk" to overallBadges("sk")) shouldBe
+			mapOf("cs" to listOf("PLATNÝ", "NEPLATNÝ", "NEURČITÝ"), "sk" to listOf("PLATNÝ", "NEPLATNÝ", "NEURČITÝ"))
 	}
 })
