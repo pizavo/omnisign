@@ -279,7 +279,8 @@ class Pkcs11SubprocessProber(
 	 * Shared subprocess lifecycle: spawn [command], drain stdout/stderr on daemon threads
 	 * (avoiding the 64 KB pipe-buffer deadlock), wait up to [timeoutSeconds] for the output to
 	 * be **complete**, classify.  A `finally` forcibly kills a leaked process so discovery never
-	 * hangs.
+	 * hangs.  Both streams are read as UTF-8, the encoding every worker writes them in
+	 * ([useUtf8WorkerStreams]).
 	 *
 	 * Completeness is decided by the worker's [Pkcs11Prober.OUTPUT_TERMINATOR] line, not by the
 	 * child's exit: middleware that has talked to a live card can deadlock the child inside the
