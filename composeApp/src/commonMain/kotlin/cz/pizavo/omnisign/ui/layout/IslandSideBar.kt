@@ -116,7 +116,7 @@ private fun SideBarIcon(
 	Box {
 		TooltipBox(
 			positionProvider = rememberTooltipPositionProvider(tooltipPlacement),
-			tooltip = { Tooltip { Text(text = panel.label()) } },
+			tooltip = { Tooltip(placement = tooltipPlacement) { Text(text = panel.label()) } },
 			state = rememberTooltipState(),
 		) {
 			IconButton(

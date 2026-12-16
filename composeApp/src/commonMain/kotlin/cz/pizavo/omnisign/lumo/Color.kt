@@ -73,24 +73,6 @@ val Purple700: Color = Color(0xFF7C3AED)
 val Purple400: Color = Color(0xFFA78BFA)
 
 /**
- * Theme-aware tint colors for specific icon types.
- *
- * Keeps icon colors decoupled from semantic palette roles like `warning` or `error`,
- * so each icon category can evolve independently.
- */
-@Immutable
-data class IconColors(
-    val folder: Color,
-    val trustQualified: Color,
-    val trustQualifiedQscd: Color,
-    val euStars: Color,
-    val certSigningKey: Color,
-    val certIntermediate: Color,
-    val certRoot: Color,
-    val certConnector: Color,
-)
-
-/**
  * The colour roles of a theme.
  *
  * Three roles serve disabled controls, which is also how a read-only form shows its inputs. [disabled] fills and

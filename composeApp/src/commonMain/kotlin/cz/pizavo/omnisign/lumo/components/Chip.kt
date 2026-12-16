@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -115,6 +116,11 @@ fun OutlinedChip(
     )
 }
 
+/**
+ * The chip that [Chip], [ElevatedChip] and [OutlinedChip] draw in their [style]: a button that tells assistive
+ * technology whether it is [selected], as well as showing it in its colors, so that a chip used as an on/off
+ * setting announces its state.
+ */
 @Composable
 private fun ChipComponent(
     modifier: Modifier,
@@ -146,7 +152,11 @@ private fun ChipComponent(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.semantics { role = Role.Button },
+        modifier =
+            modifier.semantics {
+                role = Role.Button
+                this.selected = selected
+            },
         enabled = effectiveEnabled,
         shape = style.shape,
         color = containerColor,

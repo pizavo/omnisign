@@ -189,7 +189,7 @@ fun UnderlinedTextField(
                     enabled = effectiveEnabled,
                     isError = isError,
                     interactionSource = interactionSource,
-                    colors = UnderlinedTextFieldDefaults.colors(),
+                    colors = colors,
                 )
             },
         )

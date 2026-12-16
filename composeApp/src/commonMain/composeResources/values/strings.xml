@@ -44,4 +44,9 @@
 	<string name="msg_trusted_certs_unavailable">Managing trusted certificates is not available on this platform.</string>
 	<string name="selector_inherit_from_global">Inherit from global</string>
 	<string name="save_not_reopened">Saved to your downloads; the file was not reopened here.</string>
+	<string name="state_collapsed">Collapsed</string>
+	<string name="state_expanded">Expanded</string>
+	<string name="tristate_disable">Disable</string>
+	<string name="tristate_enable">Enable</string>
+	<string name="tristate_inherit">Inherit</string>
 </resources>
