@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.ui.model.RenewalJobOfferState
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import cz.pizavo.omnisign.ui.platform.renewalGlobSelects
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Shared helper that builds [RenewalJobOfferState], checks existing job coverage,
@@ -174,14 +175,21 @@ class RenewalJobAssigner(
 	 * moved the app, which it can tell only from a program the configuration names.
 	 *
 	 * The program goes into the configuration as it is now rather than as it was before the job was
-	 * registered, so that a change saved meanwhile is kept. A save that fails is ignored, as a scheduler that
-	 * could not be registered is: the job is assigned and registered either way.
+	 * registered, so that a change saved meanwhile is kept. A save that fails, or a configuration that
+	 * cannot be read or saved for an exception, is ignored, as a scheduler that could not be registered
+	 * is: the job is assigned and registered either way. Only a cancellation goes on to the caller.
 	 */
+	@Suppress("SwallowedException")
 	private suspend fun saveExecutablePath(executablePath: String) {
-		val current = configRepository.getCurrentConfig()
-		configRepository.saveConfig(
-			current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)),
-		)
+		try {
+			val current = configRepository.getCurrentConfig()
+			configRepository.saveConfig(
+				current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)),
+			)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (_: Exception) {
+		}
 	}
 
 	companion object {

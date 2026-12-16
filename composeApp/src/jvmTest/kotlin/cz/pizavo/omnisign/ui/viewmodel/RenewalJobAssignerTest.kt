@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -28,6 +29,7 @@ import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Unit tests for [RenewalJobAssigner].
@@ -67,6 +69,22 @@ class RenewalJobAssignerTest : FunSpec({
 			stored = firstArg()
 			Unit.right()
 		}
+		return repository
+	}
+
+	/**
+	 * A [ConfigRepository] that answers its first read with a configuration without renewal jobs, throws [failure]
+	 * from every later read, and accepts every save.
+	 */
+	fun failingAfterFirstRead(failure: Exception): ConfigRepository {
+		var reads = 0
+		val repository = mockk<ConfigRepository>()
+		coEvery { repository.getCurrentConfig() } answers {
+			reads++
+			if (reads > 1) throw failure
+			emptyConfig()
+		}
+		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		return repository
 	}
 
@@ -561,6 +579,31 @@ class RenewalJobAssignerTest : FunSpec({
 			result.shouldBeRight() shouldBe "newjob"
 			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
 			coVerify(exactly = 2) { repository.saveConfig(any()) }
+		}
+	}
+
+	test("a configuration that throws when read again for the program leaves the job assigned and registered") {
+		runTest {
+			val repository = failingAfterFirstRead(IllegalStateException("the configuration file went away"))
+			val scheduler = schedulerInstalled(false)
+
+			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
+				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
+
+			result.shouldBeRight() shouldBe "newjob"
+			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+			coVerify(exactly = 1) { repository.saveConfig(any()) }
+		}
+	}
+
+	test("a cancellation while the program is saved goes on to the caller") {
+		runTest {
+			val repository = failingAfterFirstRead(CancellationException("the offer was closed"))
+
+			shouldThrow<CancellationException> {
+				RenewalJobAssigner(repository, schedulerInstalled(false), "/opt/omnisign/bin/OmniSign")
+					.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
+			}
 		}
 	}
 })
