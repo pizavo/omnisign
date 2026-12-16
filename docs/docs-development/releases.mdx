@@ -252,11 +252,13 @@ supports:
 ```
 
 The CLI uses its own per-format tasks (`:cli:jpackageDeb`, `:cli:jpackageWinMsi`, `:cli:jpackageDmg`,
-and so on). The server and web releases need only Linux runners: `release-server.yml` runs
-`:server:buildFatJar`, attaches `server/build/libs/*-all.jar` to the release, **and** builds
-`server/Dockerfile` and pushes it to `ghcr.io/<owner>/omnisign-server`, tagged with the version plus
-`latest` for non-pre-releases; `release-web.yml` runs `:composeApp:wasmJsBrowserDistribution` and
-attaches the zipped `productionExecutable/` as `web-dist.zip`. See
+and so on). The server and web releases need only Linux runners, and each tests before it builds:
+`release-server.yml` runs `:shared:jvmTest` and `:server:test`, then `:server:buildFatJar`, attaches
+`server/build/libs/*-all.jar` to the release, **and** builds `server/Dockerfile` and pushes it to
+`ghcr.io/<owner>/omnisign-server`, tagged with the version plus `latest` for non-pre-releases;
+`release-web.yml` runs `:shared:wasmJsBrowserTest` and `:composeApp:wasmJsBrowserTest`, then
+`:composeApp:wasmJsBrowserDistribution`, and attaches the zipped `productionExecutable/` as
+`web-dist.zip`. See
 [Building and running](building.mdx#producing-artifacts).
 
 In all four workflows, Gradle runs only in jobs whose token can read and nothing more. They upload
