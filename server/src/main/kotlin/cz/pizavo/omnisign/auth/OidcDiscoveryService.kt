@@ -110,7 +110,9 @@ class OidcDiscoveryService(
      *
      * @param provider OIDC provider configuration.
      * @return Parsed [OidcDiscoveryDocument].
-     * @throws IllegalStateException if the discovery URL cannot be determined.
+     * @throws IllegalStateException if the discovery URL cannot be determined, as for a
+     *   provider of a preset without a discovery document, [SsoProviderPreset.GITHUB], that
+     *   names no [OidcProviderConfig.discoveryUrl].
      * @throws Exception on a fetch failure when no prior cached entry exists.
      */
     suspend fun discover(provider: OidcProviderConfig): OidcDiscoveryDocument {
@@ -158,6 +160,10 @@ class OidcDiscoveryService(
     /**
      * Resolve the effective discovery document URL for [provider], applying any preset
      * templates and tenant substitutions.
+     *
+     * A preset with [SsoProviderPreset.requiresManualUrls] has no discovery document, so
+     * one is refused here: its callers use the hard-coded endpoints in its place and never
+     * ask for its document.
      */
     private fun resolveDiscoveryUrl(provider: OidcProviderConfig): String {
         provider.discoveryUrl?.let { return it }
@@ -167,8 +173,9 @@ class OidcDiscoveryService(
                 "OIDC provider '${provider.name}' has no discoveryUrl and no preset configured",
             )
 
-        if (preset.requiresManualUrls) {
-            return resolveGithubUrls()
+        check(!preset.requiresManualUrls) {
+            "Preset ${preset.name} of OIDC provider '${provider.name}' has no discovery document; " +
+                "its endpoints are hard-coded, and its callers use them without discovery"
         }
 
         val template = preset.discoveryUrlTemplate
@@ -179,12 +186,6 @@ class OidcDiscoveryService(
 
         return applyTemplate(template, preset, provider.tenantId)
     }
-
-    /**
-     * GitHub does not have an OIDC discovery document — this returns a placeholder
-     * that signals the auth plugin to use hard-coded GitHub endpoints.
-     */
-    private fun resolveGithubUrls(): String = GITHUB_PSEUDO_DISCOVERY_URL
 
     /**
      * Apply tenant / realm / domain substitution to a discovery URL template.
@@ -228,12 +229,6 @@ class OidcDiscoveryService(
     }
 
     companion object {
-        /**
-         * Sentinel URL returned when the GitHub preset is used; the auth plugin
-         * substitutes hard-coded GitHub endpoints in this case.
-         */
-        const val GITHUB_PSEUDO_DISCOVERY_URL = "github://pseudo-discovery"
-
         /** GitHub authorization endpoint. */
         const val GITHUB_AUTHORIZATION_URL = "https://github.com/login/oauth/authorize"
 

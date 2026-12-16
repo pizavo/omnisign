@@ -1,9 +1,11 @@
 package cz.pizavo.omnisign.auth
 
 import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -248,6 +250,19 @@ class OidcDiscoveryServiceTest : FunSpec({
         }
 
         callCount shouldBe 3
+    }
+
+    test("a GitHub provider, which has no discovery document, is refused without a request") {
+        val (client, callCount) = mockClient { _ -> HttpStatusCode.OK to discoveryJson }
+        val service = OidcDiscoveryService(client, FixedClock(Instant.fromEpochSeconds(1_700_000_000)))
+        val github = provider.copy(name = "github", preset = SsoProviderPreset.GITHUB, discoveryUrl = null)
+
+        val refusal = shouldThrow<IllegalStateException> {
+            runBlocking { service.discover(github) }
+        }
+
+        refusal.message shouldContain "has no discovery document"
+        callCount() shouldBe 0
     }
 
     test("first-fetch failure with no cached entry propagates the exception") {
