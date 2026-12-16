@@ -40,12 +40,14 @@ import kotlin.time.Instant
  * prefix `remove` has to resolve before it removes anything.
  *
  * A prefix that matches no certificate, or more than one, removes nothing and exits with status 1,
- * as does every failure of the store itself. A store that cannot be read is reported as such, not as
- * a prefix that matched nothing, which would send the user looking for a typo. A `--profile` that names
- * no profile is refused before the store is touched, so a mistyped name never leaves certificates that a
- * profile created later under it would trust; so is one given while the configuration cannot be read, with
- * the error that names the file. `list` prints expiry dates in the format set with `config date-format`,
- * which the spec stubs rather than reading the real preference.
+ * as does every failure of the store itself. So does a prefix with no hex digit, such as the empty
+ * argument an unset shell variable gives, before the store is read: it would match every certificate.
+ * A prefix may be in upper case and leave out `sha256-`. A store that cannot be read is reported as
+ * such, not as a prefix that matched nothing, which would send the user looking for a typo. A
+ * `--profile` that names no profile is refused before the store is touched, so a mistyped name never
+ * leaves certificates that a profile created later under it would trust; so is one given while the
+ * configuration cannot be read, with the error that names the file. `list` prints expiry dates in the
+ * format set with `config date-format`, which the spec stubs rather than reading the real preference.
  */
 class ConfigTrustTest : FunSpec({
 
@@ -122,6 +124,44 @@ class ConfigTrustTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stdout shouldContain "sha256-1a2b3c removed"
+	}
+
+	test("remove refuses a fingerprint with no hex digit, or anything else, and leaves even a lone certificate") {
+		coEvery { trustStore.list(TrustScope.Global) } returns listOf(trusted("sha256-1a2b3c")).right()
+
+		for (argument in listOf("", "sha256-", "SHA256-", "sha256-1a:2b", "1g", "zz")) {
+			val result = Omnisign().test(listOf("config", "trust", "remove", argument))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "'$argument' is not the start of a certificate fingerprint"
+		}
+		coVerify(exactly = 0) { trustStore.list(any()) }
+		coVerify(exactly = 0) { trustStore.remove(any(), any()) }
+	}
+
+	test("remove takes a prefix in upper case, or without sha256-") {
+		coEvery { trustStore.list(TrustScope.Global) } returns
+			listOf(trusted("sha256-1a2b3c"), trusted("sha256-ffee00")).right()
+		coEvery { trustStore.remove(TrustScope.Global, "sha256-1a2b3c") } returns Unit.right()
+
+		for (argument in listOf("SHA256-1A2B", "1a2b", "1A")) {
+			val result = Omnisign().test(listOf("config", "trust", "remove", argument))
+
+			result.statusCode shouldBe 0
+			result.stdout shouldContain "sha256-1a2b3c removed"
+		}
+		coVerify(exactly = 3) { trustStore.remove(TrustScope.Global, "sha256-1a2b3c") }
+	}
+
+	test("remove takes a prefix of hex digits from either end of their ranges") {
+		coEvery { trustStore.list(TrustScope.Global) } returns
+			listOf(trusted("sha256-09af1a"), trusted("sha256-1a2b3c")).right()
+		coEvery { trustStore.remove(TrustScope.Global, "sha256-09af1a") } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "trust", "remove", "09AF"))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "sha256-09af1a removed"
 	}
 
 	test("remove refuses a prefix that matches no certificate") {
