@@ -319,9 +319,27 @@ class RenewalNotifierTest : FunSpec({
 		titles shouldBe listOf("OmniSign – Obnova se opakovaně přerušuje", "OmniSign – Obnova sa opakovane prerušuje")
 		bodies shouldBe listOf(
 			"Počet po sobě přerušených běhů obnovy: 3. Skončily dřív, než mohly doběhnout, nejspíš restartem " +
-				"nebo vypnutím. Od té doby se nic nepřerazítkovalo – zkontrolujte plánovač a log.",
+				"nebo vypnutím. Od té doby se nic nepřerazítkovalo – zkontrolujte plánovač a protokol.",
 			"Počet po sebe prerušených behov obnovy: 3. Skončili sa skôr, než mohli dobehnúť, najskôr " +
-				"reštartom alebo vypnutím. Odvtedy sa nič neprerazítkovalo – skontrolujte plánovač a log.",
+				"reštartom alebo vypnutím. Odvtedy nebol žiadny súbor opatrený novou časovou pečiatkou – " +
+				"skontrolujte plánovač a protokol.",
+		)
+	}
+
+	test("renders the Slovak staleness body in Slovak terms, with a time stamp as pečiatka") {
+		val bodies = mutableListOf<String>()
+		slovakNotifier.notify(RenewBatchResult(stalenessAlert = StalenessAlert(daysWithoutSuccess = 21)))
+		verify(exactly = 1) {
+			notificationService.notify(
+				eq("OmniSign – Obnova vyžaduje pozornosť"),
+				capture(bodies),
+				eq(NotificationUrgency.CRITICAL),
+			)
+		}
+
+		bodies shouldBe listOf(
+			"Pridávanie nových časových pečiatok sa zastavilo. Počet dní bez úspešnej obnovy: 21. " +
+				"Skontrolujte plánovač a protokol.",
 		)
 	}
 })

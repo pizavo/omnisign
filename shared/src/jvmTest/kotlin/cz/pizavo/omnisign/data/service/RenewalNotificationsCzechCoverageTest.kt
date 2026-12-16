@@ -14,7 +14,8 @@ import java.util.ResourceBundle
  *
  * Asserts the Czech bundle translates **every** key in the base bundle — so no English text can leak
  * into a Czech notification — and that a Czech locale actually resolves to the Czech variant rather
- * than the English base. Adding a notification key without its Czech translation fails this test.
+ * than the English base. Adding a notification key without its Czech translation fails this test, and
+ * so does a message that calls the log by its English name.
  */
 class RenewalNotificationsCzechCoverageTest : FunSpec({
 
@@ -40,5 +41,11 @@ class RenewalNotificationsCzechCoverageTest : FunSpec({
 
 		bundle.getString(key) shouldBe czech.getProperty(key)
 		bundle.getString(key) shouldNotBe base.getProperty(key)
+	}
+
+	test("the Czech bundle calls the log a protokol, as the rest of the Czech interface does") {
+		val englishLog = Regex("""(?<!\p{L})log(?!\p{L})""")
+
+		czech.stringPropertyNames().filter { englishLog.containsMatchIn(czech.getProperty(it)) }.shouldBeEmpty()
 	}
 })

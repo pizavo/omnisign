@@ -14,7 +14,8 @@ import java.util.ResourceBundle
  *
  * Mirrors [RenewalNotificationsCzechCoverageTest]: asserts the Slovak bundle translates **every** key
  * in the base bundle — so no English text can leak into a Slovak notification — and that a Slovak
- * locale resolves to the Slovak variant rather than the English base.
+ * locale resolves to the Slovak variant rather than the English base. It also keeps the Czech word for
+ * a time stamp and the English word for the log out of the Slovak messages.
  */
 class RenewalNotificationsSlovakCoverageTest : FunSpec({
 
@@ -40,5 +41,11 @@ class RenewalNotificationsSlovakCoverageTest : FunSpec({
 
 		bundle.getString(key) shouldBe slovak.getProperty(key)
 		bundle.getString(key) shouldNotBe base.getProperty(key)
+	}
+
+	test("the Slovak bundle says pečiatka and protokol, never the Czech razítko or the English log") {
+		val foreignTerm = Regex("""razítk|(?<!\p{L})log(?!\p{L})""", RegexOption.IGNORE_CASE)
+
+		slovak.stringPropertyNames().filter { foreignTerm.containsMatchIn(slovak.getProperty(it)) }.shouldBeEmpty()
 	}
 })
