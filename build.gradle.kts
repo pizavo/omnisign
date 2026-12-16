@@ -787,12 +787,14 @@ tasks.register("generateIcons") {
  * `server/src/test/resources/e2e/`, whose certificate the server's TLS connector test serves.
  *
  * Every key is RSA-4096, signed with SHA-256. A smaller key would age out of DSS's validation policy
- * long before the certificates expire (DSS 6.5.1 accepts 2048-bit RSA only until 2027-01-01), and from
- * then on every test that validates, extends or renews a fixture-signed document would fail on the
- * fixture rather than on the code. The CA is dated from 2016 and the leaves from the day before the
- * run, and all three outlive the project, so only a change of algorithm policy should call for running
- * this again. Certificates whose dates a test turns on are minted per test by `TestPki` instead, under
- * the CA this task produces.
+ * much sooner (DSS 6.5.1 accepts 2048-bit RSA only until 2027-01-01), and from then on every test that
+ * validates, extends or renews a fixture-signed document would fail on the fixture rather than on the
+ * code. RSA-4096 only postpones that: the same policy accepts RSA keys of 3000 bits or more only until
+ * 2035-01-01, while the CA, dated from 2016, and the leaves, dated from the day before the run, last
+ * until the 2120s. Before 2035, or sooner if the policy changes, this task and the tests that sign with
+ * the fixtures have to move to an algorithm the policy sets no end date for, such as RSASSA-PSS with
+ * 3000 bits or more or ECDSA with 256 bits or more. Certificates whose dates a test turns on are
+ * minted per test by `TestPki` instead, under the CA this task produces.
  *
  * Both leaves name a CRL distribution point under the reserved `.invalid` domain, because DSS refuses
  * a timestamp or revocation response signed under a certificate that names none; the tests supply the
