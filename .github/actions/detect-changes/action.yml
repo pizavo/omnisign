@@ -32,7 +32,15 @@ runs:
         if [ "$EVENT" = "workflow_dispatch" ]; then
           echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
         fi
-        if [ "$EVENT" = "pull_request" ]; then base="$PR_BASE"; head="$PR_HEAD"; else base="$PUSH_BEFORE"; head="$PUSH_AFTER"; fi
+        # A pull request counts only its own changes: the three-dot range starts at the merge
+        # base, so commits that reached the base branch after the branch point are left out.
+        # A push counts everything between the commit before it and the one after.
+        if [ "$EVENT" = "pull_request" ]; then
+          base="$PR_BASE"; head="$PR_HEAD"; dots='...'
+        else
+          base="$PUSH_BEFORE"; head="$PUSH_AFTER"; dots='..'
+        fi
+        range="${base}${dots}${head}"
         # New branch / unknown base -> build to be safe.
         if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
           echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
@@ -57,11 +65,13 @@ runs:
         workflow_file="${GITHUB_WORKFLOW_REF#"${GITHUB_REPOSITORY}/"}"
         workflow_file="${workflow_file%%@*}"
         if [ -n "$workflow_file" ]; then specs+=("$workflow_file"); fi
-        # `|| true` so an empty diff doesn't trip the action's set -eo pipefail.
-        changed=$(git diff --name-only "$base" "$head" -- "${specs[@]}" || true)
-        if [ -n "$changed" ]; then
-          echo "relevant=true" >> "$GITHUB_OUTPUT"
+        # A diff git cannot compute, such as one from a commit the clone lacks, builds to be
+        # safe as an unknown base does, rather than passing the check without a build.
+        if changed=$(git diff --name-only "$range" -- "${specs[@]}"); then
+          if [ -n "$changed" ]; then relevant=true; else relevant=false; fi
         else
-          echo "relevant=false" >> "$GITHUB_OUTPUT"
+          echo "::warning::Could not list the files changed in ${range}, so the build runs."
+          relevant=true
         fi
-        echo "checked=${specs[*]} event=$EVENT base=${base:0:7} head=${head:0:7} -> relevant=$([ -n "$changed" ] && echo true || echo false)"
+        echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
+        echo "checked=${specs[*]} event=$EVENT range=${base:0:7}${dots}${head:0:7} -> relevant=$relevant"

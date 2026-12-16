@@ -3,8 +3,11 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import java.io.File
+import java.lang.ProcessBuilder.Redirect
 import java.lang.management.ManagementFactory
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * Read-only diagnostic probe over the PKCS#11 discovery layer.
@@ -34,8 +37,14 @@ import java.util.concurrent.TimeUnit
  * @property probeTimeout The probe timeout the probe-spawning services share.  [runDiagnostics]
  *   sets it from `GlobalConfig.pkcs11ProbeTimeoutSeconds`, as discovery does, and kills each
  *   library probe that takes longer.
+ * @property startProcess Starts the process of a `p11-kit` / `pkg-config` helper command:
+ *   `ProcessBuilder::start` in the application, a fake in the specs.  It has no default, so that
+ *   no spec can start a real command by leaving it out.
  * @property externalCommandTimeoutSeconds Maximum time to wait for `p11-kit` / `pkg-config`
  *   helper commands.  Short by design — diagnostics should not stall on a hung tool.
+ * @property osName The operating system's name, as the JVM's `os.name` gives it, which the report
+ *   shows and which decides where discovery looks for libraries and whether the `p11-kit` /
+ *   `pkg-config` commands run, as they do on Linux only.
  */
 class Pkcs11DiagnosticsService(
 	private val deduplicator: Pkcs11TokenInfoDeduplicator,
@@ -43,9 +52,11 @@ class Pkcs11DiagnosticsService(
 	private val prober: Pkcs11Prober,
 	private val configRepository: ConfigRepository,
 	private val pcscMonitor: PcscMonitorService,
+	private val startProcess: (ProcessBuilder) -> Process,
 	private val noLoginProbe: Pkcs11NoLoginCertProbe = Pkcs11NoLoginCertProbe(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
 	private val externalCommandTimeoutSeconds: Long = DEFAULT_EXTERNAL_COMMAND_TIMEOUT_SECONDS,
+	private val osName: String = System.getProperty("os.name") ?: "unknown",
 ) {
 
 	/**
@@ -76,7 +87,7 @@ class Pkcs11DiagnosticsService(
 
 		val userLibraries = config.global.customPkcs11Libraries.map { it.name to it.path }
 
-		val osLower = System.getProperty("os.name").lowercase()
+		val osLower = osName.lowercase()
 		val candidatesByLayer = collectLayerBreakdown(osLower, environment.jvmIs64Bit, effectiveDropDir, userLibraries)
 
 		val mergedCandidates = candidateCollector
@@ -149,7 +160,7 @@ class Pkcs11DiagnosticsService(
 		val jvmArgs = runCatching { ManagementFactory.getRuntimeMXBean().inputArguments }.getOrDefault(emptyList())
 		val nativeAccessFlag = jvmArgs.any { arg -> arg.startsWith("--enable-native-access") }
 		return Pkcs11DiagnosticsReport.Environment(
-			osName = System.getProperty("os.name") ?: "unknown",
+			osName = osName,
 			osArch = System.getProperty("os.arch") ?: "unknown",
 			osVersion = System.getProperty("os.version") ?: "unknown",
 			jvmIs64Bit = System.getProperty("sun.arch.data.model") == "64",
@@ -291,20 +302,31 @@ class Pkcs11DiagnosticsService(
 	/**
 	 * Run an external command, capture its stdout, and return it trimmed.
 	 *
+	 * The command's stderr is discarded, and its stdout is read on a thread of its own while
+	 * this one waits for the command to finish.  A pipe holds only so much (64 KiB on Linux),
+	 * so a command whose output outgrew it would otherwise block, unread, until it was killed
+	 * at the timeout — as `p11-kit list-modules` does on a host with many modules, or with a
+	 * stream of warnings on stderr.
+	 *
 	 * Returns `null` if the binary is not on `PATH`, the command exits non-zero, or it
-	 * does not finish within [externalCommandTimeoutSeconds].
+	 * does not finish within [externalCommandTimeoutSeconds].  Visible for testing, since
+	 * [runDiagnostics] runs these commands on Linux only.
 	 */
-	private fun runExternalCommand(vararg command: String): String? {
-		val process = runCatching { ProcessBuilder(*command).redirectErrorStream(false).start() }
+	internal fun runExternalCommand(vararg command: String): String? {
+		val process = runCatching { startProcess(ProcessBuilder(*command).redirectError(Redirect.DISCARD)) }
 			.getOrElse { return null }
 		return try {
+			val stdout = CompletableFuture.supplyAsync(
+				{ process.inputStream.bufferedReader().use { it.readText() } },
+				{ task -> thread(isDaemon = true, name = "pkcs11-diagnostics-${command.first()}") { task.run() } },
+			)
 			val finished = process.waitFor(externalCommandTimeoutSeconds, TimeUnit.SECONDS)
 			if (!finished) {
 				process.destroyForcibly()
 				return null
 			}
 			if (process.exitValue() != 0) return null
-			process.inputStream.bufferedReader().use { it.readText() }.trim().ifBlank { null }
+			stdout.get(externalCommandTimeoutSeconds, TimeUnit.SECONDS).trim().ifBlank { null }
 		} catch (_: Exception) {
 			if (process.isAlive) process.destroyForcibly()
 			null

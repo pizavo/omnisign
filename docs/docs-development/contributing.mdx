@@ -43,9 +43,19 @@ The `type` decides whether the commit is published:
 | `fix` | Yes, under *Bug Fixes* |
 | `perf` | Yes, under *Performance* |
 | `revert` | Yes, under *Reverts* |
+| `build(deps)` | Yes, under *Dependencies* |
 | Any type with `!` (`feat(cli)!:`) | Yes, under *Breaking Changes*, always first |
-| `docs`, `test`, `refactor`, `style`, `chore`, `build`, `ci` | No — still welcome, just not published |
+| `docs`, `test`, `refactor`, `style`, `chore`, `ci`, any other `build` | No — still welcome, just not published |
 | Anything that does not parse | No |
+
+A change to a dependency the apps ship, such as DSS, Ktor or Jackson in the version catalog or an npm
+package the web bundle carries, is `build(deps):`. It is listed under *Dependencies*, after the
+component's features and fixes, and releases the component as a patch even when nothing else changed,
+so a security update reaches the users. A dependency only the tests use is `test(deps):`, and one only
+the build itself uses, such as a Gradle plugin, is a plain `build:`; both stay out of the notes.
+Dependabot commits its Gradle updates as `build(deps):` whatever the library, since it cannot tell
+the ones the apps ship from the others, and its updates of this site as `build(deps):` or
+`build(deps-dev):` under `docs/`, which no app's notes include.
 
 A `BREAKING CHANGE:` footer marks the commit as breaking and protects it from being filtered out, but
 only `!` in the subject moves it into the always-first *Breaking Changes* section — git-cliff's parsers

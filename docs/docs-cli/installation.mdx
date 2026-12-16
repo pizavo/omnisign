@@ -67,6 +67,11 @@ The files go into an `omnisign-cli` subdirectory of whichever location you choos
 carries its own upgrade code, so the CLI and the desktop app are independent and can be installed
 side by side in either order.
 
+The MSI of a newer version, or another build of the same one, replaces the CLI you have installed;
+your settings and profiles in `%APPDATA%\omnisign` stay as they are. The MSI of an older version
+refuses to install over a newer one and stops with an error. To go back to an older version,
+uninstall OmniSign CLI first, in **Settings → Apps → Installed apps**, and then run the older MSI.
+
 :::warning[Upgrading from 1.22.0-pre.1 or earlier]
 Up to 1.22.0-pre.1, the MSI put the CLI in an `omnisign` folder instead whenever you clicked
 through its pages: `Program Files\omnisign`, or `%LOCALAPPDATA%\omnisign`, which also holds the

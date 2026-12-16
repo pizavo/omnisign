@@ -51,6 +51,11 @@ instead, since neither builds a component. The docs' list includes
 turns into the site's icon components. Whichever list it checks, the action adds itself and the
 workflow that runs it, which it reads from `GITHUB_WORKFLOW_REF`.
 
+For a pull request, the action compares its head with the commit where it branched off the base
+branch, so commits that reached `main` after that point do not count as the pull request's changes.
+For a push, it compares the commit before the push with the one after. A new branch, or a diff git
+cannot work out, such as one from a commit the clone lacks, builds to be safe.
+
 On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
 them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
 run with `omnisign --version`. The desktop's are only simulated on Ubuntu and installed without
@@ -155,12 +160,16 @@ CLI or the desktop app, and one touching `kotlin-js-store/` in the web client's.
 **none**.
 
 Of the commits the paths let through, the type decides which are listed, whatever their scope. The
-scope only decides where: one whose scope names another component, such as a `fix(server):` that
-reaches the CLI through `shared/`, goes into a collapsed *Other Changes* section, and one whose scope
-names a maintenance area, such as `fix(build):`, into a collapsed *Maintenance* section. Both still
-count towards the version bump, so a `feat(server):` that reaches the CLI raises the CLI's minor
-version. A `!` commit is listed under *Breaking Changes* in every component it reaches, whatever its
-type, and bumps the major version of each.
+one exception is `build(deps):`, a change to a dependency the apps ship: it is listed under
+*Dependencies*, after the visible sections, and bumps the patch version like a fix, while every other
+`build` commit stays out. Which components list it is up to its paths alone, so an upgrade in the
+version catalog appears in all four, and one in `composeApp/build.gradle.kts` in the desktop and web
+notes. The scope otherwise decides only where a commit goes: one whose scope names another component,
+such as a `fix(server):` that reaches the CLI through `shared/`, goes into a collapsed *Other Changes*
+section, and one whose scope names a maintenance area, such as `fix(build):`, into a collapsed
+*Maintenance* section. Both still count towards the version bump, so a `feat(server):` that reaches
+the CLI raises the CLI's minor version. A `!` commit is listed under *Breaking Changes* in every
+component it reaches, whatever its type, and bumps the major version of each.
 
 The scope cannot keep a commit out of a component's notes. The only lever is keeping each commit
 confined to the module it belongs to — which is why
@@ -247,11 +256,13 @@ supports:
 ```
 
 The CLI uses its own per-format tasks (`:cli:jpackageDeb`, `:cli:jpackageWinMsi`, `:cli:jpackageDmg`,
-and so on). The server and web releases need only Linux runners: `release-server.yml` runs
-`:server:buildFatJar`, attaches `server/build/libs/*-all.jar` to the release, **and** builds
-`server/Dockerfile` and pushes it to `ghcr.io/<owner>/omnisign-server`, tagged with the version plus
-`latest` for non-pre-releases; `release-web.yml` runs `:composeApp:wasmJsBrowserDistribution` and
-attaches the zipped `productionExecutable/` as `web-dist.zip`. See
+and so on). The server and web releases need only Linux runners, and each tests before it builds:
+`release-server.yml` runs `:shared:jvmTest` and `:server:test`, then `:server:buildFatJar`, attaches
+`server/build/libs/*-all.jar` to the release, **and** builds `server/Dockerfile` and pushes it to
+`ghcr.io/<owner>/omnisign-server`, tagged with the version plus `latest` for non-pre-releases;
+`release-web.yml` runs `:shared:wasmJsBrowserTest` and `:composeApp:wasmJsBrowserTest`, then
+`:composeApp:wasmJsBrowserDistribution`, and attaches the zipped `productionExecutable/` as
+`web-dist.zip`. See
 [Building and running](building.mdx#producing-artifacts).
 
 In all four workflows, Gradle runs only in jobs whose token can read and nothing more. They upload
@@ -261,6 +272,13 @@ runs none of the build's code, so the Gradle plugins, dependencies and tests a r
 never hold a token that could tag, release, or overwrite an image. The server's `release` job checks
 out the repository only for the Dockerfile and its build context, and with
 `persist-credentials: false`, so the token is not left in the checkout's git configuration either.
+
+The actions that do not come from GitHub's own `actions/` organisation, `softprops/action-gh-release`,
+the Docker actions, `gradle/actions/setup-gradle`, `pnpm/action-setup` and `taiki-e/install-action`,
+are pinned to the full commit SHA of a release, with the release's tag in a comment after it. Whoever
+controls an action's repository can move a tag to other code, which would then run with the job's
+token at the next release; a SHA always names the same code. Dependabot's weekly `github-actions`
+updates move the SHA and the comment together. Pin a new action the same way.
 
 The `release` job tags `github.sha`, the commit the run started on, which every job built and the
 notes were computed from: both release steps pass it to softprops as `target_commitish`. Without it,

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.di
 
+import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import java.io.File
@@ -7,6 +8,8 @@ import java.nio.file.Path
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.annotation.KoinExperimentalAPI
 import org.koin.test.verify.Verification
+import org.koin.test.verify.definition
+import org.koin.test.verify.injectedParameters
 
 /**
  * Verifies the DI graph shared by every JVM entry point — the CLI, the desktop app, and the server
@@ -24,6 +27,8 @@ import org.koin.test.verify.Verification
  * resolved with `getOrNull` and supplied only by the interactive front ends. [Boolean] joins the
  * primitives Koin already whitelists (`String`, `Int`, `Long`, `Double`) because `AiaFetchPolicy`
  * takes its switch as a literal that each entry point sets, not as a value from the graph.
+ * `Pkcs11DiagnosticsService` is given `ProcessBuilder::start` as a literal too, a function with no
+ * default, so its definition alone is declared to take a `Function1` rather than every definition.
  *
  * The [Verification] objects are merged before verifying rather than run through Koin's `verifyAll`,
  * which is a plain `forEach { module.verify() }` and so checks each module against its own
@@ -43,8 +48,12 @@ class JvmKoinGraphTest : FunSpec({
 		Boolean::class,
 	)
 
+	val injections = injectedParameters(
+		definition<Pkcs11DiagnosticsService>(Function1::class),
+	)
+
 	test("the shared JVM graph resolves every dependency it declares") {
-		val graph = Verification(appModule, extraTypes) + Verification(jvmRepositoryModule, extraTypes)
+		val graph = Verification(appModule, extraTypes) + Verification(jvmRepositoryModule, extraTypes, injections)
 
 		graph.verify()
 	}
