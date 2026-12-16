@@ -560,17 +560,20 @@ val windowsInstallSubdir = "omnisign-cli"
 
 /**
  * Passes [windowsInstallSubdir] and the Windows installer's dialogs, `ui.wxf`, to the tests, so
- * `WindowsInstallScopeDialogTest` can check that the scope dialog names the same folder and
- * `WindowsInstallerDialogSequenceTest` that the licence dialog comes before it, and runs the tests
- * again whenever the file changes.
+ * `WindowsInstallScopeDialogTest` can check that the scope dialog names the same folder,
+ * `WindowsInstallerDialogSequenceTest` that the licence dialog comes before it, and
+ * `WindowsInstallerDowngradeTest`, which reads `main.wxs` and `overrides.wxi` beside it, that an
+ * older installer refuses to replace a newer CLI, and runs the tests again whenever a file of the
+ * installer changes.
  *
- * The file's path is relative to the project directory, which the tests run in, and the file is
- * tracked by that relative path, so neither puts the location of the checkout into the task's build
- * cache key.
+ * The file's path is relative to the project directory, which the tests run in, and the installer's
+ * files are tracked by their relative paths, so neither puts the location of the checkout into the
+ * task's build cache key.
  */
 tasks.named<Test>("test") {
-	val installerUi = "src/main/jpackage/win/ui.wxf"
-	inputs.file(installerUi).withPathSensitivity(PathSensitivity.RELATIVE)
+	val installerDir = "src/main/jpackage/win"
+	val installerUi = "$installerDir/ui.wxf"
+	inputs.dir(installerDir).withPathSensitivity(PathSensitivity.RELATIVE)
 	systemProperty("omnisign.test.windowsInstallSubdir", windowsInstallSubdir)
 	systemProperty("omnisign.test.windowsInstallerUi", installerUi)
 }

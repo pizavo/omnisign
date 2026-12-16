@@ -9,8 +9,16 @@
         per-user installs (MSIINSTALLPERUSER = 1).
     The conditions are evaluated at install time, driven by OmniSignScopeDlg
     in ui.wxf.
+    It also undefines JpAllowDowngrades, which jpackage defines for every
+    application installer, so that main.wxs, which includes this file before it
+    tests the variable, compiles in JpDisallowDowngrade: an older MSI refuses to
+    install over a newer CLI instead of replacing it.
 -->
 <Include xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+    <?ifdef JpAllowDowngrades ?>
+    <?undef JpAllowDowngrades ?>
+    <?endif ?>
 
     <Fragment>
         <ComponentGroup Id="OmnisignPath">
