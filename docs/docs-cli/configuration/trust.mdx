@@ -49,7 +49,8 @@ On success the subject DN and fingerprint are printed. The original file is not 
 
 ## `config trust list`
 
-List the trusted certificates in a scope — each shows subject, role, expiry, and fingerprint.
+List the trusted certificates in a scope — each shows subject, role, expiry, and fingerprint. The
+expiry date is printed in the format set with [`config date-format`](overview#config-date-format).
 
 ```bash
 omnisign config trust list

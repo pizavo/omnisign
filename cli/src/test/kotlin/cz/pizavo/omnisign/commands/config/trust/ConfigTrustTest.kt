@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -11,6 +12,8 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import cz.pizavo.omnisign.domain.model.value.FormatPreferences
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -18,13 +21,17 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.koin.dsl.module
 import kotlin.time.Instant
 
@@ -37,7 +44,8 @@ import kotlin.time.Instant
  * a prefix that matched nothing, which would send the user looking for a typo. A `--profile` that names
  * no profile is refused before the store is touched, so a mistyped name never leaves certificates that a
  * profile created later under it would trust; so is one given while the configuration cannot be read, with
- * the error that names the file.
+ * the error that names the file. `list` prints expiry dates in the format set with `config date-format`,
+ * which the spec stubs rather than reading the real preference.
  */
 class ConfigTrustTest : FunSpec({
 
@@ -77,6 +85,22 @@ class ConfigTrustTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Could not parse the certificate"
 		result.stderr shouldContain "Details: not an X.509 certificate"
+	}
+
+	test("list prints each expiry in the date format set with config date-format") {
+		val certificate = trusted("sha256-1a2b3c").copy(notAfter = Instant.parse("2036-01-15T12:00:00Z"))
+		coEvery { trustStore.list(TrustScope.Global) } returns listOf(certificate).right()
+		mockkStatic(::loadFormatPreferences)
+		every { loadFormatPreferences() } returns FormatPreferences(DateFormat.DMY_DOT)
+
+		val result = try {
+			Omnisign().test(listOf("config", "trust", "list"))
+		} finally {
+			unmockkStatic(::loadFormatPreferences)
+		}
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContain "  expires 15.01.2036"
 	}
 
 	test("list reports a store it cannot read and exits non-zero") {
