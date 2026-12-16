@@ -224,9 +224,7 @@ class Validate : CliktCommand(
 		if (detailed) {
 			echo("")
 			echo("── Configuration ──")
-			val policyType = resolvedConfig?.validation?.policyType?.name ?: "DEFAULT_ETSI"
-			val effectivePolicyPath = parameters.customPolicyPath ?: resolvedConfig?.validation?.customPolicyPath
-			echo("Policy: $policyType${effectivePolicyPath?.let { " ($it)" } ?: ""}")
+			echo("Policy: ${appliedPolicy(parameters, resolvedConfig)}")
 			echo("Revocation: ${if (resolvedConfig?.validation?.checkRevocation != false) "Enabled" else "Disabled"}")
 			echo("EU LOTL: ${if (resolvedConfig?.validation?.useEuLotl != false) "Enabled" else "Disabled"}")
 			val trustedLists = resolvedConfig?.validation?.customTrustedLists.orEmpty()
@@ -246,6 +244,20 @@ class Validate : CliktCommand(
 			echo("overall result above is authoritative; renew the archive timestamp periodically to keep")
 			echo("the chain cryptographically provable.")
 		}
+	}
+
+	/**
+	 * The validation policy [parameters] were validated under, as the detailed output names it, chosen as the
+	 * validation chooses it: the [ValidationPolicyType.CUSTOM_FILE] policy with the file --policy gives, or with the
+	 * file [config] names while [config] selects that policy, and otherwise the policy [config] selects, without a
+	 * file. A file stored for the custom policy is thus left out while another policy is used.
+	 */
+	private fun appliedPolicy(parameters: ValidationParameters, config: ResolvedConfig?): String {
+		val validation = config?.validation
+		val policyFile = parameters.customPolicyPath
+			?: validation?.takeIf { it.policyType == ValidationPolicyType.CUSTOM_FILE }?.customPolicyPath
+		return policyFile?.let { "${ValidationPolicyType.CUSTOM_FILE.name} ($it)" }
+			?: (validation?.policyType ?: ValidationPolicyType.DEFAULT_ETSI).name
 	}
 
 	private companion object {

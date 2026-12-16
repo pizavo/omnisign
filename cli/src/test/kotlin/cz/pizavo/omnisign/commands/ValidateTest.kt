@@ -621,6 +621,36 @@ class ValidateTest : FunSpec({
 		result.stdout shouldContain "EU LOTL: Disabled"
 	}
 
+	test("validate --detailed names a policy file only when the validation read it") {
+		val stored = File(tmpDir, "stored-policy.xml").absolutePath
+		val given = tmpFile("given-policy.xml").absolutePath
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+		/**
+		 * Validate a document with [policyType] and [storedFile] stored and the options [extra], and return the
+		 * policy line printed.
+		 */
+		fun policyLine(policyType: ValidationPolicyType, vararg extra: String, storedFile: String? = stored): String {
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+				global = defaultConfig.global.copy(
+					validation = ValidationConfig(policyType = policyType, customPolicyPath = storedFile),
+				),
+			)
+			val input = tmpFile("policy-line.pdf")
+			val result = Omnisign().test(listOf("validate", "-f", input.absolutePath, "--detailed") + extra)
+			result.statusCode shouldBe 0
+			return result.stdout.lines().single { it.startsWith("Policy: ") }
+		}
+
+		val custom = ValidationPolicyType.CUSTOM_FILE
+		val etsi = ValidationPolicyType.DEFAULT_ETSI
+		policyLine(custom) shouldBe "Policy: CUSTOM_FILE ($stored)"
+		policyLine(custom, storedFile = null) shouldBe "Policy: CUSTOM_FILE"
+		policyLine(custom, "--validation-policy", "DEFAULT_ETSI") shouldBe "Policy: DEFAULT_ETSI"
+		policyLine(etsi) shouldBe "Policy: DEFAULT_ETSI"
+		policyLine(etsi, "-p", given) shouldBe "Policy: CUSTOM_FILE ($given)"
+	}
+
 	test("validate --profile naming a profile the configuration does not have fails and validates nothing") {
 		val input = tmpFile("unknown-profile.pdf")
 		coEvery { configRepository.loadConfig() } returns defaultConfig.right()
