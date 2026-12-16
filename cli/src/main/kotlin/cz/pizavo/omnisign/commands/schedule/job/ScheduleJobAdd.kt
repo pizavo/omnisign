@@ -41,7 +41,8 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 	).int().default(ArchivingRepository.DEFAULT_RENEWAL_BUFFER_DAYS)
 	private val backups by option(
 		"-B", "--backups",
-		help = "Number of timestamped pre-renewal .bak copies to keep per file (0 disables backups). " +
+		help = "Number of timestamped pre-renewal .bak copies to keep per file. With 0 none is kept, though " +
+				"a renewal still copies the file beside it until the renewed one has been written. " +
 				"Default: ${RenewalJob.DEFAULT_BACKUP_RETENTION}"
 	).int().default(RenewalJob.DEFAULT_BACKUP_RETENTION)
 	private val profile by option(
