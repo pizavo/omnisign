@@ -13,8 +13,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,35 +29,8 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.icon_check
 import omnisign.composeapp.generated.resources.icon_slash
 import omnisign.composeapp.generated.resources.icon_x
-import omnisign.composeapp.generated.resources.tristate_disable
-import omnisign.composeapp.generated.resources.tristate_enable
-import omnisign.composeapp.generated.resources.tristate_inherit
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-
-/**
- * Possible states for the [TriStateToggle].
- *
- * @property label The name of the state in the user's language, which its segment shows in its tooltip and gives
- *   assistive technology as its description.
- */
-enum class TriToggleState(val label: StringResource) {
-	/**
-	 * Explicitly disabled — overrides the inherited value to off.
-	 */
-	DISABLED(Res.string.tristate_disable),
-
-	/**
-	 * Inherits the value from the parent (global) configuration.
-	 */
-	INHERIT(Res.string.tristate_inherit),
-
-	/**
-	 * Explicitly enabled — overrides the inherited value to on.
-	 */
-	ENABLED(Res.string.tristate_enable),
-}
 
 /**
  * A segmented three-position toggle control (Disable / Inherit / Enable).
@@ -264,70 +235,6 @@ object TriStateToggleDefaults {
 		val secondLuminance = second.luminance() + 0.05f
 		return maxOf(firstLuminance, secondLuminance) / minOf(firstLuminance, secondLuminance)
 	}
-}
-
-/**
- * Color configuration for the [TriStateToggle] segments.
- */
-@Immutable
-class TriStateToggleColors(
-	private val selectedDisabledBg: Color,
-	private val selectedInheritBg: Color,
-	private val selectedEnabledBg: Color,
-	private val unselectedBg: Color,
-	private val selectedDisabledIcon: Color,
-	private val selectedInheritIcon: Color,
-	private val selectedEnabledIcon: Color,
-	private val unselectedDisabledIcon: Color,
-	private val unselectedInheritIcon: Color,
-	private val unselectedEnabledIcon: Color,
-	private val disabledStateBg: Color,
-	private val disabledStateIcon: Color,
-	private val disabledSelectedBg: Color,
-	private val disabledSelectedIcon: Color,
-) {
-	/**
-	 * Resolve the background color for a selected segment.
-	 */
-	@Stable
-	internal fun selectedBackground(enabled: Boolean, segment: TriToggleState): Color =
-		if (!enabled) disabledSelectedBg
-		else when (segment) {
-			TriToggleState.DISABLED -> selectedDisabledBg
-			TriToggleState.INHERIT -> selectedInheritBg
-			TriToggleState.ENABLED -> selectedEnabledBg
-		}
-
-	/**
-	 * Resolve the background color for an unselected segment.
-	 */
-	@Stable
-	internal fun unselectedBackground(enabled: Boolean): Color =
-		if (!enabled) disabledStateBg else unselectedBg
-
-	/**
-	 * Resolve the icon tint for a selected segment.
-	 */
-	@Stable
-	internal fun selectedIcon(enabled: Boolean, segment: TriToggleState): Color =
-		if (!enabled) disabledSelectedIcon
-		else when (segment) {
-			TriToggleState.DISABLED -> selectedDisabledIcon
-			TriToggleState.INHERIT -> selectedInheritIcon
-			TriToggleState.ENABLED -> selectedEnabledIcon
-		}
-
-	/**
-	 * Resolve the icon tint for an unselected segment.
-	 */
-	@Stable
-	internal fun unselectedIcon(enabled: Boolean, segment: TriToggleState): Color =
-		if (!enabled) disabledStateIcon
-		else when (segment) {
-			TriToggleState.DISABLED -> unselectedDisabledIcon
-			TriToggleState.INHERIT -> unselectedInheritIcon
-			TriToggleState.ENABLED -> unselectedEnabledIcon
-		}
 }
 
 @Preview
