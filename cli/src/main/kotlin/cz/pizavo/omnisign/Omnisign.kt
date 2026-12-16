@@ -3,6 +3,7 @@ package cz.pizavo.omnisign
 import ch.qos.logback.classic.LoggerContext
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.MutuallyExclusiveGroupException
 import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
@@ -34,7 +35,9 @@ import org.slf4j.LoggerFactory
  * stderr to INFO, `--debug` raises it to DEBUG, and `--debug-extended` also
  * lowers third-party library loggers (DSS, Apache) to DEBUG (it implies
  * `--debug`). The TSL loggers stay pinned at ERROR via `logback.xml` even
- * under `--debug-extended`.
+ * under `--debug-extended`. `--quiet` goes the other way, leaving out all
+ * output of sign, timestamp, validate and renew but failures and warnings, so
+ * it cannot be combined with any of the three ([refuseQuietWithLogging]).
  *
  * **Security note — environment variable prefix:** The [Context.autoEnvvarPrefix] is set to
  * `OMNISIGN`, meaning every CLI option can be supplied via an environment variable whose name
@@ -83,7 +86,10 @@ class Omnisign : CliktCommand(name = "omnisign") {
 
 	private val quiet by option(
 		"--quiet",
-		help = "Leave out the result summary of sign and timestamp, so that they print only warnings and errors"
+		help = "Print only failures and warnings: sign and timestamp leave out their result summary, validate its " +
+				"report (the exit status gives the verdict), and renew all but the files that failed or can no " +
+				"longer be renewed. --json output stays complete. Cannot be used with --verbose, --debug or " +
+				"--debug-extended"
 	).flag(default = false)
 
 	private val logFile by option(
@@ -96,6 +102,7 @@ class Omnisign : CliktCommand(name = "omnisign") {
 		"Digital signature verification, signing and re-timestamping tool"
 	
 	override fun run() {
+		refuseQuietWithLogging()
 		(LoggerFactory.getILoggerFactory() as? LoggerContext)?.let { ctx ->
 			applyLogLevels(ctx, verbose = verbose, debug = debug, extended = debugExtended)
 		}
@@ -117,5 +124,19 @@ class Omnisign : CliktCommand(name = "omnisign") {
 		}
 		
 		if (currentContext.invokedSubcommand == null) echo(getFormattedHelp())
+	}
+
+	/**
+	 * End the run with the usage error Clikt gives options that cannot be used together when `--quiet`, which asks
+	 * for less output, comes with `--verbose`, `--debug` or `--debug-extended`, which ask for more, before any of
+	 * them takes effect.
+	 *
+	 * @throws MutuallyExclusiveGroupException naming `--quiet` and the logging flags given with it.
+	 */
+	private fun refuseQuietWithLogging() {
+		val logging = listOf("--verbose" to verbose, "--debug" to debug, "--debug-extended" to debugExtended)
+			.filter { (_, given) -> given }
+			.map { (name, _) -> name }
+		if (quiet && logging.isNotEmpty()) throw MutuallyExclusiveGroupException(listOf("--quiet") + logging)
 	}
 }

@@ -5,13 +5,18 @@ import ch.qos.logback.classic.LoggerContext
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.readText
 
 /**
  * Verifies [attachLogFileAppender]: it writes the root log to the requested
- * file (creating parent directories) and reports failure for an unusable path,
- * always cleaning the appender off the global root logger afterwards.
+ * file (creating parent directories) at the root level the verbosity flags set,
+ * and reports failure for an unusable path, always cleaning the appender off the
+ * global root logger afterwards.
  */
 class CliFileLoggingTest : FunSpec({
 
@@ -40,6 +45,37 @@ class CliFileLoggingTest : FunSpec({
             Files.deleteIfExists(target)
             Files.deleteIfExists(target.parent)
             Files.deleteIfExists(dir)
+        }
+    }
+
+    test("captures INFO but not DEBUG at the levels --verbose sets, and DEBUG at those --debug sets") {
+        val context = LoggerFactory.getILoggerFactory() as LoggerContext
+        val root = context.getLogger(Logger.ROOT_LOGGER_NAME)
+        val configuredLevel = root.level
+        val dir = createTempDirectory("omnisign-cli-log-test")
+        val target = dir.resolve("levels.log")
+        val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.cli.CliFileLoggingTest")
+
+        /** Apply the levels of the flags, log an INFO and a DEBUG line naming [run], and return the file's text. */
+        fun logWith(run: String, verbose: Boolean, debug: Boolean): String {
+            applyLogLevels(context, verbose = verbose, debug = debug, extended = false)
+            attachLogFileAppender(target.toString()) shouldBe true
+            logger.info("info-$run")
+            logger.debug("debug-$run")
+            detachAppender()
+            return target.readText()
+        }
+
+        try {
+            val verbose = logWith("verbose", verbose = true, debug = false)
+            verbose shouldContain "info-verbose"
+            verbose shouldNotContain "debug-verbose"
+            logWith("debug", verbose = false, debug = true) shouldContain "debug-debug"
+        } finally {
+            root.level = configuredLevel
+            detachAppender()
+            target.deleteIfExists()
+            dir.deleteIfExists()
         }
     }
 

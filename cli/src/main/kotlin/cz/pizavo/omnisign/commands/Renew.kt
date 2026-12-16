@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.data.service.RenewalNotifier
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
+import cz.pizavo.omnisign.domain.model.result.RenewJobResult
 import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import kotlinx.coroutines.runBlocking
@@ -33,6 +34,9 @@ import org.koin.core.component.inject
  *
  * The core batch logic is delegated to [RenewBatchUseCase]; this command handles
  * CLI-specific concerns: console output, JSON formatting, and OS notifications.
+ * With `--quiet` the text output keeps only the files that failed or can no longer be
+ * renewed and the warnings of renewed files, each under its job's name; JSON output
+ * and the notification stay complete.
  */
 class Renew : CliktCommand(name = "renew"), KoinComponent {
 
@@ -75,7 +79,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		if (result.alreadyRunning) {
 			if (output.json) {
 				echo(cliJson.encodeToString(JsonRenewalResult(success = true, alreadyRunning = true)))
-			} else {
+			} else if (!output.quiet) {
 				echo("⏳ Another renewal run is already in progress — skipping.")
 			}
 			renewalNotifier.notify(result)
@@ -119,7 +123,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		if (result.jobs.isEmpty()) {
 			if (output.json) {
 				echo(cliJson.encodeToString(JsonRenewalResult(success = true, dryRun = dryRun)))
-			} else {
+			} else if (!output.quiet) {
 				echo("No renewal jobs configured. Use `omnisign schedule job add` to add one.")
 			}
 			return@runBlocking
@@ -164,52 +168,88 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 				)
 			)
 		} else {
-			for (job in result.jobs) {
-				echo("\n▶ Job: ${job.name}")
-				if (job.files.isEmpty()) {
-					echo("  No files matched globs.")
-					continue
-				}
-				for (f in job.files) {
-					val icon = when (f.status) {
-						RenewFileStatus.Status.RENEWED -> "✅"
-						RenewFileStatus.Status.SKIPPED,
-						RenewFileStatus.Status.SKIPPED_BY_POLICY -> "✔"
-						RenewFileStatus.Status.DRY_RUN -> "🔶"
-						RenewFileStatus.Status.UNRECOVERABLE -> "⛔"
-						RenewFileStatus.Status.ERROR,
-						RenewFileStatus.Status.CONFIG_ERROR -> "❌"
-					}
-					val label = when (f.status) {
-						RenewFileStatus.Status.RENEWED -> "${f.reason.renewedTag()} ${f.path}"
-						RenewFileStatus.Status.SKIPPED -> "[SKIP]  ${f.path} — ${f.message ?: "nothing due yet"}"
-						RenewFileStatus.Status.SKIPPED_BY_POLICY -> "[SKIP]  ${f.path} — ${f.message}"
-						RenewFileStatus.Status.DRY_RUN -> "[DRY-RUN] ${f.path} — would be extended"
-						RenewFileStatus.Status.UNRECOVERABLE -> "[TERMINAL] ${f.path} — ${f.message}"
-						RenewFileStatus.Status.ERROR -> "[ERROR] ${f.path} — ${f.message}"
-						RenewFileStatus.Status.CONFIG_ERROR -> "[ERROR] Configuration Error: ${f.message}"
-					}
-					val isError = f.status == RenewFileStatus.Status.ERROR ||
-							f.status == RenewFileStatus.Status.CONFIG_ERROR
-					echo("  $icon $label", err = isError)
-					if (f.status == RenewFileStatus.Status.RENEWED) {
-						f.warnings.forEach { w -> echo("  ⚠️ ${f.path} — $w", err = true) }
-					}
-				}
-			}
-
-			echo("")
-			echo("═══════════════════════════════════════════════════════════════")
-			echo("                      RENEWAL SUMMARY")
-			echo("═══════════════════════════════════════════════════════════════")
-			echo("  Checked : ${result.checked}")
-			echo("  Renewed : ${result.renewed}${if (result.dryRun) " (dry-run)" else ""}")
-			echo("  Skipped : ${result.skipped}")
-			echo("  Errors  : ${result.errors}")
-			if (result.unrecoverable > 0) {
-				echo("  Terminal: ${result.unrecoverable} (deadline passed — no further attempt can succeed)")
-			}
-			echo("═══════════════════════════════════════════════════════════════")
+			result.jobs.forEach(::printJob)
+			if (!output.quiet) printSummary(result)
 		}
+	}
+
+	/**
+	 * Print [job]'s files under a line naming the job, each tagged with its outcome, with the warnings of a
+	 * renewed file after it.
+	 *
+	 * With `--quiet`, only the files that failed or can no longer be renewed ([QUIET_STATUSES]) and the warnings of
+	 * renewed files are printed, and a job with none of them prints nothing, its name included.
+	 */
+	private fun printJob(job: RenewJobResult) {
+		val files = if (output.quiet) job.files.filter(::keptWhenQuiet) else job.files
+		if (output.quiet && files.isEmpty()) return
+		echo("\n▶ Job: ${job.name}")
+		if (files.isEmpty()) {
+			echo("  No files matched globs.")
+			return
+		}
+		for (f in files) {
+			if (!output.quiet || f.status in QUIET_STATUSES) printOutcome(f)
+			if (f.status == RenewFileStatus.Status.RENEWED) {
+				f.warnings.forEach { w -> echo("  ⚠️ ${f.path} — $w", err = true) }
+			}
+		}
+	}
+
+	/** Whether `--quiet` still prints [f]: its outcome is one of [QUIET_STATUSES], or it was renewed with warnings. */
+	private fun keptWhenQuiet(f: RenewFileStatus): Boolean =
+		f.status in QUIET_STATUSES || f.status == RenewFileStatus.Status.RENEWED && f.warnings.isNotEmpty()
+
+	/** Print [f]'s outcome on one line, on stderr when it failed and on stdout otherwise. */
+	private fun printOutcome(f: RenewFileStatus) {
+		val icon = when (f.status) {
+			RenewFileStatus.Status.RENEWED -> "✅"
+			RenewFileStatus.Status.SKIPPED,
+			RenewFileStatus.Status.SKIPPED_BY_POLICY -> "✔"
+			RenewFileStatus.Status.DRY_RUN -> "🔶"
+			RenewFileStatus.Status.UNRECOVERABLE -> "⛔"
+			RenewFileStatus.Status.ERROR,
+			RenewFileStatus.Status.CONFIG_ERROR -> "❌"
+		}
+		val label = when (f.status) {
+			RenewFileStatus.Status.RENEWED -> "${f.reason.renewedTag()} ${f.path}"
+			RenewFileStatus.Status.SKIPPED -> "[SKIP]  ${f.path} — ${f.message ?: "nothing due yet"}"
+			RenewFileStatus.Status.SKIPPED_BY_POLICY -> "[SKIP]  ${f.path} — ${f.message}"
+			RenewFileStatus.Status.DRY_RUN -> "[DRY-RUN] ${f.path} — would be extended"
+			RenewFileStatus.Status.UNRECOVERABLE -> "[TERMINAL] ${f.path} — ${f.message}"
+			RenewFileStatus.Status.ERROR -> "[ERROR] ${f.path} — ${f.message}"
+			RenewFileStatus.Status.CONFIG_ERROR -> "[ERROR] Configuration Error: ${f.message}"
+		}
+		val isError = f.status == RenewFileStatus.Status.ERROR ||
+				f.status == RenewFileStatus.Status.CONFIG_ERROR
+		echo("  $icon $label", err = isError)
+	}
+
+	/** Print the counts of [result] in a box after the jobs' files. */
+	private fun printSummary(result: RenewBatchResult) {
+		echo("")
+		echo("═══════════════════════════════════════════════════════════════")
+		echo("                      RENEWAL SUMMARY")
+		echo("═══════════════════════════════════════════════════════════════")
+		echo("  Checked : ${result.checked}")
+		echo("  Renewed : ${result.renewed}${if (result.dryRun) " (dry-run)" else ""}")
+		echo("  Skipped : ${result.skipped}")
+		echo("  Errors  : ${result.errors}")
+		if (result.unrecoverable > 0) {
+			echo("  Terminal: ${result.unrecoverable} (deadline passed — no further attempt can succeed)")
+		}
+		echo("═══════════════════════════════════════════════════════════════")
+	}
+
+	private companion object {
+		/**
+		 * The outcomes `--quiet` still prints: a file whose renewal failed, a job whose configuration could not be
+		 * resolved, and a file whose deadline has passed, which no later run can renew.
+		 */
+		val QUIET_STATUSES = setOf(
+			RenewFileStatus.Status.ERROR,
+			RenewFileStatus.Status.CONFIG_ERROR,
+			RenewFileStatus.Status.UNRECOVERABLE,
+		)
 	}
 }

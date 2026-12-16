@@ -85,10 +85,11 @@ may share the file.
 What this rules out: a data class and an enum in one file, or two data classes in one file. Sealed
 hierarchies are the deliberate exception — the branches belong with the parent.
 
-Three further exceptions are settled practice: a serialization DTO bundle whose types exist only as
-one wire shape (`JsonModels.kt`, `JsonReportModels.kt`, `CertificateDiscoveryResult.kt`); a
-`KSerializer` living beside the type it serializes (`Sensitive.kt`); and a parameter object carrying
-the enum only it uses (`ValidationParameters.kt`). `composeApp/src/jvmMain/.../WindowStateStore.kt` is
+Two further exceptions are settled practice: a `KSerializer` living beside the type it serializes
+(`Sensitive.kt`), and a parameter object carrying the enum only it uses (`ValidationParameters.kt`).
+Serialization DTOs are no exception: each has a file of its own, even where several make up one wire
+shape, as the classes of the CLI's `--json` output in `cli/json/` and those of the validation report
+in `domain/model/validation/json/` do. `composeApp/src/jvmMain/.../WindowStateStore.kt` is
 a genuine violation, not an exception.
 
 ## KDoc on everything, comments on nothing

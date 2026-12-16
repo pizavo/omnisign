@@ -97,6 +97,12 @@ omnisign renew --job university
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
+With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
+`[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
+the other files, the summary and the notes that another run is in progress or that no job is
+configured, so a run with nothing to report prints nothing. The exit status, the
+[notifications](#os-notifications) and the [JSON output](#json-output) stay as they are.
+
 A renewal only overwrites a file once the output is confirmed to have delivered: the extension must
 report that it embedded the revocation data the target level needs, and the level read back out of
 the produced bytes must have reached that target. A level that cannot be established counts as not

@@ -182,13 +182,17 @@ internal fun exitStatusOf(
  * ([movesTsaPasswordsFirst]), passwords stored under a username alone to the key of their server;
  * before a `config` subcommand, it only stops configurations on different servers from sharing one.
  *
- * When the invoked subcommand needs PKCS#11 token discovery (`sign` or `certificates`),
- * a background warmup cycle is launched immediately after Koin starts so that
- * [Pkcs11WarmupService] can probe and pre-initialize middleware libraries while Clikt
- * parses the remaining arguments.
- * [Pkcs11Discoverer.discoverTokens][cz.pizavo.omnisign.data.service.Pkcs11Discoverer.discoverTokens]
- * suspends on the shared warmup-ready flow until warmup completes, ensuring the fast in-process
- * probing path is always available.
+ * When the invoked subcommand reads the PKCS#11 tokens (`sign` or `certificates`), a background
+ * warmup is launched once the migrations have run, and runs alongside the command:
+ * [Pkcs11WarmupService] probes each candidate library in a subprocess, as all PKCS#11 probing is
+ * done, fills the shared probe cache with the tokens it finds, and records the libraries that
+ * crash. The `MutableStateFlow<Boolean>` registered for it only marks the warmup done, so that a
+ * second call returns at once; nothing waits on it. Instead, the warmup brackets its pass with
+ * [Pkcs11DiscoverySignal.beginDiscovery][cz.pizavo.omnisign.data.service.Pkcs11DiscoverySignal.beginDiscovery]
+ * and [endDiscovery][cz.pizavo.omnisign.data.service.Pkcs11DiscoverySignal.endDiscovery], and
+ * [DssTokenService.discoverTokens][cz.pizavo.omnisign.data.service.DssTokenService.discoverTokens],
+ * through which the command reads the tokens, waits while that signal reports a pass running,
+ * then reads the probe cache without starting a discovery of its own.
  *
  * When invoked with `probe <libraryPath>` (probe a single PKCS#11 library) or
  * `discover-modules` (enumerate the p11-kit-registered modules via libp11-kit), the app acts

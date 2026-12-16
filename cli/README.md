@@ -175,12 +175,19 @@ omnisign [global-flags] [command]
 | `--verbose`         | Enable INFO-level logging to stderr                                                                                                                    |
 | `--debug`           | Enable DEBUG-level logging to stderr (most detail)                                                                                                     |
 | `--debug-extended`  | Also lower DSS / Apache library loggers to DEBUG (implies `--debug`)                                                                                   |
-| `--quiet`           | Leave out the result summary of `sign` and `timestamp`, which then print only warnings and errors; other commands print as usual                       |
+| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate` and `renew` (see below); not with `--verbose`, `--debug` or `--debug-extended`   |
 | `--log-file <path>` | Also write this run's log to the given file (appended, in addition to stderr)                                                                          |
 | `-v, --version`     | Print the application version and exit                                                                                                                 |
 
 All options can also be set via `OMNISIGN_`-prefixed environment variables (see
 [Environment Variables](#environment-variables)).
+
+With `--quiet`, `sign` and `timestamp` leave out their result summary, `validate` prints nothing
+unless the document cannot be validated (the exit status gives the verdict), and `renew` prints only
+the files that failed or whose deadline has passed, each under its job's name, and the warnings of
+renewed files. Other commands print as usual, and `--json` output stays complete. A command that
+passes `--quiet` with `--verbose`, `--debug` or `--debug-extended` stops with a usage error and
+status 1.
 
 | Command        | Description                                                                               |
 |----------------|-------------------------------------------------------------------------------------------|

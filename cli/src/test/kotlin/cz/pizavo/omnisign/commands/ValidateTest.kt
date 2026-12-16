@@ -184,6 +184,53 @@ class ValidateTest : FunSpec({
 		result.statusCode shouldBe 4
 	}
 
+	test("validate --quiet prints nothing for any verdict, which the exit status gives, and still writes the report") {
+		val verdicts = mapOf(
+			sampleReport to 0,
+			invalidReport to 2,
+			sampleReport.copy(overallResult = ValidationResult.INDETERMINATE) to 3,
+			sampleReport.copy(overallResult = ValidationResult.NO_SIGNATURES, signatures = emptyList()) to 4,
+		)
+		for ((report, status) in verdicts) {
+			val input = tmpFile("quiet-${report.overallResult}.pdf")
+			val reportOut = File(tmpDir, "quiet-${report.overallResult}.xml").absolutePath
+			val parameters = slot<ValidationParameters>()
+			coEvery { validationRepository.validateDocument(capture(parameters)) } returns report.right()
+
+			val result = Omnisign().test(
+				listOf("--quiet", "validate", "-f", input.absolutePath, "--detailed", "--report-out", reportOut)
+			)
+
+			result.output shouldBe ""
+			result.statusCode shouldBe status
+			parameters.captured.rawReportOutputPath shouldBe reportOut
+		}
+	}
+
+	test("validate --quiet still prints why a document could not be validated") {
+		val input = tmpFile("quiet-bad.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns ValidationError.ValidationFailed(
+			text = LocalizableText.Literal("Document is corrupted"),
+		).left()
+
+		val result = Omnisign().test(listOf("--quiet", "validate", "-f", input.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Validation Error: Document is corrupted"
+	}
+
+	test("validate --quiet leaves the --json output complete") {
+		val input = tmpFile("quiet-json.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns invalidReport.right()
+		val complete = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
+
+		val result = Omnisign().test(listOf("--json", "--quiet", "validate", "-f", input.absolutePath))
+
+		result.stdout shouldBe complete.stdout
+		result.stdout shouldContain "\"overallResult\":\"INVALID\""
+		result.statusCode shouldBe 2
+	}
+
 	test("validate --json outputs structured JSON on success") {
 		val input = tmpFile("signed2.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
@@ -619,6 +666,36 @@ class ValidateTest : FunSpec({
 		validation.useEuLotl shouldBe false
 		result.stdout shouldContain "Revocation: Disabled"
 		result.stdout shouldContain "EU LOTL: Disabled"
+	}
+
+	test("validate --detailed names a policy file only when the validation read it") {
+		val stored = File(tmpDir, "stored-policy.xml").absolutePath
+		val given = tmpFile("given-policy.xml").absolutePath
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+		/**
+		 * Validate a document with [policyType] and [storedFile] stored and the options [extra], and return the
+		 * policy line printed.
+		 */
+		fun policyLine(policyType: ValidationPolicyType, vararg extra: String, storedFile: String? = stored): String {
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+				global = defaultConfig.global.copy(
+					validation = ValidationConfig(policyType = policyType, customPolicyPath = storedFile),
+				),
+			)
+			val input = tmpFile("policy-line.pdf")
+			val result = Omnisign().test(listOf("validate", "-f", input.absolutePath, "--detailed") + extra)
+			result.statusCode shouldBe 0
+			return result.stdout.lines().single { it.startsWith("Policy: ") }
+		}
+
+		val custom = ValidationPolicyType.CUSTOM_FILE
+		val etsi = ValidationPolicyType.DEFAULT_ETSI
+		policyLine(custom) shouldBe "Policy: CUSTOM_FILE ($stored)"
+		policyLine(custom, storedFile = null) shouldBe "Policy: CUSTOM_FILE"
+		policyLine(custom, "--validation-policy", "DEFAULT_ETSI") shouldBe "Policy: DEFAULT_ETSI"
+		policyLine(etsi) shouldBe "Policy: DEFAULT_ETSI"
+		policyLine(etsi, "-p", given) shouldBe "Policy: CUSTOM_FILE ($given)"
 	}
 
 	test("validate --profile naming a profile the configuration does not have fails and validates nothing") {

@@ -54,6 +54,32 @@ class RenewTest : FunSpec({
 		clearMocks(renewBatchUseCase, notificationService)
 	}
 
+	val mixedRun = RenewBatchResult(
+		checked = 7, renewed = 2, skipped = 3, errors = 2, unrecoverable = 1,
+		jobs = listOf(
+			RenewJobResult(
+				name = "mixed",
+				renewed = 2, errors = 2, unrecoverable = 1,
+				files = listOf(
+					RenewFileStatus("/tmp/fine.pdf", RenewFileStatus.Status.RENEWED),
+					RenewFileStatus(
+						"/tmp/warned.pdf", RenewFileStatus.Status.RENEWED, warnings = listOf("no revocation data"),
+					),
+					RenewFileStatus("/tmp/later.pdf", RenewFileStatus.Status.SKIPPED),
+					RenewFileStatus("/tmp/kept.pdf", RenewFileStatus.Status.SKIPPED_BY_POLICY, message = "policy"),
+					RenewFileStatus("/tmp/broken.pdf", RenewFileStatus.Status.ERROR, message = "TSA down"),
+					RenewFileStatus("/tmp/late.pdf", RenewFileStatus.Status.UNRECOVERABLE, message = "deadline passed"),
+					RenewFileStatus("", RenewFileStatus.Status.CONFIG_ERROR, message = "profile missing"),
+				),
+			),
+			RenewJobResult(
+				name = "calm",
+				files = listOf(RenewFileStatus("/tmp/other.pdf", RenewFileStatus.Status.SKIPPED)),
+			),
+			RenewJobResult(name = "unmatched"),
+		),
+	)
+
 	test("renew command should be instantiable") {
 		Renew().shouldNotBeNull()
 	}
@@ -92,6 +118,7 @@ class RenewTest : FunSpec({
 		result.output shouldContain "RENEWAL SUMMARY"
 		result.output shouldContain "Checked : 2"
 		result.output shouldContain "Renewed : 1"
+		result.output shouldNotContain "Terminal:"
 		result.statusCode shouldBe 0
 	}
 
@@ -297,5 +324,84 @@ class RenewTest : FunSpec({
 		result.stderr shouldContain "Renewal did not start: $reason"
 		result.output shouldNotContain "No renewal jobs configured"
 		verify(exactly = 1) { notificationService.notify(any(), any(), any()) }
+	}
+
+	test("without --quiet, renew prints every file of every job and the summary, failures and warnings on stderr") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns mixedRun
+
+		val result = Omnisign().test(listOf("renew"))
+
+		val rule = "═══════════════════════════════════════════════════════════════"
+		result.statusCode shouldBe 1
+		result.stdout shouldBe "\n▶ Job: mixed\n" +
+			"  ✅ [RENEWED] /tmp/fine.pdf\n" +
+			"  ✅ [RENEWED] /tmp/warned.pdf\n" +
+			"  ✔ [SKIP]  /tmp/later.pdf — nothing due yet\n" +
+			"  ✔ [SKIP]  /tmp/kept.pdf — policy\n" +
+			"  ⛔ [TERMINAL] /tmp/late.pdf — deadline passed\n" +
+			"\n▶ Job: calm\n" +
+			"  ✔ [SKIP]  /tmp/other.pdf — nothing due yet\n" +
+			"\n▶ Job: unmatched\n" +
+			"  No files matched globs.\n" +
+			"\n$rule\n                      RENEWAL SUMMARY\n$rule\n" +
+			"  Checked : 7\n  Renewed : 2\n  Skipped : 3\n  Errors  : 2\n" +
+			"  Terminal: 1 (deadline passed — no further attempt can succeed)\n" +
+			"$rule\n"
+		result.stderr shouldBe "  ⚠️ /tmp/warned.pdf — no revocation data\n" +
+			"  ❌ [ERROR] /tmp/broken.pdf — TSA down\n" +
+			"  ❌ [ERROR] Configuration Error: profile missing\n"
+	}
+
+	test("--quiet prints only failed and terminal files and the warnings of renewed ones, each under its job") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns mixedRun
+
+		val result = Omnisign().test(listOf("--quiet", "renew"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldBe "  ⚠️ /tmp/warned.pdf — no revocation data\n" +
+			"  ❌ [ERROR] /tmp/broken.pdf — TSA down\n" +
+			"  ❌ [ERROR] Configuration Error: profile missing\n"
+		result.stdout shouldBe "\n▶ Job: mixed\n  ⛔ [TERMINAL] /tmp/late.pdf — deadline passed\n"
+		result.output shouldContain "▶ Job: mixed\n  ⚠️ /tmp/warned.pdf"
+	}
+
+	test("--quiet prints nothing for a run that has nothing to report") {
+		val runs = listOf(
+			RenewBatchResult(jobs = emptyList()),
+			RenewBatchResult(alreadyRunning = true),
+			RenewBatchResult(
+				checked = 2, renewed = 1, skipped = 1,
+				jobs = listOf(
+					RenewJobResult(
+						name = "calm",
+						renewed = 1,
+						files = listOf(
+							RenewFileStatus("/tmp/fine.pdf", RenewFileStatus.Status.RENEWED),
+							RenewFileStatus("/tmp/later.pdf", RenewFileStatus.Status.SKIPPED),
+						),
+					),
+					RenewJobResult(name = "unmatched"),
+				),
+			),
+		)
+		for (run in runs) {
+			coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns run
+
+			val result = Omnisign().test(listOf("--quiet", "renew"))
+
+			result.output shouldBe ""
+			result.statusCode shouldBe 0
+		}
+	}
+
+	test("--quiet leaves the --json output of renew complete") {
+		coEvery { renewBatchUseCase(jobName = null, dryRun = false) } returns mixedRun
+		val complete = Omnisign().test(listOf("--json", "renew"))
+
+		val result = Omnisign().test(listOf("--json", "--quiet", "renew"))
+
+		result.stdout shouldBe complete.stdout
+		result.stdout shouldContain "\"path\":\"/tmp/fine.pdf\""
+		result.statusCode shouldBe 1
 	}
 })

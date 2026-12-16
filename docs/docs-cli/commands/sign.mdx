@@ -23,7 +23,7 @@ omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 | `--location <text>`         | Location of signing (embedded in the signature)                     |
 | `--contact <text>`          | Contact information of the signer (embedded in the signature)       |
 | `--no-timestamp`            | Sign without an RFC 3161 timestamp, at B-B whatever level the configuration names; refused with a `--signature-level` above B-B |
-| `--allow-expired-certificate` | Sign even if the signing certificate has expired. **Such signatures fail validation.** Env: `OMNISIGN_ALLOW_EXPIRED_CERTIFICATE` |
+| `--allow-expired-certificate` | Sign even if the signing certificate has expired. **Such signatures fail validation.** Env: `OMNISIGN_SIGN_ALLOW_EXPIRED_CERTIFICATE` |
 | `--profile <name>`          | Use a named configuration profile for this operation; one that does not exist is refused |
 | `--visible`                 | Add a visible signature appearance                                  |
 | `--vis-page <n>`            | Page for the visible signature (default: `1`)                       |

@@ -44,6 +44,8 @@ import kotlin.io.path.Path
  * The exit status gives the verdict, so a script can act on it without reading the report: 0 when
  * every signature is valid, 2 when one is not, 3 when the result could not be determined, and 4
  * when the document has no signatures. Status 1 means the document could not be validated at all.
+ * With `--quiet` the report is left out and only such a failure is printed, while `--json` output
+ * stays complete.
  */
 class Validate : CliktCommand(
 	name = "validate",
@@ -137,7 +139,7 @@ class Validate : CliktCommand(
 				val rawPath = reportOut?.toAbsolutePath()?.toString()
 				if (output.json) {
 					echo(cliJson.encodeToString(report.toJsonResult(rawReportPath = rawPath)))
-				} else {
+				} else if (!output.quiet) {
 					printValidationReport(report, parameters, resolvedConfig)
 					reportOut?.let {
 						echo("\n📄 Raw report (${reportFormat.name}) written to: ${it.toAbsolutePath()}")
@@ -224,9 +226,7 @@ class Validate : CliktCommand(
 		if (detailed) {
 			echo("")
 			echo("── Configuration ──")
-			val policyType = resolvedConfig?.validation?.policyType?.name ?: "DEFAULT_ETSI"
-			val effectivePolicyPath = parameters.customPolicyPath ?: resolvedConfig?.validation?.customPolicyPath
-			echo("Policy: $policyType${effectivePolicyPath?.let { " ($it)" } ?: ""}")
+			echo("Policy: ${appliedPolicy(parameters, resolvedConfig)}")
 			echo("Revocation: ${if (resolvedConfig?.validation?.checkRevocation != false) "Enabled" else "Disabled"}")
 			echo("EU LOTL: ${if (resolvedConfig?.validation?.useEuLotl != false) "Enabled" else "Disabled"}")
 			val trustedLists = resolvedConfig?.validation?.customTrustedLists.orEmpty()
@@ -246,6 +246,20 @@ class Validate : CliktCommand(
 			echo("overall result above is authoritative; renew the archive timestamp periodically to keep")
 			echo("the chain cryptographically provable.")
 		}
+	}
+
+	/**
+	 * The validation policy [parameters] were validated under, as the detailed output names it, chosen as the
+	 * validation chooses it: the [ValidationPolicyType.CUSTOM_FILE] policy with the file --policy gives, or with the
+	 * file [config] names while [config] selects that policy, and otherwise the policy [config] selects, without a
+	 * file. A file stored for the custom policy is thus left out while another policy is used.
+	 */
+	private fun appliedPolicy(parameters: ValidationParameters, config: ResolvedConfig?): String {
+		val validation = config?.validation
+		val policyFile = parameters.customPolicyPath
+			?: validation?.takeIf { it.policyType == ValidationPolicyType.CUSTOM_FILE }?.customPolicyPath
+		return policyFile?.let { "${ValidationPolicyType.CUSTOM_FILE.name} ($it)" }
+			?: (validation?.policyType ?: ValidationPolicyType.DEFAULT_ETSI).name
 	}
 
 	private companion object {
