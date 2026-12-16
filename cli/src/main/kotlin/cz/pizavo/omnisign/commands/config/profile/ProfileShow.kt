@@ -70,6 +70,8 @@ class ProfileShow : CliktCommand(name = "show"), KoinComponent {
 					echo("  Custom policy    : ${validation.customPolicyPath ?: "(none)"}")
 					echo("  Check revocation : ${validation.checkRevocation ?: "inherit from global"}")
 					echo("  Use EU LOTL      : ${validation.useEuLotl ?: "inherit from global"}")
+					echo("  Alert not EU LOTL: ${validation.alertIfNotEuLotl ?: "inherit from global"}")
+					echo("  Sign expired cert: ${validation.allowExpiredCertificate ?: "inherit from global"}")
 					if (validation.customTrustedLists.isNotEmpty()) {
 						echo("  Custom TLs       :")
 						validation.customTrustedLists.forEach { tl ->

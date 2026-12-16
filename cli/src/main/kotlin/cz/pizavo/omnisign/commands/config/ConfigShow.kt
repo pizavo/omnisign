@@ -44,6 +44,10 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				echo("  Validation policy      : ${config.global.validation.policyType ?: "default (${ValidationPolicyType.DEFAULT_ETSI})"}")
 				config.global.validation.customPolicyPath?.let { echo("  Validation policy file : $it") }
 				echo("  Use EU LOTL            : ${config.global.validation.useEuLotl ?: "default (true)"}")
+				echo("  Alert not EU LOTL      : ${config.global.validation.alertIfNotEuLotl ?: "default (false)"}")
+				echo(
+					"  Sign expired cert      : ${config.global.validation.allowExpiredCertificate ?: "default (false)"}"
+				)
 				echo("  TL refresh interval    : ${config.global.trustedListRefreshIntervalHours}h")
 				val ac = config.global.validation.algorithmConstraints
 				echo("  Algo expiry level      : ${ac.expirationLevel?.toString()

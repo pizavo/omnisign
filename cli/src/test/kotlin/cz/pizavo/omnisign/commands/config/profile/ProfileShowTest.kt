@@ -89,6 +89,8 @@ class ProfileShowTest : FunSpec({
 		output shouldContain "Policy type      : inherit from global"
 		output shouldContain "Check revocation : inherit from global"
 		output shouldContain "Use EU LOTL      : inherit from global"
+		output shouldContain "Alert not EU LOTL: inherit from global"
+		output shouldContain "Sign expired cert: inherit from global"
 	}
 
 	test("prints the validation settings a profile does set") {
@@ -99,6 +101,8 @@ class ProfileShowTest : FunSpec({
 					policyType = ValidationPolicyType.CUSTOM_FILE,
 					checkRevocation = false,
 					useEuLotl = false,
+					alertIfNotEuLotl = true,
+					allowExpiredCertificate = true,
 				),
 			),
 		)
@@ -106,6 +110,8 @@ class ProfileShowTest : FunSpec({
 		output shouldContain "Policy type      : CUSTOM_FILE"
 		output shouldContain "Check revocation : false"
 		output shouldContain "Use EU LOTL      : false"
+		output shouldContain "Alert not EU LOTL: true"
+		output shouldContain "Sign expired cert: true"
 	}
 
 	test("prints the overrides a profile does carry") {

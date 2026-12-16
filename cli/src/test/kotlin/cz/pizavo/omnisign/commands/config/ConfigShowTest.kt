@@ -161,6 +161,8 @@ class ConfigShowTest : FunSpec({
 		output shouldContain "Check revocation       : default (true)"
 		output shouldContain "Validation policy      : default (${ValidationPolicyType.DEFAULT_ETSI})"
 		output shouldContain "Use EU LOTL            : default (true)"
+		output shouldContain "Alert not EU LOTL      : default (false)"
+		output shouldContain "Sign expired cert      : default (false)"
 		output shouldNotContain "Validation policy file"
 	}
 
@@ -171,6 +173,8 @@ class ConfigShowTest : FunSpec({
 					policyType = ValidationPolicyType.CUSTOM_FILE,
 					checkRevocation = false,
 					useEuLotl = false,
+					alertIfNotEuLotl = true,
+					allowExpiredCertificate = true,
 				),
 			),
 		)
@@ -178,6 +182,8 @@ class ConfigShowTest : FunSpec({
 		output shouldContain "Check revocation       : false"
 		output shouldContain "Validation policy      : CUSTOM_FILE"
 		output shouldContain "Use EU LOTL            : false"
+		output shouldContain "Alert not EU LOTL      : true"
+		output shouldContain "Sign expired cert      : true"
 	}
 
 	test("reports a profile's unset validation policy as inherited") {
