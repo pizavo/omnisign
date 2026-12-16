@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewJobResult
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.mockk
 import io.mockk.verify
@@ -306,14 +307,21 @@ class RenewalNotifierTest : FunSpec({
 		}
 	}
 
-	test("renders the Czech interrupted-run title and body when the locale is Czech") {
-		czechNotifier.runsKeepBeingInterrupted(4)
-		verify(exactly = 1) {
-			notificationService.notify(
-				match { it.contains("Obnova se opakovaně přerušuje") },
-				match { it.contains("4") && it.contains("než mohlo doběhnout") },
-				eq(NotificationUrgency.CRITICAL),
-			)
+	test("renders the Czech and Slovak interrupted-run bodies as a count, whose words agree with any number of runs") {
+		val titles = mutableListOf<String>()
+		val bodies = mutableListOf<String>()
+		czechNotifier.runsKeepBeingInterrupted(3)
+		slovakNotifier.runsKeepBeingInterrupted(3)
+		verify(exactly = 2) {
+			notificationService.notify(capture(titles), capture(bodies), eq(NotificationUrgency.CRITICAL))
 		}
+
+		titles shouldBe listOf("OmniSign – Obnova se opakovaně přerušuje", "OmniSign – Obnova sa opakovane prerušuje")
+		bodies shouldBe listOf(
+			"Počet po sobě přerušených běhů obnovy: 3. Skončily dřív, než mohly doběhnout, nejspíš restartem " +
+				"nebo vypnutím. Od té doby se nic nepřerazítkovalo – zkontrolujte plánovač a log.",
+			"Počet po sebe prerušených behov obnovy: 3. Skončili sa skôr, než mohli dobehnúť, najskôr " +
+				"reštartom alebo vypnutím. Odvtedy sa nič neprerazítkovalo – skontrolujte plánovač a log.",
+		)
 	}
 })
