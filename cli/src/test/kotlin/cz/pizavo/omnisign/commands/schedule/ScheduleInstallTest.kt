@@ -31,12 +31,14 @@ import org.koin.dsl.module
 
 /**
  * Behavioral tests for what `schedule install` does once the job is registered: it stores the
- * program, run time and log file it registered in the configuration, warns on stderr when the
- * configuration cannot be saved, and warns when the job stops running while the user is logged
- * out, as a systemd user timer does where lingering is off, and says nothing more where it keeps
- * running.
+ * program, run time and log file it registered in the configuration, saves nothing over a
+ * configuration it cannot read, warns on stderr when the configuration cannot be read or saved,
+ * and warns when the job stops running while the user is logged out, as a systemd user timer does
+ * where lingering is off, and says nothing more where it keeps running.
  *
  * The OS scheduler and the configuration are mocks, so no test registers a job or writes a file.
+ * The configuration's fallback read answers the defaults, as it does in a process that has read
+ * nothing yet, so that a save built on it would show.
  */
 class ScheduleInstallTest : FunSpec({
 
@@ -67,7 +69,8 @@ class ScheduleInstallTest : FunSpec({
 	beforeTest {
 		clearMocks(scheduler, configRepository)
 		every { scheduler.install(any(), any(), any(), any()) } just runs
-		coEvery { configRepository.getCurrentConfig() } returns current
+		coEvery { configRepository.loadConfig() } returns current.right()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
 		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
 	}
 
@@ -144,6 +147,21 @@ class ScheduleInstallTest : FunSpec({
 		result.stderr shouldContain "could not be saved in the configuration"
 		result.stderr shouldContain "/home/me/.config/omnisign/config.json is read-only"
 		verify(exactly = 1) { scheduler.install(exe, 2, 0, null) }
+	}
+
+	test("install keeps the job, saves nothing and warns on stderr when the configuration cannot be read") {
+		every { scheduler.needsLingering() } returns false
+		coEvery { configRepository.loadConfig() } returns
+			ConfigurationError.unreadable("/home/me/.config/omnisign/config.json").left()
+
+		val result = Omnisign().test(listOf("schedule", "install", "--cli-path", exe))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Daily renewal job installed."
+		result.stderr shouldContain "could not be saved in the configuration"
+		result.stderr shouldContain "/home/me/.config/omnisign/config.json cannot be read"
+		verify(exactly = 1) { scheduler.install(exe, 2, 0, null) }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
 	test("install stores nothing in the configuration when it could not register the job") {

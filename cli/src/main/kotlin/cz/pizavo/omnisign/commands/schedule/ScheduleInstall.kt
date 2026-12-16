@@ -24,8 +24,9 @@ import org.koin.core.component.inject
  * Once the job is registered, the program, run time and log file it was registered with are stored
  * in the configuration the desktop app shares ([saveSchedulerRegistration]), as a save in the
  * desktop app's Settings stores them, so that the desktop app shows them and leaves the job alone
- * while that program is where it was. A configuration that cannot be saved, such as a read-only one,
- * leaves the job registered, with a warning on stderr.
+ * while that program is where it was. A configuration that cannot be read is left as it is, and
+ * one that cannot be read or saved, such as a read-only one, leaves the job registered, with a
+ * warning on stderr.
  *
  * A warning on stderr also says when the job stops running while the user is logged out, as a
  * systemd user timer does where lingering is off for the user's account

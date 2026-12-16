@@ -15,14 +15,16 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.coroutines.yield
 
 /**
  * Tests of [saveSchedulerRegistration]: that it stores the program, run time and log file the daily renewal job
- * was registered with in the configuration as it is now, keeping the rest of the configuration and the
- * scheduler's other settings, and that it returns the error of a save that failed.
+ * was registered with in the configuration as it is read now, keeping the rest of the configuration and the
+ * scheduler's other settings, that it saves nothing over a configuration it cannot read, and that it returns the
+ * error of a read or a save that failed.
  *
  * The configuration is a mock whose reads and saves suspend first, as reading and writing its file does, except
  * in the test of a configuration that answers at once.
@@ -42,14 +44,19 @@ class SaveSchedulerRegistrationTest : FunSpec({
 	)
 
 	/**
-	 * A repository holding [current] whose saves capture what they are given in [saved] and answer [result]. Each
-	 * read and save suspends first when [suspending] is `true`, and answers at once otherwise.
+	 * A repository holding [current], which both of its reads answer, whose saves capture what they are given in
+	 * [saved] and answer [result]. Each read and save suspends first when [suspending] is `true`, and answers at
+	 * once otherwise.
 	 */
 	fun savingInto(
 		saved: CapturingSlot<AppConfig>,
 		result: OperationResult<Unit> = Unit.right(),
 		suspending: Boolean = true,
 	): ConfigRepository = mockk {
+		coEvery { loadConfig() } coAnswers {
+			if (suspending) yield()
+			current.right()
+		}
 		coEvery { getCurrentConfig() } coAnswers {
 			if (suspending) yield()
 			current
@@ -106,5 +113,22 @@ class SaveSchedulerRegistrationTest : FunSpec({
 		savingInto(slot(), failure.left())
 			.saveSchedulerRegistration("/opt/omnisign-cli/bin/omnisign", 2, 0, null)
 			.shouldBeLeft() shouldBe failure
+	}
+
+	test("saves nothing over a configuration it cannot read, and returns the read's error") {
+		val failure = ConfigurationError.unreadable("/home/me/.config/omnisign/config.json")
+		val repository = mockk<ConfigRepository> {
+			coEvery { loadConfig() } coAnswers {
+				yield()
+				failure.left()
+			}
+			coEvery { getCurrentConfig() } returns AppConfig()
+			coEvery { saveConfig(any()) } returns Unit.right()
+		}
+
+		repository.saveSchedulerRegistration("/opt/omnisign-cli/bin/omnisign", 2, 0, null)
+			.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { repository.saveConfig(any()) }
 	}
 })
