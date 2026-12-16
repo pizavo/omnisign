@@ -36,9 +36,10 @@ import java.util.zip.ZipOutputStream
  *   [TrustStore.add] per reference.
  *
  * An archive is always emitted, even when no certificate is referenced, so the outer container is a
- * stable contract. On import the certificate bytes are re-added through [TrustStore.add], whose
- * content-addressed dedup absorbs anything already present, and the certificates the imported scopes
- * held besides are then removed, so that an import replaces their trust, as [keepOnly] describes.
+ * stable contract, and an import refuses one without the manifest, as [readManifest] explains. On
+ * import the certificate bytes are re-added through [TrustStore.add], whose content-addressed dedup
+ * absorbs anything already present, and the certificates the imported scopes held besides are then
+ * removed, so that an import replaces their trust, as [keepOnly] describes.
  * Entries are sorted and given a fixed timestamp, so two exports of identical state that the same JDK
  * writes are byte-for-byte identical, whatever the machine's time zone.
  *
@@ -111,8 +112,9 @@ class ConfigArchiveUseCase(
 	 *
 	 * The archive is checked before anything is changed. One that holds the global settings or a
 	 * profile instead of a full configuration, or no configuration, is refused, because
-	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one whose manifest
-	 * or a certificate it lists cannot be read, as [readTrust] checks first. Only a failure to store
+	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one that holds no
+	 * manifest, or whose manifest or a certificate it lists cannot be read, as [readTrust] checks
+	 * first. Only a failure to store
 	 * a certificate, to drop the trust scope of a profile the import leaves out, as
 	 * [ExportImportConfigUseCase.importApp] does, or to remove a certificate the archive replaces can
 	 * leave the import half done, with the configuration already saved; the certificates the store
@@ -214,8 +216,8 @@ class ConfigArchiveUseCase(
 
 	/**
 	 * The certificates the manifest lists under the scope keys [accept] takes, each checked to be in
-	 * the archive and to parse, so that an archive whose trust material is broken is refused before an
-	 * import changes anything.
+	 * the archive and to parse, so that an archive whose trust material is missing or broken is refused
+	 * before an import changes anything.
 	 */
 	private suspend fun readTrust(
 		entries: Map<String, ByteArray>,
@@ -284,10 +286,15 @@ class ConfigArchiveUseCase(
 	}
 
 	/**
-	 * Parse [MANIFEST_ENTRY] from [entries], treating its absence as an empty manifest.
+	 * Parse [MANIFEST_ENTRY] from [entries].
+	 *
+	 * An archive without it is refused rather than read as one that holds no certificates. Every
+	 * export writes it, an empty one when no certificate is trusted, so it is missing only from an
+	 * archive that is damaged or that OmniSign did not write, and an import, which replaces the trust
+	 * of what it imports, would otherwise remove every certificate there.
 	 */
 	private fun readManifest(entries: Map<String, ByteArray>): OperationResult<TrustArchiveManifest> {
-		val bytes = entries[MANIFEST_ENTRY] ?: return TrustArchiveManifest().right()
+		val bytes = entries[MANIFEST_ENTRY] ?: return ConfigurationError.archiveMissingManifest().left()
 		return try {
 			json.decodeFromString(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
 		} catch (e: SerializationException) {

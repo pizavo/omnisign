@@ -87,6 +87,7 @@
 	<string name="err_config_archive_missing_config_entry">Configuration archive is missing a config.* entry</string>
 	<string name="err_config_archive_unrecognized_format">Configuration archive has an unrecognized config format: %1$s</string>
 	<string name="err_config_archive_corrupt_manifest">Configuration archive has a corrupt trust manifest</string>
+	<string name="err_config_archive_missing_manifest">Configuration archive is missing its trust manifest (trust-manifest.json); it is damaged or was not written by OmniSign</string>
 	<string name="err_config_archive_unreadable">Could not read the configuration archive</string>
 	<string name="err_config_cannot_disable_default_hash">Cannot disable the default hash algorithm %1$s; change the default first</string>
 	<string name="err_config_cannot_disable_default_encryption">Cannot disable the default encryption algorithm %1$s; change the default first</string>

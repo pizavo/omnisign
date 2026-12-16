@@ -59,9 +59,9 @@ import kotlin.io.path.writeBytes
  * through the ZIP archive: a global cert, through a global archive and through a full one, a
  * profile-scoped cert (with name override), and a cert-free export. An archive of another kind
  * than the import reads is refused with nothing changed, and a global import restores the global
- * trust scope alone. An archive whose manifest, or a certificate it lists, cannot be read is
- * refused in the same way, as are one whose entry names are not UTF-8 and one that unpacks to more
- * than an import accepts. An export holds the same bytes in every time zone, and one over a trust
+ * trust scope alone. An archive that holds no manifest, or whose manifest or a certificate it lists
+ * cannot be read, is refused in the same way, as are one whose entry names are not UTF-8 and one that
+ * unpacks to more than an import accepts. An export holds the same bytes in every time zone, and one over a trust
  * index that cannot be read fails with the store's error. A full import drops the certificates of a
  * stored profile it leaves out, and neither a full nor a profile import lets a profile it adds inherit
  * certificates left behind under its name.
@@ -483,8 +483,16 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		val limit = 64 * 1024 * 1024
 		val configText = ExportImportConfigUseCase(inMemoryRepo(AppConfig()), serializers(), newStore()).exportApp(ConfigFormat.JSON)
 			.shouldBeRight().encodeToByteArray()
+		val manifest = "{}".encodeToByteArray()
 
-		fun unpackingTo(size: Int) = zip(mapOf("config.json" to configText, "padding.bin" to ByteArray(size - configText.size)))
+		/** An archive of the configuration, an empty trust manifest and padding that unpacks to [size] bytes. */
+		fun unpackingTo(size: Int) = zip(
+			mapOf(
+				"config.json" to configText,
+				"trust-manifest.json" to manifest,
+				"padding.bin" to ByteArray(size - configText.size - manifest.size),
+			),
+		)
 
 		archiveUseCase(inMemoryRepo(AppConfig()), newStore()).importApp(unpackingTo(limit)).shouldBeRight()
 		val error = archiveUseCase(inMemoryRepo(AppConfig()), newStore()).importApp(unpackingTo(limit + 1)).shouldBeLeft()
@@ -791,5 +799,46 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		withClue("full, remove") { failsKeepingBoth("remove", both) { it.importApp(full) } }
 		withClue("global, remove") { failsKeepingBoth("remove", listOf(TrustScope.Global)) { it.importGlobal(global) } }
 		withClue("profile, remove") { failsKeepingBoth("remove", listOf(p1)) { it.importProfile(profile) } }
+	}
+
+	test("a full, a global and a profile import refuse an archive without a trust manifest and leave the configuration and the trusted certificates as they were") {
+		val sourceStore = newStore()
+		sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.CA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val existing = withP1.copy(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))
+
+		/** [archive] without the trust manifest every export writes. */
+		fun withoutManifest(archive: ByteArray) = zip(unzip(archive) - "trust-manifest.json")
+
+		val full = withoutManifest(source.exportApp(ConfigFormat.JSON).shouldBeRight())
+		val global = withoutManifest(source.exportGlobal(ConfigFormat.JSON).shouldBeRight())
+		val profile = withoutManifest(source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight())
+
+		/**
+		 * Run [import] over a store that holds a certificate in the global scope and in `p1`, and check that it
+		 * refuses the archive for its missing manifest and leaves the configuration and both certificates as
+		 * they were.
+		 */
+		suspend fun refusesKeepingAll(import: suspend (ConfigArchiveUseCase) -> OperationResult<*>) {
+			val destRepo = inMemoryRepo(existing)
+			val destStore = newStore()
+			val oldRoot = destStore.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+			val oldCa = destStore.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA)
+
+			val error = import(archiveUseCase(destRepo, destStore)).shouldBeLeft()
+
+			error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+				LocalizableText.of(MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST)
+			error.message shouldBe "Configuration archive is missing its trust manifest (trust-manifest.json); " +
+				"it is damaged or was not written by OmniSign"
+			destRepo.getCurrentConfig() shouldBe existing
+			trusted(destStore, TrustScope.Global) shouldBe listOf(oldRoot to TrustedCertificateType.CA)
+			trusted(destStore, p1) shouldBe listOf(oldCa to TrustedCertificateType.CA)
+		}
+
+		withClue("full") { refusesKeepingAll { it.importApp(full) } }
+		withClue("global") { refusesKeepingAll { it.importGlobal(global) } }
+		withClue("profile") { refusesKeepingAll { it.importProfile(profile) } }
 	}
 })

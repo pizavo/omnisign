@@ -295,6 +295,9 @@ enum class MessageKey {
 	/** The configuration archive's trust manifest could not be parsed. */
 	CONFIG_ARCHIVE_CORRUPT_MANIFEST,
 
+	/** The configuration archive holds no trust manifest. */
+	CONFIG_ARCHIVE_MISSING_MANIFEST,
+
 	/** The configuration archive could not be read. */
 	CONFIG_ARCHIVE_UNREADABLE,
 

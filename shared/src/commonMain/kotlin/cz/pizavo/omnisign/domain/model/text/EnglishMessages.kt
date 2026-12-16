@@ -226,6 +226,9 @@ internal object EnglishMessages {
 			"Configuration archive has an unrecognized config format: %1\$s"
 		MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST ->
 			"Configuration archive has a corrupt trust manifest"
+		MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST ->
+			"Configuration archive is missing its trust manifest (trust-manifest.json); " +
+				"it is damaged or was not written by OmniSign"
 		MessageKey.CONFIG_ARCHIVE_UNREADABLE ->
 			"Could not read the configuration archive"
 		MessageKey.CONFIG_CANNOT_DISABLE_DEFAULT_HASH ->

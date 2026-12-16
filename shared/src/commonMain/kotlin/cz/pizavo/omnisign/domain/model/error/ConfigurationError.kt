@@ -150,6 +150,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun archiveCorruptManifest(details: String? = null): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST), details)
 
+		/**
+		 * The configuration archive holds no trust manifest, which every export writes, so it cannot say
+		 * which trusted certificates it carries.
+		 */
+		fun archiveMissingManifest(): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST))
+
 		/** The configuration archive could not be read. */
 		fun archiveUnreadable(details: String? = null): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_UNREADABLE), details)

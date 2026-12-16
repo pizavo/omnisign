@@ -87,6 +87,7 @@
 	<string name="err_config_archive_missing_config_entry">V archíve konfigurácie chýba položka config.*</string>
 	<string name="err_config_archive_unrecognized_format">Archív konfigurácie má nerozpoznaný formát konfigurácie: %1$s</string>
 	<string name="err_config_archive_corrupt_manifest">Archív konfigurácie má poškodený manifest dôvery</string>
+	<string name="err_config_archive_missing_manifest">V archíve konfigurácie chýba manifest dôvery (trust-manifest.json); archív je poškodený alebo ho nevytvoril OmniSign</string>
 	<string name="err_config_archive_unreadable">Archív konfigurácie sa nepodarilo prečítať</string>
 	<string name="err_config_cannot_disable_default_hash">Nie je možné zakázať predvolený hašovací algoritmus %1$s; najprv zmeňte predvolený</string>
 	<string name="err_config_cannot_disable_default_encryption">Nie je možné zakázať predvolený šifrovací algoritmus %1$s; najprv zmeňte predvolený</string>

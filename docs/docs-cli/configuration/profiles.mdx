@@ -129,8 +129,8 @@ what it holds, and so is a profile that disables its own hash or encryption algo
 nothing changes. The certificates an archive lists for the profile it holds replace the trusted
 certificates of the profile it is imported as, as `config import` replaces them. Any it lists for
 the global settings or for another profile are left out, and the trusted certificates of the global
-settings and of your other profiles stay as they are. An archive that unpacks to more than 64 MiB
-is refused.
+settings and of your other profiles stay as they are. An archive without the trust manifest every
+export writes, or one that unpacks to more than 64 MiB, is refused, as `config import` refuses it.
 
 A legacy plain profile file from a version that kept trusted certificates inside the configuration
 has them moved into the trust store as the trusted certificates of the profile, under the name it is
