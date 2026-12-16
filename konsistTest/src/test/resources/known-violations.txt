@@ -95,7 +95,6 @@ several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/m
 
 # Files not named after their only top-level type.
 file-not-named-after-type composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/WebPkce.kt PkceHandoff
-file-not-named-after-type server/src/main/kotlin/cz/pizavo/omnisign/config/ProxyConfigValidator.kt ParsedProxyConfig
 file-not-named-after-type server/src/main/kotlin/cz/pizavo/omnisign/config/SecretResolver.kt ServerSecrets
 file-not-named-after-type shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/EtsiConstants.kt EtsiUriHint
 
