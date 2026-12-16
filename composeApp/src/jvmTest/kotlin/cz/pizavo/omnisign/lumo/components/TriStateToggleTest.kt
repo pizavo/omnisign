@@ -1,16 +1,21 @@
 package cz.pizavo.omnisign.lumo.components
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.lumo.Colors
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.doubles.shouldBeGreaterThanOrEqual
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.jetbrains.compose.resources.getString
@@ -20,8 +25,9 @@ import kotlin.math.abs
 /**
  * UI tests for [TriStateToggle]: a disabled toggle still shows, and reports, which of its segments is
  * selected, in the colors given for a disabled selected segment and with every segment's icon visible,
- * and only an enabled toggle reports a click, on a segment that is not selected. Each segment is described,
- * and its tooltip worded, in the user's language.
+ * and only an enabled toggle reports a click, on a segment that is not selected. The icon of a selected
+ * segment stands out against its background, and each segment is described, and its tooltip worded, in the
+ * user's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class TriStateToggleTest : FunSpec({
@@ -54,6 +60,28 @@ class TriStateToggleTest : FunSpec({
 
 	/** The background color of the segment for [state]. */
 	suspend fun ComposeUiTest.segmentBackground(state: TriToggleState): Color = segment(state).background()
+
+	/** The WCAG contrast ratio of two opaque colors, from 1 for the same luminance to 21 for black on white. */
+	fun contrast(first: Color, second: Color): Double {
+		val (darker, lighter) = listOf(first.luminance(), second.luminance()).sorted()
+		return (lighter + 0.05) / (darker + 0.05)
+	}
+
+	/** The theme's colors and the colors [read] builds for the toggle in it, in the dark theme if [dark]. */
+	fun colorsIn(dark: Boolean, read: @Composable () -> TriStateToggleColors): Pair<Colors, TriStateToggleColors> {
+		var theme: Colors? = null
+		var colors: TriStateToggleColors? = null
+		runComposeUiTest {
+			setContent {
+				LumoTheme(isDarkTheme = dark) {
+					theme = LumoTheme.colors
+					colors = read()
+				}
+			}
+			waitForIdle()
+		}
+		return theme.shouldNotBeNull() to colors.shouldNotBeNull()
+	}
 
 	test("a disabled toggle shows the icon of every segment, in both themes") {
 		listOf(false, true).forEach { dark ->
@@ -116,6 +144,43 @@ class TriStateToggleTest : FunSpec({
 				}
 			}
 		}
+	}
+
+	test("a selected segment's icon is the theme's black or white, whichever stands out more, at 3:1 or more") {
+		listOf(false, true).forEach { dark ->
+			val (theme, colors) = colorsIn(dark) { TriStateToggleDefaults.colors() }
+			TriToggleState.entries.forEach { segment ->
+				val background = colors.selectedBackground(enabled = true, segment = segment)
+				val icon = colors.selectedIcon(enabled = true, segment = segment)
+				withClue("dark theme: $dark, segment: $segment, icon: $icon, background: $background") {
+					icon shouldBe listOf(theme.black, theme.white).maxBy { contrast(it, background) }
+					contrast(icon, background) shouldBeGreaterThanOrEqual 3.0
+				}
+			}
+		}
+	}
+
+	test("a selected segment's icon follows a background given for it, and an icon color given for it is kept") {
+		val (_, followed) = colorsIn(dark = false) {
+			TriStateToggleDefaults.colors(
+				selectedDisabledBg = Color.White,
+				selectedInheritBg = Color(0xFF202020),
+				selectedEnabledBg = Color(0xFF0000A0),
+			)
+		}
+		val (_, given) = colorsIn(dark = false) {
+			TriStateToggleDefaults.colors(
+				selectedDisabledIcon = Color.Red,
+				selectedInheritIcon = Color.Green,
+				selectedEnabledIcon = Color.Blue,
+			)
+		}
+		followed.selectedIcon(enabled = true, segment = TriToggleState.DISABLED) shouldBe Color.Black
+		followed.selectedIcon(enabled = true, segment = TriToggleState.INHERIT) shouldBe Color.White
+		followed.selectedIcon(enabled = true, segment = TriToggleState.ENABLED) shouldBe Color.White
+		given.selectedIcon(enabled = true, segment = TriToggleState.DISABLED) shouldBe Color.Red
+		given.selectedIcon(enabled = true, segment = TriToggleState.INHERIT) shouldBe Color.Green
+		given.selectedIcon(enabled = true, segment = TriToggleState.ENABLED) shouldBe Color.Blue
 	}
 
 	test("a disabled toggle reports its selected segment as selected, and every segment as disabled") {

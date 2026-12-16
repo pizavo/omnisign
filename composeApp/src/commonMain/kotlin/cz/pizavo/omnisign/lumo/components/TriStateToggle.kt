@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
@@ -68,8 +69,9 @@ enum class TriToggleState(val label: StringResource) {
  * - Center (/): [TriToggleState.INHERIT] — neutral when selected.
  * - Right (✓): [TriToggleState.ENABLED] — green when selected.
  *
- * The selected segment shows a vivid background color with a contrasting
- * icon; unselected segments use a muted background with a dimmed icon.
+ * The selected segment shows a vivid background color with its icon, by default, in the theme's black
+ * or white, whichever stands out more against that color; unselected segments use a muted background
+ * with a dimmed icon.
  *
  * While [enabled] is `false`, the selected segment stays filled, in the theme's disabled colors, and
  * the others are greyed out, so a read-only or forced toggle still shows its value; the segments then
@@ -198,7 +200,12 @@ object TriStateToggleDefaults {
 	 * @param selectedInheritBg Background when INHERIT is selected.
 	 * @param selectedEnabledBg Background when ENABLED is selected.
 	 * @param unselectedBg Background for unselected segments.
-	 * @param selectedIconColor Icon color on a selected segment.
+	 * @param selectedDisabledIcon Icon color when DISABLED is selected, by default the theme's black or white,
+	 *   whichever stands out more against [selectedDisabledBg].
+	 * @param selectedInheritIcon Icon color when INHERIT is selected, by default the theme's black or white,
+	 *   whichever stands out more against [selectedInheritBg].
+	 * @param selectedEnabledIcon Icon color when ENABLED is selected, by default the theme's black or white,
+	 *   whichever stands out more against [selectedEnabledBg].
 	 * @param unselectedDisabledIcon Icon color for the unselected DISABLED segment.
 	 * @param unselectedInheritIcon Icon color for the unselected INHERIT segment.
 	 * @param unselectedEnabledIcon Icon color for the unselected ENABLED segment.
@@ -214,7 +221,9 @@ object TriStateToggleDefaults {
 		selectedInheritBg: Color = LumoTheme.colors.secondary,
 		selectedEnabledBg: Color = LumoTheme.colors.success,
 		unselectedBg: Color = LumoTheme.colors.outline,
-		selectedIconColor: Color = LumoTheme.colors.white,
+		selectedDisabledIcon: Color = iconColorOn(selectedDisabledBg),
+		selectedInheritIcon: Color = iconColorOn(selectedInheritBg),
+		selectedEnabledIcon: Color = iconColorOn(selectedEnabledBg),
 		unselectedDisabledIcon: Color = LumoTheme.colors.error,
 		unselectedInheritIcon: Color = LumoTheme.colors.textSecondary,
 		unselectedEnabledIcon: Color = LumoTheme.colors.success,
@@ -228,7 +237,9 @@ object TriStateToggleDefaults {
 			selectedInheritBg = selectedInheritBg,
 			selectedEnabledBg = selectedEnabledBg,
 			unselectedBg = unselectedBg,
-			selectedIconColor = selectedIconColor,
+			selectedDisabledIcon = selectedDisabledIcon,
+			selectedInheritIcon = selectedInheritIcon,
+			selectedEnabledIcon = selectedEnabledIcon,
 			unselectedDisabledIcon = unselectedDisabledIcon,
 			unselectedInheritIcon = unselectedInheritIcon,
 			unselectedEnabledIcon = unselectedEnabledIcon,
@@ -237,6 +248,26 @@ object TriStateToggleDefaults {
 			disabledSelectedBg = disabledSelectedBg,
 			disabledSelectedIcon = disabledSelectedIcon,
 		)
+
+	/**
+	 * The theme's black or white, whichever has the higher contrast against [background], so that an icon drawn on
+	 * it stands out.
+	 */
+	@Composable
+	private fun iconColorOn(background: Color): Color {
+		val black = LumoTheme.colors.black
+		val white = LumoTheme.colors.white
+		return if (contrast(black, background) >= contrast(white, background)) black else white
+	}
+
+	/**
+	 * The WCAG contrast ratio of two opaque colors: from 1, for two of the same luminance, to 21 for black and white.
+	 */
+	private fun contrast(first: Color, second: Color): Float {
+		val firstLuminance = first.luminance() + 0.05f
+		val secondLuminance = second.luminance() + 0.05f
+		return maxOf(firstLuminance, secondLuminance) / minOf(firstLuminance, secondLuminance)
+	}
 }
 
 /**
@@ -248,7 +279,9 @@ class TriStateToggleColors(
 	private val selectedInheritBg: Color,
 	private val selectedEnabledBg: Color,
 	private val unselectedBg: Color,
-	private val selectedIconColor: Color,
+	private val selectedDisabledIcon: Color,
+	private val selectedInheritIcon: Color,
+	private val selectedEnabledIcon: Color,
 	private val unselectedDisabledIcon: Color,
 	private val unselectedInheritIcon: Color,
 	private val unselectedEnabledIcon: Color,
@@ -280,8 +313,13 @@ class TriStateToggleColors(
 	 * Resolve the icon tint for a selected segment.
 	 */
 	@Stable
-	internal fun selectedIcon(enabled: Boolean, @Suppress("UNUSED_PARAMETER") segment: TriToggleState): Color =
-		if (!enabled) disabledSelectedIcon else selectedIconColor
+	internal fun selectedIcon(enabled: Boolean, segment: TriToggleState): Color =
+		if (!enabled) disabledSelectedIcon
+		else when (segment) {
+			TriToggleState.DISABLED -> selectedDisabledIcon
+			TriToggleState.INHERIT -> selectedInheritIcon
+			TriToggleState.ENABLED -> selectedEnabledIcon
+		}
 
 	/**
 	 * Resolve the icon tint for an unselected segment.
