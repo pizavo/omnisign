@@ -1,5 +1,4 @@
 <resources>
-	<string name="action_ok">OK</string>
 	<string name="action_cancel">Zrušiť</string>
 	<string name="action_save">Uložiť</string>
 	<string name="action_close">Zavrieť</string>
