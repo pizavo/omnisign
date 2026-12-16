@@ -20,7 +20,8 @@ private const val CliLogFilePattern = "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5
  *
  * The file is opened in append mode (repeated runs accumulate), and missing
  * parent directories are created. The appender inherits the root level, so it
- * captures DEBUG output when `--verbose` has lowered the root level.
+ * captures INFO output when `--verbose` has lowered the root level to INFO, and
+ * DEBUG output only when `--debug` or `--debug-extended` has lowered it to DEBUG.
  *
  * @param path Destination log file path (relative paths resolve against the
  *   working directory).
