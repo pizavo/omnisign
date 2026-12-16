@@ -1,0 +1,36 @@
+package cz.pizavo.omnisign.domain.model.validation.json
+
+import kotlinx.serialization.Serializable
+
+/**
+ * Serializable DTO for a single timestamp within a validation report.
+ *
+ * @property timestampId DSS internal timestamp token identifier.
+ * @property type Human-readable timestamp type.
+ * @property indication Overall validation indication for this timestamp.
+ * @property subIndication Optional sub-indication detail.
+ * @property productionTime ISO-8601 timestamp production time.
+ * @property qualification Qualification level label.
+ * @property tsaSubjectDN TSA certificate subject distinguished name.
+ * @property euLotlBacked True when the TSA's trust anchor is on the EU LOTL.
+ * @property errors Validation errors.
+ * @property warnings Validation warnings.
+ * @property infos Informational messages.
+ * @property chain The TSA certificate's full chain (leaf-first), each entry parsed into titled
+ *   detail sections; empty when the chain was not available.
+ */
+@Serializable
+data class JsonTimestampReport(
+    val timestampId: String,
+    val type: String,
+    val indication: String,
+    val subIndication: String?,
+    val productionTime: String,
+    val qualification: String?,
+    val tsaSubjectDN: String?,
+    val euLotlBacked: Boolean,
+    val errors: List<String>,
+    val warnings: List<String>,
+    val infos: List<String>,
+    val chain: List<JsonCertificateChainLink>,
+)
