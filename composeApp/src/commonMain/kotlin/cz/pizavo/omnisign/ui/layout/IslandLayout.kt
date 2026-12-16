@@ -197,6 +197,9 @@ fun IslandLayout(
 	val trustedListLoadProgress by (settingsViewModel?.trustedListLoadProgress ?: remember {
 		kotlinx.coroutines.flow.MutableStateFlow(cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress())
 	}).collectAsState()
+	val trustedListsNotDownloaded by (settingsViewModel?.trustedListsNotDownloaded ?: remember {
+		kotlinx.coroutines.flow.MutableStateFlow(emptyList<String>())
+	}).collectAsState()
 	var showSettingsDialog by remember { mutableStateOf(false) }
 
 	LaunchedEffect(showSettingsDialog) {
@@ -473,6 +476,7 @@ fun IslandLayout(
 						trustedListRefreshing = trustedListRefreshing,
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
 						trustedListLoadProgress = trustedListLoadProgress,
+						trustedListsNotDownloaded = trustedListsNotDownloaded,
 						onRefreshTrustedLists = { settingsViewModel?.refreshTrustedListsNow() },
 						onExportConfig = {
 							scope.launch {

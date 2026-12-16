@@ -32,10 +32,12 @@ import omnisign.composeapp.generated.resources.settings_backup_import_descriptio
 import omnisign.composeapp.generated.resources.settings_validation_refresh_tl_tooltip
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed_never
+import omnisign.composeapp.generated.resources.settings_validation_tl_not_downloaded
 import omnisign.composeapp.generated.resources.settings_validation_tl_refreshed_by_server
 import omnisign.composeapp.generated.resources.settingscat_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
+import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import kotlin.time.Instant
 
@@ -44,7 +46,8 @@ import kotlin.time.Instant
  * staged into the global trusted lists being edited, as one added with the add form is, and the form
  * is view-only while the configuration is still being read. A configuration the server owns, as the
  * web app shows it, says that the server refreshes its trusted lists rather than that they were never
- * refreshed, and its Backup panel describes and offers the export alone.
+ * refreshed, and its Backup panel describes and offers the export alone. The app's own configuration
+ * names the trusted lists the last refresh could not download below the time of that refresh.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -56,12 +59,14 @@ class SettingsDialogTest : FunSpec({
 
 	/**
 	 * Show [SettingsDialog] on [category], with the configuration the server's when [readOnly], as the web app
-	 * shows it, and the trusted lists last refreshed at [lastRefreshAt], and run [check] on it.
+	 * shows it, the trusted lists last refreshed at [lastRefreshAt] and the lists that refresh could not
+	 * download at [notDownloaded], and run [check] on it.
 	 */
 	fun showSettings(
 		category: SettingsCategory,
 		readOnly: Boolean,
 		lastRefreshAt: Instant? = null,
+		notDownloaded: List<String> = emptyList(),
 		check: ComposeUiTest.() -> Unit,
 	) {
 		runComposeUiTest {
@@ -76,6 +81,7 @@ class SettingsDialogTest : FunSpec({
 							onDismiss = {},
 							initialCategory = category,
 							trustedListLastRefreshAt = lastRefreshAt,
+							trustedListsNotDownloaded = notDownloaded,
 							backupEnabled = true,
 							readOnly = readOnly,
 						)
@@ -173,6 +179,25 @@ class SettingsDialogTest : FunSpec({
 		showSettings(SettingsCategory.ValidationPolicy, readOnly = false, lastRefreshAt = Instant.fromEpochSeconds(0)) {
 			onNodeWithText(refreshedAt, substring = true).assertExists()
 			onAllNodesWithText(never).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("the trusted lists the last refresh could not download are named below it, and nothing when there are none") {
+		val hosts = listOf("eidas.gov.ie", "www.gns.gov.pt")
+		val named = getPluralString(Res.plurals.settings_validation_tl_not_downloaded, 2, hosts.joinToString(", "))
+		val namedNone = getPluralString(Res.plurals.settings_validation_tl_not_downloaded, 0, "")
+		val refreshedAt = Instant.fromEpochSeconds(0)
+
+		showSettings(
+			SettingsCategory.ValidationPolicy,
+			readOnly = false,
+			lastRefreshAt = refreshedAt,
+			notDownloaded = hosts,
+		) {
+			onNodeWithText(named).assertExists()
+		}
+		showSettings(SettingsCategory.ValidationPolicy, readOnly = false, lastRefreshAt = refreshedAt) {
+			onAllNodesWithText(namedNone).fetchSemanticsNodes().shouldBeEmpty()
 		}
 	}
 

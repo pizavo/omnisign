@@ -95,6 +95,21 @@ class TrustedListRefreshSignal {
 		_lastFailure.value = failure
 	}
 
+	private val _undownloadedLists = MutableStateFlow<List<String>>(emptyList())
+
+	/**
+	 * The hosts of the lists that the last refresh which refreshed their source could not download,
+	 * such as member-state lists of an EU LOTL it downloaded, or empty when there are none. Each goes
+	 * on supplying the trust of its last downloaded copy, if there is one. Independent of
+	 * [lastFailure], which reports the sources a refresh could not refresh.
+	 */
+	val undownloadedLists: StateFlow<List<String>> = _undownloadedLists.asStateFlow()
+
+	/** Publish [hosts] as the [undownloadedLists], replacing those published before. */
+	fun reportUndownloadedLists(hosts: List<String>) {
+		_undownloadedLists.value = hosts
+	}
+
 	private val _trustedListProgress = MutableStateFlow(TrustedListLoadProgress())
 
 	/** Live loading progress across all trusted lists of the in-flight refresh; idle when none. */

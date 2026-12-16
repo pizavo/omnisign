@@ -63,7 +63,8 @@ import kotlin.time.toJavaInstant
  *
  * The trusted-list warning tests hand [DssServiceFactory.collectTlWarnings] a mocked job summary and
  * a strategy that keeps out the lists they name, as one does whose signature could not be verified,
- * and the download tests hand [DssServiceFactory.downloadedAnySource] such a summary.
+ * and the download tests hand [DssServiceFactory.downloadedAnySource] and
+ * [DssServiceFactory.undownloadedListHosts] such a summary.
  *
  * The trust anchor tests check that turning revocation checking off, or building without a config,
  * leaves out only the revocation sources. A custom list whose signing certificate cannot be read
@@ -661,6 +662,53 @@ class DssServiceFactoryTest : FunSpec({
 				"forged-a.omnisign.test, forged-b.omnisign.test",
 			),
 		)
+	}
+
+	test("undownloadedListHosts names the lists a list of trusted lists in use points to that could not be downloaded") {
+		val summary = summaryOf(
+			lotls = listOf(
+				listOfTrustedLists(
+					"https://lotl.omnisign.test/lotl.xml",
+					trustedList("https://member.omnisign.test/tl.xml"),
+					trustedList("https://unreachable.omnisign.test/tl.xml", downloaded = false),
+				),
+			),
+			others = listOf(trustedList("https://offline.omnisign.test/tl.xml", downloaded = false)),
+		)
+
+		DssServiceFactory.undownloadedListHosts(summary, rejecting()) shouldBe
+			listOf("unreachable.omnisign.test", "offline.omnisign.test")
+	}
+
+	test("undownloadedListHosts names a list of trusted lists that could not be downloaded, then its lists") {
+		val summary = summaryOf(
+			lotls = listOf(
+				listOfTrustedLists(
+					"https://lotl.omnisign.test/lotl.xml",
+					trustedList("https://unreachable.omnisign.test/tl.xml", downloaded = false),
+					downloaded = false,
+				),
+			),
+			others = emptyList(),
+		)
+
+		DssServiceFactory.undownloadedListHosts(summary, rejecting()) shouldBe
+			listOf("lotl.omnisign.test", "unreachable.omnisign.test")
+	}
+
+	test("undownloadedListHosts leaves out the lists a list of trusted lists that is kept out points to") {
+		val summary = summaryOf(
+			lotls = listOf(
+				listOfTrustedLists(
+					"https://lotl.omnisign.test/lotl.xml",
+					trustedList("https://unreachable.omnisign.test/tl.xml", downloaded = false),
+				),
+			),
+			others = emptyList(),
+		)
+
+		val keptOut = rejecting("https://lotl.omnisign.test/lotl.xml")
+		DssServiceFactory.undownloadedListHosts(summary, keptOut).shouldBeEmpty()
 	}
 }) {
 	companion object {

@@ -54,6 +54,10 @@
 	<string name="settings_validation_tl_last_refreshed">Last refreshed: %1$s</string>
 	<string name="settings_validation_tl_last_refreshed_never">Last refreshed: never</string>
 	<string name="settings_validation_tl_refreshed_by_server">Refreshed by the server on its own schedule</string>
+	<plurals name="settings_validation_tl_not_downloaded">
+		<item quantity="one">The trusted list at %1$s could not be downloaded. Validation uses its last downloaded copy, if there is one.</item>
+		<item quantity="other">The trusted lists at %1$s could not be downloaded. Validation uses their last downloaded copies, if there are any.</item>
+	</plurals>
 	<string name="settings_pkcs11_remove_library_description">Remove %1$s</string>
 	<string name="settings_pkcs11_protected_pin_pad_label">Has its own PIN pad</string>
 	<string name="settings_pkcs11_protected_pin_pad_tooltip">Enable for middleware that asks for the PIN on its own secure pad or on-screen keyboard (e.g. some national eID clients). OmniSign will not show its own PIN dialog for this library.</string>

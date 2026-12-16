@@ -138,7 +138,8 @@ connection and then stays silent is given up on once the timeout has passed.
   a longer interval leaves qualified validations reporting *"the trusted list is not considered as
   fresh"* for the rest of each cycle. A list that cannot be downloaded is still used from the copy
   cached on disk, however old, and validations name it under their **Trusted List Warnings**; a
-  notification says so too when the list is the EU LOTL itself or a custom list.
+  notification says so too when the list is the EU LOTL itself or a custom list. A member-state list
+  the EU LOTL points to brings no notification: Settings names it below **Last refreshed** instead.
   OmniSign then tries to download it again every 5 minutes, up to 6 times, before going back to the
   interval. The freshness check counts from when a list was last loaded, so it does not flag such a
   copy; the warning does. A new interval takes effect within 5 minutes of saving, without a
@@ -147,7 +148,10 @@ connection and then stays silent is given up on once the timeout has passed.
   online refresh of the EU LOTL and every custom list into the shared cache. A list it cannot
   download is used from its cached copy and reported, as with the automatic refresh. "Last
   refreshed" moves only when a refresh, automatic or not, downloads the EU LOTL or a custom list,
-  or finds its cached copy younger than the interval. While the refresh
+  or finds its cached copy younger than the interval. Below it, a warning names the member-state
+  lists that refresh could not download, by the host each is downloaded from, such as
+  *eidas.gov.ie*. Validation uses the last downloaded copy of each, if there is one, and the warning
+  goes once a refresh of the EU LOTL downloads them. While the refresh
   runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
   member-state and custom lists are known, then a determinate *"loaded of N"* count.
 

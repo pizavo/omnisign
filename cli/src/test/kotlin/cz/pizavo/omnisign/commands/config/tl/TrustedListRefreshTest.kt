@@ -26,7 +26,9 @@ import kotlin.time.Clock
  * A script runs the refresh to keep the shared cache current, so the exit status alone must tell it
  * whether every list was refreshed: only then does the command print ✅ and exit with status 0.
  * Otherwise it names the lists that could not be refreshed, or says why the refresh could not run,
- * on stderr and exits with status 1.
+ * on stderr and exits with status 1. A list a refreshed list points to that could not be downloaded,
+ * such as a member-state list of the EU LOTL, goes on being used from its last downloaded copy, so the
+ * command names it in a warning on stderr and still exits with status 0.
  */
 class TrustedListRefreshTest : FunSpec({
 
@@ -43,6 +45,7 @@ class TrustedListRefreshTest : FunSpec({
 	beforeTest {
 		clearMocks(port)
 		every { port.lastRefreshAt } returns MutableStateFlow(at)
+		every { port.undownloadedLists } returns MutableStateFlow(emptyList())
 	}
 
 	/** The non-empty lines the command printed on stderr. */
@@ -104,6 +107,49 @@ class TrustedListRefreshTest : FunSpec({
 			"❌ 2 trusted lists could not be refreshed:",
 			"  • EU list of trusted lists (LOTL)",
 			"  • Company TL",
+		)
+	}
+
+	test("warns about a list that could not be downloaded though the list pointing to it was, and exits zero") {
+		coEvery { port.refreshNow() } returns null
+		every { port.undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+
+		val result = refresh()
+
+		result.statusCode shouldBe 0
+		result.errorLines() shouldBe listOf(
+			"⚠️ The trusted list at eidas.gov.ie could not be downloaded. " +
+				"Validations use its last downloaded copy, if any.",
+		)
+		result.stdout shouldContain "✅ Trusted lists refreshed at "
+	}
+
+	test("names each of several lists that could not be downloaded") {
+		coEvery { port.refreshNow() } returns null
+		every { port.undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie", "www.gns.gov.pt"))
+
+		val result = refresh()
+
+		result.statusCode shouldBe 0
+		result.errorLines() shouldBe listOf(
+			"⚠️ 2 trusted lists could not be downloaded. " +
+				"Validations use their last downloaded copies, if any:",
+			"  • eidas.gov.ie",
+			"  • www.gns.gov.pt",
+		)
+	}
+
+	test("warns about the lists that could not be downloaded before naming those that could not be refreshed") {
+		coEvery { port.refreshNow() } returns TrustedListRefreshFailure.CustomList("Company TL", at)
+		every { port.undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+
+		val result = refresh()
+
+		result.statusCode shouldBe 1
+		result.errorLines() shouldBe listOf(
+			"⚠️ The trusted list at eidas.gov.ie could not be downloaded. " +
+				"Validations use its last downloaded copy, if any.",
+			"❌ The trusted list 'Company TL' could not be refreshed.",
 		)
 	}
 

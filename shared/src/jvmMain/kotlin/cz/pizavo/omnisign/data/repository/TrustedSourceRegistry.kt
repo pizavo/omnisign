@@ -50,7 +50,11 @@ private val logger = KotlinLogging.logger {}
  * still a single shared interval (no per-source TTL drift).
  *
  * Every acquire/refresh is bracketed with [TrustedListRefreshSignal] begin/end
- * for its id so consumers can scope their wait precisely.
+ * for its id so consumers can scope their wait precisely. A source a refresh could not refresh is
+ * reported to the signal as failed; the lists a refreshed source points to that the refresh could
+ * not download, such as a member-state list of the EU LOTL, are reported as not downloaded instead
+ * ([TrustedListRefreshSignal.undownloadedLists]), and go on supplying the trust of their last
+ * downloaded copies.
  *
  * A list supplies trust only while its signature verifies against the certificates that vouch
  * for it (see [RetainedTl.synchronizationStrategy]). One that does not, for instance because it
@@ -146,6 +150,23 @@ class TrustedSourceRegistry(
 				(it as? LocalizableText.Keyed)?.key == MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE
 			}
 
+		/**
+		 * The hosts of the lists this source's last refresh could not download, those
+		 * [MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE] names in [warnings], whatever the
+		 * refresh's outcome (see [recordWarnings]).
+		 */
+		@Volatile
+		var undownloadedHosts: List<String> = emptyList()
+
+		/**
+		 * The [undownloadedHosts] of the last refresh that refreshed this source (see [recordRefreshed]):
+		 * the lists it could not download though it downloaded the source's list, such as member-state
+		 * lists of the EU LOTL. A refresh that cannot refresh the source leaves them as they are, as it
+		 * leaves the time of the last refresh, since the source is then reported as failed instead.
+		 */
+		@Volatile
+		var undownloadedWhenRefreshed: List<String> = emptyList()
+
 		@Volatile
 		var signingCertificateFailure: String? = null
 
@@ -215,9 +236,10 @@ class TrustedSourceRegistry(
 	/**
 	 * Run [block] as one progress session: zero the shared [countingExecutor] counters and the
 	 * failure accumulator when the outermost session starts, and when it ends clear the published
-	 * progress and flush any accumulated failures as a single aggregate [TrustedListRefreshFailure]
-	 * — so the progress count spans every source the refresh touches and failures collapse to one
-	 * notification (EU LOTL prioritised).
+	 * progress, publish the lists the retained sources' last refreshes could not download though they
+	 * refreshed the sources ([RetainedTl.undownloadedWhenRefreshed]), and flush any accumulated
+	 * failures as a single aggregate [TrustedListRefreshFailure] — so the progress count spans every
+	 * source the refresh touches and failures collapse to one notification (EU LOTL prioritised).
 	 */
 	private fun <T> withProgressSession(block: () -> T): T {
 		if (progressSessionDepth.getAndIncrement() == 0) {
@@ -230,6 +252,7 @@ class TrustedSourceRegistry(
 		} finally {
 			if (progressSessionDepth.decrementAndGet() == 0) {
 				signal.resetTrustedListProgress()
+				signal.reportUndownloadedLists(entries.values.flatMap { it.undownloadedWhenRefreshed }.distinct())
 				TrustedListRefreshFailure.of(
 					lotlFailed = sessionLotlFailed.get(),
 					failedCustomNames = sessionFailedCustomNames.toList(),
@@ -245,6 +268,16 @@ class TrustedSourceRegistry(
 	 */
 	private fun accumulateFailure(displayName: String?) {
 		if (displayName == null) sessionLotlFailed.set(true) else sessionFailedCustomNames.add(displayName)
+	}
+
+	/**
+	 * Record that the refresh just run refreshed [entry]: the lists it could not download, which
+	 * [recordWarnings] noted, become those the source reports, until another refresh refreshes it.
+	 * A member-state list the EU LOTL points to that could not be downloaded is reported so, as one
+	 * not refreshed, rather than as a failure of its source, which would notify the user.
+	 */
+	private fun recordRefreshed(entry: RetainedTl) {
+		entry.undownloadedWhenRefreshed = entry.undownloadedHosts
 	}
 
 	/**
@@ -330,7 +363,8 @@ class TrustedSourceRegistry(
 	 * custom list whose new version cannot be verified; they are flushed as one aggregate failure
 	 * when the session ends, and a fresh "Last refreshed" timestamp is stamped when at least one
 	 * source refreshed — both when the cycle is mixed. A source counts as refreshed when the cycle
-	 * downloaded its list, the EU LOTL or the custom list, and it holds trust (see [refreshOnline]).
+	 * downloaded its list, the EU LOTL or the custom list, and it holds trust (see [refreshOnline]);
+	 * the lists it points to that the cycle could not download are then recorded (see [recordRefreshed]).
 	 *
 	 * A source that has no retained job, because its signing certificate could not be
 	 * read or its last job left it without certificates (see [retainUnlessEmpty]), gets
@@ -346,8 +380,12 @@ class TrustedSourceRegistry(
 					val job = retainedJob(entry)
 					val downloaded = job != null && refreshOnline(entry, job)
 					job?.let { retainUnlessEmpty(entry, it) }
-					if (downloaded && entry.source.certificates.isNotEmpty()) loadedAny = true
-					else accumulateFailure(entry.displayName)
+					if (downloaded && entry.source.certificates.isNotEmpty()) {
+						loadedAny = true
+						recordRefreshed(entry)
+					} else {
+						accumulateFailure(entry.displayName)
+					}
 				} finally {
 					signal.end(entry.id)
 				}
@@ -389,8 +427,9 @@ class TrustedSourceRegistry(
 	 * fresh job, having parsed none, would drop as soon as another list made it
 	 * update the source. The old job is kept, too, when the refresh threw.
 	 *
-	 * The outcome is recorded on the signal as [refreshAll] records it, and also
-	 * returned, because the session flush may merge it with the failures of an
+	 * The outcome is recorded on the signal as [refreshAll] records it, the lists a refreshed source
+	 * points to that could not be downloaded included, and the failures are also
+	 * returned, because the session flush may merge them with the failures of an
 	 * operation running at the same time. A source whose signing certificate cannot
 	 * be read gets no fresh job and is among the failed ones; the others are still
 	 * refreshed. A source that loaded earlier keeps serving its last good trust when
@@ -420,6 +459,7 @@ class TrustedSourceRegistry(
 					}
 					if (downloaded && entry.source.certificates.isNotEmpty()) {
 						loadedAny = true
+						recordRefreshed(entry)
 					} else {
 						accumulateFailure(entry.displayName)
 						failed += entry
@@ -504,7 +544,7 @@ class TrustedSourceRegistry(
 	 * refresh signal so the first lazy load is visible to scoped waiters.
 	 *
 	 * The one-time warm records its outcome —
-	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal when it
+	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal and [recordRefreshed] when it
 	 * refreshed the source (see [refreshOfflineFirst]), or [accumulateFailure] when it
 	 * did not (a list that could not be downloaded, whose trust then comes from an older
 	 * cached copy if there is one, a signing certificate that cannot be read, or a list
@@ -534,8 +574,12 @@ class TrustedSourceRegistry(
 					signal.end(id)
 				}
 				entry.initialized = true
-				if (loaded) signal.markRefreshed(Clock.System.now())
-				else accumulateFailure(entry.displayName)
+				if (loaded) {
+					signal.markRefreshed(Clock.System.now())
+					recordRefreshed(entry)
+				} else {
+					accumulateFailure(entry.displayName)
+				}
 			}
 		}
 		return entry
@@ -765,7 +809,8 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Replace the warnings of [entry] with those of [job]'s last refresh.
+	 * Replace the warnings of [entry] with those of [job]'s last refresh, and its
+	 * [RetainedTl.undownloadedHosts] with the lists that refresh could not download.
 	 *
 	 * A warning about lists left out because their signature could not be verified is logged
 	 * too, so that `config tl refresh`, which reports such a list only as not refreshed, says
@@ -773,7 +818,9 @@ class TrustedSourceRegistry(
 	 * DEBUG while it stays the same.
 	 */
 	private fun recordWarnings(entry: RetainedTl, job: TLValidationJob) {
-		val warnings = DssServiceFactory.collectTlWarnings(job.summary, entry.synchronizationStrategy)
+		val summary = job.summary
+		entry.undownloadedHosts = DssServiceFactory.undownloadedListHosts(summary, entry.synchronizationStrategy)
+		val warnings = DssServiceFactory.collectTlWarnings(summary, entry.synchronizationStrategy)
 		val unverified = warnings.firstOrNull {
 			(it as? LocalizableText.Keyed)?.key == MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED
 		}

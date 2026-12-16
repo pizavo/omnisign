@@ -54,6 +54,7 @@ import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val NavPanelWidth = 220.dp
@@ -108,6 +109,9 @@ private const val MaxTimeoutDigits = 9
  *   trusted lists are said to be refreshed by the server, with no control to refresh them, and the
  *   Backup panel offers and describes the export alone. Used by the web target, whose configuration
  *   is server-owned.
+ * @param trustedListsNotDownloaded The hosts of the trusted lists that the last refresh of their
+ *   source could not download though it refreshed the source, such as member-state lists of the EU
+ *   LOTL, which the Validation Policy panel names below the time of the last refresh.
  * @param loading When `true`, the configuration is still being read: the settings render view-only, as
  *   [readOnly] renders them, so that nothing typed is lost to the values the read brings, while the
  *   navigation, the Backup panel and the **Language & Region** panel stay as they are.
@@ -136,6 +140,7 @@ fun SettingsDialog(
 	trustedListRefreshing: Boolean = false,
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
+	trustedListsNotDownloaded: List<String> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	onExportConfig: () -> Unit = {},
 	onImportConfig: () -> Unit = {},
@@ -191,6 +196,7 @@ fun SettingsDialog(
 						trustedListRefreshing = trustedListRefreshing,
 						trustedListLastRefreshAt = trustedListLastRefreshAt,
 						trustedListLoadProgress = trustedListLoadProgress,
+						trustedListsNotDownloaded = trustedListsNotDownloaded,
 						onRefreshTrustedLists = onRefreshTrustedLists,
 						onExportConfig = onExportConfig,
 						onImportConfig = onImportConfig,
@@ -432,6 +438,7 @@ private fun SettingsContentPanel(
 	trustedListRefreshing: Boolean = false,
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
+	trustedListsNotDownloaded: List<String> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	onExportConfig: () -> Unit = {},
 	onImportConfig: () -> Unit = {},
@@ -491,6 +498,7 @@ private fun SettingsContentPanel(
 				trustedListRefreshing = trustedListRefreshing,
 				trustedListLastRefreshAt = trustedListLastRefreshAt,
 				trustedListLoadProgress = trustedListLoadProgress,
+				trustedListsNotDownloaded = trustedListsNotDownloaded,
 				onRefreshTrustedLists = onRefreshTrustedLists,
 				readOnly = readOnly,
 			)
@@ -991,9 +999,13 @@ private fun OcspCrlSection(
  * Validation policy, revocation checking, and EU LOTL settings.
  *
  * Beneath them the trusted lists show when they were last refreshed, with a control to refresh them
- * now. Where the configuration is the server's ([readOnly]), the server refreshes them on its own
- * schedule and this app never does, so they are said to be refreshed by the server instead.
+ * now, and name the lists that refresh could not download though it refreshed their source, which
+ * are then used from their last downloaded copies. Where the configuration is the server's
+ * ([readOnly]), the server refreshes them on its own schedule and this app never does, so they are
+ * said to be refreshed by the server instead.
  *
+ * @param trustedListsNotDownloaded The hosts of the lists the last refresh of their source could not
+ *   download, empty when there are none.
  * @param readOnly Whether the configuration is the server's, as on the web.
  */
 @Composable
@@ -1003,6 +1015,7 @@ private fun ValidationPolicySection(
 	trustedListRefreshing: Boolean = false,
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
+	trustedListsNotDownloaded: List<String> = emptyList(),
 	onRefreshTrustedLists: () -> Unit = {},
 	readOnly: Boolean,
 ) {
@@ -1151,6 +1164,26 @@ private fun ValidationPolicySection(
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.textSecondary,
 			)
+			if (trustedListsNotDownloaded.isNotEmpty()) {
+				Spacer(modifier = Modifier.height(4.dp))
+				Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+					Icon(
+						painter = painterResource(Res.drawable.icon_alert_warning),
+						contentDescription = null,
+						tint = LumoTheme.colors.warning,
+						modifier = Modifier.padding(top = 2.dp).size(14.dp),
+					)
+					Text(
+						text = pluralStringResource(
+							Res.plurals.settings_validation_tl_not_downloaded,
+							trustedListsNotDownloaded.size,
+							trustedListsNotDownloaded.joinToString(", "),
+						),
+						style = LumoTheme.typography.body2,
+						color = LumoTheme.colors.warning,
+					)
+				}
+			}
 		}
 		if (!readOnly) {
 			TooltipBox(

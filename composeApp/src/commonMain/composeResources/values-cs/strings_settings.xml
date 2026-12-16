@@ -54,6 +54,12 @@
 	<string name="settings_validation_tl_last_refreshed">Naposledy obnoveno: %1$s</string>
 	<string name="settings_validation_tl_last_refreshed_never">Naposledy obnoveno: nikdy</string>
 	<string name="settings_validation_tl_refreshed_by_server">Obnovuje je server podle vlastního plánu</string>
+	<plurals name="settings_validation_tl_not_downloaded">
+		<item quantity="one">Důvěryhodný seznam z %1$s se nepodařilo stáhnout. Ověření platnosti použije jeho naposledy staženou kopii, pokud nějaká je.</item>
+		<item quantity="few">Důvěryhodné seznamy z %1$s se nepodařilo stáhnout. Ověření platnosti použije jejich naposledy stažené kopie, pokud nějaké jsou.</item>
+		<item quantity="many">Důvěryhodné seznamy z %1$s se nepodařilo stáhnout. Ověření platnosti použije jejich naposledy stažené kopie, pokud nějaké jsou.</item>
+		<item quantity="other">Důvěryhodné seznamy z %1$s se nepodařilo stáhnout. Ověření platnosti použije jejich naposledy stažené kopie, pokud nějaké jsou.</item>
+	</plurals>
 	<string name="settings_pkcs11_remove_library_description">Odebrat %1$s</string>
 	<string name="settings_pkcs11_protected_pin_pad_label">Má vlastní PIN pad</string>
 	<string name="settings_pkcs11_protected_pin_pad_tooltip">Zapněte pro middleware, který vyžaduje PIN na vlastní zabezpečené klávesnici nebo na obrazovce (např. někteří národní klienti eID). OmniSign pro tuto knihovnu nezobrazí vlastní dialog pro zadání PINu.</string>

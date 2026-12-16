@@ -12,7 +12,8 @@ import kotlin.time.Clock
 /**
  * Verifies the per-identity refcounting of [TrustedListRefreshSignal]: an id is
  * "running" while at least one refresh holds it, ids are independent, and the
- * last-refreshed and last-failure stamps are published independently.
+ * last-refreshed and last-failure stamps are published independently, as are the lists a
+ * refreshed source could not download.
  */
 class TrustedListRefreshSignalTest : FunSpec({
 
@@ -81,5 +82,17 @@ class TrustedListRefreshSignalTest : FunSpec({
 
 		signal.lastRefreshAt.value.shouldNotBeNull() shouldBe refreshedAt
 		signal.lastFailure.value shouldBe failure
+	}
+
+	test("reportUndownloadedLists replaces the lists published before, without reporting a failure") {
+		val signal = TrustedListRefreshSignal()
+		signal.undownloadedLists.value.shouldBeEmpty()
+
+		signal.reportUndownloadedLists(listOf("eidas.gov.ie", "www.gns.gov.pt"))
+		signal.undownloadedLists.value shouldBe listOf("eidas.gov.ie", "www.gns.gov.pt")
+
+		signal.reportUndownloadedLists(emptyList())
+		signal.undownloadedLists.value.shouldBeEmpty()
+		signal.lastFailure.value shouldBe null
 	}
 })
