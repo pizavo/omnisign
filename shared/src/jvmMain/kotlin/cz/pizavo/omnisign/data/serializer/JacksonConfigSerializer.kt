@@ -4,10 +4,12 @@ import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonIgnore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigDocumentKind
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
@@ -33,8 +35,9 @@ import tools.jackson.module.kotlin.KotlinModule
  * Subclasses provide a mapper builder configured for their format and the format label used in
  * error messages. A Jackson mapper cannot change once built, so this class takes the builder and adds
  * what every format shares: the Kotlin module, tolerance of unknown properties, the mixin that
- * keeps the runtime-only password out of an exported file, and [SensitiveJacksonSerializer], so that
- * a secret no mixin hides fails the export instead of landing in the file.
+ * keeps the runtime-only password out of an exported file, the mixin that reads the certificate of a
+ * trusted certificate an export made before the trust store holds, and [SensitiveJacksonSerializer],
+ * so that a secret no mixin hides fails the export instead of landing in the file.
  *
  * A document is read only as the kind of configuration it holds: a full configuration, the global
  * settings or a profile. Its properties tell which, and whether it holds one at all, as [kindOf]
@@ -54,6 +57,7 @@ abstract class JacksonConfigSerializer(
 		.addModule(SimpleModule().addSerializer(Sensitive::class.java, SensitiveJacksonSerializer()))
 		.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 		.addMixIn(TimestampServerConfig::class.java, TimestampServerConfigMixin::class.java)
+		.addMixIn(TrustedCertificateRef::class.java, TrustedCertificateRefMixin::class.java)
 		.build()
 
 	/**
@@ -360,6 +364,18 @@ abstract class JacksonConfigSerializer(
 		abstract class TimestampServerConfigMixin {
 			@get:JsonIgnore
 			abstract val runtimePassword: Sensitive<String>?
+		}
+
+		/**
+		 * Jackson mixin that reads the `certificateBase64` of a trusted certificate as its
+		 * [TrustedCertificateRef.inline] value. Exports made before the trust store kept each trusted
+		 * certificate in the configuration, its DER bytes in Base64 under that name; read without the
+		 * alias, the bytes would be dropped as an unknown property, leaving a reference that holds no
+		 * certificate. An export is still written with `inline`.
+		 */
+		abstract class TrustedCertificateRefMixin {
+			@get:JsonAlias("certificateBase64")
+			abstract val inline: String?
 		}
 	}
 }

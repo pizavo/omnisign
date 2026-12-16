@@ -100,6 +100,7 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.CONFIG_ARCHIVE_MISSING_CONFIG_ENTRY to Res.string.err_config_archive_missing_config_entry,
 	MessageKey.CONFIG_ARCHIVE_UNRECOGNIZED_FORMAT to Res.string.err_config_archive_unrecognized_format,
 	MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST to Res.string.err_config_archive_corrupt_manifest,
+	MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST to Res.string.err_config_archive_missing_manifest,
 	MessageKey.CONFIG_ARCHIVE_UNREADABLE to Res.string.err_config_archive_unreadable,
 	MessageKey.CONFIG_CANNOT_DISABLE_DEFAULT_HASH to Res.string.err_config_cannot_disable_default_hash,
 	MessageKey.CONFIG_CANNOT_DISABLE_DEFAULT_ENCRYPTION to Res.string.err_config_cannot_disable_default_encryption,
@@ -109,6 +110,9 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.CONFIG_PROFILE_DISABLES_OWN_TIMESTAMP_HASH to Res.string.err_config_profile_disables_own_timestamp_hash,
 	MessageKey.CONFIG_ALGORITHM_DATE_INVALID to Res.string.err_config_algorithm_date_invalid,
 	MessageKey.CONFIG_PROFILE_ALGORITHM_DATE_INVALID to Res.string.err_config_profile_algorithm_date_invalid,
+	MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE to Res.string.err_config_trusted_certificate_unreadable,
+	MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE to
+		Res.string.err_config_profile_trusted_certificate_unreadable,
 	MessageKey.CONFIG_PROFILE_NOT_FOUND to Res.string.err_config_profile_not_found,
 	MessageKey.CONFIG_PROFILE_EXISTS to Res.string.err_config_profile_exists,
 	MessageKey.CONFIG_NO_PROFILE_NAMED to Res.string.err_config_no_profile_named,

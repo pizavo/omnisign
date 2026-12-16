@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
 import cz.pizavo.omnisign.data.serializer.XmlConfigSerializer
@@ -8,7 +9,9 @@ import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -19,15 +22,19 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.coEvery
+import io.mockk.spyk
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -42,6 +49,7 @@ import java.util.TimeZone
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+import kotlin.io.encoding.Base64
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
@@ -51,12 +59,19 @@ import kotlin.io.path.writeBytes
  * through the ZIP archive: a global cert, through a global archive and through a full one, a
  * profile-scoped cert (with name override), and a cert-free export. An archive of another kind
  * than the import reads is refused with nothing changed, and a global import restores the global
- * trust scope alone. An archive whose manifest, or a certificate it lists, cannot be read is
- * refused in the same way, as are one whose entry names are not UTF-8 and one that unpacks to more
- * than an import accepts. An export holds the same bytes in every time zone, and one over a trust
+ * trust scope alone. An archive that holds no manifest, or whose manifest or a certificate it lists
+ * cannot be read, is refused in the same way, as are one whose entry names are not UTF-8 and one that
+ * unpacks to more than an import accepts. An export holds the same bytes in every time zone, and one over a trust
  * index that cannot be read fails with the store's error. A full import drops the certificates of a
  * stored profile it leaves out, and neither a full nor a profile import lets a profile it adds inherit
  * certificates left behind under its name.
+ *
+ * Each import replaces the trusted certificates of what it imports, the global settings, every profile
+ * or the one profile it saves, with those the archive holds and those its configuration carries inline.
+ * It removes the old ones only once the configuration is saved and the archive's certificates restored,
+ * so an import that fails before then removes none, and one that cannot find, list or remove them fails
+ * with the store's error and keeps them beside the restored ones. A full export lists the certificates
+ * of a profile kept under another key than its name under both, so that importing it keeps them.
  */
 class ConfigArchiveUseCaseTest : FunSpec({
 
@@ -206,8 +221,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 			AppConfig(profiles = mapOf("kept" to ProfileConfig(name = "kept"), "dropped" to ProfileConfig(name = "dropped"))),
 		)
 		val destStore = newStore()
-		val keptFingerprint = destStore.add(TrustScope.Profile("kept"), selfSignedDer("KeptCa"), TrustedCertificateType.CA)
-			.shouldBeRight().fingerprint
+		destStore.add(TrustScope.Profile("kept"), selfSignedDer("KeptCa"), TrustedCertificateType.CA).shouldBeRight()
 		destStore.add(TrustScope.Profile("dropped"), selfSignedDer("DroppedCa"), TrustedCertificateType.CA).shouldBeRight()
 		destStore.add(TrustScope.Profile("added"), selfSignedDer("LeftoverCa"), TrustedCertificateType.CA).shouldBeRight()
 		val sourceRepo = inMemoryRepo(
@@ -222,7 +236,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		destStore.list(TrustScope.Profile("dropped")).shouldBeRight().shouldBeEmpty()
 		destStore.list(TrustScope.Profile("added")).shouldBeRight().map { it.fingerprint } shouldBe listOf(addedFingerprint)
-		destStore.list(TrustScope.Profile("kept")).shouldBeRight().map { it.fingerprint } shouldBe listOf(keptFingerprint)
+		destStore.list(TrustScope.Profile("kept")).shouldBeRight().shouldBeEmpty()
 	}
 
 	test("a profile archive imported under a new name inherits none of the certificates left behind under that name") {
@@ -469,8 +483,16 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		val limit = 64 * 1024 * 1024
 		val configText = ExportImportConfigUseCase(inMemoryRepo(AppConfig()), serializers(), newStore()).exportApp(ConfigFormat.JSON)
 			.shouldBeRight().encodeToByteArray()
+		val manifest = "{}".encodeToByteArray()
 
-		fun unpackingTo(size: Int) = zip(mapOf("config.json" to configText, "padding.bin" to ByteArray(size - configText.size)))
+		/** An archive of the configuration, an empty trust manifest and padding that unpacks to [size] bytes. */
+		fun unpackingTo(size: Int) = zip(
+			mapOf(
+				"config.json" to configText,
+				"trust-manifest.json" to manifest,
+				"padding.bin" to ByteArray(size - configText.size - manifest.size),
+			),
+		)
 
 		archiveUseCase(inMemoryRepo(AppConfig()), newStore()).importApp(unpackingTo(limit)).shouldBeRight()
 		val error = archiveUseCase(inMemoryRepo(AppConfig()), newStore()).importApp(unpackingTo(limit + 1)).shouldBeLeft()
@@ -529,5 +551,294 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		exports[1] shouldBe exports[0]
 		exports[2] shouldBe exports[0]
+	}
+
+	/** The fingerprints and trust roles of the certificates [scope] of [store] trusts, in the order it lists them. */
+	suspend fun trusted(store: TrustStore, scope: TrustScope): List<Pair<String, TrustedCertificateType>> =
+		store.list(scope).shouldBeRight().map { it.fingerprint to it.type }
+
+	/** Add [der] to [scope] of this store as [type], returning the fingerprint the store gives it. */
+	suspend fun FileTrustStore.trust(scope: TrustScope, der: ByteArray, type: TrustedCertificateType): String =
+		add(scope, der, type).shouldBeRight().fingerprint
+
+	val p1 = TrustScope.Profile("p1")
+	val withP1 = AppConfig(profiles = mapOf("p1" to ProfileConfig(name = "p1")))
+
+	test("a full archive import replaces the trusted certificates of the global settings and of each profile with those it holds") {
+		val shared = selfSignedDer("SharedCa")
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val sharedTsa = sourceStore.trust(p1, shared, TrustedCertificateType.TSA)
+		val archive = archiveUseCase(inMemoryRepo(withP1), sourceStore).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val destStore = newStore()
+		destStore.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+		destStore.trust(p1, selfSignedDer("OldTsa"), TrustedCertificateType.TSA)
+		destStore.trust(p1, shared, TrustedCertificateType.CA)
+
+		archiveUseCase(inMemoryRepo(withP1), destStore).importApp(archive).shouldBeRight()
+
+		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
+		trusted(destStore, p1) shouldBe listOf(sharedTsa to TrustedCertificateType.TSA)
+	}
+
+	test("a global archive import replaces the global trusted certificates and leaves those of the profiles") {
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val archive = archiveUseCase(inMemoryRepo(AppConfig()), sourceStore)
+			.exportGlobal(ConfigFormat.JSON).shouldBeRight()
+		val destStore = newStore()
+		destStore.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+		val profileCa = destStore.trust(p1, selfSignedDer("ProfileCa"), TrustedCertificateType.CA)
+
+		archiveUseCase(inMemoryRepo(withP1), destStore).importGlobal(archive).shouldBeRight()
+
+		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
+		trusted(destStore, p1) shouldBe listOf(profileCa to TrustedCertificateType.CA)
+	}
+
+	test("a profile archive import replaces the trusted certificates of the profile it saves, under its own name or another, and leaves the rest") {
+		val sourceStore = newStore()
+		val imported = sourceStore.trust(p1, selfSignedDer("ImportedTsa"), TrustedCertificateType.TSA)
+		val archive = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+			.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()
+		val p2 = TrustScope.Profile("p2")
+		val destRepo = inMemoryRepo(AppConfig(profiles = withP1.profiles + ("p2" to ProfileConfig(name = "p2"))))
+		val destStore = newStore()
+		val root = destStore.trust(TrustScope.Global, selfSignedDer("Root"), TrustedCertificateType.CA)
+		destStore.trust(p1, selfSignedDer("OldP1"), TrustedCertificateType.CA)
+		val oldP2 = destStore.trust(p2, selfSignedDer("OldP2"), TrustedCertificateType.CA)
+		val useCase = archiveUseCase(destRepo, destStore)
+
+		useCase.importProfile(archive).shouldBeRight() shouldBe "p1"
+
+		trusted(destStore, p1) shouldBe listOf(imported to TrustedCertificateType.TSA)
+		trusted(destStore, p2) shouldBe listOf(oldP2 to TrustedCertificateType.CA)
+
+		useCase.importProfile(archive, overrideName = "p2").shouldBeRight() shouldBe "p2"
+
+		trusted(destStore, p2) shouldBe listOf(imported to TrustedCertificateType.TSA)
+		trusted(destStore, p1) shouldBe listOf(imported to TrustedCertificateType.TSA)
+		trusted(destStore, TrustScope.Global) shouldBe listOf(root to TrustedCertificateType.CA)
+	}
+
+	test("each archive import keeps the certificates its configuration carries inline beside those it restores") {
+		val sourceStore = newStore()
+		val archivedRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("ArchivedRoot"), TrustedCertificateType.CA)
+		val archivedTsa = sourceStore.trust(p1, selfSignedDer("ArchivedTsa"), TrustedCertificateType.TSA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val inlineDer = selfSignedDer("InlineCa")
+		val inline = ValidationConfig(
+			trustedCertificates = listOf(
+				TrustedCertificateRef(inline = Base64.Default.encode(inlineDer), type = TrustedCertificateType.CA),
+			),
+		)
+		val withInline = AppConfig(
+			global = GlobalConfig(validation = inline),
+			profiles = mapOf("p1" to ProfileConfig(name = "p1", validation = inline)),
+		)
+		val json = JsonConfigSerializer()
+		val inlineEntry = newStore().inspect(inlineDer).shouldBeRight().fingerprint to TrustedCertificateType.CA
+		val rootEntry = archivedRoot to TrustedCertificateType.CA
+		val tsaEntry = archivedTsa to TrustedCertificateType.TSA
+
+		/** [archive] with its configuration replaced by [text], which must be JSON, as the archive's own is. */
+		fun withConfig(archive: ByteArray, text: String) =
+			zip(unzip(archive) + ("config.json" to text.encodeToByteArray()))
+
+		val fullStore = newStore()
+		val full = withConfig(
+			source.exportApp(ConfigFormat.JSON).shouldBeRight(),
+			json.serializeApp(withInline).shouldBeRight(),
+		)
+		archiveUseCase(inMemoryRepo(AppConfig()), fullStore).importApp(full).shouldBeRight()
+		trusted(fullStore, TrustScope.Global) shouldContainExactlyInAnyOrder listOf(inlineEntry, rootEntry)
+		trusted(fullStore, p1) shouldContainExactlyInAnyOrder listOf(inlineEntry, tsaEntry)
+
+		val globalStore = newStore()
+		val global = withConfig(
+			source.exportGlobal(ConfigFormat.JSON).shouldBeRight(),
+			json.serializeGlobal(withInline.global).shouldBeRight(),
+		)
+		archiveUseCase(inMemoryRepo(AppConfig()), globalStore).importGlobal(global).shouldBeRight()
+		trusted(globalStore, TrustScope.Global) shouldContainExactlyInAnyOrder listOf(inlineEntry, rootEntry)
+
+		val profileStore = newStore()
+		val profile = withConfig(
+			source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight(),
+			json.serializeProfile(withInline.profiles.getValue("p1")).shouldBeRight(),
+		)
+		archiveUseCase(inMemoryRepo(AppConfig()), profileStore).importProfile(profile).shouldBeRight()
+		trusted(profileStore, p1) shouldContainExactlyInAnyOrder listOf(inlineEntry, tsaEntry)
+	}
+
+	test("a full export lists the certificates of a profile kept under another key than its name under both, so that importing it keeps them") {
+		val repo = inMemoryRepo(AppConfig(profiles = mapOf("key" to ProfileConfig(name = "Named"))))
+		val store = newStore()
+		val named = store.trust(TrustScope.Profile("Named"), selfSignedDer("NamedCa"), TrustedCertificateType.CA)
+		val keyed = store.trust(TrustScope.Profile("key"), selfSignedDer("KeyedTsa"), TrustedCertificateType.TSA)
+		val useCase = archiveUseCase(repo, store)
+
+		useCase.importApp(useCase.exportApp(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+
+		trusted(store, TrustScope.Profile("Named")) shouldBe listOf(named to TrustedCertificateType.CA)
+		trusted(store, TrustScope.Profile("key")) shouldBe listOf(keyed to TrustedCertificateType.TSA)
+	}
+
+	test("an archive import that fails to restore a certificate removes none of those the store held") {
+		val failure = TrustStoreError.storageFailed(details = "disk full")
+		val refused = selfSignedDer("Refused")
+		val sourceStore = newStore()
+		sourceStore.trust(TrustScope.Global, refused, TrustedCertificateType.CA)
+		sourceStore.trust(p1, refused, TrustedCertificateType.TSA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val full = source.exportApp(ConfigFormat.JSON).shouldBeRight()
+		val global = source.exportGlobal(ConfigFormat.JSON).shouldBeRight()
+		val profile = source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()
+
+		/**
+		 * Run [import] over a store that holds a certificate in the global scope and in `p1` and refuses
+		 * [refused], and check that it fails with [failure] and leaves both certificates where they were.
+		 */
+		suspend fun failsKeepingOld(import: suspend (ConfigArchiveUseCase) -> OperationResult<*>) {
+			val store = spyk(newStore())
+			val oldRoot = store.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+			val oldCa = store.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA)
+			coEvery { store.add(any(), match { it.contentEquals(refused) }, any(), any()) } returns failure.left()
+
+			import(archiveUseCase(inMemoryRepo(withP1), store)).shouldBeLeft() shouldBe failure
+
+			trusted(store, TrustScope.Global) shouldBe listOf(oldRoot to TrustedCertificateType.CA)
+			trusted(store, p1) shouldBe listOf(oldCa to TrustedCertificateType.CA)
+		}
+
+		withClue("full") { failsKeepingOld { it.importApp(full) } }
+		withClue("global") { failsKeepingOld { it.importGlobal(global) } }
+		withClue("profile") { failsKeepingOld { it.importProfile(profile) } }
+	}
+
+	test("an archive import that fails to save the configuration removes none of the certificates the store held") {
+		val sourceStore = newStore()
+		sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.CA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val full = source.exportApp(ConfigFormat.JSON).shouldBeRight()
+		val global = source.exportGlobal(ConfigFormat.JSON).shouldBeRight()
+		val profile = source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()
+		val failure = ConfigurationError.saveFailed(details = "disk full")
+		val failingRepo = object : ConfigRepository by inMemoryRepo(withP1) {
+			override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> = failure.left()
+		}
+
+		/**
+		 * Run [import] with a configuration that cannot be saved over a store that holds a certificate in the
+		 * global scope and in `p1`, and check that it fails with [failure] and leaves both where they were.
+		 */
+		suspend fun failsKeepingOld(import: suspend (ConfigArchiveUseCase) -> OperationResult<*>) {
+			val store = newStore()
+			val oldRoot = store.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+			val oldCa = store.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA)
+
+			import(archiveUseCase(failingRepo, store)).shouldBeLeft() shouldBe failure
+
+			trusted(store, TrustScope.Global) shouldBe listOf(oldRoot to TrustedCertificateType.CA)
+			trusted(store, p1) shouldBe listOf(oldCa to TrustedCertificateType.CA)
+		}
+
+		withClue("full") { failsKeepingOld { it.importApp(full) } }
+		withClue("global") { failsKeepingOld { it.importGlobal(global) } }
+		withClue("profile") { failsKeepingOld { it.importProfile(profile) } }
+	}
+
+	test("an archive import that cannot find, list or remove the certificates it replaces fails with the store's error and keeps them beside those it restored") {
+		val failure = TrustStoreError.storageFailed(details = "disk full")
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val newCa = sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.CA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val full = source.exportApp(ConfigFormat.JSON).shouldBeRight()
+		val global = source.exportGlobal(ConfigFormat.JSON).shouldBeRight()
+		val profile = source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()
+
+		/**
+		 * Run [import] over a store that holds a certificate in the global scope and in `p1` and on which
+		 * [failing], the name of a store call, fails, and check that it fails with [failure] and leaves the
+		 * certificate each of [replaced] held beside the one the import restored there, reading the store's
+		 * files anew.
+		 */
+		suspend fun failsKeepingBoth(
+			failing: String,
+			replaced: List<TrustScope>,
+			import: suspend (ConfigArchiveUseCase) -> OperationResult<*>,
+		) {
+			val directory = createTempDirectory(root, "archive-test")
+			val store = spyk(FileTrustStore(directory))
+			val old = mapOf(
+				TrustScope.Global to store.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA),
+				p1 to store.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA),
+			)
+			val new = mapOf(TrustScope.Global to newRoot, p1 to newCa)
+			when (failing) {
+				"scopes" -> coEvery { store.scopes() } returns failure.left()
+				"list" -> coEvery { store.list(any()) } returns failure.left()
+				else -> coEvery { store.remove(any(), any()) } returns failure.left()
+			}
+
+			import(archiveUseCase(inMemoryRepo(withP1), store)).shouldBeLeft() shouldBe failure
+
+			for (scope in replaced) {
+				trusted(FileTrustStore(directory), scope) shouldContainExactlyInAnyOrder listOf(
+					old.getValue(scope) to TrustedCertificateType.CA,
+					new.getValue(scope) to TrustedCertificateType.CA,
+				)
+			}
+		}
+
+		val both = listOf(TrustScope.Global, p1)
+		withClue("full, scopes") { failsKeepingBoth("scopes", both) { it.importApp(full) } }
+		withClue("full, list") { failsKeepingBoth("list", both) { it.importApp(full) } }
+		withClue("full, remove") { failsKeepingBoth("remove", both) { it.importApp(full) } }
+		withClue("global, remove") { failsKeepingBoth("remove", listOf(TrustScope.Global)) { it.importGlobal(global) } }
+		withClue("profile, remove") { failsKeepingBoth("remove", listOf(p1)) { it.importProfile(profile) } }
+	}
+
+	test("a full, a global and a profile import refuse an archive without a trust manifest and leave the configuration and the trusted certificates as they were") {
+		val sourceStore = newStore()
+		sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.CA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val existing = withP1.copy(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))
+
+		/** [archive] without the trust manifest every export writes. */
+		fun withoutManifest(archive: ByteArray) = zip(unzip(archive) - "trust-manifest.json")
+
+		val full = withoutManifest(source.exportApp(ConfigFormat.JSON).shouldBeRight())
+		val global = withoutManifest(source.exportGlobal(ConfigFormat.JSON).shouldBeRight())
+		val profile = withoutManifest(source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight())
+
+		/**
+		 * Run [import] over a store that holds a certificate in the global scope and in `p1`, and check that it
+		 * refuses the archive for its missing manifest and leaves the configuration and both certificates as
+		 * they were.
+		 */
+		suspend fun refusesKeepingAll(import: suspend (ConfigArchiveUseCase) -> OperationResult<*>) {
+			val destRepo = inMemoryRepo(existing)
+			val destStore = newStore()
+			val oldRoot = destStore.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+			val oldCa = destStore.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA)
+
+			val error = import(archiveUseCase(destRepo, destStore)).shouldBeLeft()
+
+			error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+				LocalizableText.of(MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST)
+			error.message shouldBe "Configuration archive is missing its trust manifest (trust-manifest.json); " +
+				"it is damaged or was not written by OmniSign"
+			destRepo.getCurrentConfig() shouldBe existing
+			trusted(destStore, TrustScope.Global) shouldBe listOf(oldRoot to TrustedCertificateType.CA)
+			trusted(destStore, p1) shouldBe listOf(oldCa to TrustedCertificateType.CA)
+		}
+
+		withClue("full") { refusesKeepingAll { it.importApp(full) } }
+		withClue("global") { refusesKeepingAll { it.importGlobal(global) } }
+		withClue("profile") { refusesKeepingAll { it.importProfile(profile) } }
 	}
 })

@@ -150,6 +150,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun archiveCorruptManifest(details: String? = null): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST), details)
 
+		/**
+		 * The configuration archive holds no trust manifest, which every export writes, so it cannot say
+		 * which trusted certificates it carries.
+		 */
+		fun archiveMissingManifest(): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST))
+
 		/** The configuration archive could not be read. */
 		fun archiveUnreadable(details: String? = null): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_UNREADABLE), details)
@@ -209,6 +216,33 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 					shownInMessage(field),
 					shownInMessage(text),
 				)
+			)
+
+		/**
+		 * A trusted certificate that the global settings being imported carry inline cannot be read, for
+		 * the reason [details] gives: its value is not Base64, it holds no certificate, or it is not the
+		 * certificate whose fingerprint its reference pins.
+		 */
+		fun trustedCertificateUnreadable(details: String, cause: Throwable? = null): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE), details, cause)
+
+		/**
+		 * A trusted certificate that profile [profileName], being imported, carries inline cannot be read,
+		 * for the reason [details] gives, as [trustedCertificateUnreadable] describes. The name comes from
+		 * the document being imported, so the message shows it as [shownInMessage] writes it.
+		 */
+		fun profileTrustedCertificateUnreadable(
+			profileName: String,
+			details: String,
+			cause: Throwable? = null,
+		): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(
+					MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE,
+					shownInMessage(profileName),
+				),
+				details,
+				cause,
 			)
 
 		/** No profile named [profileName] exists. */

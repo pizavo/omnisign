@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
+import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.ByteArrayInputStream
@@ -35,10 +36,12 @@ import java.util.zip.ZipOutputStream
  *   [TrustStore.add] per reference.
  *
  * An archive is always emitted, even when no certificate is referenced, so the outer container is a
- * stable contract. On import the certificate bytes are re-added through [TrustStore.add], whose
- * content-addressed dedup absorbs anything already present. Entries are sorted and given a fixed
- * timestamp, so two exports of identical state that the same JDK writes are byte-for-byte identical,
- * whatever the machine's time zone.
+ * stable contract, and an import refuses one without the manifest, as [readManifest] explains. On
+ * import the certificate bytes are re-added through [TrustStore.add], whose content-addressed dedup
+ * absorbs anything already present, and the certificates the imported scopes held besides are then
+ * removed, so that an import replaces their trust, as [keepOnly] describes.
+ * Entries are sorted and given a fixed timestamp, so two exports of identical state that the same JDK
+ * writes are byte-for-byte identical, whatever the machine's time zone.
  *
  * This wraps the platform-agnostic [ExportImportConfigUseCase] (config text only) with the
  * JVM-only ZIP and trust-store handling.
@@ -65,11 +68,15 @@ class ConfigArchiveUseCase(
 	/**
 	 * Export the full application configuration (global + every profile) and the trust material of
 	 * all of their scopes as an archive.
+	 *
+	 * A profile's scopes are those [ownedProfileScopeNames] gives: that of its key and that of its
+	 * name, which differ for a profile kept under another key than its name. Both are listed, so that
+	 * [importApp], which replaces the trust of every scope, keeps both.
 	 */
 	suspend fun exportApp(format: ConfigFormat): OperationResult<ByteArray> {
 		val configText = exportImport.exportApp(format).getOrElse { return it.left() }
 		val scopes = listOf(TrustScope.Global) +
-			configRepository.getCurrentConfig().profiles.keys.map { TrustScope.Profile(it) }
+			configRepository.getCurrentConfig().profiles.ownedProfileScopeNames().map { TrustScope.Profile(it) }
 		return buildArchive(format, configText, scopes)
 	}
 
@@ -96,49 +103,62 @@ class ConfigArchiveUseCase(
 	}
 
 	/**
-	 * Import a full-application archive: replace the configuration, then restore every scope's
-	 * trust references into the [TrustStore].
+	 * Import a full-application archive: replace the configuration, then replace the trust of every
+	 * scope with the archive's.
+	 *
+	 * The archive's certificates are restored into the [TrustStore], and then every certificate the
+	 * store holds that neither the archive nor the configuration put there, as a certificate it
+	 * carries inline, is removed, as [keepOnly] describes.
 	 *
 	 * The archive is checked before anything is changed. One that holds the global settings or a
 	 * profile instead of a full configuration, or no configuration, is refused, because
-	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one whose manifest
-	 * or a certificate it lists cannot be read, as [readTrust] checks first. Only a failure to store
-	 * a certificate, or to drop the trust scope of a profile the import leaves out, as
-	 * [ExportImportConfigUseCase.importApp] does, can leave the import half done, with the
-	 * configuration already saved.
+	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one that holds no
+	 * manifest, or whose manifest or a certificate it lists cannot be read, as [readTrust] checks
+	 * first. Only a failure to store
+	 * a certificate, to drop the trust scope of a profile the import leaves out, as
+	 * [ExportImportConfigUseCase.importApp] does, or to remove a certificate the archive replaces can
+	 * leave the import half done, with the configuration already saved; the certificates the store
+	 * held are removed last, so such a failure leaves them beside those the import restored.
 	 */
 	suspend fun importApp(archive: ByteArray): OperationResult<Unit> {
 		val entries = readZip(archive).getOrElse { return it.left() }
 		val (configText, format) = readConfigEntry(entries).getOrElse { return it.left() }
 		val certificates = readTrust(entries) { true }.getOrElse { return it.left() }
-		exportImport.importApp(configText, format).getOrElse { return it.left() }
-		return restoreTrust(certificates) { parseScope(it) }
+		val moved = exportImport.importAppMovingTrust(configText, format).getOrElse { return it.left() }
+		val restored = restoreTrust(certificates) { parseScope(it) }.getOrElse { return it.left() }
+		val scopes = trustStore.scopes().getOrElse { return it.left() }
+		return keepOnly(scopes, moved + restored)
 	}
 
 	/**
-	 * Import a global archive: replace the global section, then restore the global trust scope.
+	 * Import a global archive: replace the global section, then replace the trust of the global
+	 * scope with the archive's, as [importApp] replaces that of every scope.
 	 *
 	 * Only the manifest's global entries are restored; a profile's certificates belong to an import
-	 * of that profile. The archive is checked before anything is changed, as [importApp] describes,
-	 * and one that holds a full configuration or a profile instead of the global settings is refused.
+	 * of that profile, and the profiles' scopes are left as they are. The archive is checked before
+	 * anything is changed, as [importApp] describes, and one that holds a full configuration or a
+	 * profile instead of the global settings is refused.
 	 */
 	suspend fun importGlobal(archive: ByteArray): OperationResult<Unit> {
 		val entries = readZip(archive).getOrElse { return it.left() }
 		val (configText, format) = readConfigEntry(entries).getOrElse { return it.left() }
 		val certificates = readTrust(entries) { it == GLOBAL_SCOPE }.getOrElse { return it.left() }
-		exportImport.importGlobal(configText, format).getOrElse { return it.left() }
-		return restoreTrust(certificates) { TrustScope.Global }
+		val moved = exportImport.importGlobalMovingTrust(configText, format).getOrElse { return it.left() }
+		val restored = restoreTrust(certificates) { TrustScope.Global }.getOrElse { return it.left() }
+		return keepOnly(listOf(TrustScope.Global), moved + restored)
 	}
 
 	/**
 	 * Import a profile archive: upsert the profile (optionally renamed via [overrideName]), then
-	 * restore the archive's trust references into the imported profile's scope.
+	 * replace the trust of the scope of the name it is saved under with the archive's, as
+	 * [importApp] replaces that of every scope.
 	 *
 	 * Only the manifest's entries for the profile the archive's configuration holds are restored,
 	 * found by the name that configuration gives it, not by [overrideName]; the global certificates
 	 * belong to an import of the global settings, and another profile's to an import of that
-	 * profile. The archive is checked before anything is changed, as [importApp] describes, and one
-	 * that holds a full configuration or the global settings instead of a profile is refused.
+	 * profile, so their scopes are left as they are. The archive is checked before anything is
+	 * changed, as [importApp] describes, and one that holds a full configuration or the global
+	 * settings instead of a profile is refused.
 	 *
 	 * @return The name the profile was saved under.
 	 */
@@ -148,8 +168,11 @@ class ConfigArchiveUseCase(
 		val profile = exportImport.readProfile(configText, format).getOrElse { return it.left() }
 		val ownScope = scopeKey(TrustScope.Profile(profile.name))
 		val certificates = readTrust(entries) { it == ownScope }.getOrElse { return it.left() }
-		val savedName = exportImport.saveProfile(profile, overrideName).getOrElse { return it.left() }
-		restoreTrust(certificates) { TrustScope.Profile(savedName) }.getOrElse { return it.left() }
+		val (savedName, moved) = exportImport.saveProfileMovingTrust(profile, overrideName)
+			.getOrElse { return it.left() }
+		val scope = TrustScope.Profile(savedName)
+		val restored = restoreTrust(certificates) { scope }.getOrElse { return it.left() }
+		keepOnly(listOf(scope), moved + restored).getOrElse { return it.left() }
 		return savedName.right()
 	}
 
@@ -193,8 +216,8 @@ class ConfigArchiveUseCase(
 
 	/**
 	 * The certificates the manifest lists under the scope keys [accept] takes, each checked to be in
-	 * the archive and to parse, so that an archive whose trust material is broken is refused before an
-	 * import changes anything.
+	 * the archive and to parse, so that an archive whose trust material is missing or broken is refused
+	 * before an import changes anything.
 	 */
 	private suspend fun readTrust(
 		entries: Map<String, ByteArray>,
@@ -211,14 +234,42 @@ class ConfigArchiveUseCase(
 
 	/**
 	 * Re-add [certificates] to the [TrustStore], each into the scope [scopeOf] maps its scope key to.
+	 *
+	 * @return The scope and the fingerprint the store gives each certificate, or the error of the first
+	 *   the store did not take, with those before it restored.
 	 */
 	private suspend fun restoreTrust(
 		certificates: List<ArchivedCertificate>,
 		scopeOf: (String) -> TrustScope,
-	): OperationResult<Unit> {
+	): OperationResult<Set<Pair<TrustScope, String>>> {
+		val restored = mutableSetOf<Pair<TrustScope, String>>()
 		for (certificate in certificates) {
-			trustStore.add(scopeOf(certificate.scopeKey), certificate.der, certificate.type, source = ARCHIVE_SOURCE)
+			val scope = scopeOf(certificate.scopeKey)
+			val stored = trustStore.add(scope, certificate.der, certificate.type, source = ARCHIVE_SOURCE)
 				.getOrElse { return it.left() }
+			restored += scope to stored.fingerprint
+		}
+		return restored.right()
+	}
+
+	/**
+	 * Remove from each of [scopes] every certificate that [kept] does not pair with it, so that the
+	 * certificates an import put there replace those the scope held.
+	 *
+	 * An import calls it last, once the configuration is saved and every certificate restored, so that
+	 * a failure before it leaves the certificates the scopes held beside the new ones instead of losing
+	 * them. A failure while it removes them returns the error, with those before it removed.
+	 */
+	private suspend fun keepOnly(
+		scopes: Collection<TrustScope>,
+		kept: Set<Pair<TrustScope, String>>,
+	): OperationResult<Unit> {
+		for (scope in scopes) {
+			val replaced = trustStore.list(scope).getOrElse { return it.left() }
+				.filter { (scope to it.fingerprint) !in kept }
+			for (certificate in replaced) {
+				trustStore.remove(scope, certificate.fingerprint).getOrElse { return it.left() }
+			}
 		}
 		return Unit.right()
 	}
@@ -235,10 +286,15 @@ class ConfigArchiveUseCase(
 	}
 
 	/**
-	 * Parse [MANIFEST_ENTRY] from [entries], treating its absence as an empty manifest.
+	 * Parse [MANIFEST_ENTRY] from [entries].
+	 *
+	 * An archive without it is refused rather than read as one that holds no certificates. Every
+	 * export writes it, an empty one when no certificate is trusted, so it is missing only from an
+	 * archive that is damaged or that OmniSign did not write, and an import, which replaces the trust
+	 * of what it imports, would otherwise remove every certificate there.
 	 */
 	private fun readManifest(entries: Map<String, ByteArray>): OperationResult<TrustArchiveManifest> {
-		val bytes = entries[MANIFEST_ENTRY] ?: return TrustArchiveManifest().right()
+		val bytes = entries[MANIFEST_ENTRY] ?: return ConfigurationError.archiveMissingManifest().left()
 		return try {
 			json.decodeFromString(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
 		} catch (e: SerializationException) {

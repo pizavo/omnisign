@@ -226,6 +226,9 @@ internal object EnglishMessages {
 			"Configuration archive has an unrecognized config format: %1\$s"
 		MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST ->
 			"Configuration archive has a corrupt trust manifest"
+		MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST ->
+			"Configuration archive is missing its trust manifest (trust-manifest.json); " +
+				"it is damaged or was not written by OmniSign"
 		MessageKey.CONFIG_ARCHIVE_UNREADABLE ->
 			"Could not read the configuration archive"
 		MessageKey.CONFIG_CANNOT_DISABLE_DEFAULT_HASH ->
@@ -250,6 +253,10 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_PROFILE_ALGORITHM_DATE_INVALID ->
 			"The algorithm constraint %2\$s of profile '%1\$s' holds '%3\$s', which is not a date " +
 				"in the form YYYY-MM-DD, such as 2027-12-31"
+		MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"A trusted certificate in the global settings cannot be read"
+		MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"A trusted certificate in profile '%1\$s' cannot be read"
 		MessageKey.CONFIG_PROFILE_NOT_FOUND ->
 			"Profile '%1\$s' does not exist"
 		MessageKey.CONFIG_PROFILE_EXISTS ->

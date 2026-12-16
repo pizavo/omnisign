@@ -295,6 +295,9 @@ enum class MessageKey {
 	/** The configuration archive's trust manifest could not be parsed. */
 	CONFIG_ARCHIVE_CORRUPT_MANIFEST,
 
+	/** The configuration archive holds no trust manifest. */
+	CONFIG_ARCHIVE_MISSING_MANIFEST,
+
 	/** The configuration archive could not be read. */
 	CONFIG_ARCHIVE_UNREADABLE,
 
@@ -321,6 +324,12 @@ enum class MessageKey {
 
 	/** A date of a profile's algorithm constraints is not in the form YYYY-MM-DD (args: profile name, field, text). */
 	CONFIG_PROFILE_ALGORITHM_DATE_INVALID,
+
+	/** A trusted certificate the imported global settings carry inline cannot be read. */
+	CONFIG_TRUSTED_CERTIFICATE_UNREADABLE,
+
+	/** A trusted certificate an imported profile carries inline cannot be read (arg: profile name). */
+	CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE,
 
 	/** No profile with the requested name exists (arg: profile name). */
 	CONFIG_PROFILE_NOT_FOUND,

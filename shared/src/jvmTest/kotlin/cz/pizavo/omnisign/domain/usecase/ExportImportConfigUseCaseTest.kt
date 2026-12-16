@@ -3,10 +3,13 @@ package cz.pizavo.omnisign.domain.usecase
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
+import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -16,17 +19,22 @@ import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.maps.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -34,6 +42,16 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
+import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import java.math.BigInteger
+import java.security.KeyPairGenerator
+import java.util.Date
+import kotlin.io.encoding.Base64
+import kotlin.io.path.createTempDirectory
+import kotlin.time.Instant
 
 /**
  * Verifies [ExportImportConfigUseCase] delegation to [ConfigSerializerRegistry],
@@ -41,10 +59,17 @@ import io.mockk.slot
  * default or override it carries is among the algorithms the same layer disables, or when it holds an
  * algorithm constraint date that is not in the form `YYYY-MM-DD`. An import that adds a
  * profile drops every trust scope no profile owns before it saves, one that drops a profile drops its
- * scope once it has saved, and one that keeps the stored profiles leaves the trust store alone. An
+ * scope once it has saved, returning the error when it cannot, and one that keeps the stored profiles
+ * leaves the trust store alone. An
  * import that cannot read the stored configuration drops no scope. A profile stored under a key other
  * than its name keeps both scopes, whether a whole configuration or another profile is imported, and one
  * that an import renames does not inherit a leftover scope of its new name.
+ *
+ * The certificates an imported configuration carries inline, among them those of an export made before
+ * the trust store, end up in the trust store, in the global scope or the scope of their profile's name,
+ * and the configuration is saved without them, keeping the references with only a path or with nothing.
+ * One that cannot be read, or that is not the certificate its reference pins, fails the import before
+ * anything changes, and one the store does not take leaves the configuration unsaved.
  */
 class ExportImportConfigUseCaseTest : FunSpec({
 	
@@ -448,6 +473,22 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { store.clearProfileScope(any()) }
 	}
 
+	test("importApp returns the error of dropping the trust scope of a profile it leaves out, with the configuration saved") {
+		val repository: ConfigRepository = mockk()
+		val failure = TrustStoreError.operationFailed(details = "index not writable")
+		val store = storeWithScopes("p1", "p2")
+		coEvery { store.clearProfileScope("p2") } returns failure.left()
+		coEvery { repository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("p1" to baseProfile, "p2" to baseProfile.copy(name = "p2"))).right()
+		coEvery { repository.saveConfig(any()) } returns Unit.right()
+		val serialized = jsonSerializer.serializeApp(baseConfig).shouldBeRight()
+
+		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 1) { repository.saveConfig(match { "p2" !in it.profiles }) }
+	}
+
 	test("importProfile under a new name drops every trust scope no profile owns before it saves, and under a stored name leaves the trust store alone") {
 		val repository: ConfigRepository = mockk()
 		val store = storeWithScopes("p1", "imported", "gone")
@@ -552,5 +593,233 @@ class ExportImportConfigUseCaseTest : FunSpec({
 			store.clearProfileScope("Work")
 		}
 		coVerify(exactly = 0) { store.clearProfileScope("work") }
+	}
+
+	val trustRoot = tempdir().toPath()
+
+	/** A trust store of its own, in a new directory. */
+	fun newStore() = FileTrustStore(createTempDirectory(trustRoot, "import-test"))
+
+	/** The DER bytes of a new self-signed certificate whose common name is [cn]. */
+	fun selfSignedDer(cn: String): ByteArray {
+		val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+		val name = X500Name("CN=$cn,O=OmniSign Test")
+		val now = System.currentTimeMillis()
+		val builder = JcaX509v3CertificateBuilder(
+			name,
+			BigInteger.valueOf(now),
+			Date(now - 1000L),
+			Date(now + 365L * 24 * 60 * 60 * 1000),
+			name,
+			keyPair.public,
+		)
+		val signer = JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.private)
+		return JcaX509CertificateConverter().getCertificate(builder.build(signer)).encoded
+	}
+
+	/** The fingerprint the trust store gives the certificate [der]. */
+	suspend fun fingerprintOf(der: ByteArray): String = newStore().inspect(der).shouldBeRight().fingerprint
+
+	/** The fingerprints and trust roles of the certificates [scope] of [store] trusts, in the order it lists them. */
+	suspend fun trusted(store: TrustStore, scope: TrustScope): List<Pair<String, TrustedCertificateType>> =
+		store.list(scope).shouldBeRight().map { it.fingerprint to it.type }
+
+	/** A reference that carries the certificate [der] inline, as [type], pinned to [fingerprint] when it is given. */
+	fun inlineRef(der: ByteArray, type: TrustedCertificateType, fingerprint: String? = null) =
+		TrustedCertificateRef(inline = Base64.Default.encode(der), type = type, fingerprint = fingerprint)
+
+	/** Validation settings that trust [refs]. */
+	fun trusting(vararg refs: TrustedCertificateRef) = ValidationConfig(trustedCertificates = refs.toList())
+
+	/** The JSON that exports [global]. */
+	fun globalJson(global: GlobalConfig): String = jsonSerializer.serializeGlobal(global).shouldBeRight()
+
+	/** The JSON that exports [config]. */
+	fun appJson(config: AppConfig): String = jsonSerializer.serializeApp(config).shouldBeRight()
+
+	/** The JSON that exports [profile]. */
+	fun profileJson(profile: ProfileConfig): String = jsonSerializer.serializeProfile(profile).shouldBeRight()
+
+	test("importGlobal of global settings exported before the trust store moves their certificates into the global scope and saves the settings without them") {
+		val repository: ConfigRepository = mockk()
+		val store = newStore()
+		val saved = slot<AppConfig>()
+		coEvery { repository.getCurrentConfig() } returns baseConfig
+		coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+		val root = selfSignedDer("Internal Root")
+		val tsa = selfSignedDer("Internal TSA")
+		val exported = """
+			{
+			  "defaultHashAlgorithm" : "SHA256",
+			  "validation" : {
+			    "trustedCertificates" : [ {
+			      "name" : "Internal Root",
+			      "type" : "CA",
+			      "certificateBase64" : "${Base64.Default.encode(root)}",
+			      "subjectDN" : "CN=Internal Root,O=OmniSign Test"
+			    }, {
+			      "name" : "Internal TSA",
+			      "type" : "TSA",
+			      "certificateBase64" : "${Base64.Default.encode(tsa)}",
+			      "subjectDN" : "CN=Internal TSA,O=OmniSign Test"
+			    } ]
+			  }
+			}
+		""".trimIndent()
+
+		ExportImportConfigUseCase(repository, registry, store).importGlobal(exported, ConfigFormat.JSON).shouldBeRight()
+
+		trusted(store, TrustScope.Global) shouldBe listOf(
+			fingerprintOf(root) to TrustedCertificateType.CA,
+			fingerprintOf(tsa) to TrustedCertificateType.TSA,
+		)
+		saved.captured.global.validation.trustedCertificates.shouldBeEmpty()
+		saved.captured.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA256
+		saved.captured.profiles shouldBe baseConfig.profiles
+	}
+
+	test("importApp moves the global settings' inline certificates into the global scope and a new profile's into the scope of its name, keeping the references with only a path or with nothing") {
+		val repository: ConfigRepository = mockk()
+		val store = newStore()
+		val saved = slot<AppConfig>()
+		coEvery { repository.loadConfig() } returns AppConfig().right()
+		coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+		val root = selfSignedDer("Root")
+		val tsa = selfSignedDer("Profile TSA")
+		val pathOnly = TrustedCertificateRef(path = "certs/root.pem", type = TrustedCertificateType.CA)
+		val nothing = TrustedCertificateRef(type = TrustedCertificateType.ANY)
+		val imported = AppConfig(
+			global = GlobalConfig(
+				validation = trusting(inlineRef(root, TrustedCertificateType.CA, fingerprintOf(root)), pathOnly),
+			),
+			profiles = mapOf(
+				"work" to ProfileConfig(
+					name = "Work",
+					validation = trusting(nothing, inlineRef(tsa, TrustedCertificateType.TSA)),
+				),
+			),
+		)
+		val serialized = appJson(imported)
+
+		ExportImportConfigUseCase(repository, registry, store).importApp(serialized, ConfigFormat.JSON).shouldBeRight()
+
+		trusted(store, TrustScope.Global) shouldBe listOf(fingerprintOf(root) to TrustedCertificateType.CA)
+		trusted(store, TrustScope.Profile("Work")) shouldBe listOf(fingerprintOf(tsa) to TrustedCertificateType.TSA)
+		trusted(store, TrustScope.Profile("work")).shouldBeEmpty()
+		saved.captured.global.validation.trustedCertificates shouldBe listOf(pathOnly)
+		saved.captured.profiles.getValue("work").validation?.trustedCertificates shouldBe listOf(nothing)
+	}
+
+	test("importProfile reads an inline certificate broken into lines, with spaces and without its padding, into the scope of the name it saves the profile under") {
+		val repository: ConfigRepository = mockk()
+		val store = newStore()
+		val saved = slot<AppConfig>()
+		coEvery { repository.loadConfig() } returns baseConfig.right()
+		coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+		val der = listOf("Wrapped", "Wrapped2").map { selfSignedDer(it) }.first { it.size % 3 != 0 }
+		val encoded = Base64.Default.encode(der)
+		encoded shouldEndWith "="
+		val wrapped = encoded.trimEnd('=').chunked(64).joinToString("\n ", prefix = " ", postfix = "\n")
+		val profile = ProfileConfig(
+			name = "imported",
+			validation = trusting(TrustedCertificateRef(inline = wrapped, type = TrustedCertificateType.ANY)),
+		)
+		val serialized = profileJson(profile)
+
+		ExportImportConfigUseCase(repository, registry, store)
+			.importProfile(serialized, ConfigFormat.JSON, overrideName = "renamed").shouldBeRight() shouldBe "renamed"
+
+		trusted(store, TrustScope.Profile("renamed")) shouldBe listOf(fingerprintOf(der) to TrustedCertificateType.ANY)
+		trusted(store, TrustScope.Profile("imported")).shouldBeEmpty()
+		saved.captured.profiles.getValue("renamed").validation?.trustedCertificates shouldBe emptyList()
+		saved.captured.profiles.getValue("p1") shouldBe baseProfile
+	}
+
+	test("each import refuses an inline certificate that is not Base64, holds no certificate or is not the one its reference pins, naming it, and changes nothing") {
+		val readable = selfSignedDer("Readable")
+		val pinned = selfSignedDer("Pinned")
+		val other = selfSignedDer("Other")
+		val notBase64 = TrustedCertificateRef(inline = "MIIB*not+Base64", type = TrustedCertificateType.CA)
+		val notCertificate = TrustedCertificateRef(
+			inline = Base64.Default.encode("not a certificate".encodeToByteArray()),
+			type = TrustedCertificateType.CA,
+		)
+		val wronglyPinned = inlineRef(pinned, TrustedCertificateType.CA, fingerprintOf(other))
+		val cases = mapOf(
+			notBase64 to "Trusted certificate 2 is not Base64, even with its line breaks and spaces ignored",
+			notCertificate to "Trusted certificate 2 holds no certificate that can be read",
+			wronglyPinned to "Trusted certificate 2 has the fingerprint ${fingerprintOf(pinned)}, not the one it pins",
+		)
+		val addedScope = TrustScope.Profile("added")
+		val profileUnreadable = LocalizableText.of(MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE, "added")
+
+		for ((broken, details) in cases) {
+			withClue(details) {
+				val repository: ConfigRepository = mockk()
+				val store = newStore()
+				val leftoverDer = selfSignedDer("Leftover")
+				val leftover = store.add(addedScope, leftoverDer, TrustedCertificateType.CA).shouldBeRight()
+				coEvery { repository.loadConfig() } returns baseConfig.right()
+				coEvery { repository.getCurrentConfig() } returns baseConfig
+				coEvery { repository.saveConfig(any()) } returns Unit.right()
+				val refs = trusting(inlineRef(readable, TrustedCertificateType.CA), broken)
+				val imports = ExportImportConfigUseCase(repository, registry, store)
+				val added = ProfileConfig(name = "added", validation = refs)
+				val withAdded = baseConfig.copy(profiles = baseConfig.profiles + ("added" to added))
+
+				val withGlobal = withAdded.copy(global = GlobalConfig(validation = refs))
+
+				val global = imports.importGlobal(globalJson(GlobalConfig(validation = refs)), ConfigFormat.JSON)
+				val appGlobal = imports.importApp(appJson(withGlobal), ConfigFormat.JSON)
+				val app = imports.importApp(appJson(withAdded), ConfigFormat.JSON)
+				val profile = imports.importProfile(profileJson(added), ConfigFormat.JSON)
+
+				for (error in listOf(global.shouldBeLeft(), appGlobal.shouldBeLeft())) {
+					error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+					error.text shouldBe LocalizableText.of(MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE)
+					error.details shouldBe details
+				}
+				for (error in listOf(app.shouldBeLeft(), profile.shouldBeLeft())) {
+					error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+					error.text shouldBe profileUnreadable
+					error.details shouldBe details
+				}
+				coVerify(exactly = 0) { repository.saveConfig(any()) }
+				store.scopes().shouldBeRight() shouldBe setOf(addedScope)
+				store.list(addedScope).shouldBeRight() shouldBe listOf(leftover)
+			}
+		}
+	}
+
+	test("each import saves nothing when the trust store does not take a certificate the configuration carries inline") {
+		val repository: ConfigRepository = mockk()
+		val failure = TrustStoreError.storageFailed(details = "disk full")
+		val der = selfSignedDer("Refused")
+		val store: TrustStore = mockk {
+			every { readOnly } returns false
+			coEvery { scopes() } returns emptySet<TrustScope>().right()
+			coEvery { inspect(any()) } returns TrustedCertificate(
+				fingerprint = "sha256-refused",
+				subjectDN = "CN=Refused",
+				notBefore = Instant.fromEpochMilliseconds(0),
+				notAfter = Instant.fromEpochMilliseconds(1),
+				type = TrustedCertificateType.ANY,
+			).right()
+			coEvery { add(any(), any(), any(), any()) } returns failure.left()
+		}
+		coEvery { repository.loadConfig() } returns baseConfig.right()
+		coEvery { repository.getCurrentConfig() } returns baseConfig
+		val refs = trusting(inlineRef(der, TrustedCertificateType.TSA))
+		val imports = ExportImportConfigUseCase(repository, registry, store)
+
+		imports.importGlobal(globalJson(GlobalConfig(validation = refs)), ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe failure
+		imports.importApp(appJson(AppConfig(global = GlobalConfig(validation = refs))), ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe failure
+		imports.importProfile(profileJson(baseProfile.copy(validation = refs)), ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 3) { store.add(any(), match { it.contentEquals(der) }, TrustedCertificateType.TSA, "inline") }
+		coVerify(exactly = 0) { repository.saveConfig(any()) }
 	}
 })

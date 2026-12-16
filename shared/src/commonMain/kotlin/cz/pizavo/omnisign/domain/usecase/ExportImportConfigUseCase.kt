@@ -4,19 +4,26 @@ import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.disabledDefaultError
 import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
 import cz.pizavo.omnisign.domain.model.config.invalidAlgorithmDateError
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.port.ConfigSerializer
 import cz.pizavo.omnisign.domain.port.ConfigSerializerRegistry
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.clearOrphanedProfileScopes
 import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
+import kotlin.io.encoding.Base64
 
 /**
  * Use case for exporting and importing application and profile configurations
@@ -29,6 +36,13 @@ import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
  * does: a profile's directly trusted certificates are kept under a scope keyed by its name alone, so
  * every scope no profile owns is dropped before a profile of a new name is saved, and again once a
  * profile is gone, as [clearOrphanedProfileScopes] describes.
+ *
+ * The certificates the imported configuration carries inline, in the [TrustedCertificateRef.inline]
+ * of a trusted certificate reference, are moved into the [TrustStore], as [inlineCertificates] and
+ * [storeInline] describe. An export made before the trust store kept each trusted certificate in the
+ * configuration that way, under the name `certificateBase64`, which the serializers read as
+ * [TrustedCertificateRef.inline]. The desktop app and the CLI read trust from the store alone, so a
+ * certificate left in the configuration would be saved there but trusted nowhere.
  *
  * @param configRepository Store of the configuration that is exported and imported.
  * @param serializerRegistry Serializers of the supported text formats.
@@ -72,11 +86,33 @@ class ExportImportConfigUseCase(
 	 * configuration last read, or on the defaults, with no profiles, when none was read, as in a fresh
 	 * CLI process, and every stored profile's scope would then look orphaned.
 	 *
+	 * The certificates the configuration carries inline are moved into the [TrustStore]: those of the
+	 * global settings into the global scope, and those of a profile into the scope of its name, by
+	 * which signing and validation look its trust up. Each is read before anything is changed, and one
+	 * that cannot be read fails the import, as [inlineCertificates] describes. They are stored after the
+	 * scopes no profile owns are dropped, and the configuration is saved without them once they are; a
+	 * failure to store one leaves the configuration as it was, with the certificates before it stored.
+	 *
 	 * @param text Serialized configuration text.
 	 * @param format Format of the supplied text.
 	 * @return Unit on success or an error.
 	 */
-	suspend fun importApp(text: String, format: ConfigFormat): OperationResult<Unit> {
+	suspend fun importApp(text: String, format: ConfigFormat): OperationResult<Unit> =
+		importAppMovingTrust(text, format).map { }
+
+	/**
+	 * Import and replace the entire application configuration from serialized text, as [importApp]
+	 * does, for an archive import, which then replaces the trust of every scope.
+	 *
+	 * @param text Serialized configuration text.
+	 * @param format Format of the supplied text.
+	 * @return The scope and the fingerprint of each certificate the configuration carried inline and the
+	 *   import moved into the [TrustStore], which such an import keeps; or an error.
+	 */
+	internal suspend fun importAppMovingTrust(
+		text: String,
+		format: ConfigFormat,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
 		val config = serializer.deserializeApp(text).getOrElse { return it.left() }
@@ -84,14 +120,22 @@ class ExportImportConfigUseCase(
 		config.profiles.values.firstNotNullOfOrNull { it.disabledOverrideError() }?.let { return it.left() }
 		config.global.invalidAlgorithmDateError()?.let { return it.left() }
 		config.profiles.values.firstNotNullOfOrNull { it.invalidAlgorithmDateError() }?.let { return it.left() }
+		val inline = inlineCertificates(config).getOrElse { return it.left() }
 		val stored = configRepository.loadConfig().getOrElse { return it.left() }.profiles.ownedProfileScopeNames()
 		val imported = config.profiles.ownedProfileScopeNames()
 		if (!stored.containsAll(imported)) {
 			trustStore.clearOrphanedProfileScopes(stored).getOrElse { return it.left() }
 		}
-		configRepository.saveConfig(config).getOrElse { return it.left() }
-		if (imported.containsAll(stored)) return Unit.right()
-		return trustStore.clearOrphanedProfileScopes(imported)
+		val moved = storeInline(inline).getOrElse { return it.left() }
+		val withoutInline = config.copy(
+			global = config.global.withoutInline(),
+			profiles = config.profiles.mapValues { (_, profile) -> profile.withoutInline() },
+		)
+		configRepository.saveConfig(withoutInline).getOrElse { return it.left() }
+		if (!imported.containsAll(stored)) {
+			trustStore.clearOrphanedProfileScopes(imported).getOrElse { return it.left() }
+		}
+		return moved.right()
 	}
 	
 	/**
@@ -117,18 +161,41 @@ class ExportImportConfigUseCase(
 	 * [disabledDefaultError] describes, and one with an algorithm constraint date that is not in the
 	 * form `YYYY-MM-DD`, as [invalidAlgorithmDateError] describes.
 	 *
+	 * The certificates the global section carries inline are moved into the global scope of the
+	 * [TrustStore], as [importApp] describes: each is read before anything is changed, all are stored
+	 * before the section is saved without them, and a failure to store one leaves the configuration as
+	 * it was.
+	 *
 	 * @param text Serialized global configuration text.
 	 * @param format Format of the supplied text.
 	 * @return Unit on success or an error.
 	 */
-	suspend fun importGlobal(text: String, format: ConfigFormat): OperationResult<Unit> {
+	suspend fun importGlobal(text: String, format: ConfigFormat): OperationResult<Unit> =
+		importGlobalMovingTrust(text, format).map { }
+
+	/**
+	 * Import and replace the global configuration section from serialized text, as [importGlobal]
+	 * does, for an archive import, which then replaces the trust of the global scope.
+	 *
+	 * @param text Serialized global configuration text.
+	 * @param format Format of the supplied text.
+	 * @return The scope and the fingerprint of each certificate the global section carried inline and
+	 *   the import moved into the [TrustStore], which such an import keeps; or an error.
+	 */
+	internal suspend fun importGlobalMovingTrust(
+		text: String,
+		format: ConfigFormat,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
 		val global = serializer.deserializeGlobal(text).getOrElse { return it.left() }
 		global.disabledDefaultError()?.let { return it.left() }
 		global.invalidAlgorithmDateError()?.let { return it.left() }
+		val inline = inlineCertificates(TrustScope.Global, global.validation.trustedCertificates)
+			.getOrElse { return it.left() }
+		val moved = storeInline(inline).getOrElse { return it.left() }
 		val current = configRepository.getCurrentConfig()
-		return configRepository.saveConfig(current.copy(global = global))
+		return configRepository.saveConfig(current.copy(global = global.withoutInline())).map { moved }
 	}
 	
 	/**
@@ -156,7 +223,8 @@ class ExportImportConfigUseCase(
 	 * profile whose hash or encryption override is among the algorithms it disables, as
 	 * [disabledOverrideError] describes, or that has an algorithm constraint date that is not in the
 	 * form `YYYY-MM-DD`, as [invalidAlgorithmDateError] describes; the error names the profile as it
-	 * would have been saved.
+	 * would have been saved. The certificates the profile carries inline are moved into the trust
+	 * store, as [saveProfile] describes.
 	 *
 	 * @param text Serialized profile text.
 	 * @param format Format of the supplied text.
@@ -200,23 +268,162 @@ class ExportImportConfigUseCase(
 	 * nothing is saved. The stored profiles are read with [ConfigRepository.loadConfig], so a stored
 	 * configuration that cannot be read fails the import before any scope is dropped.
 	 *
+	 * The certificates the profile carries inline are moved into the scope of the name it is saved
+	 * under, as [importApp] describes: each is read before anything is changed, all are stored after
+	 * the scopes no profile owns are dropped and before the profile is saved without them, and a
+	 * failure to store one leaves the configuration as it was.
+	 *
 	 * @param profile The profile [readProfile] read.
 	 * @param overrideName Optional name to use instead of the profile's own.
 	 * @return The name under which the profile was saved, or an error.
 	 */
-	suspend fun saveProfile(profile: ProfileConfig, overrideName: String? = null): OperationResult<String> {
+	suspend fun saveProfile(profile: ProfileConfig, overrideName: String? = null): OperationResult<String> =
+		saveProfileMovingTrust(profile, overrideName).map { (savedName, _) -> savedName }
+
+	/**
+	 * Upsert [profile] into the stored configuration, renamed to [overrideName] when it is given, as
+	 * [saveProfile] does, for an archive import, which then replaces the trust of the scope of the name
+	 * it is saved under.
+	 *
+	 * @param profile The profile [readProfile] read.
+	 * @param overrideName Optional name to use instead of the profile's own.
+	 * @return The name under which the profile was saved, with the scope and the fingerprint of each
+	 *   certificate the profile carried inline and the import moved into the [TrustStore], which such an
+	 *   import keeps; or an error.
+	 */
+	internal suspend fun saveProfileMovingTrust(
+		profile: ProfileConfig,
+		overrideName: String?,
+	): OperationResult<Pair<String, Set<Pair<TrustScope, String>>>> {
 		val finalProfile = if (overrideName != null) profile.copy(name = overrideName) else profile
 		finalProfile.disabledOverrideError()?.let { return it.left() }
 		finalProfile.invalidAlgorithmDateError()?.let { return it.left() }
+		val inline = inlineCertificates(
+			TrustScope.Profile(finalProfile.name),
+			finalProfile.validation?.trustedCertificates.orEmpty(),
+		).getOrElse { return it.left() }
 		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		val owned = current.profiles.ownedProfileScopeNames()
 		if (finalProfile.name !in owned) {
 			trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
 		}
+		val moved = storeInline(inline).getOrElse { return it.left() }
 		val updated = current.copy(
-			profiles = current.profiles + (finalProfile.name to finalProfile)
+			profiles = current.profiles + (finalProfile.name to finalProfile.withoutInline())
 		)
-		return configRepository.saveConfig(updated).map { finalProfile.name }
+		return configRepository.saveConfig(updated).map { finalProfile.name to moved }
+	}
+
+	/**
+	 * The certificates [config] carries inline, as [inlineCertificates] reads those of one scope: the
+	 * global settings' for the global scope, and each profile's for the scope of its name.
+	 */
+	private suspend fun inlineCertificates(config: AppConfig): OperationResult<List<InlineCertificate>> {
+		val global = inlineCertificates(TrustScope.Global, config.global.validation.trustedCertificates)
+			.getOrElse { return it.left() }
+		val profiles = config.profiles.values.flatMap { profile ->
+			inlineCertificates(TrustScope.Profile(profile.name), profile.validation?.trustedCertificates.orEmpty())
+				.getOrElse { return it.left() }
+		}
+		return (global + profiles).right()
+	}
+
+	/**
+	 * The certificates [refs], the trusted certificate references of [scope] in a configuration being
+	 * imported, carry inline, each read before an import changes anything.
+	 *
+	 * The value is decoded as the server decodes the `inline` value of its signing policy: its line
+	 * breaks and spaces are ignored and its padding is optional. The bytes are then read with
+	 * [TrustStore.inspect], and when the reference pins a fingerprint, the certificate must have it. A
+	 * reference with no inline value, such as one with only a path, which the desktop app and the CLI
+	 * do not read, or one with nothing, as imports that lost the certificate saved it, is left out, so
+	 * that a configuration that holds one can still be restored.
+	 *
+	 * @return The certificates, in the order of [refs]; or, for the first that cannot be read, the error
+	 *   [unreadable] gives, naming its place in [refs] and why.
+	 */
+	private suspend fun inlineCertificates(
+		scope: TrustScope,
+		refs: List<TrustedCertificateRef>,
+	): OperationResult<List<InlineCertificate>> {
+		return refs.mapIndexedNotNull { index, ref ->
+			val inline = ref.inline?.takeUnless { it.isBlank() } ?: return@mapIndexedNotNull null
+			val entry = "Trusted certificate ${index + 1}"
+			val der = runCatching { INLINE_BASE64.decode(inline.filterNot { it.isWhitespace() }) }.getOrElse {
+				return unreadable(scope, "$entry is not Base64, even with its line breaks and spaces ignored").left()
+			}
+			val certificate = trustStore.inspect(der).getOrElse { error ->
+				return unreadable(scope, "$entry holds no certificate that can be read", error.cause).left()
+			}
+			val pinned = ref.fingerprint
+			val actual = certificate.fingerprint
+			if (pinned != null && pinned != actual) {
+				return unreadable(scope, "$entry has the fingerprint $actual, not the one it pins").left()
+			}
+			InlineCertificate(scope, der, ref.type)
+		}.right()
+	}
+
+	/**
+	 * Add [certificates] to the [TrustStore], each to its own scope with its own trust role, recording
+	 * [INLINE_SOURCE] as where it came from.
+	 *
+	 * @return The scope and the fingerprint the store gives each certificate once all are stored, or the
+	 *   error of the first the store did not take, with those before it stored.
+	 */
+	private suspend fun storeInline(
+		certificates: List<InlineCertificate>,
+	): OperationResult<Set<Pair<TrustScope, String>>> {
+		val stored = mutableSetOf<Pair<TrustScope, String>>()
+		for (certificate in certificates) {
+			val added = trustStore.add(certificate.scope, certificate.der, certificate.type, source = INLINE_SOURCE)
+				.getOrElse { return it.left() }
+			stored += certificate.scope to added.fingerprint
+		}
+		return stored.right()
+	}
+
+	/**
+	 * The error for a trusted certificate of [scope] that cannot be read, for the reason [details]
+	 * gives.
+	 */
+	private fun unreadable(scope: TrustScope, details: String, cause: Throwable? = null): ConfigurationError =
+		when (scope) {
+			TrustScope.Global -> ConfigurationError.trustedCertificateUnreadable(details, cause)
+			is TrustScope.Profile -> ConfigurationError.profileTrustedCertificateUnreadable(scope.name, details, cause)
+		}
+
+	/** These global settings without the trusted certificate references that carry a certificate inline. */
+	private fun GlobalConfig.withoutInline(): GlobalConfig = copy(validation = validation.withoutInline())
+
+	/** This profile without the trusted certificate references that carry a certificate inline. */
+	private fun ProfileConfig.withoutInline(): ProfileConfig = copy(validation = validation?.withoutInline())
+
+	/**
+	 * These validation settings without the trusted certificate references that carry a certificate
+	 * inline, which an import moves into the [TrustStore]; those with only a path, or with nothing, stay.
+	 */
+	private fun ValidationConfig.withoutInline(): ValidationConfig =
+		copy(trustedCertificates = trustedCertificates.filter { it.inline.isNullOrBlank() })
+
+	/**
+	 * A certificate a configuration being imported carries inline, decoded and read.
+	 *
+	 * @property scope The trust scope the certificate is stored in.
+	 * @property der The certificate's bytes.
+	 * @property type The trust role its reference grants.
+	 */
+	private class InlineCertificate(val scope: TrustScope, val der: ByteArray, val type: TrustedCertificateType)
+
+	private companion object {
+		/**
+		 * The decoder of a certificate carried inline, which, like the server's for the `inline` value
+		 * of its signing policy, accepts Base64 without its padding.
+		 */
+		val INLINE_BASE64 = Base64.Default.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)
+
+		/** Where the trust store records that a certificate came from: the inline value of a reference. */
+		const val INLINE_SOURCE = "inline"
 	}
 }
 
