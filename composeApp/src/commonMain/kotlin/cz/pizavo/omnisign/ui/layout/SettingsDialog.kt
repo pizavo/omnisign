@@ -107,8 +107,8 @@ private const val MaxTimeoutDigits = 9
  *   and date format are client-owned runtime UI preferences, not server config — and the Save button
  *   is hidden only while there are no pending changes, so those preferences remain savable. The
  *   trusted lists are said to be refreshed by the server, with no control to refresh them, and the
- *   Backup panel offers and describes the export alone. Used by the web target, whose configuration
- *   is server-owned.
+ *   Backup panel is named Export and offers and describes the export alone. Used by the web target,
+ *   whose configuration is server-owned.
  * @param trustedListsNotDownloaded The hosts of the trusted lists that the last refresh of their
  *   source could not download though it refreshed the source, such as member-state lists of the EU
  *   LOTL, which the Validation Policy panel names below the time of the last refresh.
@@ -183,6 +183,7 @@ fun SettingsDialog(
 					selected = selectedCategory,
 					onSelect = { selectedCategory = it },
 					visibleGroups = visibleGroups,
+					readOnly = readOnly,
 				)
 				
 				VerticalDivider()
@@ -260,12 +261,15 @@ private fun SettingsHeader(onClose: () -> Unit) {
  * @param visibleGroups Top-level groups to display. Categories whose group is not in this
  *   list are hidden from the navigation sidebar (e.g. [SettingsCategory.Appearance] on
  *   non-Linux platforms).
+ * @param readOnly Whether the configuration is the server's, as [SettingsDialog] takes it: the Backup
+ *   panel is then named for the export alone.
  */
 @Composable
 private fun SettingsNavPanel(
 	selected: SettingsCategory,
 	onSelect: (SettingsCategory) -> Unit,
 	visibleGroups: List<SettingsCategory> = SettingsCategory.groups,
+	readOnly: Boolean,
 ) {
 	var expandedGroups by remember {
 		mutableStateOf(setOf(visibleGroups.first()))
@@ -289,6 +293,7 @@ private fun SettingsNavPanel(
 				category = group,
 				isActive = isActive,
 				isExpanded = isExpanded,
+				readOnly = readOnly,
 				onClick = {
 					if (isExpanded && !isActive) {
 						expandedGroups = expandedGroups - group
@@ -313,6 +318,7 @@ private fun SettingsNavPanel(
 							category = child,
 							isSelected = selected == child,
 							onClick = { onSelect(child) },
+							readOnly = readOnly,
 						)
 					}
 				}
@@ -333,6 +339,7 @@ private fun SettingsNavPanel(
  * @param isActive Whether this group or one of its children is selected.
  * @param isExpanded Whether the group's children are currently visible.
  * @param onClick Callback invoked on click.
+ * @param readOnly Whether the configuration is the server's, which [SettingsCategory.label] names by.
  */
 @Composable
 private fun NavGroupItem(
@@ -340,6 +347,7 @@ private fun NavGroupItem(
 	isActive: Boolean,
 	isExpanded: Boolean,
 	onClick: () -> Unit,
+	readOnly: Boolean,
 ) {
 	val textColor = if (isActive) LumoTheme.colors.text else LumoTheme.colors.textSecondary
 	val chevronRotation = if (isExpanded) 0f else -90f
@@ -362,7 +370,7 @@ private fun NavGroupItem(
 			tint = textColor,
 		)
 		Text(
-			text = category.label(),
+			text = category.label(readOnly),
 			style = LumoTheme.typography.label1,
 			color = textColor,
 		)
@@ -378,12 +386,14 @@ private fun NavGroupItem(
  * @param category The leaf [SettingsCategory].
  * @param isSelected Whether this category is currently active.
  * @param onClick Callback invoked on click.
+ * @param readOnly Whether the configuration is the server's, which [SettingsCategory.label] names by.
  */
 @Composable
 private fun NavLeafItem(
 	category: SettingsCategory,
 	isSelected: Boolean,
 	onClick: () -> Unit,
+	readOnly: Boolean,
 ) {
 	val backgroundColor = if (isSelected) {
 		LumoTheme.colors.primary.copy(alpha = 0.15f)
@@ -403,7 +413,7 @@ private fun NavLeafItem(
 		verticalAlignment = Alignment.CenterVertically,
 	) {
 		Text(
-			text = category.label(),
+			text = category.label(readOnly),
 			style = LumoTheme.typography.body2,
 			color = textColor,
 		)
@@ -423,7 +433,8 @@ private fun NavLeafItem(
  * @param onBuildTl Called when the user clicks "Build Custom TL", with the function that adds a
  *   compiled list to the global trusted lists being edited, or `null` when unavailable.
  * @param readOnly Whether the configuration is the server's, as [SettingsDialog] takes it: the trusted
- *   lists are then said to be refreshed by the server, and the Backup panel offers the export alone.
+ *   lists are then said to be refreshed by the server, and the Backup panel is named for and offers the
+ *   export alone.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region panel.
  * @param dateFormat The active UI date format for the Language & Region panel.
  * @param onLanguageChange Called with the chosen language tag (`null` = system default).
@@ -466,7 +477,7 @@ private fun SettingsContentPanel(
 			Spacer(modifier = Modifier.height(8.dp))
 		}
 		
-		Text(text = category.label(), style = LumoTheme.typography.h3)
+		Text(text = category.label(readOnly), style = LumoTheme.typography.h3)
 		Spacer(modifier = Modifier.height(4.dp))
 		Text(
 			text = category.description(readOnly),

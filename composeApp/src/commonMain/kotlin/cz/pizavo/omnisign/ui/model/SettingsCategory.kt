@@ -89,9 +89,14 @@ enum class SettingsCategory(
     /** Direct child categories of this group. */
     val children: List<SettingsCategory> get() = entries.filter { it.parent == this }
 
-    /** Human-readable name displayed in the navigation sidebar, resolved in the current locale. */
+    /**
+     * Human-readable name displayed in the navigation sidebar, resolved in the current locale.
+     *
+     * @param readOnly Whether the configuration is the server's, which the web app shows read-only: the
+     *   Backup panel is then named for the export alone, as the web app has no import.
+     */
     @Composable
-    fun label(): String = when (this) {
+    fun label(readOnly: Boolean): String = when (this) {
         Signing -> stringResource(Res.string.settingscat_signing)
         SigningDefaults -> stringResource(Res.string.settingscat_defaults)
         DisabledAlgorithms -> stringResource(Res.string.settingscat_disabled_algorithms)
@@ -109,7 +114,11 @@ enum class SettingsCategory(
         Tokens -> stringResource(Res.string.settingscat_tokens)
         Pkcs11Libraries -> stringResource(Res.string.settingscat_pkcs11_libraries)
         Backup -> stringResource(Res.string.settingscat_backup)
-        ConfigBackup -> stringResource(Res.string.settingscat_config_backup)
+        ConfigBackup -> if (readOnly) {
+            stringResource(Res.string.settingscat_config_backup_server)
+        } else {
+            stringResource(Res.string.settingscat_config_backup)
+        }
         Appearance -> stringResource(Res.string.settingscat_appearance)
         WindowTitleBar -> stringResource(Res.string.settingscat_window)
         LanguageRegion -> stringResource(Res.string.settingscat_language_region)
