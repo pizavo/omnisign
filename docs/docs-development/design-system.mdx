@@ -24,6 +24,10 @@ than importing Material into `ui/`.
 | `lumo/foundation/` | `Elevation`, `ButtonElevation`, `Ripple`, `Providers`, `SystemBarsDefaultInsets` |
 | `lumo/PlatformContextMenu.kt` | `expect fun ProvidePlatformContextMenu` — Lumo-styled right-click menu on desktop, passthrough on web |
 
+On web, the right-click menu of a text field or of selectable text is therefore Compose's own, black on
+white in both themes. The canvas keeps the browser's native menu from opening, and Compose's web
+foundation has no `LocalContextMenuRepresentation` through which Lumo could restyle its menu.
+
 Lumo is generated and updated by the [Lumo Gradle plugin](https://github.com/nomanr/lumo-ui)
 (`com.nomanr.plugin.lumo`, pinned to `1.2.5` in `gradle/libs.versions.toml`), configured through
 `lumo.properties` at the repository root:

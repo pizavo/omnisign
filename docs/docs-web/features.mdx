@@ -76,8 +76,9 @@ There are no keyboard shortcuts for zoom or page navigation; The document area s
 rasterized by **MuPDF compiled to WebAssembly** and drawn through Skia, the same renderer the desktop
 uses — so no page image is ever fetched from the server. Because a page is drawn as an image, the
 document's own text is not selectable (this is true of the desktop app too); text in panels, dialogs,
-and reports is selectable and copyable as usual. Right-clicking gives you the browser's native context
-menu rather than the desktop app's styled one.
+and reports is selectable and copyable as usual. Right-clicking selected text or a text field opens a
+plain menu that the app's UI toolkit draws itself, black on white even in the dark theme, rather than
+the desktop app's styled one; the browser's own context menu never opens over the app.
 
 ## Feature summary
 
