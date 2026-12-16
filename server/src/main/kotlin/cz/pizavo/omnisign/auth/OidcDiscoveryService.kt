@@ -9,8 +9,6 @@ import io.ktor.client.request.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -18,44 +16,6 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
-
-/**
- * Cached OIDC discovery document, the wall-clock moment it was fetched from the IdP, and the
- * moment until which [OidcDiscoveryService.discover] serves it without fetching it again.
- *
- * @property fetchedAt When [document] was fetched.
- * @property freshUntil [fetchedAt] plus [OidcDiscoveryService.DISCOVERY_CACHE_TTL], or, after a
- *   refresh failed, the moment of that failure plus [OidcDiscoveryService.DISCOVERY_RETRY_DELAY].
- */
-private data class CachedDiscovery(
-    val document: OidcDiscoveryDocument,
-    val fetchedAt: Instant,
-    val freshUntil: Instant,
-)
-
-/**
- * Minimal OIDC Discovery Document as defined in
- * [OpenID Connect Discovery 1.0](https://openid.net/specs/openid-connect-discovery-1_0.html).
- *
- * Only the fields required for the authorization-code flow are captured here.
- *
- * @property issuer The IdP's canonical issuer URL. Used by [IdTokenVerifier] as the
- *   expected value of the id_token `iss` claim — OIDC requires the token's issuer to
- *   match the discovery document's issuer exactly.
- * @property authorizationEndpoint URL of the authorization endpoint.
- * @property tokenEndpoint URL of the token endpoint.
- * @property userInfoEndpoint URL of the UserInfo endpoint.
- * @property jwksUri URL of the JSON Web Key Set, fetched by [IdTokenVerifier] to resolve
- *   the public key used to sign the id_token.
- */
-@Serializable
-data class OidcDiscoveryDocument(
-    @SerialName("issuer") val issuer: String,
-    @SerialName("authorization_endpoint") val authorizationEndpoint: String,
-    @SerialName("token_endpoint") val tokenEndpoint: String,
-    @SerialName("userinfo_endpoint") val userInfoEndpoint: String? = null,
-    @SerialName("jwks_uri") val jwksUri: String,
-)
 
 /**
  * Fetches and caches OIDC discovery documents for configured providers.
@@ -94,6 +54,20 @@ class OidcDiscoveryService(
 
     private val fetchLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private val cache = java.util.concurrent.ConcurrentHashMap<String, CachedDiscovery>()
+
+    /**
+     * Cached OIDC discovery document, the wall-clock moment it was fetched from the IdP, and the
+     * moment until which [discover] serves it without fetching it again.
+     *
+     * @property fetchedAt When [document] was fetched.
+     * @property freshUntil [fetchedAt] plus [DISCOVERY_CACHE_TTL], or, after a refresh failed,
+     *   the moment of that failure plus [DISCOVERY_RETRY_DELAY].
+     */
+    private data class CachedDiscovery(
+        val document: OidcDiscoveryDocument,
+        val fetchedAt: Instant,
+        val freshUntil: Instant,
+    )
 
     /**
      * Resolve and return the OIDC discovery document for [provider].
