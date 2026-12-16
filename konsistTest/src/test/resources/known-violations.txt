@@ -72,8 +72,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPa
 # Predate the rule.
 several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/model/PdfViewerState.kt PdfDocumentInfo,PdfViewerState
 several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/model/SidePanel.kt PanelSide,SidePanel
-several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/platform/PasswordDialogController.kt PasswordDialogController,PasswordDialogRequest
-several-top-level-types composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/WindowStateStore.kt PersistedWindowState,WindowStateStore
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryService.kt CachedDiscovery,OidcDiscoveryDocument,OidcDiscoveryService
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/PkceService.kt PkceChallenge,PkceService
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
