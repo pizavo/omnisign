@@ -18,8 +18,10 @@ package cz.pizavo.omnisign.config
  *   [ProxyConfig] for the full validation contract.
  * @property operations Operation-gating: allowed API operations and certificate-alias
  *   allowlist for signing. See [OperationsConfig].
- * @property tls TLS/SSL keystore settings, including optional nested [HstsConfig].
- *   Ignored when reverse-proxy mode is active.
+ * @property tls TLS/SSL keystore settings, including optional nested [HstsConfig]. In
+ *   reverse-proxy mode the server opens no TLS connector and redirects nothing to HTTPS, but
+ *   the block is not ignored: [TlsConfig.hsts] still adds its header to every response, and
+ *   startup still checks [TlsConfig.enabledProtocols] and requires the keystore password.
  * @property cors Cross-Origin Resource Sharing configuration.
  * @property rateLimiting Per-IP request rate limiting for auth and API endpoints.
  *   When `null`, rate limiting is disabled.

@@ -22,8 +22,9 @@ package cz.pizavo.omnisign.config
  * @property keystorePath Absolute path to the JKS or PKCS#12 keystore file.
  * @property keyAlias Alias of the private key entry inside the keystore.
  * @property hsts HTTP Strict Transport Security configuration. When non-null, the
- *   `Strict-Transport-Security` header is sent on every response. Nesting it here ensures
- *   HSTS is automatically disabled whenever the `tls:` block is removed.
+ *   `Strict-Transport-Security` header is sent on every response over TLS, and behind a
+ *   reverse proxy on every response, which the proxy passes on to its clients over TLS. Nesting
+ *   it here ensures HSTS is automatically disabled whenever the `tls:` block is removed.
  * @property enabledProtocols The TLS protocol versions the connector offers: both of
  *   [SUPPORTED_PROTOCOLS] by default, and `[TLSv1.3]` for TLS 1.3 alone. The connector sets them on
  *   the SSL engine of every connection, so a client that offers none of them is refused during the
