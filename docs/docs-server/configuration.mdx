@@ -254,6 +254,11 @@ rateLimiting:
   api:  { limit: 200, refillPeriodSeconds: 60 }
 ```
 
+Each zone's `limit` and `refillPeriodSeconds` must be 1 or more. A `limit` of 0 or less would answer
+every request in the zone with `429`, so that nobody could sign in, and a `refillPeriodSeconds` of 0
+or less would limit nothing. Either stops the server at startup with an error that names the key. To
+turn rate limiting off, remove the block.
+
 ### `auth`
 
 SSO authentication (OIDC providers) and JWT sessions. Covered in full

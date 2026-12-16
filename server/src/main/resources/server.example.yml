@@ -50,6 +50,8 @@ development: false
 # When enabled, protects auth and API endpoints from brute-force and DoS attacks.
 # In proxy mode, client IPs are taken from X-Forwarded-For only for connections coming
 # from a trusted proxy listed in proxy.trusted above.
+# Both values of a zone must be 1 or more: the server refuses to start with a limit or a
+# refillPeriodSeconds of 0 or less. Remove the block to turn rate limiting off.
 # rateLimiting:
 #   auth:
 #     limit: 20               # max requests per IP per refillPeriodSeconds on /auth/* routes

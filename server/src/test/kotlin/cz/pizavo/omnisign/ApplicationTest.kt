@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.CorsConfig
 import cz.pizavo.omnisign.config.ListenConfig
 import cz.pizavo.omnisign.config.OperationsConfig
+import cz.pizavo.omnisign.config.RateLimitConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.TlsConfig
@@ -21,7 +22,8 @@ import kotlinx.serialization.json.Json
 
 /**
  * Verifies the Ktor application module bootstraps correctly and system routes respond, and that it
- * refuses to start with a `tls` block whose protocol versions the server cannot offer.
+ * refuses to start with a `tls` block whose protocol versions the server cannot offer, or with a
+ * `rateLimiting` zone that would refuse every request or limit none.
  */
 class ApplicationTest : FunSpec({
 
@@ -69,6 +71,36 @@ class ApplicationTest : FunSpec({
 				}
 			}
 			ex.message!! shouldContain "tls.enabledProtocols"
+		}
+	}
+
+	test("the module refuses to start when a rateLimiting zone's limit or refill period is 0 or less") {
+		val secrets = ServerSecrets(
+			jwtSecret = null,
+			tlsKeystorePassword = null,
+			tlsPrivateKeyPassword = null,
+			signingKeystorePassword = null,
+			oidcClientSecrets = emptyMap(),
+		)
+		val zones = mapOf(
+			"rateLimiting.auth.limit" to
+				RateLimitConfig(auth = RateLimitConfig.Zone(limit = 0, refillPeriodSeconds = 60)),
+			"rateLimiting.api.refillPeriodSeconds" to
+				RateLimitConfig(api = RateLimitConfig.Zone(limit = 200, refillPeriodSeconds = 0)),
+		)
+		for ((key, rateLimiting) in zones) {
+			val config = ServerConfig(
+				listen = ListenConfig(host = "127.0.0.1"),
+				cors = CorsConfig(allowedOrigins = listOf("*")),
+				rateLimiting = rateLimiting,
+			)
+			val ex = shouldThrow<IllegalArgumentException> {
+				testApplication {
+					application { module(config, secrets) }
+					startApplication()
+				}
+			}
+			ex.message!! shouldContain key
 		}
 	}
 })

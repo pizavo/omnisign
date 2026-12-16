@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.config.validateAuthConfig
 import cz.pizavo.omnisign.config.validateCorsConfig
 import cz.pizavo.omnisign.config.validateOperationsConfig
 import cz.pizavo.omnisign.config.validateProxyConfig
+import cz.pizavo.omnisign.config.validateRateLimitConfig
 import cz.pizavo.omnisign.config.validateTlsConfig
 import cz.pizavo.omnisign.config.validateTransportSecurity
 import cz.pizavo.omnisign.data.service.PcscMonitorService
@@ -218,6 +219,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	validateTransportSecurity(serverConfig)
 	validateTlsConfig(serverConfig)
 	validateOperationsConfig(serverConfig.operations)
+	validateRateLimitConfig(serverConfig.rateLimiting)
 	serverConfig.operations.signingKeystorePath?.let { path ->
 		require(File(path).isFile) {
 			"operations.signingKeystorePath '$path' does not exist or is not a regular file. " +
