@@ -33,8 +33,10 @@ Once the job is installed, `schedule install` stores the program, the run time a
 installed the job with in the configuration, which the desktop app shares, as saving the desktop
 app's settings does. The desktop app then shows that run time and log file in its settings, and
 leaves the job as it is when it starts, as long as that program is where it was. If the
-configuration cannot be saved, as when its file is read-only, the job stays installed, and a warning
-on stderr says why.
+configuration cannot be read or saved, as when its file is read-only, the job stays installed, the
+configuration is left as it is, and a warning on stderr says why. Until the program, run time and
+log file are saved, the desktop app may set the job up again for itself the next time it starts, so
+run `schedule install` again, with the same options, once the configuration can be saved.
 
 ### While you are logged out, on Linux {/* #lingering */}
 

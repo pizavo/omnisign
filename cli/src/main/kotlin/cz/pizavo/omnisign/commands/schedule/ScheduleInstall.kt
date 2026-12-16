@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.cli.saveSchedulerRegistration
+import cz.pizavo.omnisign.cli.schedulerNotStoredWarning
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.data.service.SelfExecutableResolver
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -26,7 +27,9 @@ import org.koin.core.component.inject
  * desktop app's Settings stores them, so that the desktop app shows them and leaves the job alone
  * while that program is where it was. A configuration that cannot be read is left as it is, and
  * one that cannot be read or saved, such as a read-only one, leaves the job registered, with a
- * warning on stderr.
+ * warning on stderr ([schedulerNotStoredWarning]) that says why, that the desktop app may then
+ * register the job again for itself the next time it starts, and that `schedule install` should be
+ * run again once the configuration can be saved.
  *
  * A warning on stderr also says when the job stops running while the user is logged out, as a
  * systemd user timer does where lingering is off for the user's account
@@ -89,22 +92,11 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 		echo("   Binary : $resolvedCliPath")
 		echo("   Time   : %02d:%02d".format(hour, minute))
 		logFile?.let { echo("   Log    : $it") }
-		stored.onLeft { error ->
-			echo("$NOT_STORED_WARNING: ${error.message}", err = true)
-			error.details?.let { echo("   Details: $it", err = true) }
-		}
+		stored.onLeft { echo(schedulerNotStoredWarning(it), err = true) }
 		if (scheduler.needsLingering()) echo(LINGERING_WARNING, err = true)
 	}
 
 	companion object {
-		/**
-		 * The start of the warning printed when the job is registered but the configuration could not be saved
-		 * with its program, run time and log file; the reason follows.
-		 */
-		private const val NOT_STORED_WARNING =
-			"⚠️  The job is installed, but its program, run time and log file could not be saved " +
-				"in the configuration"
-
 		/** The warning printed when the job stops running while the user is logged out. */
 		private const val LINGERING_WARNING =
 			"⚠️  The job runs only while you are logged in: systemd stops your user services when\n" +
