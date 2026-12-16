@@ -1,0 +1,71 @@
+package cz.pizavo.omnisign.ui.model
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import java.util.Locale
+
+/**
+ * Verifies that the messages the web app shows when the server refuses a request resolve to the
+ * Czech and Slovak resources, so that a web user reads why in their own language, and that each
+ * English resource reads as the English template that logs and a key without a resource show.
+ */
+@OptIn(ExperimentalTestApi::class)
+class ServerRefusalTextTest : FunSpec({
+
+	val texts = listOf(
+		MessageKey.SERVER_INVALID_CONFIGURATION,
+		MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED,
+		MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED,
+		MessageKey.SERVER_FILE_TOO_LARGE,
+		MessageKey.SERVER_OPERATION_DISABLED,
+		MessageKey.SERVER_RATE_LIMIT_EXCEEDED,
+		MessageKey.SERVER_TIMESTAMP_FAILED,
+		MessageKey.SERVER_ALGORITHM_EXPIRED,
+	).map { LocalizableText.of(it) }
+
+	/**
+	 * Resolve each of [texts] as the app does under the language [tag], and restore the JVM's default
+	 * locale, which the desktop's [LocalAppLocale] sets, afterwards.
+	 */
+	fun resolveAll(tag: String): List<String> {
+		val locale = Locale.getDefault()
+		var resolved = emptyList<String>()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides tag) {
+						resolved = texts.map { it.localized() }
+					}
+				}
+				waitUntil { resolved.isNotEmpty() }
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+		return resolved
+	}
+
+	test("each refusal has a Czech and a Slovak message, which differ from the English and from each other") {
+		val czech = resolveAll("cs")
+		val slovak = resolveAll("sk")
+
+		czech shouldHaveSize texts.size
+		texts.indices.forEach { index ->
+			czech[index] shouldNotBe texts[index].english()
+			slovak[index] shouldNotBe texts[index].english()
+			czech[index] shouldNotBe slovak[index]
+		}
+	}
+
+	test("each English message reads as its English template") {
+		resolveAll("en") shouldBe texts.map { it.english() }
+	}
+})

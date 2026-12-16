@@ -68,10 +68,26 @@ class ServerErrorMappingTest : FunSpec({
 			LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
 	}
 
+	test("serverErrorText keys an upload larger than the server accepts, as a file or as a whole request") {
+		serverErrorText("FILE_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+		serverErrorText("PAYLOAD_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+	}
+
+	test("serverErrorText keys an operation the server no longer permits and a request over its rate limit") {
+		serverErrorText("OPERATION_DISABLED") shouldBe LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED)
+		serverErrorText("RATE_LIMIT_EXCEEDED") shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+	}
+
 	test("serverErrorText returns null for an unclassified code so the caller falls back to its own message") {
 		serverErrorText("SIGNING_FAILED").shouldBeNull()
 		serverErrorText("").shouldBeNull()
 		serverErrorText(null).shouldBeNull()
+	}
+
+	test("serverErrorText leaves a refusal only one operation meets to that operation's own error") {
+		serverErrorText("ENCRYPTED_DOCUMENT").shouldBeNull()
+		serverErrorText("TIMESTAMP_ERROR").shouldBeNull()
+		serverErrorText("REVOCATION_INFO_ERROR").shouldBeNull()
 	}
 
 	test("mapLeftSuspend transforms a Left through a suspending transform") {

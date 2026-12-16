@@ -36,6 +36,29 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 	val meta = """{"newLevel":"PADES_BASELINE_LTA","annotatedWarnings":[]}"""
 
+	/**
+	 * A repository whose server refuses every request with [status] and an `ApiError` of [code], whose
+	 * message is wording of the server's own that must not reach the user.
+	 */
+	fun refusingRepository(code: String, status: HttpStatusCode) = RemoteArchivingRepository(
+		mockApiClient {
+			respond(
+				content = """{"error":"$code","message":"the server's own wording"}""",
+				status = status,
+				headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+			)
+		},
+	)
+
+	/**
+	 * The error an extension maps to when the server refuses it with [status] and an `ApiError` of
+	 * [code].
+	 */
+	suspend fun extensionRefusal(code: String, status: HttpStatusCode): ArchivingError =
+		refusingRepository(code, status).extendDocument(
+			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
+		).shouldBeLeft().shouldBeInstanceOf<ArchivingError>()
+
 	test("uploads the document with its target level and rebuilds the extended result") {
 		val extended = "%PDF-extended".encodeToByteArray()
 		var url = ""
@@ -222,6 +245,35 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 		error.shouldBeInstanceOf<ArchivingError.RevocationInfoError>()
 		error.text shouldBe ArchivingError.revocationInfoFailed().text
+		error.details shouldBe null
+	}
+
+	test("reads an encrypted or malformed document as the error a local extension reports for it") {
+		val encrypted = extensionRefusal("ENCRYPTED_DOCUMENT", HttpStatusCode.UnprocessableEntity)
+		val malformed = extensionRefusal("MALFORMED_DOCUMENT", HttpStatusCode.BadRequest)
+
+		encrypted.shouldBeInstanceOf<ArchivingError.EncryptedDocument>()
+		encrypted.text shouldBe ArchivingError.pdfEncrypted().text
+		malformed.shouldBeInstanceOf<ArchivingError.MalformedDocument>()
+		malformed.text shouldBe ArchivingError.malformedPdf().text
+		listOf(encrypted, malformed).map { it.details } shouldBe listOf(null, null)
+	}
+
+	test("says the server could not obtain a timestamp for the extension, without naming its timestamp server") {
+		val error = extensionRefusal("TIMESTAMP_FAILED", HttpStatusCode.BadGateway)
+
+		error.shouldBeInstanceOf<ArchivingError.TimestampFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TIMESTAMP_FAILED)
+		error.details shouldBe null
+	}
+
+	test("says the document is larger than the server accepts when it refuses the inspection's upload") {
+		val error = refusingRepository("PAYLOAD_TOO_LARGE", HttpStatusCode.PayloadTooLarge)
+			.getDocumentTimestampInfo(byteArrayOf(1))
+			.shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
 		error.details shouldBe null
 	}
 

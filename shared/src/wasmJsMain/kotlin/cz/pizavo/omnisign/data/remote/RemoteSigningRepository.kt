@@ -134,12 +134,23 @@ class RemoteSigningRepository(
 
     /**
      * Map a failed [signDocument] request to a localizable [SigningError]: a keyed message for a
-     * recognized server gating code or for a [profileName] the server has no profile for, otherwise
-     * the generic remote-signing message. The server's raw text is never propagated (no `details`),
-     * so no JSON or DSS reason reaches the user.
+     * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for; the
+     * error a local signature reports for an encrypted, locked or malformed document; a keyed
+     * [SigningError.TimestampError] or [SigningError.ExpiredAlgorithm] when the server could not obtain
+     * a timestamp or refused an expired hash algorithm; otherwise the generic remote-signing message.
+     * The server's raw text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
-    private suspend fun signingError(exception: Throwable, profileName: String?): SigningError =
-        serverErrorText(exception.serverErrorCode(), profileName)
+    private suspend fun signingError(exception: Throwable, profileName: String?): SigningError {
+        val code = exception.serverErrorCode()
+        return serverErrorText(code, profileName)
             ?.let { SigningError.SigningFailed(text = it, cause = exception) }
-            ?: SigningError.remoteSigningFailed(cause = exception)
+            ?: when (code) {
+                "ENCRYPTED_DOCUMENT" -> SigningError.pdfEncrypted(cause = exception)
+                "LOCKED_DOCUMENT" -> SigningError.pdfLocked(cause = exception)
+                "MALFORMED_DOCUMENT" -> SigningError.malformedDocument(cause = exception)
+                "TIMESTAMP_ERROR" -> SigningError.remoteTimestampFailed(cause = exception)
+                "EXPIRED_ALGORITHM" -> SigningError.remoteAlgorithmExpired(cause = exception)
+                else -> SigningError.remoteSigningFailed(cause = exception)
+            }
+    }
 }

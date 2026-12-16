@@ -144,6 +144,26 @@ class RemoteValidationRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("asks the user to wait when the server's rate limit refuses the request") {
+		val repository = RemoteValidationRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"RATE_LIMIT_EXCEEDED","message":"Too many requests — please slow down"}""",
+					status = HttpStatusCode.TooManyRequests,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.validateDocument(
+			ValidationParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ValidationError.ValidationFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote message for an unclassified failure") {
 		val repository = RemoteValidationRepository(
 			mockApiClient {

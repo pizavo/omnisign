@@ -30,6 +30,11 @@
 	<string name="err_server_invalid_configuration">The server can't perform this operation with the selected profile's configuration</string>
 	<string name="err_server_timestamp_not_allowed">This server does not permit timestamping</string>
 	<string name="err_server_certificate_not_allowed">The selected signing certificate is not permitted by the server</string>
+	<string name="err_server_file_too_large">The document is larger than the server accepts</string>
+	<string name="err_server_operation_disabled">The server does not permit this operation. Reload the page to see which operations it permits</string>
+	<string name="err_server_rate_limit_exceeded">The server has received too many requests from your network address. Wait a minute and try again</string>
+	<string name="err_server_timestamp_failed">The server could not obtain a timestamp. Try again later, or ask the server's administrator to check the timestamp server it uses</string>
+	<string name="err_server_algorithm_expired">The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. Choose another hash algorithm</string>
 	<string name="err_signing_signing_failed">Signing failed</string>
 	<string name="err_signing_list_certs_from_server_failed">Failed to list certificates from server</string>
 	<string name="err_signing_unlock_not_supported_web">Token unlock is not supported on the web target</string>
