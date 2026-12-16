@@ -236,13 +236,18 @@ internal object IconButtonDefaults {
             elevation = null,
         )
 
+    /**
+     * The style of [IconButtonVariant.SecondaryOutlined], in [shape]: an outline in the secondary colour around an
+     * icon in the colour of secondary text, which stands out from the surface in both themes, where the light theme's
+     * secondary colour, at 1.7:1, made an enabled button look disabled.
+     */
     @Composable
     fun secondaryOutlined(shape: Shape) =
         IconButtonStyle(
             colors =
                 IconButtonColors(
                     containerColor = LumoTheme.colors.transparent,
-                    contentColor = LumoTheme.colors.secondary,
+                    contentColor = LumoTheme.colors.textSecondary,
                     borderColor = LumoTheme.colors.secondary,
                     disabledContainerColor = LumoTheme.colors.transparent,
                     disabledContentColor = LumoTheme.colors.onDisabled,
@@ -266,13 +271,18 @@ internal object IconButtonDefaults {
             elevation = buttonElevation(),
         )
 
+    /**
+     * The style of [IconButtonVariant.SecondaryGhost], in [shape]: an icon in the colour of secondary text on no fill
+     * or outline, which stands out from the surface in both themes, where the light theme's secondary colour, at
+     * 1.7:1, made an enabled button look disabled.
+     */
     @Composable
     fun secondaryGhost(shape: Shape) =
         IconButtonStyle(
             colors =
                 IconButtonColors(
                     containerColor = LumoTheme.colors.transparent,
-                    contentColor = LumoTheme.colors.secondary,
+                    contentColor = LumoTheme.colors.textSecondary,
                     borderColor = LumoTheme.colors.transparent,
                     disabledContainerColor = LumoTheme.colors.transparent,
                     disabledContentColor = LumoTheme.colors.onDisabled,

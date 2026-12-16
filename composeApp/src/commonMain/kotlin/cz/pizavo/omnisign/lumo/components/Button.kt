@@ -331,13 +331,18 @@ internal object ButtonDefaults {
             contentPadding = contentPadding,
         )
 
+    /**
+     * The style of [ButtonVariant.SecondaryGhost]: a label in the colour of secondary text on no fill or outline,
+     * which stands out from the surface in both themes, where the light theme's secondary colour, at 1.7:1, made an
+     * enabled button look disabled.
+     */
     @Composable
     fun secondaryGhost() =
         ButtonStyle(
             colors =
                 ButtonColors(
                     containerColor = LumoTheme.colors.transparent,
-                    contentColor = LumoTheme.colors.secondary,
+                    contentColor = LumoTheme.colors.textSecondary,
                     borderColor = LumoTheme.colors.transparent,
                     disabledContainerColor = LumoTheme.colors.transparent,
                     disabledContentColor = LumoTheme.colors.onDisabled,

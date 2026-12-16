@@ -1,8 +1,5 @@
 package cz.pizavo.omnisign.lumo.components
 
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.lumo.Colors
@@ -22,15 +19,6 @@ import io.kotest.matchers.shouldBe
  */
 @OptIn(ExperimentalTestApi::class)
 class SecondaryOutlinedButtonColorsTest : FunSpec({
-
-	/**
-	 * The WCAG contrast ratio of [color], as it shows when drawn over [background], and [background]: from 1, for a
-	 * colour that does not show, to 21 for black on white.
-	 */
-	fun contrastOn(color: Color, background: Color): Double {
-		val (darker, lighter) = listOf(color.compositeOver(background).luminance(), background.luminance()).sorted()
-		return (lighter + 0.05) / (darker + 0.05)
-	}
 
 	for (dark in listOf(false, true)) {
 		val themeName = if (dark) "dark" else "light"
