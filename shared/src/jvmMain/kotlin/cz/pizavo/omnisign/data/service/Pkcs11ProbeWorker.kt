@@ -13,7 +13,8 @@ import kotlin.system.exitProcess
  *
  * Each invocation probes a single PKCS#11 library path passed as the first command-line
  * argument and writes discovered token identities to stdout as tab-separated
- * `label\tserialNumber\tslotId` lines.  The slot ID is included so the parent process can
+ * `label\tserialNumber\tslotId` lines, in UTF-8 ([useUtf8WorkerStreams]) so that a label with
+ * letters outside ASCII reaches the parent intact.  The slot ID is included so the parent process can
  * pin the SunPKCS11 provider to the correct slot when constructing `Pkcs11SignatureToken`,
  * which is essential for aggregator modules such as p11-kit-proxy where slot 0 is rarely
  * the user-PIN-protected slot.
@@ -40,12 +41,14 @@ object Pkcs11ProbeWorker {
 
     /**
      * Probe the PKCS#11 library at the path given as the first command-line argument and
-     * print each discovered token identity as a `label\tserialNumber\tslotId` line to stdout.
+     * print each discovered token identity as a `label\tserialNumber\tslotId` line to stdout,
+     * after switching the standard streams to UTF-8 ([useUtf8WorkerStreams]).
      *
      * @param args Single-element array containing the absolute path to the PKCS#11 library.
      */
     @JvmStatic
     fun main(args: Array<String>) {
+        useUtf8WorkerStreams()
         if (args.isEmpty()) {
 	        exitProcess(1)
         }

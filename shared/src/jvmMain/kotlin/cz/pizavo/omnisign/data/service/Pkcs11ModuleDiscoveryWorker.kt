@@ -16,7 +16,8 @@ import com.sun.jna.Pointer
  *
  * The worker binds the minimal [P11KitLib] surface, calls `p11_kit_modules_load` (which
  * `dlopen`s the configured modules **without** `C_Initialize`), reads each module's resolved
- * filename via `p11_kit_module_get_filename`, and prints one path per line to stdout.
+ * filename via `p11_kit_module_get_filename`, and prints one path per line to stdout, in UTF-8
+ * ([useUtf8WorkerStreams]) so that a path with letters outside ASCII reaches the parent intact.
  * Because no module is initialised, it never reaches the phase where faulty middleware hangs
  * or crashes; and because it runs in its own process, even a misbehaving `dlopen`
  * constructor is confined here rather than the host JVM.
@@ -31,12 +32,14 @@ import com.sun.jna.Pointer
 object Pkcs11ModuleDiscoveryWorker {
 
 	/**
-	 * Enumerate p11-kit-registered module paths and print one per line to stdout.
+	 * Enumerate p11-kit-registered module paths and print one per line to stdout, after switching
+	 * the standard streams to UTF-8 ([useUtf8WorkerStreams]).
 	 *
 	 * @param args Ignored; the worker takes no arguments.
 	 */
 	@JvmStatic
 	fun main(args: Array<String>) {
+		useUtf8WorkerStreams()
 		for (path in discoverModulePaths()) {
 			println(path)
 		}
