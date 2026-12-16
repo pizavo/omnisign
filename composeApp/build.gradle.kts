@@ -302,8 +302,14 @@ val rpmLicenseType = "AGPL-3.0-or-later"
 
 /**
  * Folder the Windows installers place the app in, relative to `%LOCALAPPDATA%` for the per-user install they
- * make: `%LOCALAPPDATA%\Programs\OmniSign`, the folder Windows keeps per-user programs in, unless the user picks
- * another in the installer.
+ * make: `%LOCALAPPDATA%\Programs\OmniSign`, the folder Windows keeps per-user programs in.
+ *
+ * The installers offer no folder chooser, so the app always goes here. jpackage's chooser installs the app straight
+ * into the folder the user picks, without a folder of the app's own inside it, and the installer deletes its install
+ * folder with everything in it when the app is uninstalled, as an upgrade does to the previous version first. A user
+ * who picked a folder that held other files, Documents say, lost them all. Compose's `dirChooser` is `true` unless the
+ * `windows` block below sets it to `false`, so leaving the setting out brings the chooser back;
+ * `WindowsInstallerFolderChooserTest` fails when it does.
  *
  * Deliberately not jpackage's default, the package name. That would install the app into `%LOCALAPPDATA%\OmniSign`,
  * which on a case-insensitive file system is `%LOCALAPPDATA%\omnisign`, the folder that holds the app's logs and the
@@ -378,7 +384,7 @@ compose.desktop {
 				shortcut = true
 				menu = true
 				menuGroup = "OmniSign"
-				dirChooser = true
+				dirChooser = false
 				perUserInstall = true
 				installationPath = windowsInstallDir
 				upgradeUuid = "e479b089-886d-4bb1-94dd-b73837d17c2c"
@@ -1092,6 +1098,19 @@ tasks.named<Test>("jvmTest") {
  */
 tasks.named<Test>("jvmTest") {
 	systemProperty("omnisign.test.mupdfVersion", libs.versions.mupdf.get())
+}
+
+/**
+ * Passes the Windows installers' `dirChooser` setting to the tests, so that `WindowsInstallerFolderChooserTest` can
+ * check that they offer no folder chooser; see [windowsInstallDir]. It is read from Compose's own settings rather than
+ * repeated here, so the test sees the value that decides whether Compose hands jpackage `--win-dir-chooser`, on every
+ * operating system.
+ */
+tasks.named<Test>("jvmTest") {
+	systemProperty(
+		"omnisign.test.windowsDirChooser",
+		compose.desktop.application.nativeDistributions.windows.dirChooser,
+	)
 }
 
 /**

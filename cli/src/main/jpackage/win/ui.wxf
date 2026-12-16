@@ -1,26 +1,34 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
     Custom ui.wxf for jpackage — overrides the auto-generated version.
-    Based on the jpackage-generated UI for WixUI_InstallDir with the following
-    addition:
-      An OmniSignScopeDlg is inserted between LicenseAgreementDlg and
-      InstallDirDlg so the user can choose between a system-wide install
-      (Program Files, system PATH, elevation required) and a per-user install
-      (LocalAppData, user PATH, no elevation).
-    Its Next button sets INSTALLDIR, which replaces the folder jpackage's
-    install-dir option chose, so both values must end in the folder name
-    windowsInstallSubdir gives in cli/build.gradle.kts (omnisign-cli).
+    Based on the jpackage-generated UI for WixUI_InstallDir with two changes:
+      An OmniSignScopeDlg is inserted after LicenseAgreementDlg so the user
+      can choose between a system-wide install (Program Files, system PATH,
+      elevation required) and a per-user install (LocalAppData, user PATH,
+      no elevation).
+      WixUI_InstallDir's folder page, InstallDirDlg, is left out: no button
+      opens it. It installed the CLI straight into the folder picked, without
+      a folder of its own inside it, and the uninstaller deletes INSTALLDIR
+      with everything in it, as an upgrade does to the previous version, so
+      a user who picked Documents lost it. The build script no longer passes
+      jpackage its win-dir-chooser option, so jpackage adds no
+      InstallDirNotEmptyDlg either, and this file must not refer to it.
+    The scope dialog's Next button sets INSTALLDIR, which replaces the folder
+    jpackage's install-dir option chose, and applies it with SetTargetPath,
+    as InstallDirDlg's Next button did. Both values must end in the folder
+    name windowsInstallSubdir gives in cli/build.gradle.kts (omnisign-cli).
     WindowsInstallScopeDialogTest fails when they differ. A bare "omnisign"
     is the desktop app's folder, and uninstalling either app removes it.
     Dialog sequence:
-      WelcomeDlg → LicenseAgreementDlg → OmniSignScopeDlg → InstallDirDlg → [InstallDirNotEmptyDlg] → VerifyReadyDlg
+      WelcomeDlg → LicenseAgreementDlg → OmniSignScopeDlg → VerifyReadyDlg
     When a button publishes several NewDialog events whose conditions hold,
     the installer opens the one with the highest Order. The two Order 6
     publishes at the end of this file therefore replace WixUI_InstallDir's
-    own steps from LicenseAgreementDlg to InstallDirDlg and back. WelcomeDlg's
-    Next keeps WixUI's step to LicenseAgreementDlg, which shows the licence
-    passed to jpackage and enables Next only once it is accepted; a publish
-    on WelcomeDlg's Next would skip the licence.
+    own steps from LicenseAgreementDlg to InstallDirDlg and from
+    VerifyReadyDlg back to it. WelcomeDlg's Next keeps WixUI's step to
+    LicenseAgreementDlg, which shows the licence passed to jpackage and
+    enables Next only once it is accepted; a publish on WelcomeDlg's Next
+    would skip the licence.
     WindowsInstallerDialogSequenceTest walks this sequence.
     Update this file if upgrading the JDK and jpackage changes its default ui.wxf.
 -->
@@ -43,8 +51,6 @@
     </UI>
 
     <UI Id="JpUIInternal">
-      <DialogRef Id="InstallDirNotEmptyDlg" />
-
       <RadioButtonGroup Property="INSTALL_SCOPE">
         <RadioButton Value="perMachine"
                      Text="Everyone (requires administrator privileges)"
@@ -86,7 +92,8 @@
                    Condition="INSTALL_SCOPE = &quot;perMachine&quot;" />
           <Publish Property="INSTALLDIR" Value="[LocalAppDataFolder]omnisign-cli" Order="2"
                    Condition="INSTALL_SCOPE = &quot;perUser&quot;" />
-          <Publish Event="NewDialog" Value="InstallDirDlg" Order="3" Condition="1" />
+          <Publish Event="SetTargetPath" Value="INSTALLDIR" Order="3" Condition="1" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="4" Condition="1" />
         </Control>
         <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17"
                  Cancel="yes" Text="!(loc.WixUICancel)">
@@ -96,7 +103,7 @@
 
       <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog"
                Value="OmniSignScopeDlg" Order="6" Condition="LicenseAccepted = &quot;1&quot;" />
-      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog"
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog"
                Value="OmniSignScopeDlg" Order="6" Condition="NOT Installed" />
     </UI>
   </Fragment>

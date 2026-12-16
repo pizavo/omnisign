@@ -43,17 +43,28 @@ IntelliJ IDEA's Gradle JDK settings.
 <TabItem value="windows" label="Windows">
 
 Download `OmniSign-x.y.z.msi` (or `OmniSign-x.y.z.exe`) from
-[GitHub Releases](https://github.com/pizavo/omnisign/releases) and run the installer. The installer
-is **per-user**, so no administrator rights are required. It installs into
-`%LOCALAPPDATA%\Programs\OmniSign` unless you choose another directory, and creates a desktop
-shortcut plus an **OmniSign** Start-menu group. A portable ZIP
-(`omnisign-desktop-x.y.z-win-portable.zip`) is also published.
+[GitHub Releases](https://github.com/pizavo/omnisign/releases) and run the installer. Its first page
+shows the licence: accept it and click **Install**. The installer is **per-user**, so no
+administrator rights are required. It always installs into `%LOCALAPPDATA%\Programs\OmniSign`,
+without asking for a folder, and creates a desktop shortcut plus an **OmniSign** Start-menu group.
+Uninstalling OmniSign deletes that folder with everything in it, so keep nothing of your own there.
+A portable ZIP (`omnisign-desktop-x.y.z-win-portable.zip`) is also published.
 
 The desktop and CLI are separate products, each with its own upgrade code and its own folder
 (`%LOCALAPPDATA%\omnisign-cli` for a per-user install of the CLI), so the two can be installed side
 by side in either order. Neither installs into `%LOCALAPPDATA%\omnisign`, which holds the desktop
 app's logs and the trusted-list cache the two share, so uninstalling or upgrading either one leaves
 them in place.
+
+:::danger[Installed into a folder you chose]
+Up to 1.16.0, the installer asked where to install OmniSign and put it straight into the folder you
+chose, not into an OmniSign folder inside it. Uninstalling such a version deletes that folder with
+everything in it, subfolders included, whether OmniSign put them there or not, and so does
+installing a newer version, which uninstalls the previous one first. If the folder you chose also
+holds other files, `Documents` say, move them out of it before you install a newer version or
+uninstall OmniSign. The newer version then runs from `%LOCALAPPDATA%\Programs\OmniSign`: pin it to
+the taskbar again, and see the next note for the renewal job.
+:::
 
 :::warning[Upgrading from 1.16.0 or earlier]
 Up to 1.16.0, the installer put OmniSign in `%LOCALAPPDATA%\OmniSign`, which Windows takes for the

@@ -64,6 +64,8 @@ The MSI installer registers `omnisign` in PATH automatically.
 During installation, once you accept the licence, a dialog lets you choose
 between a system-wide installation (Program Files, system PATH, requires
 elevation) and a per-user installation (LocalAppData, user PATH, no elevation).
+The CLI goes into an `omnisign-cli` folder there; the installer asks for no
+other folder, as its uninstaller deletes the folder with everything in it.
 
 ### Linux — DEB / RPM
 
