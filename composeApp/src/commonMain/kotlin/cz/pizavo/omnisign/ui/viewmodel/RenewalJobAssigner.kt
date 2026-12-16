@@ -174,15 +174,18 @@ class RenewalJobAssigner(
 	 * that program as it starts and registers the job again when the program is gone, as after an upgrade
 	 * moved the app, which it can tell only from a program the configuration names.
 	 *
-	 * The program goes into the configuration as it is now rather than as it was before the job was
-	 * registered, so that a change saved meanwhile is kept. A save that fails, or a configuration that
-	 * cannot be read or saved for an exception, is ignored, as a scheduler that could not be registered
-	 * is: the job is assigned and registered either way. Only a cancellation goes on to the caller.
+	 * The program goes into the configuration as [ConfigRepository.loadConfig] reads it now rather than
+	 * as it was before the job was registered, so that a change saved meanwhile is kept. A configuration
+	 * that cannot be read is not saved at all: [ConfigRepository.getCurrentConfig] would stand the last
+	 * configuration read, or the defaults, in for it, and saving those could undo a change saved
+	 * meanwhile or replace the whole file. A read or save that fails, or throws, is ignored, as a
+	 * scheduler that could not be registered is: the job is assigned and registered either way. Only a
+	 * cancellation goes on to the caller.
 	 */
 	@Suppress("SwallowedException")
 	private suspend fun saveExecutablePath(executablePath: String) {
 		try {
-			val current = configRepository.getCurrentConfig()
+			val current = configRepository.loadConfig().getOrNull() ?: return
 			configRepository.saveConfig(
 				current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)),
 			)

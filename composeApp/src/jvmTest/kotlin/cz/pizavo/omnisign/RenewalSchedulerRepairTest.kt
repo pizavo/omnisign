@@ -22,6 +22,7 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.justRun
 import io.mockk.mockk
@@ -41,7 +42,8 @@ import kotlin.io.path.writeText
  * configuration saved for the job no longer exists; that it keeps what was saved to the configuration meanwhile;
  * that it leaves the job and the configuration alone while the saved program exists, when no program is saved,
  * when there are no renewal jobs, when the job is not registered, when the program the app runs from is not known
- * and when the configuration cannot be read; and that it logs what it did and what failed.
+ * and when the configuration cannot be read; that it saves nothing when the configuration cannot be read again
+ * once the job is registered; and that it logs what it did and what failed.
  *
  * The configuration is a file in a temporary folder, the programs are temporary files, and the OS scheduler is a
  * mock, so that no real job is registered.
@@ -270,6 +272,23 @@ class RenewalSchedulerRepairTest : FunSpec({
 		val logged = loggedDuring { repair(repository = repository) }
 
 		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		logged shouldContainExactly listOf(
+			Level.INFO to registeredAgain(),
+			Level.WARN to "Could not save $runningProgram as the program of the daily renewal job: ${failure.message}",
+		)
+	}
+
+	test("saves nothing, and logs it, when the configuration cannot be read again once the job is registered") {
+		val failure = ConfigurationError.unreadable(configFile.toString())
+		val repository: ConfigRepository = mockk()
+		coEvery { repository.loadConfig() } returnsMany listOf(configNaming(goneProgram).right(), failure.left())
+		coEvery { repository.getCurrentConfig() } returns AppConfig()
+		coEvery { repository.saveConfig(any()) } returns Unit.right()
+
+		val logged = loggedDuring { repair(repository = repository) }
+
+		verify(exactly = 1) { schedulerPort.install(runningProgram, 5, 30, logFile) }
+		coVerify(exactly = 0) { repository.saveConfig(any()) }
 		logged shouldContainExactly listOf(
 			Level.INFO to registeredAgain(),
 			Level.WARN to "Could not save $runningProgram as the program of the daily renewal job: ${failure.message}",

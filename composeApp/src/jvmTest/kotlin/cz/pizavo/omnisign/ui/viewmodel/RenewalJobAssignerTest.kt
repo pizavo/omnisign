@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.SchedulerPort
@@ -64,6 +65,10 @@ class RenewalJobAssignerTest : FunSpec({
 			yield()
 			stored
 		}
+		coEvery { repository.loadConfig() } coAnswers {
+			yield()
+			stored.right()
+		}
 		coEvery { repository.saveConfig(any()) } coAnswers {
 			yield()
 			stored = firstArg()
@@ -73,17 +78,14 @@ class RenewalJobAssignerTest : FunSpec({
 	}
 
 	/**
-	 * A [ConfigRepository] that answers its first read with a configuration without renewal jobs, throws [failure]
-	 * from every later read, and accepts every save.
+	 * A [ConfigRepository] whose fallback read, [ConfigRepository.getCurrentConfig], answers a configuration
+	 * without renewal jobs, as it does when the file cannot be read, whose [ConfigRepository.loadConfig] answers
+	 * [load], and which accepts every save.
 	 */
-	fun failingAfterFirstRead(failure: Exception): ConfigRepository {
-		var reads = 0
+	fun loadingAs(load: () -> OperationResult<AppConfig>): ConfigRepository {
 		val repository = mockk<ConfigRepository>()
-		coEvery { repository.getCurrentConfig() } answers {
-			reads++
-			if (reads > 1) throw failure
-			emptyConfig()
-		}
+		coEvery { repository.getCurrentConfig() } returns emptyConfig()
+		coEvery { repository.loadConfig() } answers { load() }
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		return repository
 	}
@@ -567,6 +569,7 @@ class RenewalJobAssignerTest : FunSpec({
 		runTest {
 			val repository = mockk<ConfigRepository>()
 			coEvery { repository.getCurrentConfig() } returns emptyConfig()
+			coEvery { repository.loadConfig() } returns emptyConfig().right()
 			coEvery { repository.saveConfig(any()) } returnsMany listOf(
 				Unit.right(),
 				ConfigurationError.saveFailed(details = "disk full").left(),
@@ -582,9 +585,26 @@ class RenewalJobAssignerTest : FunSpec({
 		}
 	}
 
+	test("a configuration that cannot be read again saves no program over the fallback") {
+		runTest {
+			val repository = loadingAs { ConfigurationError.unreadable("/cfg/config.json").left() }
+			val saved = mutableListOf<AppConfig>()
+			coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+			val scheduler = schedulerInstalled(false)
+
+			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
+				.createNewJob(RenewalJob(name = "newjob", globs = listOf("/docs/file.pdf")))
+
+			result.shouldBeRight() shouldBe "newjob"
+			verify(exactly = 1) { scheduler.install("/opt/omnisign/bin/OmniSign", any(), any(), any()) }
+			saved.single().renewalJobs.keys shouldBe setOf("newjob")
+			saved.single().schedulerConfig.cliExecutablePath.shouldBeNull()
+		}
+	}
+
 	test("a configuration that throws when read again for the program leaves the job assigned and registered") {
 		runTest {
-			val repository = failingAfterFirstRead(IllegalStateException("the configuration file went away"))
+			val repository = loadingAs { throw IllegalStateException("the configuration file went away") }
 			val scheduler = schedulerInstalled(false)
 
 			val result = RenewalJobAssigner(repository, scheduler, "/opt/omnisign/bin/OmniSign")
@@ -598,7 +618,7 @@ class RenewalJobAssignerTest : FunSpec({
 
 	test("a cancellation while the program is saved goes on to the caller") {
 		runTest {
-			val repository = failingAfterFirstRead(CancellationException("the offer was closed"))
+			val repository = loadingAs { throw CancellationException("the offer was closed") }
 
 			shouldThrow<CancellationException> {
 				RenewalJobAssigner(repository, schedulerInstalled(false), "/opt/omnisign/bin/OmniSign")
