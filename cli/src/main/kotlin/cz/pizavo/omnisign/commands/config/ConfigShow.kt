@@ -4,13 +4,13 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import arrow.core.getOrElse
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.fileExistsAt
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
-import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -117,7 +117,7 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				} else {
 					echo("\n[Custom PKCS#11 Libraries]")
 					config.global.customPkcs11Libraries.forEach { lib ->
-						val status = if (File(lib.path).exists()) "✅" else "⚠️  (file not found)"
+						val status = if (fileExistsAt(lib.path)) "✅" else "⚠️  (file not found)"
 						echo("  ● ${lib.name}  $status")
 						echo("    Path: ${lib.path}")
 					}

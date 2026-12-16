@@ -12,7 +12,7 @@ import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.nio.file.Path
+import kotlin.io.path.Path
 
 /**
  * CLI subcommand that exports a single named profile, together with its directly trusted
@@ -52,7 +52,7 @@ class ProfileExport : CliktCommand(name = "export"), KoinComponent {
 		archive.exportProfile(profileName, resolvedFormat).fold(
 			ifLeft = { failWith(it, "Export failed") },
 			ifRight = { bytes ->
-				writeOutputFile(Path.of(outputFile), bytes)
+				writeOutputFile(Path(outputFile), bytes)
 				echo("✅ Profile '$profileName' exported to $outputFile (${resolvedFormat.name} archive)")
 			}
 		)

@@ -66,6 +66,21 @@ class ConfigPkcs11Test : FunSpec({
 		result.stderr shouldContain "Details: config file is not valid JSON"
 	}
 
+	test("list marks a library whose path is empty or no valid path as not found, and lists every one") {
+		coEvery { managePkcs11.listLibraries() } returns listOf(
+			CustomPkcs11Library(name = "present", path = library.absolutePath),
+			CustomPkcs11Library(name = "empty", path = ""),
+			CustomPkcs11Library(name = "invalid", path = "bad${Char(0)}name.so"),
+		).right()
+
+		val result = Omnisign().test(listOf("config", "pkcs11", "list"))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "● present  ✅"
+		result.stdout shouldContain "● empty  ⚠️  (file not found)"
+		result.stdout shouldContain "● invalid  ⚠️  (file not found)"
+	}
+
 	test("remove names a library that is not registered and exits non-zero") {
 		coEvery { managePkcs11.removeLibrary("safenet") } returns
 			ConfigurationError.pkcs11LibraryNotFound("safenet").left()

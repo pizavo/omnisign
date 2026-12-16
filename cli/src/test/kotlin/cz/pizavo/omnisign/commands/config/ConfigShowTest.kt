@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -223,6 +224,21 @@ class ConfigShowTest : FunSpec({
 
 		output shouldContain "Validation policy file : /policies/global.xml"
 		output shouldContain "Policy file    : /policies/strict.xml"
+	}
+
+	test("marks a PKCS#11 library whose path is empty or no valid path as not found") {
+		val output = show(
+			GlobalConfig(
+				customPkcs11Libraries = listOf(
+					CustomPkcs11Library(name = "empty", path = ""),
+					CustomPkcs11Library(name = "invalid", path = "bad${Char(0)}name.so"),
+				),
+			),
+		)
+
+		output shouldContain "● empty  ⚠️  (file not found)"
+		output shouldContain "● invalid  ⚠️  (file not found)"
+		output shouldContain "    Path: bad"
 	}
 
 	test("reports a load failure and exits non-zero") {
