@@ -13,8 +13,18 @@ overrides:
   encoding-sniffer: ^1.0.2
   '@docusaurus/core>tinypool': ^2.1.2
   '@svgr/plugin-svgo>deepmerge': '-'
-  docusaurus-plugin-llms>minimatch: ^11.0.1
+  docusaurus-plugin-llms>minimatch: ^11.0.8
   docusaurus-plugin-llms>yaml: ^2.8.3
   oas-resolver-browser>yaml: ^1.10.3
   openapi-to-postmanv2>js-yaml: ^4.3.2
   openapi-to-postmanv2>yaml: ^1.10.3
+  cross-spawn: ^7.1.1
+  css-what: ^8.1.0
+  dompurify: ^3.5.0
+  terser: ^5.51.3
+  websocket-driver: ^0.8.3
+  postman-collection>semver: ^7.8.6
+  shelljs>glob: ^14.0.6
+  webpack-bundle-analyzer>ws: ^7.5.14
+  webpack-dev-server>http-proxy-middleware: ^2.0.12
+  webpack-dev-server>ws: ^8.23.0
