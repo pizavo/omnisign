@@ -491,15 +491,20 @@ val jpackageResourcesDir: String = layout.projectDirectory.dir("src/main/jpackag
 val iconsDir: File = rootProject.file("assets/icons")
 
 /**
- * Copies only the shadow JAR into a dedicated staging directory used as the jpackage {@code --input}.
+ * Stages only the shadow JAR in a dedicated directory used as the jpackage {@code --input}.
  * This prevents the thin CLI JAR from also appearing on the packaged application's classpath,
  * which would otherwise cause duplicate resource warnings (e.g. {@code logback.xml}).
+ *
+ * It is a [Sync] rather than a [Copy], so the directory holds the current inputs and nothing else.
+ * The shadow JAR's name carries the version, and jpackage puts every JAR in its input other than the
+ * main one on the classpath, so a JAR that a build of an earlier version left there would otherwise
+ * ship as well, with a stale second copy of every class, service file and `logback.xml`.
  *
  * The third-party legal files are staged alongside it under {@code legal/}, so the installed
  * package carries the licence of every bundled library as readable files and not only inside the
  * fat JAR. They are plain text and Markdown, so unlike a second JAR they never reach the classpath.
  */
-val prepareJpackageInput = tasks.register<Copy>("prepareJpackageInput") {
+val prepareJpackageInput = tasks.register<Sync>("prepareJpackageInput") {
 	group = "distribution"
 	description = "Stages the shadow JAR and the third-party legal files into build/jpackage/input."
 	dependsOn(shadowJarTask)
