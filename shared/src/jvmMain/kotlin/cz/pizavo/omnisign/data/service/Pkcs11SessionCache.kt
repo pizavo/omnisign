@@ -37,8 +37,10 @@ import kotlin.time.Duration.Companion.minutes
  * signature hands it back ([release]), from when its idle time counts.
  *
  * A session is also closed when the card is removed or the reader is unplugged (the
- * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes), when a fresh
- * unlock of the same token replaces it ([put]), and when the cache is closed ([close]). The
+ * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes), when the user
+ * rescans for tokens ([Pkcs11CacheInvalidator.rescan] calls [invalidateAll] too), when it fails
+ * to sign (the signature drops it with [invalidate], as its token is most likely gone), when a
+ * fresh unlock of the same token replaces it ([put]), and when the cache is closed ([close]). The
  * sessions still held when the process exits end with it.
  *
  * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is

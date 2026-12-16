@@ -63,7 +63,7 @@ import java.io.File
  *   cache entry has the same key the dialog will look up.
  * @property sessionCache Holds unlocked PKCS#11 signing sessions; dropped via
  *   [Pkcs11SessionCache.invalidateAll] on card removal / reader disconnect so a removed or
- *   swapped card never leaves a stale, unusable session behind.
+ *   swapped card never leaves a stale, unusable session behind, and on a manual [rescan].
  * @property probeTimeout Process-global probe-timeout holder, refreshed from
  *   `GlobalConfig.pkcs11ProbeTimeoutSeconds` on every rediscovery so an operator-edited
  *   timeout takes effect on the next cycle without a restart ([Pkcs11ProbeTimeout]).
@@ -159,13 +159,17 @@ class Pkcs11CacheInvalidator(
 	}
 
 	/**
-	 * Manually trigger a full rescan — invalidate every cache entry, then re-run discovery
-	 * to repopulate it.
+	 * Manually trigger a full rescan — invalidate every cache entry and close every unlocked
+	 * signing session, then re-run discovery to repopulate the caches.
 	 *
 	 * Intended for the "Rescan tokens" UI affordance covering the edge case of a user
 	 * installing new PKCS#11 middleware *while the app is running*: PC/SC events fire only
 	 * for card / reader hardware changes, not for filesystem installs, so the cache would
-	 * otherwise stay stale until app restart.  The wrapping [Pkcs11Discoverer.beginDiscovery]
+	 * otherwise stay stale until app restart.  The sessions in [sessionCache] are closed for
+	 * the same reason: a token that is not a smart card, such as a USB token, can be unplugged
+	 * and plugged back in without any PC/SC event, which leaves its session in place although
+	 * it no longer works, and the rescan is how the user starts afresh; the next signature with
+	 * such a token asks for its PIN again.  The wrapping [Pkcs11Discoverer.beginDiscovery]
 	 * / [Pkcs11Discoverer.endDiscovery] keep [Pkcs11Discoverer.discoveryRunning] at `true`
 	 * for the whole rescan window so passive cache readers see a single coherent in-flight
 	 * cycle rather than the brief false gap between [Pkcs11Discoverer.invalidateCache] and
@@ -179,8 +183,9 @@ class Pkcs11CacheInvalidator(
 		scope.launch {
 			discoverer.beginDiscovery()
 			try {
-				logger.info { "Manual rescan: clearing caches and re-running discovery" }
+				logger.info { "Manual rescan: clearing caches, closing unlocked sessions and re-running discovery" }
 				discoverer.invalidateCache()
+				sessionCache.invalidateAll()
 				runRediscovery()
 			} finally {
 				discoverer.endDiscovery()
@@ -196,8 +201,8 @@ class Pkcs11CacheInvalidator(
 	 * Re-reads user libraries and the probe timeout on every call because the user may edit
 	 * [cz.pizavo.omnisign.domain.model.config.GlobalConfig.customPkcs11Libraries] or
 	 * `pkcs11ProbeTimeoutSeconds` mid-session via Global Settings.  Failures are logged but
-	 * never propagated — a failed background cycle simply leaves the cache empty, and the next
-	 * dialog open falls back to the normal lazy-probe path.
+	 * never propagated — a failed background cycle simply leaves the cache empty, and as a dialog
+	 * open only reads the cache, the tokens stay unlisted until the next event or rescan.
 	 */
 	private suspend fun runRediscovery() {
 		try {

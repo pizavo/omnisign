@@ -741,7 +741,9 @@ class SigningViewModel(
 	 * otherwise trigger (typically a runtime PKCS#11 middleware install).
 	 *
 	 * The refresh is silent: a newly-detected PIN-required token surfaces as a locked entry,
-	 * not a PIN prompt.  Sets [pendingUserRescan] only so the auto-refresh collector emits a
+	 * not a PIN prompt, and so does a token unlocked earlier that keeps its certificates
+	 * private, as the rescan closes the sessions of unlocked tokens ([TokenService.rescanTokens]).
+	 * Sets [pendingUserRescan] only so the auto-refresh collector emits a
 	 * user-visible acknowledgement toast ([emitRescanToast]) once the cycle settles,
 	 * distinguishing this explicit action from background PC/SC refreshes (which stay
 	 * silent).  Unlocking a discovered token remains an explicit, per-token user action via
@@ -858,7 +860,8 @@ class SigningViewModel(
 	 * state, preserving [SigningDialogState.Ready.selectedAlias] when the same alias is still
 	 * present in the refreshed list (otherwise clearing it).
 	 *
-	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again,
+	 * The refresh does not log in, so it lists a token unlocked with [unlockToken] as locked again
+	 * once the session the unlock opened has closed (until then it lists that session's certificates),
 	 * and it knows nothing of the files imported with [loadPkcs12File]. Their certificates therefore
 	 * stay listed, in place of any the refresh lists under the same alias, as on import: an imported
 	 * one until the dialog is closed, and an unlocked token's while the refresh lists the token as

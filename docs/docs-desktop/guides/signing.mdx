@@ -70,10 +70,15 @@ A token appears in a separate **Locked tokens** section only when it will **not*
 certificates without a login. Each locked token has an **Unlock** button that opens a secure PIN
 dialog; after unlocking, that token's certificates are added to the dropdown. The unlocked session is
 reused for signing, so you are **not** prompted for the PIN a second time when you sign with a
-certificate from a token you already unlocked. While the session is open, the token signs without
-its PIN, so OmniSign closes it once it has gone unused for five minutes, and when the card or reader
-is removed; the next signature then asks for the PIN again, on the token's own pad for a library set
-to **Has its own PIN pad**. The PIN itself is not kept once the token is unlocked.
+certificate from a token you already unlocked. While the session is open, the signing dialog lists
+the token's certificates each time you open it, and the token is not shown as locked again. The
+token signs without its PIN while the session is open, so OmniSign closes it once it has gone
+unused for five minutes, opening the signing dialog counting as a use, and when the card or reader
+is removed. It also closes it when you [rescan for tokens](#rescanning-for-tokens), and when
+signing with it fails, as it does after a USB token that is not a smart card was unplugged and
+plugged back in, which OmniSign does not see. The next signature then asks for the PIN again, on the
+token's own pad for a library set to **Has its own PIN pad**. The PIN itself is not kept once the
+token is unlocked.
 
 ### Discovery warnings
 
@@ -96,7 +101,8 @@ The dialog header has a **Rescan tokens** action. Use it when you have installed
 changed PKCS#11 middleware **while OmniSign is running** — no card or reader event would
 otherwise trigger re-detection. The rescan is fire-and-forget: the control is replaced by
 an inline progress indicator while it runs, and the certificate dropdown refreshes
-automatically when it settles.
+automatically when it settles. A rescan also closes the session of every token you unlocked, so
+the next signature with one of them asks for its PIN again.
 
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/signing-rescan.avif')} alt="Rescanning for tokens" />

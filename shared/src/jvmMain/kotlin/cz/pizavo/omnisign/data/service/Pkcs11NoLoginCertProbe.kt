@@ -5,16 +5,29 @@ import java.io.File
 import java.security.KeyStore
 import java.security.Security
 import java.security.cert.X509Certificate
+import javax.security.auth.callback.CallbackHandler
+import javax.security.auth.callback.UnsupportedCallbackException
 
 /**
  * "Route A" experiment: try to enumerate a PKCS#11 token's certificates through a
- * SunPKCS#11 [KeyStore] **without** sending the PIN (`KeyStore.load(null, null)`, which
- * opens a public session and never calls `C_Login`).
+ * SunPKCS#11 [KeyStore] **without** sending the PIN and without calling `C_Login`.
  *
  * The point is to learn, against a real token, whether the signing certificate is a
  * public object readable before authentication.  If it is, OmniSign could list
  * certificates the way Adobe does — no PIN to look, PIN spent only on the signature —
  * instead of routing enumeration through the PIN-protected DSS `Pkcs11SignatureToken`.
+ *
+ * SunPKCS#11's key store logs in to a token that requires a login (`CKF_LOGIN_REQUIRED`)
+ * whenever it loads: `KeyStore.load(null, null)` asks no one for the PIN and fails on such a
+ * token, and on one that takes its PIN on its own pad (`CKF_PROTECTED_AUTHENTICATION_PATH`) it
+ * calls `C_Login` with no PIN, which starts the pad's prompt.  The probe therefore loads the key
+ * store with a PIN callback that refuses every request, and configures the provider with
+ * `keyStoreCompatibilityMode=false`, under which SunPKCS#11 refuses any callback for a pad token
+ * before it logs in.  A token that requires a login is then reported as needing one, as the
+ * callback was asked for its PIN; a pad token is reported with SunPKCS#11's refusal, even one that
+ * requires no login, as the key store cannot tell which before it logs in; and only a token that
+ * requires no login is listed.  The out-of-process scan of
+ * [Pkcs11DiagnosticsReport.rawNoLoginCertificates] reads the public certificates of every token.
  *
  * This deliberately loads SunPKCS#11 **in-process**, which is exactly what a production
  * Route A would do; it does not introduce a second native PKCS#11 consumer, so it does
@@ -27,8 +40,16 @@ import java.security.cert.X509Certificate
  * Stateless; safe to register as a Koin singleton and call concurrently for distinct
  * tokens (each call builds its own provider instance and never mutates global
  * [Security] state).
+ *
+ * @property openKeyStore Opens the key store of the provider that the inline SunPKCS#11
+ *   configuration it is given describes, or returns `null` when the JDK has no SunPKCS#11
+ *   provider.
  */
-class Pkcs11NoLoginCertProbe {
+class Pkcs11NoLoginCertProbe(
+	private val openKeyStore: (String) -> KeyStore? = { config ->
+		Security.getProvider("SunPKCS11")?.configure(config)?.let { KeyStore.getInstance("PKCS11", it) }
+	},
+) {
 
 	/**
 	 * Configure a SunPKCS#11 provider for [libraryPath] (pinned to [slotId] when known)
@@ -46,6 +67,7 @@ class Pkcs11NoLoginCertProbe {
 		libraryPath: String,
 		slotId: Long?,
 	): Pkcs11DiagnosticsReport.NoLoginEnumeration {
+		/** The result for this token when it was not enumerated, for the given [reason]. */
 		fun notLoaded(reason: String) = Pkcs11DiagnosticsReport.NoLoginEnumeration(
 			tokenName = tokenName,
 			libraryPath = libraryPath,
@@ -57,12 +79,15 @@ class Pkcs11NoLoginCertProbe {
 
 		if (!File(libraryPath).isFile) return notLoaded("library not found: $libraryPath")
 
+		var pinRequested = false
+		val refusePin = CallbackHandler { callbacks ->
+			pinRequested = true
+			throw UnsupportedCallbackException(callbacks.firstOrNull(), "No PIN is given to a no-login enumeration")
+		}
 		return try {
-			val base = Security.getProvider("SunPKCS11")
+			val keyStore = openKeyStore(buildInlineConfig(tokenName, libraryPath, slotId))
 				?: return notLoaded("SunPKCS11 provider unavailable in this JDK")
-			val provider = base.configure(buildInlineConfig(tokenName, libraryPath, slotId))
-			val keyStore = KeyStore.getInstance("PKCS11", provider)
-			keyStore.load(null, null)
+			keyStore.load(KeyStore.LoadStoreParameter { KeyStore.CallbackHandlerProtection(refusePin) })
 
 			val entries = keyStore.aliases().toList().map { alias ->
 				val cert = runCatching { keyStore.getCertificate(alias) }.getOrNull() as? X509Certificate
@@ -85,7 +110,7 @@ class Pkcs11NoLoginCertProbe {
 			)
 		} catch (t: Throwable) {
 			logger.debug(t) { "No-login PKCS#11 enumeration failed for '$tokenName' ($libraryPath)" }
-			notLoaded(describeFailure(t))
+			notLoaded(if (pinRequested) LOGIN_REQUIRED else describeFailure(t))
 		}
 	}
 
@@ -109,7 +134,9 @@ class Pkcs11NoLoginCertProbe {
 	/**
 	 * Build the SunPKCS#11 inline configuration string (leading `--` marks it as literal
 	 * config text rather than a file path).  The provider name is salted with the library
-	 * path hash so distinct tokens never collide on the SunPKCS#11 provider name.
+	 * path hash so distinct tokens never collide on the SunPKCS#11 provider name, and
+	 * `keyStoreCompatibilityMode=false` makes the key store refuse the PIN callback of a token
+	 * that takes its PIN on its own pad, where it would otherwise call `C_Login` with no PIN.
 	 */
 	private fun buildInlineConfig(tokenName: String, libraryPath: String, slotId: Long?): String {
 		val sanitized = tokenName.replace(Regex("[^A-Za-z0-9_-]"), "_").take(MAX_NAME_CHARS)
@@ -118,6 +145,7 @@ class Pkcs11NoLoginCertProbe {
 			append("--name=OmniSignNoLogin-").append(sanitized).append('-').append(salt).append('\n')
 			append("library=").append(libraryPath).append('\n')
 			if (slotId != null) append("slot=").append(slotId).append('\n')
+			append("keyStoreCompatibilityMode=false\n")
 		}
 	}
 
@@ -126,5 +154,11 @@ class Pkcs11NoLoginCertProbe {
 		const val MAX_NAME_CHARS = 40
 		const val RADIX_HEX = 16
 		const val MAX_CAUSE_DEPTH = 8
+
+		/**
+		 * Why a token whose key store asked for the PIN was not enumerated.
+		 */
+		const val LOGIN_REQUIRED = "the token requires a login (CKF_LOGIN_REQUIRED) before SunPKCS11's KeyStore " +
+			"lists anything; it asked for the PIN, and none was given"
 	}
 }

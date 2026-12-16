@@ -27,7 +27,8 @@ package cz.pizavo.omnisign.data.service
  * @property rawNoLoginCertificates Per-library result of a raw, out-of-process
  *   `C_FindObjects(CKO_CERTIFICATE)` enumeration with no `C_Login` — the authoritative
  *   "Route A premise" check through OmniSign's own JNA stack.  Unlike [noLoginEnumeration]
- *   (which goes through SunPKCS#11's `KeyStore` and is blocked for login-required tokens),
+ *   (which goes through SunPKCS#11's `KeyStore` and is blocked for login-required and
+ *   PIN-pad tokens),
  *   this reads certificate objects directly and exposes the exact `CKA_ID` / label a
  *   future no-login-list → logged-in-sign handoff would join on.
  * @property totalElapsedMillis Total wall-clock duration of the diagnostics run, in milliseconds.
@@ -204,22 +205,26 @@ data class Pkcs11DiagnosticsReport(
 	 * Outcome of attempting an unauthenticated (no-`C_Login`) SunPKCS#11 `KeyStore`
 	 * enumeration of one PKCS#11 token — the "Route A" experiment.
 	 *
-	 * The probe configures a SunPKCS#11 provider for [libraryPath]/[slotId] and calls
-	 * `KeyStore("PKCS11").load(null, null)`, which opens a public session **without**
-	 * sending the user PIN.  What [entries] then contains tells us, on this specific
-	 * token, whether the signing certificate is a public object readable before
-	 * authentication (so the PIN could be deferred to signing, matching Adobe) or
-	 * whether enumeration itself is gated behind login on this token/JDK.
+	 * The probe configures a SunPKCS#11 provider for [libraryPath]/[slotId] and loads its
+	 * `KeyStore("PKCS11")` with a PIN callback that refuses every request, so the key store
+	 * lists the token's public objects without sending the user PIN.  SunPKCS#11's key store
+	 * lists nothing on a token that requires a login until it has logged in, so on such a
+	 * token, and on one that takes its PIN on its own pad, the enumeration is not viable and
+	 * [error] says why; [Pkcs11DiagnosticsReport.rawNoLoginCertificates] then shows whether
+	 * the token's certificates are public objects.  On a token that requires no login,
+	 * [entries] tells whether the signing certificate is a public object readable before
+	 * authentication (so the PIN could be deferred to signing, matching Adobe).
 	 *
 	 * @property tokenName Display name of the token as discovery would emit it.
 	 * @property libraryPath Absolute path of the PKCS#11 module the provider was pointed at.
 	 * @property slotId Slot the provider was pinned to, or `null` when discovery did not
 	 *   resolve a slot (the provider then falls back to its default slot selection).
-	 * @property loaded `true` when `KeyStore.load(null, null)` returned without throwing —
-	 *   i.e. an unauthenticated session was usable.  `false` records that the no-login
-	 *   path is not viable on this token, with the reason in [error].
+	 * @property loaded `true` when the key store loaded without asking for the PIN — i.e. an
+	 *   unauthenticated session was usable.  `false` records that the no-login path is not
+	 *   viable on this token, with the reason in [error].
 	 * @property error Failure detail when [loaded] is `false` (library missing, provider
-	 *   unavailable, or the exception thrown by `load`); `null` on success.
+	 *   unavailable, a token that requires a login, or the exception thrown by `load`);
+	 *   `null` on success.
 	 * @property entries Keystore entries visible **without** a PIN; empty when [loaded] is
 	 *   `true` but the token exposes nothing publicly.
 	 */

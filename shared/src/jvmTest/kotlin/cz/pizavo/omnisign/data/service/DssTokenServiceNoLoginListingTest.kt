@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
+import eu.europa.esig.dss.model.x509.CertificateToken
+import eu.europa.esig.dss.token.DSSPrivateKeyEntry
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -26,8 +28,9 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * Verifies that [DssTokenService.listCertificatesNoLogin] lists only the certificates of the
- * slots that hold the token it is asked about, and that it gives its probe the configured probe
- * timeout.
+ * slots that hold the token it is asked about, that it gives its probe the configured probe
+ * timeout, and that it lists a token unlocked earlier from its open session, followed by the
+ * public certificates that session does not hold.
  *
  * The `--certs` probe of a library walks every token-present slot, and other tokens on the same
  * middleware sit in some of them. Its output is scripted on a [Pkcs11Prober] mock, whose identity
@@ -76,10 +79,14 @@ class DssTokenServiceNoLoginListingTest : FunSpec({
 	}
 
 	/**
-	 * A token service that probes with [prober] within [probeTimeout] and has no password dialog
-	 * to ask.
+	 * A token service that probes with [prober] within [probeTimeout], holds the sessions of the
+	 * tokens unlocked in [sessionCache], and has no password dialog to ask.
 	 */
-	fun service(prober: Pkcs11Prober, probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout()): DssTokenService {
+	fun service(
+		prober: Pkcs11Prober,
+		probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
+		sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
+	): DssTokenService {
 		val discoverer = mockk<Pkcs11Discoverer> {
 			every { discoveryRunning } returns MutableStateFlow(false)
 		}
@@ -87,8 +94,17 @@ class DssTokenServiceNoLoginListingTest : FunSpec({
 			mockk<PasswordCallback>(),
 			pkcs11Discoverer = discoverer,
 			prober = prober,
+			sessionCache = sessionCache,
 			probeTimeout = probeTimeout,
 		)
+	}
+
+	/** A cache that holds an unlocked session of [token] with a key for each of [certificates]. */
+	suspend fun unlocked(token: TokenInfo, vararg certificates: X509Certificate) = Pkcs11SessionCache().apply {
+		val keys = certificates.map { cert ->
+			mockk<DSSPrivateKeyEntry> { every { certificate } returns CertificateToken(cert) }
+		}
+		put(token.id, Pkcs11SessionCache.CachedSession(mockk(relaxed = true), keys))
 	}
 
 	/** The tokens discovery builds from the identity lines of [stdout]. */
@@ -139,6 +155,38 @@ class DssTokenServiceNoLoginListingTest : FunSpec({
 		listedA.map { it.tokenInfo }.distinct() shouldContainExactly listOf(cardA)
 		listedB.map { it.subjectDN to it.pkcs11SlotId } shouldContainExactly listOf("CN=Card B" to 2L)
 		listedB.map { it.alias } shouldContainExactly listOf(pkcs11CertAlias(ofB, cardB))
+	}
+
+	test("a token unlocked earlier that keeps its certificates private is listed from its open session") {
+		val ownKey = certificate("Card A Signing", 1)
+		val stdout = probeOutput(identityLine("Card A", "SN-A", 1))
+		val cardA = card("SN-A", 1)
+		val service = service(prober(stdout), sessionCache = unlocked(cardA, ownKey))
+
+		val listed = service.listCertificatesNoLogin(cardA).shouldBeRight()
+
+		listed.map { it.alias } shouldContainExactly listOf(pkcs11CertAlias(ownKey, cardA))
+	}
+
+	test("a token unlocked earlier lists its open session's certificates and then its other public ones, each once") {
+		val signing = certificate("Card A Signing", 1)
+		val privateOne = certificate("Card A Private", 2)
+		val publicOnly = certificate("Card A Issuer", 3)
+		val stdout = probeOutput(
+			identityLine("Card A", "SN-A", 1),
+			certLine(1, signing),
+			certLine(1, publicOnly),
+		)
+		val cardA = card("SN-A", 1)
+		val service = service(prober(stdout), sessionCache = unlocked(cardA, signing, privateOne))
+
+		val listed = service.listCertificatesNoLogin(cardA).shouldBeRight()
+
+		listed.map { it.subjectDN } shouldContainExactly listOf(
+			"CN=Card A Signing",
+			"CN=Card A Private",
+			"CN=Card A Issuer",
+		)
 	}
 
 	test("a token matches its slots when the probe run pads and cases its serial differently") {

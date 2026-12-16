@@ -20,9 +20,13 @@ import kotlin.concurrent.thread
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read at
  *   spawn time so [probeIdentities] honours the configured `pkcs11ProbeTimeoutSeconds`.  A
  *   safety net for middleware that hangs (crashed probes exit immediately regardless).
+ * @property crashBlacklist Where [probeIdentities] records a probe subprocess that crashed, so
+ *   that [Pkcs11ProbeCache.probeLibrary], which reads the same blacklist, stops probing a library
+ *   that keeps crashing; null records nothing.
  */
 class Pkcs11SubprocessProber(
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
+	private val crashBlacklist: Pkcs11CrashBlacklist? = null,
 ) : Pkcs11Prober {
 
 	/** Probe [libraryPath] for token identities; see [Pkcs11Prober.probeIdentities]. */
@@ -55,6 +59,7 @@ class Pkcs11SubprocessProber(
 							}
 						}
 					}
+					crashBlacklist?.registerCrashed(libraryPath)
 					emptyList()
 				}
 

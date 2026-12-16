@@ -230,9 +230,10 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine()
 		appendLine("No-login certificate enumeration (Route A experiment)")
 		appendLine(SECTION_SEPARATOR)
-		appendLine("  Attempts KeyStore(\"PKCS11\").load(null, null) — a public session, no C_Login.")
+		appendLine("  Loads KeyStore(\"PKCS11\") refusing every PIN request — no PIN, no C_Login.")
 		appendLine("  A signing certificate appearing here is readable WITHOUT a PIN, so the PIN")
-		appendLine("  could be deferred to signing (the Adobe model).")
+		appendLine("  could be deferred to signing (the Adobe model).  SunPKCS11 lists nothing on")
+		appendLine("  a token that requires a login or takes its PIN on a pad; see the raw section.")
 		if (results.isEmpty()) {
 			appendLine("  (no PKCS#11 tokens discovered — nothing to probe)")
 			return

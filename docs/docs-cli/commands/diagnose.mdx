@@ -42,7 +42,11 @@ keystore, and never calls `C_Login` (no PIN is requested).
   wall-clock time, and any token identities found.
 - **Final tokens** — the tokens exactly as discovery would emit them, including whether each
   requires a PIN.
-- **No-login enumeration** — whether each token's certificates are readable without a PIN.
+- **No-login enumeration** — whether each token's certificates are readable without a PIN, read
+  twice: through Java's PKCS#11 key store, which lists nothing on a token that requires a login or
+  takes its PIN on a reader's PIN pad and reports such a token as not viable, and straight from each
+  library in a separate process, which lists the certificates any token shows before a login.
+  Neither sends a PIN, and neither makes a PIN pad ask for one.
 
 ### Using it in a bug report
 
@@ -79,4 +83,9 @@ If a candidate library is listed but its probe shows `CRASHED` or `TIMED OUT`, t
 present but failing to initialize — often a 32-bit/64-bit mismatch or a missing native dependency.
 A library that is missing entirely usually means it needs registering with
 [`config pkcs11 add`](../configuration/pkcs11) or dropping into the drop directory.
+
+A library whose probe times out when a command starts is left out of that command, so `sign` and
+`certificates list` do not find its tokens. Middleware that was only slow to load, as it can be just
+after the computer starts, is found when you run the command again; for middleware that is always
+slow, raise the timeout with `config set --pkcs11-probe-timeout`.
 :::

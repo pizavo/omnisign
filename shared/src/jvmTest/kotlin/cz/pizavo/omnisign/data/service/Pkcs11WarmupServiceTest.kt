@@ -13,7 +13,8 @@ import java.io.File
 
 /**
  * Verifies [Pkcs11WarmupService] orchestration: the candidates it collects, subprocess result
- * handling, [Pkcs11CrashBlacklist] updates, parallelism cap, and signal lifecycle.
+ * handling, [Pkcs11CrashBlacklist] updates, the identities it primes [Pkcs11ProbeCache] with,
+ * parallelism cap, and signal lifecycle.
  *
  * The probe seam is the injected [Pkcs11Prober] mock — warmup branches on the
  * [Pkcs11SubprocessResult] it returns and parses successes via [Pkcs11Prober.parseIdentities].
@@ -33,17 +34,51 @@ class Pkcs11WarmupServiceTest : FunSpec({
 	fun newImmediateBlacklist() = Pkcs11CrashBlacklist(crashThreshold = 1)
 
 	/**
-	 * A relaxed [Pkcs11ProbeCache] mock.  Warmup only touches it via
-	 * [Pkcs11ProbeCache.primeCache] on a successful probe, which these tests don't assert,
-	 * so a no-op stand-in keeps them focused on the warmup → blacklist plumbing.
+	 * A relaxed [Pkcs11ProbeCache] mock.  Warmup only reads its [Pkcs11ProbeCache.generation]
+	 * before each probe and calls [Pkcs11ProbeCache.primeCache] on a successful probe, which
+	 * most of these tests don't assert, so a no-op stand-in keeps them focused on the warmup →
+	 * blacklist plumbing.
 	 */
-	fun newProbeCache() = mockk<Pkcs11ProbeCache>(relaxUnitFun = true)
+	fun newProbeCache() = mockk<Pkcs11ProbeCache>(relaxed = true)
 
 	/**
 	 * A relaxed [Pkcs11DiscoverySignal] mock so begin/endDiscovery are recorded for the
 	 * lifecycle tests and no-ops for the rest.
 	 */
 	fun newDiscoverySignal() = mockk<Pkcs11DiscoverySignal>(relaxUnitFun = true)
+
+	val eTokenIdentities = listOf(
+		Pkcs11TokenIdentity(label = "eToken", serialNumber = "SN-1", libraryPath = "/test/etoken.so"),
+	)
+
+	/**
+	 * Run a warmup over the one library `/test/etoken.so`, whose probe runs [duringProbe] and
+	 * then finds `eTokenIdentities`, and return the real [Pkcs11ProbeCache] the warmup primed.
+	 */
+	suspend fun warmupOfEToken(duringProbe: (Pkcs11ProbeCache) -> Unit): Pkcs11ProbeCache {
+		val probeCache = Pkcs11ProbeCache(prober = mockk())
+		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
+		every { collector.collectCandidates(any(), any()) } returns listOf("eToken" to "/test/etoken.so")
+		val prober = mockk<Pkcs11Prober>()
+		every { prober.runProbe("/test/etoken.so", any()) } answers {
+			duringProbe(probeCache)
+			Pkcs11SubprocessResult.Success(pid = 400L, stdout = "eToken\tSN-1\t0\n")
+		}
+		every { prober.parseIdentities("eToken\tSN-1\t0\n", "/test/etoken.so") } returns eTokenIdentities
+
+		Pkcs11WarmupService(
+			collector, probeCache, prober, Pkcs11CrashBlacklist(), MutableStateFlow(false), newDiscoverySignal(),
+		).warmup()
+		return probeCache
+	}
+
+	test("warmup primes the probe cache with the identities its probe found") {
+		warmupOfEToken {}.cachedProbes() shouldBe mapOf("/test/etoken.so" to eTokenIdentities)
+	}
+
+	test("warmup leaves out of the probe cache what its probe read before a PC/SC event cleared it") {
+		warmupOfEToken { it.invalidateProbes() }.cachedProbes() shouldBe emptyMap()
+	}
 
 	test("warmup leaves a successful library off the blacklist") {
 		val blacklist = newImmediateBlacklist()
@@ -78,7 +113,7 @@ class Pkcs11WarmupServiceTest : FunSpec({
 		signal.value.shouldBeTrue()
 	}
 
-	test("warmup does not blacklist a timed-out library (retried via subprocess on demand)") {
+	test("warmup does not blacklist a timed-out library") {
 		val blacklist = newImmediateBlacklist()
 		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
 		every { collector.collectCandidates(any(), any()) } returns listOf("Hung Lib" to "/test/hung.so")

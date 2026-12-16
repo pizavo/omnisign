@@ -99,6 +99,10 @@ a list was last loaded, so it does not flag such a copy; the report's notice doe
 `pkcs11ProbeTimeoutSeconds` is the longest the server waits for a single PKCS#11 library probe
 before terminating it, from 1 to 120 seconds; it defaults to 30. It applies from startup, to the
 probes of the warmup that a server allowing `SIGN` runs when it starts, and to every later probe.
+A library whose warmup probe times out stays out of the certificate list until the server restarts,
+unless a card or reader is inserted or removed after the server has served a signing or certificate
+request, which probes the libraries again. For middleware that is slow to load, raise the timeout and
+restart the server.
 
 With `policyType: CUSTOM_FILE`, the server validates under the DSS validation policy file that
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file

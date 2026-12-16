@@ -17,8 +17,8 @@ import java.io.File
  *
  * Candidate-source heuristics live in [Pkcs11CandidateCollectorTest]; probe-cache
  * behaviour in [Pkcs11ProbeCacheTest].  These tests inject a real
- * [Pkcs11CandidateCollector] (default) and drive the probe seam through a fake
- * [Pkcs11Prober] wrapped in a [Pkcs11ProbeCache].
+ * [Pkcs11CandidateCollector] whose operating-system sources are mocks and drive the probe
+ * seam through a fake [Pkcs11Prober] wrapped in a [Pkcs11ProbeCache].
  */
 class Pkcs11DiscovererTest : FunSpec({
 
@@ -44,11 +44,24 @@ class Pkcs11DiscovererTest : FunSpec({
 	) = Pkcs11ProbeCache(crashBlacklist = crashBlacklist, prober = proberOf(probe))
 
 	/**
+	 * A real [Pkcs11CandidateCollector] whose Windows and Linux sources find nothing, so that no
+	 * PC/SC context is opened and no module-discovery subprocess is spawned.
+	 */
+	fun collector() = Pkcs11CandidateCollector(
+		pcscCalaisResolver = mockk<Pkcs11PcscCalaisResolver> {
+			every { resolvePkcs11Paths() } returns emptyList()
+		},
+		libP11KitModuleResolver = mockk<Pkcs11LibP11KitModuleResolver> {
+			every { resolveModulePaths() } returns emptyList()
+		},
+	)
+
+	/**
 	 * A [Pkcs11Discoverer] backed by a fresh [Pkcs11ProbeCache] whose prober runs [probe]
-	 * and a real default [Pkcs11CandidateCollector].
+	 * and a [collector].
 	 */
 	fun discoverer(probe: (String) -> List<Pkcs11TokenIdentity> = noProbe) =
-		Pkcs11Discoverer(probeCache = probeCacheOf(probe = probe))
+		Pkcs11Discoverer(probeCache = probeCacheOf(probe = probe), candidateCollector = collector())
 
 	test("discoverTokens skips spy libraries found in lib directories") {
 		val dropDir = File.createTempFile("pkcs11-drop", "").also { it.delete(); it.mkdirs(); it.deleteOnExit() }
@@ -314,7 +327,11 @@ class Pkcs11DiscovererTest : FunSpec({
 			)
 		}
 
-		val discoverer = Pkcs11Discoverer(probeCache = probeCacheOf(probe = prober), probeParallelism = 2)
+		val discoverer = Pkcs11Discoverer(
+			probeCache = probeCacheOf(probe = prober),
+			candidateCollector = collector(),
+			probeParallelism = 2,
+		)
 
 		discoverer.discoverTokens(
 			userPkcs11Libraries = candidatePaths.map { "Lib" to it },
@@ -475,12 +492,12 @@ class Pkcs11DiscovererTest : FunSpec({
 
 	test("getCachedTokens reflects primeCache writes from warmup") {
 		val cache = probeCacheOf()
-		val d = Pkcs11Discoverer(probeCache = cache)
+		val d = Pkcs11Discoverer(probeCache = cache, candidateCollector = collector())
 		val identities = listOf(
 			Pkcs11TokenIdentity(label = "Primed Token", serialNumber = "SN-PRIME", libraryPath = "/lib.so")
 		)
 
-		cache.primeCache("/lib.so", identities)
+		cache.primeCache("/lib.so", identities, cache.generation)
 
 		val cached = d.getCachedTokens()
 		cached.shouldHaveSize(1)
@@ -491,7 +508,7 @@ class Pkcs11DiscovererTest : FunSpec({
 		val cache = probeCacheOf { path ->
 			listOf(Pkcs11TokenIdentity(label = "T", serialNumber = "SN", libraryPath = path))
 		}
-		val d = Pkcs11Discoverer(probeCache = cache)
+		val d = Pkcs11Discoverer(probeCache = cache, candidateCollector = collector())
 		val tmp = File.createTempFile("eTPKCS11", ".dll").also { it.deleteOnExit() }
 
 		d.discoverTokens(userPkcs11Libraries = listOf("Lib" to tmp.absolutePath))

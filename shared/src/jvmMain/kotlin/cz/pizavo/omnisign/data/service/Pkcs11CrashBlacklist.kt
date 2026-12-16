@@ -8,7 +8,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 /**
- * Records PKCS#11 libraries that have crashed during subprocess validation so [Pkcs11Discoverer]
+ * Records PKCS#11 libraries that have crashed in a probe subprocess so [Pkcs11Discoverer]
  * can skip the next probe attempt — but only for as long as the crashes look genuine.
  *
  * Earlier revisions used a permanent set: a single SIGSEGV during warmup blacklisted the
@@ -26,20 +26,21 @@ import kotlin.time.Instant
  *   the next read or write — a transient flake never poisons the lib forever.
  *
  * **Timeouts are intentionally not blacklisted** — see [Pkcs11WarmupService.warmupSingleLibrary].
- * A transient hang during warmup should not disable a healthy library; discovery
- * subprocess-probes on demand instead.
+ * A transient hang during warmup should not disable a healthy library; the next discovery
+ * cycle, which a PC/SC card or reader event or a manual rescan starts, probes it again.
  *
  * Thread-safety: [ConcurrentHashMap.compute] is atomic, so concurrent calls to
  * [registerCrashed] and [isCrashed] cannot corrupt the per-path record.
  *
- * **Population is warmup-only.**  Only [Pkcs11WarmupService] calls [registerCrashed]; the
- * discovery / "Rescan tokens" path ([Pkcs11ProbeCache.probeLibrary]) only *reads*
- * [isCrashed], never records a crash.  Recovery is therefore by the decay window **alone**:
- * there is deliberately no manual force-clear wired into rescan, because the discovery path
- * never re-registers a crash, so force-clearing would let a genuinely broken library
- * re-crash its probe subprocess on every rescan with no re-suppression until the next
- * warmup.  The remedy for a persistently broken library is to repair the middleware, not
- * to bypass the window.
+ * **Population.**  [Pkcs11WarmupService] records the crashes of its validation probes, and
+ * [Pkcs11SubprocessProber.probeIdentities] those of the probes that discovery, a "Rescan
+ * tokens" and a token-presence check run through [Pkcs11ProbeCache.probeLibrary], which
+ * consults [isCrashed] first.  The crashes add up whichever path saw them, so a library that
+ * crashes on every probe is suppressed once it has crashed [crashThreshold] times within the
+ * window, rather than spawning a crashing probe subprocess on every discovery cycle.  The
+ * diagnostics report's probes record nothing.  Recovery is by the decay window **alone**:
+ * there is deliberately no manual force-clear wired into rescan, as the remedy for a
+ * persistently broken library is to repair the middleware, not to bypass the window.
  *
  * @param crashWindow Sliding window over which crashes are counted.  Defaults to 5 minutes
  *   — long enough for warmup-vs-discovery contention to settle, short enough that a real
@@ -70,8 +71,8 @@ class Pkcs11CrashBlacklist(
 	/**
 	 * Record one crash for [libraryPath].
 	 *
-	 * Called by [Pkcs11WarmupService] (and any future caller that observes a non-zero exit
-	 * code from the probe subprocess).  When the existing record is already older than
+	 * Called by [Pkcs11WarmupService] and [Pkcs11SubprocessProber.probeIdentities] when a probe
+	 * subprocess exits with a non-zero code.  When the existing record is already older than
 	 * [crashWindow], the record is reset and the count starts at 1; otherwise the count is
 	 * incremented.
 	 *

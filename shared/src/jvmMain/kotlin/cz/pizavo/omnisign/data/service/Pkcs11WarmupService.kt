@@ -25,8 +25,10 @@ import java.io.File
  * not thrash on N parallel JVM cold-starts.  Crashes (non-zero exit) are recorded in
  * [Pkcs11CrashBlacklist], which suppresses a library only after it crashes repeatedly
  * within a sliding window and lets the record decay afterwards; **timeouts** are never
- * recorded — a transient hang during warmup should not disable a healthy library, so
- * discovery falls back to subprocess on demand instead.
+ * recorded, as a transient hang during warmup should not disable a healthy library.  Nor is
+ * a timed-out library probed again by itself: reading the cache never probes, so its tokens
+ * stay unlisted until the next discovery cycle, which a PC/SC card or reader event or a
+ * manual rescan ([Pkcs11CacheInvalidator.rescan]) starts.
  *
  * Discovery never blocks on warmup.  Warmup publishes its in-progress state through
  * [Pkcs11DiscoverySignal.discoveryRunning] by wrapping the validation pass in
@@ -155,8 +157,9 @@ class Pkcs11WarmupService(
 	 * - **Non-zero exit (crash)** → the library crashed during `C_Initialize`; record it via
 	 *   [Pkcs11CrashBlacklist.registerCrashed], which suppresses the library only after
 	 *   repeated crashes within the window and decays the record afterwards.
-	 * - **Timeout (hang)** → the subprocess hung; forcibly kill it but **do not** blacklist —
-	 *   discovery will subprocess-probe on demand.
+	 * - **Timeout (hang)** → the subprocess hung; forcibly kill it but **do not** blacklist.
+	 *   Nothing is cached either, so the library's tokens stay unlisted until the next
+	 *   discovery cycle probes it again.
 	 *
 	 * @param name Human-readable library display name (for logging).
 	 * @param libraryPath Absolute path to the PKCS#11 shared library.
@@ -165,6 +168,7 @@ class Pkcs11WarmupService(
 		logger.debug { "Warmup probing '$name' at '$libraryPath'" }
 
 		val timeoutSeconds = probeTimeout.seconds
+		val probedIn = probeCache.generation
 		try {
 			when (val result = prober.runProbe(libraryPath, timeoutSeconds)) {
 				null -> {
@@ -174,7 +178,8 @@ class Pkcs11WarmupService(
 				is Pkcs11SubprocessResult.TimedOut -> {
 					logger.warn {
 						"Warmup subprocess pid=${result.pid} for '$name' ('$libraryPath') timed out " +
-								"after ${timeoutSeconds}s — will retry via subprocess on demand"
+								"after ${timeoutSeconds}s — not probed again until a card or reader event " +
+								"or a manual rescan"
 					}
 				}
 
@@ -194,10 +199,10 @@ class Pkcs11WarmupService(
 
 				is Pkcs11SubprocessResult.Success -> {
 					val identities = prober.parseIdentities(result.stdout, libraryPath)
-					probeCache.primeCache(libraryPath, identities)
+					probeCache.primeCache(libraryPath, identities, probedIn)
 					logger.info {
 						"Warmup validated '$name' — library loads cleanly in subprocess " +
-								"(${identities.size} identity(-ies) cached)"
+								"(${identities.size} identity(-ies) found)"
 					}
 				}
 			}
