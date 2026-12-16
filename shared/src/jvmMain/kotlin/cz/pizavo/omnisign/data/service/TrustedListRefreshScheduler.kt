@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.hours
 
@@ -55,18 +56,34 @@ class TrustedListRefreshScheduler(
 	 * source that stays unreachable then falls back to the normal cadence rather than
 	 * being hammered; the user can still force a refresh in the meantime.
 	 *
+	 * The wait is taken in steps of at most [CONFIGURATION_CHECK_INTERVAL_MS], after each of which
+	 * the configuration is read and primed again, so that a change saved meanwhile applies within
+	 * minutes, without a restart: a new interval shortens or lengthens the wait under way, counted
+	 * from the last refresh, and the sources the configuration uses are acquired and the ones it
+	 * dropped let go of. A check that fails leaves the cycle as it was (see [primeAgain]).
+	 *
 	 * Suspends for the lifetime of the host; launch it in a background scope. The
 	 * shared refresh executor is released when the coroutine completes.
 	 */
 	suspend fun run() {
 		try {
-			val configuredInterval = prime()
+			var configuredInterval = prime()
 			var fastRetries = 0
 			var incompleteTrust = factory.hasIncompleteTrustedSources()
+			var waited = 0L
 			while (true) {
-				delay(nextRefreshDelay(incompleteTrust, fastRetries, configuredInterval))
+				val remaining = nextRefreshDelay(incompleteTrust, fastRetries, configuredInterval) - waited
+				if (remaining > 0) {
+					val step = remaining.coerceAtMost(CONFIGURATION_CHECK_INTERVAL_MS)
+					delay(step)
+					waited += step
+					configuredInterval = primeAgain(configuredInterval)
+					incompleteTrust = factory.hasIncompleteTrustedSources()
+					continue
+				}
 				coroutineContext.ensureActive()
 				factory.refreshTrustedSources()
+				waited = 0
 				incompleteTrust = factory.hasIncompleteTrustedSources()
 				fastRetries = if (incompleteTrust) fastRetries + 1 else 0
 			}
@@ -104,9 +121,9 @@ class TrustedListRefreshScheduler(
 	 * after priming so a freshly added profile's lists are picked up even if they
 	 * were never warmed.
 	 *
-	 * @return The sources the hard refresh could not load, or `null` when every
-	 *   one of them loaded. A source that failed only while priming but then
-	 *   loaded is not among them.
+	 * @return The sources the hard refresh could not refresh, or `null` when it
+	 *   refreshed every one of them. A source that failed only while priming but
+	 *   then refreshed is not among them.
 	 * @throws Exception when the refresh cannot run at all, after logging it as one ERROR line. Its
 	 *   stack trace is logged at DEBUG, so a caller that reports the error itself, such as the CLI,
 	 *   does not print the trace under its own message by default.
@@ -127,7 +144,8 @@ class TrustedListRefreshScheduler(
 
 	/**
 	 * Apply the configured refresh interval and ensure every distinct trusted
-	 * source is acquired (offline-first). Shared by [run] and [refreshNow].
+	 * source is acquired (offline-first), letting go of the sources the configuration
+	 * no longer uses. Shared by [run] and [refreshNow].
 	 *
 	 * The interval is raised to at least [MIN_INTERVAL_HOURS] and converted to milliseconds through
 	 * [kotlin.time.Duration], which saturates at [Long.MAX_VALUE] where multiplying the hours would
@@ -135,22 +153,44 @@ class TrustedListRefreshScheduler(
 	 * never expires, and a wrapped tiny one would refresh back to back. An interval too long to count
 	 * in milliseconds therefore leaves the lists without a scheduled refresh, as it asks.
 	 *
+	 * @param announce Whether to log what is warmed at INFO, as the start and [refreshNow] do; the
+	 *   checks [run] makes while it waits log it at DEBUG, so as not to fill the log.
 	 * @return the resolved refresh interval in milliseconds.
 	 */
-	private suspend fun prime(): Long {
+	private suspend fun prime(announce: Boolean = true): Long {
 		val appConfig = configRepository.getCurrentConfig()
 		val intervalHours = appConfig.global.trustedListRefreshIntervalHours.coerceAtLeast(MIN_INTERVAL_HOURS)
 		val intervalMillis = intervalHours.hours.inWholeMilliseconds
 		factory.configureTrustedListRefreshInterval(intervalMillis)
 
 		val (useEuLotl, customTls) = collectDistinctSources(appConfig)
-		logger.info {
-			"Warming trusted lists (EU LOTL=$useEuLotl, ${customTls.size} custom), " +
-					"refresh every ${intervalHours}h"
-		}
+		val warming = "Warming trusted lists (EU LOTL=$useEuLotl, ${customTls.size} custom), " +
+				"refresh every ${intervalHours}h"
+		if (announce) logger.info { warming } else logger.debug { warming }
 		factory.warmUpTrustedSources(useEuLotl, customTls)
 		return intervalMillis
 	}
+
+	/**
+	 * [prime] again, as [run] does while it waits for the next refresh. A check that fails, as when
+	 * a trusted source cannot be warmed up, is logged in one WARN line, with its stack trace at
+	 * DEBUG, and leaves the cycle on [configuredInterval] instead of ending it, so the scheduled
+	 * refreshes go on and the next check tries again.
+	 *
+	 * @param configuredInterval The refresh interval the cycle runs on, in milliseconds.
+	 * @return the refresh interval the configuration now sets, in milliseconds, or
+	 *   [configuredInterval] when the check failed.
+	 */
+	private suspend fun primeAgain(configuredInterval: Long): Long =
+		try {
+			prime(announce = false)
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			logger.warn { "Checking the trusted-list configuration failed; the refresh cycle goes on: $e" }
+			logger.debug(e) { "Stack trace of the failed trusted-list configuration check" }
+			configuredInterval
+		}
 
 	/**
 	 * Resolve the no-profile context and every named profile, returning whether
@@ -187,5 +227,8 @@ class TrustedListRefreshScheduler(
 
 		/** Consecutive fast retries after which a still-failing source falls back to the normal cadence. */
 		const val MAX_FAST_RETRIES = 6
+
+		/** Longest wait between two readings of the configuration while the cycle waits for a refresh. */
+		const val CONFIGURATION_CHECK_INTERVAL_MS = 5L * 60L * 1000L
 	}
 }

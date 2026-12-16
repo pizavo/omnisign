@@ -43,9 +43,9 @@ class TrustedListRefreshSignal {
 	private val _lastFailure = MutableStateFlow<TrustedListRefreshFailure?>(null)
 
 	/**
-	 * The most recent refresh that failed to obtain usable trust (e.g. the app was
-	 * offline on a cold cache, or a source's download threw), or `null` if none has
-	 * failed this process.
+	 * The most recent refresh that could not refresh a source, or `null` if none has
+	 * failed this process: a list that could not be downloaded, as offline, whether or
+	 * not an older copy still supplies its trust, or a source left without trust.
 	 *
 	 * Independent of [lastRefreshAt]: a mixed cycle where one source loads and
 	 * another fails advances *both*. A fresh non-null value is the desktop's cue to
@@ -79,15 +79,15 @@ class TrustedListRefreshSignal {
 	}
 
 	/**
-	 * Record that a refresh completed successfully at [at] — the source ended up
-	 * with usable trust — driving the "Last refreshed" indicator.
+	 * Record that a refresh completed successfully at [at] — it downloaded a source's
+	 * list and the source holds trust — driving the "Last refreshed" indicator.
 	 */
 	fun markRefreshed(at: Instant) {
 		_lastRefreshAt.value = at
 	}
 
 	/**
-	 * Record that a refresh failed to obtain usable trust, updating [lastFailure]
+	 * Record that a refresh could not refresh a source, updating [lastFailure]
 	 * so the desktop can notify the user and name the [failure]'s source. Does not
 	 * touch [lastRefreshAt]; the two outcomes are tracked independently.
 	 */

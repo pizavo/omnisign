@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.client.http.IgnoreDataLoader
+import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.tsl.TrustedListsCertificateSource
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CertificateSource
@@ -37,7 +38,8 @@ private val logger = KotlinLogging.logger {}
  * re-parsing and re-verifying any list whose downloaded bytes are unchanged.
  * For the same reason, a job that leaves its source without certificates is not
  * kept, and the job of a hard refresh that downloaded a list replaces the
- * retained one (see [retainUnlessEmpty] and [forceRefreshAll]).
+ * retained one (see [retainUnlessEmpty] and [forceRefreshAll]). An entry is kept
+ * until a warm-up finds that the configuration no longer uses it (see [warmUp]).
  *
  * Locking is **per entry**, not registry-wide: each [RetainedTl] has its own
  * lock, and acquisition/refresh of one source never blocks a validation that
@@ -115,6 +117,15 @@ class TrustedSourceRegistry(
 			setAcceptExpiredListOfTrustedLists(true)
 		}
 
+		/**
+		 * Whether this source's list is read from the local file system rather than downloaded: a
+		 * custom list at an address that names no network protocol
+		 * ([TrustedSourceRegistry.isLocalAddress]), such as the `file:` URL a list compiled by the
+		 * trusted-list builder is registered at. Its online loader reads the file again whenever
+		 * the list is loaded or refreshed (see [newOnlineLoader]).
+		 */
+		val readsLocalFile: Boolean = id is TrustedSourceId.CustomList && isLocalAddress(id.url)
+
 		@Volatile
 		var job: TLValidationJob? = null
 
@@ -145,7 +156,9 @@ class TrustedSourceRegistry(
 	/**
 	 * Re-download threshold for the online [FileCacheDataLoader], in milliseconds.
 	 * Defaults to [DssServiceFactory.TL_CACHE_EXPIRATION_MS]; the refresh scheduler
-	 * sets it from the process-global `trustedListRefreshIntervalHours` setting.
+	 * sets it from the process-global `trustedListRefreshIntervalHours` setting, and a
+	 * new value applies from the next load or refresh of each source (see [retainedJob]). A list
+	 * kept in a local file is read again whatever the age of its copy (see [newOnlineLoader]).
 	 */
 	@Volatile
 	var cacheExpirationMillis: Long = DssServiceFactory.TL_CACHE_EXPIRATION_MS
@@ -153,16 +166,21 @@ class TrustedSourceRegistry(
 	private val entries = ConcurrentHashMap<TrustedSourceId, RetainedTl>()
 
 	/**
-	 * Shared, bounded, daemon-threaded executor for every retained job, capping
-	 * the peak thread/CPU spike of the unavoidable changed-content refresh.
-	 * Lazily created so configs/tests that build no job never allocate it.
+	 * Creates the [executor] on first use; [shutdown] asks it whether it has.
 	 */
-	private val executor: ExecutorService by lazy {
+	private val lazyExecutor: Lazy<ExecutorService> = lazy {
 		val poolSize = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
 		Executors.newFixedThreadPool(poolSize) { runnable ->
 			Thread(runnable, "omnisign-tl-refresh").apply { isDaemon = true }
 		}
 	}
+
+	/**
+	 * Shared, bounded, daemon-threaded executor for every retained job, capping
+	 * the peak thread/CPU spike of the unavoidable changed-content refresh.
+	 * Lazily created so configs/tests that build no job never allocate it.
+	 */
+	private val executor: ExecutorService by lazyExecutor
 
 	/**
 	 * Counting wrapper over [executor] shared by every retained job (EU LOTL and custom lists), so
@@ -275,11 +293,28 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Ensure the entries for [useEuLotl] and [customTls] exist and are loaded.
+	 * Ensure the entries for [useEuLotl] and [customTls] exist and are loaded, and let go of
+	 * every other entry.
 	 * Used by the startup warmup so the first validation hits warm sources, and
 	 * before every manual hard refresh so that refresh covers every configured list.
+	 *
+	 * [useEuLotl] and [customTls] stand for every source the configuration uses, its profiles'
+	 * included, so any other entry belongs to a list taken out of the configuration or given
+	 * another address or signing certificate, or to the EU LOTL once nothing uses it. Such an
+	 * entry is let go of, so that the refreshes neither download it nor report it as failed, and
+	 * an empty one no longer makes the scheduler retry soon (see [hasIncompleteTrust]). An entry
+	 * that is still used is kept as it is, without being loaded again.
 	 */
 	fun warmUp(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) = withProgressSession {
+		val configured = buildSet {
+			if (useEuLotl) add(TrustedSourceId.EuLotl)
+			customTls.forEach { add(customListId(it)) }
+		}
+		val unused = entries.keys.filterNot { it in configured }
+		if (unused.isNotEmpty()) {
+			entries.keys.removeAll(unused.toSet())
+			logger.info { "Let go of ${unused.size} trusted source(s) the configuration no longer uses: $unused" }
+		}
 		if (useEuLotl) acquireLotl()
 		customTls.forEach { acquireCustom(it) }
 	}
@@ -289,12 +324,13 @@ class TrustedSourceRegistry(
 	 * entry is refreshed under its own lock and bracketed with the refresh
 	 * signal, so a validation needing a different source is not blocked.
 	 *
-	 * The cycle's outcome is recorded on the signal: each source whose download
-	 * throws is accumulated (its last good trust keeps being served), and so is each
-	 * source left without trust, such as a custom list whose new version cannot be
-	 * verified; they are flushed as one aggregate failure when the session ends, and a
-	 * fresh "Last refreshed" timestamp is stamped when at least one source refreshed —
-	 * both when the cycle is mixed.
+	 * The cycle's outcome is recorded on the signal: each source the cycle could not refresh is
+	 * accumulated, one whose list could not be downloaded, whether its download failed or threw,
+	 * though it goes on serving the trust an older copy gave, and one left without trust, such as a
+	 * custom list whose new version cannot be verified; they are flushed as one aggregate failure
+	 * when the session ends, and a fresh "Last refreshed" timestamp is stamped when at least one
+	 * source refreshed — both when the cycle is mixed. A source counts as refreshed when the cycle
+	 * downloaded its list, the EU LOTL or the custom list, and it holds trust (see [refreshOnline]).
 	 *
 	 * A source that has no retained job, because its signing certificate could not be
 	 * read or its last job left it without certificates (see [retainUnlessEmpty]), gets
@@ -308,9 +344,9 @@ class TrustedSourceRegistry(
 				signal.begin(entry.id)
 				try {
 					val job = retainedJob(entry)
-					val completed = job != null && refreshOnline(entry, job)
+					val downloaded = job != null && refreshOnline(entry, job)
 					job?.let { retainUnlessEmpty(entry, it) }
-					if (completed && entry.source.certificates.isNotEmpty()) loadedAny = true
+					if (downloaded && entry.source.certificates.isNotEmpty()) loadedAny = true
 					else accumulateFailure(entry.displayName)
 				} finally {
 					signal.end(entry.id)
@@ -337,8 +373,8 @@ class TrustedSourceRegistry(
 	 * Such lists are therefore loaded from their cached copies afterwards
 	 * ([loadUndownloadedFromCache]), as a start loads them.
 	 *
-	 * When its refresh completed and downloaded a list, the fresh job then becomes
-	 * the retained one, with a cache-gated loader again, because the source now
+	 * When its refresh completed and downloaded the source's list, the fresh job then
+	 * becomes the retained one, with a cache-gated loader again, because the source now
 	 * holds what it loaded. The old job never saw the copies this refresh
 	 * downloaded, and DSS updates the source only when a job parses a list again,
 	 * so under the old job a list this refresh could not download or verify would
@@ -347,8 +383,8 @@ class TrustedSourceRegistry(
 	 * fresh job is not kept when it left the source without certificates (see
 	 * [retainUnlessEmpty]).
 	 *
-	 * A fresh job that downloaded no list parsed none, so it left the source as it
-	 * was, and the old job is kept. Its cache still holds every list it loaded, so
+	 * A fresh job that could not download the source's list parsed none, so it left the
+	 * source as it was, and the old job is kept. Its cache still holds every list it loaded, so
 	 * it goes on serving a list whose download fails in a later cycle, which the
 	 * fresh job, having parsed none, would drop as soon as another list made it
 	 * update the source. The old job is kept, too, when the refresh threw.
@@ -358,10 +394,11 @@ class TrustedSourceRegistry(
 	 * operation running at the same time. A source whose signing certificate cannot
 	 * be read gets no fresh job and is among the failed ones; the others are still
 	 * refreshed. A source that loaded earlier keeps serving its last good trust when
-	 * its download fails, but not when the list it downloads cannot be verified.
+	 * its download fails, but not when the list it downloads cannot be verified; either
+	 * way it is among the failed ones.
 	 *
-	 * @return The sources this refresh could not load, or `null` when every one
-	 *   of them loaded or none is retained.
+	 * @return The sources this refresh could not refresh, or `null` when it refreshed
+	 *   every one of them or none is retained.
 	 */
 	fun forceRefreshAll(): TrustedListRefreshFailure? = withProgressSession {
 		logger.info { "Hard refresh: ${entries.size} retained trusted source(s) to re-download" }
@@ -373,15 +410,15 @@ class TrustedSourceRegistry(
 				try {
 					logger.info { "Hard-refreshing ${entry.id} (fresh job, forced network re-download)" }
 					val freshJob = buildJobFor(entry) {
-						newOnlineLoader().apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
+						newOnlineLoader(entry).apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
 					}
-					val completed = freshJob != null && refreshOnline(entry, freshJob)
-					if (completed && freshJob != null && DssServiceFactory.downloadedAnyList(freshJob.summary)) {
+					val downloaded = freshJob != null && refreshOnline(entry, freshJob)
+					if (downloaded && freshJob != null) {
 						if (entry.refreshIncomplete) loadUndownloadedFromCache(entry, freshJob)
-						freshJob.setOnlineDataLoader(newOnlineLoader())
+						freshJob.setOnlineDataLoader(newOnlineLoader(entry))
 						retainUnlessEmpty(entry, freshJob)
 					}
-					if (completed && entry.source.certificates.isNotEmpty()) {
+					if (downloaded && entry.source.certificates.isNotEmpty()) {
 						loadedAny = true
 					} else {
 						accumulateFailure(entry.displayName)
@@ -425,11 +462,12 @@ class TrustedSourceRegistry(
 		entries[TrustedSourceId.EuLotl]?.source?.certificates?.isNotEmpty() == true
 
 	/**
-	 * Shut the shared executor down. Invoked when a long-running host stops; a
+	 * Shut the shared executor down, if it was ever created, even when every entry that used it
+	 * has since been let go of (see [warmUp]). Invoked when a long-running host stops; a
 	 * one-shot CLI relies on the daemon threads instead and need not call this.
 	 */
 	fun shutdown() {
-		if (entries.isNotEmpty()) executor.shutdownNow()
+		if (lazyExecutor.isInitialized()) executor.shutdownNow()
 	}
 
 	/** Acquire the shared EU LOTL entry, building + offline-first warming once. */
@@ -438,10 +476,14 @@ class TrustedSourceRegistry(
 			newJob(source, onlineLoader, countingExecutor).apply(euLotlLists)
 		}
 
+	/** The identity the entry of the custom trusted list [config] is retained by. */
+	private fun customListId(config: CustomTrustedListConfig): TrustedSourceId =
+		TrustedSourceId.CustomList(config.source, config.signingCertPath)
+
 	/** Acquire the retained entry for a custom trusted list by its identity. */
 	private fun acquireCustom(config: CustomTrustedListConfig): RetainedTl =
 		acquire(
-			TrustedSourceId.CustomList(config.source, config.signingCertPath),
+			customListId(config),
 			displayName = config.name.ifBlank { config.source },
 			signingCertPath = config.signingCertPath,
 		) { source, onlineLoader, signingCertificate ->
@@ -462,12 +504,13 @@ class TrustedSourceRegistry(
 	 * refresh signal so the first lazy load is visible to scoped waiters.
 	 *
 	 * The one-time warm records its outcome —
-	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal when usable
-	 * trust was loaded, or [accumulateFailure] when it was not (a cold cache while
-	 * offline, a signing certificate that cannot be read, or a list whose signature
-	 * could not be verified) so the session flush
+	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal when it
+	 * refreshed the source (see [refreshOfflineFirst]), or [accumulateFailure] when it
+	 * did not (a list that could not be downloaded, whose trust then comes from an older
+	 * cached copy if there is one, a signing certificate that cannot be read, or a list
+	 * whose signature could not be verified) so the session flush
 	 * notifies the user — keeping the "Last refreshed" indicator honest instead of
-	 * silently degrading to an empty trust store. The entry is still marked
+	 * silently degrading to an empty or outdated trust store. The entry is still marked
 	 * [initialized][RetainedTl.initialized] on failure: re-attempting on every
 	 * subsequent validation would stall each one up to the fetch timeout while
 	 * offline; recovery is via the scheduled cycle or a manual refresh.
@@ -500,12 +543,15 @@ class TrustedSourceRegistry(
 
 	/**
 	 * The retained job of [entry], built over a cache-gated online loader on first use and
-	 * again after a refresh dropped it (see [retainUnlessEmpty]). `null` while the entry's
-	 * signing certificate cannot be read; each call tries again, so a restored file is picked
-	 * up by the next refresh.
+	 * again after a refresh dropped it (see [retainUnlessEmpty]). A job already retained is
+	 * handed a new such loader each time, so that it downloads again the copies older than the
+	 * [cacheExpirationMillis] a changed refresh interval has set since, not the one it was built
+	 * under. `null` while the entry's signing certificate cannot be read; each call tries again,
+	 * so a restored file is picked up by the next refresh.
 	 */
 	private fun retainedJob(entry: RetainedTl): TLValidationJob? =
-		entry.job ?: buildJobFor(entry, ::newOnlineLoader)?.also { entry.job = it }
+		entry.job?.apply { setOnlineDataLoader(newOnlineLoader(entry)) }
+			?: buildJobFor(entry) { newOnlineLoader(entry) }?.also { entry.job = it }
 
 	/**
 	 * Build a job for [entry] over the loader [onlineLoader] creates, after reading the
@@ -566,7 +612,13 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Build an online [FileCacheDataLoader] over the persistent [cacheDirectory].
+	 * Build an online [FileCacheDataLoader] for [entry] over the persistent [cacheDirectory].
+	 *
+	 * It downloads a list again only when its cached copy is older than [cacheExpirationMillis],
+	 * except a list kept in a local file ([RetainedTl.readsLocalFile]), which it reads again
+	 * however young the copy, so that a list compiled again to the same file is used at once.
+	 * Reading a local file costs next to nothing, and the copy still stands in, through the
+	 * offline loader, when the file cannot be read.
 	 *
 	 * The underlying [CommonsDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
@@ -578,10 +630,10 @@ class TrustedSourceRegistry(
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
 	 * before its job is retained.
 	 */
-	private fun newOnlineLoader(): FileCacheDataLoader {
+	private fun newOnlineLoader(entry: RetainedTl): FileCacheDataLoader {
 		val cacheDir = cacheDirectory().also { it.mkdirs() }
 		return FileCacheDataLoader().apply {
-			setCacheExpirationTime(cacheExpirationMillis)
+			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
 				CommonsDataLoader().apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
@@ -621,8 +673,9 @@ class TrustedSourceRegistry(
 
 	/**
 	 * Offline-first warm: load the copies in the on-disk cache, however old, then
-	 * refresh online those older than [cacheExpirationMillis]. The online loader serves
-	 * younger copies from the cache, so a fresh cache needs no network. A list whose
+	 * refresh online those older than [cacheExpirationMillis], and a list kept in a local
+	 * file whatever its age. The online loader serves the younger copies of downloaded
+	 * lists from the cache, so a fresh cache needs no network. A list whose
 	 * download fails keeps the copy the offline pass loaded, so its trust survives an
 	 * outage and its warning says it could not be refreshed; a cold cache is filled by
 	 * the online pass.
@@ -632,20 +685,23 @@ class TrustedSourceRegistry(
 	 * refreshes them afterwards, with this job unless it left the source without
 	 * certificates (see [retainUnlessEmpty]).
 	 *
-	 * @return `true` when the source ended up with usable trust, from the cache or a
-	 *   download; `false` when neither yielded any — e.g. a cold cache while offline —
-	 *   or no job could be built because the signing certificate cannot be read,
-	 *   leaving the source empty.
+	 * @return `true` when the online pass downloaded the source's list, from its address or
+	 *   a cached copy younger than the refresh interval, and the source holds trust;
+	 *   `false` when it could not, even though the offline pass may have loaded an older
+	 *   copy, when the source holds no trust, or when no job could be built because the
+	 *   signing certificate cannot be read, leaving the source empty.
 	 */
 	private fun refreshOfflineFirst(entry: RetainedTl): Boolean {
 		val job = retainedJob(entry) ?: return false
 		runCatching { job.offlineRefresh() }
 			.onFailure { logger.debug(it) { "Offline TL refresh failed; trying online" } }
-		runCatching { job.onlineRefresh() }
+		val completed = runCatching { job.onlineRefresh() }
 			.onFailure { logger.warn(it) { "Online TL refresh failed; trust may be incomplete" } }
+			.isSuccess
 		recordWarnings(entry, job)
 		retainUnlessEmpty(entry, job)
-		return entry.source.certificates.isNotEmpty()
+		return completed && DssServiceFactory.downloadedAnySource(job.summary) &&
+				entry.source.certificates.isNotEmpty()
 	}
 
 	/**
@@ -653,9 +709,13 @@ class TrustedSourceRegistry(
 	 * job for a forced hard refresh), then refresh [entry]'s warnings from it.
 	 * The caller decides whether to keep the job (see [retainUnlessEmpty]).
 	 *
-	 * @return `true` when the refresh completed, including when a download failed,
-	 *   which DSS records in the job's summary instead of throwing; `false` when it
-	 *   threw, in which case the last good trust is still served.
+	 * DSS records a download that fails in the job's summary instead of throwing, so a
+	 * refresh that completes may still have downloaded nothing, as offline; the summary
+	 * tells ([DssServiceFactory.downloadedAnySource]).
+	 *
+	 * @return `true` when the refresh completed and downloaded the source's list, the EU
+	 *   LOTL or the custom list, from its address or the cache; `false` when it could
+	 *   not download it or threw, in which case the last good trust is still served.
 	 */
 	private fun refreshOnline(entry: RetainedTl, job: TLValidationJob): Boolean {
 		var completed = false
@@ -666,7 +726,7 @@ class TrustedSourceRegistry(
 		}
 		logger.info { "onlineRefresh(${entry.id}) took ${elapsed}ms" }
 		recordWarnings(entry, job)
-		return completed
+		return completed && DssServiceFactory.downloadedAnySource(job.summary)
 	}
 
 	/**
@@ -725,14 +785,25 @@ class TrustedSourceRegistry(
 		entry.warnings = warnings
 	}
 
-	/** Registry constants, and the lists the EU LOTL's source loads. */
+	/** Registry constants, the lists the EU LOTL's source loads, and the addresses read from local files. */
 	internal companion object {
 		/**
 		 * Cache-expiration value that forces [FileCacheDataLoader] to treat every
 		 * cached file as expired (`now - lastModified >= 0` always holds), so a
-		 * hard refresh always re-downloads.
+		 * hard refresh always re-downloads, and a list kept in a local file is
+		 * always read again.
 		 */
 		private const val FORCE_REFRESH_EXPIRATION_MS = 0L
+
+		/**
+		 * Whether [FileCacheDataLoader] reads the list at [address] from the local file system
+		 * instead of downloading it: it downloads a list only from an HTTP(S), LDAP or FTP
+		 * address, whatever the case of its scheme, and reads any other, such as a `file:` URL.
+		 */
+		fun isLocalAddress(address: String): Boolean {
+			val normalized = address.trim().lowercase()
+			return !Protocol.isHttpUrl(normalized) && !Protocol.isLdapUrl(normalized) && !Protocol.isFtpUrl(normalized)
+		}
 
 		/**
 		 * Point [job] at the EU LOTL, verified against the bundled Official Journal certificates,

@@ -137,13 +137,17 @@ connection and then stays silent is given up on once the timeout has passed.
   considers a trusted list fresh only for 6 hours after its last successful synchronization, so
   a longer interval leaves qualified validations reporting *"the trusted list is not considered as
   fresh"* for the rest of each cycle. A list that cannot be downloaded is still used from the copy
-  cached on disk, however old, and validations name it under their **Trusted List Warnings**.
+  cached on disk, however old, and validations name it under their **Trusted List Warnings**; a
+  notification says so too when the list is the EU LOTL itself or a custom list.
   OmniSign then tries to download it again every 5 minutes, up to 6 times, before going back to the
   interval. The freshness check counts from when a list was last loaded, so it does not flag such a
-  copy; the warning does.
+  copy; the warning does. A new interval takes effect within 5 minutes of saving, without a
+  restart: the next automatic refresh then comes that long after the last one.
 - **Refresh now** — a refresh button, with a "Last refreshed" indicator, forces an immediate
   online refresh of the EU LOTL and every custom list into the shared cache. A list it cannot
-  download is used from its cached copy, as with the automatic refresh. While the refresh
+  download is used from its cached copy and reported, as with the automatic refresh. "Last
+  refreshed" moves only when a refresh, automatic or not, downloads the EU LOTL or a custom list,
+  or finds its cached copy younger than the interval. While the refresh
   runs, a **Loading trusted lists…** progress bar appears below the row — indeterminate until the
   member-state and custom lists are known, then a determinate *"loaded of N"* count.
 
@@ -197,14 +201,20 @@ resulting global and active-profile certificates.
 #### Trusted Lists
 
 Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an HTTPS URL
-or the absolute path of a local file, which is stored as its `file:` URI. **Add** refuses a source
-that cannot be loaded, and a signing certificate path that does not name a readable file, with a
-message above the form. An optional signing certificate verifies the TL's XML signature —
+or the absolute path of a local file, which is stored as its `file:` URI. A local file is read
+again at every refresh, automatic or **Refresh now**, however young its cached copy, which stands
+in only when the file cannot be read. **Add** refuses a source that cannot be loaded, and a signing
+certificate path that does not name a readable file, with a message above the form. An optional
+signing certificate verifies the TL's XML signature —
 strongly recommended for non-EU lists. With one, the list supplies trust only while its signature
 verifies against that certificate; without one, the list is used whatever its signature. If that
 certificate file cannot be read, or the list is unsigned, signed with another key or changed after
 it was signed, the list is not loaded: validations go on without it and name it under their
 **Trusted List Warnings**, and refreshing the lists reports it as failed.
+
+Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
+list that neither these settings nor any profile uses any longer, the EU LOTL included, is no
+longer refreshed or reported.
 
 A **Build Custom TL** button opens the [Trusted List builder](tl-builder.mdx) dialog for creating new
 TL documents from scratch.

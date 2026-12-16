@@ -89,7 +89,9 @@ data class GlobalConfig(
 
 	/**
 	 * How long, in hours, a downloaded trusted list (EU LOTL and custom TLs) is kept
-	 * before the background refresh cycle fetches it again.
+	 * before the background refresh cycle fetches it again. A custom list kept in a
+	 * local file is read from that file whenever it is loaded or refreshed instead,
+	 * however young its cached copy.
 	 *
 	 * This is intentionally a **process-global** setting with no profile or operation
 	 * override: the parsed EU LOTL trust source is shared across every profile, so a

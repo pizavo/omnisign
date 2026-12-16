@@ -40,6 +40,8 @@ import io.kotest.inspectors.forAll
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -88,11 +90,21 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * the test tells that job from the hard refresh's own by the signing certificate each read when it
  * was built. Last, it verifies how a list is loaded from the cache: a copy older than the refresh
  * interval is replaced when its source can be read and still served, with a warning, when it
- * cannot, and a younger copy is served without reading the source. Trust served from a copy that
+ * cannot. A younger copy of a list downloaded from the network, as the lists standing in for the
+ * EU LOTL's are, is served without reading the source until a scheduled refresh finds it older
+ * than an interval lowered since, while a custom list kept in a local file is read again however
+ * young its copy, at a start and at a scheduled refresh; an address is taken for a local file
+ * unless it names a network protocol, in any case. Trust served from a copy that
  * could not be refreshed, at a start or by a scheduled refresh, counts as incomplete until a
- * refresh downloads the list, so the refresh scheduler tries again soon. A hard refresh that cannot
+ * refresh downloads the list, so the refresh scheduler tries again soon. A start, a scheduled refresh
+ * or a hard refresh that cannot download a list reports it as not refreshed and leaves the time of
+ * the last refresh as it was, though an older copy still supplies its trust, until a refresh downloads
+ * it again; nor does a scheduled refresh count a list it downloaded but cannot verify. A hard refresh that cannot
  * download one of a source's lists while it downloads the others keeps the trust that list supplied,
- * from its cached copy, and says the list could not be refreshed. These lists are compiled by
+ * from its cached copy, and says the list could not be refreshed. A warm-up lets go of the sources
+ * the configuration no longer uses, the EU LOTL among them, and keeps those it still uses without
+ * loading them again, and shutdown stops the refresh threads even once every source has been let
+ * go of. These lists are compiled by
  * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs and cached in
  * directories of the spec's own, so they reach no network either.
  */
@@ -576,25 +588,6 @@ class TrustedSourceRegistryTest : FunSpec({
 		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(first))
 	}
 
-	test("after a hard refresh, the scheduled refresh reads the lists from the cache again") {
-		val signer = generateKeyPair()
-		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
-		val hardRefreshed = generateSelfSignedCert()
-		val file = File(listDir, "recached.xml").apply {
-			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
-		}
-		val config = customListConfig("recached-tl", file.toURI().toString(), derFile("recached-signer.der", signerCertificate))
-		val registry = isolatedRegistry()
-		registry.composeInto(CommonCertificateVerifier(), config).shouldBeEmpty()
-
-		file.writeText(signed(compiledList(hardRefreshed), signer, signerCertificate))
-		registry.forceRefreshAll() shouldBe null
-		file.writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
-		registry.refreshAll()
-
-		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(hardRefreshed))
-	}
-
 	val cacheRoot = tempdir()
 
 	/** An empty cache directory named [name], for a test that needs a cache of its own. */
@@ -604,6 +597,51 @@ class TrustedSourceRegistryTest : FunSpec({
 	fun ageCachedCopies(cacheDir: File, age: Duration) {
 		val modified = (Clock.System.now() - age).toEpochMilliseconds()
 		cacheDir.listFiles().orEmpty().forEach { it.setLastModified(modified) }
+	}
+
+	/** The name of the custom list [failure] reports, failing the test unless it reports one custom list. */
+	fun failedListName(failure: TrustedListRefreshFailure?): String =
+		failure.shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name
+
+	/**
+	 * A registry that caches in [cacheDir] and whose EU LOTL source loads [lists], signed with
+	 * [signerCertificate], in place of the lists the EU LOTL points to. Unlike a custom list
+	 * kept in a local file, these lists are read from their cached copies while those are younger
+	 * than the refresh interval, as lists downloaded from the network are.
+	 */
+	fun euLotlStandIn(cacheDir: File, signerCertificate: X509Certificate, vararg lists: File) =
+		TrustedSourceRegistry(cacheDirectory = { cacheDir }, euLotlLists = { job ->
+			job.setTrustedListSources(
+				*lists.map { file ->
+					TLSource().apply {
+						url = file.toURI().toString()
+						certificateSource = CommonTrustedCertificateSource().apply {
+							addCertificate(CertificateToken(signerCertificate))
+						}
+					}
+				}.toTypedArray()
+			)
+		})
+
+	/** A configuration that uses the EU LOTL alone, which [euLotlStandIn] stands in for. */
+	val euLotlConfig = configWith(ValidationConfig(useEuLotl = true))
+
+	test("after a hard refresh, the scheduled refresh reads the lists from the cache again") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val hardRefreshed = generateSelfSignedCert()
+		val file = File(listDir, "recached.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val registry = euLotlStandIn(cacheDirNamed("recached"), signerCertificate, file)
+		registry.composeInto(CommonCertificateVerifier(), euLotlConfig).shouldBeEmpty()
+
+		file.writeText(signed(compiledList(hardRefreshed), signer, signerCertificate))
+		registry.forceRefreshAll() shouldBe null
+		file.writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		registry.refreshAll()
+
+		certificatesUsed(registry, euLotlConfig) shouldBe listOf(CertificateToken(hardRefreshed))
 	}
 
 	test("a list whose source cannot be reached is served from a cached copy older than the refresh interval") {
@@ -644,17 +682,79 @@ class TrustedSourceRegistryTest : FunSpec({
 
 	test("a cached copy younger than the refresh interval is served without reading the source") {
 		val cacheDir = cacheDirNamed("fresh")
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
 		val listed = generateSelfSignedCert()
-		val source = File(listDir, "cached-fresh.xml").apply { writeText(compiledList(listed)) }
-		val config = customListConfig("fresh-tl", source.toURI().toString(), null)
-		TrustedSourceRegistry(cacheDirectory = { cacheDir }).composeInto(CommonCertificateVerifier(), config)
+		val source = File(listDir, "cached-fresh.xml").apply {
+			writeText(signed(compiledList(listed), signer, signerCertificate))
+		}
+		euLotlStandIn(cacheDir, signerCertificate, source).composeInto(CommonCertificateVerifier(), euLotlConfig)
 		source.delete()
 		val cv = CommonCertificateVerifier()
 
-		val warnings = TrustedSourceRegistry(cacheDirectory = { cacheDir }).composeInto(cv, config)
+		val warnings = euLotlStandIn(cacheDir, signerCertificate, source).composeInto(cv, euLotlConfig)
 
 		warnings.shouldBeEmpty()
 		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a scheduled refresh downloads again the copies older than an interval lowered since the lists were loaded") {
+		val cacheDir = cacheDirNamed("lowered")
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val renewed = generateSelfSignedCert()
+		val source = File(listDir, "lowered.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val registry = euLotlStandIn(cacheDir, signerCertificate, source)
+		registry.cacheExpirationMillis = 24.hours.inWholeMilliseconds
+		registry.composeInto(CommonCertificateVerifier(), euLotlConfig).shouldBeEmpty()
+		source.writeText(signed(compiledList(renewed), signer, signerCertificate))
+		ageCachedCopies(cacheDir, 2.hours)
+
+		registry.cacheExpirationMillis = 1.hours.inWholeMilliseconds
+		registry.refreshAll()
+
+		certificatesUsed(registry, euLotlConfig) shouldBe listOf(CertificateToken(renewed))
+	}
+
+	test("a scheduled refresh reads a list kept in a local file again, however young its cached copy") {
+		val first = generateSelfSignedCert()
+		val second = generateSelfSignedCert()
+		val file = File(listDir, "recompiled.xml").apply { writeText(compiledList(first)) }
+		val config = customListConfig("recompiled-tl", file.toURI().toString(), null)
+		val registry = isolatedRegistry()
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(first))
+
+		file.writeText(compiledList(second))
+		registry.refreshAll()
+
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(second))
+	}
+
+	test("a start reads a list kept in a local file again, however young its cached copy") {
+		val cacheDir = cacheDirNamed("recompiled-start")
+		val second = generateSelfSignedCert()
+		val file = File(listDir, "recompiled-start.xml").apply { writeText(compiledList(generateSelfSignedCert())) }
+		val config = customListConfig("recompiled-start-tl", file.toURI().toString(), null)
+		certificatesUsed(TrustedSourceRegistry(cacheDirectory = { cacheDir }), config).shouldNotBeEmpty()
+		file.writeText(compiledList(second))
+
+		val used = certificatesUsed(TrustedSourceRegistry(cacheDirectory = { cacheDir }), config)
+
+		used shouldBe listOf(CertificateToken(second))
+	}
+
+	test("a list is read from the local file system unless its address names a network protocol, in any case") {
+		listOf("file:/C:/tl/corp.xml", "file:///srv/tl/corp.xml", "C:/tl/corp.xml").forAll {
+			TrustedSourceRegistry.isLocalAddress(it) shouldBe true
+		}
+		listOf(
+			"https://tl.example/tl.xml",
+			" HTTP://tl.example/tl.xml",
+			"ldap://dir.example/tl",
+			"FTP://tl.example/tl.xml",
+		).forAll { TrustedSourceRegistry.isLocalAddress(it) shouldBe false }
 	}
 
 	test("trust served from a cached copy a start could not refresh is incomplete until a refresh downloads the list") {
@@ -699,6 +799,85 @@ class TrustedSourceRegistryTest : FunSpec({
 		registry.hasIncompleteTrust() shouldBe false
 	}
 
+	test("a start that cannot download a list reports it as not refreshed, though an older copy supplies its trust") {
+		val cacheDir = cacheDirNamed("offline-start")
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-start.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-start-tl", source.toURI().toString(), null)
+		TrustedSourceRegistry(cacheDirectory = { cacheDir }).composeInto(CommonCertificateVerifier(), config)
+		source.delete()
+		ageCachedCopies(cacheDir, 5.hours)
+		val signal = TrustedListRefreshSignal()
+
+		val used = certificatesUsed(TrustedSourceRegistry(signal, cacheDirectory = { cacheDir }), config)
+
+		used shouldBe listOf(CertificateToken(listed))
+		failedListName(signal.lastFailure.value) shouldBe "offline-start-tl"
+		signal.lastRefreshAt.value shouldBe null
+	}
+
+	test("a scheduled refresh that cannot download a list reports it as not refreshed and keeps the last refresh time") {
+		val cacheDir = cacheDirNamed("offline-refresh")
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-refresh.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-refresh-tl", source.toURI().toString(), null)
+		val signal = TrustedListRefreshSignal()
+		val registry = TrustedSourceRegistry(signal, cacheDirectory = { cacheDir })
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+		signal.lastFailure.value shouldBe null
+		source.delete()
+		ageCachedCopies(cacheDir, 5.hours)
+
+		registry.refreshAll()
+
+		failedListName(signal.lastFailure.value) shouldBe "offline-refresh-tl"
+		signal.lastRefreshAt.value shouldBe loadedAt
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+
+		source.writeText(compiledList(listed))
+		registry.refreshAll()
+		signal.lastRefreshAt.value.shouldNotBeNull() shouldBeGreaterThan loadedAt
+	}
+
+	test("a scheduled refresh that downloads a list it cannot verify does not count it as refreshed") {
+		val impostor = generateKeyPair()
+		val url = listUrl(
+			"impostor-refresh.xml",
+			signed(compiledList(generateSelfSignedCert()), impostor, selfSignedCertificate(impostor, "Impostor")),
+		)
+		val signingCertPath = derFile("impostor-refresh.der", generateSelfSignedCert())
+		val list = CustomTrustedListConfig("impostor-refresh-tl", url, signingCertPath)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		registry.warmUp(useEuLotl = false, customTls = listOf(list))
+
+		registry.refreshAll()
+
+		signal.lastRefreshAt.value shouldBe null
+	}
+
+	test("a hard refresh that cannot download a list reports it as not refreshed, though it still supplies trust") {
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-hard.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-hard-tl", source.toURI().toString(), null)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+		source.delete()
+
+		failedListName(registry.forceRefreshAll()) shouldBe "offline-hard-tl"
+
+		failedListName(signal.lastFailure.value) shouldBe "offline-hard-tl"
+		signal.lastRefreshAt.value shouldBe loadedAt
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+
+		source.writeText(compiledList(listed))
+		registry.forceRefreshAll() shouldBe null
+		signal.lastRefreshAt.value.shouldNotBeNull() shouldBeGreaterThan loadedAt
+	}
+
 	test("a hard refresh that cannot download one of the EU LOTL's lists keeps the trust it supplied") {
 		val signer = generateKeyPair()
 		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
@@ -712,19 +891,7 @@ class TrustedSourceRegistryTest : FunSpec({
 			writeText(signed(compiledList(second), signer, signerCertificate))
 		}
 		val secondUrl = secondFile.toURI().toString()
-		val cacheDir = cacheDirNamed("member-lists")
-		val registry = TrustedSourceRegistry(cacheDirectory = { cacheDir }, euLotlLists = { job ->
-			job.setTrustedListSources(
-				*listOf(firstFile, secondFile).map { file ->
-					TLSource().apply {
-						url = file.toURI().toString()
-						certificateSource = CommonTrustedCertificateSource().apply {
-							addCertificate(CertificateToken(signerCertificate))
-						}
-					}
-				}.toTypedArray()
-			)
-		})
+		val registry = euLotlStandIn(cacheDirNamed("member-lists"), signerCertificate, firstFile, secondFile)
 		val config = configWith(ValidationConfig(useEuLotl = true))
 		certificatesUsed(registry, config) shouldContainExactlyInAnyOrder
 			listOf(CertificateToken(first), CertificateToken(second))
@@ -740,6 +907,69 @@ class TrustedSourceRegistryTest : FunSpec({
 		cv.trustedCertSources.certificates shouldContainExactlyInAnyOrder
 			listOf(CertificateToken(renewed), CertificateToken(second))
 		registry.hasIncompleteTrust() shouldBe true
+	}
+
+	test("a warm-up lets go of a list the configuration no longer uses, so it is neither refreshed nor reported") {
+		val registry = isolatedRegistry()
+		registry.warmUp(useEuLotl = false, customTls = listOf(listWithSigningCert(File(certDir, "let-go.cer").path)))
+		registry.hasIncompleteTrust() shouldBe true
+
+		val events = eventsLoggedDuring { registry.warmUp(useEuLotl = false, customTls = emptyList()) }
+
+		events.single { it.level == Level.INFO }.formattedMessage shouldContain "https://tl.omnisign.test/tl.xml"
+		registry.hasIncompleteTrust() shouldBe false
+		registry.forceRefreshAll() shouldBe null
+	}
+
+	test("a warm-up keeps a list the configuration still uses as it is, without loading it again") {
+		val listed = generateSelfSignedCert()
+		val url = listUrl("kept.xml", compiledList(listed))
+		val kept = CustomTrustedListConfig("kept-tl", url, null)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		val dropped = listWithSigningCert(File(certDir, "dropped.cer").path)
+		registry.warmUp(useEuLotl = false, customTls = listOf(kept, dropped))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+
+		registry.warmUp(useEuLotl = false, customTls = listOf(kept))
+
+		signal.lastRefreshAt.value shouldBe loadedAt
+		registry.hasIncompleteTrust() shouldBe false
+		certificatesUsed(registry, customListConfig("kept-tl", url, null)) shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a warm-up lets go of the EU LOTL once the configuration no longer uses it") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val member = File(listDir, "let-go-member.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val registry = euLotlStandIn(cacheDirNamed("let-go-lotl"), signerCertificate, member)
+		registry.warmUp(useEuLotl = true, customTls = emptyList())
+		registry.euLotlTrustLoaded() shouldBe true
+
+		registry.warmUp(useEuLotl = false, customTls = emptyList())
+
+		registry.euLotlTrustLoaded() shouldBe false
+	}
+
+	/** The threads that run trusted-list jobs, those of every registry in this JVM. */
+	fun refreshThreads(): Set<Thread> =
+		Thread.getAllStackTraces().keys.filterTo(mutableSetOf()) { it.name == "omnisign-tl-refresh" }
+
+	test("shutdown stops the refresh threads even once every source has been let go of") {
+		val before = refreshThreads()
+		val registry = isolatedRegistry()
+		val url = listUrl("threads.xml", compiledList(generateSelfSignedCert()))
+		registry.warmUp(useEuLotl = false, customTls = listOf(CustomTrustedListConfig("threads-tl", url, null)))
+		val started = refreshThreads() - before
+		started.shouldNotBeEmpty()
+		registry.warmUp(useEuLotl = false, customTls = emptyList())
+
+		registry.shutdown()
+
+		started.forEach { it.join(5_000) }
+		started.filter { it.isAlive }.shouldBeEmpty()
 	}
 
 	test("points the EU LOTL's source at the EU LOTL, with the Official Journal certificates and pivots") {

@@ -545,6 +545,10 @@ class DssServiceFactory(
 	 * `config tl refresh`, so that refresh also covers lists no operation has acquired yet.
 	 * The CLI's other commands never call it: each acquires the lists it needs lazily, from
 	 * the on-disk cache, and downloads again only the copies older than [TL_CACHE_EXPIRATION_MS].
+	 *
+	 * [useEuLotl] and [customTls] must name every source the configuration uses, its profiles'
+	 * included, because the sources retained for anything else are let go of (see
+	 * [TrustedSourceRegistry.warmUp]).
 	 */
 	fun warmUpTrustedSources(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) {
 		trustedSources.warmUp(useEuLotl, customTls)
@@ -564,7 +568,8 @@ class DssServiceFactory(
 	 * "Refresh now" (desktop) and `config tl refresh` (CLI); the scheduled cycle
 	 * uses the cache-gated [refreshTrustedSources] instead.
 	 *
-	 * @return The sources that could not be loaded, or `null` when every one of them loaded.
+	 * @return The sources that could not be refreshed, or `null` when every one of them was (see
+	 *   [TrustedSourceRegistry.forceRefreshAll]).
 	 */
 	fun forceRefreshTrustedSources(): TrustedListRefreshFailure? =
 		trustedSources.forceRefreshAll()
@@ -585,8 +590,9 @@ class DssServiceFactory(
 	
 	/**
 	 * Set the process-global trusted-list re-download interval, in milliseconds,
-	 * derived from `GlobalConfig.trustedListRefreshIntervalHours`. Must be applied
-	 * before the first verifier is built so the persistent online loader picks it up.
+	 * derived from `GlobalConfig.trustedListRefreshIntervalHours`. It applies from the
+	 * next load or refresh of each source, the sources already retained included, so the
+	 * refresh scheduler applies it again whenever it reads the configuration.
 	 */
 	fun configureTrustedListRefreshInterval(intervalMillis: Long) {
 		trustedSources.cacheExpirationMillis = intervalMillis
@@ -888,13 +894,16 @@ class DssServiceFactory(
 		 * Inspect a post-refresh [TLValidationJobSummary] and return localizable warnings for the
 		 * trusted lists that supply no trust, or an empty list when every list does.
 		 *
-		 * [MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE] names the hosts of the member-state
-		 * and standalone lists that could not be downloaded, and
-		 * [MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED] those of the downloaded lists that
-		 * [strategy] keeps out of the trust because their signature could not be verified. A list of
-		 * trusted lists kept out is named alone, since none of the lists it points to is used then.
-		 * The first argument of each warning is the English count phrase so a localizing frontend
-		 * can re-render it in the target language's plural.
+		 * [MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE] names the hosts of the lists that
+		 * could not be downloaded: a list of trusted lists, such as the EU LOTL, and the member-state
+		 * and standalone lists. A job that loaded a list of trusted lists before goes on refreshing
+		 * the lists it pointed to when the list itself cannot be downloaded, so those that cannot be
+		 * either are named with it. [MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED] names
+		 * those of the downloaded lists that [strategy] keeps out of the trust because their
+		 * signature could not be verified. A list of trusted lists kept out is named alone, since
+		 * none of the lists it points to is used then. The first argument of each warning is the
+		 * English count phrase so a localizing frontend can re-render it in the target language's
+		 * plural.
 		 *
 		 * Partial parse failures (e.g., old certificate entries inside an otherwise intact TL) are
 		 * treated as non-actionable noise and omitted intentionally.
@@ -909,11 +918,16 @@ class DssServiceFactory(
 			val unverifiedHosts = mutableListOf<String>()
 
 			val tlInfos = summary.lotlInfos.flatMap { lotlInfo ->
-				if (lotlInfo.isDownloaded() && !strategy.canBeSynchronized(lotlInfo)) {
-					unverifiedHosts += extractTlHost(lotlInfo.url)
-					emptyList()
-				} else {
-					lotlInfo.tlInfos
+				when {
+					!lotlInfo.isDownloaded() -> {
+						failedHosts += extractTlHost(lotlInfo.url)
+						lotlInfo.tlInfos
+					}
+					!strategy.canBeSynchronized(lotlInfo) -> {
+						unverifiedHosts += extractTlHost(lotlInfo.url)
+						emptyList()
+					}
+					else -> lotlInfo.tlInfos
 				}
 			} + summary.otherTLInfos
 
@@ -931,12 +945,16 @@ class DssServiceFactory(
 		}
 
 		/**
-		 * Whether the refresh that produced [summary] downloaded any list of trusted lists or
-		 * trusted list, from its source or the cache.
+		 * Whether the refresh that produced [summary] downloaded any of the lists its job was given,
+		 * from its source or the cache: a list of trusted lists, or a trusted list given directly
+		 * rather than through a list of trusted lists.
+		 *
+		 * The lists a list of trusted lists points to do not count. A job that loaded the EU LOTL
+		 * before goes on refreshing the lists it pointed to when the EU LOTL itself cannot be
+		 * downloaded, and such a refresh has not refreshed the EU LOTL.
 		 */
-		internal fun downloadedAnyList(summary: TLValidationJobSummary): Boolean =
-			summary.lotlInfos.any { lotlInfo -> lotlInfo.isDownloaded() || lotlInfo.tlInfos.any { it.isDownloaded() } } ||
-					summary.otherTLInfos.any { it.isDownloaded() }
+		internal fun downloadedAnySource(summary: TLValidationJobSummary): Boolean =
+			summary.lotlInfos.any { it.isDownloaded() } || summary.otherTLInfos.any { it.isDownloaded() }
 
 		/** Whether the trusted list this describes was downloaded, from its source or the cache. */
 		private fun TLInfo.isDownloaded(): Boolean =
