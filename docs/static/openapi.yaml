@@ -585,9 +585,11 @@ paths:
       tags: [Certificates]
       summary: List signing certificates
       description: |
-        Lists the server's signing-capable certificates (token discovery plus any configured file
-        keystore), filtered by `certificateAliases` when set, with per-token warnings and
-        locked-token entries. Requires **SIGN** because it reveals installed signing material.
+        Lists the server's signing-capable certificates, filtered by `certificateAliases` when set:
+        those of the file keystore when `operations.signingKeystorePath` is configured, since the
+        server then signs from it alone, and otherwise those token discovery finds, with per-token
+        warnings and locked-token entries. Requires **SIGN** because it reveals installed signing
+        material.
       operationId: listCertificates
       security:
         - bearerAuth: []

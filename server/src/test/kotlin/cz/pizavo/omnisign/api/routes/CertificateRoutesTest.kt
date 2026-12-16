@@ -9,7 +9,6 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
-import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
@@ -19,9 +18,7 @@ import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
 import cz.pizavo.omnisign.module
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
-import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldEndWith
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -31,45 +28,25 @@ import io.mockk.mockk
 import kotlinx.serialization.json.Json
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
-import java.security.KeyStore
-import java.security.cert.X509Certificate
-import kotlin.io.path.createTempFile
-import kotlin.io.path.deleteIfExists
-import kotlin.io.path.inputStream
-import kotlin.io.path.name
-import kotlin.io.path.outputStream
 import kotlin.time.Instant
 
 /**
- * Integration tests for the certificate discovery route added by [certificateRoutes]: it lists the certificates
- * token discovery finds, with the warnings and locked tokens discovery reports, followed by those of the server's
- * signing keystore, and holds both to `operations.certificateAliases`.
+ * Integration tests for the certificate discovery route added by [certificateRoutes] on a server without a signing
+ * keystore: it lists the certificates token discovery finds, with the warnings and locked tokens discovery reports,
+ * and holds them to `operations.certificateAliases`. [CertificateKeystoreListingTest] covers a server with one.
  *
  * Token discovery is replaced in every test by a [ListCertificatesUseCase] over a mocked [SigningRepository], so the
- * tests neither depend on nor touch the tokens and certificate stores of the machine they run on. The signing
- * keystore is read for real: a copy of the end-to-end signer's PKCS#12, which holds one certificate.
+ * tests neither depend on nor touch the tokens and certificate stores of the machine they run on.
  */
 class CertificateRoutesTest : FunSpec({
 
 	val json = Json { ignoreUnknownKeys = true }
-	val keystorePassword = "test1234"
-	val keystore = createTempFile("omnisign-certificates-", ".p12").also { path ->
-		path.outputStream().use { out ->
-			CertificateRoutesTest::class.java.getResourceAsStream("/e2e/signer.test.p12")!!.use { it.copyTo(out) }
-		}
-	}
-	val signer = KeyStore.getInstance("PKCS12").run {
-		keystore.inputStream().use { load(it, keystorePassword.toCharArray()) }
-		getCertificate("key") as X509Certificate
-	}
 	val warning = TokenDiscoveryWarning(
 		tokenId = "pkcs11-reader",
 		tokenName = "Reader",
 		message = LocalizableText.Literal("The token could not be read."),
 	)
 	val locked = LockedTokenInfo(tokenId = "pkcs11-card", tokenName = "Card", tokenTypeName = "PKCS#11")
-
-	afterSpec { keystore.deleteIfExists() }
 
 	/** A signing certificate on a token, as discovery reports it, under [alias] and with the common name [name]. */
 	fun discovered(alias: String, name: String) = AvailableCertificateInfo(
@@ -84,15 +61,14 @@ class CertificateRoutesTest : FunSpec({
 	)
 
 	/**
-	 * Start a server that allows the [allowed] operations, with [certificateAliases] as its allowlist and, when
-	 * [withKeystore] holds, the copy of the signer's keystore as its signing keystore, and whose token discovery finds
-	 * [found] and reports [warning] and [locked]; ask it for its certificates and hand the answer to [check].
+	 * Start a server that allows the [allowed] operations, with [certificateAliases] as its allowlist, and whose
+	 * token discovery finds [found] and reports [warning] and [locked]; ask it for its certificates and hand the
+	 * answer to [check].
 	 */
 	fun askForCertificates(
 		found: List<AvailableCertificateInfo> = emptyList(),
 		allowed: Set<AllowedOperation> = setOf(AllowedOperation.SIGN),
 		certificateAliases: List<String>? = null,
-		withKeystore: Boolean = false,
 		check: suspend (HttpResponse) -> Unit,
 	) {
 		val signingRepository = mockk<SigningRepository>()
@@ -106,7 +82,6 @@ class CertificateRoutesTest : FunSpec({
 						operations = OperationsConfig(
 							allowed = allowed,
 							certificateAliases = certificateAliases,
-							signingKeystorePath = keystore.toString().takeIf { withKeystore },
 						),
 						cors = CorsConfig(allowedOrigins = listOf("*")),
 					),
@@ -114,7 +89,7 @@ class CertificateRoutesTest : FunSpec({
 						jwtSecret = null,
 						tlsKeystorePassword = null,
 						tlsPrivateKeyPassword = null,
-						signingKeystorePassword = Sensitive(keystorePassword),
+						signingKeystorePassword = null,
 						oidcClientSecrets = emptyMap(),
 					),
 				)
@@ -128,10 +103,9 @@ class CertificateRoutesTest : FunSpec({
 	fun certificates(
 		found: List<AvailableCertificateInfo>,
 		certificateAliases: List<String>? = null,
-		withKeystore: Boolean = false,
 	): CertificateDiscoveryResult {
 		lateinit var body: CertificateDiscoveryResult
-		askForCertificates(found, certificateAliases = certificateAliases, withKeystore = withKeystore) { response ->
+		askForCertificates(found, certificateAliases = certificateAliases) { response ->
 			response.status shouldBe HttpStatusCode.OK
 			body = json.decodeFromString(response.bodyAsText())
 		}
@@ -165,27 +139,5 @@ class CertificateRoutesTest : FunSpec({
 		body.certificates.map { it.alias } shouldContainExactly listOf("allowed-alias")
 		body.tokenWarnings shouldContainExactly listOf(warning)
 		body.lockedTokens shouldContainExactly listOf(locked)
-	}
-
-	test("GET /api/v1/certificates lists the certificate of the signing keystore after the discovered ones") {
-		val body = certificates(listOf(discovered("token-a", "Token A")), withKeystore = true)
-
-		body.certificates shouldHaveSize 2
-		body.certificates[0].alias shouldBe "token-a"
-		val fromKeystore = body.certificates[1]
-		fromKeystore.tokenType shouldBe "FILE"
-		fromKeystore.subjectDN shouldBe signer.subjectX500Principal.name
-		fromKeystore.alias shouldEndWith "@keystore-${keystore.name}"
-	}
-
-	test("GET /api/v1/certificates holds the certificate of the signing keystore to operations.certificateAliases") {
-		val found = listOf(discovered("token-a", "Token A"))
-		val keystoreAlias = certificates(found, withKeystore = true)
-			.certificates.single { it.tokenType == "FILE" }.alias
-
-		certificates(found, listOf("token-a"), withKeystore = true)
-			.certificates.map { it.alias } shouldContainExactly listOf("token-a")
-		certificates(found, listOf(keystoreAlias), withKeystore = true)
-			.certificates.map { it.alias } shouldContainExactly listOf(keystoreAlias)
 	}
 })

@@ -312,7 +312,8 @@ operations:
   # keystore that holds several keys needs the alias, 400 INVALID_PARAMETERS otherwise). The
   # password is env-var ONLY — OMNISIGN_SIGNING_KEYSTORE_PASSWORD, required when this is set —
   # never in YAML, mirroring the TLS keystore. Setting a path while SIGN is not enabled is rejected
-  # at startup. Leave unset for a PKCS#11/HSM-backed deployment.
+  # at startup. Leave unset for a PKCS#11/HSM-backed deployment. While it is set,
+  # GET /api/v1/certificates lists this keystore's certificates alone, without looking for tokens.
   # signingKeystorePath: "/etc/omnisign/signing.p12"
 
 # Signing / validation policy file - the server's equivalent of the desktop "global

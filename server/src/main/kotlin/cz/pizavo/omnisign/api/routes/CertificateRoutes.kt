@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.api.requireOperation
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
+import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
 import cz.pizavo.omnisign.domain.usecase.ListKeystoreCertificatesUseCase
 import io.ktor.server.response.*
@@ -23,23 +24,25 @@ import org.koin.ktor.ext.inject
  * [OperationsConfig.certificateAliases][cz.pizavo.omnisign.config.OperationsConfig.certificateAliases]
  * (when set), plus any per-token warnings and locked-token entries from the discovery process.
  *
- * Two certificate sources are merged:
- * - **Token discovery** — PKCS#11 and OS-store certificates via [ListCertificatesUseCase]. This is
- *   empty on a headless server with no hardware tokens.
+ * The certificates come from the one source that `POST /api/v1/sign` signs with:
  * - **File keystore** — when
  *   [OperationsConfig.signingKeystorePath][cz.pizavo.omnisign.config.OperationsConfig.signingKeystorePath]
- *   is configured, the certificate(s) in that PKCS#12 keystore (the server's own signing identity)
- *   are enumerated via [ListKeystoreCertificatesUseCase], using the password from
- *   `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`. Without this, a file-keystore server would sign fine
- *   through `/api/v1/sign` yet expose no selectable certificate here, leaving remote clients (the
- *   web app) with an empty picker.
+ *   is configured, every sign request signs from that PKCS#12 keystore (the server's own signing
+ *   identity) and finds no other alias, so the listing holds its certificates alone, enumerated via
+ *   [ListKeystoreCertificatesUseCase] with the password from `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`,
+ *   and no warnings or locked tokens. Tokens are not looked for: a certificate on one could not sign,
+ *   and a discovery that fails could not break the listing. Without the keystore's certificates, a
+ *   file-keystore server would sign fine through `/api/v1/sign` yet expose no selectable certificate
+ *   here, leaving remote clients (the web app) with an empty picker.
+ * - **Token discovery** — otherwise, PKCS#11 and OS-store certificates via [ListCertificatesUseCase].
+ *   This is empty on a headless server with no hardware tokens.
  *
  * Certificate discovery is not profile-scoped — available certificates depend only on the
  * server's hardware, software token, and file-keystore configuration, not on the active profile.
  * The [OperationsConfig.certificateAliases][cz.pizavo.omnisign.config.OperationsConfig.certificateAliases]
- * allow-list is applied uniformly to the merged result.
+ * allow-list is applied to either source alike.
  *
- * Both sources block while the server talks to its tokens and reads the keystore, so discovery runs
+ * Either source blocks while the server talks to its tokens or reads the keystore, so discovery runs
  * on [Dispatchers.IO], off the engine's call threads.
  */
 fun Route.certificateRoutes() {
@@ -51,23 +54,22 @@ fun Route.certificateRoutes() {
 	get("/api/v1/certificates") {
 		if (!call.requireOperation(AllowedOperation.SIGN, serverConfig)) return@get
 
-		val discovery = withContext(Dispatchers.IO) { listCertificatesUseCase(promptForLocked = false) }
-			.getOrElse { throw OperationException(it) }
-
 		val keystorePath = serverConfig.operations.signingKeystorePath
-		val keystoreCertificates = if (keystorePath != null) {
-			withContext(Dispatchers.IO) { listKeystoreCertificatesUseCase(keystorePath, secrets.signingKeystorePassword) }
-				.getOrElse { throw OperationException(it) }
+		val listed = if (keystorePath != null) {
+			val keystoreCertificates = withContext(Dispatchers.IO) {
+				listKeystoreCertificatesUseCase(keystorePath, secrets.signingKeystorePassword)
+			}.getOrElse { throw OperationException(it) }
+			CertificateDiscoveryResult(certificates = keystoreCertificates)
 		} else {
-			emptyList()
+			withContext(Dispatchers.IO) { listCertificatesUseCase(promptForLocked = false) }
+				.getOrElse { throw OperationException(it) }
 		}
 
-		val merged = discovery.copy(certificates = discovery.certificates + keystoreCertificates)
 		val allowedAliases = serverConfig.operations.certificateAliases
 		val response = if (allowedAliases != null) {
-			merged.copy(certificates = merged.certificates.filter { it.alias in allowedAliases })
+			listed.copy(certificates = listed.certificates.filter { it.alias in allowedAliases })
 		} else {
-			merged
+			listed
 		}
 		call.respond(response)
 	}
