@@ -13,7 +13,6 @@ import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
-import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.GetDocumentTimestampInfoUseCase
@@ -399,10 +398,7 @@ class TimestampViewModel(
 								)
 							} else {
 								_state.value = TimestampDialogState.RevocationWarning(
-									warnings = listOfNotNull(
-										error.localizableText(),
-										error.details?.let { LocalizableText.Literal(it) },
-									),
+									warnings = listOf(AnnotatedWarning(error.localizableText())),
 									details = error.details,
 								)
 							}
@@ -422,12 +418,12 @@ class TimestampViewModel(
 						)
 						_state.value = when {
 							result.revocationDataMissing -> TimestampDialogState.RevocationWarning(
-								warnings = result.annotatedWarnings.map { it.summary },
+								warnings = result.annotatedWarnings,
 								outputHeld = true,
 							)
 
 							result.revocationNotRefreshed && isRefresh -> TimestampDialogState.RevocationNotRefreshed(
-								warnings = result.annotatedWarnings.map { it.summary },
+								warnings = result.annotatedWarnings,
 							)
 
 							else -> awaitingSaveState()

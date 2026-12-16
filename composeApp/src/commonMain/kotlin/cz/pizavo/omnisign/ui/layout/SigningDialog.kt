@@ -1119,9 +1119,10 @@ private val TRAILING_BRACKET = Regex("""\s*]$""")
 
 /**
  * Remove internal DSS identifiers (signature / certificate / timestamp hex IDs) from
- * an error detail string so the UI shows only the human-readable part.
+ * an error detail string so the UI shows only the human-readable part. [ErrorContent] and the
+ * timestamp dialog's revocation warning show details through it.
  */
-private fun sanitizeDssDetails(raw: String): String {
+internal fun sanitizeDssDetails(raw: String): String {
 	return raw
 		.replace(DSS_ID_PATTERN, "")
 		.replace(TRAILING_BRACKET, "")
