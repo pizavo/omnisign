@@ -51,6 +51,11 @@ instead, since neither builds a component. The docs' list includes
 turns into the site's icon components. Whichever list it checks, the action adds itself and the
 workflow that runs it, which it reads from `GITHUB_WORKFLOW_REF`.
 
+For a pull request, the action compares its head with the commit where it branched off the base
+branch, so commits that reached `main` after that point do not count as the pull request's changes.
+For a push, it compares the commit before the push with the one after. A new branch, or a diff git
+cannot work out, such as one from a commit the clone lacks, builds to be safe.
+
 On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
 them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
 run with `omnisign --version`. The desktop's are only simulated on Ubuntu and installed without
