@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.ui.model.RenewalJobOfferState
 import cz.pizavo.omnisign.ui.model.RenewalOfferError
 import cz.pizavo.omnisign.ui.platform.renewalGlobSelects
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Shared helper that builds [RenewalJobOfferState], checks existing job coverage,
@@ -122,7 +123,8 @@ class RenewalJobAssigner(
 		)
 
 	/**
-	 * Register the OS-level daily renewal job when it is not registered already.
+	 * Register the OS-level daily renewal job when it is not registered already, and then save the
+	 * program it was registered with ([saveExecutablePath]), as a save in the settings dialog does.
 	 *
 	 * Only ever *installs*. Assignment adds a job and never removes one, so the condition that would
 	 * justify an uninstall — the last job being deleted — cannot arise here; that direction stays
@@ -130,7 +132,8 @@ class RenewalJobAssigner(
 	 *
 	 * An already-registered scheduler is left untouched rather than re-registered, so repeated
 	 * assignments do not rewrite the OS entry. Its schedule and log file therefore keep whatever the
-	 * settings dialog last set, which is where they are owned.
+	 * settings dialog last set, which is where they are owned, and the program the configuration names
+	 * stays as it is.
 	 *
 	 * Skipped entirely when no executable path can be determined — the case that arises under
 	 * `java -jar` and when running from a build tool. Installing would need a path to invoke daily and
@@ -140,13 +143,13 @@ class RenewalJobAssigner(
 	 * A failure is deliberately swallowed: the job has already been persisted and is not worth undoing
 	 * over a scheduler that could not be registered, the settings dialog reports the real status
 	 * either way, and saving it reconciles. This mirrors how [SettingsViewModel] treats its own
-	 * uninstall call.
+	 * uninstall call. A scheduler that could not be registered saves no program either.
 	 *
 	 * @param schedulerConfig The persisted scheduler settings, for the fallback executable path and
 	 *   the schedule to register.
 	 */
 	@Suppress("SwallowedException")
-	private fun ensureSchedulerInstalled(schedulerConfig: SchedulerConfig) {
+	private suspend fun ensureSchedulerInstalled(schedulerConfig: SchedulerConfig) {
 		val port = schedulerPort ?: return
 		val executablePath = autoDetectedExecutablePath
 			?: schedulerConfig.cliExecutablePath?.trim()?.ifBlank { null }
@@ -159,6 +162,35 @@ class RenewalJobAssigner(
 				runAtMinute = schedulerConfig.runAtMinute,
 				logFilePath = schedulerConfig.logFilePath?.trim()?.ifBlank { null },
 			)
+		} catch (_: Exception) {
+			return
+		}
+		saveExecutablePath(executablePath)
+	}
+
+	/**
+	 * Save [executablePath] as the program the daily renewal job starts, [SchedulerConfig.cliExecutablePath],
+	 * as a save in the settings dialog stores the program it registers the job with. The desktop app checks
+	 * that program as it starts and registers the job again when the program is gone, as after an upgrade
+	 * moved the app, which it can tell only from a program the configuration names.
+	 *
+	 * The program goes into the configuration as [ConfigRepository.loadConfig] reads it now rather than
+	 * as it was before the job was registered, so that a change saved meanwhile is kept. A configuration
+	 * that cannot be read is not saved at all: [ConfigRepository.getCurrentConfig] would stand the last
+	 * configuration read, or the defaults, in for it, and saving those could undo a change saved
+	 * meanwhile or replace the whole file. A read or save that fails, or throws, is ignored, as a
+	 * scheduler that could not be registered is: the job is assigned and registered either way. Only a
+	 * cancellation goes on to the caller.
+	 */
+	@Suppress("SwallowedException")
+	private suspend fun saveExecutablePath(executablePath: String) {
+		try {
+			val current = configRepository.loadConfig().getOrNull() ?: return
+			configRepository.saveConfig(
+				current.copy(schedulerConfig = current.schedulerConfig.copy(cliExecutablePath = executablePath)),
+			)
+		} catch (e: CancellationException) {
+			throw e
 		} catch (_: Exception) {
 		}
 	}

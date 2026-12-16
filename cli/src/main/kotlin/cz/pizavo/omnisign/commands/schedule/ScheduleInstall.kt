@@ -6,8 +6,12 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import cz.pizavo.omnisign.cli.saveSchedulerRegistration
+import cz.pizavo.omnisign.cli.schedulerNotStoredWarning
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.data.service.SelfExecutableResolver
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -18,15 +22,25 @@ import org.koin.core.component.inject
  * process was launched via `java -jar`, the path cannot be determined unambiguously and
  * `--cli-path` must be supplied explicitly.
  *
- * Once the job is registered, a warning on stderr says when it stops running while the user is
- * logged out, as a systemd user timer does where lingering is off for the user's account
+ * Once the job is registered, the program, run time and log file it was registered with are stored
+ * in the configuration the desktop app shares ([saveSchedulerRegistration]), as a save in the
+ * desktop app's Settings stores them, so that the desktop app shows them and leaves the job alone
+ * while that program is where it was. A configuration that cannot be read is left as it is, and
+ * one that cannot be read or saved, such as a read-only one, leaves the job registered, with a
+ * warning on stderr ([schedulerNotStoredWarning]) that says why, that the desktop app may then
+ * register the job again for itself the next time it starts, and that `schedule install` should be
+ * run again once the configuration can be saved.
+ *
+ * A warning on stderr also says when the job stops running while the user is logged out, as a
+ * systemd user timer does where lingering is off for the user's account
  * ([OsSchedulerService.needsLingering]), and how to keep it running. A server the job is set up on
  * over SSH would otherwise renew nothing from the moment the user logs out until they log in again.
  */
 class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 	private val scheduler: OsSchedulerService by inject()
 	private val selfExecutableResolver: SelfExecutableResolver by inject()
-	
+	private val configRepository: ConfigRepository by inject()
+
 	private val cliPath by option(
 		"--cli-path",
 		help = "Absolute path to the omnisign binary. Auto-detected when omitted (may fail for java -jar invocations)."
@@ -50,7 +64,7 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 	override fun help(context: Context): String =
 		"Register the daily automatic re-timestamping job with the OS scheduler"
 	
-	override fun run() {
+	override fun run(): Unit = runBlocking {
 		val resolvedCliPath = cliPath ?: selfExecutableResolver.resolve()
 		if (resolvedCliPath == null) {
 			echo(
@@ -72,11 +86,13 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 			echo(e.message ?: "Failed to install the renewal scheduler.", err = true)
 			throw ProgramResult(1)
 		}
-		
+		val stored = configRepository.saveSchedulerRegistration(resolvedCliPath, hour, minute, logFile)
+
 		echo("✅ Daily renewal job installed.")
 		echo("   Binary : $resolvedCliPath")
 		echo("   Time   : %02d:%02d".format(hour, minute))
 		logFile?.let { echo("   Log    : $it") }
+		stored.onLeft { echo(schedulerNotStoredWarning(it), err = true) }
 		if (scheduler.needsLingering()) echo(LINGERING_WARNING, err = true)
 	}
 

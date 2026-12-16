@@ -21,6 +21,7 @@ import com.jetbrains.WindowMove
 import cz.pizavo.omnisign.data.service.RenewalNotifier
 import cz.pizavo.omnisign.data.service.Pkcs11CacheInvalidator
 import cz.pizavo.omnisign.data.service.Pkcs11WarmupService
+import cz.pizavo.omnisign.data.service.SelfExecutableResolver
 import cz.pizavo.omnisign.data.service.TrustedListRefreshScheduler
 import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.jvmRepositoryModule
@@ -307,6 +308,7 @@ fun main(args: Array<String> = emptyArray()) {
 					single<PasswordDialogController> { get<ComposePasswordCallback>() }
 					single<DocumentOpenController> { documentOpenController }
 					single { WindowStateStore() }
+					single { RenewalSchedulerRepair(get(), get(), get<SelfExecutableResolver>().resolve()) }
 				},
 			)
 		}
@@ -315,6 +317,16 @@ fun main(args: Array<String> = emptyArray()) {
 
 		val koin = getKoin()
 		runBlocking { migrateConfiguration(koin, headless = false) }
+
+		val renewalSchedulerRepair = koin.get<RenewalSchedulerRepair>()
+		CoroutineScope(Dispatchers.IO).launch {
+			try {
+				renewalSchedulerRepair.repair()
+			} catch (e: Exception) {
+				logger.warn(e) { "Checking the program the daily renewal job starts failed" }
+			}
+		}
+
 		val warmupService = koin.get<Pkcs11WarmupService>()
 		val warmupConfigRepo = koin.get<ConfigRepository>()
 

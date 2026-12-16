@@ -44,13 +44,41 @@ IntelliJ IDEA's Gradle JDK settings.
 
 Download `OmniSign-x.y.z.msi` (or `OmniSign-x.y.z.exe`) from
 [GitHub Releases](https://github.com/pizavo/omnisign/releases) and run the installer. The installer
-is **per-user**, so no administrator rights are required; it lets you choose the install directory
-and creates a desktop shortcut plus an **OmniSign** Start-menu group. A portable ZIP
+is **per-user**, so no administrator rights are required. It installs into
+`%LOCALAPPDATA%\Programs\OmniSign` unless you choose another directory, and creates a desktop
+shortcut plus an **OmniSign** Start-menu group. A portable ZIP
 (`omnisign-desktop-x.y.z-win-portable.zip`) is also published.
 
-The desktop and CLI are separate products, each with its own upgrade code and its own folder under
-whichever install root you pick — `OmniSign` here, `omnisign-cli` for the CLI — so the two can be
-installed side by side in either order.
+The desktop and CLI are separate products, each with its own upgrade code and its own folder
+(`%LOCALAPPDATA%\omnisign-cli` for a per-user install of the CLI), so the two can be installed side
+by side in either order. Neither installs into `%LOCALAPPDATA%\omnisign`, which holds the desktop
+app's logs and the trusted-list cache the two share, so uninstalling or upgrading either one leaves
+them in place.
+
+:::warning[Upgrading from 1.16.0 or earlier]
+Up to 1.16.0, the installer put OmniSign in `%LOCALAPPDATA%\OmniSign`, which Windows takes for the
+same folder as `%LOCALAPPDATA%\omnisign`. Upgrading uninstalls the old version first, and its
+uninstaller deletes that folder with everything in it, once more. If you need the logs, for a bug
+report say, copy `%LOCALAPPDATA%\omnisign\logs` elsewhere before you upgrade. The trusted lists are
+downloaded again the next time OmniSign or the CLI needs them, and your settings and profiles in
+`%APPDATA%\omnisign` are not affected.
+
+The upgrade puts new Start-menu and desktop shortcuts in place, but OmniSign pinned to the taskbar
+still points at the old folder: unpin it and pin it again. If the
+[renewal scheduler](guides/settings.mdx#scheduler) is set up and a save in **Settings** stored its
+program, OmniSign sets its daily job up again for the new folder the first time it starts after the
+upgrade. Up to 1.16.0, the renewal job offer after signing or timestamping stored no program, so if
+only the offer set the scheduler up, open **Settings** after the upgrade, change the scheduler's run
+time, by a minute say, as Save stays disabled while nothing has changed, and save.
+
+If you set the daily job up with the CLI's `omnisign schedule install` after a save in **Settings**
+had set it up, the configuration still names OmniSign in the old folder, as the CLI stored nothing
+up to 1.22.0. OmniSign then sets the job up again for itself the first time it starts after the
+upgrade, with the run time and log file **Settings** show, and the job no longer starts the CLI. To
+give the job back to the CLI, run `omnisign schedule install` again with a CLI later than 1.22.0,
+repeating the options you gave it before. Such a CLI stores what it sets up, so OmniSign then leaves
+the job alone while the CLI stays where it is.
+:::
 
 </TabItem>
 <TabItem value="linux" label="Linux">

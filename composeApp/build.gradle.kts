@@ -300,6 +300,27 @@ val pdfAssociation = Properties().apply { pdfAssociationFile.reader().use { load
 /** Licence identifier recorded in the RPM spec. */
 val rpmLicenseType = "AGPL-3.0-or-later"
 
+/**
+ * Folder the Windows installers place the app in, relative to `%LOCALAPPDATA%` for the per-user install they
+ * make: `%LOCALAPPDATA%\Programs\OmniSign`, the folder Windows keeps per-user programs in, unless the user picks
+ * another in the installer.
+ *
+ * Deliberately not jpackage's default, the package name. That would install the app into `%LOCALAPPDATA%\OmniSign`,
+ * which on a case-insensitive file system is `%LOCALAPPDATA%\omnisign`, the folder that holds the app's logs and the
+ * trusted-list cache it shares with the CLI. The installer deletes its install folder with everything in it when the
+ * app is uninstalled, and an upgrade uninstalls the previous version first, so every uninstall and every upgrade
+ * deleted them.
+ *
+ * Changing this folder moves the app at the next upgrade, while the daily renewal job the OS scheduler keeps goes on
+ * starting the program in the old folder. When the configuration names that program, the app sets the job up again
+ * for its new place as it starts (`RenewalSchedulerRepair`).
+ *
+ * The separator is a forward slash, which jpackage reads as a Windows path all the same. It takes its options from an
+ * argument file, in which a backslash escapes the character after it, so `Programs\OmniSign` installed the app into
+ * `%LOCALAPPDATA%\ProgramsOmniSign`.
+ */
+val windowsInstallDir = "Programs/OmniSign"
+
 compose.desktop {
 	application {
 		mainClass = "cz.pizavo.omnisign.MainKt"
@@ -359,6 +380,7 @@ compose.desktop {
 				menuGroup = "OmniSign"
 				dirChooser = true
 				perUserInstall = true
+				installationPath = windowsInstallDir
 				upgradeUuid = "e479b089-886d-4bb1-94dd-b73837d17c2c"
 			}
 

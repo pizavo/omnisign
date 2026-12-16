@@ -58,6 +58,13 @@ their scripts on Fedora, since those scripts register the app with a desktop men
 lacks. A dependency that does not resolve, or a directory an RPM claims from Fedora's `filesystem`
 package, therefore fails the pull request instead of the release.
 
+On its Windows runner, `ci-desktop.yml` also builds the desktop MSI with the WiX version the release
+workflows use, installs it for the current user and uninstalls it again. The app has to land in
+`%LOCALAPPDATA%\Programs\OmniSign`, and the uninstall, which deletes that folder with everything in
+it, has to leave the logs and the trusted-list cache in `%LOCALAPPDATA%\omnisign` alone, and a file
+the step puts in another program's folder under `%LOCALAPPDATA%\Programs` as well. Up to desktop
+1.16.0, the app was installed in that data folder, so every uninstall and upgrade deleted them.
+
 ## Versions come from tags, not from files
 
 Each releasable module reads its version from a Gradle property, falling back to a hardcoded default

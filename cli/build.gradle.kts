@@ -516,12 +516,14 @@ val jpackageInputDir: Provider<Directory> = layout.buildDirectory.dir("jpackage/
  * install or `Program Files` for a system-wide one.
  *
  * Deliberately *not* the `--name` default. jpackage would otherwise derive the folder from the
- * launcher name and install to `%LOCALAPPDATA%\omnisign`, which on a case-insensitive filesystem is
- * the same directory the desktop app uses for `%LOCALAPPDATA%\OmniSign`. Both app images contain a
- * `runtime\` directory, so whichever was installed second replaced the other's jlinked runtime and
- * left its launcher running against a module set the bundled CDS archive no longer matched — which
- * surfaces as a JDK-internal class missing during VM initialisation rather than anything legible.
- * Mirrors what `--linux-package-name` already does for the DEB and RPM.
+ * launcher name and install to `%LOCALAPPDATA%\omnisign`, the folder that holds the desktop app's logs
+ * and the trusted-list cache the two apps share, which the uninstaller would delete with everything in
+ * it. On a case-insensitive filesystem it is also the directory the desktop app up to 1.16.0 used for
+ * `%LOCALAPPDATA%\OmniSign`. Both app images contain a `runtime\` directory, so whichever was
+ * installed second replaced the other's jlinked runtime and left its launcher running against a module
+ * set the bundled CDS archive no longer matched — which surfaces as a JDK-internal class missing
+ * during VM initialisation rather than anything legible. Mirrors what `--linux-package-name` already
+ * does for the DEB and RPM.
  *
  * The install scope dialog in `src/main/jpackage/win/ui.wxf` sets the folder again when the user
  * picks a scope, which replaces the one `--install-dir` chose, so it has to repeat this name. The
