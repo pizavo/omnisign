@@ -145,7 +145,20 @@ tasks.jar {
     }
 }
 
+/**
+ * Builds the fat JAR that is published on its own and copied into the container image.
+ *
+ * The manifest carries the two JVM options `java -jar` cannot be given any other way, so running the
+ * JAR directly behaves like the start scripts and the `run` task, which pass the same options:
+ * `Enable-Native-Access` for the native libraries, and `Add-Opens` for the JDK-internal
+ * `sun.security.smartcardio` package that PC/SC stale-context recovery reflects into. The CLI's fat
+ * JAR carries the same two.
+ */
 tasks.named<com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar>("shadowJar") {
+    manifest {
+        attributes["Enable-Native-Access"] = "ALL-UNNAMED"
+        attributes["Add-Opens"] = "java.smartcardio/sun.security.smartcardio"
+    }
     exclude(
         "META-INF/LICENSE",
         "META-INF/LICENSE.txt",

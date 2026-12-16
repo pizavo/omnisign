@@ -39,7 +39,8 @@ and secrets come from the environment.
 
 The fat JAR is written to `server/build/libs/server-all.jar`. Requires **JDK 25+**; see
 [Development → Building and running](/development/building) for the prerequisites and the rest of the
-task reference.
+task reference. Its manifest enables native access and opens the JDK's smart-card package, as the
+start scripts do, so `java -jar server-all.jar` needs no further JVM options.
 
 ## Docker
 
