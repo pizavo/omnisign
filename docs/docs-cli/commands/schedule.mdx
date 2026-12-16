@@ -38,6 +38,17 @@ configuration is left as it is, and a warning on stderr says why. Until the prog
 log file are saved, the desktop app may set the job up again for itself the next time it starts, so
 run `schedule install` again, with the same options, once the configuration can be saved.
 
+:::warning[Upgrading from 1.22.0 or earlier]
+Up to 1.22.0, `schedule install` stored nothing in the configuration. If you installed the job with
+it after the desktop app's settings had set the job up, the configuration still names the desktop
+app's program. Once an upgrade or a move leaves that program gone, as the first upgrade of the
+desktop app from 1.16.0 or earlier does on Windows, the desktop app sets the job up again for itself
+the next time it starts, with the run time and log file its settings show, and the job no longer
+starts the CLI. Run `omnisign schedule install` again after upgrading the CLI, repeating any
+`--hour`, `--minute` or `--log-file` you gave it before, whether or not the desktop app has been
+upgraded already.
+:::
+
 ### While you are logged out, on Linux {/* #lingering */}
 
 On Linux the job is a systemd user timer, which runs in your own service manager. systemd starts that

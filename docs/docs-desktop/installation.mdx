@@ -70,6 +70,14 @@ program, OmniSign sets its daily job up again for the new folder the first time 
 upgrade. Up to 1.16.0, the renewal job offer after signing or timestamping stored no program, so if
 only the offer set the scheduler up, open **Settings** after the upgrade, change the scheduler's run
 time, by a minute say, as Save stays disabled while nothing has changed, and save.
+
+If you set the daily job up with the CLI's `omnisign schedule install` after a save in **Settings**
+had set it up, the configuration still names OmniSign in the old folder, as the CLI stored nothing
+up to 1.22.0. OmniSign then sets the job up again for itself the first time it starts after the
+upgrade, with the run time and log file **Settings** show, and the job no longer starts the CLI. To
+give the job back to the CLI, run `omnisign schedule install` again with a CLI later than 1.22.0,
+repeating the options you gave it before. Such a CLI stores what it sets up, so OmniSign then leaves
+the job alone while the CLI stays where it is.
 :::
 
 </TabItem>
