@@ -192,7 +192,7 @@ fun TextField(
                     enabled = enabled,
                     isError = isError,
                     interactionSource = interactionSource,
-                    colors = TextFieldDefaults.colors(),
+                    colors = colors,
                     shape = shape,
                 )
             },
