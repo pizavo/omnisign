@@ -241,12 +241,10 @@ class OidcDiscoveryService(
         /**
          * Time-to-live for a cached OIDC discovery entry.
          *
-         * 24 hours is the conventional value for OIDC discovery caching (the analysis
-         * doc's recommendation, and the value used by several reference implementations
-         * including Spring Security and oidc-client-js). Discovery documents change
-         * rarely in practice — endpoint URLs and `jwks_uri` are typically stable for
-         * the lifetime of the IdP deployment — so a daily refresh is sufficient to
-         * pick up rotation events without imposing meaningful per-request overhead.
+         * 24 hours. Discovery documents change rarely in practice — endpoint URLs and
+         * `jwks_uri` are typically stable for the lifetime of the IdP deployment — so a
+         * daily refresh picks up such a change within a day, while a login almost never
+         * waits for a fetch of the document.
          *
          * JWS signing-key rotation is handled separately by [IdTokenVerifier]'s
          * `JwkProviderBuilder` cache (1 hour TTL on the JWKS itself), so a 24-hour TTL
