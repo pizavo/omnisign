@@ -1087,6 +1087,14 @@ tasks.named<Test>("jvmTest") {
 }
 
 /**
+ * Passes the version of the `mupdf` npm package the web build ships to the tests, so that
+ * `ThirdPartyComponentTest` can check that MuPDF's credit links to the third-party libraries of that release.
+ */
+tasks.named<Test>("jvmTest") {
+	systemProperty("omnisign.test.mupdfVersion", libs.versions.mupdf.get())
+}
+
+/**
  * Adds the `pitest` task, which mutation-tests the classes a change touches; see `gradle/pitest.gradle.kts`.
  */
 apply(from = rootDir.resolve("gradle/pitest.gradle.kts"))

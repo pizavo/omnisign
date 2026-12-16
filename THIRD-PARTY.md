@@ -35,7 +35,7 @@ projects linked below and from the same place this distribution was obtained.
   Ships in: cli, server, desktop.
   Full text: [`licenses/MPL-2.0.txt`](licenses/MPL-2.0.txt). Source: <https://github.com/mozilla/rhino>.
 - **MuPDF** is used under the GNU Affero General Public License, version 3 or later.
-  Copyright © Artifex Software, Inc..
+  Copyright © Artifex Software, Inc. Its WebAssembly binary contains FreeType and other third-party libraries, drawn from those in the thirdparty folder of MuPDF 1.27.0: https://github.com/ArtifexSoftware/mupdf/tree/1.27.0/thirdparty.
   Ships in: web.
   Full text: [`licenses/AGPL-3.0.txt`](licenses/AGPL-3.0.txt). Source: <https://mupdf.com/>.
 - **veraPDF** is used under the Mozilla Public License, Version 2.0.
@@ -78,7 +78,7 @@ SPDX identifier `AGPL-3.0-or-later` — <https://www.gnu.org/licenses/agpl-3.0.h
 
 #### MuPDF
 
-Copyright © Artifex Software, Inc..
+Copyright © Artifex Software, Inc. Its WebAssembly binary contains FreeType and other third-party libraries, drawn from those in the thirdparty folder of MuPDF 1.27.0: https://github.com/ArtifexSoftware/mupdf/tree/1.27.0/thirdparty.
 Homepage: <https://mupdf.com/>.
 Ships in: web.
 
@@ -670,7 +670,7 @@ The code taken from David Crawshaw's SQLiteJDBC is under a BSD 2-clause licence,
 
 #### Skiko
 
-Copyright © JetBrains s.r.o..
+Copyright © JetBrains s.r.o. Its native and WebAssembly binaries contain Skia and other third-party libraries, drawn from those that Skia's DEPS file names at the revision Skiko 0.150.2 is built from: https://github.com/JetBrains/skia/blob/a3f509bf52564dc8b27940bebe599d77ac0c4ae3/DEPS.
 Homepage: <https://github.com/JetBrains/skiko>.
 Ships in: desktop, web.
 

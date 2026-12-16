@@ -21,7 +21,9 @@ import kotlinx.serialization.Serializable
  * @property licenseName Full licence name as shown to the user.
  * @property licenseText File name of the licence's full text inside the `licenses/` directory
  *   that ships with the application.
- * @property copyright Copyright line, absent when the component states none.
+ * @property copyright Copyright line, absent when the component states none. Where the component's
+ *   binaries contain other libraries, as Skiko's and MuPDF's do, it goes on to say so and links to
+ *   the upstream list of them.
  * @property homepage Project homepage, which doubles as the source-code location required by
  *   the weak-copyleft licences.
  * @property surfaces Packages that actually contain this component: any of `cli`, `server`,
