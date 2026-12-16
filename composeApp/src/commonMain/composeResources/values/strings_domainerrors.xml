@@ -31,6 +31,7 @@
 	<string name="err_server_timestamp_not_allowed">This server does not permit timestamping</string>
 	<string name="err_server_certificate_not_allowed">The selected signing certificate is not permitted by the server</string>
 	<string name="err_server_file_too_large">The document is larger than the server accepts</string>
+	<string name="err_server_file_too_large_at_most">The document is larger than the server accepts: at most %1$s</string>
 	<string name="err_server_operation_disabled">The server does not permit this operation. Reload the page to see which operations it permits</string>
 	<string name="err_server_rate_limit_exceeded">The server has received too many requests from your network address. Wait a minute and try again</string>
 	<string name="err_server_timestamp_failed">The server could not obtain a timestamp. Try again later, or ask the server's administrator to check the timestamp server it uses</string>

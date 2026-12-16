@@ -31,6 +31,7 @@
 	<string name="err_server_timestamp_not_allowed">Tento server neumožňuje vytváranie časových pečiatok</string>
 	<string name="err_server_certificate_not_allowed">Vybraný podpisový certifikát nie je serverom povolený</string>
 	<string name="err_server_file_too_large">Dokument je väčší, než server prijíma</string>
+	<string name="err_server_file_too_large_at_most">Dokument je väčší, než server prijíma: najviac %1$s</string>
 	<string name="err_server_operation_disabled">Server túto operáciu neumožňuje. Načítajte stránku znova, aby ste videli, ktoré operácie umožňuje</string>
 	<string name="err_server_rate_limit_exceeded">Server prijal z vašej sieťovej adresy príliš veľa požiadaviek. Počkajte minútu a skúste to znova</string>
 	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>

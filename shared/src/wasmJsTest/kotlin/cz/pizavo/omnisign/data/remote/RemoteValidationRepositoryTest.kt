@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.testing.bodyText
 import cz.pizavo.omnisign.testing.mockApiClient
+import cz.pizavo.omnisign.testing.tooLargeUploadClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -161,6 +162,16 @@ class RemoteValidationRepositoryTest : FunSpec({
 
 		error.shouldBeInstanceOf<ValidationError.ValidationFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+		error.details shouldBe null
+	}
+
+	test("names the most the server accepts when it refuses a document as larger, as its capabilities report it") {
+		val error = RemoteValidationRepository(tooLargeUploadClient(maxFileSize = 100L shl 20))
+			.validateDocument(ValidationParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.shouldBeLeft()
+
+		error.shouldBeInstanceOf<ValidationError.ValidationFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "100 MB")
 		error.details shouldBe null
 	}
 

@@ -123,10 +123,10 @@ fun webDataModule(serverBaseUrl: String, languageProvider: () -> String? = { nul
     }
     single<CapabilitiesRepository> { RemoteCapabilitiesRepository(get()) }
     single<ServerCreditsRepository> { RemoteServerCreditsRepository(get()) }
-    single<ValidationRepository> { RemoteValidationRepository(get()) }
+    single<ValidationRepository> { RemoteValidationRepository(get(), get()) }
     single<ConfigRepository> { RemoteConfigRepository(get(), get()) }
-    single<SigningRepository> { RemoteSigningRepository(get()) }
-    single<ArchivingRepository> { RemoteArchivingRepository(get()) }
+    single<SigningRepository> { RemoteSigningRepository(get(), get()) }
+    single<ArchivingRepository> { RemoteArchivingRepository(get(), get()) }
     single<TrustStore> { RemoteTrustStore(get()) }
     single<ConfigArchivePort> { RemoteConfigArchive(get()) }
 }

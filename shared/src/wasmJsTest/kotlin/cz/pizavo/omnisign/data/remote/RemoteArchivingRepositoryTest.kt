@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.testing.bodyText
 import cz.pizavo.omnisign.testing.mockApiClient
+import cz.pizavo.omnisign.testing.tooLargeUploadClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -267,13 +268,23 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
-	test("says the document is larger than the server accepts when it refuses the inspection's upload") {
+	test("says the document is larger than the server accepts when it refuses the inspection, naming no unread limit") {
 		val error = refusingRepository("PAYLOAD_TOO_LARGE", HttpStatusCode.PayloadTooLarge)
 			.getDocumentTimestampInfo(byteArrayOf(1))
 			.shouldBeLeft()
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+		error.details shouldBe null
+	}
+
+	test("names the most the server accepts when it refuses a document to extend as larger, as it reports it") {
+		val error = RemoteArchivingRepository(tooLargeUploadClient(maxFileSize = 20L shl 20))
+			.extendDocument(ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.shouldBeLeft()
+
+		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "20 MB")
 		error.details shouldBe null
 	}
 

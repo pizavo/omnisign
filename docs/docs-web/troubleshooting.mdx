@@ -43,7 +43,8 @@ instead:
 
 - a configuration the server cannot use, or a profile it does not have;
 - an operation, a certificate, or timestamping that the server does not permit;
-- a document larger than the server's `maxFileSize` (100 MB by default);
+- a document larger than the server's `maxFileSize` (100 MB by default), with the limit named in the
+  message when the app can read it from the server;
 - too many requests from your network address;
 - a timestamp the server could not obtain;
 - when you sign, a PDF that is encrypted, locked against further signatures, or not a PDF at all,

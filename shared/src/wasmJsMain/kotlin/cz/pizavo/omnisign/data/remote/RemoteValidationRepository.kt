@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
+import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
@@ -36,9 +37,12 @@ import io.ktor.http.HttpHeaders
  *
  * @param client Pre-configured Ktor client with kotlinx-serialization content
  *   negotiation installed and a default request URL pointing at the OmniSign server.
+ * @param capabilities The server's capabilities, read for the upload limit when the server refuses a
+ *   document as larger than it accepts; by default read through [client].
  */
 class RemoteValidationRepository(
     private val client: HttpClient,
+    private val capabilities: CapabilitiesRepository = RemoteCapabilitiesRepository(client),
 ) : ValidationRepository {
 
     override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
@@ -77,11 +81,14 @@ class RemoteValidationRepository(
     /**
      * Map a failed [validateDocument] request to a localizable [ValidationError]: a keyed message for a
      * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for,
-     * otherwise the generic remote-validation message. The server's raw text is never propagated (no
-     * `details`), so no JSON or DSS reason reaches the user.
+     * which names the server's upload limit for a document larger than it accepts when [capabilities]
+     * can be read, otherwise the generic remote-validation message. The server's raw text is never
+     * propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
-    private suspend fun validationError(exception: Throwable, profileName: String?): ValidationError =
-        serverErrorText(exception.serverErrorCode(), profileName)
+    private suspend fun validationError(exception: Throwable, profileName: String?): ValidationError {
+        val code = exception.serverErrorCode()
+        return serverErrorText(code, profileName, capabilities.uploadLimitFor(code))
             ?.let { ValidationError.ValidationFailed(text = it, cause = exception) }
             ?: ValidationError.remoteValidationFailed(cause = exception)
+    }
 }

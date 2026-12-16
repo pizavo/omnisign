@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
+import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import io.ktor.client.HttpClient
@@ -44,9 +45,12 @@ import kotlinx.serialization.json.Json
  *
  * @param client Pre-configured Ktor client with kotlinx-serialization content negotiation
  *   installed and a default request URL pointing at the OmniSign server.
+ * @param capabilities The server's capabilities, read for the upload limit when the server refuses a
+ *   document as larger than it accepts; by default read through [client].
  */
 class RemoteSigningRepository(
     private val client: HttpClient,
+    private val capabilities: CapabilitiesRepository = RemoteCapabilitiesRepository(client),
 ) : SigningRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -134,15 +138,17 @@ class RemoteSigningRepository(
 
     /**
      * Map a failed [signDocument] request to a localizable [SigningError]: a keyed message for a
-     * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for; the
-     * error a local signature reports for an encrypted, locked or malformed document; a keyed
-     * [SigningError.TimestampError] or [SigningError.ExpiredAlgorithm] when the server could not obtain
-     * a timestamp or refused an expired hash algorithm; otherwise the generic remote-signing message.
+     * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for,
+     * which names the server's upload limit for a document larger than it accepts when [capabilities]
+     * can be read; the error a local signature reports for an encrypted, locked or malformed document;
+     * a keyed [SigningError.TimestampError] or [SigningError.ExpiredAlgorithm] when the server could
+     * not obtain a timestamp or refused an expired hash algorithm; otherwise the generic remote-signing
+     * message.
      * The server's raw text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
     private suspend fun signingError(exception: Throwable, profileName: String?): SigningError {
         val code = exception.serverErrorCode()
-        return serverErrorText(code, profileName)
+        return serverErrorText(code, profileName, capabilities.uploadLimitFor(code))
             ?.let { SigningError.SigningFailed(text = it, cause = exception) }
             ?: when (code) {
                 "ENCRYPTED_DOCUMENT" -> SigningError.pdfEncrypted(cause = exception)

@@ -31,6 +31,7 @@
 	<string name="err_server_timestamp_not_allowed">Tento server neumožňuje vytváření časových razítek</string>
 	<string name="err_server_certificate_not_allowed">Vybraný podpisový certifikát není serverem povolen</string>
 	<string name="err_server_file_too_large">Dokument je větší, než server přijímá</string>
+	<string name="err_server_file_too_large_at_most">Dokument je větší, než server přijímá: nejvýše %1$s</string>
 	<string name="err_server_operation_disabled">Server tuto operaci neumožňuje. Načtěte stránku znovu, abyste viděli, které operace umožňuje</string>
 	<string name="err_server_rate_limit_exceeded">Server přijal z vaší síťové adresy příliš mnoho požadavků. Počkejte minutu a zkuste to znovu</string>
 	<string name="err_server_timestamp_failed">Serveru se nepodařilo získat časové razítko. Zkuste to znovu později, nebo požádejte správce serveru o kontrolu serveru časových razítek</string>

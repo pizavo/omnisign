@@ -97,6 +97,8 @@ internal object EnglishMessages {
 			"The selected signing certificate is not permitted by the server"
 		MessageKey.SERVER_FILE_TOO_LARGE ->
 			"The document is larger than the server accepts"
+		MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST ->
+			"The document is larger than the server accepts: at most %1\$s"
 		MessageKey.SERVER_OPERATION_DISABLED ->
 			"The server does not permit this operation. Reload the page to see which operations it permits"
 		MessageKey.SERVER_RATE_LIMIT_EXCEEDED ->

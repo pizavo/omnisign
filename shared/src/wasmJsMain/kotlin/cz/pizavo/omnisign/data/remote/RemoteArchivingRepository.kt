@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
+import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.forms.formData
@@ -40,9 +41,12 @@ import kotlinx.serialization.json.Json
  *
  * @param client Pre-configured Ktor client with kotlinx-serialization content negotiation
  *   installed and a default request URL pointing at the OmniSign server.
+ * @param capabilities The server's capabilities, read for the upload limit when the server refuses a
+ *   document as larger than it accepts; by default read through [client].
  */
 class RemoteArchivingRepository(
     private val client: HttpClient,
+    private val capabilities: CapabilitiesRepository = RemoteCapabilitiesRepository(client),
 ) : ArchivingRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -139,9 +143,10 @@ class RemoteArchivingRepository(
 
     /**
      * Map a failed request to a localizable [ArchivingError]: a keyed message for a rejection
-     * [serverErrorText] recognizes or for a [profileName] the server has no profile for, otherwise the
-     * error [fallback] makes of the server's error code, or of none. The server's raw text is never
-     * propagated (no `details`), so no JSON or DSS reason reaches the user.
+     * [serverErrorText] recognizes or for a [profileName] the server has no profile for, which names
+     * the server's upload limit for a document larger than it accepts when [capabilities] can be read,
+     * otherwise the error [fallback] makes of the server's error code, or of none. The server's raw
+     * text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      *
      * The inspection and the extension share the mapping because the timestamp dialog sends the
      * inspection first: a rejection the user can act on, such as an invalid server configuration,
@@ -153,7 +158,7 @@ class RemoteArchivingRepository(
         fallback: (code: String?, cause: Throwable) -> ArchivingError,
     ): ArchivingError {
         val code = exception.serverErrorCode()
-        return serverErrorText(code, profileName)
+        return serverErrorText(code, profileName, capabilities.uploadLimitFor(code))
             ?.let { ArchivingError.ExtensionFailed(text = it, cause = exception) }
             ?: fallback(code, exception)
     }
