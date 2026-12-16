@@ -41,6 +41,7 @@ import cz.pizavo.omnisign.ui.viewmodel.CreditsViewModel
 import kotlinx.serialization.json.Json
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.mp.KoinPlatform
 
@@ -345,9 +346,10 @@ private fun CreditsRow(component: ThirdPartyComponent) {
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = stringResource(
-                    Res.string.credits_artifact_count,
-                    component.artifacts.toString(),
+                text = pluralStringResource(
+                    Res.plurals.credits_artifact_count,
+                    component.artifacts,
+                    component.artifacts,
                 ),
                 style = LumoTheme.typography.body3,
                 color = LumoTheme.colors.textSecondary,

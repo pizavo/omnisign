@@ -2,7 +2,12 @@
 	<string name="credits_title">Poděkování</string>
 	<string name="credits_intro">OmniSign staví na níže uvedených open-source komponentách. Každá z nich se užívá pod vlastní licencí, oddělenou od licence aplikace OmniSign. Úplné znění každé zde jmenované licence se instaluje spolu s aplikací.</string>
 	<string name="credits_license_file">Úplné znění: licenses/%1$s</string>
-	<string name="credits_artifact_count">%1$s modulů</string>
+	<plurals name="credits_artifact_count">
+		<item quantity="one">%1$s modul</item>
+		<item quantity="few">%1$s moduly</item>
+		<item quantity="many">%1$s modulu</item>
+		<item quantity="other">%1$s modulů</item>
+	</plurals>
 	<string name="credits_licenses_location">Znění licencí se instaluje do složky licenses vedle aplikace.</string>
 	<string name="credits_full_notices">Úplný přehled licencí třetích stran</string>
 	<string name="credits_loading">Načítání poděkování…</string>

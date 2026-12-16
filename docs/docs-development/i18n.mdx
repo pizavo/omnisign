@@ -249,8 +249,8 @@ The base catalog only needs `one` and `other`. Czech and Slovak both need four c
 | `values-cs`   | `one`, `few`, `many`, `other` |
 | `values-sk`   | `one`, `few`, `many`, `other` |
 
-Not every catalog exercises all four — `many` appears only where a `%1$s`-substituted count needs the
-genitive singular (`strings_warningrow.xml` in both, plus four more files in `values-cs`).
+Not every catalog exercises all four — `many`, the genitive singular a `%1$s`-substituted count needs,
+is in every plural of `values-cs` but in `values-sk` only in `strings_warningrow.xml`.
 
 Follow the CLDR plural rules for the language you are adding. Supplying too few categories does not
 fail the build.
