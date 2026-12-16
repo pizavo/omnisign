@@ -199,7 +199,7 @@ composeApp/src/
 │       ├── main.kt                  JVM entry point — Koin bootstrap, JBR decorated window,
 │       │                            headless `renew` mode for OS-scheduled archival
 │       └── ui/platform/             actual implementations (PDFBox renderer, ComposePasswordCallback,
-│                                    JbrTitleBarHelper, WindowStateStore, AWT file exporter, cursors)
+│                                    installJbrTitleBar, WindowStateStore, AWT file exporter, cursors)
 │
 ├── webMain/             Wasm-specific implementations (server-backed client)
 │   └── kotlin/cz/pizavo/omnisign/
@@ -220,7 +220,7 @@ composeApp/src/
   and width are managed with local `remember` state. Four side panels are available: **Signature**
   (left), **Profiles** (right), **Trusted Certificates** (right), and **Help** (right, pinned to
    the bottom).
-- **JBR Custom Title Bar** — On desktop, `JbrTitleBarHelper` removes the OS title bar while keeping
+- **JBR Custom Title Bar** — On desktop, `installJbrTitleBar` removes the OS title bar while keeping
   the window **decorated** (native shadows, snap assist, resize borders). Compose renders its own
   toolbar in the freed space; native window-control buttons (minimize, maximize, close) are
   provided by JBR and accounted for via `LocalTitleBarRightInset`.

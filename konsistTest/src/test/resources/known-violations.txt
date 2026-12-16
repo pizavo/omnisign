@@ -100,9 +100,8 @@ object-declaration shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/
 object-declaration shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11ModuleDiscoveryWorker.kt Pkcs11ModuleDiscoveryWorker
 object-declaration shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11ProbeWorker.kt Pkcs11ProbeWorker
 object-declaration shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/service/SubprocessProbeFixture.kt SubprocessProbeFixture
-# On purpose: a constant holder read from a build resource, and a platform reflection shim.
+# On purpose: a constant holder read from a build resource.
 object-declaration cli/src/main/kotlin/cz/pizavo/omnisign/cli/BuildConfig.kt BuildConfig
-object-declaration composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/JbrTitleBarHelper.kt JbrTitleBarHelper
 # On purpose: Exposed declares database tables as objects.
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedHandoffCodeStore.kt ExposedHandoffCodeStore.HandoffCodes
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedLoginRequestStore.kt ExposedLoginRequestStore.LoginRequests

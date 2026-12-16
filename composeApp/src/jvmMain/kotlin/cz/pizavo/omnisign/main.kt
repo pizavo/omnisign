@@ -559,7 +559,7 @@ private fun JbrDecoratedWindow(onCloseRequest: () -> Unit) {
 		val isFullscreen = windowState.placement == WindowPlacement.Fullscreen
 
 		val titleBar: WindowDecorations.CustomTitleBar? =
-			remember { JbrTitleBarHelper.install(awtWindow, TITLE_BAR_HEIGHT_DP.toFloat()) }
+			remember { installJbrTitleBar(awtWindow, TITLE_BAR_HEIGHT_DP.toFloat()) }
 
 		val isMacTitleBarHoveringState = remember { mutableStateOf(false) }
 		val isMacTitleBarHovering by isMacTitleBarHoveringState
