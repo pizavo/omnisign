@@ -15,6 +15,8 @@ import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.DrawResult
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -71,6 +73,20 @@ fun TooltipBox(
 	)
 }
 
+/**
+ * The bubble of a tooltip, with a caret that points at its anchor.
+ *
+ * @param modifier Modifier applied to the bubble.
+ * @param caretSize The width of the caret's base and how far its tip reaches; [DpSize.Unspecified] draws no caret.
+ * @param maxWidth The widest the bubble grows before its content wraps.
+ * @param shape The shape of the bubble.
+ * @param containerColor The colour of the bubble and its caret.
+ * @param shadowElevation The elevation of the bubble's shadow.
+ * @param placement The side of its anchor on which the tooltip's [TooltipBox] puts it, which has to be the
+ *   [TooltipPlacement] given to [rememberTooltipPositionProvider], so that the caret leaves the edge that faces the
+ *   anchor: the bottom or top edge for [TooltipPlacement.Top], a side edge, level with the anchor, otherwise.
+ * @param content The content of the bubble.
+ */
 @Composable
 fun TooltipScope.Tooltip(
 	modifier: Modifier = Modifier,
@@ -79,19 +95,21 @@ fun TooltipScope.Tooltip(
 	shape: Shape = TooltipDefaults.Shape,
 	containerColor: Color = LumoTheme.colors.surface,
 	shadowElevation: Dp = TooltipDefaults.ShadowElevation,
+	placement: TooltipPlacement = TooltipPlacement.Top,
 	content: @Composable () -> Unit,
 ) {
 	val drawCaretModifier =
 		if (caretSize.isSpecified) {
 			val density = LocalDensity.current
-			val windowContainerWidthInPx = LocalWindowInfo.current.containerSize.width
+			val windowContainerSize = LocalWindowInfo.current.containerSize
 			Modifier
 				.drawCaret { anchorLayoutCoordinates ->
 					drawCaretWithPath(
 						density,
-						windowContainerWidthInPx,
+						windowContainerSize,
 						containerColor,
 						caretSize,
+						placement,
 						anchorLayoutCoordinates,
 					)
 				}
@@ -356,11 +374,18 @@ internal fun Modifier.animateTooltip(transition: Transition<Boolean>): Modifier 
 		this.graphicsLayer(scaleX = scale, scaleY = scale, alpha = alpha)
 	}
 
+/**
+ * Draws the tooltip's content with a caret of [caretSize] in [containerColor] that points at the anchor laid out at
+ * [anchorLayoutCoordinates]: from the tooltip's bottom or top edge for [TooltipPlacement.Top], and from the edge
+ * that [sideCaretCorners] picks for a tooltip put beside its anchor. Nothing is drawn while the anchor has not been
+ * laid out.
+ */
 private fun CacheDrawScope.drawCaretWithPath(
 	density: Density,
-	windowContainerWidthInPx: Int,
+	windowContainerSize: IntSize,
 	containerColor: Color,
 	caretSize: DpSize,
+	placement: TooltipPlacement,
 	anchorLayoutCoordinates: LayoutCoordinates?,
 ): DrawResult {
 	val path = Path()
@@ -373,7 +398,7 @@ private fun CacheDrawScope.drawCaretWithPath(
 		with(density) {
 			caretHeightPx = caretSize.height.roundToPx()
 			caretWidthPx = caretSize.width.roundToPx()
-			screenWidthPx = windowContainerWidthInPx
+			screenWidthPx = windowContainerSize.width
 			tooltipAnchorSpacing = SpacingBetweenTooltipAndAnchor.roundToPx()
 		}
 		val anchorBounds = anchorLayoutCoordinates.boundsInWindow()
@@ -408,7 +433,25 @@ private fun CacheDrawScope.drawCaretWithPath(
 			position = Offset(anchorMid - (anchorRight - tooltipWidth), caretY)
 		}
 		
-		if (isCaretTop) {
+		val sideCaret = sideCaretCorners(
+			placement = placement,
+			layoutDirection = layoutDirection,
+			anchorBounds = anchorBounds,
+			tooltipSize = size,
+			windowSize = windowContainerSize,
+			caretWidthPx = caretWidthPx,
+			caretHeightPx = caretHeightPx,
+			spacingPx = tooltipAnchorSpacing,
+		)
+		
+		if (sideCaret != null) {
+			path.apply {
+				moveTo(x = sideCaret[0].x, y = sideCaret[0].y)
+				lineTo(x = sideCaret[1].x, y = sideCaret[1].y)
+				lineTo(x = sideCaret[2].x, y = sideCaret[2].y)
+				close()
+			}
+		} else if (isCaretTop) {
 			path.apply {
 				moveTo(x = position.x, y = position.y)
 				lineTo(x = position.x + caretWidthPx / 2, y = position.y)
@@ -433,6 +476,52 @@ private fun CacheDrawScope.drawCaretWithPath(
 			drawPath(path = path, color = containerColor)
 		}
 	}
+}
+
+/**
+ * The corners of the caret by which a tooltip put beside its anchor points at it, in the tooltip's own coordinates:
+ * one end of the caret's base, its tip, and the other end of its base. The base lies on the edge that faces the
+ * anchor, level with the anchor's middle, and the tip reaches [caretHeightPx] beyond it.
+ *
+ * The tooltip sits where [rememberTooltipPositionProvider] puts it: on the side that [placement] names for
+ * [layoutDirection], or on the other side where it does not fit into the window there, and level with the anchor's
+ * middle as far as the window lets it.
+ *
+ * @param anchorBounds The anchor's bounds in the window.
+ * @param tooltipSize The size of the tooltip's bubble.
+ * @param windowSize The size of the window the tooltip is placed in.
+ * @param caretWidthPx The width of the caret's base.
+ * @param caretHeightPx How far the caret's tip reaches beyond the bubble's edge.
+ * @param spacingPx The gap the position provider leaves between the anchor and the tooltip.
+ * @return The three corners, or `null` for [TooltipPlacement.Top], whose caret leaves the bubble's bottom or top edge.
+ */
+internal fun sideCaretCorners(
+	placement: TooltipPlacement,
+	layoutDirection: LayoutDirection,
+	anchorBounds: Rect,
+	tooltipSize: Size,
+	windowSize: IntSize,
+	caretWidthPx: Int,
+	caretHeightPx: Int,
+	spacingPx: Int,
+): List<Offset>? {
+	if (placement == TooltipPlacement.Top) return null
+	val prefersRight = (placement == TooltipPlacement.End) == (layoutDirection == LayoutDirection.Ltr)
+	val sitsRight = if (prefersRight) {
+		anchorBounds.right + spacingPx + tooltipSize.width <= windowSize.width
+	} else {
+		anchorBounds.left - spacingPx - tooltipSize.width < 0
+	}
+	val tooltipTop = (anchorBounds.center.y - tooltipSize.height / 2)
+		.coerceIn(0f, (windowSize.height - tooltipSize.height).coerceAtLeast(0f))
+	val middle = anchorBounds.center.y - tooltipTop
+	val edge = if (sitsRight) 0f else tooltipSize.width
+	val tip = if (sitsRight) edge - caretHeightPx else edge + caretHeightPx
+	return listOf(
+		Offset(edge, middle - caretWidthPx / 2f),
+		Offset(tip, middle),
+		Offset(edge, middle + caretWidthPx / 2f),
+	)
 }
 
 
