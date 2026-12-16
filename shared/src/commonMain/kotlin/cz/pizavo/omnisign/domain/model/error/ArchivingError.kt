@@ -142,6 +142,13 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun remoteExtensionFailed(details: String? = null, cause: Throwable? = null): ExtensionFailed =
 			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_REMOTE_EXTENSION_FAILED), details, cause)
 
+		/**
+		 * The server could not obtain a timestamp for a server-delegated extension (web target), which
+		 * names neither the timestamp server nor why it failed.
+		 */
+		fun remoteTimestampFailed(details: String? = null, cause: Throwable? = null): TimestampFailed =
+			TimestampFailed(LocalizableText.of(MessageKey.SERVER_TIMESTAMP_FAILED), details, cause)
+
 		/** Archival-renewal checks are unavailable on the web target (no filesystem access). */
 		fun webRenewalUnsupported(details: String? = null): ExtensionFailed =
 			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_WEB_RENEWAL_UNSUPPORTED), details)

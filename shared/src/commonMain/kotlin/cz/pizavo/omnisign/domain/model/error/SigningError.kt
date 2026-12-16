@@ -173,6 +173,20 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun remoteSigningFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_REMOTE_SIGNING_FAILED), details, cause)
 
+		/**
+		 * The server could not obtain a timestamp for a server-delegated signature (web target), which
+		 * names neither the timestamp server nor why it failed.
+		 */
+		fun remoteTimestampFailed(details: String? = null, cause: Throwable? = null): TimestampError =
+			TimestampError(LocalizableText.of(MessageKey.SERVER_TIMESTAMP_FAILED), details, cause)
+
+		/**
+		 * The server refused a server-delegated signature because its hash algorithm has expired (web
+		 * target), which names neither the algorithm nor the date it expired on.
+		 */
+		fun remoteAlgorithmExpired(details: String? = null, cause: Throwable? = null): ExpiredAlgorithm =
+			ExpiredAlgorithm(LocalizableText.of(MessageKey.SERVER_ALGORITHM_EXPIRED), details, cause)
+
 		/** The signing operation failed for an unclassified reason. */
 		fun signingFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNING_FAILED), details, cause)

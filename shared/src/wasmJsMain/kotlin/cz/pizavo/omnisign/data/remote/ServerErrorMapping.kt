@@ -18,8 +18,9 @@ private val serverErrorJson = Json { ignoreUnknownKeys = true }
  *
  * Only the code is read; the server's `message` and `details` are deliberately discarded so that
  * neither the raw JSON envelope nor a low-level DSS reason ever reaches the user — those stay in the
- * server logs. Callers turn the code into a keyed, client-localized message via [serverErrorText],
- * falling back to their own generic remote-failure message when it returns `null`.
+ * server logs. Callers turn the code into a keyed, client-localized message via [serverErrorText], or
+ * into the typed error their own operation reports for it, falling back to their own generic
+ * remote-failure message for any other code.
  */
 suspend fun Throwable.serverErrorCode(): String? {
     val response = (this as? ResponseException)?.response ?: return null
@@ -29,10 +30,13 @@ suspend fun Throwable.serverErrorCode(): String? {
 
 /**
  * A keyed, client-localized message for a server rejection [code] that has no local-operation
- * analogue — the deliberate server-side gating rejections a user can act on, and a [profileName] the
- * server has no profile for. Returns `null` for every other code (unclassified server or DSS failures,
- * transport errors), signalling the caller to use its own generic remote-failure message; either way
- * the server's free-form text is never surfaced.
+ * analogue and may meet any operation — the deliberate server-side gating rejections a user can act
+ * on, a [profileName] the server has no profile for, an upload larger than the server accepts (as a
+ * file, `FILE_TOO_LARGE`, or as a whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets
+ * first, as it declares its length), and the server's rate limit. Returns `null` for every other code
+ * (operation-specific refusals, unclassified server or DSS failures, transport errors), signalling the
+ * caller to map it itself or to use its own generic remote-failure message; either way the server's
+ * free-form text is never surfaced.
  *
  * @param code The server's error code, as [serverErrorCode] reads it.
  * @param profileName The profile the failed request named, which a `PROFILE_NOT_FOUND` rejection
@@ -42,6 +46,9 @@ fun serverErrorText(code: String?, profileName: String? = null): LocalizableText
     "INVALID_CONFIGURATION" -> LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)
     "TIMESTAMP_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED)
     "CERTIFICATE_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
+    "OPERATION_DISABLED" -> LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED)
+    "FILE_TOO_LARGE", "PAYLOAD_TOO_LARGE" -> LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+    "RATE_LIMIT_EXCEEDED" -> LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
     "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }
     else -> null
 }

@@ -92,6 +92,18 @@ internal object EnglishMessages {
 			"This server does not permit timestamping"
 		MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED ->
 			"The selected signing certificate is not permitted by the server"
+		MessageKey.SERVER_FILE_TOO_LARGE ->
+			"The document is larger than the server accepts"
+		MessageKey.SERVER_OPERATION_DISABLED ->
+			"The server does not permit this operation. Reload the page to see which operations it permits"
+		MessageKey.SERVER_RATE_LIMIT_EXCEEDED ->
+			"The server has received too many requests from your network address. Wait a minute and try again"
+		MessageKey.SERVER_TIMESTAMP_FAILED ->
+			"The server could not obtain a timestamp. Try again later, or ask the server's administrator to " +
+				"check the timestamp server it uses"
+		MessageKey.SERVER_ALGORITHM_EXPIRED ->
+			"The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. " +
+				"Choose another hash algorithm"
 		MessageKey.SIGNING_SIGNING_FAILED ->
 			"Signing failed"
 		MessageKey.SIGNING_LIST_CERTS_FROM_SERVER_FAILED ->

@@ -76,9 +76,9 @@ class RemoteValidationRepository(
 
     /**
      * Map a failed [validateDocument] request to a localizable [ValidationError]: a keyed message for a
-     * recognized server gating code or for a [profileName] the server has no profile for, otherwise the
-     * generic remote-validation message. The server's raw text is never propagated (no `details`), so
-     * no JSON or DSS reason reaches the user.
+     * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for,
+     * otherwise the generic remote-validation message. The server's raw text is never propagated (no
+     * `details`), so no JSON or DSS reason reaches the user.
      */
     private suspend fun validationError(exception: Throwable, profileName: String?): ValidationError =
         serverErrorText(exception.serverErrorCode(), profileName)

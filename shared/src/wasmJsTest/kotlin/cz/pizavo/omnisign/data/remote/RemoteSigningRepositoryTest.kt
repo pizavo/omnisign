@@ -36,6 +36,23 @@ class RemoteSigningRepositoryTest : FunSpec({
 
 	val meta = """{"signatureId":"sig-1","signatureLevel":"PADES_BASELINE_T","hasRevocationWarnings":false}"""
 
+	/**
+	 * The error a signature maps to when the server refuses it with [status] and an `ApiError` of
+	 * [code], whose message is wording of the server's own that must not reach the user.
+	 */
+	suspend fun refusal(code: String, status: HttpStatusCode): SigningError =
+		RemoteSigningRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"$code","message":"the server's own wording"}""",
+					status = status,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		).signDocument(SigningParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.shouldBeLeft()
+			.shouldBeInstanceOf<SigningError>()
+
 	test("uploads the document and its overrides, then rebuilds the result from body and metadata header") {
 		val signedPdf = "%PDF-signed".encodeToByteArray()
 		var url = ""
@@ -211,6 +228,44 @@ class RemoteSigningRepositoryTest : FunSpec({
 
 		error.shouldBeInstanceOf<SigningError.SigningFailed>()
 		error.text shouldBe SigningError.remoteSigningFailed().text
+	}
+
+	test("reads an encrypted, locked or malformed document as the error a local signature reports for it") {
+		val encrypted = refusal("ENCRYPTED_DOCUMENT", HttpStatusCode.UnprocessableEntity)
+		val locked = refusal("LOCKED_DOCUMENT", HttpStatusCode.UnprocessableEntity)
+		val malformed = refusal("MALFORMED_DOCUMENT", HttpStatusCode.BadRequest)
+
+		encrypted.shouldBeInstanceOf<SigningError.EncryptedDocument>()
+		encrypted.text shouldBe SigningError.pdfEncrypted().text
+		locked.shouldBeInstanceOf<SigningError.LockedDocument>()
+		locked.text shouldBe SigningError.pdfLocked().text
+		malformed.shouldBeInstanceOf<SigningError.MalformedDocument>()
+		malformed.text shouldBe SigningError.malformedDocument().text
+		listOf(encrypted, locked, malformed).map { it.details } shouldBe listOf(null, null, null)
+	}
+
+	test("says the server could not obtain a timestamp, without naming its timestamp server") {
+		val error = refusal("TIMESTAMP_ERROR", HttpStatusCode.BadGateway)
+
+		error.shouldBeInstanceOf<SigningError.TimestampError>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TIMESTAMP_FAILED)
+		error.details shouldBe null
+	}
+
+	test("asks for another hash algorithm when the server refuses an expired one") {
+		val error = refusal("EXPIRED_ALGORITHM", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_ALGORITHM_EXPIRED)
+		error.details shouldBe null
+	}
+
+	test("says the document is larger than the server accepts when it refuses the upload") {
+		val error = refusal("PAYLOAD_TOO_LARGE", HttpStatusCode.PayloadTooLarge)
+
+		error.shouldBeInstanceOf<SigningError.SigningFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+		error.details shouldBe null
 	}
 
 	test("lists the server's signing certificates") {

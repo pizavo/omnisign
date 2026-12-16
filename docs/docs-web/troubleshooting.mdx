@@ -38,9 +38,18 @@ request was rejected, or your session ended — see the messages below.
 
 These generic messages cover every network-level failure, and they are deliberately bare: the client
 reads only the server's error *code* and discards its message and details, so no HTTP status, JSON
-envelope, or DSS reason is ever shown in the UI. Only three server rejections get a specific message
-instead (invalid configuration, timestamping not allowed, certificate not allowed). In order of
-likelihood:
+envelope, or DSS reason is ever shown in the UI. A refusal you can act on gets a message of its own
+instead:
+
+- a configuration the server cannot use, or a profile it does not have;
+- an operation, a certificate, or timestamping that the server does not permit;
+- a document larger than the server's `maxFileSize` (100 MB by default);
+- too many requests from your network address;
+- a timestamp the server could not obtain;
+- when you sign, a PDF that is encrypted, locked against further signatures, or not a PDF at all,
+  and a hash algorithm that has expired.
+
+The generic message means, in order of likelihood:
 
 1. **The server is unreachable** — it is down, or the address is wrong. See
    [Deployment → Connecting to a server](deployment.mdx#connecting-to-a-server).
@@ -52,12 +61,10 @@ likelihood:
    the refresh does it drop back to the sign-in screen — in place, with no page reload. If the server
    was merely unreachable, you stay signed in and see an ordinary failure instead. See
    [Deployment → Authentication](deployment.mdx#authentication).
-4. **The server refused the upload.** A PDF above the server's `maxFileSize` (100 MB by default)
-   comes back `413`, and too many requests from one address come back `429`. Both look like any other
-   failure in the app.
-5. **The operation genuinely failed** — an unreachable timestamp authority, an expired or revoked
-   server certificate, a malformed PDF. The reason stays in the server's log; the browser shows only the
-   generic message.
+4. **The operation failed on the server**, for instance on a revoked server certificate or a PDF it
+   cannot read, or a proxy in front of it refused the request, as nginx refuses an upload above its
+   `client_max_body_size`. The reason stays in the log of the server or the proxy; the browser shows
+   only the generic message.
 
 Open the browser's developer console: it shows the actual HTTP status, which separates a failed
 preflight (CORS) from a `401` (authentication) from a connection refused (server down).

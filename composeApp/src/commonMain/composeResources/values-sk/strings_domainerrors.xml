@@ -30,6 +30,11 @@
 	<string name="err_server_invalid_configuration">Server nemôže túto operáciu vykonať s konfiguráciou vybraného profilu</string>
 	<string name="err_server_timestamp_not_allowed">Tento server neumožňuje vytváranie časových pečiatok</string>
 	<string name="err_server_certificate_not_allowed">Vybraný podpisový certifikát nie je serverom povolený</string>
+	<string name="err_server_file_too_large">Dokument je väčší, než server prijíma</string>
+	<string name="err_server_operation_disabled">Server túto operáciu neumožňuje. Načítajte stránku znova, aby ste videli, ktoré operácie umožňuje</string>
+	<string name="err_server_rate_limit_exceeded">Server prijal z vašej sieťovej adresy príliš veľa požiadaviek. Počkajte minútu a skúste to znova</string>
+	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>
+	<string name="err_server_algorithm_expired">Server odmieta podpísať týmto hašovacím algoritmom, pretože jeho platnosť podľa ETSI TS 119 312 vypršala. Zvoľte iný hašovací algoritmus</string>
 	<string name="err_signing_signing_failed">Podpisovanie zlyhalo</string>
 	<string name="err_signing_list_certs_from_server_failed">Nepodarilo sa vypísať certifikáty zo servera</string>
 	<string name="err_signing_unlock_not_supported_web">Odomknutie tokenu nie je podporované vo webovej verzii</string>

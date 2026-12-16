@@ -106,6 +106,21 @@ enum class MessageKey {
 	/** Web target: the server does not permit the selected signing certificate. */
 	SERVER_CERTIFICATE_NOT_ALLOWED,
 
+	/** Web target: the document is larger than the server accepts. */
+	SERVER_FILE_TOO_LARGE,
+
+	/** Web target: the server does not permit the operation, though it did when the app loaded. */
+	SERVER_OPERATION_DISABLED,
+
+	/** Web target: the server refused the request because too many came from the same network address. */
+	SERVER_RATE_LIMIT_EXCEEDED,
+
+	/** Web target: the server could not obtain a timestamp for the signature or the extension. */
+	SERVER_TIMESTAMP_FAILED,
+
+	/** Web target: the server refused to sign with a hash algorithm that has expired. */
+	SERVER_ALGORITHM_EXPIRED,
+
 	/** The signing operation failed for an unclassified reason. */
 	SIGNING_SIGNING_FAILED,
 
