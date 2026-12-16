@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.file
 
+import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.util.kernel32Function
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -69,6 +70,9 @@ import kotlin.io.path.writeText
  * compresses where a new file beside it would not be, or the other way round; that the file of a Unix domain socket,
  * which no write can open, is left as it was; and that a file Windows keeps as a reparse point holding data, as cloud
  * storage keeps its placeholders, is replaced as a regular file is, while a link or special file it keeps so is not.
+ * Given the contents a file is expected to hold, it verifies that the file is replaced, or written in place, only
+ * while it holds them, and that one another program saved since, one that is gone, one that cannot be read and a
+ * device are left as they are.
  *
  * The specs that need symbolic links run only where the system lets them make one, which Windows allows only with
  * a privilege, those on permissions only on a file system with POSIX permissions, the one on a group only where
@@ -601,5 +605,107 @@ class FileReplacementTest : FunSpec({
 		first.readSymbolicLink() shouldBe second.fileName
 		second.readSymbolicLink() shouldBe first.fileName
 		dir.listDirectoryEntries().map { it.name }.sorted() shouldContainExactly listOf("first.pdf", "second.pdf")
+	}
+
+	test("replaces a file that still holds the contents expected of it, leaving nothing else beside it") {
+		val dir = directory("expected")
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+
+		replaceFileContentsIfUnchanged(file, "extended".toByteArray(), expectedContents = "original".toByteArray())
+
+		file.readText() shouldBe "extended"
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("leaves a file another program saved since it was read as that program saved it, and nothing beside it") {
+		val dir = directory("saved-since")
+		val file = dir.resolve("out.pdf").also { it.writeText("saved elsewhere") }
+		var moved = false
+
+		shouldThrow<ContentsChangedException> {
+			replaceFileContents(file, "extended".toByteArray(), "original".toByteArray()) { _, _ -> moved = true }
+		}
+
+		moved shouldBe false
+		file.readText() shouldBe "saved elsewhere"
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("creates neither a file that is gone since it was read nor the directory it was in") {
+		val dir = directory("gone")
+		val file = dir.resolve("folder").resolve("out.pdf")
+
+		shouldThrow<ContentsChangedException> {
+			replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "original".toByteArray())
+		}
+
+		dir.listDirectoryEntries().shouldBeEmpty()
+	}
+
+	test("writes a file with other names (hard links) in place only while it holds the contents expected of it") {
+		val dir = directory("hard-links-expected")
+		val file = dir.resolve("out.pdf").also { it.writeText("saved elsewhere") }
+		val link = dir.resolve("link.pdf").createLinkPointingTo(file)
+
+		shouldThrow<ContentsChangedException> {
+			replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "original".toByteArray())
+		}
+		link.readText() shouldBe "saved elsewhere"
+
+		replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "saved elsewhere".toByteArray())
+
+		link.readText() shouldBe "extended"
+		dir.listDirectoryEntries().map { it.name }.sorted() shouldContainExactly listOf("link.pdf", "out.pdf")
+	}
+
+	test("writes a file in place where no new file can be made only while it holds what is expected of it").config(
+		enabledIf = { System.getProperty("user.name") != "root" },
+	) {
+		val dir = directory("no-new-files-expected")
+		val file = dir.resolve("out.pdf").also { it.writeText("saved elsewhere") }
+
+		denyNewFiles(dir).use {
+			shouldThrow<ContentsChangedException> {
+				replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "original".toByteArray())
+			}
+			file.readText() shouldBe "saved elsewhere"
+
+			replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "saved elsewhere".toByteArray())
+		}
+
+		file.readText() shouldBe "extended"
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("leaves a file it cannot read as it is when contents are expected of it").config(
+		enabledIf = { System.getProperty("user.name") != "root" },
+	) {
+		val dir = directory("unreadable")
+		val file = dir.resolve("out.pdf").also { it.writeText("original") }
+		val allowReading = denyReading(file)
+
+		try {
+			shouldThrow<ContentsChangedException> {
+				replaceFileContentsIfUnchanged(file, "extended".toByteArray(), "original".toByteArray())
+			}
+		} finally {
+			allowReading()
+		}
+
+		file.readText() shouldBe "original"
+		dir.listDirectoryEntries().map { it.name } shouldContainExactly listOf("out.pdf")
+	}
+
+	test("writes into no device when contents are expected of it, as a device holds none").config(
+		enabledIf = { windows || (System.getProperty("user.name") != "root" && Path.of("/dev/null").exists()) },
+	) {
+		val dir = directory("device-expected")
+		val device = if (windows) dir.resolve("NUL") else Path.of("/dev/null")
+
+		shouldThrow<ContentsChangedException> {
+			replaceFileContentsIfUnchanged(device, "signed".toByteArray(), "original".toByteArray())
+		}
+
+		dir.listDirectoryEntries().shouldBeEmpty()
 	}
 })

@@ -318,7 +318,10 @@ keep the original's access control list entries or extended attributes, unless i
 directly, and on Linux the group permissions of a document with such entries are their mask, so the
 renewed one gives its owning group the mask's permissions, which may include writing. A document
 that is read-only, or that may not be written to, is reported as an error
-before the timestamp server is called, so no timestamp is paid for that could not be kept. Jobs
+before the timestamp server is called, so no timestamp is paid for that could not be kept. A
+document that another program saves, moves or deletes while it is being renewed is left as that
+program left it and reported as an error, and the next run checks it again, though a save that
+lands in the moment between that check and the write is still lost. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
 

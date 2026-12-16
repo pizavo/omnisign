@@ -4,8 +4,9 @@ import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
-import cz.pizavo.omnisign.data.file.replaceFileContents
+import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
@@ -90,13 +91,14 @@ private val logger = KotlinLogging.logger {}
  * produced bytes is below B-LTA. Overwriting an archive with a weaker document would not just lose
  * ground — the fresh timestamp resets the renewal clock, hiding the gap until it too ages.
  *
- * A renewed document replaces the original through [replaceFileContents], the writer the CLI and the
- * desktop app save documents with. Where a new file can take the original's place with its owner,
- * group and permissions, or on Windows its access control list and its hidden and system flags, the
- * renewed bytes go into one and it is moved over the original in one step; where none can, as for a
- * file with other names (hard links) or one whose owner the renewing account cannot give a new file,
- * the original is written in place. A new file of the renewal's own would take the renewing account
- * as its owner and be readable by it alone, locking out everyone else who reads the archive.
+ * A renewed document replaces the original through [replaceFileContentsIfUnchanged], which writes as
+ * [replaceFileContents], the writer the CLI and the desktop app save documents with, does. Where a new
+ * file can take the original's place with its owner, group and permissions, or on Windows its access
+ * control list and its hidden and system flags, the renewed bytes go into one and it is moved over the
+ * original in one step; where none can, as for a file with other names (hard links) or one whose owner
+ * the renewing account cannot give a new file, the original is written in place. A new file of the
+ * renewal's own would take the renewing account as its owner and be readable by it alone, locking out
+ * everyone else who reads the archive.
  *
  * A document that may not be written to is reported before the timestamp server is called
  * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
@@ -107,6 +109,17 @@ private val logger = KotlinLogging.logger {}
  * original is then as it was, whether the job keeps backups or not. When the write fails all the same,
  * that copy is deleted again where the original still holds what it held before the write, and kept
  * otherwise, whatever the writer threw ([settleFailedWrite]).
+ *
+ * The timestamp call can take seconds, and another program may save the document meanwhile. So the
+ * renewed bytes replace it only while it still holds the bytes renewal read, which
+ * [replaceFileContentsIfUnchanged] checks at its last step before the one that replaces the file: once the
+ * new file beside it has been written, just before that file is moved over it, or, for a document written
+ * in place, just before it is opened and cut. A document that holds anything else, is gone or cannot be
+ * read is left as it is and reported as an error, so that the run is not reported successful over a
+ * document that is still due, and the next run checks it again; its copy is deleted as for a renewal that
+ * ends before its write. The check and the step it guards are not one step, though: a save that lands
+ * between them is still lost, and on Linux and macOS so is a write that a program holding the document
+ * open makes after the renewed file has taken its place.
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -594,11 +607,13 @@ class RenewBatchUseCase(
 
             /**
              * The copy of the document being renewed that [processFile] made before calling the timestamp
-             * server ([writeBackup]), until it is about to write the renewed bytes; `null` otherwise. A
-             * renewal that ends before then leaves the original as it was, so the copy, which only
-             * repeats it, is deleted again when the document is done with, whether the job keeps backups
-             * or not: a document whose renewal keeps failing, as while the timestamp server cannot be
-             * reached, would otherwise gain a copy with every run.
+             * server ([writeBackup]), until it is about to write the renewed bytes, and again once the write
+             * has found the document changed since it was read; `null` otherwise. A renewal that ends before
+             * then leaves the original as it was, so the copy, which only repeats it, is deleted again when
+             * the document is done with, whether the job keeps backups or not: a document whose renewal keeps
+             * failing, as while the timestamp server cannot be reached, would otherwise gain a copy with
+             * every run. A document another program saved meanwhile is that program's to keep, not renewal's
+             * to restore, so its copy goes the same way.
              */
             var unwrittenCopy: File? = null
 
@@ -916,8 +931,27 @@ class RenewBatchUseCase(
                                     ?: renewedAssessment.takeIf { targetLevel == SignatureLevel.PADES_BASELINE_LTA }
                                 val bornDue = newSeal?.let { bornDueWarning(it, tsaUrl, job.renewalBufferDays) }
                                 unwrittenCopy = null
-                                val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
-                                    .exceptionOrNull()
+                                val writeError = runCatching {
+                                    replaceFileContentsIfUnchanged(file.toPath(), finalBytes, inputBytes)
+                                }.exceptionOrNull()
+                                if (writeError is ContentsChangedException) {
+                                    unwrittenCopy = originalCopy
+                                    totalErrors++
+                                    jobErrors++
+                                    val reason = "the document was changed after renewal read it, as when another " +
+                                        "program saves it, or could no longer be read, so the renewed document was " +
+                                        "not written over it; the document was left as it is now, and the next run " +
+                                        "will check it again"
+                                    logFileError(job.logFile, path, reason)
+                                    fileStatuses.add(
+                                        RenewFileStatus(
+                                            path = path,
+                                            status = RenewFileStatus.Status.ERROR,
+                                            message = reason,
+                                        )
+                                    )
+                                    return@fold
+                                }
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
@@ -1544,7 +1578,7 @@ class RenewBatchUseCase(
      * failed write, so that none of those that may be needed, the copy least of all, is deleted.
      *
      * @param file The document that was being renewed.
-     * @param error What [replaceFileContents] threw.
+     * @param error What [replaceFileContentsIfUnchanged] threw.
      * @param originalCopy The copy of [file] written before the write ([writeBackup]).
      * @param originalBytes What [file] held before the write.
      * @param retention How many backups of each document the job keeps.
@@ -1589,7 +1623,7 @@ class RenewBatchUseCase(
      * gave, or, for a failure it gives none for, what the type of the exception tells, and then that
      * type, which the bare message of a failed move, the two paths it moved between, leaves out.
      *
-     * @param error What [replaceFileContents] threw; of an [IncompleteWriteException], the failure
+     * @param error What [replaceFileContentsIfUnchanged] threw; of an [IncompleteWriteException], the failure
      *   inside it.
      */
     private fun writeFailureReason(error: Throwable): String {
