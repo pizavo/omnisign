@@ -579,7 +579,9 @@ tasks.named<Test>("test") {
  * Upgrade code identifying the CLI to the Windows Installer across versions.
  *
  * Must stay fixed for upgrades and uninstalls to track the same product, and must differ from the
- * desktop app's own `upgradeUuid`; jpackage otherwise derives one that is not stable across builds.
+ * desktop app's own `upgradeUuid`. jpackage otherwise derives it from the vendor and the name, so
+ * renaming either would orphan existing installs: a new MSI would not recognise the installed CLI as
+ * an earlier version of itself, and both would stay registered side by side.
  */
 val windowsUpgradeUuid = "8dd0e055-1fb3-4664-90a4-d39e502930f3"
 
