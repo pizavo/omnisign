@@ -7,14 +7,14 @@ RUN addgroup -S omnisign && adduser -S -H -h /app/data -G omnisign omnisign
 COPY server/build/libs/*-all.jar app.jar
 
 # Pre-create the writable runtime directories and hand them to the non-root user. /app
-# itself stays root-owned, so the server (running as omnisign) cannot create them on its own:
+# itself stays root-owned, so the server (running as omnisign) cannot create them on its own.
+# So does app.jar, which the server only reads: code running as omnisign cannot replace it.
 #  - /app/config: operator-supplied server.yml / signing.yml / source cert files.
 #  - /app/trusted-certs: the trust store reconciled at boot from signing.yml
 #    (content-addressed DER files + a CBOR index). This is where the default relative
 #    trustStoreDir resolves under WORKDIR /app, so the store works with no server.yml change.
 #  - /app/data: the omnisign user's home, which holds its per-user state (see ENV HOME below).
-RUN chown omnisign:omnisign app.jar \
- && mkdir -p /app/config /app/trusted-certs /app/data \
+RUN mkdir -p /app/config /app/trusted-certs /app/data \
  && chown omnisign:omnisign /app/config /app/trusted-certs /app/data
 
 USER omnisign
