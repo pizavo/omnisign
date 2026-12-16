@@ -567,24 +567,3 @@ private fun loadKeyStore(path: String, password: String): KeyStore {
 	return keyStore
 }
 
-/**
- * Derive the externally reachable base URL for the server.
- *
- * Used to build OAuth2 redirect URIs. Reads the `OMNISIGN_EXTERNAL_URL` environment
- * variable first, falling back to constructing a URL from
- * [ListenConfig.host][cz.pizavo.omnisign.config.ListenConfig.host] and the active port/scheme.
- *
- * @param serverConfig Current server configuration.
- * @return Base URL string (no trailing slash).
- */
-private fun resolveExternalUrl(serverConfig: ServerConfig): String {
-	System.getenv("OMNISIGN_EXTERNAL_URL")?.takeIf { it.isNotBlank() }?.let { return it.trimEnd('/') }
-
-	val proxyEnabled = serverConfig.proxy?.enabled == true
-	val tlsActive = serverConfig.tls != null && !proxyEnabled
-	val scheme = if (tlsActive) "https" else "http"
-	val port = if (tlsActive) serverConfig.tls.port else serverConfig.listen.port
-	val host = serverConfig.listen.host.let { if (it == "0.0.0.0") "localhost" else it }
-	return "$scheme://$host:$port"
-}
-

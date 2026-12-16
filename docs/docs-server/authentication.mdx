@@ -209,7 +209,8 @@ completes the login as for any other provider. A user who hides their address si
 Set **`OMNISIGN_EXTERNAL_URL`** to your public base URL so the OAuth2 redirect URIs are built
 correctly behind a proxy. The redirect URI you register at the IdP is
 `<OMNISIGN_EXTERNAL_URL>/auth/callback/<provider-name>`; without the variable the URL is derived from
-`listen.host`/port, which is wrong behind a proxy. A sign-in has to start at
+`listen.host`/port, which is wrong behind a proxy. There `0.0.0.0` and `::` stand for `localhost`,
+and an IPv6 address is put in brackets, as in `http://[::1]:18080`. A sign-in has to start at
 `/auth/redirect/<provider-name>` on the host of that URL too: the login cookie is sent back only to
 the host that set it, so a login started under another name for the server is refused at the
 callback. See the [API reference](/server/api/authentication) for the `/auth` endpoints and
