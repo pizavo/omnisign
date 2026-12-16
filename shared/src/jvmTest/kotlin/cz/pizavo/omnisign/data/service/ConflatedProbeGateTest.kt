@@ -13,8 +13,9 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies [ConflatedProbeGate] concurrency semantics: at most one block execution at a
- * time, stale results discarded when a pending request exists, and all coalesced callers
- * receiving the freshest result.
+ * time, stale results discarded when a pending request exists, the re-run executing the
+ * block of the caller that coalesced last, and all coalesced callers receiving the freshest
+ * result.
  */
 class ConflatedProbeGateTest : FunSpec({
 
@@ -146,6 +147,74 @@ class ConflatedProbeGateTest : FunSpec({
 			resultA shouldBe 3
 			resultB shouldBe 3
 			resultD shouldBe 3
+		}
+	}
+
+	test("the re-run executes the block of the caller that coalesced last, and every caller gets its result") {
+		runTest {
+			val gate = ConflatedProbeGate<String>()
+			val blocksRun = mutableListOf<String>()
+			val leaderStarted = CompletableDeferred<Unit>()
+			val allowLeaderFinish = CompletableDeferred<Unit>()
+
+			val leader = async {
+				gate.runOrCoalesce {
+					blocksRun += "leader"
+					leaderStarted.complete(Unit)
+					allowLeaderFinish.await()
+					"leader-inputs"
+				}
+			}
+			leaderStarted.await()
+
+			val earlier = async { gate.runOrCoalesce { blocksRun += "earlier"; "earlier-inputs" } }
+			val latest = async { gate.runOrCoalesce { blocksRun += "latest"; "latest-inputs" } }
+
+			delay(50.milliseconds)
+			allowLeaderFinish.complete(Unit)
+
+			listOf(leader.await(), earlier.await(), latest.await()) shouldBe List(3) { "latest-inputs" }
+			blocksRun shouldBe listOf("leader", "latest")
+		}
+	}
+
+	test("a caller arriving during the re-run has its own block run in a third iteration") {
+		runTest {
+			val gate = ConflatedProbeGate<String>()
+			val blocksRun = mutableListOf<String>()
+			val firstRunStarted = CompletableDeferred<Unit>()
+			val allowFirstRunFinish = CompletableDeferred<Unit>()
+			val secondRunStarted = CompletableDeferred<Unit>()
+			val allowSecondRunFinish = CompletableDeferred<Unit>()
+
+			val leader = async {
+				gate.runOrCoalesce {
+					blocksRun += "leader"
+					firstRunStarted.complete(Unit)
+					allowFirstRunFinish.await()
+					"leader-inputs"
+				}
+			}
+			firstRunStarted.await()
+
+			val second = async {
+				gate.runOrCoalesce {
+					blocksRun += "second"
+					secondRunStarted.complete(Unit)
+					allowSecondRunFinish.await()
+					"second-inputs"
+				}
+			}
+			delay(50.milliseconds)
+			allowFirstRunFinish.complete(Unit)
+			secondRunStarted.await()
+
+			val third = async { gate.runOrCoalesce { blocksRun += "third"; "third-inputs" } }
+			delay(50.milliseconds)
+			allowSecondRunFinish.complete(Unit)
+
+			listOf(leader.await(), second.await(), third.await()) shouldBe List(3) { "third-inputs" }
+			blocksRun shouldBe listOf("leader", "second", "third")
 		}
 	}
 
@@ -302,7 +371,7 @@ class ConflatedProbeGateTest : FunSpec({
 		}
 	}
 
-	test("waiter cancellation does not affect the leader or other waiters") {
+	test("waiter cancellation does not cancel the leader, which still runs the waiter's request") {
 		runTest {
 			val gate = ConflatedProbeGate<String>()
 			val probeStarted = CompletableDeferred<Unit>()
@@ -319,7 +388,7 @@ class ConflatedProbeGateTest : FunSpec({
 			probeStarted.await()
 
 			val waiterToCancel = launch {
-				gate.runOrCoalesce { "waiter-never" }
+				gate.runOrCoalesce { "waiter-request-result" }
 			}
 
 			delay(50.milliseconds)
@@ -329,7 +398,7 @@ class ConflatedProbeGateTest : FunSpec({
 			allowProbeFinish.complete(Unit)
 
 			val result = leader.await()
-			result shouldBe "leader-result"
+			result shouldBe "waiter-request-result"
 		}
 	}
 })

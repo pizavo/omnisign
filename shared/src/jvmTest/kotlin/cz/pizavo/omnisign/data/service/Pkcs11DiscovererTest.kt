@@ -4,16 +4,24 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Verifies the [Pkcs11Discoverer] orchestration pipeline: candidate enumeration →
  * process-isolated probing → serial-based deduplication, plus the discovery-running
- * signal and the read-only [Pkcs11Discoverer.getCachedTokens] path.
+ * signal, the read-only [Pkcs11Discoverer.getCachedTokens] path, and a discovery that
+ * coalesces into a cycle already running.
  *
  * Candidate-source heuristics live in [Pkcs11CandidateCollectorTest]; probe-cache
  * behaviour in [Pkcs11ProbeCacheTest].  These tests inject a real
@@ -403,6 +411,47 @@ class Pkcs11DiscovererTest : FunSpec({
 		)
 
 		tokens.filter { it.name == "VP-SafeNet" }.shouldHaveSize(1)
+	}
+
+	test("discoverTokens that coalesces into a running cycle has the libraries it was given probed") {
+		val oldLib = File.createTempFile("eTPKCS11", ".dll").also { it.deleteOnExit() }
+		val addedLib = File.createTempFile("gclib", ".dll").also { it.deleteOnExit() }
+		val holdFirstProbe = AtomicBoolean(true)
+		val releaseFirstProbe = CountDownLatch(1)
+		val d = discoverer { path ->
+			if (path == oldLib.absolutePath && holdFirstProbe.getAndSet(false)) {
+				releaseFirstProbe.await(30, TimeUnit.SECONDS)
+			}
+			when (path) {
+				oldLib.absolutePath -> listOf(
+					Pkcs11TokenIdentity(label = "Old", serialNumber = "SN-OLD", libraryPath = path),
+				)
+				addedLib.absolutePath -> listOf(
+					Pkcs11TokenIdentity(label = "Added", serialNumber = "SN-ADDED", libraryPath = path),
+				)
+				else -> emptyList()
+			}
+		}
+
+		val (leaderTokens, coalescedTokens) = coroutineScope {
+			val leader = async(start = CoroutineStart.UNDISPATCHED) {
+				d.discoverTokens(userPkcs11Libraries = listOf("Old" to oldLib.absolutePath))
+			}
+			val coalesced = try {
+				async(start = CoroutineStart.UNDISPATCHED) {
+					d.discoverTokens(
+						userPkcs11Libraries = listOf("Old" to oldLib.absolutePath, "Added" to addedLib.absolutePath),
+					)
+				}
+			} finally {
+				releaseFirstProbe.countDown()
+			}
+			leader.await() to coalesced.await()
+		}
+
+		leaderTokens.map { it.name } shouldContain "Added"
+		coalescedTokens.map { it.name } shouldContain "Added"
+		d.getCachedTokens().map { it.name } shouldContain "Added"
 	}
 
 	test("discoveryRunning is initially false so a passive read does not block forever") {

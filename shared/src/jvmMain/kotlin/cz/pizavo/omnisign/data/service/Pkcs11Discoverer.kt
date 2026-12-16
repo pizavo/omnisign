@@ -35,8 +35,9 @@ import java.io.File
  * @property discoveryGate Concurrency gate ensuring that at most one [discoverTokens] cycle runs
  *   at a time, with at most one additional cycle queued.  When a discovery is already in progress
  *   and a new request arrives, the running cycle's result is discarded and a fresh cycle executes
- *   so every caller receives the latest hardware state.  Defaults to a new instance for backward
- *   compatibility and tests.
+ *   with the inputs of the latest request, so every caller receives the latest hardware state
+ *   for the newest configuration.  Defaults to a new instance for backward compatibility and
+ *   tests.
  * @property probeParallelism Maximum number of subprocesses [discoverTokens] is allowed to
  *   spawn concurrently.  Each subprocess cold-starts a JVM and calls `C_Initialize` on the
  *   target library; running too many in parallel against the same vendor library (e.g. SafeNet
@@ -121,7 +122,10 @@ class Pkcs11Discoverer(
 	 * Concurrency between multiple callers is managed by [discoveryGate]: at most one
 	 * full discovery cycle runs at a time, with at most one queued behind it.  If a new
 	 * request arrives while a cycle is in progress, the in-progress result is discarded
-	 * and a fresh cycle runs so that every caller receives the latest hardware state.
+	 * and a fresh cycle runs with the [appDataPkcs11Dir] and [userPkcs11Libraries] of the
+	 * latest request, so that every caller, the one whose cycle was running included,
+	 * receives the latest hardware state, and a library added to the configuration since
+	 * that cycle started is probed too.
 	 *
 	 * @param appDataPkcs11Dir Optional drop directory; every PKCS#11-named file found here is
 	 *   added to the candidate list without any config change.
