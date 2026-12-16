@@ -1,0 +1,143 @@
+package cz.pizavo.omnisign.config
+
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.maps.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+
+/**
+ * Verifies that [withoutServerInternals] leaves out the PKCS#11 libraries and every path on the
+ * server's file system, in the global settings and in each profile, and keeps everything else.
+ */
+class ServerInternalsTest : FunSpec({
+
+	val webList = CustomTrustedListConfig(name = "web", source = "https://tl.example.org/tl.xml")
+	val upperCaseWebList = CustomTrustedListConfig(name = "upper", source = "HTTP://tl.example.org/tl.xml")
+	val fileList = CustomTrustedListConfig(name = "file", source = "file:///srv/omnisign/tl.xml")
+	val barePathList = CustomTrustedListConfig(name = "bare", source = "/srv/omnisign/tl.xml")
+	val pinnedList = CustomTrustedListConfig(
+		name = "pinned",
+		source = "https://tl.example.org/pinned.xml",
+		signingCertPath = "/srv/omnisign/tl-signer.pem",
+	)
+	val inlineCertificate = TrustedCertificateRef(inline = "MIIB", type = TrustedCertificateType.CA)
+	val fileCertificate = TrustedCertificateRef(path = "certs/ca.pem", type = TrustedCertificateType.TSA)
+
+	/** Validation settings that hold one of each kind of path, beside the settings that are no path. */
+	fun validationWithPaths(policyPath: String) = ValidationConfig(
+		policyType = ValidationPolicyType.CUSTOM_FILE,
+		customPolicyPath = policyPath,
+		checkRevocation = false,
+		customTrustedLists = listOf(webList, fileList, barePathList, pinnedList, upperCaseWebList),
+		trustedCertificates = listOf(fileCertificate, inlineCertificate),
+	)
+
+	val timestampServer = TimestampServerConfig(url = "https://tsa.example.org", username = "seal")
+
+	val config = AppConfig(
+		global = GlobalConfig(
+			defaultHashAlgorithm = HashAlgorithm.SHA384,
+			timestampServer = timestampServer,
+			validation = validationWithPaths("/srv/omnisign/policy.xml"),
+			customPkcs11Libraries = listOf(CustomPkcs11Library(name = "hsm", path = "/opt/hsm/lib/libhsm.so")),
+			pkcs11ProbeTimeoutSeconds = 45,
+			trustedListRefreshIntervalHours = 8,
+		),
+		profiles = mapOf(
+			"archive" to ProfileConfig(
+				name = "archive",
+				description = "Archival",
+				hashAlgorithm = HashAlgorithm.SHA512,
+				validation = validationWithPaths("/srv/omnisign/archive-policy.xml"),
+			),
+			"plain" to ProfileConfig(name = "plain"),
+		),
+		activeProfile = "archive",
+		tlDrafts = mapOf("draft" to CustomTrustedListDraft(name = "draft")),
+		renewalJobs = mapOf(
+			"nightly" to RenewalJob(
+				name = "nightly",
+				globs = listOf("/srv/archive/**/*.pdf"),
+				logFile = "/var/log/omnisign-nightly.log",
+			),
+		),
+		schedulerConfig = SchedulerConfig(
+			cliExecutablePath = "/opt/omnisign/bin/omnisign",
+			runAtHour = 4,
+			logFilePath = "/var/log/omnisign-renewal.log",
+			stalenessThresholdDays = 9,
+		),
+	)
+
+	/** The configuration as the export leaves it, made in each test, so that a failure fails that test. */
+	fun exported() = config.withoutServerInternals()
+
+	test("the global settings lose their PKCS#11 libraries and keep the settings that are no path") {
+		exported().global.customPkcs11Libraries.shouldBeEmpty()
+		exported().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+		exported().global.timestampServer shouldBe timestampServer
+		exported().global.pkcs11ProbeTimeoutSeconds shouldBe 45
+		exported().global.trustedListRefreshIntervalHours shouldBe 8
+	}
+
+	test("a custom validation policy keeps its type without its file, in the global settings and a profile") {
+		listOf(exported().global.validation, exported().profiles.getValue("archive").validation!!).forEach {
+			it.customPolicyPath.shouldBeNull()
+			it.policyType shouldBe ValidationPolicyType.CUSTOM_FILE
+			it.checkRevocation shouldBe false
+		}
+	}
+
+	test("only the trusted lists fetched from a web address without a signing certificate are kept") {
+		listOf(exported().global.validation, exported().profiles.getValue("archive").validation!!).forEach {
+			it.customTrustedLists shouldBe listOf(webList, upperCaseWebList)
+		}
+	}
+
+	test("a trusted certificate given by its path is left out, and one given inline is kept") {
+		listOf(exported().global.validation, exported().profiles.getValue("archive").validation!!).forEach {
+			it.trustedCertificates shouldBe listOf(inlineCertificate)
+		}
+	}
+
+	test("the profiles keep what is no path, and one without validation settings stays without them") {
+		val archive = exported().profiles.getValue("archive")
+		archive.description shouldBe "Archival"
+		archive.hashAlgorithm shouldBe HashAlgorithm.SHA512
+		exported().profiles.getValue("plain") shouldBe ProfileConfig(name = "plain")
+		exported().profiles.keys shouldBe setOf("archive", "plain")
+		exported().activeProfile shouldBe "archive"
+	}
+
+	test("the trusted-list drafts and the renewal jobs are left out") {
+		exported().tlDrafts.shouldBeEmpty()
+		exported().renewalJobs.shouldBeEmpty()
+	}
+
+	test("the scheduler loses its program and log file and keeps its time and staleness settings") {
+		exported().schedulerConfig shouldBe SchedulerConfig(runAtHour = 4, stalenessThresholdDays = 9)
+	}
+
+	test("a configuration without server internals is exported as it is") {
+		val plain = AppConfig(
+			global = GlobalConfig(validation = ValidationConfig(customTrustedLists = listOf(webList))),
+			profiles = mapOf("plain" to ProfileConfig(name = "plain", validation = ValidationConfig())),
+		)
+		plain.withoutServerInternals() shouldBe plain
+	}
+})

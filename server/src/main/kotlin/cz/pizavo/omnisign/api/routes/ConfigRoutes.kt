@@ -17,8 +17,9 @@ import org.koin.ktor.ext.inject
 /**
  * Mount configuration read-only routes under `/api/v1/config`.
  *
- * All four endpoints expose only sanitized metadata (credentials stripped) that the
- * Wasm frontend needs to populate its UI. They are grouped under the operational
+ * All six endpoints expose only what the Wasm frontend needs, without credentials and without
+ * the server's internals: the PKCS#11 libraries it loads and, in the export, the paths on its file
+ * system. They are grouped under the operational
  * `authenticate` block in [configureRouting][cz.pizavo.omnisign.plugins.configureRouting], so when
  * [AuthConfig.enabled][cz.pizavo.omnisign.config.AuthConfig.enabled] is `true` a valid JWT is required.
  *
@@ -36,11 +37,15 @@ import org.koin.ktor.ext.inject
  *   global scope when `profile` is omitted), as a list of
  *   [TrustedCertificateResponse][cz.pizavo.omnisign.api.model.responses.TrustedCertificateResponse].
  *   Lets the web client display trust from the server's store, which it has no local copy of.
- * - `GET /api/v1/config/export` — streams the full configuration archive (global settings, every
- *   profile, and their trusted certificates) as a ZIP, identical to the desktop Backup export, so a
- *   web client can download the server's configuration and import it into a desktop app. Contains no
- *   secrets: the TSA password is `@Transient` (never serialized) and server-level secrets live
- *   outside this `AppConfig`.
+ * - `GET /api/v1/config/export` — streams the configuration archive (global settings, every
+ *   profile, and their trusted certificates) as a ZIP in the layout of the desktop Backup export, so
+ *   a web client can download the server's configuration and import it into a desktop app. The
+ *   configuration in it leaves out the server's internals, as
+ *   [withoutServerInternals][cz.pizavo.omnisign.config.withoutServerInternals] describes: the
+ *   PKCS#11 libraries, the validation policy file, the trusted lists read from a file or verified
+ *   against a certificate in one, and the trusted certificates given by their paths, which the
+ *   archive carries from the trust store instead. It contains no secrets either: the TSA password
+ *   is `@Transient` (never serialized) and server-level secrets live outside this `AppConfig`.
  */
 fun Route.configRoutes() {
 	val configRepository by inject<ConfigRepository>()

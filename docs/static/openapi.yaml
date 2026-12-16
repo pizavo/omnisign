@@ -755,10 +755,14 @@ paths:
   /api/v1/config/export:
     get:
       tags: [Configuration]
-      summary: Export the full configuration as a ZIP
+      summary: Export the configuration as a ZIP
       description: |
-        The full configuration (global settings, every profile, and their trusted certificates) as a
-        ZIP attachment, identical to the desktop Backup export. Contains no secrets.
+        The configuration (global settings, every profile, and their trusted certificates) as a ZIP
+        attachment in the layout of the desktop Backup export, which a desktop app can import.
+        Contains no secrets, and none of the server's internals: the PKCS#11 libraries, the
+        validation policy file, the trusted lists read from a file or verified against a certificate
+        in one, and the paths of trusted certificates are left out; a custom validation policy keeps
+        its type without its file. The certificates themselves are in the archive.
       operationId: exportConfig
       security:
         - bearerAuth: []
