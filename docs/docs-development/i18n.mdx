@@ -236,7 +236,7 @@ not translated — Czech is always `Čeština`, never `Tschechisch`.
 :::note[Mirror `values-cs/`, not `values/`]
 Three catalogs in `values/` are empty placeholders — `strings_dropdown.xml`, `strings_infotooltip.xml`,
 and `strings_password.xml`. Neither `values-cs/` nor `values-sk/` has a variant of them, which is why
-those directories hold 35 files against the base directory's 38. Do not create empty translations.
+those directories hold three files fewer than the base directory. Do not create empty translations.
 :::
 
 ### Plural categories are per language
@@ -304,8 +304,8 @@ change still has to enable the Save button.
 
 :::note[Czech and Slovak use an en dash]
 Where English writes an em dash (`—`), the Czech and Slovak catalogs write an en dash (`–`). This
-includes the `OmniSign —` title prefix. The rule is absolute: `values-cs/` and `values-sk/` currently
-contain **zero** em dashes between them, against 22 in `values/`.
+includes the `OmniSign —` title prefix. The rule is absolute: `values-cs/` and `values-sk/` contain
+**no** em dash at all, wherever `values/` has one.
 
 If you sweep this mechanically, byte-replace `E2 80 94` with `E2 80 93` in the localized catalogs
 only. Leave English on the em dash.
