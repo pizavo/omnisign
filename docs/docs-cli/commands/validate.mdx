@@ -214,7 +214,9 @@ its value as it is. When the operation fails, `report` is null and `error` holds
 ## Exit codes
 
 The exit status gives the verdict, so a script can act on it without reading the report. The report
-is printed in full whatever the status, and `--json` uses the same codes.
+is printed in full whatever the status, unless the global `--quiet` flag leaves it out, and `--json`
+uses the same codes. With `--quiet`, `validate` prints nothing but the error of status `1`, while
+`--report-out` still writes the raw report.
 
 | Code | Meaning                                                                                                                          |
 |------|----------------------------------------------------------------------------------------------------------------------------------|

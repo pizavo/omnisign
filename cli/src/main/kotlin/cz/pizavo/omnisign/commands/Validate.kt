@@ -44,6 +44,8 @@ import kotlin.io.path.Path
  * The exit status gives the verdict, so a script can act on it without reading the report: 0 when
  * every signature is valid, 2 when one is not, 3 when the result could not be determined, and 4
  * when the document has no signatures. Status 1 means the document could not be validated at all.
+ * With `--quiet` the report is left out and only such a failure is printed, while `--json` output
+ * stays complete.
  */
 class Validate : CliktCommand(
 	name = "validate",
@@ -137,7 +139,7 @@ class Validate : CliktCommand(
 				val rawPath = reportOut?.toAbsolutePath()?.toString()
 				if (output.json) {
 					echo(cliJson.encodeToString(report.toJsonResult(rawReportPath = rawPath)))
-				} else {
+				} else if (!output.quiet) {
 					printValidationReport(report, parameters, resolvedConfig)
 					reportOut?.let {
 						echo("\n📄 Raw report (${reportFormat.name}) written to: ${it.toAbsolutePath()}")

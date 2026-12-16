@@ -184,6 +184,53 @@ class ValidateTest : FunSpec({
 		result.statusCode shouldBe 4
 	}
 
+	test("validate --quiet prints nothing for any verdict, which the exit status gives, and still writes the report") {
+		val verdicts = mapOf(
+			sampleReport to 0,
+			invalidReport to 2,
+			sampleReport.copy(overallResult = ValidationResult.INDETERMINATE) to 3,
+			sampleReport.copy(overallResult = ValidationResult.NO_SIGNATURES, signatures = emptyList()) to 4,
+		)
+		for ((report, status) in verdicts) {
+			val input = tmpFile("quiet-${report.overallResult}.pdf")
+			val reportOut = File(tmpDir, "quiet-${report.overallResult}.xml").absolutePath
+			val parameters = slot<ValidationParameters>()
+			coEvery { validationRepository.validateDocument(capture(parameters)) } returns report.right()
+
+			val result = Omnisign().test(
+				listOf("--quiet", "validate", "-f", input.absolutePath, "--detailed", "--report-out", reportOut)
+			)
+
+			result.output shouldBe ""
+			result.statusCode shouldBe status
+			parameters.captured.rawReportOutputPath shouldBe reportOut
+		}
+	}
+
+	test("validate --quiet still prints why a document could not be validated") {
+		val input = tmpFile("quiet-bad.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns ValidationError.ValidationFailed(
+			text = LocalizableText.Literal("Document is corrupted"),
+		).left()
+
+		val result = Omnisign().test(listOf("--quiet", "validate", "-f", input.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Validation Error: Document is corrupted"
+	}
+
+	test("validate --quiet leaves the --json output complete") {
+		val input = tmpFile("quiet-json.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns invalidReport.right()
+		val complete = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
+
+		val result = Omnisign().test(listOf("--json", "--quiet", "validate", "-f", input.absolutePath))
+
+		result.stdout shouldBe complete.stdout
+		result.stdout shouldContain "\"overallResult\":\"INVALID\""
+		result.statusCode shouldBe 2
+	}
+
 	test("validate --json outputs structured JSON on success") {
 		val input = tmpFile("signed2.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()

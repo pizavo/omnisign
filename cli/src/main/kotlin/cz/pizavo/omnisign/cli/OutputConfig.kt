@@ -12,7 +12,10 @@ package cz.pizavo.omnisign.cli
  *   invocation (passed via `--debug` or implied by `--debug-extended`). Implies [verbose].
  * @property extended When true, `--debug-extended` was passed; third-party library
  *   loggers (DSS, Apache) were also lowered to DEBUG. Implies [debug] and [verbose].
- * @property quiet When true, non-error informational output is suppressed.
+ * @property quiet When true, `--quiet` was passed: sign and timestamp leave out their result
+ *   summary, validate its report, and renew every line but those of the files that failed or
+ *   can no longer be renewed and the warnings of renewed files. JSON output is never trimmed.
+ *   The root command refuses it together with any of the flags that set [verbose].
  */
 data class OutputConfig(
     val json: Boolean = false,

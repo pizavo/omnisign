@@ -101,7 +101,7 @@ change the output of only the commands they name:
 | `--verbose`         | Raise logging to INFO on stderr                                                                                                                        |
 | `--debug`           | Raise logging to DEBUG on stderr (most detail)                                                                                                         |
 | `--debug-extended`  | Also lower DSS/Apache library loggers to DEBUG (implies `--debug`)                                                                                     |
-| `--quiet`           | Leave out the result summary of `sign` and `timestamp`, which then print only warnings and errors; other commands print as usual                       |
+| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate` and `renew` ([quiet output](#quiet-output)); not with the logging flags          |
 | `--log-file <path>` | Also write this run's log to a file (appended, in addition to stderr)                                                                                  |
 | `-v, --version`     | Print the application version and exit                                                                                                                 |
 
@@ -111,6 +111,23 @@ log, because they can carry the HTTP Basic credentials of a timestamp server.
 Every option can also be set through an environment variable — `OMNISIGN_JSON` for `--json`, for
 example. [Environment variables](configuration/config-overrides#environment-variables) explains how
 the names are formed. Explicit command-line flags always take precedence.
+
+### Quiet output
+
+`--quiet` suits scripts and scheduled runs that act on the exit status:
+
+- `sign` and `timestamp` leave out their result summary and print only warnings and errors.
+- `validate` prints nothing unless the document cannot be validated. The
+  [exit status](commands/validate#exit-codes) gives the verdict, and `--report-out` still writes the
+  report.
+- `renew` prints only the files that failed (`[ERROR]`) or whose deadline has passed (`[TERMINAL]`),
+  each under the name of its job, and the warnings of renewed files. It leaves out the other files,
+  the summary, and the notes that another run is in progress or that no job is configured.
+- Other commands print as usual, and `--json` output stays complete whatever `--quiet` says.
+
+`--quiet` asks for less output, while `--verbose`, `--debug` and `--debug-extended` ask for more, so
+a command that passes `--quiet` with any of them stops with a usage error and status 1 before it does
+anything, as it does for other options that cannot be used together.
 
 ## Output encoding
 

@@ -13,12 +13,13 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeBlank
 import org.slf4j.LoggerFactory
 
 /**
- * Verifies root command instantiation, help output, global flags, version, subcommand registration, and the logger
- * levels the verbosity flags set when the root command runs.
+ * Verifies root command instantiation, help output, global flags, version, subcommand registration, the logger
+ * levels the verbosity flags set when the root command runs, and its refusal of `--quiet` with any of them.
  */
 class OmnisignTest : FunSpec({
 
@@ -116,6 +117,39 @@ class OmnisignTest : FunSpec({
 			for (name in CliExtendedLoggers) withClue(name) { context.getLogger(name).level shouldBe Level.DEBUG }
 			headerLoggers.associateWith { context.getLogger(it).level } shouldBe headerLevels
 			headerLevels.values.toSet() shouldBe setOf(Level.INFO)
+		}
+	}
+
+	test("--quiet with --verbose, --debug or --debug-extended is a usage error that runs nothing and logs no more") {
+		withRestoredLogLevels { context ->
+			val configuredLevel = context.getLogger(Logger.ROOT_LOGGER_NAME).level
+			val refusals = listOf(
+				"--quiet --verbose" to "--verbose",
+				"--debug --quiet" to "--debug",
+				"--quiet --debug-extended" to "--debug-extended",
+				"--verbose --quiet --debug" to "--verbose or --debug",
+			)
+			for ((flags, others) in refusals) withClue(flags) {
+				var ran = false
+				val subcommand = object : CliktCommand(name = "noop") {
+					override fun run() {
+						ran = true
+					}
+				}
+				val result = Omnisign().subcommands(subcommand).test("$flags noop")
+				result.statusCode shouldBe 1
+				result.stderr shouldContain "Error: option --quiet cannot be used with $others"
+				ran shouldBe false
+				context.getLogger(Logger.ROOT_LOGGER_NAME).level shouldBe configuredLevel
+			}
+		}
+	}
+
+	test("--quiet alone, and each logging flag without it, runs the command") {
+		withRestoredLogLevels {
+			for (flags in listOf("--quiet", "--quiet --json", "--verbose", "--debug", "--debug-extended")) {
+				withClue(flags) { runRootCommand(flags) }
+			}
 		}
 	}
 })
