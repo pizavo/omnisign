@@ -30,28 +30,34 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.icon_check
 import omnisign.composeapp.generated.resources.icon_slash
 import omnisign.composeapp.generated.resources.icon_x
+import omnisign.composeapp.generated.resources.tristate_disable
+import omnisign.composeapp.generated.resources.tristate_enable
+import omnisign.composeapp.generated.resources.tristate_inherit
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Possible states for the [TriStateToggle].
  *
- * @property label Human-readable label shown in the segment tooltip.
+ * @property label The name of the state in the user's language, which its segment shows in its tooltip and gives
+ *   assistive technology as its description.
  */
-enum class TriToggleState(val label: String) {
+enum class TriToggleState(val label: StringResource) {
 	/**
 	 * Explicitly disabled — overrides the inherited value to off.
 	 */
-	DISABLED("Disable"),
+	DISABLED(Res.string.tristate_disable),
 
 	/**
 	 * Inherits the value from the parent (global) configuration.
 	 */
-	INHERIT("Inherit"),
+	INHERIT(Res.string.tristate_inherit),
 
 	/**
 	 * Explicitly enabled — overrides the inherited value to on.
 	 */
-	ENABLED("Enable"),
+	ENABLED(Res.string.tristate_enable),
 }
 
 /**
@@ -105,6 +111,7 @@ fun TriStateToggle(
 			} else {
 				colors.unselectedIcon(enabled, segmentState)
 			}
+			val label = stringResource(segmentState.label)
 
 			val segment = @Composable {
 				Box(
@@ -130,7 +137,7 @@ fun TriStateToggle(
 				) {
 					Icon(
 						painter = segmentState.icon(),
-						contentDescription = segmentState.name,
+						contentDescription = label,
 						modifier = Modifier.size(TriStateToggleDefaults.IconSize),
 						tint = iconTint,
 					)
@@ -139,7 +146,7 @@ fun TriStateToggle(
 
 			if (enabled) {
 				TooltipBox(
-					tooltip = { Tooltip { Text(text = segmentState.label) } },
+					tooltip = { Tooltip { Text(text = label) } },
 					state = rememberTooltipState(),
 				) { segment() }
 			} else {

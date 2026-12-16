@@ -23,6 +23,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import cz.pizavo.omnisign.lumo.foundation.ripple
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.state_collapsed
+import omnisign.composeapp.generated.resources.state_expanded
+import org.jetbrains.compose.resources.stringResource
 
 @Composable
 fun Accordion(
@@ -35,6 +39,7 @@ fun Accordion(
     bodyContent: @Composable () -> Unit,
 ) {
     val expanded = state.expanded
+    val expansion = stringResource(if (expanded) Res.string.state_expanded else Res.string.state_collapsed)
 
     val clickableModifier =
         if (state.clickable) {
@@ -55,7 +60,7 @@ fun Accordion(
                     .fillMaxWidth()
                     .semantics {
                         role = Role.Button
-                        stateDescription = if (expanded) "Expanded" else "Collapsed"
+                        stateDescription = expansion
                     }
                     .then(headerModifier)
                     .then(clickableModifier),
