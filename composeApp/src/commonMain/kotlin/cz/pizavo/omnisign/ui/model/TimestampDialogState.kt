@@ -2,7 +2,6 @@ package cz.pizavo.omnisign.ui.model
 
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
-import cz.pizavo.omnisign.domain.model.text.LocalizableText
 
 /**
  * UI state for the timestamp / extension dialog.
@@ -87,13 +86,16 @@ sealed interface TimestampDialogState {
 	 *   obtained no usable revocation data but still wrote a DSS dictionary, so the bytes exist and
 	 *   are held in the ViewModel. Continuing saves them as they are; nothing is re-run.
 	 *
-	 * @property warnings Revocation-related warnings / error details, each resolved to display text by the UI.
-	 * @property details Optional detailed error information from DSS.
+	 * @property warnings Revocation-related warnings, each resolved to display text by the UI, with the
+	 *   certificates it concerns, which the UI lists when its count of them is clicked. When the extension
+	 *   failed outright, the error alone.
+	 * @property details Optional detailed error information from DSS, shown without the internal
+	 *   identifiers DSS writes into it.
 	 * @property outputHeld Whether extended bytes are already held, which decides both the
 	 *   explanation shown and what continuing does.
 	 */
 	data class RevocationWarning(
-		val warnings: List<LocalizableText>,
+		val warnings: List<AnnotatedWarning>,
 		val details: String? = null,
 		val outputHeld: Boolean = false,
 	) : TimestampDialogState
@@ -114,11 +116,12 @@ sealed interface TimestampDialogState {
 	 * issuer's own `nextUpdate` promise. Continuing saves the held bytes; aborting discards them and
 	 * returns to the form, having written nothing.
 	 *
-	 * @property warnings The extension's warnings, each resolved to display text by the UI. Includes
-	 *   the fresh-revocation warning naming the time newer data is guaranteed by.
+	 * @property warnings The extension's warnings, each resolved to display text by the UI, with the
+	 *   certificates it concerns, which the UI lists when its count of them is clicked. Includes the
+	 *   fresh-revocation warning naming the time newer data is guaranteed by.
 	 */
 	data class RevocationNotRefreshed(
-		val warnings: List<LocalizableText>,
+		val warnings: List<AnnotatedWarning>,
 	) : TimestampDialogState
 
 	/**

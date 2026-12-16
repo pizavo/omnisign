@@ -10,7 +10,6 @@ import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.TimestampDialogState
 import cz.pizavo.omnisign.ui.model.TimestampType
-import cz.pizavo.omnisign.ui.model.localized
 import cz.pizavo.omnisign.ui.platform.isWebPlatform
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
@@ -207,7 +206,9 @@ private fun TimestampFormContent(
  *
  * The explanation follows [TimestampDialogState.RevocationWarning.outputHeld]: either the extension
  * failed and continuing falls back to B-T, or it produced a document below its target level and
- * continuing saves that document as it is.
+ * continuing saves that document as it is. Each warning is a [WarningRow], whose count of
+ * certificates lists them when clicked, and the details DSS gave of a failure follow without the
+ * internal identifiers [sanitizeDssDetails] removes, as [ErrorContent] shows them.
  *
  * @param state The [TimestampDialogState.RevocationWarning] state.
  */
@@ -247,23 +248,16 @@ private fun TimestampRevocationWarningContent(state: TimestampDialogState.Revoca
 		Spacer(modifier = Modifier.height(8.dp))
 
 		state.warnings.forEach { warning ->
-			Row(
-				horizontalArrangement = Arrangement.spacedBy(4.dp),
-				verticalAlignment = Alignment.Top,
-			) {
-				Icon(
-					painter = painterResource(Res.drawable.icon_alert_warning),
-					contentDescription = null,
-					modifier = Modifier.padding(top = 3.dp).size(14.dp),
-					tint = LumoTheme.colors.warning,
+			WarningRow(warning = warning)
+		}
+
+		if (!state.details.isNullOrBlank()) {
+			SelectableContent {
+				Text(
+					text = sanitizeDssDetails(state.details),
+					style = LumoTheme.typography.body2,
+					color = LumoTheme.colors.textSecondary,
 				)
-				SelectableContent {
-					Text(
-						text = warning.localized(),
-						style = LumoTheme.typography.body2,
-						color = LumoTheme.colors.warning,
-					)
-				}
 			}
 		}
 	}
@@ -277,7 +271,7 @@ private fun TimestampRevocationWarningContent(state: TimestampDialogState.Revoca
  * is the primary action here while it is the secondary one on
  * [TimestampDialogState.RevocationWarning]. What the screen is for is the fact that running the same
  * operation again now will achieve just as little — the warnings beneath name the time after which it
- * will not.
+ * will not. Each warning is a [WarningRow], whose count of certificates lists them when clicked.
  *
  * @param state The state carrying the extension's warnings.
  */
@@ -316,24 +310,7 @@ private fun TimestampRevocationNotRefreshedContent(state: TimestampDialogState.R
 		Spacer(modifier = Modifier.height(8.dp))
 
 		state.warnings.forEach { warning ->
-			Row(
-				horizontalArrangement = Arrangement.spacedBy(4.dp),
-				verticalAlignment = Alignment.Top,
-			) {
-				Icon(
-					painter = painterResource(Res.drawable.icon_alert_warning),
-					contentDescription = null,
-					modifier = Modifier.padding(top = 3.dp).size(14.dp),
-					tint = LumoTheme.colors.warning,
-				)
-				SelectableContent {
-					Text(
-						text = warning.localized(),
-						style = LumoTheme.typography.body2,
-						color = LumoTheme.colors.warning,
-					)
-				}
-			}
+			WarningRow(warning = warning)
 		}
 	}
 }

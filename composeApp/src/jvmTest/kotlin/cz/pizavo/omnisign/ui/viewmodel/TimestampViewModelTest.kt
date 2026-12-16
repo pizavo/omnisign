@@ -526,15 +526,18 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
-	test("extend that embedded no revocation data asks before saving, holding the produced bytes") {
+	test("extend that embedded no revocation data asks before saving, holding the bytes, with the warnings whole") {
+		val missing = AnnotatedWarning(
+			summary = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "2 certificates"),
+			affectedIds = listOf("C-AAAA", "C-BBBB"),
+			idNames = mapOf("C-AAAA" to "Alice"),
+		)
 		runTest(testDispatcher) {
 			coEvery { archivingRepository.extendDocument(any()) } returns
 					ArchivingResult(
 						outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
 						newSignatureLevel = "PAdES-BASELINE-LT",
-						annotatedWarnings = listOf(
-							AnnotatedWarning(summary = LocalizableText.Literal("Revocation data was issued too late")),
-						),
+						annotatedWarnings = listOf(missing),
 						revocationDataMissing = true,
 					).right()
 
@@ -550,20 +553,27 @@ class TimestampViewModelTest : FunSpec({
 
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>()
 			state.outputHeld shouldBe true
-			state.warnings shouldBe listOf(LocalizableText.Literal("Revocation data was issued too late"))
+			state.warnings shouldBe listOf(missing)
 		}
 	}
 
-	test("a revocation refresh that obtained nothing newer says so before the save prompt, not after it") {
+	test("a revocation refresh that obtained nothing newer says so before the save prompt, naming the certificates") {
+		val stale = AnnotatedWarning(
+			summary = LocalizableText.of(
+				MessageKey.WARNING_FRESH_REVOCATION_MISSING_BY_TIME,
+				"1 certificate",
+				"2026-09-01 10:00 UTC",
+			),
+			affectedIds = listOf("C-AAAA"),
+			idNames = mapOf("C-AAAA" to "Alice"),
+		)
 		runTest(testDispatcher) {
 			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns hasLtOnly.right()
 			coEvery { archivingRepository.extendDocument(any()) } returns
 					ArchivingResult(
 						outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
 						newSignatureLevel = "PAdES-BASELINE-LT",
-						annotatedWarnings = listOf(
-							AnnotatedWarning(summary = LocalizableText.Literal("Newer revocation data is due by 2026-09-01")),
-						),
+						annotatedWarnings = listOf(stale),
 						revocationNotRefreshed = true,
 					).right()
 
@@ -579,7 +589,7 @@ class TimestampViewModelTest : FunSpec({
 			advanceUntilIdle()
 
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationNotRefreshed>()
-			state.warnings shouldBe listOf(LocalizableText.Literal("Newer revocation data is due by 2026-09-01"))
+			state.warnings shouldBe listOf(stale)
 		}
 	}
 
@@ -790,7 +800,7 @@ class TimestampViewModelTest : FunSpec({
 		}
 	}
 
-	test("extend to LT with revocation error shows RevocationWarning when document has no LT data") {
+	test("extend to LT with revocation error shows RevocationWarning, keeping DSS's details apart, without LT data") {
 		runTest(testDispatcher) {
 			coEvery { archivingRepository.extendDocument(any()) } returns
 					ArchivingError.RevocationInfoError(
@@ -810,7 +820,11 @@ class TimestampViewModelTest : FunSpec({
 			advanceUntilIdle()
 
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>()
-			state.warnings.any { it.english().contains("revocation", ignoreCase = true) } shouldBe true
+			state.warnings shouldBe listOf(
+				AnnotatedWarning(summary = LocalizableText.Literal("Failed to obtain revocation information")),
+			)
+			state.details shouldBe "OCSP responder unreachable"
+			state.outputHeld shouldBe false
 		}
 	}
 

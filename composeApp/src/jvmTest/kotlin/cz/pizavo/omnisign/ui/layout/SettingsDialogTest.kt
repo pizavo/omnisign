@@ -7,9 +7,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -19,18 +23,69 @@ import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.settings_backup_export_description
+import omnisign.composeapp.generated.resources.settings_backup_import_description
+import omnisign.composeapp.generated.resources.settings_validation_refresh_tl_tooltip
+import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed
+import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed_never
+import omnisign.composeapp.generated.resources.settings_validation_tl_refreshed_by_server
+import omnisign.composeapp.generated.resources.settingscat_backup_desc
+import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
+import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
 import org.jetbrains.compose.resources.getString
+import kotlin.time.Instant
 
 /**
  * UI tests for [SettingsDialog]: a trusted list the Trusted List builder compiles from Settings is
  * staged into the global trusted lists being edited, as one added with the add form is, and the form
- * is view-only while the configuration is still being read.
+ * is view-only while the configuration is still being read. A configuration the server owns, as the
+ * web app shows it, says that the server refreshes its trusted lists rather than that they were never
+ * refreshed, and its Backup panel describes and offers the export alone.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
+
+	val uriHandler = object : UriHandler {
+		/** Open nothing: a test never leaves the dialog. */
+		override fun openUri(uri: String) = Unit
+	}
+
+	/**
+	 * Show [SettingsDialog] on [category], with the configuration the server's when [readOnly], as the web app
+	 * shows it, and the trusted lists last refreshed at [lastRefreshAt], and run [check] on it.
+	 */
+	fun showSettings(
+		category: SettingsCategory,
+		readOnly: Boolean,
+		lastRefreshAt: Instant? = null,
+		check: ComposeUiTest.() -> Unit,
+	) {
+		runComposeUiTest {
+			setContent {
+				CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+					LumoTheme {
+						SettingsDialog(
+							state = GlobalConfigEditState(),
+							hasChanges = false,
+							onFieldChange = {},
+							onSave = {},
+							onDismiss = {},
+							initialCategory = category,
+							trustedListLastRefreshAt = lastRefreshAt,
+							backupEnabled = true,
+							readOnly = readOnly,
+						)
+					}
+				}
+			}
+			waitForIdle()
+			check()
+		}
+	}
 
 	test("a list the builder compiles from Settings is staged into the global lists, replacing one of its name") {
 		val build = getString(Res.string.customtl_build_button)
@@ -64,11 +119,6 @@ class SettingsDialogTest : FunSpec({
 	}
 
 	test("while the configuration is read, no toggle of the form can be changed") {
-		val uriHandler = object : UriHandler {
-			/** Open nothing: a test never leaves the dialog. */
-			override fun openUri(uri: String) = Unit
-		}
-
 		/** The number of toggles in the Signing defaults that can be changed, while [loading] or once loaded. */
 		fun changeableToggles(loading: Boolean): Int {
 			var count = 0
@@ -95,5 +145,64 @@ class SettingsDialogTest : FunSpec({
 
 		changeableToggles(loading = true) shouldBe 0
 		(changeableToggles(loading = false) > 0) shouldBe true
+	}
+
+	test("a configuration the server owns says the server refreshes its trusted lists, with nothing to refresh them") {
+		val byServer = getString(Res.string.settings_validation_tl_refreshed_by_server)
+		val never = getString(Res.string.settings_validation_tl_last_refreshed_never)
+		val refresh = getString(Res.string.settings_validation_refresh_tl_tooltip)
+
+		showSettings(SettingsCategory.ValidationPolicy, readOnly = true) {
+			onNodeWithText(byServer).assertExists()
+			onAllNodesWithText(never).fetchSemanticsNodes().shouldBeEmpty()
+			onAllNodesWithContentDescription(refresh).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("a configuration of the app's own tells when its trusted lists were last refreshed, and offers to refresh") {
+		val byServer = getString(Res.string.settings_validation_tl_refreshed_by_server)
+		val never = getString(Res.string.settings_validation_tl_last_refreshed_never)
+		val refreshedAt = getString(Res.string.settings_validation_tl_last_refreshed, "")
+		val refresh = getString(Res.string.settings_validation_refresh_tl_tooltip)
+
+		showSettings(SettingsCategory.ValidationPolicy, readOnly = false) {
+			onNodeWithText(never).assertExists()
+			onNodeWithContentDescription(refresh).assertExists()
+			onAllNodesWithText(byServer).fetchSemanticsNodes().shouldBeEmpty()
+		}
+		showSettings(SettingsCategory.ValidationPolicy, readOnly = false, lastRefreshAt = Instant.fromEpochSeconds(0)) {
+			onNodeWithText(refreshedAt, substring = true).assertExists()
+			onAllNodesWithText(never).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("a configuration the server owns is described and offered in Backup for export alone") {
+		val described = getString(Res.string.settingscat_config_backup_desc_server)
+		val export = getString(Res.string.settings_backup_export_description)
+		val import = getString(Res.string.settings_backup_import_description)
+
+		for (category in listOf(SettingsCategory.Backup, SettingsCategory.ConfigBackup)) {
+			showSettings(category, readOnly = true) {
+				onNodeWithText(described).assertExists()
+				onNodeWithContentDescription(export).assertExists()
+				onAllNodesWithContentDescription(import).fetchSemanticsNodes().shouldBeEmpty()
+			}
+		}
+	}
+
+	test("a configuration of the app's own is described and offered in Backup for export and import") {
+		val serverOnly = getString(Res.string.settingscat_config_backup_desc_server)
+		val import = getString(Res.string.settings_backup_import_description)
+
+		mapOf(
+			SettingsCategory.Backup to getString(Res.string.settingscat_backup_desc),
+			SettingsCategory.ConfigBackup to getString(Res.string.settingscat_config_backup_desc),
+		).forEach { (category, described) ->
+			showSettings(category, readOnly = false) {
+				onNodeWithText(described).assertExists()
+				onNodeWithContentDescription(import).assertExists()
+				onAllNodesWithText(serverOnly).fetchSemanticsNodes().shouldBeEmpty()
+			}
+		}
 	}
 })

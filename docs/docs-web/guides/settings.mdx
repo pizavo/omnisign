@@ -24,7 +24,7 @@ fully editable.
 | **Signing** → Disabled Algorithms           | Read-only                                                   |
 | **Services** → Timestamp Server             | Read-only — the server's TSA                                |
 | **Services** → OCSP & CRL                   | Read-only                                                   |
-| **Validation** → Policy & Trust             | Read-only; no **Refresh now** button                        |
+| **Validation** → Policy & Trust             | Read-only; trusted lists refreshed by the server            |
 | **Validation** → Algorithm Constraints      | Read-only                                                   |
 | **Validation** → Trusted Certificates       | A read-only list of what the server trusts                  |
 | **Validation** → Trusted Lists              | A read-only list; no add form, no **Build Custom TL**       |
@@ -36,8 +36,8 @@ fully editable.
 
 Tokens and Archiving are gone because they describe the machine the app runs on: PKCS#11 middleware
 paths, an OS scheduler, filesystem glob patterns. A browser tab has none of those. Trusted lists are
-refreshed by the server on its own schedule, which is why the manual **Refresh now** control is absent
-too.
+refreshed by the server on its own schedule, so where the desktop app tells when it last refreshed
+them, the dialog says that the server refreshes them, and the manual **Refresh now** control is absent.
 
 Because nothing else can change, the **Save** button appears only once you have actually changed
 something — in practice, only after you edit Language & Region. **Cancel** is always there.
