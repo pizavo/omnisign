@@ -605,6 +605,21 @@ class SignTest : FunSpec({
 		result.statusCode shouldBe 0
 		captured.captured.resolvedConfig?.timestampServer?.url shouldBe "https://tsa.example.test"
 	}
+
+	test("sign reads --allow-expired-certificate from OMNISIGN_SIGN_ALLOW_EXPIRED_CERTIFICATE, as the docs say") {
+		val captured = signsSuccessfully()
+
+		/** Sign with the variables [environment] set, and return whether the signer may use an expired certificate. */
+		fun allowsExpiredWith(environment: Map<String, String>): Boolean {
+			val result = Omnisign().test(keystoreSigning("expired-env"), envvars = environment)
+			result.statusCode shouldBe 0
+			return captured.captured.resolvedConfig?.validation?.allowExpiredCertificate == true
+		}
+
+		allowsExpiredWith(mapOf("OMNISIGN_SIGN_ALLOW_EXPIRED_CERTIFICATE" to "true")) shouldBe true
+		allowsExpiredWith(emptyMap()) shouldBe false
+	}
+
 	test("sign --visible with the whole box passes its position and size to the signer, and no text") {
 		val captured = signsSuccessfully()
 
