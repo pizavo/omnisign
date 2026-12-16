@@ -267,6 +267,13 @@ never hold a token that could tag, release, or overwrite an image. The server's 
 out the repository only for the Dockerfile and its build context, and with
 `persist-credentials: false`, so the token is not left in the checkout's git configuration either.
 
+The actions that do not come from GitHub's own `actions/` organisation, `softprops/action-gh-release`,
+the Docker actions, `gradle/actions/setup-gradle`, `pnpm/action-setup` and `taiki-e/install-action`,
+are pinned to the full commit SHA of a release, with the release's tag in a comment after it. Whoever
+controls an action's repository can move a tag to other code, which would then run with the job's
+token at the next release; a SHA always names the same code. Dependabot's weekly `github-actions`
+updates move the SHA and the comment together. Pin a new action the same way.
+
 The `release` job tags `github.sha`, the commit the run started on, which every job built and the
 notes were computed from: both release steps pass it to softprops as `target_commitish`. Without it,
 GitHub creates the tag on the default branch's head when the release is published, so a pull request
