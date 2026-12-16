@@ -4,7 +4,7 @@ package cz.pizavo.omnisign.config
  * Validate that the configured network bind is not network-reachable in plain HTTP at
  * server startup.
  *
- * Rule, applied per the [analysis-doc validation table][validateTransportSecurity]:
+ * Rule:
  *
  * | Bind host                          | `proxy.enabled` | `tls`     | Result |
  * | ---------------------------------- | --------------- | --------- | ------ |
@@ -31,9 +31,9 @@ package cz.pizavo.omnisign.config
  * loud startup failure pointing at the two valid options (direct TLS or reverse
  * proxy).
  *
- * No `development: true` escape hatch — adding one would re-create the H-1 footgun
- * where a dev flag leaks into production deployment. Operators who need plain HTTP
- * during development should bind to loopback.
+ * No `development: true` escape hatch — adding one would bring back the trap this check
+ * closes, where a development flag left on in a production deployment exposes plain HTTP
+ * to the network. Operators who need plain HTTP during development should bind to loopback.
  *
  * @param serverConfig The root server configuration.
  * @throws IllegalArgumentException with operator-actionable guidance when the bind host

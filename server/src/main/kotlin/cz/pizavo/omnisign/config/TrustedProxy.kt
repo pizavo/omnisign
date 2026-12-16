@@ -123,22 +123,29 @@ fun parseTrustedProxy(entry: String): TrustedProxy? {
 }
 
 /**
- * Parse an IP literal without ever invoking DNS resolution.
+ * Parse [text] as an IP address without ever invoking DNS resolution: an IPv4 address in dotted-quad
+ * form, or an IPv6 address, in brackets or not, with a zone or without. An IPv4-mapped IPv6 address
+ * is read as the IPv4 address it maps, as Java delivers such a peer.
  *
- * A leading regex screen ensures only IPv4/IPv6-shaped inputs reach
- * [InetAddress.getByName], which short-circuits IP literals to a direct byte parse but
- * would perform a DNS lookup on plausible hostnames. Anything that does not match either
- * shape returns `null` so the caller can reject the entry as malformed.
+ * [Inet4Address.ofLiteral] and [Inet6Address.ofLiteral] parse the text as an address or refuse it.
+ * [InetAddress.getByName] is not used, because it takes text that is no valid address, such as
+ * `999.999.999.999` or `10.0.0.256`, for a host name and looks it up, so that a resolver that answers
+ * every name could turn a mistyped `proxy.trusted` entry into a trusted address.
+ *
+ * Both [parseTrustedProxy] and the forwarded-headers plugin, for the TCP peer and for each
+ * `X-Forwarded-For` entry, read addresses through it.
+ *
+ * @param text The address as written, without a prefix length or a port.
+ * @return The address, or `null` when [text] is not one in either form.
  */
-private fun parseIpLiteral(text: String): InetAddress? {
-	val looksIpv4 = IPV4_LITERAL.matches(text)
-	val looksIpv6 = ':' in text
-	if (!looksIpv4 && !looksIpv6) return null
-	return try {
-		InetAddress.getByName(text)
-	} catch (_: Exception) {
-		null
+internal fun parseIpLiteral(text: String): InetAddress? = try {
+	when {
+		IPV4_LITERAL.matches(text) -> Inet4Address.ofLiteral(text)
+		':' in text -> Inet6Address.ofLiteral(text)
+		else -> null
 	}
+} catch (_: IllegalArgumentException) {
+	null
 }
 
 /**

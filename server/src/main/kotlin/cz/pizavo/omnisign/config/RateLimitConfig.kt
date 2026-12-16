@@ -29,7 +29,8 @@ data class RateLimitConfig(
 	val api: Zone = Zone(limit = 200, refillPeriodSeconds = 60),
 ) {
 	/**
-	 * A single rate limit zone definition.
+	 * A single rate limit zone definition. Both values must be 1 or more, as [validateRateLimitConfig]
+	 * checks at startup.
 	 *
 	 * @property limit Maximum number of requests allowed from a single IP within [refillPeriodSeconds].
 	 * @property refillPeriodSeconds Duration of the token-bucket refill window in seconds.

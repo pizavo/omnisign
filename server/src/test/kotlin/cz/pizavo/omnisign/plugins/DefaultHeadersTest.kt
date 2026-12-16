@@ -12,9 +12,10 @@ import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 
 /**
- * Verifies the [configureDefaultHeaders] plugin adds expected response headers, and that a server
- * terminating TLS itself sends `Strict-Transport-Security` only on responses over TLS, and once on
- * each, also on one StatusPages writes after a response failed.
+ * Verifies the [configureDefaultHeaders] plugin adds expected response headers, among them a `Server`
+ * header that names no version, and that a server terminating TLS itself sends
+ * `Strict-Transport-Security` only on responses over TLS, and once on each, also on one StatusPages
+ * writes after a response failed.
  */
 class DefaultHeadersTest : FunSpec({
 
@@ -31,6 +32,14 @@ class DefaultHeadersTest : FunSpec({
 			val response = client.get("/test")
 			response.status shouldBe HttpStatusCode.OK
 			response.headers["X-Powered-By"].shouldBeNull()
+		}
+	}
+
+	test("the Server header names the product, once, with no framework and no version") {
+		testApplication {
+			configureTestApp()
+			client.get("/test").headers.getAll(HttpHeaders.Server) shouldBe listOf("OmniSign")
+			client.get("/missing").headers.getAll(HttpHeaders.Server) shouldBe listOf("OmniSign")
 		}
 	}
 
@@ -140,6 +149,7 @@ class DefaultHeadersTest : FunSpec({
 			response.status shouldNotBe HttpStatusCode.OK
 			response.headers.getAll("Strict-Transport-Security") shouldBe listOf("max-age=31536000; includeSubDomains")
 			response.headers.getAll("X-Content-Type-Options") shouldBe listOf("nosniff")
+			response.headers.getAll(HttpHeaders.Server) shouldBe listOf("OmniSign")
 		}
 	}
 })

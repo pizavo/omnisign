@@ -54,15 +54,18 @@ Set this to your web frontend's origin(s) before deployment.
 (`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`, so
 sign-ins that use up the `auth` quota of an address cannot keep its users from signing out. Defaults
 are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
-`429 Too Many Requests` with `Retry-After`. Omit the block to disable. Behind a proxy, client IPs
+`429 Too Many Requests` with `Retry-After`. A zone's `limit` and `refillPeriodSeconds` must each be 1
+or more, or the server refuses to start: a limit of 0 would refuse every request, and a refill
+period of 0 would limit none. Omit the block to disable. Behind a proxy, client IPs
 are taken from `X-Forwarded-For` only for connections from a [trusted proxy](#reverse-proxy).
 
 ## Reverse proxy
 
 With `proxy.enabled: true`, TLS is terminated upstream (nginx, Caddy, Traefik) and the server runs on
 the plain-HTTP connector. Only `X-Forwarded-For` is honored, and only when the TCP source IP matches
-an entry in `proxy.trusted` (literal IPs or CIDRs; hostnames and `*` are rejected), so a client
-reaching the Ktor port directly cannot spoof its IP. The server reads the header's entries, from all
+an entry in `proxy.trusted` (literal IPs or CIDRs; hostnames, `*`, and the ranges `0.0.0.0/0` and
+`::/0`, which cover every address, are rejected), so a client reaching the Ktor port directly cannot
+spoof its IP. The server reads the header's entries, from all
 of its lines, from the right, skips each entry that is in `proxy.trusted`, and takes the first one
 that is not as the client's IP. An entry that a client writes itself, ahead of the ones its proxies
 append, therefore never counts. When every entry is in `proxy.trusted`, the leftmost one is taken, as
@@ -161,8 +164,13 @@ internal addresses, because they process their own user's documents.
   sign-in or other requests.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
-  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent.
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,
+  and the `Server` header reads `OmniSign`, naming neither the framework nor a version.
 - A client-supplied `X-Request-Id` is accepted only if it matches `[a-z0-9+/=-]` and is 1–64
   characters; anything else is replaced by a server-generated UUIDv7. The character check keeps a
   client from writing spaces, `|` or control characters into the ID, which the access-log line of
   its request echoes.
+- The access-log line of a request keeps the names of its query parameters but writes `***` for
+  their values, except those of `profile`, `returnTo`, and of `error`, `error_description` and
+  `error_uri`, with which an identity provider says why it refused a sign-in. The authorization code
+  and the `state` that the provider sends to `/auth/callback/{provider}` therefore never reach the log.

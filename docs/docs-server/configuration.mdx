@@ -186,12 +186,15 @@ server's signing identity.
 Reverse-proxy mode. When enabled, TLS is terminated upstream and `X-Forwarded-*` headers are honored
 **only** from the listed trusted IPs/CIDRs. List every proxy that adds to `X-Forwarded-For`, such as
 a CDN in front of a load balancer, since the client's IP is the rightmost entry that is not a
-trusted proxy's. See [Security → Reverse proxy](security#reverse-proxy).
+trusted proxy's. The server refuses to start with `"*"`, a hostname, or a range that covers every
+address, `0.0.0.0/0` or `::/0`, since such a range, like `"*"`, would let any client that reaches
+the server name its own IP. `0.0.0.0/0` is not the `0.0.0.0` with which `listen.host` binds every
+interface. See [Security → Reverse proxy](security#reverse-proxy).
 
 ```yaml
 proxy:
   enabled: true
-  trusted: ["127.0.0.1", "::1"]   # literal IPs or CIDRs; hostnames and "*" rejected
+  trusted: ["127.0.0.1", "::1"]   # literal IPs or CIDRs; hostnames, "*" and /0 ranges rejected
 ```
 
 ### `tls`
@@ -253,6 +256,11 @@ rateLimiting:
   auth: { limit: 20, refillPeriodSeconds: 60 }
   api:  { limit: 200, refillPeriodSeconds: 60 }
 ```
+
+Each zone's `limit` and `refillPeriodSeconds` must be 1 or more. A `limit` of 0 or less would answer
+every request in the zone with `429`, so that nobody could sign in, and a `refillPeriodSeconds` of 0
+or less would limit nothing. Either stops the server at startup with an error that names the key. To
+turn rate limiting off, remove the block.
 
 ### `auth`
 

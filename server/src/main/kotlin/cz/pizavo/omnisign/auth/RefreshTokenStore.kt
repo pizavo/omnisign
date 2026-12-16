@@ -34,7 +34,9 @@ interface RefreshTokenStore {
      * must hand the returned value to the client rather than expecting to read it back.
      * The principal's `authTime` is stored alongside so it can be carried into the JWT
      * minted on the next `/auth/refresh` call (preserving the original SSO
-     * authentication time across refreshes — see H-3).
+     * authentication time across refreshes, so that
+     * [SessionConfig.maxSessionSeconds][cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds]
+     * bounds the whole session).
      *
      * @param principal The authenticated user.
      * @param ttl How long the refresh token remains valid before being prunable.

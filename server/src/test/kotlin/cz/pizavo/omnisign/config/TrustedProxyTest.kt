@@ -1,18 +1,25 @@
 package cz.pizavo.omnisign.config
 
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import io.mockk.verify
+import java.net.Inet4Address
 import java.net.InetAddress
 
 /**
- * Unit tests for [parseTrustedProxy] and the [TrustedProxy.matches] hot path.
+ * Unit tests for [parseTrustedProxy], [parseIpLiteral] and the [TrustedProxy.matches] hot path.
  *
  * Per-request matching is the security-critical bit (every request consults this), so
  * the parser must (a) accept exactly the forms documented in [ProxyConfig], and
- * (b) refuse hostnames so DNS-poisoning is not a vector at startup. The matcher must
+ * (b) refuse hostnames so DNS-poisoning is not a vector at startup, and refuse a mistyped
+ * address without ever handing it to the resolver, which could answer for it. The matcher must
  * agree with standard CIDR semantics on both address families.
  */
 class TrustedProxyTest : FunSpec({
@@ -123,6 +130,30 @@ class TrustedProxyTest : FunSpec({
 
     test("rejects malformed IPv4 literals (octet > 255)") {
         parseTrustedProxy("999.999.999.999").shouldBeNull()
+    }
+
+    test("rejects a mistyped address without looking it up, even where the resolver would answer for it") {
+        val anyAddress = InetAddress.getByAddress(byteArrayOf(10, 0, 0, 1))
+        mockkStatic(InetAddress::class)
+        try {
+            every { InetAddress.getByName(any()) } returns anyAddress
+            for (entry in listOf("10.0.0.256", "999.999.999.999", "10.0.0.256/24", "g::1", "::g")) {
+                withClue(entry) { parseTrustedProxy(entry).shouldBeNull() }
+            }
+            verify(exactly = 0) { InetAddress.getByName(any()) }
+        } finally {
+            unmockkStatic(InetAddress::class)
+        }
+    }
+
+    test("parseIpLiteral reads dotted quads and IPv6 addresses, bracketed or IPv4-mapped, and nothing else") {
+        parseIpLiteral("203.0.113.7") shouldBe InetAddress.getByAddress(byteArrayOf(203.toByte(), 0, 113, 7))
+        parseIpLiteral("2001:db8::7")?.hostAddress shouldBe "2001:db8:0:0:0:0:0:7"
+        parseIpLiteral("[2001:db8::7]")?.hostAddress shouldBe "2001:db8:0:0:0:0:0:7"
+        parseIpLiteral("::ffff:10.0.0.1").shouldBeInstanceOf<Inet4Address>().hostAddress shouldBe "10.0.0.1"
+        for (text in listOf("", "localhost", "10", "10.0.0", "10.0.0.1.2", "10.0.0.256", "::g", "1:2:3:4:5:6:7:8:9")) {
+            withClue(text) { parseIpLiteral(text).shouldBeNull() }
+        }
     }
 
     test("trims surrounding whitespace before parsing") {

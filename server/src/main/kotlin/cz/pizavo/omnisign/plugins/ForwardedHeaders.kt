@@ -2,13 +2,12 @@ package cz.pizavo.omnisign.plugins
 
 import cz.pizavo.omnisign.config.ParsedProxyConfig
 import cz.pizavo.omnisign.config.TrustedProxy
+import cz.pizavo.omnisign.config.parseIpLiteral
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.plugins.*
 import io.ktor.server.request.*
-import java.net.Inet4Address
-import java.net.Inet6Address
 import java.net.InetAddress
 
 private val logger = KotlinLogging.logger {}
@@ -23,7 +22,7 @@ private val logger = KotlinLogging.logger {}
  * [TrustedProxy] entries configured under `proxy.trusted`. Headers arriving from any
  * other peer are ignored, even if they exist on the wire.
  *
- * The narrow surface is the M-7 fix: the previous flat `proxyMode: true` install of
+ * The narrow surface closes a hole: the previous flat `proxyMode: true` install of
  * Ktor's `XForwardedHeaders` accepted forwarded headers from any TCP peer, which let an
  * attacker reaching the Ktor port directly (or sharing the same LAN as a
  * misconfigured deployment) spoof the address the rate limiter keys them on, the one
@@ -52,7 +51,7 @@ fun Application.configureForwardedHeaders(parsed: ParsedProxyConfig) {
 
 	intercept(ApplicationCallPipeline.Setup) {
 		val peerText = call.request.local.remoteAddress
-		val peer = parseInetAddressOrNull(peerText)
+		val peer = parseIpLiteral(peerText)
 		if (peer == null || trusted.none { it.matches(peer) }) {
 			logger.trace {
 				"Ignoring X-Forwarded-* headers from untrusted TCP peer '$peerText'"
@@ -121,38 +120,8 @@ internal fun parseForwardedEntry(entry: String): InetAddress? {
 		IPV4_ENTRY_WITH_PORT.matches(entry) -> entry.substringBefore(':')
 		else -> entry
 	}
-	return try {
-		when {
-			IPV4_LITERAL.matches(host) -> Inet4Address.ofLiteral(host)
-			':' in host && '%' !in host -> Inet6Address.ofLiteral(host)
-			else -> null
-		}
-	} catch (_: IllegalArgumentException) {
-		null
-	}
+	return if ('%' in host) null else parseIpLiteral(host)
 }
-
-/**
- * Parse [text] as an IP literal without ever invoking DNS.
- *
- * `call.request.local.remoteAddress` is documented as the host string of the TCP peer.
- * Netty surfaces this as the dotted-quad or `[ipv6]:port`-style address rather than a
- * hostname, so [InetAddress.getByName] short-circuits on the literal without a resolver
- * call. The shape guard (`looksIpv4 || looksIpv6`) returns `null` for anything else
- * rather than risking a DNS lookup on a surprising input.
- */
-private fun parseInetAddressOrNull(text: String): InetAddress? {
-	val looksIpv4 = IPV4_LITERAL.matches(text)
-	val looksIpv6 = ':' in text
-	if (!looksIpv4 && !looksIpv6) return null
-	return try {
-		InetAddress.getByName(text)
-	} catch (_: Exception) {
-		null
-	}
-}
-
-private val IPV4_LITERAL = Regex("""^(\d{1,3}\.){3}\d{1,3}$""")
 
 private val IPV4_ENTRY_WITH_PORT = Regex("""^(\d{1,3}\.){3}\d{1,3}:\d{1,5}$""")
 

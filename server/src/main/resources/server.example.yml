@@ -37,9 +37,10 @@ development: false
 #
 # proxy.enabled: true REQUIRES a non-empty proxy.trusted list — startup aborts otherwise.
 # Use literal IPs (e.g. "127.0.0.1", "::1") or CIDR ranges (e.g. "10.0.0.0/24").
-# Hostnames and "*" are rejected — hostnames pull in a DNS dependency and resolve
-# inconsistently across platforms (localhost is 127.0.0.1 on some, ::1 on others);
-# "*" would defeat the trust boundary entirely.
+# Hostnames, "*", 0.0.0.0/0 and ::/0 are rejected — hostnames pull in a DNS dependency and
+# resolve inconsistently across platforms (localhost is 127.0.0.1 on some, ::1 on others);
+# "*" would defeat the trust boundary entirely, and so would the two ranges, which cover
+# every address (0.0.0.0/0 is not the 0.0.0.0 with which listen.host binds every interface).
 # proxy:
 #   enabled: true
 #   trusted:
@@ -50,6 +51,8 @@ development: false
 # When enabled, protects auth and API endpoints from brute-force and DoS attacks.
 # In proxy mode, client IPs are taken from X-Forwarded-For only for connections coming
 # from a trusted proxy listed in proxy.trusted above.
+# Both values of a zone must be 1 or more: the server refuses to start with a limit or a
+# refillPeriodSeconds of 0 or less. Remove the block to turn rate limiting off.
 # rateLimiting:
 #   auth:
 #     limit: 20               # max requests per IP per refillPeriodSeconds on /auth/* routes

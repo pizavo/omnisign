@@ -4,7 +4,8 @@ package cz.pizavo.omnisign.config
  * Configuration for the HTTP Strict Transport Security (HSTS) response header.
  *
  * When present in [TlsConfig.hsts], the `Strict-Transport-Security` header is appended
- * to every response, instructing browsers to always use HTTPS for the configured duration.
+ * to every response over TLS, and behind a reverse proxy to every response, instructing
+ * browsers to always use HTTPS for the configured duration.
  *
  * **Important**: Only enable HSTS when the server (or the reverse proxy in front of it) is
  * reachable exclusively over HTTPS. Sending this header over plain HTTP is a protocol error

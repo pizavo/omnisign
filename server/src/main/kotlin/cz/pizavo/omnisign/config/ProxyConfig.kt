@@ -17,6 +17,7 @@ package cz.pizavo.omnisign.config
  * | `proxy: { enabled: false, trusted: [...] }`                | WARN — list is ignored |
  * | `proxy: { enabled: true }` or `trusted: []`                | FAIL — `trusted` must list proxy IPs |
  * | `proxy: { enabled: true, trusted: ["*"] }`                 | FAIL — `"*"` defeats the trust boundary |
+ * | `proxy: { enabled: true, trusted: ["0.0.0.0/0", "::/0"] }` | FAIL — covers every address, as `"*"` does |
  * | `proxy: { enabled: true, trusted: ["bogus.host"] }`        | FAIL — entry is not a valid IP / CIDR |
  * | `proxy: { enabled: true, trusted: ["127.0.0.1", "::1"] }`  | Silent — same-host loopback |
  * | `proxy: { enabled: true, trusted: ["10.0.0.0/24"] }`       | Silent — CIDR range |
@@ -27,10 +28,12 @@ package cz.pizavo.omnisign.config
  *   is "any web origin may call us" — there is a real deployment shape where that is the
  *   correct answer.
  * - **`proxy.trusted` `["*"]`** has no legitimate operator intent. The grant would read as
- *   "I trust any IP on Earth to override request metadata," which is the M-7 vulnerability
- *   with a friendlier face. The trust boundary here is not about *who can call the API*
- *   (any client always can — that is what TCP is for); it is about *whose claims about
- *   request origin do I believe*. No defensible deployment answers "anyone."
+ *   "I trust any IP on Earth to override request metadata," which is the hole the flat
+ *   `proxyMode: true` left open, where any client could name its own address in
+ *   `X-Forwarded-For`, with a friendlier face. The trust boundary here is not about
+ *   *who can call the API* (any client always can — that is what TCP is for); it is about
+ *   *whose claims about request origin do I believe*. No defensible deployment answers
+ *   "anyone."
  *
  * ### Accepted entry forms
  *
