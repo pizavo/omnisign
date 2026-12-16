@@ -63,9 +63,29 @@ licence, you can install either for the current user (no administrator rights, u
 `%LOCALAPPDATA%`) or system-wide (elevated, under `Program Files`); the installer adds the install
 directory to the matching `PATH`, so `omnisign` is available from any new terminal.
 
-The files go into an `omnisign-cli` subdirectory of whichever location you choose, and the package
-carries its own upgrade code, so the CLI and the desktop app are independent and can be installed
-side by side in either order.
+The files always go into an `omnisign-cli` folder there, `%LOCALAPPDATA%\omnisign-cli` or
+`Program Files\omnisign-cli`, without the installer asking for a folder. Uninstalling the CLI
+deletes that folder with everything in it, so keep nothing of your own there. The package carries
+its own upgrade code, so the CLI and the desktop app are independent and can be installed side by
+side in either order.
+
+:::danger[Installed into a folder you chose]
+Up to 1.22.0, the installer asked for a folder after the scope and put the CLI straight into the
+folder you chose, not into an `omnisign-cli` folder inside it. Uninstalling such a version deletes
+that folder with everything in it, subfolders included, whether the installer put them there or
+not, and so does installing a newer version for the same scope, which uninstalls the previous one
+first. If the folder you chose also holds other files, `Documents` say, move them out of it before
+you install a newer version or uninstall the CLI.
+
+Pick the same scope as before, everyone or just you. The newer version then goes into that scope's
+`omnisign-cli` folder, removing the old version takes its folder off the `PATH`, and the newer
+version adds its own, so `omnisign` still works in any new terminal. With the other scope the
+installer does not find the old version: it stays installed, with its folder on your `PATH`, until
+you uninstall it in Settings → Apps → Installed apps, which deletes that folder too. If you
+registered the daily renewal job with `omnisign schedule install`, the task still points at the
+`omnisign.exe` in the old folder: run `omnisign schedule install` again after the upgrade,
+repeating any `--hour`, `--minute` or `--log-file` you gave it before.
+:::
 
 The MSI of a newer version, or another build of the same one, replaces the CLI you have installed;
 your settings and profiles in `%APPDATA%\omnisign` stay as they are. The MSI of an older version

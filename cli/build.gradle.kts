@@ -561,7 +561,8 @@ val windowsInstallSubdir = "omnisign-cli"
 /**
  * Passes [windowsInstallSubdir] and the Windows installer's dialogs, `ui.wxf`, to the tests, so
  * `WindowsInstallScopeDialogTest` can check that the scope dialog names the same folder,
- * `WindowsInstallerDialogSequenceTest` that the licence dialog comes before it, and
+ * `WindowsInstallerDialogSequenceTest` that the licence dialog comes before it and that no dialog
+ * asks for a folder, and
  * `WindowsInstallerDowngradeTest`, which reads `main.wxs` and `overrides.wxi` beside it, that an
  * older installer refuses to replace a newer CLI, and runs the tests again whenever a file of the
  * installer changes.
@@ -699,14 +700,13 @@ registerJPackageTask(
 
 registerJPackageTask(
 	name = "jpackageWinMsi",
-	description = "Packages the CLI as a Windows MSI installer that puts it on the PATH, with a directory chooser.",
+	description = "Packages the CLI as a Windows MSI installer that puts it on the PATH.",
 	type = "msi",
 	destSubdir = "win-msi",
 	iconFile = File(iconsDir, "omnisign-logo-cli.ico"),
 	extraArgsList = listOf(
 		"--resource-dir", "$jpackageResourcesDir/win",
 		"--win-per-user-install",
-		"--win-dir-chooser",
 		"--win-console",
 		"--win-help-url", "https://pizavo.github.io/omnisign/cli/",
 		"--win-update-url", "https://github.com/pizavo/omnisign/releases",
