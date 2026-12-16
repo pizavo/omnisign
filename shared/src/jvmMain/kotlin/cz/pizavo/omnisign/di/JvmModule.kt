@@ -76,6 +76,7 @@ val jvmRepositoryModule = module {
 			prober = get(),
 			configRepository = get(),
 			pcscMonitor = get(),
+			startProcess = ProcessBuilder::start,
 			noLoginProbe = get(),
 			probeTimeout = get(),
 		)

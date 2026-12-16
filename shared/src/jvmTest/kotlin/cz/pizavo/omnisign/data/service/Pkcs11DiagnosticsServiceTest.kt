@@ -17,14 +17,19 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.unmockkAll
 import io.mockk.verify
+import java.io.File
+import java.io.IOException
 
 /**
  * Verifies [Pkcs11DiagnosticsService] correctly classifies subprocess outcomes, builds the
  * per-layer breakdown from the injected [Pkcs11CandidateCollector] helpers, routes the
  * final token list through the shared dedup helper ([Pkcs11TokenInfoDeduplicator.buildTokenInfoList]),
- * and probes with the configured probe timeout, which it reports.
+ * probes with the configured probe timeout, which it reports, and runs the `p11-kit` and
+ * `pkg-config` helper commands on Linux only, without stalling on a full pipe.
  *
- * The probe seam is the injected [Pkcs11Prober] mock.
+ * The probe seam is the injected [Pkcs11Prober] mock. Every service a spec builds is given a
+ * process starter that runs the helper commands as [FakePipedProcess]es, whatever operating
+ * system the spec names or runs on, so no spec starts a real process.
  */
 class Pkcs11DiagnosticsServiceTest : FunSpec({
 
@@ -60,9 +65,147 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 		coEvery { repo.getCurrentConfig() } returns AppConfig(global = GlobalConfig(pkcs11ProbeTimeoutSeconds = seconds))
 	}
 
+	/**
+	 * A process starter that starts nothing: it adds each command line to [started] and hands back a
+	 * [FakePipedProcess] that prints [outputs]' entry for that command line, or nothing, and exits.
+	 */
+	fun fakeStarter(
+		started: MutableList<List<String>> = mutableListOf(),
+		outputs: Map<List<String>, String> = emptyMap(),
+	): (ProcessBuilder) -> Process = { builder ->
+		val command = builder.command().toList()
+		started += command
+		FakePipedProcess(builder, stdout = outputs[command].orEmpty())
+	}
+
+	/**
+	 * A service on an operating system named [osName] whose helper commands run through
+	 * [fakeStarter] with [started] and [outputs].
+	 */
+	fun serviceOn(
+		osName: String,
+		started: MutableList<List<String>>,
+		outputs: Map<List<String>, String> = emptyMap(),
+	) = Pkcs11DiagnosticsService(
+		newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+		startProcess = fakeStarter(started, outputs),
+		osName = osName,
+	)
+
+	/**
+	 * A service whose external commands get [timeoutSeconds] to finish and run as the processes
+	 * [start] makes from their builders, so that no real command starts.
+	 */
+	fun serviceRunning(timeoutSeconds: Long, start: (ProcessBuilder) -> Process) = Pkcs11DiagnosticsService(
+		newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+		externalCommandTimeoutSeconds = timeoutSeconds,
+		startProcess = start,
+	)
+
+	test("runExternalCommand reads an output larger than a pipe holds while the command runs") {
+		val listing = (1..4_000).joinToString("\n") { "module-$it: /usr/lib/pkcs11/module-$it.so" }
+
+		val output = serviceRunning(5) { FakePipedProcess(it, stdout = listing) }
+			.runExternalCommand("p11-kit", "list-modules")
+
+		output shouldBe listing
+	}
+
+	test("runExternalCommand discards standard error, however much the command writes there") {
+		val warnings = "p11-kit: couldn't load module: /usr/lib/pkcs11/broken.so\n".repeat(5_000)
+
+		val output = serviceRunning(5) { FakePipedProcess(it, stdout = "0.25.5\n", stderr = warnings) }
+			.runExternalCommand("p11-kit", "--version")
+
+		output shouldBe "0.25.5"
+	}
+
+	test("runExternalCommand runs the command it is given") {
+		var started: FakePipedProcess? = null
+
+		val output = serviceRunning(5) { builder ->
+			FakePipedProcess(builder, stdout = "/usr/lib/p11-kit-proxy.so").also { started = it }
+		}.runExternalCommand("pkg-config", "--variable=proxy_module", "p11-kit-1")
+
+		output shouldBe "/usr/lib/p11-kit-proxy.so"
+		started!!.command shouldBe listOf("pkg-config", "--variable=proxy_module", "p11-kit-1")
+	}
+
+	test("runExternalCommand closes the command's output once it has read it") {
+		var started: FakePipedProcess? = null
+
+		serviceRunning(5) { builder -> FakePipedProcess(builder, stdout = "0.25.5\n").also { started = it } }
+			.runExternalCommand("p11-kit", "--version")
+
+		started!!.outputClosed shouldBe true
+	}
+
+	test("runExternalCommand returns null for a command that fails") {
+		serviceRunning(5) { FakePipedProcess(it, stdout = "partial output", exitCode = 1) }
+			.runExternalCommand("p11-kit", "list-tokens") shouldBe null
+	}
+
+	test("runExternalCommand returns null for a command that prints nothing but blanks") {
+		serviceRunning(5) { FakePipedProcess(it, stdout = " \n\t\n") }
+			.runExternalCommand("p11-kit", "list-tokens") shouldBe null
+	}
+
+	test("runExternalCommand kills a command that does not finish in time and returns null") {
+		var started: FakePipedProcess? = null
+
+		val output = serviceRunning(1) { builder ->
+			FakePipedProcess(builder, stdout = "", hangs = true).also { started = it }
+		}.runExternalCommand("p11-kit", "list-tokens")
+
+		output shouldBe null
+		started!!.destroyed shouldBe true
+	}
+
+	test("runExternalCommand returns null when the command cannot be started") {
+		serviceRunning(5) { throw IOException("Cannot run program \"p11-kit\"") }
+			.runExternalCommand("p11-kit", "--version") shouldBe null
+	}
+
+	test("runDiagnostics starts no helper command on Windows or macOS") {
+		for (osName in listOf("Windows 11", "Mac OS X")) {
+			val started = mutableListOf<List<String>>()
+
+			val report = serviceOn(osName, started).runDiagnostics(appDataPkcs11Dir = File("absent"))
+
+			started.shouldBeEmpty()
+			report.p11Kit shouldBe null
+			report.environment.osName shouldBe osName
+		}
+	}
+
+	test("runDiagnostics on Linux runs the four helper commands and reports what they print") {
+		val version = listOf("p11-kit", "--version")
+		val proxy = listOf("pkg-config", "--variable=proxy_module", "p11-kit-1")
+		val modules = listOf("p11-kit", "list-modules")
+		val tokens = listOf("p11-kit", "list-tokens")
+		val started = mutableListOf<List<String>>()
+		val outputs = mapOf(
+			version to "p11-kit 0.25.5",
+			proxy to "/usr/lib/p11-kit-proxy.so",
+			modules to "module: opensc",
+			tokens to "token: MyCard",
+		)
+
+		val report = serviceOn("Linux", started, outputs).runDiagnostics(appDataPkcs11Dir = File("absent"))
+
+		started shouldBe listOf(version, proxy, modules, tokens)
+		report.p11Kit shouldBe Pkcs11DiagnosticsReport.P11KitTruth(
+			version = "p11-kit 0.25.5",
+			pkgConfigProxyPath = "/usr/lib/p11-kit-proxy.so",
+			listModulesOutput = "module: opensc",
+			listTokensOutput = "token: MyCard",
+		)
+	}
+
 	test("runDiagnostics returns a populated environment block") {
 		val service = Pkcs11DiagnosticsService(
 			newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		)
 
 		val report = service.runDiagnostics()
@@ -75,6 +218,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 	test("runDiagnostics with no candidates produces empty probes and tokens") {
 		val service = Pkcs11DiagnosticsService(
 			newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		)
 
 		val report = service.runDiagnostics()
@@ -97,6 +241,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		report.probes shouldHaveSize 1
@@ -118,6 +263,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		val probe = report.probes.single()
@@ -138,6 +284,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		val probe = report.probes.single()
@@ -156,6 +303,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		val probe = report.probes.single()
@@ -186,6 +334,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			deduplicator, collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		report.tokens shouldHaveSize 1
@@ -200,6 +349,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		).runDiagnostics()
 
 		report.candidatesByLayer.osNative shouldHaveSize 1
@@ -211,6 +361,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 	test("runDiagnostics measures total elapsed time") {
 		val service = Pkcs11DiagnosticsService(
 			newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
 		)
 
 		val report = service.runDiagnostics()
@@ -235,6 +386,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, configRepoWithProbeTimeout(42), newPcscMonitor(),
+			startProcess = fakeStarter(),
 			probeTimeout = probeTimeout,
 		).runDiagnostics()
 
@@ -251,6 +403,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, configRepoWithProbeTimeout(1000), newPcscMonitor(),
+			startProcess = fakeStarter(),
 			probeTimeout = Pkcs11ProbeTimeout(),
 		).runDiagnostics()
 
