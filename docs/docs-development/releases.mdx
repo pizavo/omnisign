@@ -69,6 +69,11 @@ workflows use, installs it for the current user and uninstalls it again. The app
 it, has to leave the logs and the trusted-list cache in `%LOCALAPPDATA%\omnisign` alone, and a file
 the step puts in another program's folder under `%LOCALAPPDATA%\Programs` as well. Up to desktop
 1.16.0, the app was installed in that data folder, so every uninstall and upgrade deleted them.
+Before it installs the MSI, the job checks that Compose did not ask the jpackage run that built it
+for a folder chooser (`--win-dir-chooser`), which Compose does unless the `windows` block of
+`composeApp/build.gradle.kts` sets `dirChooser = false`. The chooser installed the app straight into the folder picked, without
+an OmniSign folder inside it, so the uninstall deleted that folder with everything in it.
+`WindowsInstallerFolderChooserTest` checks the setting itself on every runner.
 
 ## Versions come from tags, not from files
 

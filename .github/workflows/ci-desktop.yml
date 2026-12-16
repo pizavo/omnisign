@@ -131,6 +131,21 @@ jobs:
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
         run: ./gradlew :composeApp:packageMsi
 
+      # Reads the options Compose gave the jpackage run that built the MSI. Unless the build script's
+      # windows block sets dirChooser = false, Compose asks for a folder chooser, which installs the app
+      # straight into the folder picked, and every uninstall and upgrade deletes that folder with
+      # everything in it.
+      - name: Check the MSI asks for no folder
+        if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          arguments=composeApp/build/compose/tmp/packageMsi.args.txt
+          grep -qx -e '--win-per-user-install' "$arguments"
+          if grep -qx -e '--win-dir-chooser' "$arguments"; then
+            echo "::error::Compose asked jpackage for a folder chooser"
+            exit 1
+          fi
+
       # Installs the MSI for the current user and uninstalls it again, as a user would. The app must
       # land in a folder of its own under %LOCALAPPDATA%\Programs, and the uninstall, which deletes
       # that folder with everything in it, must leave the logs, the trusted-list cache and the other
