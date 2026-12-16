@@ -309,13 +309,18 @@ internal object ButtonDefaults {
             contentPadding = contentPadding,
         )
 
+    /**
+     * The style of [ButtonVariant.SecondaryOutlined], the variant of Cancel and the like: an outline in the secondary
+     * colour around a label in the colour of secondary text, which stands out from the surface in both themes, where
+     * the light theme's secondary colour, at 1.7:1, made an enabled button look disabled.
+     */
     @Composable
     fun secondaryOutlined() =
         ButtonStyle(
             colors =
                 ButtonColors(
                     containerColor = LumoTheme.colors.transparent,
-                    contentColor = LumoTheme.colors.secondary,
+                    contentColor = LumoTheme.colors.textSecondary,
                     borderColor = LumoTheme.colors.secondary,
                     disabledContainerColor = LumoTheme.colors.transparent,
                     disabledContentColor = LumoTheme.colors.onDisabled,
