@@ -156,7 +156,8 @@ class TrustedSourceRegistry(
 	/**
 	 * Re-download threshold for the online [FileCacheDataLoader], in milliseconds.
 	 * Defaults to [DssServiceFactory.TL_CACHE_EXPIRATION_MS]; the refresh scheduler
-	 * sets it from the process-global `trustedListRefreshIntervalHours` setting. A list
+	 * sets it from the process-global `trustedListRefreshIntervalHours` setting, and a
+	 * new value applies from the next load or refresh of each source (see [retainedJob]). A list
 	 * kept in a local file is read again whatever the age of its copy (see [newOnlineLoader]).
 	 */
 	@Volatile
@@ -542,12 +543,15 @@ class TrustedSourceRegistry(
 
 	/**
 	 * The retained job of [entry], built over a cache-gated online loader on first use and
-	 * again after a refresh dropped it (see [retainUnlessEmpty]). `null` while the entry's
-	 * signing certificate cannot be read; each call tries again, so a restored file is picked
-	 * up by the next refresh.
+	 * again after a refresh dropped it (see [retainUnlessEmpty]). A job already retained is
+	 * handed a new such loader each time, so that it downloads again the copies older than the
+	 * [cacheExpirationMillis] a changed refresh interval has set since, not the one it was built
+	 * under. `null` while the entry's signing certificate cannot be read; each call tries again,
+	 * so a restored file is picked up by the next refresh.
 	 */
 	private fun retainedJob(entry: RetainedTl): TLValidationJob? =
-		entry.job ?: buildJobFor(entry) { newOnlineLoader(entry) }?.also { entry.job = it }
+		entry.job?.apply { setOnlineDataLoader(newOnlineLoader(entry)) }
+			?: buildJobFor(entry) { newOnlineLoader(entry) }?.also { entry.job = it }
 
 	/**
 	 * Build a job for [entry] over the loader [onlineLoader] creates, after reading the

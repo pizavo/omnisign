@@ -6,7 +6,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.repository.DssServiceFactory
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.throwables.shouldThrow
@@ -18,9 +20,17 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.slf4j.LoggerFactory
 import java.io.FileNotFoundException
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [TrustedListRefreshScheduler.nextRefreshDelay]: healthy trust waits the full
@@ -33,6 +43,13 @@ import kotlin.time.Clock
  * the refresh from running, logging it in one line with its stack trace only at DEBUG; and that
  * priming hands the trusted-list cache the configured interval in milliseconds, raised to an hour
  * and saturating, never wrapping round, when it is too long to count.
+ *
+ * Last, it runs the refresh cycle in virtual time over a mocked factory: an unchanged
+ * configuration is refreshed once every interval, and trust that stays incomplete every five
+ * minutes until the fast retries run out; a lowered or raised interval moves the next refresh, the
+ * lists a changed configuration uses are warmed up, and trust that becomes incomplete meanwhile is
+ * retried, within five minutes, without a restart; a check of the configuration that fails is
+ * logged and leaves the cycle on the interval it had; and only the start logs the warm-up at INFO.
  */
 class TrustedListRefreshSchedulerTest : FunSpec({
 
@@ -156,5 +173,170 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 
 			verify { factory.configureTrustedListRefreshInterval(Long.MAX_VALUE) }
 		}
+	}
+
+	/**
+	 * A scheduler over [factory] that finds the configuration [config] returns whenever it reads it,
+	 * suspending first, as the file-backed repository does while it reads the file.
+	 */
+	fun schedulerReading(factory: DssServiceFactory, config: () -> AppConfig): TrustedListRefreshScheduler {
+		val configRepository = mockk<ConfigRepository>()
+		coEvery { configRepository.getCurrentConfig() } coAnswers {
+			yield()
+			config()
+		}
+		return TrustedListRefreshScheduler(factory, configRepository)
+	}
+
+	/** A configuration that refreshes the lists every [intervalHours] and uses [customTls] beside the EU LOTL. */
+	fun configWith(intervalHours: Long, customTls: List<CustomTrustedListConfig> = emptyList()) = AppConfig(
+		global = GlobalConfig(
+			validation = ValidationConfig(customTrustedLists = customTls),
+			trustedListRefreshIntervalHours = intervalHours,
+		)
+	)
+
+	test("an unchanged configuration is refreshed once every interval") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(4.hours - 1.seconds)
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+			advanceTimeBy(4.hours)
+			verify(exactly = 2) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("trust that stays incomplete is refreshed every five minutes six times, then every interval") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.hasIncompleteTrustedSources() } returns true
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(30.minutes + 1.seconds)
+			verify(exactly = 6) { factory.refreshTrustedSources() }
+			advanceTimeBy(4.hours - 2.seconds)
+			verify(exactly = 6) { factory.refreshTrustedSources() }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 7) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a lowered interval brings the next refresh forward without a restart") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		var intervalHours = 24L
+		val scheduler = schedulerReading(factory) { configWith(intervalHours) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+			intervalHours = 4
+
+			advanceTimeBy(4.hours - 1.seconds)
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+			verify { factory.configureTrustedListRefreshInterval(4L * hour) }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a raised interval puts the next refresh off without a restart") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		var intervalHours = 4L
+		val scheduler = schedulerReading(factory) { configWith(intervalHours) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+			intervalHours = 24
+
+			advanceTimeBy(24.hours - 1.seconds)
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("the lists a changed configuration uses are warmed up within five minutes, before the next refresh") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val list = CustomTrustedListConfig("company-tl", "https://tl.omnisign.test/tl.xml", null)
+		var customTls = listOf(list)
+		val scheduler = schedulerReading(factory) { configWith(4, customTls) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+			verify { factory.warmUpTrustedSources(true, listOf(list)) }
+			customTls = emptyList()
+
+			advanceTimeBy(5.minutes + 1.seconds)
+
+			verify { factory.warmUpTrustedSources(true, emptyList()) }
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("trust that becomes incomplete while the cycle waits is retried within five minutes") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+			every { factory.hasIncompleteTrustedSources() } returns true
+
+			advanceTimeBy(5.minutes + 1.seconds)
+
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a check of the configuration that fails is logged in one line and the cycle goes on with its interval") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		val events = eventsLoggedDuring {
+			runTest {
+				backgroundScope.launch { scheduler.run() }
+				runCurrent()
+				every { factory.warmUpTrustedSources(any(), any()) } throws FileNotFoundException("signer.cer")
+
+				advanceTimeBy(4.hours + 1.seconds)
+
+				verify(exactly = 1) { factory.refreshTrustedSources() }
+			}
+		}
+
+		val warning = events.first { it.level == Level.WARN }
+		warning.formattedMessage shouldContain "java.io.FileNotFoundException: signer.cer"
+		warning.throwableProxy shouldBe null
+		events.filter { it.throwableProxy != null }.map { it.level to it.formattedMessage }.distinct() shouldBe
+			listOf(Level.DEBUG to "Stack trace of the failed trusted-list configuration check")
+	}
+
+	test("only the start logs the warm-up at INFO; reading the configuration again logs it at DEBUG") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory)
+
+		val warmUps = eventsLoggedDuring {
+			runTest {
+				backgroundScope.launch { scheduler.run() }
+				advanceTimeBy(1.hours)
+			}
+		}.filter { it.formattedMessage.startsWith("Warming trusted lists") }
+
+		warmUps.count { it.level == Level.INFO } shouldBe 1
+		warmUps.count { it.level == Level.DEBUG } shouldBe 11
+		warmUps.map { it.formattedMessage }.distinct() shouldBe listOf(
+			"Warming trusted lists (EU LOTL=true, 0 custom), " +
+				"refresh every ${GlobalConfig().trustedListRefreshIntervalHours}h"
+		)
 	}
 })

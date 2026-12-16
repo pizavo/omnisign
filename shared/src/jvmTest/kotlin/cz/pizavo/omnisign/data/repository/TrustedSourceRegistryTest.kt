@@ -91,9 +91,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * was built. Last, it verifies how a list is loaded from the cache: a copy older than the refresh
  * interval is replaced when its source can be read and still served, with a warning, when it
  * cannot. A younger copy of a list downloaded from the network, as the lists standing in for the
- * EU LOTL's are, is served without reading the source, while a custom list kept in a local file is
- * read again however young its copy, at a start and at a scheduled refresh; an address is taken for
- * a local file unless it names a network protocol, in any case. Trust served from a copy that
+ * EU LOTL's are, is served without reading the source until a scheduled refresh finds it older
+ * than an interval lowered since, while a custom list kept in a local file is read again however
+ * young its copy, at a start and at a scheduled refresh; an address is taken for a local file
+ * unless it names a network protocol, in any case. Trust served from a copy that
  * could not be refreshed, at a start or by a scheduled refresh, counts as incomplete until a
  * refresh downloads the list, so the refresh scheduler tries again soon. A start, a scheduled refresh
  * or a hard refresh that cannot download a list reports it as not refreshed and leaves the time of
@@ -695,6 +696,26 @@ class TrustedSourceRegistryTest : FunSpec({
 
 		warnings.shouldBeEmpty()
 		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a scheduled refresh downloads again the copies older than an interval lowered since the lists were loaded") {
+		val cacheDir = cacheDirNamed("lowered")
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val renewed = generateSelfSignedCert()
+		val source = File(listDir, "lowered.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val registry = euLotlStandIn(cacheDir, signerCertificate, source)
+		registry.cacheExpirationMillis = 24.hours.inWholeMilliseconds
+		registry.composeInto(CommonCertificateVerifier(), euLotlConfig).shouldBeEmpty()
+		source.writeText(signed(compiledList(renewed), signer, signerCertificate))
+		ageCachedCopies(cacheDir, 2.hours)
+
+		registry.cacheExpirationMillis = 1.hours.inWholeMilliseconds
+		registry.refreshAll()
+
+		certificatesUsed(registry, euLotlConfig) shouldBe listOf(CertificateToken(renewed))
 	}
 
 	test("a scheduled refresh reads a list kept in a local file again, however young its cached copy") {

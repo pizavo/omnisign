@@ -590,8 +590,9 @@ class DssServiceFactory(
 	
 	/**
 	 * Set the process-global trusted-list re-download interval, in milliseconds,
-	 * derived from `GlobalConfig.trustedListRefreshIntervalHours`. Must be applied
-	 * before the first verifier is built so the persistent online loader picks it up.
+	 * derived from `GlobalConfig.trustedListRefreshIntervalHours`. It applies from the
+	 * next load or refresh of each source, the sources already retained included, so the
+	 * refresh scheduler applies it again whenever it reads the configuration.
 	 */
 	fun configureTrustedListRefreshInterval(intervalMillis: Long) {
 		trustedSources.cacheExpirationMillis = intervalMillis
