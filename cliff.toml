@@ -32,6 +32,8 @@ footer = ""
 # sorts alphabetically otherwise); striptags removes them at render time.
 # PR number + author come from the GitHub integration ([remote.github] below)
 # and fall back to the short commit hash when a commit has no associated PR.
+# An entry shows its scope in bold, except under Dependencies, where every
+# entry's scope is `deps` and the heading already says so.
 # A breaking commit's `BREAKING CHANGE:` footer is quoted under its entry, its
 # wrapped lines joined into one. Without a footer, git-cliff's breaking
 # description is the subject itself, which the entry already shows, so a
@@ -39,7 +41,8 @@ footer = ""
 body = """
 {% if version %}## [{{ version | split(pat="/") | last }}] - {{ timestamp | date(format="%Y-%m-%d") }}{% else %}## [Unreleased]{% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
-{%- set folded = group is starting_with("<!-- 5 -->") or group is starting_with("<!-- 6 -->") %}
+{%- set folded = group is starting_with("<!-- 6 -->") or group is starting_with("<!-- 7 -->") %}
+{%- set dependencies = group is starting_with("<!-- 5 -->") %}
 {%- if folded %}
 <details>
 <summary><strong>{{ group | striptags | trim | upper_first }}</strong> ({{ commits | length }})</summary>
@@ -47,7 +50,7 @@ body = """
 ### {{ group | striptags | trim | upper_first }}
 {% endif %}
 {%- for commit in commits %}
-- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }}{% if commit.remote.pr_number %} (#{{ commit.remote.pr_number }}){% else %} ({{ commit.id | truncate(length=7, end="") }}){% endif %}{% if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}
+- {% if commit.scope and not dependencies %}**{{ commit.scope }}:** {% endif %}{% if commit.breaking %}[**breaking**] {% endif %}{{ commit.message | upper_first }}{% if commit.remote.pr_number %} (#{{ commit.remote.pr_number }}){% else %} ({{ commit.id | truncate(length=7, end="") }}){% endif %}{% if commit.remote.username %} by @{{ commit.remote.username }}{% endif %}
 {%- if commit.breaking and commit.breaking_description and commit.breaking_description != commit.message %}
   > {{ commit.breaking_description | replace(from="\n", to=" ") | trim }}
 {%- endif %}
@@ -86,18 +89,32 @@ protect_breaking_commits = true
 # traffic: 13 type-skipped commits against 12 real ones over the last two
 # release rounds — demoting them too would bury the notes).
 #
+# The one `build` commit that is user-facing is `build(deps):`, a change to a
+# dependency the apps ship, such as DSS, Ktor or Jackson: it goes into its own
+# Dependencies section and, like any listed commit, bumps the patch version, so
+# a dependency upgrade alone, a security fix included, is released. Which apps
+# list it is still up to the paths: the version catalog reaches all four, a
+# Dependabot update of the docs reaches none. `build(deps-dev):` (a development
+# dependency of the docs site), `ci(deps):` (an action the workflows use),
+# `test(deps):` (a library only the tests use) and a plain `build:` (such as a
+# Gradle plugin) stay skipped with their types.
+#
 # First match wins, which sets the order. The breaking parser comes first, so
 # a `!` commit is never demoted or skipped. The type-only skips come next, so
 # an unpublished type stays out whatever its scope: behind the scope parsers,
 # a `build(server):` that touched shared code would reach the other components'
-# Other Changes while the server's own notes skipped it. The reclassifying
-# parsers then come *before* the visible groups: `fix(build):` has type `fix`
-# and would otherwise be claimed by the `^fix` group, since the type-only skips
-# match `build:` but never `(build)`. A breaking change marked only by a footer
-# escapes the skips via protect_breaking_commits.
+# Other Changes while the server's own notes skipped it. The Dependencies parser
+# sits just before the `^build` skip, which would otherwise claim `build(deps):`.
+# The reclassifying parsers then come *before* the visible groups: `fix(build):`
+# has type `fix` and would otherwise be claimed by the `^fix` group, since the
+# type-only skips match `build:` but never `(build)`. A breaking change marked
+# only by a footer escapes the skips via protect_breaking_commits.
 #
-# Groups 5 and 6 render inside a collapsed <details> block (see the body
-# template), so they are one click away rather than absent.
+# Dependencies (5) follows the component's own visible sections and comes before
+# the two collapsed ones: an upgrade ships in the app and can change what it
+# does, so it stays in view, but it matters less than a feature or a fix. Groups
+# 6 and 7 render inside a collapsed <details> block (see the body template), so
+# they are one click away rather than absent.
 #
 # `__FOREIGN_SCOPES__` is substituted per run by .github/actions/compute-release
 # with the other three components' scopes. Such a commit reached this component
@@ -113,10 +130,11 @@ commit_parsers = [
   { message = "^refactor", skip = true },
   { message = "^style", skip = true },
   { message = "^chore", skip = true },
+  { message = '^build\(deps\):', group = "<!-- 5 -->Dependencies" },
   { message = "^build", skip = true },
   { message = "^ci", skip = true },
-  { message = '^[a-z]+\((__FOREIGN_SCOPES__)\)', group = "<!-- 5 -->Other Changes" },
-  { message = '^[a-z]+\((build|ci|docs|test|chore|style|refactor|workflows|actions)\)', group = "<!-- 6 -->Maintenance" },
+  { message = '^[a-z]+\((__FOREIGN_SCOPES__)\)', group = "<!-- 6 -->Other Changes" },
+  { message = '^[a-z]+\((build|ci|docs|test|chore|style|refactor|workflows|actions)\)', group = "<!-- 7 -->Maintenance" },
   { message = "^feat", group = "<!-- 1 -->Features" },
   { message = "^fix", group = "<!-- 2 -->Bug Fixes" },
   { message = "^perf", group = "<!-- 3 -->Performance" },

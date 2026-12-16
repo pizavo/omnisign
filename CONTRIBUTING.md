@@ -45,8 +45,9 @@ Release notes are generated automatically from commit messages, so every commit 
 type(scope): short summary
 ```
 
-- **Shown in release notes:** `feat`, `fix`, `perf`, `revert`.
-- **Hidden from release notes** (still welcome): `docs`, `test`, `refactor`, `chore`, `build`, `ci`, `style`.
+- **Shown in release notes:** `feat`, `fix`, `perf`, `revert`, and `build(deps)` under *Dependencies*.
+- **Hidden from release notes** (still welcome): `docs`, `test`, `refactor`, `chore`, `build` with any other scope, `ci`, `style`.
+- **Dependencies:** a change to a dependency the apps ship is `build(deps): ...`, and releases them as a patch; one only the tests use is `test(deps): ...`, which stays out of the notes.
 - **Breaking changes:** append `!` (`feat(cli)!: ...`) or add a `BREAKING CHANGE:` footer — always highlighted.
 - **Scope** is optional, lowercase, naming the area you touched (`pkcs11`, `dss`, `cli`, etc.).
 
