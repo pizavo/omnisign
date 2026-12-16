@@ -59,8 +59,10 @@ on-disk cache. Useful as a maintenance step so subsequent validations start from
 refreshed cache instead of paying the download on a validation's critical path.
 
 Other commands read the lists from that cache and download again only the copies older than four
-hours. A list that cannot be downloaded, for instance offline, is still used from the cache however
-old the copy is, and validations name it among their
+hours. A custom list kept in a local file, as one `config tl build compile` writes, is read from
+its file every time instead, so a list compiled again to the same path is used at once; its cached
+copy stands in only when the file cannot be read. A list that cannot be downloaded, for instance
+offline, is still used from the cache however old the copy is, and validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices). The validation report's own
 freshness check counts from when a list was loaded, and each command loads it anew, so only that
 notice tells an old copy apart.
@@ -106,6 +108,9 @@ profile's validation config instead of the global config.
 The compiled list is not signed, so `create` and `compile` register it without a signing
 certificate, and it is used whatever it says. To have it verified, sign the file with an enveloped
 XAdES signature and register the signed file with `config tl add --signing-cert`.
+
+To change a registered list, edit its draft and compile it again to the same file: the next
+command that loads the list reads the new version from that file.
 
 If the wizard cannot save a provider, `create` stops there with status 1 and keeps the draft with
 the providers saved before it; finish it with `tsp add` and `service add`.

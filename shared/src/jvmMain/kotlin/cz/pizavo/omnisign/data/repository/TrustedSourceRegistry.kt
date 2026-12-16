@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.client.http.IgnoreDataLoader
+import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.tsl.TrustedListsCertificateSource
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CertificateSource
@@ -116,6 +117,15 @@ class TrustedSourceRegistry(
 			setAcceptExpiredListOfTrustedLists(true)
 		}
 
+		/**
+		 * Whether this source's list is read from the local file system rather than downloaded: a
+		 * custom list at an address that names no network protocol
+		 * ([TrustedSourceRegistry.isLocalAddress]), such as the `file:` URL a list compiled by the
+		 * trusted-list builder is registered at. Its online loader reads the file again whenever
+		 * the list is loaded or refreshed (see [newOnlineLoader]).
+		 */
+		val readsLocalFile: Boolean = id is TrustedSourceId.CustomList && isLocalAddress(id.url)
+
 		@Volatile
 		var job: TLValidationJob? = null
 
@@ -146,7 +156,8 @@ class TrustedSourceRegistry(
 	/**
 	 * Re-download threshold for the online [FileCacheDataLoader], in milliseconds.
 	 * Defaults to [DssServiceFactory.TL_CACHE_EXPIRATION_MS]; the refresh scheduler
-	 * sets it from the process-global `trustedListRefreshIntervalHours` setting.
+	 * sets it from the process-global `trustedListRefreshIntervalHours` setting. A list
+	 * kept in a local file is read again whatever the age of its copy (see [newOnlineLoader]).
 	 */
 	@Volatile
 	var cacheExpirationMillis: Long = DssServiceFactory.TL_CACHE_EXPIRATION_MS
@@ -398,12 +409,12 @@ class TrustedSourceRegistry(
 				try {
 					logger.info { "Hard-refreshing ${entry.id} (fresh job, forced network re-download)" }
 					val freshJob = buildJobFor(entry) {
-						newOnlineLoader().apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
+						newOnlineLoader(entry).apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
 					}
 					val downloaded = freshJob != null && refreshOnline(entry, freshJob)
 					if (downloaded && freshJob != null) {
 						if (entry.refreshIncomplete) loadUndownloadedFromCache(entry, freshJob)
-						freshJob.setOnlineDataLoader(newOnlineLoader())
+						freshJob.setOnlineDataLoader(newOnlineLoader(entry))
 						retainUnlessEmpty(entry, freshJob)
 					}
 					if (downloaded && entry.source.certificates.isNotEmpty()) {
@@ -536,7 +547,7 @@ class TrustedSourceRegistry(
 	 * up by the next refresh.
 	 */
 	private fun retainedJob(entry: RetainedTl): TLValidationJob? =
-		entry.job ?: buildJobFor(entry, ::newOnlineLoader)?.also { entry.job = it }
+		entry.job ?: buildJobFor(entry) { newOnlineLoader(entry) }?.also { entry.job = it }
 
 	/**
 	 * Build a job for [entry] over the loader [onlineLoader] creates, after reading the
@@ -597,7 +608,13 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Build an online [FileCacheDataLoader] over the persistent [cacheDirectory].
+	 * Build an online [FileCacheDataLoader] for [entry] over the persistent [cacheDirectory].
+	 *
+	 * It downloads a list again only when its cached copy is older than [cacheExpirationMillis],
+	 * except a list kept in a local file ([RetainedTl.readsLocalFile]), which it reads again
+	 * however young the copy, so that a list compiled again to the same file is used at once.
+	 * Reading a local file costs next to nothing, and the copy still stands in, through the
+	 * offline loader, when the file cannot be read.
 	 *
 	 * The underlying [CommonsDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
@@ -609,10 +626,10 @@ class TrustedSourceRegistry(
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
 	 * before its job is retained.
 	 */
-	private fun newOnlineLoader(): FileCacheDataLoader {
+	private fun newOnlineLoader(entry: RetainedTl): FileCacheDataLoader {
 		val cacheDir = cacheDirectory().also { it.mkdirs() }
 		return FileCacheDataLoader().apply {
-			setCacheExpirationTime(cacheExpirationMillis)
+			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
 				CommonsDataLoader().apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
@@ -652,8 +669,9 @@ class TrustedSourceRegistry(
 
 	/**
 	 * Offline-first warm: load the copies in the on-disk cache, however old, then
-	 * refresh online those older than [cacheExpirationMillis]. The online loader serves
-	 * younger copies from the cache, so a fresh cache needs no network. A list whose
+	 * refresh online those older than [cacheExpirationMillis], and a list kept in a local
+	 * file whatever its age. The online loader serves the younger copies of downloaded
+	 * lists from the cache, so a fresh cache needs no network. A list whose
 	 * download fails keeps the copy the offline pass loaded, so its trust survives an
 	 * outage and its warning says it could not be refreshed; a cold cache is filled by
 	 * the online pass.
@@ -763,14 +781,25 @@ class TrustedSourceRegistry(
 		entry.warnings = warnings
 	}
 
-	/** Registry constants, and the lists the EU LOTL's source loads. */
+	/** Registry constants, the lists the EU LOTL's source loads, and the addresses read from local files. */
 	internal companion object {
 		/**
 		 * Cache-expiration value that forces [FileCacheDataLoader] to treat every
 		 * cached file as expired (`now - lastModified >= 0` always holds), so a
-		 * hard refresh always re-downloads.
+		 * hard refresh always re-downloads, and a list kept in a local file is
+		 * always read again.
 		 */
 		private const val FORCE_REFRESH_EXPIRATION_MS = 0L
+
+		/**
+		 * Whether [FileCacheDataLoader] reads the list at [address] from the local file system
+		 * instead of downloading it: it downloads a list only from an HTTP(S), LDAP or FTP
+		 * address, whatever the case of its scheme, and reads any other, such as a `file:` URL.
+		 */
+		fun isLocalAddress(address: String): Boolean {
+			val normalized = address.trim().lowercase()
+			return !Protocol.isHttpUrl(normalized) && !Protocol.isLdapUrl(normalized) && !Protocol.isFtpUrl(normalized)
+		}
 
 		/**
 		 * Point [job] at the EU LOTL, verified against the bundled Official Journal certificates,
