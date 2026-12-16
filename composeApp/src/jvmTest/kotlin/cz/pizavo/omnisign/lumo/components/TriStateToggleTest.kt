@@ -6,6 +6,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.lumo.Colors
@@ -25,9 +28,10 @@ import kotlin.math.abs
 /**
  * UI tests for [TriStateToggle]: a disabled toggle still shows, and reports, which of its segments is
  * selected, in the colors given for a disabled selected segment and with every segment's icon visible,
- * and only an enabled toggle reports a click, on a segment that is not selected. The icon of a selected
- * segment stands out against its background, and each segment is described, and its tooltip worded, in the
- * user's language.
+ * and only an enabled toggle reports a click, on a segment that is not selected. The segments are the radio
+ * buttons of one group, and those of an enabled toggle show keyboard focus and answer Enter. The icon of a
+ * selected segment stands out against its background, and each segment is described, and its tooltip worded,
+ * in the user's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class TriStateToggleTest : FunSpec({
@@ -207,6 +211,45 @@ class TriStateToggleTest : FunSpec({
 				.assertIsSelected().assertIsEnabled().performClick()
 			onNodeWithContentDescription(getString(TriToggleState.ENABLED.label))
 				.assertIsNotSelected().assertIsEnabled().performClick()
+		}
+		changes shouldBe listOf(TriToggleState.ENABLED)
+	}
+
+	test("each segment is a radio button of the toggle's selectable group, whether the toggle is enabled or not") {
+		val radioButton = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+		val inGroup = hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+		listOf(true, false).forEach { enabled ->
+			runComposeUiTest {
+				setContent {
+					LumoTheme { TriStateToggle(state = TriToggleState.INHERIT, onStateChange = {}, enabled = enabled) }
+				}
+				TriToggleState.entries.forEach { segment ->
+					withClue("enabled: $enabled, segment: $segment") {
+						onNodeWithContentDescription(getString(segment.label)).assert(radioButton).assert(inGroup)
+					}
+				}
+			}
+		}
+	}
+
+	test("every segment of an enabled toggle shows keyboard focus, and Enter on an unselected one selects it") {
+		val changes = mutableListOf<TriToggleState>()
+		runComposeUiTest {
+			setContent {
+				LumoTheme { TriStateToggle(state = TriToggleState.INHERIT, onStateChange = { changes += it }) }
+			}
+			TriToggleState.entries.forEach { segment ->
+				val unfocused = segmentBackground(segment)
+				onNodeWithContentDescription(getString(segment.label)).requestFocus().assertIsFocused()
+				waitForIdle()
+				withClue("segment: $segment") { segmentBackground(segment) shouldNotBe unfocused }
+			}
+			onNodeWithContentDescription(getString(TriToggleState.INHERIT.label))
+				.requestFocus()
+				.performKeyInput { pressKey(Key.Enter) }
+			onNodeWithContentDescription(getString(TriToggleState.ENABLED.label))
+				.requestFocus()
+				.performKeyInput { pressKey(Key.Enter) }
 		}
 		changes shouldBe listOf(TriToggleState.ENABLED)
 	}

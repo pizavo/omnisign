@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.lumo.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -21,12 +22,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.lumo.LumoTheme
+import cz.pizavo.omnisign.lumo.foundation.ripple
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.icon_check
 import omnisign.composeapp.generated.resources.icon_slash
@@ -75,8 +75,11 @@ enum class TriToggleState(val label: StringResource) {
  *
  * While [enabled] is `false`, the selected segment stays filled, in the theme's disabled colors, and
  * the others are greyed out, so a read-only or forced toggle still shows its value; the segments then
- * show no tooltips. Each segment reports to accessibility services whether it is selected and, while
- * [enabled] is `false`, that it is disabled.
+ * show no tooltips. The segments are the radio buttons of one selectable group: each reports to
+ * accessibility services whether it is selected and, while [enabled] is `false`, that it is disabled.
+ * While [enabled], every segment, the selected one included, takes keyboard focus and shows it, as a
+ * hover or press shows, with the theme's ripple; a click, or Enter or Space, on an unselected segment
+ * selects it.
  *
  * @param state Current toggle state.
  * @param onStateChange Callback invoked when the user selects a new state.
@@ -93,7 +96,7 @@ fun TriStateToggle(
 	colors: TriStateToggleColors = TriStateToggleDefaults.colors(),
 ) {
 	Row(
-		modifier = modifier,
+		modifier = modifier.selectableGroup(),
 		horizontalArrangement = Arrangement.spacedBy(TriStateToggleDefaults.SegmentGap),
 	) {
 		TriToggleState.entries.forEach { segmentState ->
@@ -121,20 +124,13 @@ fun TriStateToggle(
 						.size(TriStateToggleDefaults.SegmentSize)
 						.clip(shape)
 						.background(bgColor)
-						.semantics(mergeDescendants = true) {
-							selected = isSelected
-							if (!enabled) disabled()
-						}
-						.then(
-							if (enabled && !isSelected) {
-								Modifier.clickable(
-									interactionSource = remember { MutableInteractionSource() },
-									indication = null,
-								) { onStateChange(segmentState) }
-							} else {
-								Modifier
-							}
-						),
+						.selectable(
+							selected = isSelected,
+							interactionSource = remember { MutableInteractionSource() },
+							indication = ripple(),
+							enabled = enabled,
+							role = Role.RadioButton,
+						) { if (!isSelected) onStateChange(segmentState) },
 					contentAlignment = Alignment.Center,
 				) {
 					Icon(
