@@ -15,8 +15,10 @@ import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
@@ -205,6 +207,47 @@ class OidcDiscoveryServiceTest : FunSpec({
             hung.join()
             document?.issuer shouldBe "https://idp.example"
         }
+    }
+
+    test("a refresh that is cancelled is no failure, so the next call refreshes the document") {
+        var callCount = 0
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        val engine = MockEngine { _ ->
+            callCount += 1
+            if (callCount == 2) {
+                refreshStarted.complete(Unit)
+                releaseRefresh.await()
+            }
+            respond(
+                content = ByteReadChannel(discoveryJson),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = HttpClient(engine) {
+            install(ContentNegotiation) {
+                json(Json { ignoreUnknownKeys = true })
+            }
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        runBlocking {
+            withTimeout(30.seconds) {
+                service.discover(provider)
+                clock.advance(25.hours)
+                val refresh = launch { service.discover(provider) }
+                refreshStarted.await()
+                refresh.cancelAndJoin()
+                releaseRefresh.complete(Unit)
+
+                refresh.isCancelled shouldBe true
+                service.discover(provider)
+            }
+        }
+
+        callCount shouldBe 3
     }
 
     test("first-fetch failure with no cached entry propagates the exception") {

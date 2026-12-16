@@ -6,6 +6,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
@@ -103,6 +104,9 @@ class OidcDiscoveryService(
      * coroutine has just refreshed it), and refetches the document from the IdP. On
      * refetch failure with a prior cached entry the stale entry is served, kept fresh for
      * [DISCOVERY_RETRY_DELAY], and a warning logged; otherwise the failure propagates.
+     * A refetch that is cancelled, as when the client of the login disconnects, is no
+     * failure: the cancellation propagates, and the entry is left for the next call to
+     * refresh.
      *
      * @param provider OIDC provider configuration.
      * @return Parsed [OidcDiscoveryDocument].
@@ -130,6 +134,8 @@ class OidcDiscoveryService(
                 val now = clock.now()
                 cache[provider.name] = CachedDiscovery(fresh, now, now + DISCOVERY_CACHE_TTL)
                 fresh
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (current != null) {
                     logger.warn(e) {
