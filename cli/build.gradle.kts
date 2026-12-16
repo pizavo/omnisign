@@ -29,22 +29,27 @@ kotlin {
 /**
  * Resolves the platform-native crash-dump directory at Gradle evaluation time.
  *
- * Mirrors the desktop `resolveLogDir()` logic so that `-XX:ErrorFile` points to a
- * `crashes/` subdirectory of the application log folder.  The CLI does not write
- * application logs to files, but crash dumps share the same parent structure for
- * discoverability.  For `gradle run` the path is always correct; for jpackage
- * distributions, the JVM falls back to `/tmp` if the baked path is not writable.
+ * Mirrors the desktop app's `desktopLogDirectory()` in `DesktopLogDirectory.kt`, a blank `LOCALAPPDATA`
+ * or `XDG_STATE_HOME` and a relative `XDG_STATE_HOME` counting as unset, so that `-XX:ErrorFile`
+ * points to a `crashes/` subdirectory of the application log folder. The CLI does not write
+ * application logs to files, but crash dumps share the same parent structure for discoverability.
+ *
+ * Used only by the `run` task, which creates the directory before it starts, since HotSpot creates
+ * none. The start scripts and the jpackage builds intentionally omit `-XX:ErrorFile`, because the
+ * path resolved here is the build host's, which would not exist for whoever runs them elsewhere.
+ * Without the flag, HotSpot writes crash dumps to the working directory, or to the temporary
+ * directory when it cannot.
  */
 fun resolveCrashDir(): String {
 	val userHome = System.getProperty("user.home")
 	val os = System.getProperty("os.name").lowercase()
 	val logDir = when {
 		os.contains("win") ->
-			File(System.getenv("LOCALAPPDATA") ?: "$userHome/AppData/Local", "omnisign/logs")
+			File(System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() } ?: "$userHome/AppData/Local", "omnisign/logs")
 		os.contains("mac") ->
 			File(userHome, "Library/Logs/omnisign")
 		else ->
-			File(System.getenv("XDG_STATE_HOME") ?: "$userHome/.local/state", "omnisign")
+			File(System.getenv("XDG_STATE_HOME")?.takeIf { it.startsWith("/") } ?: "$userHome/.local/state", "omnisign")
 	}
 	return File(logDir, "crashes").absolutePath
 }
@@ -144,18 +149,25 @@ application {
 		"--enable-native-access=ALL-UNNAMED",
 		"--add-modules=java.smartcardio",
 		"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
-		"-XX:ErrorFile=${resolveCrashDir()}/hs_err_pid%p.log",
 	)
 	applicationName = "omnisign"
 }
 
+/**
+ * Runs the CLI from the build with the JVM options its packages pass, plus `-XX:ErrorFile` pointing
+ * at [resolveCrashDir], which it creates first so that HotSpot can write a crash dump there.
+ */
 tasks.named<JavaExec>("run") {
+	val crashDir = resolveCrashDir()
 	jvmArgs(
 		"--enable-native-access=ALL-UNNAMED",
 		"--add-modules=java.smartcardio",
 		"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
-		"-XX:ErrorFile=${resolveCrashDir()}/hs_err_pid%p.log",
+		"-XX:ErrorFile=$crashDir/hs_err_pid%p.log",
 	)
+	doFirst {
+		File(crashDir).mkdirs()
+	}
 	if (System.getProperty("os.name", "").lowercase().contains("win")) {
 		jvmArgs("--add-modules=jdk.crypto.mscapi")
 	}
