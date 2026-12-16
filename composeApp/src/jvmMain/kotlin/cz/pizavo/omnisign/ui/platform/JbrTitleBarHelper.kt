@@ -27,11 +27,13 @@ object JbrTitleBarHelper {
      * Creates and installs a [WindowDecorations.CustomTitleBar] on [window].
      *
      * After this call the native title bar is hidden and the top [height]
-     * pixels of the window's client area are treated as the title bar by the
-     * OS (draggable, double-click to maximize, etc.).
+     * logical pixels of the window's client area are treated as the title bar
+     * by the OS (draggable, double-click to maximize, etc.).
      *
      * @param window The AWT frame to customize.
-     * @param height Title bar height in physical pixels.
+     * @param height Title bar height in AWT logical pixels, which equal dp on
+     *   Compose Desktop; JBR scales it to the display, so the caller passes the
+     *   toolbar's height in dp unchanged at any display scale.
      * @return The installed [WindowDecorations.CustomTitleBar], or `null` when
      *   JBR does not support [WindowDecorations] on the current platform.
      */
