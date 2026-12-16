@@ -133,16 +133,16 @@ jobs:
 
       # Installs the MSI for the current user and uninstalls it again, as a user would. The app must
       # land in a folder of its own under %LOCALAPPDATA%\Programs, and the uninstall, which deletes
-      # that folder with everything in it, must leave the logs and the trusted-list cache alone.
+      # that folder with everything in it, must leave the logs, the trusted-list cache and the other
+      # programs in %LOCALAPPDATA%\Programs alone.
       - name: Check the MSI installs the app apart from its data
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
         shell: pwsh
         run: |
           $msi = (Get-ChildItem composeApp/build/compose/binaries/main/msi/*.msi).FullName
-          $data = Join-Path $env:LOCALAPPDATA omnisign
-          $kept = 'logs/omnisign.log', 'tl-cache/kept.xml'
+          $kept = 'omnisign/logs/omnisign.log', 'omnisign/tl-cache/kept.xml', 'Programs/OtherApp/keep.txt'
           foreach ($file in $kept) {
-            New-Item -ItemType File -Force -Path (Join-Path $data $file) -Value kept | Out-Null
+            New-Item -ItemType File -Force -Path (Join-Path $env:LOCALAPPDATA $file) -Value kept | Out-Null
           }
           function Invoke-Msiexec($action, $name) {
             $log = Join-Path $env:RUNNER_TEMP $name
@@ -162,7 +162,9 @@ jobs:
           Invoke-Msiexec /x uninstall.log
           if (Test-Path $program) { throw "the uninstall left $program behind" }
           foreach ($file in $kept) {
-            if (-not (Test-Path (Join-Path $data $file))) { throw "the uninstall deleted $file from $data" }
+            if (-not (Test-Path (Join-Path $env:LOCALAPPDATA $file))) {
+              throw "the uninstall deleted $file from $env:LOCALAPPDATA"
+            }
           }
 
       - name: Verify third-party notices
