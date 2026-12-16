@@ -149,8 +149,8 @@ class VisibleSignatureE2ETest : FunSpec({
 		)
 		val entry = CertificateEntry(
 			alias = pkcs11CertAlias(certificate, token),
-			subjectDN = certificate.subjectX500Principal.toString(),
-			issuerDN = certificate.issuerX500Principal.toString(),
+			subjectDN = certificate.subjectX500Principal.name,
+			issuerDN = certificate.issuerX500Principal.name,
 			serialNumber = certificate.serialNumber.toString(),
 			validFrom = certificate.notBefore.toKotlinInstant(),
 			validTo = certificate.notAfter.toKotlinInstant(),

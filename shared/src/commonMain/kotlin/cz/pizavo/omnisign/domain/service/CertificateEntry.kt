@@ -6,8 +6,9 @@ import kotlin.time.Instant
  * Certificate entry from a token.
  *
  * @property alias Certificate alias identifier.
- * @property subjectDN Distinguished name of the certificate subject.
- * @property issuerDN Distinguished name of the certificate issuer.
+ * @property subjectDN Distinguished name of the certificate subject, as RFC 2253 writes it
+ *   (`X500Principal.getName()`), the form [alias] takes its common name from.
+ * @property issuerDN Distinguished name of the certificate issuer, in the same form.
  * @property serialNumber Certificate serial number.
  * @property validFrom Start of the certificate validity period.
  * @property validTo End of the certificate validity period.

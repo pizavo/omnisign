@@ -16,8 +16,8 @@ import eu.europa.esig.dss.token.DSSPrivateKeyEntry
  * (RFC 5280 §4.1.2.2), so the chosen alias always signs with its own key.
  *
  * Both operands are compared in the same textual forms [CertificateEntry] is built from: the
- * serial number as the decimal `BigInteger.toString()` and the issuer as
- * `X500Principal.toString()`.
+ * serial number as the decimal `BigInteger.toString()` and the issuer as RFC 2253 writes it,
+ * `X500Principal.getName()`.
  *
  * @param keys The private keys enumerated from the opened slot.
  * @param selected The certificate the caller resolved by alias.
@@ -31,5 +31,5 @@ internal fun selectSigningKey(
 	keys.find { key ->
 		val certificate = key.certificate.certificate
 		certificate.serialNumber.toString() == selected.serialNumber &&
-			certificate.issuerX500Principal.toString() == selected.issuerDN
+			certificate.issuerX500Principal.name == selected.issuerDN
 	} ?: keys.firstOrNull()

@@ -1912,10 +1912,19 @@ components:
       properties:
         alias:
           type: string
+          description: >
+            The value to sign with as `certificateAlias`, in the form
+            `<common name>-<serial number in hex>@<source id>`. The common name stands as the
+            certificate holds it, where `subjectDN` escapes some characters with a backslash:
+            `ACME, s.r.o.-1f3a@pkcs11-5A3C0F12` for the subject `CN=ACME\, s.r.o.,O=ACME,C=CZ`.
         subjectDN:
           type: string
+          description: >
+            The certificate's subject as RFC 2253 writes a distinguished name, the form the
+            common name in `alias` is read from.
         issuerDN:
           type: string
+          description: The certificate's issuer, in the same form as `subjectDN`.
         validFrom:
           type: string
           format: date-time

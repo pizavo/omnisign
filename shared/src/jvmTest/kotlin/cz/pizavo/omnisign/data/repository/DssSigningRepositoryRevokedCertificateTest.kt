@@ -224,8 +224,8 @@ class DssSigningRepositoryRevokedCertificateTest : FunSpec({
 		val token = tokenOf(leaf)
 		val entry = CertificateEntry(
 			alias = aliasOf(leaf),
-			subjectDN = leaf.certificate.subjectX500Principal.toString(),
-			issuerDN = leaf.certificate.issuerX500Principal.toString(),
+			subjectDN = leaf.certificate.subjectX500Principal.name,
+			issuerDN = leaf.certificate.issuerX500Principal.name,
 			serialNumber = leaf.certificate.serialNumber.toString(),
 			validFrom = leaf.certificate.notBefore.toKotlinInstant(),
 			validTo = leaf.certificate.notAfter.toKotlinInstant(),

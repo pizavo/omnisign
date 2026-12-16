@@ -13,7 +13,10 @@ Lists the certificates available for signing from PKCS#11 hardware tokens, the W
 Store and the macOS Keychain. A PKCS#12 file (`.p12` / `.pfx`) is not discovered; `--keystore <file>`
 lists its certificates instead, as the [next section](#certificates-of-a-pkcs12-file) describes.
 
-The **alias** shown here is the value to pass to [`sign --certificate <alias>`](sign).
+The **alias** shown here is the value to pass to [`sign --certificate <alias>`](sign). Its common
+name stands as the certificate holds it, where the subject escapes some characters with a backslash:
+the certificate whose subject is `CN=ACME\, s.r.o.,O=ACME,C=CZ` has an alias such as
+`ACME, s.r.o.-1f@windows-my`. Put such an alias in quotes on the command line.
 
 ```bash
 omnisign certificates list
@@ -54,8 +57,12 @@ from the environment, and then, for a protected file, from a prompt that `--no-p
 ## Listing output
 
 Each certificate entry shows its **alias**, **subject**, **issuer**, **validity window**,
-**token type**, and **key usages**. When the certificate carries eIDAS QCStatements, a **QC status**
-line is added:
+**token type**, and **key usages**. The subject and the issuer are distinguished names as RFC 2253
+writes them, as [`config trust list`](../configuration/trust) does: no space after a comma, a comma,
+plus sign, quote, backslash or other special character inside a value escaped with a backslash, and
+an attribute RFC 2253 gives no short name, such as the serial number, written as its object
+identifier with a hex value (`2.5.4.5=#1308...`). When the certificate carries eIDAS QCStatements, a
+**QC status** line is added:
 
 - **Qualified (QSCD)** — a qualified certificate whose key is held on a Qualified Signature/Seal
   Creation Device.
@@ -83,11 +90,11 @@ Pass `--json` (the global flag) to get machine-readable output:
 omnisign --json certificates list
 ```
 
-Returns a JSON object with `success`, `certificates` (each with `alias`, `subjectDN`, `issuerDN`,
-`validFrom`, `validTo`, `tokenType`, `keyUsages`, and `isQualified` and `isQscd`, which are `null`
-when the certificate has no readable QCStatements extension), `tokenWarnings` (each with `tokenId`,
-`tokenName`, `message` and `details`), `lockedTokens` and `error`. Every key is always there:
-`error` is `null` unless the listing failed.
+Returns a JSON object with `success`, `certificates` (each with `alias`, `subjectDN` and `issuerDN`
+in the form the listing shows, `validFrom`, `validTo`, `tokenType`, `keyUsages`, and `isQualified`
+and `isQscd`, which are `null` when the certificate has no readable QCStatements extension),
+`tokenWarnings` (each with `tokenId`, `tokenName`, `message` and `details`), `lockedTokens` and
+`error`. Every key is always there: `error` is `null` unless the listing failed.
 
 `lockedTokens` lists the PIN-protected tokens that the listing could not unlock, so their
 certificates are missing from `certificates`, each with `tokenId`, `tokenName` and `tokenType`. With

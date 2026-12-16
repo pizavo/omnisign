@@ -381,8 +381,8 @@ class DssTokenService(
 		val (isQualified, isQscd) = extractQcStatements(certToken)
 		return CertificateEntry(
 			alias = pkcs11CertAlias(certToken, tokenInfo),
-			subjectDN = certToken.subjectX500Principal.toString(),
-			issuerDN = certToken.issuerX500Principal.toString(),
+			subjectDN = certToken.subjectX500Principal.name,
+			issuerDN = certToken.issuerX500Principal.name,
 			serialNumber = certToken.serialNumber.toString(),
 			validFrom = certToken.notBefore.toKotlinInstant(),
 			validTo = certToken.notAfter.toKotlinInstant(),
@@ -408,8 +408,8 @@ class DssTokenService(
 		val (isQualified, isQscd) = extractQcStatements(certificate)
 		return CertificateEntry(
 			alias = pkcs11CertAlias(certificate, tokenInfo),
-			subjectDN = certificate.subjectX500Principal.toString(),
-			issuerDN = certificate.issuerX500Principal.toString(),
+			subjectDN = certificate.subjectX500Principal.name,
+			issuerDN = certificate.issuerX500Principal.name,
 			serialNumber = certificate.serialNumber.toString(),
 			validFrom = certificate.notBefore.toKotlinInstant(),
 			validTo = certificate.notAfter.toKotlinInstant(),

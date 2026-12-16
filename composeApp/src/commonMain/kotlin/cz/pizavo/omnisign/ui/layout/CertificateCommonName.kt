@@ -14,9 +14,10 @@ import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
  * row disambiguates them visually by validity and source instead.
  *
  * Delegates extraction to [commonNameOf] — the single CN-from-DN implementation shared
- * with the signing-critical alias derivation, so display and identity always agree.  When
- * the subject has no `CN=` RDN, or an empty one, the full subject DN is returned so the
- * label is never blank.
+ * with the signing-critical alias derivation, which reads the same RFC 2253 form of the
+ * subject that [AvailableCertificateInfo.subjectDN] holds, so display and identity always
+ * agree.  When the subject has no `CN=` RDN, or an empty one, the full subject DN is
+ * returned so the label is never blank.
  *
  * @return The subject common name, or the full subject DN when no usable `CN=` is present.
  */
