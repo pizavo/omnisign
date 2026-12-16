@@ -16,7 +16,9 @@ interface Pkcs11Prober {
 	/**
 	 * Probe [libraryPath] for the identities of currently-inserted tokens, using this
 	 * prober's configured timeout.  Returns an empty list on crash, timeout, unresolved
-	 * command, or no tokens — never throws.
+	 * command, or no tokens — never throws.  An implementation that holds a
+	 * [Pkcs11CrashBlacklist] records a crash in it, so that discovery, which probes through this
+	 * method, stops probing a library that keeps crashing.
 	 *
 	 * @param libraryPath Absolute path to the PKCS#11 shared library.
 	 */

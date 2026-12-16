@@ -41,7 +41,7 @@ val jvmRepositoryModule = module {
 	single { Pkcs11DiscoverySignal() }
 	single { Pkcs11ProbeTimeout() }
 	single { Pkcs11SessionCache() }
-	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get()) }
+	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get(), crashBlacklist = get()) }
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }
 	single { Pkcs11LibP11KitModuleResolver(prober = get(), probeTimeout = get()) }

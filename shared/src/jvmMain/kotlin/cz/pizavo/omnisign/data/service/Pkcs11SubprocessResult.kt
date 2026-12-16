@@ -8,7 +8,8 @@ package cz.pizavo.omnisign.data.service
  *   [Crashed] → [Pkcs11CrashBlacklist.registerCrashed]; [TimedOut] → no record (the next
  *   discovery cycle, which a PC/SC event or a manual rescan starts, probes it again).
  * - [Pkcs11Prober.probeIdentities]: [Success] → parse [Success.stdout] for
- *   [Pkcs11TokenIdentity] rows; any failure → empty list.
+ *   [Pkcs11TokenIdentity] rows; any failure → empty list, and [Crashed] also →
+ *   [Pkcs11CrashBlacklist.registerCrashed].
  */
 sealed interface Pkcs11SubprocessResult {
 

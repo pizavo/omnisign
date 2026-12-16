@@ -66,7 +66,8 @@ class Pkcs11ProbeCache(
 	 * 3. **Cache miss** — probe out-of-process via [prober].  On non-empty success, populate
 	 *    the cache, unless [invalidateProbes] ran while the probe did.  On empty success or
 	 *    failure, leave the cache untouched so a later card insertion is picked up on the next
-	 *    call.
+	 *    call.  A probe that crashes is recorded in [crashBlacklist] by the prober, which the
+	 *    Koin module hands the same blacklist, so step 1 skips a library that keeps crashing.
 	 *
 	 * @param libraryPath Absolute path to the PKCS#11 shared library to probe.
 	 * @return Token identities found in the library, or an empty list when the library is
