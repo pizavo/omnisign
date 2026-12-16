@@ -24,7 +24,7 @@ private val logger = KotlinLogging.logger {}
  * one group) can read, mounted for it rather than baked into a container image; see
  * [EnvironmentSecretReader].
  *
- * Resolved values are wrapped in [Sensitive] per M-8 so they cannot leak through
+ * Resolved values are wrapped in [Sensitive] so they cannot leak through
  * `toString` (data-class-generated, logger interpolation, `cause.message` echoing).
  *
  * @property jwtSecret HMAC signing secret for [cz.pizavo.omnisign.auth.JwtSessionService]

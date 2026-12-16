@@ -22,7 +22,7 @@ private val logger = KotlinLogging.logger {}
  * [TrustedProxy] entries configured under `proxy.trusted`. Headers arriving from any
  * other peer are ignored, even if they exist on the wire.
  *
- * The narrow surface is the M-7 fix: the previous flat `proxyMode: true` install of
+ * The narrow surface closes a hole: the previous flat `proxyMode: true` install of
  * Ktor's `XForwardedHeaders` accepted forwarded headers from any TCP peer, which let an
  * attacker reaching the Ktor port directly (or sharing the same LAN as a
  * misconfigured deployment) spoof the address the rate limiter keys them on, the one

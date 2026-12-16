@@ -11,14 +11,14 @@ import kotlin.time.Instant
  *
  * @property userId Stable unique identifier from the identity provider (e.g., OIDC `sub` claim).
  *   This is the load-bearing identity field — refresh-token lookup, JWT subject, and the
- *   M-3 id_token cross-check all pivot on it.
+ *   check that the id_token's `sub` matches the UserInfo `sub` all pivot on it.
  * @property email User's e-mail address as reported by the IdP, or `null` when the IdP
  *   does not supply one (e.g., a GitHub user without a public address, unless the
  *   account's email list supplies one in the allowed domains, or an IdP that does not
  *   release the email claim). Downstream consumers
  *   (`isEmailDomainAllowed`, JWT `email` claim, log lines) must handle the `null`
- *   case explicitly — see [isEmailDomainAllowed] for the M-6 filter policy under
- *   missing email.
+ *   case explicitly — see [isEmailDomainAllowed], which admits a user without an address
+ *   only when `allowedEmailDomains` is `["*"]`.
  * @property displayName Human-readable full name, or `null` if not provided by the IdP.
  * @property providerName Name of the [cz.pizavo.omnisign.config.SsoProviderConfig] that
  *   authenticated this user (matches [cz.pizavo.omnisign.config.SsoProviderConfig.name]).
