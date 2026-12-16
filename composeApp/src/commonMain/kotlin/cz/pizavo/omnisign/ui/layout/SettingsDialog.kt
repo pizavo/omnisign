@@ -45,7 +45,6 @@ import cz.pizavo.omnisign.ui.model.TrustedCertAddError
 import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
-import cz.pizavo.omnisign.ui.platform.isWebPlatform
 import cz.pizavo.omnisign.ui.platform.openInFileExplorer
 import cz.pizavo.omnisign.ui.platform.platformFilePath
 import cz.pizavo.omnisign.ui.platform.resolvePkcs11DropDirectory
@@ -105,8 +104,10 @@ private const val MaxTimeoutDigits = 9
  *   and host-only categories (PKCS#11 libraries, scheduler, renewal jobs) are removed from the
  *   navigation. The **Language & Region** panel stays editable regardless — language, region preset,
  *   and date format are client-owned runtime UI preferences, not server config — and the Save button
- *   is hidden only while there are no pending changes, so those preferences remain savable. Used by
- *   the web target, whose configuration is server-owned.
+ *   is hidden only while there are no pending changes, so those preferences remain savable. The
+ *   trusted lists are said to be refreshed by the server, with no control to refresh them, and the
+ *   Backup panel offers and describes the export alone. Used by the web target, whose configuration
+ *   is server-owned.
  * @param loading When `true`, the configuration is still being read: the settings render view-only, as
  *   [readOnly] renders them, so that nothing typed is lost to the values the read brings, while the
  *   navigation, the Backup panel and the **Language & Region** panel stay as they are.
@@ -194,6 +195,7 @@ fun SettingsDialog(
 						onExportConfig = onExportConfig,
 						onImportConfig = onImportConfig,
 						backupEnabled = backupEnabled,
+						readOnly = readOnly,
 						onStageTrustedCert = onStageTrustedCert,
 						languageTag = languageTag,
 						dateFormat = dateFormat,
@@ -414,6 +416,8 @@ private fun NavLeafItem(
  * @param onFieldChange Called with a transform to update a single field.
  * @param onBuildTl Called when the user clicks "Build Custom TL", with the function that adds a
  *   compiled list to the global trusted lists being edited, or `null` when unavailable.
+ * @param readOnly Whether the configuration is the server's, as [SettingsDialog] takes it: the trusted
+ *   lists are then said to be refreshed by the server, and the Backup panel offers the export alone.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region panel.
  * @param dateFormat The active UI date format for the Language & Region panel.
  * @param onLanguageChange Called with the chosen language tag (`null` = system default).
@@ -432,6 +436,7 @@ private fun SettingsContentPanel(
 	onExportConfig: () -> Unit = {},
 	onImportConfig: () -> Unit = {},
 	backupEnabled: Boolean = false,
+	readOnly: Boolean,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 	languageTag: String? = null,
 	dateFormat: DateFormat = DateFormat.SYSTEM,
@@ -457,7 +462,7 @@ private fun SettingsContentPanel(
 		Text(text = category.label(), style = LumoTheme.typography.h3)
 		Spacer(modifier = Modifier.height(4.dp))
 		Text(
-			text = category.description(),
+			text = category.description(readOnly),
 			style = LumoTheme.typography.body2,
 			color = LumoTheme.colors.textSecondary,
 		)
@@ -487,8 +492,9 @@ private fun SettingsContentPanel(
 				trustedListLastRefreshAt = trustedListLastRefreshAt,
 				trustedListLoadProgress = trustedListLoadProgress,
 				onRefreshTrustedLists = onRefreshTrustedLists,
+				readOnly = readOnly,
 			)
-			
+
 			SettingsCategory.AlgorithmConstraints -> AlgorithmConstraintsSection(
 				state = state,
 				onFieldChange = onFieldChange
@@ -536,6 +542,7 @@ private fun SettingsContentPanel(
 					enabled = backupEnabled,
 					onExport = onExportConfig,
 					onImport = onImportConfig,
+					readOnly = readOnly,
 				)
 			}
 
@@ -607,12 +614,14 @@ private fun SettingsFooter(
  * @param enabled Whether the controls are enabled: `false` only where no archive port is bound.
  * @param onExport Called when the user starts an export.
  * @param onImport Called when the user confirms an import.
+ * @param readOnly Whether the configuration is the server's, as on the web, which hides the import.
  */
 @Composable
 private fun ConfigBackupSection(
 	enabled: Boolean,
 	onExport: () -> Unit,
 	onImport: () -> Unit,
+	readOnly: Boolean,
 ) {
 	var confirmingImport by remember { mutableStateOf(false) }
 
@@ -633,7 +642,7 @@ private fun ConfigBackupSection(
 				)
 			}
 		}
-		if (!isWebPlatform()) {
+		if (!readOnly) {
 			TooltipBox(
 				tooltip = { Tooltip { Text(text = stringResource(Res.string.settings_backup_import_tooltip)) } },
 				state = rememberTooltipState(),
@@ -980,6 +989,12 @@ private fun OcspCrlSection(
 
 /**
  * Validation policy, revocation checking, and EU LOTL settings.
+ *
+ * Beneath them the trusted lists show when they were last refreshed, with a control to refresh them
+ * now. Where the configuration is the server's ([readOnly]), the server refreshes them on its own
+ * schedule and this app never does, so they are said to be refreshed by the server instead.
+ *
+ * @param readOnly Whether the configuration is the server's, as on the web.
  */
 @Composable
 private fun ValidationPolicySection(
@@ -989,6 +1004,7 @@ private fun ValidationPolicySection(
 	trustedListLastRefreshAt: Instant? = null,
 	trustedListLoadProgress: TrustedListLoadProgress = TrustedListLoadProgress(),
 	onRefreshTrustedLists: () -> Unit = {},
+	readOnly: Boolean,
 ) {
 	DropdownSelector(
 		selected = state.validationPolicyType,
@@ -1124,14 +1140,19 @@ private fun ValidationPolicySection(
 		Column(modifier = Modifier.weight(1f)) {
 			Text(text = stringResource(Res.string.settings_validation_trusted_lists_label), style = LumoTheme.typography.label1)
 			Text(
-				text = trustedListLastRefreshAt
-					?.let { stringResource(Res.string.settings_validation_tl_last_refreshed, it.formattedDateTime()) }
-					?: stringResource(Res.string.settings_validation_tl_last_refreshed_never),
+				text = when {
+					readOnly -> stringResource(Res.string.settings_validation_tl_refreshed_by_server)
+					trustedListLastRefreshAt != null -> stringResource(
+						Res.string.settings_validation_tl_last_refreshed,
+						trustedListLastRefreshAt.formattedDateTime(),
+					)
+					else -> stringResource(Res.string.settings_validation_tl_last_refreshed_never)
+				},
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.textSecondary,
 			)
 		}
-		if (!isWebPlatform()) {
+		if (!readOnly) {
 			TooltipBox(
 				tooltip = { Tooltip { Text(text = stringResource(Res.string.settings_validation_refresh_tl_tooltip)) } },
 				state = rememberTooltipState(),

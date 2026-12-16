@@ -35,6 +35,7 @@
 	<string name="settingscat_backup_desc">Export the full configuration to a ZIP archive, or import one to replace it.</string>
 	<string name="settingscat_config_backup">Import &amp; Export</string>
 	<string name="settingscat_config_backup_desc">Export the entire configuration — global settings, every profile, and all trusted certificates — to a single ZIP archive, or import an archive to replace the current configuration.</string>
+	<string name="settingscat_config_backup_desc_server">Export the server's entire configuration — global settings, every profile, and all trusted certificates — to a single ZIP archive.</string>
 	<string name="settingscat_appearance">Appearance</string>
 	<string name="settingscat_appearance_desc">Desktop appearance and window decoration settings.</string>
 	<string name="settingscat_window">Window</string>

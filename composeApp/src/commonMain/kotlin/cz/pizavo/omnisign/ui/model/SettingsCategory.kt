@@ -116,9 +116,14 @@ enum class SettingsCategory(
         LanguageRegionSettings -> stringResource(Res.string.settingscat_language_region_settings)
     }
 
-    /** Brief explanation shown at the top of the content panel when this category is selected. */
+    /**
+     * Brief explanation shown at the top of the content panel when this category is selected.
+     *
+     * @param readOnly Whether the configuration is the server's, which the web app shows read-only: the
+     *   Backup categories then describe the export alone, as the web app has no import.
+     */
     @Composable
-    fun description(): String = when (this) {
+    fun description(readOnly: Boolean): String = when (this) {
         Signing -> stringResource(Res.string.settingscat_signing_desc)
         SigningDefaults -> stringResource(Res.string.settingscat_defaults_desc)
         DisabledAlgorithms -> stringResource(Res.string.settingscat_disabled_algorithms_desc)
@@ -135,8 +140,11 @@ enum class SettingsCategory(
         Scheduler -> stringResource(Res.string.settingscat_scheduler_desc)
         Tokens -> stringResource(Res.string.settingscat_tokens_desc)
         Pkcs11Libraries -> stringResource(Res.string.settingscat_pkcs11_libraries_desc)
-        Backup -> stringResource(Res.string.settingscat_backup_desc)
-        ConfigBackup -> stringResource(Res.string.settingscat_config_backup_desc)
+        Backup, ConfigBackup -> when {
+            readOnly -> stringResource(Res.string.settingscat_config_backup_desc_server)
+            this == Backup -> stringResource(Res.string.settingscat_backup_desc)
+            else -> stringResource(Res.string.settingscat_config_backup_desc)
+        }
         Appearance -> stringResource(Res.string.settingscat_appearance_desc)
         WindowTitleBar -> stringResource(Res.string.settingscat_window_desc)
         LanguageRegion -> stringResource(Res.string.settingscat_language_region_desc)
