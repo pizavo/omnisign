@@ -166,3 +166,7 @@ internal addresses, because they process their own user's documents.
   characters; anything else is replaced by a server-generated UUIDv7. The character check keeps a
   client from writing spaces, `|` or control characters into the ID, which the access-log line of
   its request echoes.
+- The access-log line of a request keeps the names of its query parameters but writes `***` for
+  their values, except those of `profile`, `returnTo`, and of `error`, `error_description` and
+  `error_uri`, with which an identity provider says why it refused a sign-in. The authorization code
+  and the `state` that the provider sends to `/auth/callback/{provider}` therefore never reach the log.
