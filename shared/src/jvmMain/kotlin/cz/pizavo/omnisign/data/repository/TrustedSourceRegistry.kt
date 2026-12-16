@@ -289,12 +289,13 @@ class TrustedSourceRegistry(
 	 * entry is refreshed under its own lock and bracketed with the refresh
 	 * signal, so a validation needing a different source is not blocked.
 	 *
-	 * The cycle's outcome is recorded on the signal: each source whose download
-	 * throws is accumulated (its last good trust keeps being served), and so is each
-	 * source left without trust, such as a custom list whose new version cannot be
-	 * verified; they are flushed as one aggregate failure when the session ends, and a
-	 * fresh "Last refreshed" timestamp is stamped when at least one source refreshed —
-	 * both when the cycle is mixed.
+	 * The cycle's outcome is recorded on the signal: each source the cycle could not refresh is
+	 * accumulated, one whose list could not be downloaded, whether its download failed or threw,
+	 * though it goes on serving the trust an older copy gave, and one left without trust, such as a
+	 * custom list whose new version cannot be verified; they are flushed as one aggregate failure
+	 * when the session ends, and a fresh "Last refreshed" timestamp is stamped when at least one
+	 * source refreshed — both when the cycle is mixed. A source counts as refreshed when the cycle
+	 * downloaded its list, the EU LOTL or the custom list, and it holds trust (see [refreshOnline]).
 	 *
 	 * A source that has no retained job, because its signing certificate could not be
 	 * read or its last job left it without certificates (see [retainUnlessEmpty]), gets
@@ -308,9 +309,9 @@ class TrustedSourceRegistry(
 				signal.begin(entry.id)
 				try {
 					val job = retainedJob(entry)
-					val completed = job != null && refreshOnline(entry, job)
+					val downloaded = job != null && refreshOnline(entry, job)
 					job?.let { retainUnlessEmpty(entry, it) }
-					if (completed && entry.source.certificates.isNotEmpty()) loadedAny = true
+					if (downloaded && entry.source.certificates.isNotEmpty()) loadedAny = true
 					else accumulateFailure(entry.displayName)
 				} finally {
 					signal.end(entry.id)
@@ -337,8 +338,8 @@ class TrustedSourceRegistry(
 	 * Such lists are therefore loaded from their cached copies afterwards
 	 * ([loadUndownloadedFromCache]), as a start loads them.
 	 *
-	 * When its refresh completed and downloaded a list, the fresh job then becomes
-	 * the retained one, with a cache-gated loader again, because the source now
+	 * When its refresh completed and downloaded the source's list, the fresh job then
+	 * becomes the retained one, with a cache-gated loader again, because the source now
 	 * holds what it loaded. The old job never saw the copies this refresh
 	 * downloaded, and DSS updates the source only when a job parses a list again,
 	 * so under the old job a list this refresh could not download or verify would
@@ -347,8 +348,8 @@ class TrustedSourceRegistry(
 	 * fresh job is not kept when it left the source without certificates (see
 	 * [retainUnlessEmpty]).
 	 *
-	 * A fresh job that downloaded no list parsed none, so it left the source as it
-	 * was, and the old job is kept. Its cache still holds every list it loaded, so
+	 * A fresh job that could not download the source's list parsed none, so it left the
+	 * source as it was, and the old job is kept. Its cache still holds every list it loaded, so
 	 * it goes on serving a list whose download fails in a later cycle, which the
 	 * fresh job, having parsed none, would drop as soon as another list made it
 	 * update the source. The old job is kept, too, when the refresh threw.
@@ -358,10 +359,11 @@ class TrustedSourceRegistry(
 	 * operation running at the same time. A source whose signing certificate cannot
 	 * be read gets no fresh job and is among the failed ones; the others are still
 	 * refreshed. A source that loaded earlier keeps serving its last good trust when
-	 * its download fails, but not when the list it downloads cannot be verified.
+	 * its download fails, but not when the list it downloads cannot be verified; either
+	 * way it is among the failed ones.
 	 *
-	 * @return The sources this refresh could not load, or `null` when every one
-	 *   of them loaded or none is retained.
+	 * @return The sources this refresh could not refresh, or `null` when it refreshed
+	 *   every one of them or none is retained.
 	 */
 	fun forceRefreshAll(): TrustedListRefreshFailure? = withProgressSession {
 		logger.info { "Hard refresh: ${entries.size} retained trusted source(s) to re-download" }
@@ -375,13 +377,13 @@ class TrustedSourceRegistry(
 					val freshJob = buildJobFor(entry) {
 						newOnlineLoader().apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
 					}
-					val completed = freshJob != null && refreshOnline(entry, freshJob)
-					if (completed && freshJob != null && DssServiceFactory.downloadedAnyList(freshJob.summary)) {
+					val downloaded = freshJob != null && refreshOnline(entry, freshJob)
+					if (downloaded && freshJob != null) {
 						if (entry.refreshIncomplete) loadUndownloadedFromCache(entry, freshJob)
 						freshJob.setOnlineDataLoader(newOnlineLoader())
 						retainUnlessEmpty(entry, freshJob)
 					}
-					if (completed && entry.source.certificates.isNotEmpty()) {
+					if (downloaded && entry.source.certificates.isNotEmpty()) {
 						loadedAny = true
 					} else {
 						accumulateFailure(entry.displayName)
@@ -462,12 +464,13 @@ class TrustedSourceRegistry(
 	 * refresh signal so the first lazy load is visible to scoped waiters.
 	 *
 	 * The one-time warm records its outcome —
-	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal when usable
-	 * trust was loaded, or [accumulateFailure] when it was not (a cold cache while
-	 * offline, a signing certificate that cannot be read, or a list whose signature
-	 * could not be verified) so the session flush
+	 * [markRefreshed][TrustedListRefreshSignal.markRefreshed] on the signal when it
+	 * refreshed the source (see [refreshOfflineFirst]), or [accumulateFailure] when it
+	 * did not (a list that could not be downloaded, whose trust then comes from an older
+	 * cached copy if there is one, a signing certificate that cannot be read, or a list
+	 * whose signature could not be verified) so the session flush
 	 * notifies the user — keeping the "Last refreshed" indicator honest instead of
-	 * silently degrading to an empty trust store. The entry is still marked
+	 * silently degrading to an empty or outdated trust store. The entry is still marked
 	 * [initialized][RetainedTl.initialized] on failure: re-attempting on every
 	 * subsequent validation would stall each one up to the fetch timeout while
 	 * offline; recovery is via the scheduled cycle or a manual refresh.
@@ -632,20 +635,23 @@ class TrustedSourceRegistry(
 	 * refreshes them afterwards, with this job unless it left the source without
 	 * certificates (see [retainUnlessEmpty]).
 	 *
-	 * @return `true` when the source ended up with usable trust, from the cache or a
-	 *   download; `false` when neither yielded any — e.g. a cold cache while offline —
-	 *   or no job could be built because the signing certificate cannot be read,
-	 *   leaving the source empty.
+	 * @return `true` when the online pass downloaded the source's list, from its address or
+	 *   a cached copy younger than the refresh interval, and the source holds trust;
+	 *   `false` when it could not, even though the offline pass may have loaded an older
+	 *   copy, when the source holds no trust, or when no job could be built because the
+	 *   signing certificate cannot be read, leaving the source empty.
 	 */
 	private fun refreshOfflineFirst(entry: RetainedTl): Boolean {
 		val job = retainedJob(entry) ?: return false
 		runCatching { job.offlineRefresh() }
 			.onFailure { logger.debug(it) { "Offline TL refresh failed; trying online" } }
-		runCatching { job.onlineRefresh() }
+		val completed = runCatching { job.onlineRefresh() }
 			.onFailure { logger.warn(it) { "Online TL refresh failed; trust may be incomplete" } }
+			.isSuccess
 		recordWarnings(entry, job)
 		retainUnlessEmpty(entry, job)
-		return entry.source.certificates.isNotEmpty()
+		return completed && DssServiceFactory.downloadedAnySource(job.summary) &&
+				entry.source.certificates.isNotEmpty()
 	}
 
 	/**
@@ -653,9 +659,13 @@ class TrustedSourceRegistry(
 	 * job for a forced hard refresh), then refresh [entry]'s warnings from it.
 	 * The caller decides whether to keep the job (see [retainUnlessEmpty]).
 	 *
-	 * @return `true` when the refresh completed, including when a download failed,
-	 *   which DSS records in the job's summary instead of throwing; `false` when it
-	 *   threw, in which case the last good trust is still served.
+	 * DSS records a download that fails in the job's summary instead of throwing, so a
+	 * refresh that completes may still have downloaded nothing, as offline; the summary
+	 * tells ([DssServiceFactory.downloadedAnySource]).
+	 *
+	 * @return `true` when the refresh completed and downloaded the source's list, the EU
+	 *   LOTL or the custom list, from its address or the cache; `false` when it could
+	 *   not download it or threw, in which case the last good trust is still served.
 	 */
 	private fun refreshOnline(entry: RetainedTl, job: TLValidationJob): Boolean {
 		var completed = false
@@ -666,7 +676,7 @@ class TrustedSourceRegistry(
 		}
 		logger.info { "onlineRefresh(${entry.id}) took ${elapsed}ms" }
 		recordWarnings(entry, job)
-		return completed
+		return completed && DssServiceFactory.downloadedAnySource(job.summary)
 	}
 
 	/**

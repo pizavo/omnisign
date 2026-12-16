@@ -62,7 +62,8 @@ import kotlin.time.toJavaInstant
  * or to an HTTP server on the loopback interface, which stands in for any internal address.
  *
  * The trusted-list warning tests hand [DssServiceFactory.collectTlWarnings] a mocked job summary and
- * a strategy that keeps out the lists they name, as one does whose signature could not be verified.
+ * a strategy that keeps out the lists they name, as one does whose signature could not be verified,
+ * and the download tests hand [DssServiceFactory.downloadedAnySource] such a summary.
  *
  * The trust anchor tests check that turning revocation checking off, or building without a config,
  * leaves out only the revocation sources. A custom list whose signing certificate cannot be read
@@ -556,20 +557,54 @@ class DssServiceFactoryTest : FunSpec({
 		override fun canBeSynchronized(documentList: LOTLInfo): Boolean = documentList.url !in rejected
 	}
 
-	test("downloadedAnyList tells a refresh that downloaded a list from one that downloaded none") {
+	test("downloadedAnySource tells a refresh that downloaded a list it was given from one that downloaded none") {
 		val offline = trustedList("https://offline.omnisign.test/tl.xml", downloaded = false)
 		val lotlWithUnreachableMember = listOfTrustedLists(
 			"https://lotl.omnisign.test/lotl.xml",
 			trustedList("https://unreachable.omnisign.test/tl.xml", downloaded = false),
 		)
 
-		DssServiceFactory.downloadedAnyList(
+		DssServiceFactory.downloadedAnySource(
 			summaryOf(listOf(listOfTrustedLists("https://lotl.omnisign.test/lotl.xml", downloaded = false)), listOf(offline))
 		) shouldBe false
-		DssServiceFactory.downloadedAnyList(summaryOf(listOf(lotlWithUnreachableMember), listOf(offline))) shouldBe true
-		DssServiceFactory.downloadedAnyList(
+		DssServiceFactory.downloadedAnySource(
+			summaryOf(listOf(lotlWithUnreachableMember), listOf(offline))
+		) shouldBe true
+		DssServiceFactory.downloadedAnySource(
 			summaryOf(emptyList(), listOf(offline, trustedList("https://sound.omnisign.test/tl.xml")))
 		) shouldBe true
+	}
+
+	test("downloadedAnySource does not count the lists a list of trusted lists that could not be downloaded points to") {
+		val unreachableLotl = listOfTrustedLists(
+			"https://lotl.omnisign.test/lotl.xml",
+			trustedList("https://member.omnisign.test/tl.xml"),
+			downloaded = false,
+		)
+
+		DssServiceFactory.downloadedAnySource(summaryOf(listOf(unreachableLotl), emptyList())) shouldBe false
+	}
+
+	test("collectTlWarnings names a list of trusted lists and its lists that could not be downloaded") {
+		val summary = summaryOf(
+			lotls = listOf(
+				listOfTrustedLists(
+					"https://lotl.omnisign.test/lotl.xml",
+					trustedList("https://member.omnisign.test/tl.xml"),
+					trustedList("https://unreachable.omnisign.test/tl.xml", downloaded = false),
+					downloaded = false,
+				),
+			),
+			others = emptyList(),
+		)
+
+		DssServiceFactory.collectTlWarnings(summary, rejecting()) shouldBe listOf(
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
+				"2 trusted lists",
+				"lotl.omnisign.test, unreachable.omnisign.test",
+			),
+		)
 	}
 
 	test("collectTlWarnings tells the lists that could not be downloaded from those whose signature could not be verified") {

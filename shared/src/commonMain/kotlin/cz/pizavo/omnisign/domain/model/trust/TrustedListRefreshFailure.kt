@@ -3,9 +3,9 @@ package cz.pizavo.omnisign.domain.model.trust
 import kotlin.time.Instant
 
 /**
- * The aggregate outcome of a trusted-list refresh in which one or more sources failed
- * to obtain usable trust — the app was offline on a cold cache, or a source's download
- * threw or returned nothing.
+ * The aggregate outcome of a trusted-list refresh in which one or more sources could not
+ * be refreshed — a source's list could not be downloaded, as when the app is offline, even
+ * where an older copy still supplies its trust, or the source was left without trust.
  *
  * Carried by [cz.pizavo.omnisign.domain.port.TrustedListRefreshPort.lastFailure] so the
  * desktop can surface a single, source-appropriate notification instead of one toast per

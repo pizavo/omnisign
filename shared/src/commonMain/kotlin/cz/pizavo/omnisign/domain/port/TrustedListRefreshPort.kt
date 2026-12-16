@@ -33,17 +33,19 @@ interface TrustedListRefreshPort {
 	val trustedListLoadProgress: StateFlow<TrustedListLoadProgress>
 
 	/**
-	 * When the trusted sources were last successfully refreshed, or `null` if no
-	 * refresh has completed yet this process. Drives the "Last refreshed" label.
+	 * When a refresh last downloaded a trusted source's list, from its address or a cached
+	 * copy younger than the refresh interval, leaving the source with trust, or `null` if no
+	 * refresh has done so yet this process. Drives the "Last refreshed" label.
 	 */
 	val lastRefreshAt: StateFlow<Instant?>
 
 	/**
-	 * The most recent trusted-list refresh that failed to obtain usable trust (e.g.
-	 * the app was offline on a cold cache, or a source's download threw), or `null`
-	 * if none has failed this process. A fresh non-null value is the desktop's cue to
-	 * notify the user: the [TrustedListRefreshFailure] subtype picks the message and names the
-	 * custom lists that failed. Always `null` on targets without a DSS backend (web).
+	 * The most recent trusted-list refresh that could not refresh a source, or `null` if none
+	 * has failed this process: one whose list could not be downloaded, as offline, even when an
+	 * older copy still supplies its trust, or one left without trust. A fresh non-null value is
+	 * the desktop's cue to notify the user: the [TrustedListRefreshFailure] subtype picks the
+	 * message and names the custom lists that failed. Always `null` on targets without a DSS
+	 * backend (web).
 	 */
 	val lastFailure: StateFlow<TrustedListRefreshFailure?>
 
@@ -55,7 +57,8 @@ interface TrustedListRefreshPort {
 	 * The outcome is also published through [lastRefreshAt] and [lastFailure], which may combine it
 	 * with another refresh running at the same time; the returned value covers this refresh alone.
 	 *
-	 * @return The sources this refresh could not load, or `null` when every one of them loaded.
+	 * @return The sources this refresh could not refresh, or `null` when it refreshed every one
+	 *   of them.
 	 * @throws Exception when the refresh cannot run at all, such as when a custom list's signing
 	 *   certificate cannot be read.
 	 */

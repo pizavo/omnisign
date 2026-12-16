@@ -104,9 +104,9 @@ class TrustedListRefreshScheduler(
 	 * after priming so a freshly added profile's lists are picked up even if they
 	 * were never warmed.
 	 *
-	 * @return The sources the hard refresh could not load, or `null` when every
-	 *   one of them loaded. A source that failed only while priming but then
-	 *   loaded is not among them.
+	 * @return The sources the hard refresh could not refresh, or `null` when it
+	 *   refreshed every one of them. A source that failed only while priming but
+	 *   then refreshed is not among them.
 	 * @throws Exception when the refresh cannot run at all, after logging it as one ERROR line. Its
 	 *   stack trace is logged at DEBUG, so a caller that reports the error itself, such as the CLI,
 	 *   does not print the trace under its own message by default.

@@ -40,6 +40,8 @@ import io.kotest.inspectors.forAll
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -90,7 +92,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * interval is replaced when its source can be read and still served, with a warning, when it
  * cannot, and a younger copy is served without reading the source. Trust served from a copy that
  * could not be refreshed, at a start or by a scheduled refresh, counts as incomplete until a
- * refresh downloads the list, so the refresh scheduler tries again soon. A hard refresh that cannot
+ * refresh downloads the list, so the refresh scheduler tries again soon. A start, a scheduled refresh
+ * or a hard refresh that cannot download a list reports it as not refreshed and leaves the time of
+ * the last refresh as it was, though an older copy still supplies its trust, until a refresh downloads
+ * it again; nor does a scheduled refresh count a list it downloaded but cannot verify. A hard refresh that cannot
  * download one of a source's lists while it downloads the others keeps the trust that list supplied,
  * from its cached copy, and says the list could not be refreshed. These lists are compiled by
  * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs and cached in
@@ -606,6 +611,10 @@ class TrustedSourceRegistryTest : FunSpec({
 		cacheDir.listFiles().orEmpty().forEach { it.setLastModified(modified) }
 	}
 
+	/** The name of the custom list [failure] reports, failing the test unless it reports one custom list. */
+	fun failedListName(failure: TrustedListRefreshFailure?): String =
+		failure.shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name
+
 	test("a list whose source cannot be reached is served from a cached copy older than the refresh interval") {
 		val cacheDir = cacheDirNamed("unreachable")
 		val listed = generateSelfSignedCert()
@@ -697,6 +706,85 @@ class TrustedSourceRegistryTest : FunSpec({
 		source.writeText(compiled)
 		registry.refreshAll()
 		registry.hasIncompleteTrust() shouldBe false
+	}
+
+	test("a start that cannot download a list reports it as not refreshed, though an older copy supplies its trust") {
+		val cacheDir = cacheDirNamed("offline-start")
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-start.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-start-tl", source.toURI().toString(), null)
+		TrustedSourceRegistry(cacheDirectory = { cacheDir }).composeInto(CommonCertificateVerifier(), config)
+		source.delete()
+		ageCachedCopies(cacheDir, 5.hours)
+		val signal = TrustedListRefreshSignal()
+
+		val used = certificatesUsed(TrustedSourceRegistry(signal, cacheDirectory = { cacheDir }), config)
+
+		used shouldBe listOf(CertificateToken(listed))
+		failedListName(signal.lastFailure.value) shouldBe "offline-start-tl"
+		signal.lastRefreshAt.value shouldBe null
+	}
+
+	test("a scheduled refresh that cannot download a list reports it as not refreshed and keeps the last refresh time") {
+		val cacheDir = cacheDirNamed("offline-refresh")
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-refresh.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-refresh-tl", source.toURI().toString(), null)
+		val signal = TrustedListRefreshSignal()
+		val registry = TrustedSourceRegistry(signal, cacheDirectory = { cacheDir })
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+		signal.lastFailure.value shouldBe null
+		source.delete()
+		ageCachedCopies(cacheDir, 5.hours)
+
+		registry.refreshAll()
+
+		failedListName(signal.lastFailure.value) shouldBe "offline-refresh-tl"
+		signal.lastRefreshAt.value shouldBe loadedAt
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+
+		source.writeText(compiledList(listed))
+		registry.refreshAll()
+		signal.lastRefreshAt.value.shouldNotBeNull() shouldBeGreaterThan loadedAt
+	}
+
+	test("a scheduled refresh that downloads a list it cannot verify does not count it as refreshed") {
+		val impostor = generateKeyPair()
+		val url = listUrl(
+			"impostor-refresh.xml",
+			signed(compiledList(generateSelfSignedCert()), impostor, selfSignedCertificate(impostor, "Impostor")),
+		)
+		val signingCertPath = derFile("impostor-refresh.der", generateSelfSignedCert())
+		val list = CustomTrustedListConfig("impostor-refresh-tl", url, signingCertPath)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		registry.warmUp(useEuLotl = false, customTls = listOf(list))
+
+		registry.refreshAll()
+
+		signal.lastRefreshAt.value shouldBe null
+	}
+
+	test("a hard refresh that cannot download a list reports it as not refreshed, though it still supplies trust") {
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "offline-hard.xml").apply { writeText(compiledList(listed)) }
+		val config = customListConfig("offline-hard-tl", source.toURI().toString(), null)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+		source.delete()
+
+		failedListName(registry.forceRefreshAll()) shouldBe "offline-hard-tl"
+
+		failedListName(signal.lastFailure.value) shouldBe "offline-hard-tl"
+		signal.lastRefreshAt.value shouldBe loadedAt
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
+
+		source.writeText(compiledList(listed))
+		registry.forceRefreshAll() shouldBe null
+		signal.lastRefreshAt.value.shouldNotBeNull() shouldBeGreaterThan loadedAt
 	}
 
 	test("a hard refresh that cannot download one of the EU LOTL's lists keeps the trust it supplied") {
