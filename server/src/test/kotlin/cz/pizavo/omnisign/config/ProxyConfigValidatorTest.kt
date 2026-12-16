@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.config
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
@@ -49,6 +50,28 @@ class ProxyConfigValidatorTest : FunSpec({
         }
         ex.message!! shouldContain "\"*\""
         ex.message!! shouldContain "defeat the trust boundary"
+    }
+
+    test("rejects 0.0.0.0/0 and ::/0, which cover every address as \"*\" would, naming the entry") {
+        for ((entry, trusted) in listOf(
+            "entry 1 '0.0.0.0/0'" to listOf("0.0.0.0/0"),
+            "entry 2 '::/0'" to listOf("127.0.0.1", "::/0"),
+            "entry 1 ' 10.1.2.3/0 '" to listOf(" 10.1.2.3/0 ", "::1"),
+        )) {
+            val ex = shouldThrow<IllegalArgumentException> {
+                validateProxyConfig(ProxyConfig(enabled = true, trusted = trusted))
+            }
+            withClue(trusted) {
+                ex.message!! shouldContain "proxy.trusted $entry covers every address"
+                ex.message!! shouldContain "defeat the trust boundary"
+                ex.message!! shouldContain "[\"127.0.0.1\", \"::1\"]"
+            }
+        }
+    }
+
+    test("accepts the narrowest ranges short of every address, /1 and ::/1") {
+        val result = validateProxyConfig(ProxyConfig(enabled = true, trusted = listOf("10.0.0.0/1", "::/1")))
+        result.trustedProxies shouldHaveSize 2
     }
 
     test("rejects a malformed entry naming the index and the offending value") {

@@ -30,6 +30,10 @@ data class ParsedProxyConfig(
  *   message explaining the asymmetry with CORS.
  * - `enabled=true` with any unparseable entry → fails naming the index and the offending
  *   value so the operator can find the line.
+ * - `enabled=true` with a CIDR range of prefix length 0, such as `0.0.0.0/0` or `::/0`, which
+ *   covers every IPv4 or every IPv6 address → fails like `"*"`, naming the index and the value.
+ *   Together the two ranges trust every peer, IPv4-mapped ones included, since Java delivers
+ *   those as IPv4 addresses.
  *
  * Called from [cz.pizavo.omnisign.moduleWith] before any plugin that depends on the
  * forwarded-header behavior is installed.
@@ -61,12 +65,19 @@ fun validateProxyConfig(config: ProxyConfig?): ParsedProxyConfig {
 			"proxy.trusted contains \"*\", which would defeat the trust boundary entirely. " +
 				"List specific IPs or CIDR ranges instead."
 		}
-		parseTrustedProxy(raw)
+		val proxy = parseTrustedProxy(raw)
 			?: throw IllegalArgumentException(
 				"proxy.trusted entry ${index + 1} '$raw' is not a valid IP address or " +
 					"CIDR range. Use literal IPs (e.g. \"127.0.0.1\", \"::1\") or CIDR " +
 					"ranges (e.g. \"10.0.0.0/24\"). Hostnames are not accepted.",
 			)
+		require(proxy !is TrustedProxy.CidrRange || proxy.prefixLength > 0) {
+			"proxy.trusted entry ${index + 1} '$raw' covers every address, as \"*\" would, which " +
+				"would defeat the trust boundary entirely. List specific IPs or CIDR ranges instead, " +
+				"such as [\"127.0.0.1\", \"::1\"] for a proxy on this host; 0.0.0.0/0 is not the " +
+				"0.0.0.0 with which listen.host binds every interface."
+		}
+		proxy
 	}
 
 	return ParsedProxyConfig(enabled = true, trustedProxies = parsed)

@@ -37,9 +37,10 @@ development: false
 #
 # proxy.enabled: true REQUIRES a non-empty proxy.trusted list — startup aborts otherwise.
 # Use literal IPs (e.g. "127.0.0.1", "::1") or CIDR ranges (e.g. "10.0.0.0/24").
-# Hostnames and "*" are rejected — hostnames pull in a DNS dependency and resolve
-# inconsistently across platforms (localhost is 127.0.0.1 on some, ::1 on others);
-# "*" would defeat the trust boundary entirely.
+# Hostnames, "*", 0.0.0.0/0 and ::/0 are rejected — hostnames pull in a DNS dependency and
+# resolve inconsistently across platforms (localhost is 127.0.0.1 on some, ::1 on others);
+# "*" would defeat the trust boundary entirely, and so would the two ranges, which cover
+# every address (0.0.0.0/0 is not the 0.0.0.0 with which listen.host binds every interface).
 # proxy:
 #   enabled: true
 #   trusted:

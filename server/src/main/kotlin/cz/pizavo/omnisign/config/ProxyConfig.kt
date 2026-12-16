@@ -17,6 +17,7 @@ package cz.pizavo.omnisign.config
  * | `proxy: { enabled: false, trusted: [...] }`                | WARN — list is ignored |
  * | `proxy: { enabled: true }` or `trusted: []`                | FAIL — `trusted` must list proxy IPs |
  * | `proxy: { enabled: true, trusted: ["*"] }`                 | FAIL — `"*"` defeats the trust boundary |
+ * | `proxy: { enabled: true, trusted: ["0.0.0.0/0", "::/0"] }` | FAIL — covers every address, as `"*"` does |
  * | `proxy: { enabled: true, trusted: ["bogus.host"] }`        | FAIL — entry is not a valid IP / CIDR |
  * | `proxy: { enabled: true, trusted: ["127.0.0.1", "::1"] }`  | Silent — same-host loopback |
  * | `proxy: { enabled: true, trusted: ["10.0.0.0/24"] }`       | Silent — CIDR range |
