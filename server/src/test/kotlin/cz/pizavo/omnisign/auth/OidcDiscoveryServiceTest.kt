@@ -1,9 +1,15 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
@@ -23,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -57,6 +64,19 @@ class OidcDiscoveryServiceTest : FunSpec({
           "jwks_uri": "https://idp.example/jwks"
         }
     """.trimIndent()
+
+    /** Run [block] and return the warnings the auth package logged meanwhile. */
+    fun warningsLoggedBy(block: () -> Unit): List<String> {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
+        auth.addAppender(appender)
+        try {
+            block()
+        } finally {
+            auth.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
 
     fun mockClient(responder: (callIndex: Int) -> Pair<HttpStatusCode, String?>): Pair<HttpClient, () -> Int> {
         var callCount = 0
@@ -142,14 +162,17 @@ class OidcDiscoveryServiceTest : FunSpec({
 
         val first = runBlocking { service.discover(provider) }
         clock.advance(25.hours)
-        runBlocking { service.discover(provider) }
+        val warnings = warningsLoggedBy { runBlocking { service.discover(provider) } }
         clock.advance(59.seconds)
         val duringPause = runBlocking { service.discover(provider) }
 
+        warnings shouldHaveSize 1
+        warnings.single() shouldContain "Failed to refresh OIDC discovery document for 'test-idp'"
+        warnings.single() shouldContain "will retry in 1m"
         callCount() shouldBe 2
         duringPause shouldBe first
 
-        clock.advance(2.seconds)
+        clock.advance(1.seconds)
         runBlocking { service.discover(provider) }
 
         callCount() shouldBe 3
@@ -235,21 +258,24 @@ class OidcDiscoveryServiceTest : FunSpec({
         val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
         val service = OidcDiscoveryService(client, clock)
 
-        runBlocking {
-            withTimeout(30.seconds) {
-                service.discover(provider)
-                clock.advance(25.hours)
-                val refresh = launch { service.discover(provider) }
-                refreshStarted.await()
-                refresh.cancelAndJoin()
-                releaseRefresh.complete(Unit)
+        val warnings = warningsLoggedBy {
+            runBlocking {
+                withTimeout(30.seconds) {
+                    service.discover(provider)
+                    clock.advance(25.hours)
+                    val refresh = launch { service.discover(provider) }
+                    refreshStarted.await()
+                    refresh.cancelAndJoin()
+                    releaseRefresh.complete(Unit)
 
-                refresh.isCancelled shouldBe true
-                service.discover(provider)
+                    refresh.isCancelled shouldBe true
+                    service.discover(provider)
+                }
             }
         }
 
         callCount shouldBe 3
+        warnings.shouldBeEmpty()
     }
 
     test("a GitHub provider, which has no discovery document, is refused without a request") {
