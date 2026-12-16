@@ -140,19 +140,21 @@ private fun RevocationInfo.vouchesForGoodStatusAt(asOf: Instant): Boolean {
  * @param dateFormat Date style for [asOf] and for a later revocation date. A caller rendering into
  *   a surface that lets the user pick one — the desktop signature panel — must pass it, or this line
  *   disagrees with every other date beside it; see [displayRows].
+ * @param language BCP 47 tag of the UI language those dates are shown in, or `null` for English.
  */
 fun List<RevocationInfo>.revocationConclusion(
     asOf: Instant,
     dateFormat: DateFormat = DateFormat.SYSTEM,
+    language: String? = null,
 ): LocalizableText? {
     val outcome = revocationOutcome(asOf) ?: return null
-    val time = asOf.formatDateTime(dateFormat = dateFormat)
+    val time = asOf.formatDateTime(dateFormat = dateFormat, language = language)
     return when (outcome) {
         RevocationOutcome.Revoked -> LocalizableText.of(MessageKey.REVOCATION_CONCLUSION_REVOKED, time)
         is RevocationOutcome.RevokedLater -> LocalizableText.of(
             MessageKey.REVOCATION_CONCLUSION_REVOKED_LATER,
             time,
-            outcome.on.formatDateTime(dateFormat = dateFormat),
+            outcome.on.formatDateTime(dateFormat = dateFormat, language = language),
         )
         RevocationOutcome.NotRevoked -> LocalizableText.of(MessageKey.REVOCATION_CONCLUSION_NOT_REVOKED, time)
         RevocationOutcome.Undetermined -> LocalizableText.of(MessageKey.REVOCATION_CONCLUSION_UNDETERMINED, time)
@@ -166,16 +168,18 @@ fun List<RevocationInfo>.revocationConclusion(
  * by"), and redundant or absent values are omitted. A check the validation did not accept says so
  * right after its status, since that is why a good one does not settle the conclusion.
  *
- * Times are rendered here rather than handed back as instants, so [dateFormat] is how a caller says
- * which style to use. It defaults to [DateFormat.SYSTEM] for the plain-text report, which has no
- * user to ask; a surface that does let the user choose one — the desktop signature panel, through
- * `LocalAppDateFormat` — must pass that choice, or these rows are the only dates in the panel
- * ignoring it.
+ * Times are rendered here rather than handed back as instants, so [dateFormat] and [language] are
+ * how a caller says which style to use. They default to [DateFormat.SYSTEM] in English for the
+ * plain-text report, which has no user to ask; a surface that does let the user choose them — the
+ * desktop signature panel, through `LocalAppDateFormat` and `LocalAppLocale` — must pass that
+ * choice, or these rows are the only dates in the panel ignoring it.
  *
  * @param dateFormat Date style for every time row.
+ * @param language BCP 47 tag of the UI language every time row is shown in, or `null` for English.
  */
 fun RevocationInfo.displayRows(
     dateFormat: DateFormat = DateFormat.SYSTEM,
+    language: String? = null,
 ): List<Pair<LocalizableText, LocalizableText>> = buildList {
     add(LocalizableText.of(MessageKey.REVOCATION_LABEL_STATUS) to statusText())
     if (accepted == false) {
@@ -184,12 +188,12 @@ fun RevocationInfo.displayRows(
     add(LocalizableText.of(MessageKey.REVOCATION_LABEL_METHOD) to LocalizableText.Literal(method))
     add(LocalizableText.of(MessageKey.REVOCATION_LABEL_SOURCE) to sourceLabel())
     sourceUrl?.let { add(LocalizableText.of(MessageKey.REVOCATION_LABEL_RESPONDER) to LocalizableText.Literal(it)) }
-    addAll(timeRows(dateFormat))
+    addAll(timeRows(dateFormat, language))
     if (revoked) {
         revocationDate?.let {
             add(
                 LocalizableText.of(MessageKey.REVOCATION_LABEL_REVOKED_ON) to
-                    LocalizableText.Literal(it.formatDateTime(dateFormat = dateFormat)),
+                    LocalizableText.Literal(it.formatDateTime(dateFormat = dateFormat, language = language)),
             )
         }
         reason?.let { add(LocalizableText.of(MessageKey.REVOCATION_LABEL_REASON) to LocalizableText.Literal(it)) }
@@ -221,12 +225,15 @@ private fun RevocationInfo.sourceLabel(): LocalizableText = when {
  * already-shown one (OCSP `thisUpdate` == `producedAt`) or absent is dropped.
  *
  * @param dateFormat Date style for every row, passed down from [displayRows].
+ * @param language UI language of every row, passed down from [displayRows].
  */
 private fun RevocationInfo.timeRows(
     dateFormat: DateFormat,
+    language: String?,
 ): List<Pair<LocalizableText, LocalizableText>> {
     fun row(key: MessageKey, instant: Instant) =
-        LocalizableText.of(key) to LocalizableText.Literal(instant.formatDateTime(dateFormat = dateFormat))
+        LocalizableText.of(key) to
+            LocalizableText.Literal(instant.formatDateTime(dateFormat = dateFormat, language = language))
 
     return when {
         method.equals("OCSP", ignoreCase = true) -> buildList {

@@ -13,12 +13,14 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.validation.RevocationInfo
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.ui.model.SignaturePanelState
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
@@ -28,12 +30,14 @@ import omnisign.composeapp.generated.resources.validation_indication_failed
 import omnisign.composeapp.generated.resources.validation_indication_indeterminate
 import omnisign.composeapp.generated.resources.validation_indication_passed
 import org.jetbrains.compose.resources.getString
+import java.util.Locale
 import kotlin.time.Instant
 
 /**
  * Tests for how [SignaturePanel] shows a signature or a timestamp that DSS passed but the trust policy distrusts: as
  * indeterminate in its shield, in the shield of its group and in its Indication row, as the overall result counts it,
- * while a failure stays a failure; and how it shows a configuration that cannot be used, as a configuration error.
+ * while a failure stays a failure; how it shows a configuration that cannot be used, as a configuration error; and
+ * that the dates of a revocation check name their month in the UI language, as the panel's other dates do.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -149,5 +153,38 @@ class SignaturePanelTest : FunSpec({
 		shownCount(fromConfiguration, reason.value) shouldBe 0
 		shownCount(SignaturePanelState.Error(reason), reason.value) shouldBe 1
 		shownCount(SignaturePanelState.Error(reason), asConfigurationError) shouldBe 0
+	}
+
+	test("the revocation check's conclusion and rows name the month in the UI language, as every other date does") {
+		val check = RevocationInfo(
+			method = "OCSP",
+			status = "GOOD",
+			revoked = false,
+			embedded = false,
+			sealedByTimestamp = false,
+			origin = "EXTERNAL",
+			producedAt = Instant.parse("2026-03-27T09:00:30Z"),
+		)
+		val shown = report.copy(signatures = listOf(signature.copy(revocations = listOf(check))))
+		val locale = Locale.getDefault()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides "cs") {
+						SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {})
+					}
+				}
+				onNodeWithText("Podpis 1 z 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+				onNodeWithText("Kontrola zneplatnění").performSemanticsAction(SemanticsActions.OnClick)
+
+				listOf(
+					"Podpisový certifikát nebyl ke dni pá 27. března 2026, ",
+					"Odpověď vytvořena: pá 27. března 2026, ",
+				).map { onAllNodesWithText(it, substring = true).fetchSemanticsNodes().size } shouldBe listOf(1, 1)
+				onAllNodesWithText("March", substring = true).assertCountEquals(0)
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
 	}
 })

@@ -16,10 +16,18 @@ import kotlin.time.Instant
  */
 val LocalAppDateFormat = staticCompositionLocalOf { DateFormat.SYSTEM }
 
-/** Format this instant as a full date-time string using the user's selected [LocalAppDateFormat]. */
+/**
+ * Format this instant as a full date-time string using the user's selected [LocalAppDateFormat], in
+ * the UI language of [LocalAppLocale], which [DateFormat.SYSTEM] names the day and the month in.
+ */
 @Composable
-fun Instant.formattedDateTime(): String = formatDateTime(dateFormat = LocalAppDateFormat.current)
+fun Instant.formattedDateTime(): String =
+	formatDateTime(dateFormat = LocalAppDateFormat.current, language = LocalAppLocale.current)
 
-/** Format this instant as a date-only string using the user's selected [LocalAppDateFormat]. */
+/**
+ * Format this instant as a date-only string using the user's selected [LocalAppDateFormat], in the
+ * UI language of [LocalAppLocale], which [DateFormat.SYSTEM] names the day and the month in.
+ */
 @Composable
-fun Instant.formattedDate(): String = formatDate(dateFormat = LocalAppDateFormat.current)
+fun Instant.formattedDate(): String =
+	formatDate(dateFormat = LocalAppDateFormat.current, language = LocalAppLocale.current)

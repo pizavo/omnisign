@@ -1799,8 +1799,9 @@ private fun languageEndonym(tag: String): String = when (tag) {
 /**
  * The display label for a [DateFormat] in the format dropdown.
  *
- * [DateFormat.SYSTEM] resolves to a localized "System default" label; every other entry is shown as
- * its language-neutral [DateFormat.displayPattern] (e.g. `dd/mm/yyyy`), which is not translated.
+ * [DateFormat.SYSTEM], the long format that names the day and the month in the UI language, resolves
+ * to a localized "System default" label; every other entry is shown as its language-neutral
+ * [DateFormat.displayPattern] (e.g. `dd/mm/yyyy`), which is not translated.
  */
 @Composable
 private fun dateFormatLabel(format: DateFormat): String = when (format) {

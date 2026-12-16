@@ -277,6 +277,18 @@ language a one-click preset.
 It is genuinely optional. `RegionPreset.match(languageTag, dateFormat)` returns `null` when no entry
 matches, and the region selector falls back to showing `Custom`. The language itself works either way.
 
+### Optionally, day and month names
+
+The *System default* date format, `DateFormat.SYSTEM`, names the day and the month in the UI
+language: `formattedDateTime()` and `formattedDate()` pass `LocalAppLocale.current` to the shared
+`InstantFormatter`, and `DateFormat.pattern(language)` picks the layout by the tag's primary subtag.
+English writes `Sat, 14 March 2026`, Czech `so 14. března 2026` and Slovak `so 14. marca 2026`, with
+the month in the genitive, as CLDR's format context gives it. Any other language gets the English
+layout, and so do the CLI and the logs, which pass no language.
+
+To give a new language its own layout, add a pattern for it to `DateFormat`, with its abbreviated
+day names and its month names in the form a date takes, and a branch for its tag in `pattern`.
+
 ### How the switch behaves
 
 Choosing a language does **not** stage an edit like the rest of the settings dialog. The language is
