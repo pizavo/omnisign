@@ -880,25 +880,18 @@ private fun PanelPlaceholderContent(panel: SidePanel?) {
 }
 
 /**
- * Reload a document from the disk into the PDF viewer and refresh signature validation.
- *
- * Called after a successful signing or extension operation, so the user sees the
- * updated document immediately.
- *
- * @param filePath Absolute path to the output file to load.
- * @param pdfViewModel Viewer ViewModel to update with the new document.
- * @param signatureViewModel Signature panel ViewModel to re-validate the new document.
- * @param timestampViewModel Timestamp ViewModel to refresh cached timestamp info.
- */
-/**
  * Reload a just-produced document into the viewer and the signature / timestamp panels.
  *
  * Prefers reading the written file at [filePath] (desktop); when that yields `null` — the web target,
- * which has no filesystem path — it falls back to [fallbackDoc], the in-memory bytes the ViewModel
- * rebuilt after the save. Does nothing if neither source is available.
+ * which has no filesystem path, or a desktop file that cannot be read or parsed, as when another
+ * program holds it locked for a moment after the save — it falls back to [fallbackDoc], the in-memory
+ * bytes the ViewModel rebuilt after the save. Does nothing if neither source is available.
  *
  * @param filePath Destination the document was written to (a bare file name on web).
  * @param fallbackDoc In-memory document to use when [filePath] cannot be read; `null` to skip.
+ * @param pdfViewModel Viewer ViewModel to update with the new document.
+ * @param signatureViewModel Signature panel ViewModel to re-validate the new document.
+ * @param timestampViewModel Timestamp ViewModel to refresh cached timestamp info.
  */
 private suspend fun reloadDocument(
 	filePath: String,
