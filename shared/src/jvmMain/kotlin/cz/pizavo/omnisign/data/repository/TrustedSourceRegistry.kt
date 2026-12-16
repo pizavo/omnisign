@@ -37,7 +37,8 @@ private val logger = KotlinLogging.logger {}
  * re-parsing and re-verifying any list whose downloaded bytes are unchanged.
  * For the same reason, a job that leaves its source without certificates is not
  * kept, and the job of a hard refresh that downloaded a list replaces the
- * retained one (see [retainUnlessEmpty] and [forceRefreshAll]).
+ * retained one (see [retainUnlessEmpty] and [forceRefreshAll]). An entry is kept
+ * until a warm-up finds that the configuration no longer uses it (see [warmUp]).
  *
  * Locking is **per entry**, not registry-wide: each [RetainedTl] has its own
  * lock, and acquisition/refresh of one source never blocks a validation that
@@ -153,16 +154,21 @@ class TrustedSourceRegistry(
 	private val entries = ConcurrentHashMap<TrustedSourceId, RetainedTl>()
 
 	/**
-	 * Shared, bounded, daemon-threaded executor for every retained job, capping
-	 * the peak thread/CPU spike of the unavoidable changed-content refresh.
-	 * Lazily created so configs/tests that build no job never allocate it.
+	 * Creates the [executor] on first use; [shutdown] asks it whether it has.
 	 */
-	private val executor: ExecutorService by lazy {
+	private val lazyExecutor: Lazy<ExecutorService> = lazy {
 		val poolSize = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
 		Executors.newFixedThreadPool(poolSize) { runnable ->
 			Thread(runnable, "omnisign-tl-refresh").apply { isDaemon = true }
 		}
 	}
+
+	/**
+	 * Shared, bounded, daemon-threaded executor for every retained job, capping
+	 * the peak thread/CPU spike of the unavoidable changed-content refresh.
+	 * Lazily created so configs/tests that build no job never allocate it.
+	 */
+	private val executor: ExecutorService by lazyExecutor
 
 	/**
 	 * Counting wrapper over [executor] shared by every retained job (EU LOTL and custom lists), so
@@ -275,11 +281,28 @@ class TrustedSourceRegistry(
 	}
 
 	/**
-	 * Ensure the entries for [useEuLotl] and [customTls] exist and are loaded.
+	 * Ensure the entries for [useEuLotl] and [customTls] exist and are loaded, and let go of
+	 * every other entry.
 	 * Used by the startup warmup so the first validation hits warm sources, and
 	 * before every manual hard refresh so that refresh covers every configured list.
+	 *
+	 * [useEuLotl] and [customTls] stand for every source the configuration uses, its profiles'
+	 * included, so any other entry belongs to a list taken out of the configuration or given
+	 * another address or signing certificate, or to the EU LOTL once nothing uses it. Such an
+	 * entry is let go of, so that the refreshes neither download it nor report it as failed, and
+	 * an empty one no longer makes the scheduler retry soon (see [hasIncompleteTrust]). An entry
+	 * that is still used is kept as it is, without being loaded again.
 	 */
 	fun warmUp(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) = withProgressSession {
+		val configured = buildSet {
+			if (useEuLotl) add(TrustedSourceId.EuLotl)
+			customTls.forEach { add(customListId(it)) }
+		}
+		val unused = entries.keys.filterNot { it in configured }
+		if (unused.isNotEmpty()) {
+			entries.keys.removeAll(unused.toSet())
+			logger.info { "Let go of ${unused.size} trusted source(s) the configuration no longer uses: $unused" }
+		}
 		if (useEuLotl) acquireLotl()
 		customTls.forEach { acquireCustom(it) }
 	}
@@ -427,11 +450,12 @@ class TrustedSourceRegistry(
 		entries[TrustedSourceId.EuLotl]?.source?.certificates?.isNotEmpty() == true
 
 	/**
-	 * Shut the shared executor down. Invoked when a long-running host stops; a
+	 * Shut the shared executor down, if it was ever created, even when every entry that used it
+	 * has since been let go of (see [warmUp]). Invoked when a long-running host stops; a
 	 * one-shot CLI relies on the daemon threads instead and need not call this.
 	 */
 	fun shutdown() {
-		if (entries.isNotEmpty()) executor.shutdownNow()
+		if (lazyExecutor.isInitialized()) executor.shutdownNow()
 	}
 
 	/** Acquire the shared EU LOTL entry, building + offline-first warming once. */
@@ -440,10 +464,14 @@ class TrustedSourceRegistry(
 			newJob(source, onlineLoader, countingExecutor).apply(euLotlLists)
 		}
 
+	/** The identity the entry of the custom trusted list [config] is retained by. */
+	private fun customListId(config: CustomTrustedListConfig): TrustedSourceId =
+		TrustedSourceId.CustomList(config.source, config.signingCertPath)
+
 	/** Acquire the retained entry for a custom trusted list by its identity. */
 	private fun acquireCustom(config: CustomTrustedListConfig): RetainedTl =
 		acquire(
-			TrustedSourceId.CustomList(config.source, config.signingCertPath),
+			customListId(config),
 			displayName = config.name.ifBlank { config.source },
 			signingCertPath = config.signingCertPath,
 		) { source, onlineLoader, signingCertificate ->

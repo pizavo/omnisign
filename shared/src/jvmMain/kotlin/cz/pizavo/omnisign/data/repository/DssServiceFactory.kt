@@ -545,6 +545,10 @@ class DssServiceFactory(
 	 * `config tl refresh`, so that refresh also covers lists no operation has acquired yet.
 	 * The CLI's other commands never call it: each acquires the lists it needs lazily, from
 	 * the on-disk cache, and downloads again only the copies older than [TL_CACHE_EXPIRATION_MS].
+	 *
+	 * [useEuLotl] and [customTls] must name every source the configuration uses, its profiles'
+	 * included, because the sources retained for anything else are let go of (see
+	 * [TrustedSourceRegistry.warmUp]).
 	 */
 	fun warmUpTrustedSources(useEuLotl: Boolean, customTls: List<CustomTrustedListConfig>) {
 		trustedSources.warmUp(useEuLotl, customTls)

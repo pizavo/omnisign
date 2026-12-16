@@ -127,7 +127,8 @@ class TrustedListRefreshScheduler(
 
 	/**
 	 * Apply the configured refresh interval and ensure every distinct trusted
-	 * source is acquired (offline-first). Shared by [run] and [refreshNow].
+	 * source is acquired (offline-first), letting go of the sources the configuration
+	 * no longer uses. Shared by [run] and [refreshNow].
 	 *
 	 * The interval is raised to at least [MIN_INTERVAL_HOURS] and converted to milliseconds through
 	 * [kotlin.time.Duration], which saturates at [Long.MAX_VALUE] where multiplying the hours would

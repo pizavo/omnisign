@@ -97,7 +97,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * the last refresh as it was, though an older copy still supplies its trust, until a refresh downloads
  * it again; nor does a scheduled refresh count a list it downloaded but cannot verify. A hard refresh that cannot
  * download one of a source's lists while it downloads the others keeps the trust that list supplied,
- * from its cached copy, and says the list could not be refreshed. These lists are compiled by
+ * from its cached copy, and says the list could not be refreshed. A warm-up lets go of the sources
+ * the configuration no longer uses, the EU LOTL among them, and keeps those it still uses without
+ * loading them again, and shutdown stops the refresh threads even once every source has been let
+ * go of. These lists are compiled by
  * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs and cached in
  * directories of the spec's own, so they reach no network either.
  */
@@ -787,6 +790,24 @@ class TrustedSourceRegistryTest : FunSpec({
 		signal.lastRefreshAt.value.shouldNotBeNull() shouldBeGreaterThan loadedAt
 	}
 
+	/**
+	 * A registry that caches in [cacheDir] and whose EU LOTL source loads [lists], signed with
+	 * [signerCertificate], in place of the lists the EU LOTL points to.
+	 */
+	fun euLotlStandIn(cacheDir: File, signerCertificate: X509Certificate, vararg lists: File) =
+		TrustedSourceRegistry(cacheDirectory = { cacheDir }, euLotlLists = { job ->
+			job.setTrustedListSources(
+				*lists.map { file ->
+					TLSource().apply {
+						url = file.toURI().toString()
+						certificateSource = CommonTrustedCertificateSource().apply {
+							addCertificate(CertificateToken(signerCertificate))
+						}
+					}
+				}.toTypedArray()
+			)
+		})
+
 	test("a hard refresh that cannot download one of the EU LOTL's lists keeps the trust it supplied") {
 		val signer = generateKeyPair()
 		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
@@ -800,19 +821,7 @@ class TrustedSourceRegistryTest : FunSpec({
 			writeText(signed(compiledList(second), signer, signerCertificate))
 		}
 		val secondUrl = secondFile.toURI().toString()
-		val cacheDir = cacheDirNamed("member-lists")
-		val registry = TrustedSourceRegistry(cacheDirectory = { cacheDir }, euLotlLists = { job ->
-			job.setTrustedListSources(
-				*listOf(firstFile, secondFile).map { file ->
-					TLSource().apply {
-						url = file.toURI().toString()
-						certificateSource = CommonTrustedCertificateSource().apply {
-							addCertificate(CertificateToken(signerCertificate))
-						}
-					}
-				}.toTypedArray()
-			)
-		})
+		val registry = euLotlStandIn(cacheDirNamed("member-lists"), signerCertificate, firstFile, secondFile)
 		val config = configWith(ValidationConfig(useEuLotl = true))
 		certificatesUsed(registry, config) shouldContainExactlyInAnyOrder
 			listOf(CertificateToken(first), CertificateToken(second))
@@ -828,6 +837,69 @@ class TrustedSourceRegistryTest : FunSpec({
 		cv.trustedCertSources.certificates shouldContainExactlyInAnyOrder
 			listOf(CertificateToken(renewed), CertificateToken(second))
 		registry.hasIncompleteTrust() shouldBe true
+	}
+
+	test("a warm-up lets go of a list the configuration no longer uses, so it is neither refreshed nor reported") {
+		val registry = isolatedRegistry()
+		registry.warmUp(useEuLotl = false, customTls = listOf(listWithSigningCert(File(certDir, "let-go.cer").path)))
+		registry.hasIncompleteTrust() shouldBe true
+
+		val events = eventsLoggedDuring { registry.warmUp(useEuLotl = false, customTls = emptyList()) }
+
+		events.single { it.level == Level.INFO }.formattedMessage shouldContain "https://tl.omnisign.test/tl.xml"
+		registry.hasIncompleteTrust() shouldBe false
+		registry.forceRefreshAll() shouldBe null
+	}
+
+	test("a warm-up keeps a list the configuration still uses as it is, without loading it again") {
+		val listed = generateSelfSignedCert()
+		val url = listUrl("kept.xml", compiledList(listed))
+		val kept = CustomTrustedListConfig("kept-tl", url, null)
+		val signal = TrustedListRefreshSignal()
+		val registry = isolatedRegistry(signal)
+		val dropped = listWithSigningCert(File(certDir, "dropped.cer").path)
+		registry.warmUp(useEuLotl = false, customTls = listOf(kept, dropped))
+		val loadedAt = signal.lastRefreshAt.value.shouldNotBeNull()
+
+		registry.warmUp(useEuLotl = false, customTls = listOf(kept))
+
+		signal.lastRefreshAt.value shouldBe loadedAt
+		registry.hasIncompleteTrust() shouldBe false
+		certificatesUsed(registry, customListConfig("kept-tl", url, null)) shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a warm-up lets go of the EU LOTL once the configuration no longer uses it") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val member = File(listDir, "let-go-member.xml").apply {
+			writeText(signed(compiledList(generateSelfSignedCert()), signer, signerCertificate))
+		}
+		val registry = euLotlStandIn(cacheDirNamed("let-go-lotl"), signerCertificate, member)
+		registry.warmUp(useEuLotl = true, customTls = emptyList())
+		registry.euLotlTrustLoaded() shouldBe true
+
+		registry.warmUp(useEuLotl = false, customTls = emptyList())
+
+		registry.euLotlTrustLoaded() shouldBe false
+	}
+
+	/** The threads that run trusted-list jobs, those of every registry in this JVM. */
+	fun refreshThreads(): Set<Thread> =
+		Thread.getAllStackTraces().keys.filterTo(mutableSetOf()) { it.name == "omnisign-tl-refresh" }
+
+	test("shutdown stops the refresh threads even once every source has been let go of") {
+		val before = refreshThreads()
+		val registry = isolatedRegistry()
+		val url = listUrl("threads.xml", compiledList(generateSelfSignedCert()))
+		registry.warmUp(useEuLotl = false, customTls = listOf(CustomTrustedListConfig("threads-tl", url, null)))
+		val started = refreshThreads() - before
+		started.shouldNotBeEmpty()
+		registry.warmUp(useEuLotl = false, customTls = emptyList())
+
+		registry.shutdown()
+
+		started.forEach { it.join(5_000) }
+		started.filter { it.isAlive }.shouldBeEmpty()
 	}
 
 	test("points the EU LOTL's source at the EU LOTL, with the Official Journal certificates and pivots") {
