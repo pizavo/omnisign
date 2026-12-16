@@ -14,12 +14,16 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -27,8 +31,9 @@ import kotlin.time.Instant
  *
  * The cache must (a) skip the network on a fresh hit, (b) refetch after the TTL
  * elapses, (c) serve the stale entry when a refetch fails after we already had one,
- * and (d) propagate the failure when the very first fetch fails (no fallback
- * available). One test per row of that table pins the contract.
+ * without another attempt for a minute, and (d) propagate the failure when the very
+ * first fetch fails (no fallback available). One test per row of that table pins the
+ * contract. A fetch of one provider's document must not hold up another provider's.
  */
 class OidcDiscoveryServiceTest : FunSpec({
 
@@ -121,6 +126,85 @@ class OidcDiscoveryServiceTest : FunSpec({
 
         callCount() shouldBe 2
         second shouldBe first
+    }
+
+    test("after a refresh fails, the stale document is served without another attempt for a minute") {
+        val (client, callCount) = mockClient { callIndex ->
+            if (callIndex == 1) HttpStatusCode.OK to discoveryJson
+            else HttpStatusCode.InternalServerError to null
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        val first = runBlocking { service.discover(provider) }
+        clock.advance(25.hours)
+        runBlocking { service.discover(provider) }
+        clock.advance(59.seconds)
+        val duringPause = runBlocking { service.discover(provider) }
+
+        callCount() shouldBe 2
+        duringPause shouldBe first
+
+        clock.advance(2.seconds)
+        runBlocking { service.discover(provider) }
+
+        callCount() shouldBe 3
+    }
+
+    test("a refresh that succeeds after a failed one keeps the document for the whole TTL again") {
+        val (client, callCount) = mockClient { callIndex ->
+            if (callIndex == 2) HttpStatusCode.InternalServerError to null
+            else HttpStatusCode.OK to discoveryJson
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        runBlocking { service.discover(provider) }
+        clock.advance(25.hours)
+        runBlocking { service.discover(provider) }
+        clock.advance(2.minutes)
+        runBlocking { service.discover(provider) }
+        clock.advance(23.hours)
+        runBlocking { service.discover(provider) }
+
+        callCount() shouldBe 3
+    }
+
+    test("a fetch of one provider's document does not hold up the fetch of another's") {
+        val other = provider.copy(
+            name = "other-idp",
+            discoveryUrl = "https://other.example/.well-known/openid-configuration",
+        )
+        val hungFetchStarted = CompletableDeferred<Unit>()
+        val releaseHungFetch = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.host == "idp.example") {
+                hungFetchStarted.complete(Unit)
+                releaseHungFetch.await()
+            }
+            respond(
+                content = ByteReadChannel(discoveryJson),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = HttpClient(engine) {
+            install(ContentNegotiation) {
+                json(Json { ignoreUnknownKeys = true })
+            }
+        }
+        val service = OidcDiscoveryService(client, FixedClock(Instant.fromEpochSeconds(1_700_000_000)))
+
+        runBlocking {
+            val hung = launch { service.discover(provider) }
+            hungFetchStarted.await()
+
+            val document = withTimeoutOrNull(5.seconds) { service.discover(other) }
+
+            releaseHungFetch.complete(Unit)
+            hung.join()
+            document?.issuer shouldBe "https://idp.example"
+        }
     }
 
     test("first-fetch failure with no cached entry propagates the exception") {

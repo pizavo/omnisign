@@ -13,19 +13,23 @@ import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
 
 /**
- * Cached OIDC discovery document plus the wall-clock moment it was fetched from the IdP.
+ * Cached OIDC discovery document, the wall-clock moment it was fetched from the IdP, and the
+ * moment until which [OidcDiscoveryService.discover] serves it without fetching it again.
  *
- * The TTL check in [OidcDiscoveryService.discover] compares `now - cachedAt` against
- * [OidcDiscoveryService.DISCOVERY_CACHE_TTL] to decide whether to refetch.
+ * @property fetchedAt When [document] was fetched.
+ * @property freshUntil [fetchedAt] plus [OidcDiscoveryService.DISCOVERY_CACHE_TTL], or, after a
+ *   refresh failed, the moment of that failure plus [OidcDiscoveryService.DISCOVERY_RETRY_DELAY].
  */
 private data class CachedDiscovery(
     val document: OidcDiscoveryDocument,
-    val cachedAt: Instant,
+    val fetchedAt: Instant,
+    val freshUntil: Instant,
 )
 
 /**
@@ -66,8 +70,13 @@ data class OidcDiscoveryDocument(
  * availability — a transient IdP outage does not block all logins; if the operator
  * has rotated the discovery URL contents and the IdP is down at the moment we try
  * to fetch, we keep using the last-known-good config until the next successful
- * refresh. A failure on the **first** fetch (no prior cached entry to fall back to)
- * propagates as an exception so the operator sees the issue immediately.
+ * refresh. The stale document is then served without another attempt for
+ * [DISCOVERY_RETRY_DELAY], so that during an outage not every login waits for a fetch
+ * that times out. A failure on the **first** fetch (no prior cached entry to fall back
+ * to) propagates as an exception so the operator sees the issue immediately.
+ *
+ * Each provider is fetched under a lock of its own, so a login waits only for a fetch of
+ * its own provider's document, never for one of another provider's.
  *
  * @param httpClient Ktor [HttpClient] used for outbound HTTP requests. The
  *   per-request timeout configured on this client (see
@@ -82,18 +91,18 @@ class OidcDiscoveryService(
     private val clock: Clock = Clock.System,
 ) {
 
-    private val cacheMutex = Mutex()
+    private val fetchLocks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
     private val cache = java.util.concurrent.ConcurrentHashMap<String, CachedDiscovery>()
 
     /**
      * Resolve and return the OIDC discovery document for [provider].
      *
-     * Cache flow: fast-path returns the in-memory cached entry when it is younger
-     * than [DISCOVERY_CACHE_TTL]. Otherwise acquires the per-service mutex,
-     * re-checks the cache (in case another coroutine has just refreshed it), and
-     * refetches the document from the IdP. On refetch failure with a prior cached
-     * entry the stale entry is served and a warning logged; otherwise the failure
-     * propagates.
+     * Cache flow: fast-path returns the in-memory cached entry while it is fresh: younger
+     * than [DISCOVERY_CACHE_TTL], or, after a failed refresh, for [DISCOVERY_RETRY_DELAY].
+     * Otherwise acquires the provider's own mutex, re-checks the cache (in case another
+     * coroutine has just refreshed it), and refetches the document from the IdP. On
+     * refetch failure with a prior cached entry the stale entry is served, kept fresh for
+     * [DISCOVERY_RETRY_DELAY], and a warning logged; otherwise the failure propagates.
      *
      * @param provider OIDC provider configuration.
      * @return Parsed [OidcDiscoveryDocument].
@@ -106,7 +115,7 @@ class OidcDiscoveryService(
             return cached.document
         }
 
-        return cacheMutex.withLock {
+        return fetchLocks.getOrPut(provider.name) { Mutex() }.withLock {
             val current = cache[provider.name]
             if (current != null && isFresh(current)) {
                 return@withLock current.document
@@ -118,15 +127,17 @@ class OidcDiscoveryService(
 
             try {
                 val fresh: OidcDiscoveryDocument = httpClient.get(url).body()
-                cache[provider.name] = CachedDiscovery(fresh, clock.now())
+                val now = clock.now()
+                cache[provider.name] = CachedDiscovery(fresh, now, now + DISCOVERY_CACHE_TTL)
                 fresh
             } catch (e: Exception) {
                 if (current != null) {
                     logger.warn(e) {
                         "Failed to refresh OIDC discovery document for '${provider.name}' " +
-                            "(cached at ${current.cachedAt}); serving last-known-good entry " +
-                            "and will retry on the next cache miss"
+                            "(fetched at ${current.fetchedAt}); serving last-known-good entry " +
+                            "and will retry in $DISCOVERY_RETRY_DELAY"
                     }
+                    cache[provider.name] = current.copy(freshUntil = clock.now() + DISCOVERY_RETRY_DELAY)
                     current.document
                 } else {
                     throw e
@@ -135,9 +146,8 @@ class OidcDiscoveryService(
         }
     }
 
-    /** Whether [entry] is still within the [DISCOVERY_CACHE_TTL] window from now. */
-    private fun isFresh(entry: CachedDiscovery): Boolean =
-        clock.now() - entry.cachedAt < DISCOVERY_CACHE_TTL
+    /** Whether [entry] may still be served without fetching the document again. */
+    private fun isFresh(entry: CachedDiscovery): Boolean = clock.now() < entry.freshUntil
 
     /**
      * Resolve the effective discovery document URL for [provider], applying any preset
@@ -242,6 +252,17 @@ class OidcDiscoveryService(
          * here does not delay key-rotation pickup.
          */
         val DISCOVERY_CACHE_TTL: Duration = 24.hours
+
+        /**
+         * How long a stale discovery document is served without another attempt after a
+         * refresh of it failed.
+         *
+         * Each failed attempt can take up to the HTTP client's request timeout, so without a
+         * pause every login during an IdP outage would wait for one, while those of the same
+         * provider queue behind it. A minute keeps that to one attempt a minute per provider
+         * and still picks up the document soon after the IdP recovers.
+         */
+        val DISCOVERY_RETRY_DELAY: Duration = 1.minutes
     }
 }
 
