@@ -64,6 +64,11 @@ renewed when its timestamps age.
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
 | `--dry-run`        | Report which files need renewal without modifying any file.            |
 
+A run of one job among several (`--job`) shows in [`schedule status`](schedule#schedule-status) as the
+last run, but when it succeeds it does not move the last successful run, reset the count of
+unsuccessful runs or clear the staleness warning, as the jobs it leaves out may still be failing; only
+a successful run of every job does. A run of one job that fails counts as unsuccessful like any other.
+
 A job may decline to bring up documents that carry no long-term validation material, with
 `schedule job add --no-promote` (see [`schedule job add`](schedule#schedule-job-add-options)). Such files are
 then reported as skipped by policy, never silently ignored.
@@ -103,6 +108,48 @@ Terminal files are counted separately from errors, and do not make a run unsucce
 failed, and treating them as failures would leave the run permanently reporting itself as broken over
 something no run can fix — including the staleness warning, which would then never clear.
 
+## How a renewed file is written
+
+A renewed document goes into a new file beside the original, which then takes the original's place
+in one step, so a run that fails or is stopped part way leaves the original as it was. The new file
+first takes the original's owner, group and permissions, or on Windows its access control list and
+its hidden and system flags, so the people and programs that read the archive can still read it. For
+that moment the disk holds both files, so it needs room for the renewed one beside the original.
+On Linux and macOS, the new file does not take the original's access control list entries, those
+that `setfacl` (or `chmod +a` on macOS) adds, nor its extended attributes, so a renewed document
+loses them unless it is written in place, as described next. On Linux, the group permissions of a
+document with such entries are their mask, the most the entries may grant, so the renewed document
+gives its owning group the mask's permissions, which may include writing.
+
+A file no new file can stand in for is written in place instead, which keeps all of that: one with
+other names (hard links), which then all name the renewed document, and one whose owner the account
+running `renew` cannot give a new file, as in a folder several accounts share. A write in place that
+fails part way, or is stopped, may leave the file incomplete, so every renewal first copies the
+original beside it: as one of the job's backups (`schedule job add --backups`, three by default), or,
+in a job that keeps none, until the renewed document has been written. When such a write fails, the
+error names the copy to restore the document from.
+
+The copy is made before the timestamp server is called, so a document whose copy cannot be written,
+as on a full disk, is reported without a timestamp being paid for. A renewal that ends before its
+write, as when the timestamp server cannot be reached, deletes the copy again, as the original is
+then as it was, so a document whose renewal keeps failing does not gain a copy with every run. A
+run that is stopped, as when the computer shuts down, may still leave such a copy behind, and so may
+a copy that cannot be deleted, as when another program holds it open, which the log then names.
+
+A document that is read-only, or that the account running `renew` may not write to, is reported
+before the timestamp server is called, so no timestamp is paid for that could not be kept:
+
+```
+[ERROR] /archive/a.pdf — the document is read-only, or this account may not write to it, so the
+        timestamp server was not called; the original was left unchanged
+```
+
+When the renewed document cannot replace the original all the same, as when a program holds the file
+open, the error says why. The copy made of the original just before is deleted again once the
+original is found to hold what it held before, so a document that cannot be written to does not gain
+a copy with every run. When the original no longer holds it, or cannot be read, the copy is kept
+whatever the failure was, and the error names it.
+
 ## When a folder cannot be reached
 
 A glob is searched from the folder before its first wildcard, `/srv/archive` in
@@ -120,6 +167,11 @@ success stays where it was, and the staleness warning fires once renewal has gon
 one, rather than every run reporting success over an archive nothing renews. A folder below the one
 a glob is searched from that cannot be read is logged and skipped instead, since some folders, such
 as `System Volume Information` at the root of a Windows drive, cannot be read by any account.
+
+A glob follows symbolic links to folders and to files, and Windows junctions too, so a folder that is
+a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archive put together from
+links are searched through them. A symbolic link whose target is gone, or that leads back to a
+folder the search is already in, is logged and skipped like a folder that cannot be read.
 
 ## When the timestamp server is down
 
@@ -193,11 +245,13 @@ notification after the job completes:
 - **Full failure** — `"N file(s) could not be re-timestamped. Digital continuity may be at risk."`
 - **Terminal documents** — raised alongside the outcome above when a run finds documents whose
   deadline has passed. Only *newly* terminal documents are announced; a file already reported is not
-  announced again, since the condition cannot be acted on and cannot change.
+  announced again, also after runs that did not check it, such as a run of another job alone, since
+  the condition cannot be acted on and cannot change.
 
 Two further notifications are run-wide rather than per-job, so they ignore the per-job opt-in:
 
-- **Renewal has stalled** — no run has succeeded for the configured number of days (14 by default).
+- **Renewal has stalled** — no run of every job has succeeded for the configured number of days (14
+  by default).
 - **Runs keep being interrupted** — three runs in a row were stopped before they could finish, which
   a restart or a shutdown landing on the scheduled time will do. A single interruption is not
   announced; the next run normally completes and nothing is wrong. Raised once per streak rather than

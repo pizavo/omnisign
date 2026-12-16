@@ -25,21 +25,25 @@ import kotlin.time.Instant
  *   fix.
  * @property failureReason Why the run could not start, when [outcome] is [RenewalRunOutcome.FAILED]
  *   (the lock could not be acquired, or the configuration could not be loaded); `null` otherwise.
- * @property unrecoverablePaths Files found past their preservation deadline in the most recent run.
- *   Carried forward so the next run can tell a newly terminal document from one it has already
- *   reported, and notify only about the former: a condition nobody can act on must be raised once,
- *   not every day for as long as the file sits in the job's globs.
+ * @property unrecoverablePaths Files found past their preservation deadline and reported, by the most
+ *   recent run or by an earlier one when no run has checked them since: a run of one job checks no
+ *   other job's files, and a run that could not start checks none. Carried forward so the next run
+ *   can tell a newly terminal document from one it has already reported, and notify only about the
+ *   former: a condition nobody can act on must be raised once, not every day for as long as the file
+ *   sits in the job's globs.
  * @property errorDetails File-scoped errors from the most recent run.
  * @property warnings Distinct user-friendly warning summaries emitted during the most recent run.
  * @property jobs Per-job rollup of the most recent run.
- * @property lastSuccessAt When the most recent *successful* run finished, carried forward across
- *   later failures; `null` if no run has ever succeeded.
- * @property failuresSinceSuccess Consecutive non-successful runs since [lastSuccessAt] (0 when the
- *   most recent run succeeded).
+ * @property lastSuccessAt When the most recent successful run of every job finished, carried forward
+ *   across later failures and across runs of one job among several, which cannot tell whether the
+ *   jobs they left out still fail; `null` if no run of every job has ever succeeded.
+ * @property failuresSinceSuccess Non-successful runs since [lastSuccessAt]: 0 after a successful run
+ *   of every job, and left as it was by a successful run of one job among several.
  * @property lastStaleNotifiedAt When the staleness notification was last raised — measured as
  *   wall-clock time since [lastSuccessAt] — so it re-fires at most once per
  *   [cz.pizavo.omnisign.domain.model.config.SchedulerConfig.stalenessThresholdDays] while renewal
- *   stays stale; `null` when none is outstanding (including after a success resets it).
+ *   stays stale; `null` when none is outstanding (including after a successful run of every job
+ *   resets it).
  * @property runStartedAt When the run currently in flight began, or `null` when no run is under way.
  *   Written before the batch starts and cleared by the record it writes when it finishes, so a value
  *   that survives means that run never finished. This is the only way an interrupted run can be

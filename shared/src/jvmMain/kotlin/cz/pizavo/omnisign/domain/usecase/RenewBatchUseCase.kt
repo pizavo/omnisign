@@ -4,6 +4,8 @@ import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
 import cz.pizavo.omnisign.data.util.renewalGlobMatcher
@@ -41,7 +43,11 @@ import java.io.IOError
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemException
+import java.nio.file.FileSystemLoopException
+import java.nio.file.FileVisitOption
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.Path
@@ -52,11 +58,14 @@ import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.EnumSet
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
+import kotlin.io.path.readAttributes
 import kotlin.io.path.writeBytes
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -80,6 +89,24 @@ private val logger = KotlinLogging.logger {}
  * when [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel] read back out of the
  * produced bytes is below B-LTA. Overwriting an archive with a weaker document would not just lose
  * ground — the fresh timestamp resets the renewal clock, hiding the gap until it too ages.
+ *
+ * A renewed document replaces the original through [replaceFileContents], the writer the CLI and the
+ * desktop app save documents with. Where a new file can take the original's place with its owner,
+ * group and permissions, or on Windows its access control list and its hidden and system flags, the
+ * renewed bytes go into one and it is moved over the original in one step; where none can, as for a
+ * file with other names (hard links) or one whose owner the renewing account cannot give a new file,
+ * the original is written in place. A new file of the renewal's own would take the renewing account
+ * as its owner and be readable by it alone, locking out everyone else who reads the archive.
+ *
+ * A document that may not be written to is reported before the timestamp server is called
+ * ([documentWriteRefusal]), as the writer would refuse it after the timestamp had been paid for. Before
+ * that call too, the original is copied beside it ([writeBackup]), so that a copy that cannot be
+ * written costs no timestamp: as a backup the job keeps, or, in a job that keeps none, until the write
+ * has succeeded, since a write in place that fails part way or is killed would otherwise leave nothing
+ * to restore the document from. A renewal that ends before its write deletes the copy again, as the
+ * original is then as it was, whether the job keeps backups or not. When the write fails all the same,
+ * that copy is deleted again where the original still holds what it held before the write, and kept
+ * otherwise, whatever the writer threw ([settleFailedWrite]).
  *
  * An achieved level that could not be established at all counts as a failure too, for the same
  * reason [cz.pizavo.omnisign.domain.model.result.RenewalNeed] treats an unresolvable timestamp
@@ -187,7 +214,7 @@ class RenewBatchUseCase(
      *   [RenewBatchResult.configError] when the configuration could not be loaded, or `null` when the
      *   requested [jobName] does not exist. A completed run or a lock-skipped run additionally
      *   carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long without a
-     *   success.
+     *   successful run of every job.
      */
     suspend operator fun invoke(
         jobName: String? = null,
@@ -197,20 +224,20 @@ class RenewBatchUseCase(
             renewalLock.tryAcquire()
         } catch (e: Exception) {
             val result = RenewBatchResult(lockError = e.message ?: "the renewal lock could not be acquired")
-            recordRun(result, emitStaleness = false)
+            recordRun(BatchRun(result), emitStaleness = false)
             return result
         }
         if (lock == null) return RenewBatchResult(alreadyRunning = true, stalenessAlert = recordSkippedRun())
         return try {
             if (!dryRun) markRunStarted()
-            val result = runBatch(jobName, dryRun)
+            val run = runBatch(jobName, dryRun)
             when {
-                result == null -> {
+                run == null -> {
                     if (!dryRun) clearRunMarker()
                     null
                 }
-                dryRun -> result
-                else -> result.copy(stalenessAlert = recordRun(result, emitStaleness = result.configError == null))
+                dryRun -> run.result
+                else -> run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
             }
         } finally {
             lock.close()
@@ -308,10 +335,20 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Persist a [RenewalRunRecord] summarising [result], carrying the last-success timestamp forward
+     * Persist a [RenewalRunRecord] summarising [run], carrying the last-success timestamp forward
      * and counting consecutive failures since it. Never called for dry-runs or for runs skipped
      * because another run held the lock. A persistence failure is logged and otherwise ignored, so
      * status bookkeeping can never break a run.
+     *
+     * Only a successful run of every job is a success here. A run of one job among several
+     * ([BatchRun.partial]) is recorded as the last run, but when it succeeds it leaves
+     * [RenewalRunRecord.lastSuccessAt], [RenewalRunRecord.failuresSinceSuccess] and
+     * [RenewalRunRecord.lastStaleNotifiedAt] as they were, as it cannot tell whether the jobs it left
+     * out still fail; when it fails, it counts as a failure like any other run.
+     *
+     * The terminal documents the previous record holds that this run did not check
+     * ([BatchRun.assessedPaths]) are carried into the new one beside those the run found, so a
+     * document already reported is not announced again after a run that never looked at it.
      *
      * Writing this record also clears [RenewalRunRecord.runStartedAt]. An interrupted run never
      * reaches this point, so the marker [markRunStarted] set survives only when the run died.
@@ -323,14 +360,15 @@ class RenewBatchUseCase(
      * at most once per threshold window. Staleness is wall-clock time since [RenewalRunRecord.lastSuccessAt] —
      * including time the machine was off, since the renewal buffer expires in real time — yet a
      * powered-off machine never trips it, because staleness is only evaluated when a run actually
-     * executes and a successful run resets the clock. Lock-skipped runs evaluate it too, via
-     * [recordSkippedRun].
+     * executes and a successful run of every job resets the clock. Lock-skipped runs evaluate it too,
+     * via [recordSkippedRun].
      *
-     * @param result The run to record.
+     * @param run The run to record.
      * @param emitStaleness Whether to evaluate and return the staleness alert for this run.
      * @return A [StalenessAlert] when one should be shown for this run, otherwise `null`.
      */
-    private suspend fun recordRun(result: RenewBatchResult, emitStaleness: Boolean): StalenessAlert? {
+    private suspend fun recordRun(run: BatchRun, emitStaleness: Boolean): StalenessAlert? {
+        val result = run.result
         return try {
             val now = Clock.System.now()
             val previous = runRecordStore.load()
@@ -340,18 +378,26 @@ class RenewBatchUseCase(
                 else -> RenewalRunOutcome.SUCCESS
             }
             val succeeded = outcome == RenewalRunOutcome.SUCCESS
-            val lastSuccessAt = if (succeeded) now else previous?.lastSuccessAt
+            val advances = succeeded && !run.partial
+            val lastSuccessAt = if (advances) now else previous?.lastSuccessAt
             val previousNotifiedAt = previous?.lastStaleNotifiedAt
-            val staleAlert = if (!succeeded && emitStaleness) {
+            val staleAlert = if (!advances && emitStaleness) {
                 decideStaleness(now, lastSuccessAt, previousNotifiedAt)
             } else {
                 null
             }
             val nextNotifiedAt = when {
-                succeeded -> null
+                advances -> null
                 staleAlert != null -> now
                 else -> previousNotifiedAt
             }
+            val previousFailures = previous?.failuresSinceSuccess ?: 0
+            val failuresSinceSuccess = when {
+                advances -> 0
+                succeeded -> previousFailures
+                else -> previousFailures + 1
+            }
+            val carriedTerminal = previous?.unrecoverablePaths.orEmpty().filterNot { it in run.assessedPaths }
 
             val errorDetails = result.jobs.flatMap { job ->
                 job.files
@@ -376,13 +422,13 @@ class RenewBatchUseCase(
                     skipped = result.skipped,
                     errors = result.errors,
                     unrecoverable = result.unrecoverable,
-                    unrecoverablePaths = result.unrecoverablePaths,
+                    unrecoverablePaths = result.unrecoverablePaths + carriedTerminal,
                     failureReason = result.lockError ?: result.configError,
                     errorDetails = errorDetails,
                     warnings = warnings,
                     jobs = jobs,
                     lastSuccessAt = lastSuccessAt,
-                    failuresSinceSuccess = if (succeeded) 0 else (previous?.failuresSinceSuccess ?: 0) + 1,
+                    failuresSinceSuccess = failuresSinceSuccess,
                     lastStaleNotifiedAt = nextNotifiedAt,
                     runStartedAt = null,
                     consecutiveInterruptions = 0,
@@ -455,13 +501,16 @@ class RenewBatchUseCase(
 
     /**
      * Execute the configured renewal jobs while the [RenewalLock] is held; see [invoke] for the
-     * parameters and return value.
+     * parameters.
+     *
+     * @return The run's result, with what [recordRun] needs besides it, or `null` when the requested
+     *   job does not exist.
      */
-    private suspend fun runBatch(jobName: String?, dryRun: Boolean): RenewBatchResult? {
+    private suspend fun runBatch(jobName: String?, dryRun: Boolean): BatchRun? {
         val appConfig = configRepository.loadConfig().getOrElse { error ->
             val reason = error.message.removeSuffix(".") + error.details?.let { " ($it)" }.orEmpty()
             logger.error { "Renewal did not start — $reason" }
-            return RenewBatchResult(dryRun = dryRun, configError = reason)
+            return BatchRun(RenewBatchResult(dryRun = dryRun, configError = reason))
         }
 
         val jobsToRun = if (jobName != null) {
@@ -481,6 +530,7 @@ class RenewBatchUseCase(
             .getOrNull()
             .orEmpty()
         val terminalPaths = mutableListOf<String>()
+        val assessedPaths = mutableSetOf<String>()
         val jobResults = mutableListOf<RenewJobResult>()
 
         /**
@@ -543,6 +593,16 @@ class RenewBatchUseCase(
             var tsaSealsDueAt: Instant? = null
 
             /**
+             * The copy of the document being renewed that [processFile] made before calling the timestamp
+             * server ([writeBackup]), until it is about to write the renewed bytes; `null` otherwise. A
+             * renewal that ends before then leaves the original as it was, so the copy, which only
+             * repeats it, is deleted again when the document is done with, whether the job keeps backups
+             * or not: a document whose renewal keeps failing, as while the timestamp server cannot be
+             * reached, would otherwise gain a copy with every run.
+             */
+            var unwrittenCopy: File? = null
+
+            /**
              * Note the deadline of a seal the job's timestamp server has just issued, assessed as
              * [seal], when that seal was already due for renewal on arrival. Only the latest such
              * deadline is kept, so a document is passed over only when no seal seen so far would have
@@ -596,6 +656,7 @@ class RenewBatchUseCase(
                         )
                     },
                     ifRight = { assessment ->
+                        assessedPaths += path
                         when (assessment.need) {
                             RenewalNeed.NOT_NEEDED -> {
                                 totalSkipped++
@@ -682,7 +743,7 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        val writabilityError = probeDirectoryWritable(file)
+                        val writabilityError = documentWriteRefusal(file) ?: probeDirectoryWritable(file)
                         if (writabilityError != null) {
                             totalErrors++
                             jobErrors++
@@ -711,6 +772,29 @@ class RenewBatchUseCase(
                             )
                             return@fold
                         }
+
+                        val originalCopy = runCatching { writeBackup(file, inputBytes) }.getOrElse { copyError ->
+                            totalErrors++
+                            jobErrors++
+                            val cause = if (job.backupRetention > 0) {
+                                "backup failed: ${copyError.message}"
+                            } else {
+                                "could not copy the original to restore it from, should the write fail: " +
+                                    "${copyError.message}"
+                            }
+                            val reason = "$cause; the timestamp server was not called and the original was left " +
+                                "unchanged"
+                            logFileError(job.logFile, path, reason)
+                            fileStatuses.add(
+                                RenewFileStatus(
+                                    path = path,
+                                    status = RenewFileStatus.Status.ERROR,
+                                    message = reason.replaceFirstChar { it.uppercaseChar() },
+                                )
+                            )
+                            return@fold
+                        }
+                        unwrittenCopy = originalCopy
 
                         extendDocumentUseCase(
                             ArchivingParameters(
@@ -831,39 +915,31 @@ class RenewBatchUseCase(
                                 val newSeal = sealed?.assessment
                                     ?: renewedAssessment.takeIf { targetLevel == SignatureLevel.PADES_BASELINE_LTA }
                                 val bornDue = newSeal?.let { bornDueWarning(it, tsaUrl, job.renewalBufferDays) }
-                                if (job.backupRetention > 0) {
-                                    val backupError = runCatching { writeBackup(file, inputBytes) }.exceptionOrNull()
-                                    if (backupError != null) {
-                                        totalErrors++
-                                        jobErrors++
-                                        logFileError(job.logFile, path, "backup failed: ${backupError.message}")
-                                        fileStatuses.add(
-                                            RenewFileStatus(
-                                                path = path,
-                                                status = RenewFileStatus.Status.ERROR,
-                                                message = "Backup failed: ${backupError.message}",
-                                            )
-                                        )
-                                        return@fold
-                                    }
-                                }
-                                val writeError = runCatching { writeAtomically(file, finalBytes) }.exceptionOrNull()
+                                unwrittenCopy = null
+                                val writeError = runCatching { replaceFileContents(file.toPath(), finalBytes) }
+                                    .exceptionOrNull()
                                 if (writeError != null) {
                                     totalErrors++
                                     jobErrors++
-                                    logFileError(job.logFile, path, "renewal failed: ${writeError.message}")
+                                    val reason = settleFailedWrite(
+                                        file, writeError, originalCopy, inputBytes, job.backupRetention,
+                                    )
+                                    logFileError(job.logFile, path, reason)
                                     fileStatuses.add(
                                         RenewFileStatus(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
-                                            message = writeError.message,
+                                            message = reason,
                                         )
                                     )
                                     return@fold
                                 }
                                 if (job.backupRetention > 0) {
-                                    runCatching { pruneBackups(file, job.backupRetention) }
+                                    runCatching { pruneBackups(file, job.backupRetention, originalCopy) }
                                         .onFailure { logger.warn(it) { "Could not prune old backups for $path" } }
+                                } else {
+                                    runCatching { originalCopy.toPath().deleteIfExists() }
+                                        .onFailure { logger.warn(it) { "Could not delete the copy $originalCopy" } }
                                 }
                                 totalRenewed++
                                 jobRenewed++
@@ -916,6 +992,12 @@ class RenewBatchUseCase(
                             message = reason,
                         )
                     )
+                } finally {
+                    unwrittenCopy?.let { copy ->
+                        runCatching { copy.toPath().deleteIfExists() }
+                            .onFailure { logger.warn(it) { "Could not delete the copy $copy" } }
+                    }
+                    unwrittenCopy = null
                 }
             }
 
@@ -932,15 +1014,19 @@ class RenewBatchUseCase(
             )
         }
 
-        return RenewBatchResult(
-            checked = totalChecked,
-            renewed = totalRenewed,
-            skipped = totalSkipped,
-            errors = totalErrors,
-            unrecoverable = totalUnrecoverable,
-            unrecoverablePaths = terminalPaths,
-            dryRun = dryRun,
-            jobs = jobResults,
+        return BatchRun(
+            result = RenewBatchResult(
+                checked = totalChecked,
+                renewed = totalRenewed,
+                skipped = totalSkipped,
+                errors = totalErrors,
+                unrecoverable = totalUnrecoverable,
+                unrecoverablePaths = terminalPaths,
+                dryRun = dryRun,
+                jobs = jobResults,
+            ),
+            assessedPaths = assessedPaths,
+            partial = jobsToRun.size < appConfig.renewalJobs.size,
         )
     }
 
@@ -1086,6 +1172,15 @@ class RenewBatchUseCase(
      * renewing. Each skipped path is logged to the application log and appended to [logFile] when
      * one is configured, so the gap is never silent.
      *
+     * The walk follows symbolic links, to folders and to files, so that a root that is a link, and an
+     * archive put together from links, are searched through them, and a document reached by two paths
+     * is taken once where the file system tells files apart ([fileIdentity]). It follows each link
+     * where it comes to one, and the links below it from there on, rather than following links
+     * throughout: to find loops, Java then compares every folder with each folder above it, which on
+     * Windows, where files have no key to compare, means opening both, a cost that a large archive on
+     * a network share would pay with every run. A link that leads back to a folder the search is
+     * already in, or whose target is gone, is logged and skipped like an unreadable folder.
+     *
      * What a pattern cannot reach at all is reported instead, as an error row in
      * [ResolvedGlobs.unreachable]: a root that does not exist or is not a directory, which is how a
      * share that went offline or a renamed folder looks; a root that cannot be read; a walk that
@@ -1107,7 +1202,7 @@ class RenewBatchUseCase(
      *   pattern that could not be parsed.
      */
     internal fun resolveGlobs(globs: List<String>, logFile: String? = null): Either<String, ResolvedGlobs> {
-        val seen = LinkedHashSet<String>()
+        val seen = LinkedHashSet<Any>()
         val results = mutableListOf<File>()
         val unreachable = mutableListOf<RenewFileStatus>()
 
@@ -1123,9 +1218,10 @@ class RenewBatchUseCase(
                         null,
                         logFile,
                     )
-                } else if (seen.add(file.absolutePath)) {
-                    results.add(file)
+                    continue
                 }
+                val attributes = runCatching { file.toPath().readAttributes<BasicFileAttributes>() }.getOrNull()
+                if (seen.add(fileIdentity(file.toPath(), attributes))) results.add(file)
                 continue
             }
 
@@ -1154,14 +1250,16 @@ class RenewBatchUseCase(
                 return malformedGlob(glob, "'$tail' is not a valid glob pattern", e, logFile)
             }
 
-            val matched = mutableListOf<Path>()
+            val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
             try {
                 Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                        if (attrs.isRegularFile && matcher.matches(rootPath.relativize(file))) {
+                        if (attrs.isSymbolicLink) {
+                            followLink(file)
+                        } else if (attrs.isRegularFile && matcher.matches(rootPath.relativize(file))) {
                             if (file.fileName.toString().endsWith(".pdf", ignoreCase = true)) {
-                                matched.add(file)
+                                matched.add(file to fileIdentity(file, attrs))
                             } else {
                                 nonPdfCount++
                             }
@@ -1169,17 +1267,37 @@ class RenewBatchUseCase(
                         return FileVisitResult.CONTINUE
                     }
 
+                    /**
+                     * Follow the symbolic [link] the walk has come to: search the folder it names, following
+                     * the links in it too, or take the file it names as if it stood where [link] does. A
+                     * link whose target is gone is logged and skipped.
+                     */
+                    private fun followLink(link: Path) {
+                        val target = try {
+                            link.readAttributes<BasicFileAttributes>()
+                        } catch (e: IOException) {
+                            logSkippedLink(link, "what it points to does not exist or cannot be reached", e, logFile)
+                            return
+                        }
+                        if (target.isDirectory) {
+                            Files.walkFileTree(link, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, this)
+                        } else {
+                            visitFile(link, target)
+                        }
+                    }
+
                     override fun visitFileFailed(file: Path, exc: IOException): FileVisitResult {
-                        if (file == rootPath) {
-                            unreachable += unreachableGlobPath(
+                        when {
+                            file == rootPath -> unreachable += unreachableGlobPath(
                                 rootPath.toString(),
                                 "the folder cannot be read",
                                 "renewal glob '$glob' checked none of its documents",
                                 exc,
                                 logFile,
                             )
-                        } else {
-                            logSkippedGlobPath(file, exc, logFile)
+                            exc is FileSystemLoopException ->
+                                logSkippedLink(file, "it leads back to a folder the search is already in", exc, logFile)
+                            else -> logSkippedGlobPath(file, exc, logFile)
                         }
                         return FileVisitResult.CONTINUE
                     }
@@ -1193,9 +1311,8 @@ class RenewBatchUseCase(
                     logFile,
                 )
             }
-            matched.sorted().forEach { path ->
-                val abs = path.toAbsolutePath().normalize().toString()
-                if (seen.add(abs)) results.add(path.toFile())
+            matched.sortedBy { it.first }.forEach { (path, identity) ->
+                if (seen.add(identity)) results.add(path.toFile())
             }
             if (nonPdfCount > 0) {
                 logger.info { "Renewal glob '$glob' matched $nonPdfCount non-PDF file(s); renewal handles PDFs only, ignoring them" }
@@ -1237,6 +1354,32 @@ class RenewBatchUseCase(
     }
 
     /**
+     * Log a symbolic link a glob walk could not follow — once to the application log and, when
+     * configured, to the job's [logFile] — so a document behind it is never silently left out.
+     *
+     * @param link The link that was skipped.
+     * @param problem Why it could not be followed.
+     * @param cause What the file system raised; its type is named in the job's log.
+     * @param logFile The job's optional audit-log file path.
+     */
+    private fun logSkippedLink(link: Path, problem: String, cause: IOException, logFile: String?) {
+        logger.warn(cause) { "Renewal skipped the link $link — $problem" }
+        appendLog(logFile, "[WARN] skipped link: $link — $problem (${cause::class.simpleName})")
+    }
+
+    /**
+     * What tells the file at [path] apart from every other file, so that a document a job reaches by
+     * two paths, through a symbolic link and directly, is checked once: the key the file system gives
+     * the file in [attributes], as Linux and macOS do, or else [path] made absolute, as on Windows,
+     * where files have no such key.
+     *
+     * @param path The path the glob reached the file by.
+     * @param attributes The file's attributes, read through any links, or `null` when they could not be.
+     */
+    private fun fileIdentity(path: Path, attributes: BasicFileAttributes?): Any =
+        attributes?.fileKey() ?: path.toAbsolutePath().normalize().toString()
+
+    /**
      * Report [path], a folder or file a renewal glob names, as out of reach: log it to the
      * application log and to the job's [logFile], and return the error row that counts it against
      * the job, so a job that could not look at its documents never lets the run report success.
@@ -1262,18 +1405,22 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Atomically replace [target]'s contents with [bytes].
+     * Atomically replace [target]'s contents with [bytes], as [writeBackup] writes a backup.
      *
      * The bytes are written and flushed to a temporary file in [target]'s own directory and
      * then moved over [target] with [StandardCopyOption.ATOMIC_MOVE]. The existing file is never
      * truncated in place, so an interrupted run — a crash, a kill, power loss, or a full disk —
-     * can never leave a half-written or empty file where a valid archive used to be: a reader
-     * sees either the original document or the fully renewed one. The temporary file shares the
-     * target's directory so the move stays on one filesystem (a cross-device move cannot be
+     * can never leave a half-written or empty file under [target]'s name. The temporary file shares
+     * the target's directory so the move stays on one filesystem (a cross-device move cannot be
      * atomic) and is removed again if any step fails.
      *
+     * The file it leaves belongs to the renewing account and is readable and writable by it alone,
+     * as a new temporary file is, which keeps a backup of a confidential document from reaching
+     * anyone else. A renewed document is written through [replaceFileContents] instead, which keeps
+     * the original's owner, group and permissions.
+     *
      * @param target The file whose contents are replaced.
-     * @param bytes The complete renewed document.
+     * @param bytes The complete contents.
      */
     internal fun writeAtomically(target: File, bytes: ByteArray) {
         val targetPath = target.toPath()
@@ -1300,14 +1447,17 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Write a timestamped backup of [originalBytes] beside [file] as `<name>.<utc>.bak`, so a bad
-     * renewal can be rolled back. The name embeds a UTC instant in basic ISO form (no `:`, so it is
-     * a valid filename on Windows). Written via [writeAtomically], so the backup is always complete
-     * or absent.
+     * Write a timestamped copy of [originalBytes] beside [file] as `<name>.<utc>.bak` before the timestamp
+     * server is called for it, so that a copy that cannot be written, as on a full disk, costs no
+     * timestamp, and a renewal can be rolled back: a backup the job keeps, or, in a job that keeps none, a
+     * copy deleted once the write has succeeded, as a write in place that fails part way or is killed
+     * would otherwise leave nothing to restore the document from. The name embeds a UTC instant in basic
+     * ISO form (no `:`, so it is a valid filename on Windows). Written via [writeAtomically], so the copy
+     * is always complete or absent.
      *
      * @param file The document about to be renewed.
      * @param originalBytes The pre-renewal content to preserve.
-     * @return The backup file that was written.
+     * @return The copy that was written.
      */
     internal fun writeBackup(file: File, originalBytes: ByteArray): File {
         val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toJavaInstant())
@@ -1317,20 +1467,26 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Delete the oldest timestamped backups of [file], keeping only the newest [retention]. Only the
-     * backups this class writes — named `<file.name>.<utc-timestamp>.bak` — are considered, so an
-     * unrelated `.bak` file is never touched; basic-ISO timestamps sort chronologically by name.
+     * Delete the oldest timestamped backups of [file], keeping [fresh], the backup this renewal has just
+     * made, and the newest others up to [retention] in all. [fresh] is kept whatever its name: after the
+     * clock has gone back, an older backup may bear a later instant, and keeping the newest names alone
+     * would delete the backup of what the document held just before it was renewed. Only the backups
+     * this class writes — named `<file.name>.<utc-timestamp>.bak` — are considered, so an unrelated
+     * `.bak` file is never touched; basic-ISO timestamps sort chronologically by name.
      *
      * @param file The renewed document whose sibling backups should be pruned.
-     * @param retention The number of newest backups to keep.
+     * @param retention The number of backups to keep, [fresh] among them; at least 1.
+     * @param fresh The backup this renewal made ([writeBackup]).
      */
-    internal fun pruneBackups(file: File, retention: Int) {
+    internal fun pruneBackups(file: File, retention: Int, fresh: File) {
         val pattern = Regex("^${Regex.escape(file.name)}\\.\\d{8}T\\d{6}Z\\.bak$")
-        val backups = file.absoluteFile.parentFile
-            ?.listFiles { candidate -> candidate.isFile && pattern.matches(candidate.name) }
+        val others = file.absoluteFile.parentFile
+            ?.listFiles { candidate ->
+                candidate.isFile && candidate.name != fresh.name && pattern.matches(candidate.name)
+            }
             ?.sortedBy { it.name }
             ?: return
-        backups.dropLast(retention).forEach { it.delete() }
+        others.dropLast(retention - 1).forEach { it.delete() }
     }
 
     /**
@@ -1357,6 +1513,93 @@ class RenewBatchUseCase(
                     .onFailure { logger.warn(it) { "Could not delete writability-probe file $p" } }
             }
         }
+    }
+
+    /**
+     * Say why [file], a document due for renewal, may not be written to, before the expensive timestamp
+     * call: it is read-only, as the read-only attribute makes a file on Windows, or this account may not
+     * write to it. [replaceFileContents] refuses such a file, so without this check every run would pay
+     * for a timestamp it cannot keep for as long as the document stays so.
+     *
+     * @param file The document about to be renewed.
+     * @return `null` when [file] may be written to, or a human-readable reason it may not.
+     */
+    private fun documentWriteRefusal(file: File): String? =
+        if (file.toPath().isWritable()) {
+            null
+        } else {
+            "the document is read-only, or this account may not write to it, so the timestamp server " +
+                "was not called; the original was left unchanged"
+        }
+
+    /**
+     * Settle a renewal whose bytes could not replace [file], and say why. The [originalCopy] written of
+     * [file] just before is deleted again only when [file] still holds [originalBytes]: it then only
+     * repeats the original, and a document that cannot be written to would otherwise gain a copy with
+     * every run. Otherwise [file] may be incomplete, so the copy to restore it from is kept and named: a
+     * write in place that failed part way says so ([IncompleteWriteException]), but what the writer does
+     * not wrap, such as an [OutOfMemoryError] after the file was cut, can leave it incomplete as well, so
+     * the type of the failure alone cannot tell that [file] is unchanged. The copy is a backup the job
+     * keeps, or, in a job that keeps no backups, the one copy there is. No backup is pruned after a
+     * failed write, so that none of those that may be needed, the copy least of all, is deleted.
+     *
+     * @param file The document that was being renewed.
+     * @param error What [replaceFileContents] threw.
+     * @param originalCopy The copy of [file] written before the write ([writeBackup]).
+     * @param originalBytes What [file] held before the write.
+     * @param retention How many backups of each document the job keeps.
+     * @return Why the document was not renewed and what became of it, for the job's log and its row.
+     */
+    private fun settleFailedWrite(
+        file: File,
+        error: Throwable,
+        originalCopy: File,
+        originalBytes: ByteArray,
+        retention: Int,
+    ): String {
+        val reason = writeFailureReason(error)
+        if (file.holds(originalBytes)) {
+            runCatching { originalCopy.toPath().deleteIfExists() }
+                .onFailure { logger.warn(it) { "Could not delete $originalCopy, a copy of an unchanged document" } }
+            return "the renewed document could not replace the original: $reason; the original was left unchanged"
+        }
+        val restore = if (retention > 0) {
+            "restore it from its backup ${originalCopy.name}"
+        } else {
+            "restore it from ${originalCopy.name}, the copy of it made before the write"
+        }
+        val damage = if (error is IncompleteWriteException) {
+            "the renewed document was being written over the original in place and the write failed part " +
+                "way: $reason, so the original may be incomplete"
+        } else {
+            "the renewed document could not replace the original: $reason, and the original may have been changed"
+        }
+        return "$damage; $restore"
+    }
+
+    /**
+     * Whether this file can be read and holds exactly [bytes], the sign [settleFailedWrite] takes that a
+     * failed write left it as it was.
+     */
+    private fun File.holds(bytes: ByteArray): Boolean =
+        runCatching { readBytes().contentEquals(bytes) }.getOrDefault(false)
+
+    /**
+     * Why writing a renewed document failed, as the CLI words a failed write: the reason the file system
+     * gave, or, for a failure it gives none for, what the type of the exception tells, and then that
+     * type, which the bare message of a failed move, the two paths it moved between, leaves out.
+     *
+     * @param error What [replaceFileContents] threw; of an [IncompleteWriteException], the failure
+     *   inside it.
+     */
+    private fun writeFailureReason(error: Throwable): String {
+        val failure = (error as? IncompleteWriteException)?.failure ?: error
+        val reason = (failure as? FileSystemException)?.reason ?: when (failure) {
+            is AccessDeniedException -> "this account may not replace it, or a program has it open"
+            is FileSystemException -> "the file system refused the change"
+            else -> failure.message ?: "an input or output error occurred"
+        }
+        return "$reason (${failure::class.simpleName})"
     }
 
     /**
@@ -1607,6 +1850,22 @@ class RenewBatchUseCase(
     internal data class ResolvedGlobs(
         val files: List<File>,
         val unreachable: List<RenewFileStatus>,
+    )
+
+    /**
+     * What a run of [runBatch] did, as [recordRun] needs it to write the run record.
+     *
+     * @property result What the run reports to its caller.
+     * @property assessedPaths The documents whose renewal check answered in this run. A terminal
+     *   document reported before that is not among them was not looked at, by a run of another job, a
+     *   job that could not run or a run that could not start, so it stays in the record.
+     * @property partial `true` when the run left configured jobs out, as a run of one job among
+     *   several does: its success says nothing about the jobs it did not run.
+     */
+    private data class BatchRun(
+        val result: RenewBatchResult,
+        val assessedPaths: Set<String> = emptySet(),
+        val partial: Boolean = false,
     )
 
     companion object {

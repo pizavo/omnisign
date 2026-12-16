@@ -3,6 +3,9 @@ package cz.pizavo.omnisign.domain.usecase
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.WriteRefusedException
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -18,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.model.result.RenewalNeed
@@ -49,12 +53,30 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.spyk
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.io.File
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.FileSystemException
 import java.nio.file.FileSystems
+import java.nio.file.attribute.DosFileAttributeView
+import java.nio.file.attribute.DosFileAttributes
+import java.nio.file.attribute.PosixFilePermissions
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.io.path.createLinkPointingTo
+import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.deleteIfExists
+import kotlin.io.path.fileAttributesView
+import kotlin.io.path.fileStore
+import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.isSymbolicLink
+import kotlin.io.path.readAttributes
+import kotlin.io.path.readText
+import kotlin.io.path.setPosixFilePermissions
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -76,6 +98,16 @@ class RenewBatchUseCaseTest : FunSpec({
     } else {
         null
     }
+    val posix = "posix" in FileSystems.getDefault().supportedFileAttributeViews()
+    val dos = !posix && tmpDir.toPath().fileStore().supportsFileAttributeView(DosFileAttributeView::class.java)
+    val links = try {
+        File(tmpDir, "probe-link").toPath().createSymbolicLinkPointingTo(File(tmpDir, "probe-target").toPath())
+        true
+    } catch (_: IOException) {
+        false
+    } catch (_: UnsupportedOperationException) {
+        false
+    }
     val archivingRepository: ArchivingRepository = mockk()
     val configRepository: ConfigRepository = mockk()
 
@@ -84,6 +116,7 @@ class RenewBatchUseCaseTest : FunSpec({
     val grantingLock: RenewalLock = mockk { every { tryAcquire() } returns AutoCloseable {} }
     val runRecordStore: RenewalRunRecordStore = mockk(relaxed = true)
     val configFile = "/home/user/.config/omnisign/config.json"
+    val fileReplacement = "cz.pizavo.omnisign.data.file.FileReplacementKt"
 
     beforeTest {
         clearMocks(archivingRepository, configRepository, runRecordStore)
@@ -104,9 +137,28 @@ class RenewBatchUseCaseTest : FunSpec({
     )
     val baseConfig = AppConfig(global = baseGlobal)
 
+    /** The use case under test, reading [appConfig] as the configuration and the shared mocks for the rest. */
     fun useCaseWith(appConfig: AppConfig): RenewBatchUseCase {
         coEvery { configRepository.getCurrentConfig() } returns appConfig
         return RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore)
+    }
+
+    /** Have the archive find [file] due for a re-timestamp, which turns it into a B-LTA document holding [renewed]. */
+    fun dueForRenewal(file: File, renewed: String = "RENEWED") {
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } returns ArchivingResult(
+            outputBytes = renewed.toByteArray(),
+            outputName = file.name,
+            newSignatureLevel = "PAdES-BASELINE-LTA",
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+    }
+
+    /** Run the one job `j` over the PDFs in [dir], keeping [backups] backups of each, and return its result. */
+    suspend fun renewIn(dir: File, backups: Int = 0): RenewBatchResult {
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = backups)
+        return useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
     }
 
     test("returns null when requested job name does not exist") {
@@ -1194,6 +1246,101 @@ class RenewBatchUseCaseTest : FunSpec({
             listOf("report 1.pdf")
     }
 
+    test("resolveGlobs searches the folder that the folder of a glob is a symbolic link to").config(
+        enabledIf = { links },
+    ) {
+        val target = subDir("linked-root-target")
+        File(target, "doc.pdf").createNewFile()
+        val root = File(subDir("linked-root"), "archive").toPath().createSymbolicLinkPointingTo(target.toPath())
+        val glob = root.toString().replace('\\', '/') + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly
+            listOf(root.resolve("doc.pdf").toFile())
+    }
+
+    test("resolveGlobs follows a symbolic link to a folder below the folder it searches").config(
+        enabledIf = { links },
+    ) {
+        val root = subDir("linked-folder")
+        val elsewhere = subDir("linked-folder-target")
+        File(elsewhere, "doc.pdf").createNewFile()
+        val link = File(root, "more").toPath().createSymbolicLinkPointingTo(elsewhere.toPath())
+        val glob = root.absolutePath.replace('\\', '/') + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly
+            listOf(link.resolve("doc.pdf").toFile())
+    }
+
+    test("resolveGlobs takes a PDF that a symbolic link stands for").config(enabledIf = { links }) {
+        val root = subDir("linked-file")
+        val target = File(subDir("linked-file-target"), "original.pdf").also { it.createNewFile() }
+        val link = File(root, "doc.pdf").toPath().createSymbolicLinkPointingTo(target.toPath())
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(globDir(root))).shouldBeRight().files shouldContainExactly
+            listOf(link.toFile())
+    }
+
+    test("resolveGlobs takes a document it reaches both directly and through a symbolic link once").config(
+        enabledIf = { links && posix },
+    ) {
+        val root = subDir("linked-twice")
+        val doc = File(root, "a/doc.pdf").also { it.parentFile.mkdirs() }.also { it.createNewFile() }
+        File(root, "b").toPath().createSymbolicLinkPointingTo(File(root, "a").toPath())
+        val glob = root.absolutePath + "/**/*.pdf"
+
+        useCaseWith(baseConfig).resolveGlobs(listOf(glob)).shouldBeRight().files shouldContainExactly listOf(doc)
+        useCaseWith(baseConfig).resolveGlobs(listOf(doc.absolutePath, globDir(File(root, "b"))))
+            .shouldBeRight().files shouldContainExactly listOf(doc)
+    }
+
+    test("resolveGlobs logs a symbolic link that leads back to a folder above it and searches that folder once")
+        .config(enabledIf = { links && posix }) {
+            val root = subDir("linked-loop")
+            val doc = File(root, "doc.pdf").also { it.createNewFile() }
+            val loop = File(root, "sub").also { it.mkdirs() }.toPath().resolve("loop")
+                .createSymbolicLinkPointingTo(root.toPath())
+            val log = File(tmpDir, "linked-loop.log")
+            val glob = root.absolutePath + "/**/*.pdf"
+
+            val resolved = try {
+                useCaseWith(baseConfig).resolveGlobs(listOf(glob), log.absolutePath).shouldBeRight()
+            } finally {
+                loop.deleteIfExists()
+            }
+
+            resolved.files shouldContainExactly listOf(doc)
+            resolved.unreachable.shouldBeEmpty()
+            log.readText() shouldContain "[WARN] skipped link: ${loop.resolve("sub").resolve("loop")} — it leads " +
+                "back to a folder the search is already in (FileSystemLoopException)"
+        }
+
+    test("resolveGlobs logs a symbolic link whose target is gone").config(enabledIf = { links }) {
+        val root = subDir("linked-gone")
+        val link = File(root, "doc.pdf").toPath().createSymbolicLinkPointingTo(File(root, "missing.pdf").toPath())
+        val log = File(tmpDir, "linked-gone.log")
+
+        val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(globDir(root)), log.absolutePath).shouldBeRight()
+
+        resolved.files.shouldBeEmpty()
+        resolved.unreachable.shouldBeEmpty()
+        log.readText() shouldContain
+            "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
+    }
+
+    test("a document reached through a symbolic link is renewed, and the link is kept").config(
+        enabledIf = { links },
+    ) {
+        val dir = subDir("renew-through-link")
+        val target = File(subDir("renew-through-link-target"), "original.pdf").apply { writeText("ORIGINAL") }
+        val link = File(dir, "doc.pdf").toPath().createSymbolicLinkPointingTo(target.toPath())
+        dueForRenewal(link.toFile())
+
+        renewIn(dir).renewed shouldBe 1
+
+        link.isSymbolicLink() shouldBe true
+        target.readText() shouldBe "RENEWED"
+    }
+
     test("probeDirectoryWritable returns null and leaves no probe file for a writable directory") {
         val dir = subDir("probe-ok")
         val target = File(dir, "doc.pdf")
@@ -1248,6 +1395,44 @@ class RenewBatchUseCaseTest : FunSpec({
 
         sentinel.readText() shouldBe "ORIGINAL"
         dir.listFiles { f -> f.isFile }!!.toList().shouldBeEmpty()
+    }
+
+    test("a renewed document keeps its POSIX permissions, rather than becoming readable by the renewing account alone")
+        .config(enabledIf = { posix }) {
+            val dir = subDir("keep-permissions")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            file.toPath().setPosixFilePermissions(PosixFilePermissions.fromString("rw-r-----"))
+            dueForRenewal(file)
+
+            renewIn(dir).renewed shouldBe 1
+
+            file.readText() shouldBe "RENEWED"
+            PosixFilePermissions.toString(file.toPath().getPosixFilePermissions()) shouldBe "rw-r-----"
+        }
+
+    test("a renewed document keeps the hidden flag Windows sets on it").config(enabledIf = { dos }) {
+        val dir = subDir("keep-hidden")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        file.toPath().fileAttributesView<DosFileAttributeView>().setHidden(true)
+        dueForRenewal(file)
+
+        renewIn(dir).renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        file.toPath().readAttributes<DosFileAttributes>().isHidden shouldBe true
+    }
+
+    test("a renewed document with other names (hard links) is renewed under each of them") {
+        val dir = subDir("keep-hard-link")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val elsewhere = File(subDir("keep-hard-link-elsewhere"), "copy.pdf").toPath()
+            .createLinkPointingTo(file.toPath())
+        dueForRenewal(file)
+
+        renewIn(dir).renewed shouldBe 1
+
+        file.readText() shouldBe "RENEWED"
+        elsewhere.readText() shouldBe "RENEWED"
     }
 
     test("returns an alreadyRunning result and does no work when the lock is held") {
@@ -1360,7 +1545,7 @@ class RenewBatchUseCaseTest : FunSpec({
         backups.first().readText() shouldBe "ORIGINAL"
     }
 
-    test("writes no backup when backupRetention is zero") {
+    test("keeps no backup when backupRetention is zero") {
         val dir = subDir("backup-off")
         val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
         coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
@@ -1375,6 +1560,100 @@ class RenewBatchUseCaseTest : FunSpec({
         dir.listFiles { f -> f.name.endsWith(".bak") }!!.toList().shouldBeEmpty()
     }
 
+    test("a job that keeps no backups copies the original until it is renewed, and leaves older backups alone") {
+        val dir = subDir("transient-copy")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = File(dir, "doc.pdf.20200101T000000Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+        val copiesDuringWrite = mutableListOf<String>()
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                dir.listFiles { f -> f.name.endsWith(".bak") && f.name != older.name }!!
+                    .mapTo(copiesDuringWrite) { it.readText() }
+                callOriginal()
+            }
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.renewed shouldBe 1
+        copiesDuringWrite shouldContainExactly listOf("ORIGINAL")
+        file.readText() shouldBe "RENEWED"
+        older.readText() shouldBe "OLDER"
+        dir.list()!!.sorted() shouldContainExactly listOf("doc.pdf", older.name)
+    }
+
+    test("a renewal whose backup cannot be written calls no timestamp server and leaves the original as it was") {
+        val dir = subDir("backup-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val log = File(subDir("backup-refused-log"), "job.log")
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 3, logFile = log.absolutePath)
+        val uc = spyk(useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job))))
+        every { uc.writeBackup(any(), any()) } throws IOException("No space left on device")
+
+        val result = uc().shouldNotBeNull()
+
+        val reason = "backup failed: No space left on device; the timestamp server was not called and the " +
+            "original was left unchanged"
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 1
+        result.renewed shouldBe 0
+        result.jobs.single().errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe reason.replaceFirstChar { it.uppercaseChar() }
+        log.readText() shouldContain "[ERROR] ${file.absolutePath} — $reason"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a job that keeps no backups calls no timestamp server for a document it cannot copy first") {
+        val dir = subDir("copy-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        val uc = spyk(useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job))))
+        every { uc.writeBackup(any(), any()) } throws IOException("No space left on device")
+
+        val result = uc().shouldNotBeNull()
+
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 1
+        result.renewed shouldBe 0
+        result.jobs.single().files.single().message shouldBe "Could not copy the original to restore it from, " +
+            "should the write fail: No space left on device; the timestamp server was not called and the " +
+            "original was left unchanged"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a renewal that ends before its write deletes its copy, whether the job keeps backups or not") {
+        listOf(0, 3).forEach { backups ->
+            val dir = subDir("ends-before-write-$backups")
+            val refused = File(dir, "refused.pdf").apply { writeText("ORIGINAL") }
+            val thrown = File(dir, "thrown.pdf").apply { writeText("ORIGINAL") }
+            val copiesDuringCall = mutableListOf<String>()
+            listOf(refused, thrown).forEach { dueForRenewal(it) }
+            coEvery { archivingRepository.extendDocument(match { it.inputName == refused.name }) } coAnswers {
+                dir.listFiles { f -> f.name.endsWith(".bak") }!!.mapTo(copiesDuringCall) { it.readText() }
+                ArchivingError.TimestampFailed(
+                    text = LocalizableText.Literal("Timestamp server could not be reached."),
+                    kind = TimestampFailureKind.UNREACHABLE,
+                ).left()
+            }
+            coEvery { archivingRepository.extendDocument(match { it.inputName == thrown.name }) } throws
+                IllegalStateException("The archive is not available")
+
+            val result = renewIn(dir, backups)
+
+            result.errors shouldBe 2
+            copiesDuringCall shouldContainExactly listOf("ORIGINAL")
+            dir.list()!!.sorted() shouldContainExactly listOf("refused.pdf", "thrown.pdf")
+        }
+    }
+
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
         val dir = subDir("backup-prune")
         val file = File(dir, "doc.pdf").apply { writeText("live") }
@@ -1384,7 +1663,7 @@ class RenewBatchUseCaseTest : FunSpec({
         File(dir, "doc.pdf.bak").writeText("unrelated manual backup")
 
         val uc = useCaseWith(baseConfig)
-        uc.pruneBackups(file, 2)
+        uc.pruneBackups(file, 2, File(dir, "doc.pdf.20230101T000000Z.bak"))
 
         val remaining = dir.listFiles { f -> f.name.endsWith(".bak") }!!.map { it.name }.sorted()
         remaining shouldContainExactly listOf(
@@ -1392,6 +1671,233 @@ class RenewBatchUseCaseTest : FunSpec({
             "doc.pdf.20230101T000000Z.bak",
             "doc.pdf.bak",
         )
+    }
+
+    test("pruning after a renewal keeps the backup it has just made, though an older one bears a later time") {
+        val dir = subDir("prune-clock-back")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val later = File(dir, "doc.pdf.29991231T235959Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+
+        val result = renewIn(dir, backups = 1)
+
+        result.renewed shouldBe 1
+        dir.listFiles { f -> f.name.endsWith(".bak") }!!.single().readText() shouldBe "ORIGINAL"
+        later.exists() shouldBe false
+    }
+
+    test("a read-only document is reported before the timestamp server is called, and gains no backup").config(
+        enabledIf = { System.getProperty("user.name") != "root" },
+    ) {
+        val dir = subDir("read-only")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        file.setWritable(false)
+
+        val result = try {
+            renewIn(dir, backups = 3)
+        } finally {
+            file.setWritable(true)
+        }
+
+        coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the document is read-only, or this account may " +
+            "not write to it, so the timestamp server was not called; the original was left unchanged"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a renewed document that cannot replace the original leaves no backup behind, and the error says why") {
+        val dir = subDir("replace-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val log = File(subDir("replace-refused-log"), "job.log")
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 3, logFile = log.absolutePath)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws
+                AccessDeniedException(File(dir, ".omnisign-1.tmp").path, file.path, null)
+            useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val reason = "the renewed document could not replace the original: this account may not replace it, " +
+            "or a program has it open (AccessDeniedException); the original was left unchanged"
+        result.errors shouldBe 1
+        result.jobs.single().errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe reason
+        log.readText() shouldContain "[ERROR] ${file.absolutePath} — $reason"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("the error of a renewed document that cannot replace the original names the reason and its type") {
+        val dir = subDir("replace-reasons")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        val reasons = listOf(
+            WriteRefusedException(file.toPath(), WriteRefusedException.Refusal.READ_ONLY) to
+                "it is read-only (WriteRefusedException)",
+            FileSystemException(file.path) to "the file system refused the change (FileSystemException)",
+            IOException("Input/output error") to "Input/output error (IOException)",
+            IOException() to "an input or output error occurred (IOException)",
+        )
+
+        mockkStatic(fileReplacement)
+        try {
+            reasons.forEach { (failure, reason) ->
+                every { replaceFileContents(any(), any()) } throws failure
+                renewIn(dir).jobs.single().files.single().message shouldBe
+                    "the renewed document could not replace the original: $reason; the original was left unchanged"
+            }
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a write in place that fails part way keeps and names the backup to restore from, and prunes none") {
+        val dir = subDir("incomplete-write")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = listOf("20200101T000000Z", "20200102T000000Z", "20200103T000000Z")
+            .map { File(dir, "doc.pdf.$it.bak").apply { writeText("OLDER") } }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
+            renewIn(dir, backups = 3)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val backups = dir.listFiles { f -> f.name.endsWith(".bak") }!!.map { it.name }.sorted()
+        backups.dropLast(1) shouldContainExactly older.map { it.name }
+        File(dir, backups.last()).readText() shouldBe "ORIGINAL"
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
+            "original in place and the write failed part way: No space left on device (IOException), so the " +
+            "original may be incomplete; restore it from its backup ${backups.last()}"
+    }
+
+    test("a write in place that fails part way, in a job that keeps no backups, keeps the copy made before it") {
+        val dir = subDir("incomplete-write-no-backup")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val older = File(dir, "doc.pdf.20200101T000000Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") && f.name != older.name }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        older.readText() shouldBe "OLDER"
+        result.jobs.single().files.single().message shouldBe "the renewed document was being written over the " +
+            "original in place and the write failed part way: No space left on device (IOException), so the " +
+            "original may be incomplete; restore it from ${copy.name}, the copy of it made before the write"
+    }
+
+    test("a write in place that fails part way prunes none, though an older backup bears a later time") {
+        val dir = subDir("failed-write-clock-back")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val later = File(dir, "doc.pdf.29991231T235959Z.bak").apply { writeText("OLDER") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
+            renewIn(dir, backups = 1)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") && f.name != later.name }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        later.readText() shouldBe "OLDER"
+        result.jobs.single().files.single().message shouldEndWith "restore it from its backup ${copy.name}"
+    }
+
+    test("a failed write that cut the document keeps the copy and names it, whatever the writer threw") {
+        val dir = subDir("unwrapped-cut")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.writeText("ORIG")
+                throw OutOfMemoryError("Java heap space")
+            }
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val copy = dir.listFiles { f -> f.name.endsWith(".bak") }!!.single()
+        copy.readText() shouldBe "ORIGINAL"
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Java heap space (OutOfMemoryError), and the original may have been changed; restore it " +
+            "from ${copy.name}, the copy of it made before the write"
+    }
+
+    test("a failed write that left the document as it was keeps no copy, whatever the writer threw") {
+        val dir = subDir("unwrapped-intact")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } throws OutOfMemoryError("Java heap space")
+            renewIn(dir)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Java heap space (OutOfMemoryError); the original was left unchanged"
+        file.readText() shouldBe "ORIGINAL"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a failed write that took the document away keeps the backup and names it") {
+        val dir = subDir("write-removed")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContents(any(), any()) } answers {
+                file.delete()
+                throw IOException("Input/output error")
+            }
+            renewIn(dir, backups = 3)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        val backup = dir.listFiles { f -> f.name.endsWith(".bak") }!!.single()
+        backup.readText() shouldBe "ORIGINAL"
+        result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
+            "original: Input/output error (IOException), and the original may have been changed; restore it " +
+            "from its backup ${backup.name}"
     }
 
     test("keeps the original and errors when the renewed output still needs renewal") {
@@ -1942,6 +2448,161 @@ class RenewBatchUseCaseTest : FunSpec({
         val interrupted = saved.first()
         interrupted.lastSuccessAt shouldBe succeeded
         interrupted.unrecoverablePaths shouldContainExactly listOf("/archive/lost.pdf")
+    }
+
+    test("a successful run of one job among several leaves the last success and the failures since it") {
+        val dir = subDir("one-job-ok")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val config = baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-other")))),
+            )
+        )
+        val lastSuccess = Clock.System.now() - 3.days
+        val notified = Clock.System.now() - 2.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 3,
+            lastStaleNotifiedAt = notified,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
+
+        result.success shouldBe true
+        result.stalenessAlert.shouldBeNull()
+        val record = saved.last()
+        record.outcome shouldBe RenewalRunOutcome.SUCCESS
+        record.renewed shouldBe 1
+        record.lastSuccessAt shouldBe lastSuccess
+        record.failuresSinceSuccess shouldBe 3
+        record.lastStaleNotifiedAt shouldBe notified
+    }
+
+    test("a successful run of one job among several warns when no run of every job has succeeded for too long") {
+        val dir = subDir("one-job-stale")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val config = baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-stale-other")))),
+            )
+        )
+        val lastSuccess = Clock.System.now() - 30.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 29,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
+
+        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 30
+        val record = saved.last()
+        record.lastSuccessAt shouldBe lastSuccess
+        record.lastStaleNotifiedAt.shouldNotBeNull()
+        record.failuresSinceSuccess shouldBe 29
+    }
+
+    test("a run naming the only job configured counts as a run of every job") {
+        val dir = subDir("only-job")
+        dueForRenewal(File(dir, "doc.pdf").apply { writeText("ORIGINAL") })
+        val job = RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0)
+        val lastSuccess = Clock.System.now() - 3.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            lastSuccessAt = lastSuccess,
+            failuresSinceSuccess = 3,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to job)))(jobName = "a").shouldNotBeNull()
+
+        val record = saved.last()
+        record.failuresSinceSuccess shouldBe 0
+        (record.lastSuccessAt.shouldNotBeNull() > lastSuccess) shouldBe true
+    }
+
+    test("runs that check none of a job's documents keep its terminal documents already reported in the record") {
+        val dirA = subDir("carry-a")
+        val dirB = subDir("carry-b")
+        dueForRenewal(File(dirA, "doc.pdf").apply { writeText("ORIGINAL") })
+        val reported = File(dirB, "expired.pdf").apply { writeText("EXPIRED") }.absolutePath
+        val jobA = RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0)
+        val jobB = RenewalJob(name = "b", globs = listOf(globDir(dirB)))
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.SUCCESS,
+            unrecoverablePaths = listOf(reported),
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to jobA, "b" to jobB)))
+
+        uc(jobName = "a")
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("a" to jobA, "b" to jobB.copy(profile = "missing"))))()
+        saved.last().jobs.single { it.name == "b" }.errors shouldBe 1
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk on fire") }
+        val locked = RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, runRecordStore)
+        locked().shouldNotBeNull().lockError shouldBe "disk on fire"
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+
+        coEvery { configRepository.loadConfig() } returns ConfigurationError.unreadable(configFile).left()
+        uc().shouldNotBeNull().configError.shouldNotBeNull()
+        saved.last().unrecoverablePaths shouldContainExactly listOf(reported)
+    }
+
+    test("a terminal document reported before leaves the record once a run finds it no longer terminal") {
+        val dir = subDir("no-longer-terminal")
+        val replaced = File(dir, "replaced.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(replaced.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.SUCCESS,
+            unrecoverablePaths = listOf(replaced.absolutePath, "/archive/elsewhere.pdf"),
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
+
+        saved.last().unrecoverablePaths shouldContainExactly listOf("/archive/elsewhere.pdf")
+    }
+
+    test("a terminal document is announced once, also across a run of another job alone") {
+        val dirA = subDir("announce-a")
+        val dirB = subDir("announce-b")
+        dueForRenewal(File(dirA, "doc.pdf").apply { writeText("ORIGINAL") })
+        val expired = File(dirB, "expired.pdf").apply { writeText("EXPIRED") }
+        coEvery { archivingRepository.needsArchivalRenewal(expired.absolutePath, any(), any()) } returns
+            RenewalAssessment.unrecoverable(RenewalReason.BELOW_LT, Clock.System.now() - 1.days).right()
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(
+            renewalJobs = mapOf(
+                "a" to RenewalJob(name = "a", globs = listOf(globDir(dirA)), backupRetention = 0),
+                "b" to RenewalJob(name = "b", globs = listOf(globDir(dirB))),
+            )
+        )
+        val store = FileRenewalRunRecordStore(File(tmpDir, "announce-once.json").toPath())
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 1
+        uc(jobName = "a").shouldNotBeNull()
+        uc().shouldNotBeNull().jobs.single { it.name == "b" }.newlyUnrecoverable shouldBe 0
     }
 
     test("resolveGlobs reports an unparseable pattern instead of throwing it at the whole batch") {
