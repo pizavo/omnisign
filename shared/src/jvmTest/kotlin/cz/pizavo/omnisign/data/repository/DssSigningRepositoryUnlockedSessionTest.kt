@@ -14,6 +14,8 @@ import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.CredentialStore
+import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
@@ -33,6 +35,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -57,11 +60,14 @@ import kotlin.time.Duration.Companion.days
  * token it signs with: a session whose token signs is handed back to the [Pkcs11SessionCache] and
  * stays open, while one whose token fails to sign, as a token unplugged and plugged back in unseen
  * does, is closed and dropped from the cache, so that the next signature opens the token again
- * instead of failing the same way.
+ * instead of failing the same way. A session that holds no key for the chosen certificate gives way
+ * to a connection opened to the token for that signature alone, and is dropped, PIN refused or not, as that connection
+ * closes, which logs the token out, even when it fails to close, so that the next signature asks
+ * for the PIN instead of signing with a session no longer logged in.
  *
  * The session holds the key of a PKCS#12 file, so that everything up to the token's signature runs
  * for real; the session's token is a MockK [AbstractSignatureTokenConnection] that signs through the
- * file or fails to sign.
+ * file or fails to sign, and so is the connection opened for one signature.
  */
 class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
@@ -71,12 +77,12 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		path = "/lib/middleware.so", requiresPin = true, pkcs11SlotId = 1L,
 	)
 
-	/** A PKCS#12 file holding an EC key and a self-signed certificate for it. */
-	fun keystore(): File {
+	/** A PKCS#12 file holding an EC key and a self-signed certificate for it, issued to [commonName]. */
+	fun keystore(commonName: String = "OmniSign Test USB"): File {
 		val keyPair = KeyPairGenerator.getInstance("EC")
 			.apply { initialize(ECGenParameterSpec("secp256r1")) }
 			.generateKeyPair()
-		val subject = X500Name("CN=OmniSign Test USB")
+		val subject = X500Name("CN=$commonName")
 		val now = Clock.System.now()
 		val holder = JcaX509v3CertificateBuilder(
 			subject,
@@ -105,13 +111,19 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		CertificateVerifierResult(CommonCertificateVerifier())
 	}
 
-	/** A repository that discovers [card] alone, present, and borrows unlocked sessions from [sessionCache]. */
-	fun repository(sessionCache: Pkcs11SessionCache): DssSigningRepository {
-		val tokenService = mockk<TokenService>()
+	/**
+	 * A repository that discovers [card] alone, present, through [tokenService], reads stored PINs from
+	 * [credentialStore], and borrows unlocked sessions from [sessionCache].
+	 */
+	fun repository(
+		sessionCache: Pkcs11SessionCache,
+		tokenService: TokenService = mockk(),
+		credentialStore: CredentialStore = mockk(relaxed = true),
+	): DssSigningRepository {
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
 		return DssSigningRepository(
-			tokenService, mockk(), mockk(relaxed = true), dssServiceFactory,
+			tokenService, mockk(), credentialStore, dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
@@ -177,5 +189,98 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sessionCache.get(card.id).shouldBeNull()
 		verify(exactly = 1) { token.close() }
+	}
+
+	test("a session is dropped as a connection opened to its token for one signature closes, and the PIN is asked") {
+		val otherKey = Pkcs12SignatureToken(
+			keystore("OmniSign Other USB"),
+			KeyStore.PasswordProtection(password.toCharArray()),
+		).keys.single()
+		val kept = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val sessionCache = Pkcs11SessionCache().apply {
+			put(card.id, Pkcs11SessionCache.CachedSession(kept, listOf(otherKey)))
+		}
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(key)
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns opened
+			}.right()
+			coEvery { requestPin(card) } returns "1234"
+		}
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+		val repository = repository(sessionCache, tokenService, credentialStore)
+
+		sign(repository).shouldBeRight()
+
+		verify(exactly = 1) { opened.close() }
+		verify(exactly = 1) { kept.close() }
+		sessionCache.get(card.id).shouldBeNull()
+		coVerify(exactly = 0) { tokenService.requestPin(any()) }
+
+		sign(repository).shouldBeRight()
+
+		coVerify(exactly = 1) { tokenService.requestPin(card) }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234") }
+	}
+
+	test("a session is dropped when its token refuses the PIN of a connection opened to it for one signature") {
+		val otherKey = Pkcs12SignatureToken(
+			keystore("OmniSign Other USB"),
+			KeyStore.PasswordProtection(password.toCharArray()),
+		).keys.single()
+		val kept = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val sessionCache = Pkcs11SessionCache().apply {
+			put(card.id, Pkcs11SessionCache.CachedSession(kept, listOf(otherKey)))
+		}
+		val refusing = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } throws DSSException("Bad password for PKCS11")
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns refusing
+			}.right()
+			coEvery { requestPin(card) } returns "0000"
+		}
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+
+		sign(repository(sessionCache, tokenService, credentialStore)).shouldBeLeft()
+
+		verify(exactly = 1) { refusing.close() }
+		verify(exactly = 1) { kept.close() }
+		sessionCache.get(card.id).shouldBeNull()
+	}
+
+	test("a session is dropped even when the connection opened to its token for one signature fails to close") {
+		val otherKey = Pkcs12SignatureToken(
+			keystore("OmniSign Other USB"),
+			KeyStore.PasswordProtection(password.toCharArray()),
+		).keys.single()
+		val kept = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val sessionCache = Pkcs11SessionCache().apply {
+			put(card.id, Pkcs11SessionCache.CachedSession(kept, listOf(otherKey)))
+		}
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(key)
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+			every { close() } throws DSSException("Token has been removed")
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns opened
+			}.right()
+		}
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+
+		sign(repository(sessionCache, tokenService, credentialStore)).shouldBeLeft()
+
+		verify(exactly = 1) { kept.close() }
+		sessionCache.get(card.id).shouldBeNull()
 	}
 })

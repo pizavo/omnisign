@@ -269,7 +269,7 @@ class DssSigningRepository(
 			} finally {
 				val borrowedFrom = resolvedKey.borrowedFrom
 				if (borrowedFrom == null) {
-					tokenConnection.close()
+					closeTransient(tokenConnection, resolvedKey.openedOn)
 				} else {
 					sessionCache.release(borrowedFrom, tokenConnection)
 				}
@@ -853,7 +853,8 @@ class DssSigningRepository(
 	 * both the certificate selection and the subsequent signature run off that single enumeration —
 	 * and the result is marked transient (closed right after signing). The token is closed at once
 	 * when it holds no matching key, or when reading its keys fails, as it does when the token
-	 * refuses [password].
+	 * refuses [password]. Each of these closes goes through [closeTransient], so that a PKCS#11
+	 * token's session kept in the [sessionCache] is dropped with it.
 	 *
 	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
 	 *   the token failed to open with.
@@ -866,19 +867,38 @@ class DssSigningRepository(
 	): OperationResult<ResolvedKey?> {
 		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
 			.getDssToken() as? AbstractSignatureTokenConnection ?: return null.right()
+		val pkcs11TokenId = tokenInfo.id.takeIf { tokenInfo.type == TokenType.PKCS11 }
 
 		val key = try {
 			selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
 		} catch (e: Exception) {
-			dssToken.close()
+			closeTransient(dssToken, pkcs11TokenId)
 			throw e
 		}
 		if (key == null) {
-			dssToken.close()
+			closeTransient(dssToken, pkcs11TokenId)
 			return null.right()
 		}
 
-		return ResolvedKey(key, dssToken, tokenInfo.type).right()
+		return ResolvedKey(key, dssToken, tokenInfo.type, openedOn = pkcs11TokenId).right()
+	}
+
+	/**
+	 * Close [connection], a connection opened for one signature alone, and drop the session the
+	 * [sessionCache] keeps unlocked for [pkcs11TokenId], the PKCS#11 token it was opened on, if any.
+	 *
+	 * Closing any connection to a PKCS#11 token logs the token out for every session this process
+	 * holds with it, the kept one included, as when a session that held no key for the chosen
+	 * certificate gave way to a connection opened for it. Kept, that session would fail the next
+	 * signature; dropped, the next signature asks for the token's PIN again. It is dropped even when
+	 * the connection fails to close, and even when the calling coroutine is cancelled.
+	 */
+	private suspend fun closeTransient(connection: AbstractSignatureTokenConnection, pkcs11TokenId: String?) {
+		try {
+			connection.close()
+		} finally {
+			pkcs11TokenId?.let { withContext(NonCancellable) { sessionCache.invalidate(it) } }
+		}
 	}
 	
 	/**
@@ -957,12 +977,16 @@ class DssSigningRepository(
 	 *   after signing and **not** closed (the cache closes it once it goes unused, on card removal or
 	 *   at shutdown), unless it failed to sign, when [signWith] closes it and drops it from the
 	 *   cache; a transient token is closed right after signing.
+	 * @property openedOn The id of the PKCS#11 token a transient [token] was opened on, whose session
+	 *   kept in the [Pkcs11SessionCache] is dropped when [token] closes ([closeTransient]), or null
+	 *   for a borrowed session and a token of another type.
 	 */
 	private data class ResolvedKey(
 		val privateKey: DSSPrivateKeyEntry,
 		val token: AbstractSignatureTokenConnection,
 		val tokenType: TokenType,
 		val borrowedFrom: String? = null,
+		val openedOn: String? = null,
 	)
 	
 	/**

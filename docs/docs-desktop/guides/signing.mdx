@@ -74,11 +74,12 @@ certificate from a token you already unlocked. While the session is open, the si
 the token's certificates each time you open it, and the token is not shown as locked again. The
 token signs without its PIN while the session is open, so OmniSign closes it once it has gone
 unused for five minutes, opening the signing dialog counting as a use, and when the card or reader
-is removed. It also closes it when you [rescan for tokens](#rescanning-for-tokens), and when
+is removed. It also closes it when you [rescan for tokens](#rescanning-for-tokens), when
 signing with it fails, as it does after a USB token that is not a smart card was unplugged and
-plugged back in, which OmniSign does not see. The next signature then asks for the PIN again, on the
-token's own pad for a library set to **Has its own PIN pad**. The PIN itself is not kept once the
-token is unlocked.
+plugged back in, which OmniSign does not see, and when you sign with a certificate of the token
+that the session does not hold, for which OmniSign opens the token again and so logs it out. The
+next signature then asks for the PIN again, on the token's own pad for a library set to **Has its
+own PIN pad**. The PIN itself is not kept once the token is unlocked.
 
 ### Discovery warnings
 

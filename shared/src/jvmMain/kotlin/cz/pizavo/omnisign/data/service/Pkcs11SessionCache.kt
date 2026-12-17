@@ -40,7 +40,9 @@ import kotlin.time.Duration.Companion.minutes
  * [Pkcs11CacheInvalidator] calls [invalidateAll] on PC/SC reader-state changes), when the user
  * rescans for tokens ([Pkcs11CacheInvalidator.rescan] calls [invalidateAll] too), when it fails
  * to sign (the signature drops it with [invalidate], as its token is most likely gone), when a
- * fresh unlock of the same token replaces it ([put]), and when the cache is closed ([close]). The
+ * connection that a signature opened to the same token closes (the signature drops it with
+ * [invalidate] too, as that close has logged the token out), when a fresh unlock of the same
+ * token replaces it ([put]), and when the cache is closed ([close]). The
  * JVM Koin module closes the cache when Koin stops: the CLI stops it when a command ends, the
  * server when it stops, through Koin's Ktor plugin, and the desktop app when a headless renewal
  * ends. The desktop app's window ends its process without stopping Koin, so the sessions it still
