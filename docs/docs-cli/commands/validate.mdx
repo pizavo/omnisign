@@ -50,28 +50,16 @@ Dates are written in the format set with
 OmniSign — Validation Report
 ════════════════════════════════════════
 Document:        thesis-signed.pdf
-Validation time: 2026-03-22T13:59:25Z
+Validation time: Sun, 22 March 2026, 14:59:25 (+01:00)
 Overall result:  VALID
 
 ── Signature 1 of 1 ──
   Indication:     TOTAL_PASSED
   Signed by:      John Doe
   Level:          PAdES-BASELINE-LTA
-  Time:           2026-03-21T20:43:08Z
+  Time:           Sat, 21 March 2026, 21:43:08 (+01:00)
   Hash algorithm: SHA512
   Encryption:     RSA
-
-  Certificate:
-    Subject:      CN=John Doe, O=Example University, C=CZ
-    Issuer:       CN=CA RSA 1, O=Example CA, C=GR
-    Serial:       73660465370300728244807694835464941913
-    Valid from:   2025-09-12
-    Valid to:     2027-09-12
-    Public key:   RSA
-    SHA-256:      9F:86:D0:81:88:4C:7D:65
-  Certificate chain:
-    Certificate Authority: CA RSA 1
-    Signing certificate: John Doe
   Errors:
     • Unable to build a certificate chain up to a trusted list!
   Warnings:
@@ -79,10 +67,22 @@ Overall result:  VALID
   Information:
     • The certificate is not qualified.
 
+  Certificate:
+    Subject:      CN=John Doe, O=Example University, C=CZ
+    Issuer:       CN=CA RSA 1, O=Example CA, C=GR
+    Serial:       73660465370300728244807694835464941913
+    Valid from:   Fri, 12 September 2025
+    Valid to:     Sun, 12 September 2027
+    Public key:   RSA
+    SHA-256:      9F:86:D0:81:88:4C:7D:65
+  Certificate chain:
+    Certificate Authority: CA RSA 1
+    Signing certificate: John Doe
+
 ── Document Timestamps ──
   1. Document timestamp
     Indication:      TOTAL_PASSED
-    Production time: 2026-03-21T20:43:09Z
+    Production time: Sat, 21 March 2026, 21:43:09 (+01:00)
     TSA:             CN=tsa.example.com, O=TSA Provider
     EU LOTL:         Yes
     Certificate chain:
@@ -90,8 +90,7 @@ Overall result:  VALID
       Timestamp certificate: tsa.example.com
 
 ── Trusted List Warnings ──
-  ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for
-    certificates from these sources may be incomplete.
+  ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for certificates from these sources may be incomplete.
 ```
 
 ## Understanding the output

@@ -241,19 +241,20 @@ For `contract.pdf` the defaults are:
 | XML — Diagnostic Data        | `contract.diagnostic.xml` |
 | XML — ETSI Validation Report | `contract.etsi.xml`       |
 
-The Plain Text report renders each signature's embedded signature and archival timestamps inline,
-followed by a separate **Document Timestamps** block. Both the text and JSON reports record EU-LOTL
-membership: the text report as an `EU LOTL: Yes` line on every signature and timestamp that has it,
-the JSON report as `euLotlBacked`, `true` or `false`, on every one, and as `overallEuLotlBacked` for
-the whole document. The JSON report also marks with `policyUntrusted` a signature or timestamp whose
-trust anchor is a trusted certificate added for the other role only: a signature's anchor trusted
-for timestamps, or a timestamp's trusted as a CA. Its summary counts such signatures, which keep the
-document from being VALID. In the Plain Text report, a line break or another control character in a
-value taken from the document or a certificate, such as the signer's name, is written as a `\u` escape
-too, so no value starts a line that reads like one of the report's own. Its dates follow the
-**Date format** chosen in [Settings → Language & Region](settings.mdx#language--region), with the
-day and the month named in English, the language of the whole report; the JSON report writes ISO
-8601 times. After selecting a format, a save dialog lets you choose the output location.
+The Plain Text report renders each signature's signature timestamps inline, followed by a separate
+**Document Timestamps** block with the document and archival timestamps. Both the text and JSON
+reports record EU-LOTL membership: the text report as an `EU LOTL: Yes` line on every signature and
+timestamp that has it, the JSON report as `euLotlBacked`, `true` or `false`, on every one, and as
+`overallEuLotlBacked` for the whole document. The JSON report also marks with `policyUntrusted` a
+signature or timestamp whose trust anchor is a trusted certificate added for the other role only: a
+signature's anchor trusted for timestamps, or a timestamp's trusted as a CA. Its summary counts such
+signatures, which keep the document from being VALID. In the Plain Text report, a line break or another
+control character in a value taken from the document or a certificate, such as the signer's name,
+is written as a `\u` escape too, so no value starts a line that reads like one of the report's own.
+Its dates follow the **Date format** chosen in
+[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
+English, the language of the whole report; the JSON report writes ISO 8601 times. After selecting a
+format, a save dialog lets you choose the output location.
 
 ## Understanding results
 

@@ -13,9 +13,13 @@ import cz.pizavo.omnisign.domain.model.value.formatDateTime
  * Render this [ValidationReport] as a human-readable plain-text summary.
  *
  * The format mirrors what desktop users see when they export a validation report as `.txt`:
- * a header, per-signature blocks (indication, signer, level, certificate details, the certificate chain, revocation evidence, errors,
- * warnings, and any embedded signature/archive timestamps), a document-level timestamps block,
- * and finally any trusted-list warnings. Every section header follows a blank line, even when it
+ * a header, a block per signature, a document-level timestamps block, and finally any
+ * trusted-list warnings. A signature's block gives its indication, signer, level, time,
+ * qualification, trust tier, EU LOTL membership and algorithms; then its messages (errors,
+ * warnings, qualification errors, qualification warnings, information and qualification
+ * information); then its certificate details, the certificate chain and the revocation evidence;
+ * and last its signature timestamps. The document and archive timestamps go to the document-level
+ * block. Every section header follows a blank line, even when it
  * comes straight after the notice that the document has no signatures. The result is a pure
  * projection of the domain model — no DSS interaction, no I/O — so it is safe to call on any
  * Kotlin target and is the natural pairing of [cz.pizavo.omnisign.domain.model.validation.json.toJsonReport]
