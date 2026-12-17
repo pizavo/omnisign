@@ -240,8 +240,9 @@ certificates and warning details. You can:
 On success, the dialog shows:
 
 - The **output file** path.
-- The **signature ID** of the created signature.
-- The achieved **PAdES level** (e.g., BASELINE-LTA).
+- The **signature ID** of the created signature, the ID validation reports give it.
+- The **PAdES level** the created signature reached (e.g., BASELINE-LTA). Signatures the document
+  already had don't change it, whatever their level.
 - Any **warnings** produced during signing, categorized by severity.
 
 ![Signing success summary](/img/desktop/signing-success.avif)

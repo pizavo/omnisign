@@ -125,7 +125,9 @@ implement.
 ## 7. Review the result
 
 The success screen shows the **output file**, the **signature ID**, the achieved **PAdES level**, and
-any warnings the server raised while signing.
+any warnings the server raised while signing. The ID and the level are those of the signature you
+just made: the ID is the one validation reports give it, and signatures the document already had
+don't change the level, whatever theirs.
 
 On web the *output file* is only a **file name** — the browser never tells the page where the file
 actually landed on disk. On Firefox and Safari the page cannot even observe the final name, so the

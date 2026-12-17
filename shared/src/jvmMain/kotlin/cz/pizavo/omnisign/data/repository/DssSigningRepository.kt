@@ -63,9 +63,11 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * - CRL/OCSP revocation data for B-LT and B-LTA levels
  * - PdfBox memory-efficient document handling
  *
- * [SigningResult.signatureLevel] is read back out of the signed bytes with [readPadesLevel] rather
+ * [SigningResult.signatureLevel] is read back out of the signed bytes with [readCreatedSignature] rather
  * than echoed from the request, so a document that fell short of the level it was signed at — most
- * often a B-LT request whose revocation data could not be fetched — is reported as what it is. A
+ * often a B-LT request whose revocation data could not be fetched — is reported as what it is. It is
+ * the level of the signature just made, as [SigningResult.signatureId] is the identifier DSS gives it:
+ * the signatures the document carried before do not count. A
  * signing tool that overstated a conformance level would be worse than one that declined to state
  * it, and the request alone is not evidence of anything.
  *
@@ -249,14 +251,14 @@ class DssSigningRepository(
 						signedDocument.openStream().use { it.readAllBytes() }
 					}
 					
-					val achievedLevel =
-						readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					val created =
+						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 
 					SigningResult(
 						outputBytes = outputBytes,
 						outputName = parameters.inputName,
-						signatureId = extractSignatureId(parameters.inputName),
-						signatureLevel = (achievedLevel ?: effectiveLevel).name,
+						signatureId = created?.id ?: fallbackSignatureId(parameters.inputName),
+						signatureLevel = (created?.level ?: effectiveLevel).name,
 						annotatedWarnings = sanitized.annotatedSummaries,
 						rawWarnings = sanitized.raw,
 						hasRevocationWarnings = sanitized.hasRevocationWarnings,
@@ -632,8 +634,8 @@ class DssSigningRepository(
 	 * A [PAdESService] wired for signing, together with the [CertificateVerifier] behind it.
 	 *
 	 * The verifier is carried out of [buildSigningService] so that the level can be read back out of
-	 * the signed bytes under the same trust anchors the signature was made with — see
-	 * [readPadesLevel], which explains why anchorless answers are wrong. Reusing this one rather than
+	 * the signed bytes by [readCreatedSignature] under the same trust anchors the signature was made
+	 * with — see [readPadesLevel], which explains why anchorless answers are wrong. Reusing this one rather than
 	 * building a second costs nothing, since its trusted lists are already composed.
 	 *
 	 * @property service The service to sign with.
@@ -1003,8 +1005,8 @@ class DssSigningRepository(
 		 * that reaches B-LT or B-LTA the warning describes a gap the very next step closes.
 		 *
 		 * Suppressing it is only defensible because [SigningResult.signatureLevel] is read back out of
-		 * the signed bytes with [readPadesLevel] rather than echoed from the request. Should that step
-		 * *not* have closed the gap, the reported level says so — the document comes back as B-T — so
+		 * the signed bytes with [readCreatedSignature] rather than echoed from the request. Should that
+		 * step *not* have closed the gap, the reported level says so — the signature comes back as B-T — so
 		 * hiding the warning hides noise rather than the failure itself.
 		 *
 		 * This holds only while *signing*. Augmenting an already-signed document has no later step to
@@ -1330,11 +1332,13 @@ class DssSigningRepository(
 		}
 	
 	/**
-	 * Derive a stable signature identifier from the output file name and a timestamp.
+	 * An identifier for a signature that [readCreatedSignature] could not read back out of the
+	 * signed document, made of the document's base name and the time; unlike the identifier DSS
+	 * gives a signature, no validation report lists it.
 	 */
-	private fun extractSignatureId(documentName: String): String {
+	private fun fallbackSignatureId(documentName: String): String {
 		val baseName = documentName.substringBeforeLast('.').ifEmpty { documentName }
-		return "sig-$baseName-${System.currentTimeMillis()}"
+		return "sig-$baseName-${Clock.System.now().toEpochMilliseconds()}"
 	}
 	
 	/**

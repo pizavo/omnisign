@@ -1385,8 +1385,15 @@ components:
       properties:
         signatureId:
           type: string
+          description: >
+            The identifier DSS gives the new signature (`S-…`), under which a validation of the
+            signed document lists it.
         signatureLevel:
-          $ref: '#/components/schemas/SignatureLevel'
+          allOf:
+            - $ref: '#/components/schemas/SignatureLevel'
+          description: >
+            The PAdES level the new signature reached, read back out of the signed document.
+            Signatures the document already carried do not count, whatever their level.
         annotatedWarnings:
           type: array
           items:
