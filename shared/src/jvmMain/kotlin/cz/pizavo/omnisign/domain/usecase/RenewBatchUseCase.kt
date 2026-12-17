@@ -41,6 +41,12 @@ import cz.pizavo.omnisign.domain.port.RenewalLock
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.format.DateTimeFormat
+import kotlinx.datetime.format.char
+import kotlinx.datetime.toLocalDateTime
 import java.io.File
 import java.io.IOError
 import java.io.IOException
@@ -50,30 +56,26 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
-import java.nio.file.FileVisitOption
 import java.nio.file.FileVisitResult
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.EnumSet
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
 import kotlin.io.path.readAttributes
+import kotlin.io.path.visitFileTree
 import kotlin.io.path.writeBytes
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
-import kotlin.time.toJavaInstant
 
 private val logger = KotlinLogging.logger {}
 
@@ -1298,8 +1300,8 @@ class RenewBatchUseCase(
      * the run report success.
      *
      * Any other pattern the platform cannot parse at all is reported as a configuration error for the
-     * job, which the caller surfaces like an unresolvable profile. Both the root ([Paths.get], which
-     * rejects characters illegal in a path) and the wildcard tail
+     * job, which the caller surfaces like an unresolvable profile. Both the root
+     * ([kotlin.io.path.Path], which rejects characters illegal in a path) and the wildcard tail
      * ([java.nio.file.FileSystem.getPathMatcher], which rejects an unclosed `[` or `{`) raise
      * unchecked exceptions, while add-time validation inspects only the root. A root relative to a
      * Windows drive that is not there, such as `Z:docs`, which a hand-edited configuration may hold,
@@ -1336,13 +1338,13 @@ class RenewBatchUseCase(
 
             val (rootStr, tail) = split
             val rootPath = try {
-                Paths.get(rootStr).toAbsolutePath().normalize()
+                Path(rootStr).toAbsolutePath().normalize()
             } catch (e: IOError) {
                 return malformedGlob(glob, "its directory '$rootStr' cannot be made an absolute path", e, logFile)
             } catch (e: Exception) {
                 return malformedGlob(glob, "its directory '$rootStr' is not a valid path", e, logFile)
             }
-            if (!Files.isDirectory(rootPath)) {
+            if (!rootPath.isDirectory()) {
                 unreachable += unreachableGlobPath(
                     rootPath.toString(),
                     "the folder does not exist or cannot be reached",
@@ -1362,7 +1364,7 @@ class RenewBatchUseCase(
             val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
             try {
-                Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
+                rootPath.visitFileTree(object : SimpleFileVisitor<Path>() {
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         if (attrs.isSymbolicLink) {
                             followLink(file)
@@ -1389,7 +1391,7 @@ class RenewBatchUseCase(
                             return
                         }
                         if (target.isDirectory) {
-                            Files.walkFileTree(link, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, this)
+                            link.visitFileTree(this, followLinks = true)
                         } else {
                             visitFile(link, target)
                         }
@@ -1569,7 +1571,7 @@ class RenewBatchUseCase(
      * @return The copy that was written.
      */
     internal fun writeBackup(file: File, originalBytes: ByteArray): File {
-        val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toJavaInstant())
+        val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toLocalDateTime(TimeZone.UTC))
         val backupFile = File(file.absoluteFile.parentFile, "${file.name}.$timestamp.bak")
         writeAtomically(backupFile, originalBytes)
         return backupFile
@@ -2010,11 +2012,17 @@ class RenewBatchUseCase(
         internal const val INTERRUPTION_ALERT_THRESHOLD: Int = 3
 
         /**
-         * Formats the UTC instant embedded in a backup file name, in basic ISO-8601
+         * Formats the UTC date and time embedded in a backup file name, in basic ISO-8601
          * (e.g. `20260614T020000Z`) so the name is a valid filename on Windows (no `:`).
          */
-        private val BACKUP_TIMESTAMP: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
+        private val BACKUP_TIMESTAMP: DateTimeFormat<LocalDateTime> = LocalDateTime.Format {
+            date(LocalDate.Formats.ISO_BASIC)
+            char('T')
+            hour()
+            minute()
+            second()
+            char('Z')
+        }
     }
 }
 

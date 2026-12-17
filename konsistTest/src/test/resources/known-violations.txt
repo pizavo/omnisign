@@ -90,10 +90,6 @@ java-api-import server/src/test/kotlin/cz/pizavo/omnisign/plugins/RequestBodyLim
 java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepository.kt java.nio.file.Files
 java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/trust/FileTrustStore.kt java.nio.file.Files
 java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/ConfigArchiveUseCase.kt java.time.LocalDateTime
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/RenewBatchUseCase.kt java.nio.file.Files
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/RenewBatchUseCase.kt java.nio.file.Paths
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/RenewBatchUseCase.kt java.time.ZoneOffset
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/RenewBatchUseCase.kt java.time.format.DateTimeFormatter
 java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepositoryTest.kt java.nio.file.Files
 java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/util/GlobPathsTest.kt java.nio.file.Paths
 java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/domain/usecase/MigrateTrustedCertificatesUseCaseTest.kt java.nio.file.Files

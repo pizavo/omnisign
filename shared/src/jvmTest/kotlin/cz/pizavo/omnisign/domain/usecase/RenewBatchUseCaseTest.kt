@@ -40,10 +40,13 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -1746,6 +1749,23 @@ class RenewBatchUseCaseTest : FunSpec({
             copiesDuringCall shouldContainExactly listOf("ORIGINAL")
             dir.list()!!.sorted() shouldContainExactly listOf("refused.pdf", "thrown.pdf")
         }
+    }
+
+    test("a backup is named after the UTC date and time it was written at, in basic ISO form") {
+        val dir = subDir("backup-name")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val basicIso = { instant: Instant -> instant.toString().take(19).filterNot { it == '-' || it == ':' } + "Z" }
+        val uc = useCaseWith(baseConfig)
+
+        val before = basicIso(Clock.System.now())
+        val backup = uc.writeBackup(file, "ORIGINAL".toByteArray())
+        val after = basicIso(Clock.System.now())
+
+        backup.name shouldMatch Regex("doc\\.pdf\\.\\d{8}T\\d{6}Z\\.bak")
+        val stamp = backup.name.removePrefix("doc.pdf.").removeSuffix(".bak")
+        stamp shouldBeGreaterThanOrEqualTo before
+        stamp shouldBeLessThanOrEqualTo after
+        backup.readText() shouldBe "ORIGINAL"
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
