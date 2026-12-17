@@ -256,6 +256,25 @@ needed. The path is a clickable link that reveals the folder in your file manage
 
 ![PKCS#11 Libraries settings](/img/desktop/settings-pkcs11.avif)
 
+#### CryptoTokenKit cards on macOS
+
+On macOS, OmniSign also finds the cards that macOS reads on its own, through CryptoTokenKit, such
+as PIV cards, without OpenSC or other middleware. It reaches them through `ssh-keychain.dylib`,
+the PKCS#11 library macOS ships for SSH, which offers **only the RSA keys** of a card; a key of
+another type, such as an elliptic-curve key, stays out of reach without the card's own middleware.
+
+To tell whether a card is present, discovery runs two system commands, `security list-smartcards`
+and, when it lists no card, `pluginkit -mAT com.apple.ctk.token`. Each may run for 5 seconds; one
+that takes longer is stopped and counts as finding no card, and the log notes it. When OpenSC, the
+p11-kit proxy or the card's own middleware also reads a card, its certificates are listed through
+that library, which offers all of the card's keys.
+
+:::note
+This path has been tested only against simulated commands, not with a real card on a Mac. If a
+card that macOS reads is missing from the signing dialog, add OpenSC or the card's middleware as
+described above.
+:::
+
 ### Archiving
 
 #### Renewal Jobs

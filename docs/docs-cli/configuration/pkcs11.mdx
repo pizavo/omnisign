@@ -17,6 +17,26 @@ lists the libraries it finds there.
 A subcommand that fails says why on stderr and exits with status 1, whether no library has the
 given name or the configuration could not be saved.
 
+## CryptoTokenKit cards on macOS
+
+On macOS, discovery also finds the cards that macOS reads on its own, through CryptoTokenKit,
+such as PIV cards, without OpenSC or other middleware. It reaches them through
+`/usr/lib/ssh-keychain.dylib`, the PKCS#11 library macOS ships for SSH, which offers **only the
+RSA keys** of a card; a key of another type, such as an elliptic-curve key, needs the card's own
+middleware.
+
+To tell whether a card is present, discovery runs `security list-smartcards` and, when that lists
+no card, `pluginkit -mAT com.apple.ctk.token`. Each may run for 5 seconds; one that takes longer is
+stopped and counts as finding no card, and the log notes it. When OpenSC, the p11-kit proxy or a
+registered library also reads a card, [`certificates list`](../commands/certificates) and `sign`
+use that library, which offers all of the card's keys. [`diagnose pkcs11`](../commands/diagnose)
+lists `ssh-keychain.dylib` among the OS-native candidates when it is offered.
+
+:::note
+This path has been tested only against simulated commands, not with a real card on a Mac. If a
+card that macOS reads is not listed, register OpenSC or the card's middleware below.
+:::
+
 ## `config pkcs11 add`
 
 | Option                 | Description                                                                            |

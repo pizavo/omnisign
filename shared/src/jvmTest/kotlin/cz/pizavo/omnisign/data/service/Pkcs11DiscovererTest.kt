@@ -52,8 +52,8 @@ class Pkcs11DiscovererTest : FunSpec({
 	) = Pkcs11ProbeCache(crashBlacklist = crashBlacklist, prober = proberOf(probe))
 
 	/**
-	 * A real [Pkcs11CandidateCollector] whose Windows and Linux sources find nothing, so that no
-	 * PC/SC context is opened and no module-discovery subprocess is spawned.
+	 * A real [Pkcs11CandidateCollector] whose Windows, Linux and macOS sources find nothing, so that
+	 * no PC/SC context is opened and no module-discovery subprocess or helper command is started.
 	 */
 	fun collector() = Pkcs11CandidateCollector(
 		pcscCalaisResolver = mockk<Pkcs11PcscCalaisResolver> {
@@ -61,6 +61,9 @@ class Pkcs11DiscovererTest : FunSpec({
 		},
 		libP11KitModuleResolver = mockk<Pkcs11LibP11KitModuleResolver> {
 			every { resolveModulePaths() } returns emptyList()
+		},
+		cryptoTokenKitResolver = mockk<Pkcs11CryptoTokenKitResolver> {
+			every { resolvePkcs11Libraries() } returns emptyList()
 		},
 	)
 

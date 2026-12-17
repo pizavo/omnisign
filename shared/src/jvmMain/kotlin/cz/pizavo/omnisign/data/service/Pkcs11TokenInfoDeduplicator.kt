@@ -7,7 +7,8 @@ import cz.pizavo.omnisign.domain.service.TokenInfo
  * Collapses raw per-library probe results into the user-visible [TokenInfo] list,
  * deduplicating by physical token serial number.
  *
- * Single source of truth for the proxy-vs-direct ordering and serial normalisation, shared
+ * Single source of truth for the order in which direct libraries, the p11-kit proxy and the
+ * macOS CryptoTokenKit bridge are merged, and for serial normalisation, shared
  * by [Pkcs11Discoverer] (the live discovery + cached-read paths) and
  * [Pkcs11DiagnosticsService] (the report's token list).  Both depend on this collaborator
  * rather than on each other so the dedup policy lives in exactly one place.
@@ -23,8 +24,9 @@ class Pkcs11TokenInfoDeduplicator {
 	 *    contribute to the result.  Libraries that probe successfully but expose no inserted
 	 *    token are surfaced only via diagnostics, not as user-visible tokens.
 	 * 2. **Serial number** — the same normalised serial collapses to a single entry; direct
-	 *    libraries are processed before proxy paths so direct paths win, and among libraries of
-	 *    the same kind the first in [probedCandidates] wins.
+	 *    libraries are processed first, then the p11-kit proxy, then the macOS CryptoTokenKit
+	 *    bridge ([isCryptoTokenKitBridge]), so a direct path wins over both and the proxy over the
+	 *    bridge, and among libraries of the same kind the first in [probedCandidates] wins.
 	 *
 	 * @param probedCandidates Triples of `(display name, absolute path, identities)` —
 	 *   one per candidate library, in candidate priority order, which decides the library a
@@ -35,7 +37,7 @@ class Pkcs11TokenInfoDeduplicator {
 		probedCandidates: List<Triple<String, String, List<Pkcs11TokenIdentity>>>,
 	): List<TokenInfo> {
 		val withIdentities = probedCandidates.filter { it.third.isNotEmpty() }
-		val sortedWithIdentities = withIdentities.sortedBy { isProxyPath(it.second) }
+		val sortedWithIdentities = withIdentities.sortedBy { mergeRank(it.second) }
 
 		val result = mutableListOf<TokenInfo>()
 		val seenSerials = mutableSetOf<String>()
@@ -71,6 +73,33 @@ class Pkcs11TokenInfoDeduplicator {
 	internal fun isProxyPath(path: String): Boolean {
 		val lower = path.lowercase()
 		return lower.contains("p11-kit-proxy") || lower.contains("p11kitproxy")
+	}
+
+	/**
+	 * Return `true` when the given [path] refers to `ssh-keychain.dylib`, the bridge through which
+	 * macOS presents the RSA keys of the cards CryptoTokenKit reads ([Pkcs11CryptoTokenKitResolver]).
+	 *
+	 * A card that OpenSC or its vendor's library also reads is better served by that library,
+	 * which offers all its keys, so [buildTokenInfoList] takes the bridge's report of a token last.
+	 */
+	internal fun isCryptoTokenKitBridge(path: String): Boolean =
+		path.substringAfterLast('/').equals(SSH_KEYCHAIN_FILE_NAME, ignoreCase = true)
+
+	/**
+	 * The order in which [buildTokenInfoList] takes the reports of the library at [path]: `0` for a
+	 * direct library, `1` for the p11-kit proxy, `2` for the CryptoTokenKit bridge.
+	 */
+	private fun mergeRank(path: String): Int = when {
+		isCryptoTokenKitBridge(path) -> 2
+		isProxyPath(path) -> 1
+		else -> 0
+	}
+
+	private companion object {
+		/**
+		 * The file name of the macOS CryptoTokenKit bridge library.
+		 */
+		const val SSH_KEYCHAIN_FILE_NAME = "ssh-keychain.dylib"
 	}
 }
 

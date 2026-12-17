@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
+import cz.pizavo.omnisign.data.service.Pkcs11CryptoTokenKitResolver
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -83,6 +84,7 @@ class ServerKoinGraphTest : FunSpec({
 	)
 
 	val injections = injectedParameters(
+		definition<Pkcs11CryptoTokenKitResolver>(Function1::class),
 		definition<Pkcs11DiagnosticsService>(Function1::class),
 	)
 

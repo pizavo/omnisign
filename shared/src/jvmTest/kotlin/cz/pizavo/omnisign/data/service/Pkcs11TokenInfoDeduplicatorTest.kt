@@ -9,8 +9,8 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies [Pkcs11TokenInfoDeduplicator]: the serial-based collapse, the
- * direct-before-proxy ordering, the "identities required" rule, proxy-path recognition,
- * and serial normalisation.
+ * direct-before-proxy-before-CryptoTokenKit-bridge ordering, the "identities required" rule,
+ * proxy-path and bridge recognition, and serial normalisation.
  */
 class Pkcs11TokenInfoDeduplicatorTest : FunSpec({
 
@@ -85,6 +85,38 @@ class Pkcs11TokenInfoDeduplicatorTest : FunSpec({
 
 		tokens.shouldHaveSize(1)
 		tokens.first().path shouldBe "/usr/lib/libeTPkcs11.so"
+	}
+
+	test("buildTokenInfoList prefers a direct library and the p11-kit proxy over the CryptoTokenKit bridge") {
+		val d = Pkcs11TokenInfoDeduplicator()
+		val bridge = "/usr/lib/ssh-keychain.dylib"
+		val proxy = "/opt/homebrew/lib/pkcs11/p11-kit-proxy.so"
+		val opensc = "/Library/OpenSC/lib/opensc-pkcs11.so"
+
+		val tokens = d.buildTokenInfoList(
+			listOf(
+				Triple(
+					"macOS Smart Card (PC/SC)",
+					bridge,
+					listOf(id("PIV", "CARD-1", bridge), id("PIV", "CARD-2", bridge)),
+				),
+				Triple("p11-kit Proxy", proxy, listOf(id("PIV", "CARD-2", proxy), id("PIV", "CARD-3", proxy))),
+				Triple("OpenSC", opensc, listOf(id("PIV", "CARD-3", opensc))),
+			)
+		)
+
+		tokens.map { it.id to it.path } shouldBe listOf(
+			"pkcs11-CARD-3" to opensc,
+			"pkcs11-CARD-2" to proxy,
+			"pkcs11-CARD-1" to bridge,
+		)
+	}
+
+	test("isCryptoTokenKitBridge recognises ssh-keychain.dylib by its file name only") {
+		val d = Pkcs11TokenInfoDeduplicator()
+		d.isCryptoTokenKitBridge("/usr/lib/ssh-keychain.dylib").shouldBeTrue()
+		d.isCryptoTokenKitBridge("/opt/ssh-keychain.dylib/opensc-pkcs11.so").shouldBeFalse()
+		d.isCryptoTokenKitBridge("/usr/lib/libssh-keychain.dylib").shouldBeFalse()
 	}
 
 	test("buildTokenInfoList produces separate entries for distinct serials") {
