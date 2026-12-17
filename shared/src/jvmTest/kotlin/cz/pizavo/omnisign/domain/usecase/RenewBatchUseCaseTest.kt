@@ -3334,6 +3334,66 @@ class RenewBatchUseCaseTest : FunSpec({
         shouldThrow<CancellationException> { uc() }
     }
 
+    test("cancelling a run while a renewed document is checked stops the run instead of failing the document") {
+        val dir = subDir("cancelled-verify")
+        val file = File(dir, "doc.pdf").also { it.writeText("ORIGINAL") }
+        val next = File(dir, "next.pdf").also { it.writeText("ORIGINAL") }
+        dueForRenewal(file)
+        coEvery { archivingRepository.needsArchivalRenewal(next.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } throws CancellationException("run cancelled")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+
+        shouldThrow<CancellationException> { uc() }
+
+        file.readText() shouldBe "ORIGINAL"
+        dir.list().orEmpty().sorted() shouldContainExactly listOf("doc.pdf", "next.pdf")
+        coVerify(exactly = 0) { archivingRepository.needsArchivalRenewal(next.absolutePath, any(), any()) }
+    }
+
+    test("cancelling a run while it reads the staleness settings stops it instead of recording it") {
+        val dir = subDir("cancelled-staleness")
+        val file = File(dir, "bad.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("tsa down")).left()
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+            lastSuccessAt = longAgo,
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("j" to job)).right()
+        coEvery { configRepository.getCurrentConfig() } throws CancellationException("run cancelled")
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore)
+
+        shouldThrow<CancellationException> { uc() }
+
+        verify(exactly = 0) { runRecordStore.save(match { it.runStartedAt == null }) }
+    }
+
+    test("cancelling a run skipped for a held lock while it reads the staleness settings stops it") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.SUCCESS,
+            lastSuccessAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } throws CancellationException("run cancelled")
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        shouldThrow<CancellationException> { uc() }
+
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
     test("a run aborted mid-batch leaves a marker the next run turns into a recorded failure") {
         val dir = subDir("abort-marker")
         val file = File(dir, "doc.pdf").also { it.createNewFile() }

@@ -358,7 +358,9 @@ class RenewBatchUseCase(
      * Persist a [RenewalRunRecord] summarising [run], carrying the last-success timestamp forward
      * and counting consecutive failures since it. Never called for dry-runs or for runs skipped
      * because another run held the lock. A persistence failure is logged and otherwise ignored, so
-     * status bookkeeping can never break a run.
+     * status bookkeeping can never break a run. A [CancellationException] is re-thrown instead, which
+     * leaves the marker [markRunStarted] set, so that the next run records the cancelled one as
+     * interrupted.
      *
      * Only a successful run of every job is a success here. A run of one job among several
      * ([BatchRun.partial]) is recorded as the last run, but when it succeeds it leaves
@@ -455,6 +457,8 @@ class RenewBatchUseCase(
                 )
             )
             staleAlert
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.warn(e) { "Could not persist the renewal run record" }
             null
@@ -466,7 +470,8 @@ class RenewBatchUseCase(
      * (or `null` if it never has) and when the staleness alert was last raised ([previousNotifiedAt]).
      * Staleness is wall-clock time since the last success, so a long absence counts toward it. Reads
      * the live [SchedulerConfig.stalenessNotificationEnabled] / [SchedulerConfig.stalenessThresholdDays];
-     * a config-read failure falls back to defaults so bookkeeping never breaks a run.
+     * a config-read failure falls back to defaults so bookkeeping never breaks a run, while a
+     * [CancellationException] is re-thrown, as cancelling the run is no failure to read past.
      *
      * @return The [StalenessAlert] to raise, or `null` when renewal is not (yet) stale or was already
      *   warned about within the current threshold window.
@@ -477,8 +482,13 @@ class RenewBatchUseCase(
         previousNotifiedAt: Instant?,
     ): StalenessAlert? {
         if (lastSuccessAt == null) return null
-        val scheduler = runCatching { configRepository.getCurrentConfig().schedulerConfig }
-            .getOrDefault(SchedulerConfig())
+        val scheduler = try {
+            configRepository.getCurrentConfig().schedulerConfig
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            SchedulerConfig()
+        }
         val thresholdDays = scheduler.stalenessThresholdDays
         val sinceSuccess = now - lastSuccessAt
         val staleEnough = scheduler.stalenessNotificationEnabled &&
@@ -500,7 +510,8 @@ class RenewBatchUseCase(
      * [SchedulerConfig.stalenessThresholdDays] it returns a [StalenessAlert] and stamps
      * [RenewalRunRecord.lastStaleNotifiedAt] (the only field a skip ever writes, leaving the recorded
      * last-run status untouched). With no prior record there is nothing to measure against, so it does
-     * nothing. A persistence failure is logged and otherwise ignored, so a skipped run can never break.
+     * nothing. A persistence failure is logged and otherwise ignored, so a skipped run can never break;
+     * a [CancellationException] is re-thrown.
      *
      * @return A [StalenessAlert] when renewal has now gone too long without a success, otherwise `null`.
      */
@@ -513,6 +524,8 @@ class RenewBatchUseCase(
                 runRecordStore.save(previous.copy(lastStaleNotifiedAt = now))
             }
             staleAlert
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.warn(e) { "Could not evaluate renewal staleness for a skipped run" }
             null
@@ -1688,6 +1701,9 @@ class RenewBatchUseCase(
      * around it and be picked up as a document of the job: counted, re-validated, and possibly
      * re-timestamped on every run from then on.
      *
+     * A [CancellationException] raised during the check is re-thrown rather than turned into a reason,
+     * so that cancelling the run stops it instead of failing one document and moving on to the next.
+     *
      * @return the renewed document's assessment, or a human-readable reason it could not be assessed.
      */
     private suspend fun assessRenewedOutput(
@@ -1707,6 +1723,8 @@ class RenewBatchUseCase(
             verifyFile.writeBytes(outputBytes)
             checkRenewalUseCase(verifyFile.absolutePathString(), bufferDays, resolvedConfig)
                 .mapLeft { "the renewed document failed validation: ${it.message}" }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             "could not validate the renewed document: ${e.message}".left()
         } finally {
