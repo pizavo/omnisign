@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
 import org.apache.pdfbox.Loader
 import java.io.File
 import java.util.*
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -66,6 +67,10 @@ private val logger = KotlinLogging.logger {}
  * the flag. Revocation data that was obtained but cannot be used sets it too, and that is judged on
  * the output itself rather than taken from DSS, which does not always report it (see
  * [signingCertificatesWithUnusableRevocation]).
+ *
+ * A [CancellationException] is passed on rather than returned as an [ArchivingError]: cancelling
+ * the coroutine an operation runs in, as stopping a renewal run or a request does, is no failure
+ * of the document.
  */
 class DssArchivingRepository(
 	private val configRepository: ConfigRepository,
@@ -174,6 +179,8 @@ class DssArchivingRepository(
 			} finally {
 				logSession.stop()
 			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			val url = tsaUrl
 			if (url != null &&
@@ -283,6 +290,8 @@ class DssArchivingRepository(
 					filePath, file, diagnosticData.getTimestampList(), renewalThreshold, profile, cacheable,
 				)
 			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			ArchivingError.renewalCheckFailed(details = e.message, cause = e).left()
 		}
@@ -750,6 +759,8 @@ class DssArchivingRepository(
 					ltMaterialUsable = !containsLtData || hasUsableLtMaterial(inputBytes, verifier),
 				).right()
 			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			ArchivingError.timestampInspectFailed(details = e.message, cause = e).left()
 		}
@@ -905,7 +916,8 @@ class DssArchivingRepository(
 
 	/**
 	 * The active profile's configuration, for an inspection whose caller named none, or `null` when
-	 * the configuration cannot be read or resolved.
+	 * the configuration cannot be read or resolved. A cancellation of the calling coroutine while the
+	 * configuration is read is passed on rather than taken for a configuration that cannot be read.
 	 */
 	private suspend fun activeResolvedConfig(): ResolvedConfig? = runCatching {
 		val config = configRepository.getCurrentConfig()
@@ -914,7 +926,7 @@ class DssArchivingRepository(
 			profile = config.activeProfile?.let { config.profiles[it] },
 			operationOverrides = null,
 		).getOrNull()
-	}.getOrNull()
+	}.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
 	/**
 	 * The trust anchors the trust store holds for [resolved]'s profile, or `null` when there is no

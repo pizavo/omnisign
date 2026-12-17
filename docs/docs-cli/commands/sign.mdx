@@ -155,3 +155,7 @@ Returns a JSON object with `success`, `outputFile`, `signatureId`, `signatureLev
 always there: `error` is `null` unless signing failed, and the keys of the signed document are `null`
 when it did. Useful for CI/CD pipelines and scripting.
 
+`signatureId`, like `Signature ID` in the plain output, is the ID that validation reports give the
+new signature (`S-…`), and `signatureLevel` is the level that signature reached, whatever the
+level of the signatures the document already had.
+

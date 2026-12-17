@@ -34,6 +34,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -50,7 +51,11 @@ import kotlin.io.path.fileSize
 
 /**
  * Behavioral tests for the [Sign] command verifying stdout/stderr output
- * and exit codes with mocked dependencies.
+ * and exit codes with mocked dependencies. A plain http `--timestamp-url` given with a
+ * `--timestamp-username` is warned of on stderr, since the password would go in clear text, and
+ * signed with all the same. Either option sets the server the warning judges, the one the configuration
+ * resolves to, so a username given for a stored plain http server is warned of too; with neither, no
+ * warning comes, whatever is stored.
  *
  * The secret reader accepts every file and acts as it does on Linux, so the tests of a password
  * kept in a file run on every operating system; the rules for such a file are tested with the
@@ -955,4 +960,67 @@ class SignTest : FunSpec({
 			}
 		}
 	}
+
+	test("sign warns on stderr that a plain http --timestamp-url sends the --timestamp-username's password in clear") {
+		val captured = signsSuccessfully()
+
+		val result = Omnisign().test(
+			keystoreSigning("clear-tsa") + listOf(
+				"--keystore-password", "pass",
+				"--timestamp-url", "http://tsa.example.test/tsr", "--timestamp-username", "tsa-user",
+			)
+		)
+
+		result.statusCode shouldBe 0
+		result.stderr shouldContain "The timestamp server http://tsa.example.test/tsr is reached over plain http, " +
+				"so the password of 'tsa-user' goes over the network in clear text"
+		captured.captured.resolvedConfig?.timestampServer?.url shouldBe "http://tsa.example.test/tsr"
+	}
+
+	test("sign gives no clear-text warning for an https --timestamp-url or a --timestamp-url without a username") {
+		signsSuccessfully()
+
+		val overHttps = Omnisign().test(
+			keystoreSigning("https-tsa") + listOf(
+				"--keystore-password", "pass",
+				"--timestamp-url", "https://tsa.example.test/tsr", "--timestamp-username", "tsa-user",
+			)
+		)
+		val withoutUser = Omnisign().test(
+			keystoreSigning("anonymous-tsa") +
+					listOf("--keystore-password", "pass", "--timestamp-url", "http://tsa.example.test")
+		)
+
+		overHttps.statusCode shouldBe 0
+		overHttps.stderr shouldNotContain "clear text"
+		withoutUser.statusCode shouldBe 0
+		withoutUser.stderr shouldNotContain "clear text"
+	}
+
+
+	test("sign judges the timestamp server it resolves to once a --timestamp-url or --timestamp-username is given") {
+		/** Sign with a stored timestamp server of [stored] and [options] added, and return what was printed. */
+		fun signWith(stored: TimestampServerConfig, vararg options: String): String {
+			coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+				global = defaultConfig.global.copy(timestampServer = stored)
+			)
+			signsSuccessfully()
+			val result = Omnisign().test(
+				keystoreSigning("resolved-tsa") + listOf("--keystore-password", "pass") + options
+			)
+			result.statusCode shouldBe 0
+			return result.stderr
+		}
+		val storedHttp = TimestampServerConfig(url = "http://tsa.example.test/tsr")
+		val storedUser = TimestampServerConfig(url = "http://tsa.example.test/tsr", username = "tsa-user")
+
+		signWith(storedHttp, "--timestamp-username", "alice") shouldContain
+				"The timestamp server http://tsa.example.test/tsr is reached over plain http, so the password of " +
+				"'alice' goes over the network in clear text"
+		signWith(storedUser, "--timestamp-url", "http://tsa.example.test/other") shouldContain
+				"the password of 'tsa-user' goes over the network in clear text"
+		signWith(storedUser) shouldNotContain "clear text"
+		signWith(storedUser, "--timestamp-url", "https://tsa.example.test/tsr") shouldNotContain "clear text"
+	}
+
 })

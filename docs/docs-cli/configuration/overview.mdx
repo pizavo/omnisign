@@ -34,6 +34,12 @@ starts. One that configurations on different servers shared is used by none of t
 then, or from the first `config` command or the desktop app's first scheduled renewal if either
 comes sooner, and OmniSign logs a warning naming them; give each its password again.
 
+The password goes to the server with every request, by HTTP Basic authentication, so over a plain
+`http://` URL it crosses the network in clear text. A `config set` or `config profile create`/`edit`
+that gives a TSA URL or username saves such a server all the same, and then warns on stderr; so do
+`config import`, for the global server and with `--all` each profile's own, and `config profile import`,
+for the profile's own. Give the server's `https://` URL where it has one.
+
 Where there is no credential store — typically a container, a CI runner, or a server without a
 desktop session — `config set` and `config profile create`/`edit` refuse `--timestamp-password`
 rather than save a reference to a password that would be gone when the command exits. Save the

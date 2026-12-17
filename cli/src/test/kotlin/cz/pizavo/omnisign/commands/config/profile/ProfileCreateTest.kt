@@ -27,6 +27,7 @@ import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -44,7 +45,8 @@ import org.koin.dsl.module
  * Also pins the TSA credential handling, where the interesting rule is conditional — the password
  * only reaches the OS keychain when a username exists to key it by, the config file must never
  * carry the password itself, and no profile is saved to refer to a password the keychain did not
- * keep.
+ * keep. A timestamp server reached over plain http with a username is saved, and a warning that its
+ * password goes in clear text follows on stderr.
  *
  * Every refusal and failure exits with status 1, so a script that creates a profile and then signs
  * with it stops instead of signing without the settings it asked for.
@@ -389,4 +391,25 @@ class ProfileCreateTest : FunSpec({
 
 		result.stdout shouldContain "qualified"
 	}
+
+	test("saves a plain http timestamp server with a username, then warns on stderr that its password goes in clear") {
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		/** Create a profile whose timestamp server is at [url], with tsa-user, and return what was printed. */
+		fun createWith(url: String) = Omnisign().test(
+			listOf("config", "profile", "create", "plain", "--timestamp-url", url, "--timestamp-username", "tsa-user")
+		)
+
+		val overHttp = createWith("http://tsa.example.com")
+		overHttp.statusCode shouldBe 0
+		overHttp.stdout shouldContain "Profile 'plain' saved."
+		overHttp.stderr shouldContain "The timestamp server http://tsa.example.com is reached over plain http, " +
+				"so the password of 'tsa-user' goes over the network in clear text"
+		coVerify { manageProfile.upsert(match { it.timestampServer?.url == "http://tsa.example.com" }) }
+
+		val overHttps = createWith("https://tsa.example.com")
+		overHttps.statusCode shouldBe 0
+		overHttps.stderr shouldNotContain "clear text"
+	}
+
 })

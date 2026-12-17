@@ -38,6 +38,8 @@ Tokens and Archiving are gone because they describe the machine the app runs on:
 paths, an OS scheduler, filesystem glob patterns. A browser tab has none of those. Trusted lists are
 refreshed by the server on its own schedule, so where the desktop app tells when it last refreshed
 them, the dialog says that the server refreshes them, and the manual **Refresh now** control is absent.
+When the server reaches its TSA over plain `http://` with a username, the Timestamp Server category
+warns that the TSA's password crosses the network in clear text, as the desktop app does.
 
 Because nothing else can change, the **Save** button appears only once you have actually changed
 something — in practice, only after you edit Language & Region. **Cancel** is always there.

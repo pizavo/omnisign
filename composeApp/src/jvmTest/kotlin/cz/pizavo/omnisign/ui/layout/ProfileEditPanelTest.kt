@@ -18,11 +18,13 @@ import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
 import omnisign.composeapp.generated.resources.profileedit_trusted_lists_title
+import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getString
 
 /**
  * UI tests for [ProfileEditPanel]: a trusted list the Trusted List builder compiles from a profile's editor
- * is staged into that profile's trusted lists, as one added with the add form is.
+ * is staged into that profile's trusted lists, as one added with the add form is. A timestamp server reached
+ * over plain http with a username is warned of, since it receives the password in clear text.
  */
 @OptIn(ExperimentalTestApi::class)
 class ProfileEditPanelTest : FunSpec({
@@ -58,4 +60,32 @@ class ProfileEditPanelTest : FunSpec({
 
 		staged.customTrustedLists shouldBe listOf(kept, built)
 	}
+
+	test("the profile's timestamp server warns that a plain http server with a username gets the password in clear") {
+		val warning = getString(Res.string.warning_timestamp_password_in_clear)
+		var state by mutableStateOf(
+			ProfileEditState(
+				profileName = "work",
+				timestampEnabled = true,
+				timestampUrl = "http://tsa.example.com/tsr",
+				timestampUsername = "alice",
+			)
+		)
+
+		runComposeUiTest {
+			setContent {
+				LumoTheme {
+					Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+						ProfileEditPanel(state = state, onFieldChange = {}, onSave = {})
+					}
+				}
+			}
+			onNodeWithText(warning).assertExists()
+
+			state = state.copy(timestampUrl = "https://tsa.example.com/tsr")
+			waitForIdle()
+			onNodeWithText(warning).assertDoesNotExist()
+		}
+	}
+
 })

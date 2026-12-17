@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -163,6 +164,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 			ifLeft = { failWith(it, "Failed to save profile") },
 			ifRight = {
 				echo("✅ Profile '$name' saved.")
+				warnIfTimestampPasswordInClear(tsConfig?.url, tsConfig?.username)
 			}
 		)
 	}

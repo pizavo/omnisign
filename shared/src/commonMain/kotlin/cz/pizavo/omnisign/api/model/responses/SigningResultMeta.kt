@@ -11,8 +11,10 @@ import kotlinx.serialization.Serializable
  * the web client can reconstruct the same [cz.pizavo.omnisign.domain.model.result.SigningResult]
  * shape its JVM counterpart receives.
  *
- * @property signatureId DSS-assigned identifier of the created signature.
- * @property signatureLevel PAdES level used.
+ * @property signatureId The identifier DSS gives the created signature (`S-…`), under which a
+ *   validation report of the signed document lists it.
+ * @property signatureLevel The PAdES level the created signature reached, as read back out of the
+ *   signed document; the signatures the document carried before do not count.
  * @property annotatedWarnings Warnings enriched with the DSS identifiers of the affected
  *   certificates or timestamps. Each [AnnotatedWarning.summary] is a localizable text a client
  *   renders in the active locale (falling back to English), and the per-warning identifier set

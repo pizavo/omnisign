@@ -45,7 +45,7 @@ global:
 
   # RFC 3161 TSA — required for T / LT / LTA. Password from the environment only.
   # timestampServer:
-  #   url: "http://tsa.example.org/tsr"
+  #   url: "https://tsa.example.org/tsr"
   #   username: "omnisign"
   #   password: "${OMNISIGN_TSA_PASSWORD}"
   #   timeout: 30000
@@ -77,6 +77,11 @@ global:
   pkcs11ProbeTimeoutSeconds: 30
   trustedListRefreshIntervalHours: 4
 ```
+
+A `timestampServer` with a `username` sends its password with every timestamp request, by HTTP Basic
+authentication. Over a plain `http://` URL that password crosses the network in clear text, so the
+server logs a warning at startup for each such TSA, the global one and each profile's own, and then
+uses it all the same. Give the TSA's `https://` URL where it has one.
 
 `timestampServer.hashAlgorithm` is the hash algorithm of the timestamp request, `SHA512` when left
 out. It is apart from the signature's: the TSA is sent only a hash of what it timestamps. A TSA that

@@ -7,7 +7,9 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import kotlinx.coroutines.runBlocking
@@ -22,7 +24,8 @@ import kotlin.io.path.readBytes
  * A ZIP archive produced by `config profile export` is detected automatically and its bundled
  * trusted certificates are restored into the imported profile's trust scope; a plain configuration
  * file (the legacy text format) is still accepted, with its format inferred from the extension or
- * `--format`.
+ * `--format`. After the import it warns, as `config profile create` does, when the profile's own
+ * timestamp server receives its password in clear text.
  *
  * Usage examples:
  * ```
@@ -34,6 +37,7 @@ import kotlin.io.path.readBytes
 class ProfileImport : CliktCommand(name = "import"), KoinComponent {
 	private val archive: ConfigArchiveUseCase by inject()
 	private val exportImport: ExportImportConfigUseCase by inject()
+	private val configRepository: ConfigRepository by inject()
 
 	private val inputFile by argument(
 		help = "Source file path: a ZIP archive, or a plain profile file in the legacy text format."
@@ -66,12 +70,14 @@ class ProfileImport : CliktCommand(name = "import"), KoinComponent {
 			exportImport.importProfile(bytes.decodeToString(), resolvedFormat, name)
 		}
 
-		result.fold(
+		val savedName = result.fold(
 			ifLeft = { failWith(it, "Import failed") },
 			ifRight = { savedName ->
 				echo("✅ Profile '$savedName' imported from $inputFile")
+				savedName
 			}
 		)
+		warnIfTimestampPasswordInClear(listOf(configRepository.getCurrentConfig().profiles[savedName]?.timestampServer))
 	}
 
 	private fun resolveFormat(filePath: String, explicit: ConfigFormat?): ConfigFormat? {

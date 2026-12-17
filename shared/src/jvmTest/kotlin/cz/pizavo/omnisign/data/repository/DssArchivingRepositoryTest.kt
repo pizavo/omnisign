@@ -33,6 +33,7 @@ import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -50,6 +51,7 @@ import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.util.*
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
@@ -349,6 +351,62 @@ class DssArchivingRepositoryTest : FunSpec({
 		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeRight()
 			.need shouldBe RenewalNeed.NOT_NEEDED
 		coVerify(exactly = 0) { trustStore.resolve(any()) }
+	}
+
+	/**
+	 * A repository whose configuration is read by [config] and whose trust anchors are resolved by
+	 * [trustStore], the two suspending calls a cancellation of the calling coroutine is raised at.
+	 */
+	fun cancellableRepository(config: ConfigRepository, trustStore: TrustStore = FileTrustStore(tempdir().toPath())) =
+		DssArchivingRepository(
+			config, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+			DocumentInputErrorDetector(), trustStore, mockk<RenewalCheckCache>(relaxed = true),
+			SignatureSpaceErrorDetector(), DssLogCapture(), TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		)
+
+	/** A configuration repository whose read is cancelled. */
+	fun cancelledConfig(): ConfigRepository = mockk {
+		coEvery { getCurrentConfig() } throws CancellationException("cancelled while reading the configuration")
+	}
+
+	/** A trust store whose resolution is cancelled. */
+	fun cancelledTrustStore(): TrustStore = mockk {
+		coEvery { resolve(any()) } throws CancellationException("cancelled while resolving the trust anchors")
+	}
+
+	test("extendDocument passes on a cancellation rather than returning it as a failed extension") {
+		shouldThrow<CancellationException> {
+			cancellableRepository(cancelledConfig()).extendDocument(
+				ArchivingParameters(
+					inputBytes = ByteArray(0),
+					inputName = "cancelled.pdf",
+					targetLevel = SignatureLevel.PADES_BASELINE_T,
+				)
+			)
+		}
+	}
+
+	test("needsArchivalRenewal passes on a cancellation, while it reads the configuration or the trust anchors") {
+		val pdf = createPlainPdf("cancelled-renewal-check.pdf")
+
+		shouldThrow<CancellationException> {
+			cancellableRepository(cancelledConfig()).needsArchivalRenewal(pdf.absolutePath)
+		}
+		shouldThrow<CancellationException> {
+			cancellableRepository(configRepository, cancelledTrustStore())
+				.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(null))
+		}
+	}
+
+	test("getDocumentTimestampInfo passes on a cancellation, while it reads the configuration or the trust anchors") {
+		val pdf = createPlainPdf("cancelled-inspection.pdf").readBytes()
+
+		shouldThrow<CancellationException> {
+			cancellableRepository(cancelledConfig()).getDocumentTimestampInfo(pdf)
+		}
+		shouldThrow<CancellationException> {
+			cancellableRepository(configRepository, cancelledTrustStore()).getDocumentTimestampInfo(pdf, resolved(null))
+		}
 	}
 
 	val renewalThreshold = Instant.parse("2026-09-11T00:00:00Z")

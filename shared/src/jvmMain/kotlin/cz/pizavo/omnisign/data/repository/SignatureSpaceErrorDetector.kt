@@ -7,14 +7,18 @@ package cz.pizavo.omnisign.data.repository
  * A PDF signature covers the file through `/ByteRange`, whose offsets must be fixed before the CMS
  * exists, so the space is reserved up front and cannot grow afterwards without invalidating the
  * digest just signed (see [DssSigningRepository]'s `contentSizeForLevel`). When the real signature
- * exceeds that reservation, PDFBox aborts the save and writes nothing — the input document is left
+ * exceeds that reservation, the save is aborted and nothing is written — the input document is left
  * untouched, but the private-key operation and any timestamp request have already been spent.
  *
- * Unlike [DocumentInputErrorDetector], which keys off dedicated DSS exception types, there is no
- * type to match here: PDFBox raises a plain `IOException` from its writer, so the message text is
- * the only signal available. Matching is therefore restricted to the invariant fragment of that
- * text and is case-insensitive; if a PDFBox upgrade reworded it, the failure would simply fall back
- * to the operation's generic error, which is the behaviour that existed before this detector.
+ * DSS checks the size itself before it hands the signature to PDFBox, for a signature and for a
+ * document timestamp alike, and refuses one that does not fit with an `IllegalArgumentException`;
+ * PDFBox's own check, which raises an `IOException` from its writer, fires on the same condition
+ * and so is reached only if DSS ever stops checking first. Unlike [DocumentInputErrorDetector],
+ * which keys off dedicated DSS exception types, neither failure has a type of its own, so the
+ * message text is the only signal available. Matching is therefore restricted to the invariant
+ * fragment of each text and is case-insensitive; if an upgrade reworded both, the failure would
+ * fall back to the operation's generic error, which is the behaviour that existed before this
+ * detector.
  */
 class SignatureSpaceErrorDetector {
 
@@ -24,13 +28,17 @@ class SignatureSpaceErrorDetector {
 	 */
 	fun isSignatureTooLarge(exception: Throwable): Boolean =
 		generateSequence(exception) { it.cause }
-			.any { it.message?.contains(NOT_ENOUGH_SPACE, ignoreCase = true) == true }
+			.mapNotNull { it.message }
+			.any { message -> OVERFLOW_FRAGMENTS.any { message.contains(it, ignoreCase = true) } }
 
 	private companion object {
 		/**
-		 * Invariant fragment of PDFBox's writer message ("Can't write signature, not enough space;
-		 * adjust it with SignatureOptions.setPreferredSignatureSize").
+		 * Invariant fragments of the two messages that report an overflow: DSS's ("Unable to save a
+		 * document. Reason : The signature size [30720] is too small for the signature value with a
+		 * length [31000]. Use setContentSize(...) method to define a bigger length.") and PDFBox's
+		 * writer's ("Can't write signature, not enough space; adjust it with
+		 * SignatureOptions.setPreferredSignatureSize").
 		 */
-		const val NOT_ENOUGH_SPACE = "not enough space"
+		val OVERFLOW_FRAGMENTS = listOf("is too small for the signature value", "not enough space")
 	}
 }

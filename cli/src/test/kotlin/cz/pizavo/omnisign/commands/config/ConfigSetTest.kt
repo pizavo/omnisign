@@ -44,7 +44,8 @@ import kotlin.time.Clock
  * tests pin that it goes to the keyring under a key naming the server and the user, that a stored
  * one is kept on the same server and left behind, with a warning, on another, that it is refused
  * rather than saved where no keyring could keep it, and that nothing is saved when the keyring does
- * not keep it. A configuration that
+ * not keep it. A URL or username given for a timestamp server reached over plain http is saved, and a
+ * warning that its password goes in clear text follows on stderr. A configuration that
  * cannot be saved ends the command with status 1, and so does an expiry override whose date is not in
  * the form `YYYY-MM-DD` or that names no algorithm, before anything is saved.
  *
@@ -697,4 +698,50 @@ class ConfigSetTest : FunSpec({
 		result.stderr.lines().first() shouldBe
 			"❌ Failed to save configuration: Cannot disable the default hash algorithm SHA256; change the default first"
 	}
+
+	test("saves a plain http URL for the stored username, then warns on stderr that its password goes in clear") {
+		val base = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "https://tsa.example.com", username = "alice"),
+		)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "set", "--timestamp-url", "http://tsa.example.com/tsr"))
+
+		result.statusCode shouldBe 0
+		update.captured(base).timestampServer?.url shouldBe "http://tsa.example.com/tsr"
+		result.stdout shouldContain "Global configuration updated."
+		result.stderr shouldContain "⚠️ The timestamp server http://tsa.example.com/tsr is reached over " +
+				"plain http, so the password of 'alice' goes over the network in clear text with every request. " +
+				"Use an https URL if the server offers one."
+	}
+
+	test("warns of clear text when only the username is given for a stored plain http timestamp server") {
+		val base = GlobalConfig(timestampServer = TimestampServerConfig(url = "http://tsa.example.com"))
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+
+		val result = Omnisign().test(listOf("config", "set", "--timestamp-username", "alice"))
+
+		result.statusCode shouldBe 0
+		result.stderr shouldContain "the password of 'alice' goes over the network in clear text"
+	}
+
+	test("gives no clear-text warning for an https server, nor when no timestamp server URL or username is given") {
+		val overHttp = GlobalConfig(
+			timestampServer = TimestampServerConfig(url = "http://tsa.example.com", username = "alice"),
+		)
+
+		val overHttps = Omnisign().test(
+			listOf("config", "set", "--timestamp-url", "https://tsa.example.com", "--timestamp-username", "alice")
+		)
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = overHttp)
+		val otherSetting = Omnisign().test(listOf("config", "set", "--hash-algorithm", "SHA512"))
+
+		overHttps.statusCode shouldBe 0
+		overHttps.stderr shouldNotContain "clear text"
+		otherSetting.statusCode shouldBe 0
+		otherSetting.stderr shouldNotContain "clear text"
+	}
+
 })

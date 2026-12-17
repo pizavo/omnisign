@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -32,6 +33,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -118,21 +120,19 @@ class DssSigningRepositoryTest : FunSpec({
 		keyUsages = emptyList(), tokenInfo = card, pkcs11SlotId = card.pkcs11SlotId,
 	)
 
-	test("signDocument returns TokenAccessError when token discovery fails") {
+	test("signDocument returns the error token discovery failed with, not that no certificate was found") {
+		val discoveryFailure = SigningError.discoverTokensFailed(details = "PKCS#11 module could not be loaded")
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
-		coEvery { tokenService.discoverTokens() } returns SigningError.TokenAccessError(
-			text = LocalizableText.Literal("No tokens found")
-		).left()
-		
+		coEvery { tokenService.discoverTokens() } returns discoveryFailure.left()
+
 		val params = SigningParameters(
 			inputBytes = tmpFile("input.pdf").readBytes(),
 			inputName = "input.pdf",
+			certificateAlias = "User-7@pkcs11-GONE",
 			addTimestamp = false
 		)
-		
-		repository.signDocument(params)
-			.shouldBeLeft()
-			.shouldBeInstanceOf<SigningError.TokenAccessError>()
+
+		repository.signDocument(params).shouldBeLeft() shouldBe discoveryFailure
 	}
 	
 	test("signDocument returns TokenAccessError when no tokens are available") {
@@ -222,6 +222,52 @@ class DssSigningRepositoryTest : FunSpec({
 		)
 
 		repository.signDocument(params).shouldBeLeft() shouldBe refusal
+	}
+
+	test("signDocument reports a cancelled PIN prompt, not that the selected certificate does not exist") {
+		val (card, _) = twoCards("CANCEL")
+		val certificate = userCertificateOf(card)
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+		coEvery { tokenService.probeTokenPresent(card) } returns true
+		coEvery { credentialStore.getPassword(any(), card.id) } returns null
+		coEvery { tokenService.requestPin(card) } returns null
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("cancelled-pin.pdf").readBytes(),
+			inputName = "cancelled-pin.pdf",
+			certificateAlias = certificate.alias,
+			certificateSlotId = card.pkcs11SlotId,
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
+		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(card, any()) }
+	}
+
+	test("signDocument passes over a token whose PIN prompt was cancelled and takes the key on the next token") {
+		val (cardA, cardB) = twoCards("SKIP")
+		val tokenOfB = signingTokenFor(userCertificateOf(cardB))
+
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
+		coEvery { tokenService.discoverTokens() } returns listOf(cardA, cardB).right()
+		coEvery { tokenService.probeTokenPresent(cardA) } returns true
+		coEvery { tokenService.probeTokenPresent(cardB) } returns true
+		coEvery { credentialStore.getPassword(any(), cardA.id) } returns null
+		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
+		coEvery { tokenService.requestPin(cardA) } returns null
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
+		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns tokenOfB.right()
+
+		val params = SigningParameters(
+			inputBytes = tmpFile("skip-cancelled.pdf").readBytes(),
+			inputName = "skip-cancelled.pdf",
+			addTimestamp = false,
+		)
+
+		repository.signDocument(params).shouldBeLeft() shouldNotBe SigningError.pinEntryCancelled(cardA.name)
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
 	}
 
 	test("signDocument passes over a token that failed to open and takes the key on the next token") {
@@ -1106,6 +1152,69 @@ class DssSigningRepositoryTest : FunSpec({
 			advanceTimeBy(5.minutes)
 			runCurrent()
 			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
+	}
+
+	/**
+	 * A repository over [tokens] and [config] instead of this spec's shared mocks, for the specs
+	 * that cancel an operation at one of their calls.
+	 */
+	fun repositoryOver(tokens: TokenService, config: ConfigRepository = configRepository) = DssSigningRepository(
+		tokens, config, credentialStore, dssServiceFactory,
+		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
+		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), logCapture,
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+	)
+
+	/** The cancellation of the calling coroutine, raised where an operation suspends. */
+	fun cancellation() = CancellationException("cancelled")
+
+	test("signDocument passes on a cancellation rather than returning it as a failed signature") {
+		val config = mockk<ConfigRepository> { coEvery { getCurrentConfig() } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(mockk(), config).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled.pdf").readBytes(),
+					inputName = "cancelled.pdf",
+					addTimestamp = false,
+				)
+			)
+		}
+	}
+
+	test("listAvailableCertificates passes on a cancellation rather than returning it as a failed listing") {
+		val tokens = mockk<TokenService> { coEvery { discoverTokens() } throws cancellation() }
+
+		shouldThrow<CancellationException> { repositoryOver(tokens).listAvailableCertificates() }
+	}
+
+	test("unlockToken passes on a cancellation rather than returning it as a failed unlock") {
+		val token = TokenInfo(id = "pkcs11-CANCEL", name = "Card", type = TokenType.PKCS11, requiresPin = true)
+		val tokens = mockk<TokenService> {
+			coEvery { discoverTokens() } returns listOf(token).right()
+			coEvery { probeTokenPresent(token) } returns false
+			coEvery { loadCertificates(token, null) } throws cancellation()
+		}
+		val repository = repositoryOver(tokens)
+		repository.listAvailableCertificates().shouldBeRight()
+
+		shouldThrow<CancellationException> { repository.unlockToken(token.id) }
+	}
+
+	test("loadCertificatesFromFile passes on a cancellation rather than returning it as a failed load") {
+		val tokens = mockk<TokenService> { coEvery { requestPassword(any(), any()) } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(tokens).loadCertificatesFromFile(tmpFile("cancelled-prompt.p12").path)
+		}
+	}
+
+	test("listCertificatesFromKeystore passes on a cancellation rather than returning it as a failed listing") {
+		val tokens = mockk<TokenService> { coEvery { loadCertificatesSilent(any(), any()) } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(tokens).listCertificatesFromKeystore(tmpFile("cancelled-listing.p12").path, null)
 		}
 	}
 })

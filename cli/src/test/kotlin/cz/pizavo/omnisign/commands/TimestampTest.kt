@@ -31,6 +31,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -47,7 +48,10 @@ import kotlin.io.path.fileSize
 
 /**
  * Behavioral tests for the [Timestamp] command verifying stdout/stderr output,
- * exit codes, and JSON mode.
+ * exit codes, and JSON mode. A plain http `--timestamp-url` given with a `--timestamp-username` is
+ * warned of on stderr, since the password would go in clear text, and extended with all the same.
+ * Either option sets the server the warning judges, the one the configuration resolves to; with neither,
+ * no warning comes, whatever is stored.
  */
 class TimestampTest : FunSpec({
 
@@ -492,4 +496,62 @@ class TimestampTest : FunSpec({
 		}
 		result.statusCode shouldBe 1
 	}
+
+	test("timestamp warns on stderr that a plain http --timestamp-url sends the username's password in clear") {
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = "clear-output.pdf",
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		/** Extend with the timestamp server at [url], which tsa-user logs in to, and return what was printed. */
+		fun extendWith(url: String) = Omnisign().test(
+			listOf(
+				"timestamp", "-f", tmpFile("clear-input.pdf").absolutePath,
+				"-o", tmpFile("clear-output.pdf").absolutePath,
+				"--timestamp-url", url, "--timestamp-username", "tsa-user",
+			)
+		)
+
+		val overHttp = extendWith("HTTP://tsa.example.test")
+		overHttp.statusCode shouldBe 0
+		overHttp.stderr shouldContain "The timestamp server HTTP://tsa.example.test is reached over plain http, " +
+				"so the password of 'tsa-user' goes over the network in clear text"
+		captured.captured.resolvedConfig?.timestampServer?.url shouldBe "HTTP://tsa.example.test"
+
+		val overHttps = extendWith("https://tsa.example.test")
+		overHttps.statusCode shouldBe 0
+		overHttps.stderr shouldNotContain "clear text"
+	}
+
+
+	test("timestamp judges the server it resolves to once a --timestamp-url or --timestamp-username is given") {
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = "resolved-output.pdf",
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(
+				timestampServer = TimestampServerConfig(url = "http://tsa.example.test", username = "tsa-user")
+			)
+		)
+
+		/** Extend with [options] added to the command, and return what was printed to stderr. */
+		fun extendWith(vararg options: String): String {
+			val result = Omnisign().test(
+				listOf(
+					"timestamp", "-f", tmpFile("resolved-input.pdf").absolutePath,
+					"-o", tmpFile("resolved-output.pdf").absolutePath,
+				) + options
+			)
+			result.statusCode shouldBe 0
+			return result.stderr
+		}
+
+		extendWith("--timestamp-username", "alice") shouldContain
+				"The timestamp server http://tsa.example.test is reached over plain http, so the password of " +
+				"'alice' goes over the network in clear text"
+		extendWith() shouldNotContain "clear text"
+	}
+
 })

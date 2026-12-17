@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -101,6 +102,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			failWith(error, "Configuration Error")
 		}
 		val resolvedConfig = resolvedConfigResult.getOrNull()!!
+		if (configOverrides.setsTimestampServer) warnIfTimestampPasswordInClear(listOf(resolvedConfig.timestampServer))
 		
 		val parameters = ArchivingParameters(
 			inputBytes = inputFile.toFile().readBytes(),

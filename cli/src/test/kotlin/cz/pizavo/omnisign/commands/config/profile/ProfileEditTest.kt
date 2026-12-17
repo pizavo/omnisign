@@ -51,7 +51,9 @@ import org.koin.dsl.module
  * clear-versus-set precedence and the add/remove arithmetic on the disabled-algorithm sets are
  * pinned for the same reason, and so is an edit stopping, with nothing saved, when the keychain does
  * not keep a new TSA password. A stored TSA password stays named while the URL stays on its server,
- * the user renamed or not, and is left behind with a warning once the URL names another server.
+ * the user renamed or not, and is left behind with a warning once the URL names another server. A URL or
+ * username given for a timestamp server reached over plain http is saved, and a warning that its password goes
+ * in clear text follows on stderr.
  *
  * Every refusal and failure exits with status 1, so a script never takes an edit that saved nothing
  * for one that did.
@@ -693,4 +695,39 @@ class ProfileEditTest : FunSpec({
 		result.stderr shouldContain "Failed to save profile"
 		result.stderr shouldContain "disk full"
 	}
+
+	test("saves a plain http URL for the stored username, then warns on stderr that its password goes in clear") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--timestamp-url", "http://tsa.example.com"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Profile 'qualified' updated."
+		result.stderr shouldContain "The timestamp server http://tsa.example.com is reached over plain http, " +
+				"so the password of 'tsa-user' goes over the network in clear text"
+		coVerify { manageProfile.upsert(match { it.timestampServer?.url == "http://tsa.example.com" }) }
+	}
+
+	test("gives no clear-text warning for an https server, nor for an edit that sets no URL or username") {
+		val overHttp = existing.copy(timestampServer = existing.timestampServer?.copy(url = "http://tsa.example.com"))
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val overHttps = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--timestamp-username", "renamed"),
+		)
+		coEvery { manageProfile.get(existing.name) } returns overHttp.right()
+		val otherSetting = Omnisign().test(
+			listOf("config", "profile", "edit", existing.name, "--timestamp-timeout", "9000"),
+		)
+
+		overHttps.statusCode shouldBe 0
+		overHttps.stderr shouldNotContain "clear text"
+		otherSetting.statusCode shouldBe 0
+		otherSetting.stderr shouldNotContain "clear text"
+	}
+
 })
