@@ -48,6 +48,8 @@ open class AdESPolicy {
 	 *
 	 * A [policyFile] is never replaced by the default: one that does not exist, cannot be read or
 	 * holds no validation policy throws, so that nothing is validated under a policy nobody chose.
+	 * The file is read through a stream closed before this returns: DSS's own reading of a file
+	 * leaves the parser's stream open until it is collected, which on Windows keeps the file locked.
 	 */
 	open fun load(
 		policyFile: File?,
@@ -57,7 +59,7 @@ open class AdESPolicy {
 	): ValidationPolicy {
 		val facade = ValidationPolicyFacade.newFacade()
 		val policy = if (policyFile != null) {
-			facade.getValidationPolicy(policyFile)
+			policyFile.inputStream().use { facade.getValidationPolicy(it) }
 		} else {
 			EtsiValidationPolicyFactory().loadDefaultValidationPolicy()
 		}
@@ -309,6 +311,10 @@ open class AdESPolicy {
 	 * DSS resolves accepted algorithms hierarchically (context-specific overrides the
 	 * global `Cryptographic` section), so this method collects every reachable JAXB
 	 * [CryptographicConstraint] and strips disabled entries from all of them.
+	 *
+	 * An entry is stripped under every name DSS reads as the disabled algorithm ([isFor]): a policy
+	 * spells EdDSA `EdDSA` where [EncryptionAlgorithm.EDDSA] is named `EDDSA`, and may list ECDSA as
+	 * `EC`. DSS reads a digest algorithm by one spelling only, the one [HashAlgorithm.dssName] gives.
 	 */
 	private fun removeDisabledAlgorithms(
 		policy: ValidationPolicy,
@@ -325,7 +331,9 @@ open class AdESPolicy {
 				constraint.acceptableDigestAlgo?.algos?.removeAll { it.value in disabledDigestNames }
 			}
 			if (disabledEncryptionNames.isNotEmpty()) {
-				constraint.acceptableEncryptionAlgo?.algos?.removeAll { it.value in disabledEncryptionNames }
+				constraint.acceptableEncryptionAlgo?.algos?.removeAll { algo ->
+					disabledEncryptionNames.any { algo.isFor(it) }
+				}
 			}
 		}
 	}
@@ -347,6 +355,7 @@ open class AdESPolicy {
 		
 		policy.cryptographic?.let { result += it }
 		
+		/** Add the constraints of [basic] and of its signing and CA certificates, those it has. */
 		fun addFromBasicConstraints(basic: eu.europa.esig.dss.policy.jaxb.BasicSignatureConstraints?) {
 			basic?.cryptographic?.let { result += it }
 			basic?.signingCertificate?.cryptographic?.let { result += it }

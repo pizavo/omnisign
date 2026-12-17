@@ -16,6 +16,9 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -36,7 +39,8 @@ import java.util.zip.ZipOutputStream
  *   [TrustStore.add] per reference.
  *
  * An archive is always emitted, even when no certificate is referenced, so the outer container is a
- * stable contract, and an import refuses one without the manifest, as [readManifest] explains. On
+ * stable contract, and an import refuses one without the manifest, as [readManifest] explains, and one
+ * whose manifest a newer OmniSign wrote in a newer format, as [checkManifestVersion] explains. On
  * import the certificate bytes are re-added through [TrustStore.add], whose content-addressed dedup
  * absorbs anything already present, and the certificates the imported scopes held besides are then
  * removed, so that an import replaces their trust, as [keepOnly] describes.
@@ -112,7 +116,8 @@ class ConfigArchiveUseCase(
 	 *
 	 * The archive is checked before anything is changed. One that holds the global settings or a
 	 * profile instead of a full configuration, or no configuration, is refused, because
-	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one that holds no
+	 * [ExportImportConfigUseCase.importApp] refuses its configuration, and so is one whose manifest is
+	 * of a newer format, as [checkManifestVersion] checks before anything else, and one that holds no
 	 * manifest, or whose manifest or a certificate it lists cannot be read, as [readTrust] checks
 	 * first. Only a failure to store
 	 * a certificate, to drop the trust scope of a profile the import leaves out, as
@@ -122,6 +127,7 @@ class ConfigArchiveUseCase(
 	 */
 	suspend fun importApp(archive: ByteArray): OperationResult<Unit> {
 		val entries = readZip(archive).getOrElse { return it.left() }
+		checkManifestVersion(entries).getOrElse { return it.left() }
 		val (configText, format) = readConfigEntry(entries).getOrElse { return it.left() }
 		val certificates = readTrust(entries) { true }.getOrElse { return it.left() }
 		val moved = exportImport.importAppMovingTrust(configText, format).getOrElse { return it.left() }
@@ -141,6 +147,7 @@ class ConfigArchiveUseCase(
 	 */
 	suspend fun importGlobal(archive: ByteArray): OperationResult<Unit> {
 		val entries = readZip(archive).getOrElse { return it.left() }
+		checkManifestVersion(entries).getOrElse { return it.left() }
 		val (configText, format) = readConfigEntry(entries).getOrElse { return it.left() }
 		val certificates = readTrust(entries) { it == GLOBAL_SCOPE }.getOrElse { return it.left() }
 		val moved = exportImport.importGlobalMovingTrust(configText, format).getOrElse { return it.left() }
@@ -164,6 +171,7 @@ class ConfigArchiveUseCase(
 	 */
 	suspend fun importProfile(archive: ByteArray, overrideName: String? = null): OperationResult<String> {
 		val entries = readZip(archive).getOrElse { return it.left() }
+		checkManifestVersion(entries).getOrElse { return it.left() }
 		val (configText, format) = readConfigEntry(entries).getOrElse { return it.left() }
 		val profile = exportImport.readProfile(configText, format).getOrElse { return it.left() }
 		val ownScope = scopeKey(TrustScope.Profile(profile.name))
@@ -286,6 +294,32 @@ class ConfigArchiveUseCase(
 	}
 
 	/**
+	 * Refuse an archive whose manifest is of a newer format than [TrustArchiveManifest.CURRENT_VERSION],
+	 * which only a newer OmniSign writes, before an import reads anything else of it.
+	 *
+	 * Only the manifest's version is read here, so that a newer format is named as such even where this
+	 * build could not read the rest of the manifest or of the configuration. A manifest that is missing,
+	 * cannot be read or names no version is left to [readManifest]; one without a version, as builds
+	 * before the version was written made, is of version 1.
+	 */
+	private fun checkManifestVersion(entries: Map<String, ByteArray>): OperationResult<Unit> {
+		val version = entries[MANIFEST_ENTRY]?.let { manifestVersion(it) }
+		return if (version != null && version > TrustArchiveManifest.CURRENT_VERSION) {
+			ConfigurationError.archiveNewerVersion(version.toString()).left()
+		} else {
+			Unit.right()
+		}
+	}
+
+	/** The whole-number version the manifest [bytes] name, or `null` when they name none or are not JSON. */
+	private fun manifestVersion(bytes: ByteArray): Long? = try {
+		val manifest = json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
+		(manifest?.get(MANIFEST_VERSION_FIELD) as? JsonPrimitive)?.longOrNull
+	} catch (_: SerializationException) {
+		null
+	}
+
+	/**
 	 * Parse [MANIFEST_ENTRY] from [entries].
 	 *
 	 * An archive without it is refused rather than read as one that holds no certificates. Every
@@ -389,6 +423,9 @@ class ConfigArchiveUseCase(
 
 		/** Archive entry holding the scope → `{fingerprint, type}` manifest. */
 		private const val MANIFEST_ENTRY = "trust-manifest.json"
+
+		/** The manifest's field that holds its format version, [TrustArchiveManifest.version]. */
+		private const val MANIFEST_VERSION_FIELD = "version"
 
 		/** Archive directory holding the content-addressed DER files. */
 		private const val TRUSTED_CERTS_DIR = "trusted-certs"

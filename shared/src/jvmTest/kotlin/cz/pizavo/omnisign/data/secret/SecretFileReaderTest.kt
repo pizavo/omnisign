@@ -1,13 +1,21 @@
 package cz.pizavo.omnisign.data.secret
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import org.slf4j.LoggerFactory
+import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.createSymbolicLinkPointingTo
@@ -25,6 +33,10 @@ import kotlin.io.path.writeText
  * Most tests give the reader a fake probe, so the rules about a file's owner, mode and file
  * system run on every operating system while the content still comes from a real temporary file.
  * The tests marked POSIX use the real probe and the real user id.
+ *
+ * A file the reader takes is checked for an access control list, which earns a warning once per file
+ * in a process and never a refusal. The list comes from a fake probe, so no test sets a real one; only
+ * the POSIX test asks the C library about a real file, which no test gives a list.
  */
 class SecretFileReaderTest : FunSpec({
 
@@ -44,9 +56,28 @@ class SecretFileReaderTest : FunSpec({
 	/** Write [content] to a new file and return it. */
 	fun secretFile(content: String): Path = createTempFile(directory, "secret").also { it.writeText(content) }
 
-	/** A reader that sees [facts] for every file and runs as the user [uid]. */
-	fun readerSeeing(facts: SecretFileFacts, uid: Long? = ownUid) =
-		SecretFileReader(probe = { facts }, effectiveUid = { uid })
+	/** A reader that sees [facts] for every file, runs as the user [uid] and asks [aclProbe] about an ACL. */
+	fun readerSeeing(facts: SecretFileFacts, uid: Long? = ownUid, aclProbe: (Path) -> Boolean = { false }) =
+		SecretFileReader(probe = { facts }, effectiveUid = { uid }, aclProbe = aclProbe)
+
+	/** The events the reader logs while [block] runs, at every level from debug up. */
+	fun eventsLoggedDuring(block: () -> Unit): List<ILoggingEvent> {
+		val logbackLogger = LoggerFactory.getLogger(SecretFileReader::class.java.name) as Logger
+		val previousLevel = logbackLogger.level
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logbackLogger.addAppender(it)
+		}
+		logbackLogger.level = Level.DEBUG
+		try {
+			block()
+		} finally {
+			logbackLogger.level = previousLevel
+			logbackLogger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.toList()
+	}
 
 	/** Read [path], naming it in a refusal by its path alone. */
 	fun SecretFileReader.readFile(path: Path) = read(path, "The file '$path'")
@@ -219,5 +250,70 @@ class SecretFileReaderTest : FunSpec({
 			.also { it.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------")) }
 
 		SecretFileReader().readFile(subdirectory).shouldBeLeft().message shouldContain "is not a regular file"
+	}
+
+	test("warns once in a process of each file it takes that carries an ACL, naming the file and how to see it") {
+		val first = secretFile("s3cret")
+		val second = secretFile("s3cret")
+
+		val events = eventsLoggedDuring {
+			readerSeeing(safeFacts(), aclProbe = { true }).readFile(first).shouldBeRight().value shouldBe "s3cret"
+			readerSeeing(safeFacts(), aclProbe = { true }).readFile(first).shouldBeRight()
+			readerSeeing(safeFacts(), aclProbe = { true }).readFile(second).shouldBeRight()
+		}
+
+		val warnings = events.filter { it.level == Level.WARN }.map { it.formattedMessage }
+		warnings shouldBe listOf(first, second).map { file ->
+			val realPath = file.toRealPath()
+			"The file '$file' carries an access control list (ACL), which can give other users access to the " +
+				"secret that its mode bits do not show. See whom it lets in with getfacl '$realPath' on Linux or " +
+				"ls -le '$realPath' on macOS, and remove it unless they should read the secret."
+		}
+		warnings.forAll { it shouldNotContain "s3cret" }
+	}
+
+	test("takes a file without an ACL quietly, and one it cannot tell about with a debug message only") {
+		val file = secretFile("s3cret")
+
+		val events = eventsLoggedDuring {
+			readerSeeing(safeFacts(), aclProbe = { false }).readFile(file).shouldBeRight().value shouldBe "s3cret"
+			readerSeeing(safeFacts(), aclProbe = { throw IOException("getxattr failed with errno 13") })
+				.readFile(file).shouldBeRight().value shouldBe "s3cret"
+		}
+
+		events.filter { it.level == Level.WARN }.shouldBeEmpty()
+		val debug = events.single { it.level == Level.DEBUG }
+		debug.formattedMessage shouldBe
+			"The file '$file' was read without telling whether it carries an access control list"
+		debug.throwableProxy.message shouldBe "getxattr failed with errno 13"
+	}
+
+	test("asks about an ACL only for a file it takes") {
+		val asked = mutableListOf<Path>()
+		val readable = safeFacts().copy(mode = 0b110_100_100)
+
+		readerSeeing(readable, aclProbe = { asked.add(it) }).readFile(secretFile("s3cret")).shouldBeLeft()
+		readerSeeing(safeFacts(), aclProbe = { asked.add(it) }).readFile(secretFile("\n")).shouldBeLeft()
+
+		asked.shouldBeEmpty()
+	}
+
+	test("knows of no ACL on a system other than Linux and macOS, which reads no secret file") {
+		hasExtendedAcl(secretFile("s3cret"), osName = "Windows 11") shouldBe false
+	}
+
+	test("fails to tell on Windows, which lacks the Linux and macOS functions").config(enabledIf = { !isPosix }) {
+		val file = secretFile("s3cret")
+
+		shouldThrow<IOException> { hasExtendedAcl(file, osName = "Linux") }.message shouldBe
+			"The C library lacks getxattr"
+		shouldThrow<IOException> { hasExtendedAcl(file, osName = "Mac OS X") }.message shouldBe
+			"The C library lacks acl_get_file"
+	}
+
+	test("finds no ACL on a real file only its owner may access").config(enabledIf = { isPosix }) {
+		val file = secretFile("s3cret").also { it.setPosixFilePermissions(PosixFilePermissions.fromString("rw-------")) }
+
+		hasExtendedAcl(file.toRealPath()) shouldBe false
 	}
 })

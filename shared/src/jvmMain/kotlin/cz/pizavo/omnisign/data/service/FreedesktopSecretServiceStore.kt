@@ -25,6 +25,10 @@ private val logger = KotlinLogging.logger {}
  * and identified by `service` + `account` attributes, matching the same attribute
  * schema that `secret-tool` uses. Storing a password replaces the item that held the old one.
  *
+ * Each read and each store opens an encrypted session with the provider, for the password to travel
+ * through, and closes it once done. A provider that refuses to open one makes the call fail for that
+ * reason.
+ *
  * A locked default collection is unlocked before it is used, and a locked item before its password is
  * read or it is deleted, as a provider that locks items one by one reports them, such as KeePassXC set
  * to confirm each access. When the provider wants the user to confirm an operation, such as typing the
@@ -233,13 +237,35 @@ class FreedesktopSecretServiceStore internal constructor(
         is DBusResult.Failure -> null
     }
 
-    /** Run [block] in a newly opened encrypted session with the Secret Service, closing it after. */
+    /**
+     * Run [block] in a newly opened encrypted session with the Secret Service. The session's keys are
+     * cleared after, and the session is closed on the provider, which would otherwise keep it as long as
+     * the process stays connected to the bus.
+     *
+     * @throws IllegalStateException When the provider refuses to open the session.
+     */
     private fun <T> withEncryptedSession(block: (EncryptedSession) -> T): T {
-        val session = client.openSession()
+        val session = client.newSession()
         try {
+            session.initialize()
+            check(session.openSession()) { SESSION_REFUSED }
+            session.generateSessionKey()
             return block(session)
         } finally {
             session.clear()
+            session.session?.let { closeSession(it) }
+        }
+    }
+
+    /**
+     * Close the session at [path] on the provider. A failure is logged as a warning rather than thrown,
+     * so that it never takes the place of what the call made in the session returned.
+     */
+    private fun closeSession(path: DBusPath) {
+        try {
+            client.closeSession(path)
+        } catch (e: Exception) {
+            logger.warn(e) { "Failed to close the Secret Service session ${path.path}" }
         }
     }
 
@@ -249,5 +275,8 @@ class FreedesktopSecretServiceStore internal constructor(
 
         /** How long the store waits for the user to answer the provider's prompt before dismissing it. */
         val PROMPT_TIMEOUT = 2.minutes
+
+        /** Why a call fails when the provider refuses to open the encrypted session it needs. */
+        const val SESSION_REFUSED = "The Secret Service provider refused to open an encrypted session"
     }
 }

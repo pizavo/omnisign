@@ -246,6 +246,9 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST ->
 			"Configuration archive is missing its trust manifest (trust-manifest.json); " +
 				"it is damaged or was not written by OmniSign"
+		MessageKey.CONFIG_ARCHIVE_NEWER_VERSION ->
+			"Configuration archive was made by a newer version of OmniSign (trust manifest format %1\$s); " +
+				"update OmniSign to import it"
 		MessageKey.CONFIG_ARCHIVE_UNREADABLE ->
 			"Could not read the configuration archive"
 		MessageKey.CONFIG_CANNOT_DISABLE_DEFAULT_HASH ->

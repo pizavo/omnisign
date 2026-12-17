@@ -21,10 +21,14 @@ internal interface SecretServiceClient {
 	fun isAvailable(): Boolean
 
 	/**
-	 * Open an encrypted session with the provider, its key agreed, for secrets to travel through. The
-	 * caller clears it once done.
+	 * A new encrypted session with the provider, for secrets to travel through. It is not open yet: the
+	 * caller makes its key pair, opens it and agrees its key, then clears it and closes it with
+	 * [closeSession] once done.
 	 */
-	fun openSession(): EncryptedSession
+	fun newSession(): EncryptedSession
+
+	/** Close the session at [session] on the provider, which then forgets the key agreed for it. */
+	fun closeSession(session: DBusPath)
 
 	/** The collection the alias [name] points to, `/` when it points to none. */
 	fun readAlias(name: String): DBusResult<DBusPath>

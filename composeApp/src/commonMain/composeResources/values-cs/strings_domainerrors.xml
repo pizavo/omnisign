@@ -94,6 +94,7 @@
 	<string name="err_config_archive_unrecognized_format">Archiv konfigurace má nerozpoznaný formát konfigurace: %1$s</string>
 	<string name="err_config_archive_corrupt_manifest">Archiv konfigurace má poškozený manifest důvěryhodnosti</string>
 	<string name="err_config_archive_missing_manifest">V archivu konfigurace chybí manifest důvěryhodnosti (trust-manifest.json); archiv je poškozený nebo jej nevytvořil OmniSign</string>
+	<string name="err_config_archive_newer_version">Archiv konfigurace vytvořila novější verze OmniSign (formát manifestu důvěryhodnosti %1$s); chcete-li jej importovat, aktualizujte OmniSign</string>
 	<string name="err_config_archive_unreadable">Archiv konfigurace se nepodařilo přečíst</string>
 	<string name="err_config_cannot_disable_default_hash">Výchozí hašovací algoritmus %1$s nelze zakázat; nejprve změňte výchozí algoritmus</string>
 	<string name="err_config_cannot_disable_default_encryption">Výchozí šifrovací algoritmus %1$s nelze zakázat; nejprve změňte výchozí algoritmus</string>

@@ -316,6 +316,9 @@ enum class MessageKey {
 	/** The configuration archive holds no trust manifest. */
 	CONFIG_ARCHIVE_MISSING_MANIFEST,
 
+	/** A newer OmniSign made the configuration archive, its trust manifest of a newer format (arg: format version). */
+	CONFIG_ARCHIVE_NEWER_VERSION,
+
 	/** The configuration archive could not be read. */
 	CONFIG_ARCHIVE_UNREADABLE,
 

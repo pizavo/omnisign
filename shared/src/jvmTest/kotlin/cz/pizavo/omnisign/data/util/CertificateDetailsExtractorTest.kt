@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1Integer
@@ -31,6 +32,8 @@ import org.bouncycastle.asn1.x509.PolicyInformation
 import org.bouncycastle.asn1.x509.PolicyQualifierId
 import org.bouncycastle.asn1.x509.PolicyQualifierInfo
 import org.bouncycastle.asn1.x509.UserNotice
+import org.bouncycastle.asn1.x509.qualified.Iso4217CurrencyCode
+import org.bouncycastle.asn1.x509.qualified.MonetaryValue
 import org.bouncycastle.asn1.x509.qualified.QCStatement
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
@@ -51,7 +54,9 @@ import java.util.Date
  * that each such string stays on the line of its entry, and that the lines of the ASN.1 dump of an
  * extension the extractor does not decode are separated by `\n` alone. Another, whose subject
  * attribute and CPS qualifier hold an INTEGER where a string is expected, covers how a value that
- * is not a string is shown.
+ * is not a string is shown. A last one covers that the information of a QC statement the extractor
+ * does not decode, and an alternative name the JDK hands over only as DER, are dumped rather than
+ * left out.
  */
 class CertificateDetailsExtractorTest : FunSpec({
 
@@ -354,5 +359,96 @@ class CertificateDetailsExtractorTest : FunSpec({
         extractCertificateDetails(certificate).first { it.title == "Subject" }.fields
             .single { it.label == "1.2.3.4.6" }.value shouldBe "#020107"
         extensionValue(certificate, "Certificate Policies") shouldBe "1.2.3.4\n  CPS: 7"
+    }
+
+    /**
+     * DER encoding of a self-signed certificate whose QC statements are a QcCompliance, a QcLimitValue
+     * of 1 000 000 CZK, a QcRetentionPeriod of 10 years and a statement under the OID `1.2.3.4.7` whose
+     * information is the UTF8String `note`. Its Subject Alternative Name holds an `x400Address` whose
+     * ORAddress holds the PrintableString `CZ`, an `ediPartyName` whose party is `EDI Party`, and a
+     * Permanent Identifier `otherName` whose value is a SEQUENCE of the UTF8String `12345` and the OID
+     * `1.2.3.4.5` rather than a string.
+     */
+    fun undecodedValuesCertificateDer(): ByteArray {
+        val keyPair = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val name = X500NameBuilder(BCStyle.INSTANCE).addRDN(BCStyle.CN, "Undecoded values").build()
+        val qcStatements = DERSequence(
+            arrayOf<ASN1Encodable>(
+                QCStatement(ASN1ObjectIdentifier("0.4.0.1862.1.1")),
+                QCStatement(
+                    ASN1ObjectIdentifier("0.4.0.1862.1.2"),
+                    MonetaryValue(Iso4217CurrencyCode("CZK"), 1_000_000, 0),
+                ),
+                QCStatement(ASN1ObjectIdentifier("0.4.0.1862.1.3"), ASN1Integer(10)),
+                QCStatement(ASN1ObjectIdentifier("1.2.3.4.7"), DERUTF8String("note")),
+            ),
+        )
+        val ediPartyName = DERSequence(DERTaggedObject(false, 1, DEROctetString(DERPrintableString("EDI Party"))))
+        val permanentIdentifier = DERSequence(
+            arrayOf<ASN1Encodable>(
+                ASN1ObjectIdentifier("1.3.6.1.5.5.7.8.3"),
+                DERTaggedObject(
+                    true,
+                    0,
+                    DERSequence(arrayOf<ASN1Encodable>(DERUTF8String("12345"), ASN1ObjectIdentifier("1.2.3.4.5"))),
+                ),
+            ),
+        )
+        val alternativeNames = GeneralNames(
+            arrayOf(
+                GeneralName(GeneralName.x400Address, DERSequence(DERPrintableString("CZ"))),
+                GeneralName(GeneralName.ediPartyName, ediPartyName),
+                GeneralName(GeneralName.otherName, permanentIdentifier),
+            ),
+        )
+        val builder = JcaX509v3CertificateBuilder(
+            name,
+            BigInteger.ONE,
+            Date(1_700_000_000_000),
+            Date(1_900_000_000_000),
+            name,
+            keyPair.public,
+        )
+            .addExtension(Extension.qCStatements, false, qcStatements)
+            .addExtension(Extension.subjectAlternativeName, false, alternativeNames)
+        return builder.build(JcaContentSignerBuilder("SHA256withECDSA").build(keyPair.private)).encoded
+    }
+
+    test("dumps the information of each QC statement it does not decode beneath the statement's name") {
+        extensionValue(undecodedValuesCertificateDer(), "QC Statements") shouldBe listOf(
+            "QcCompliance",
+            "QcLimitValue",
+            "  Sequence",
+            "      PrintableString(CZK) ",
+            "      Integer(1000000)",
+            "      Integer(0)",
+            "QcRetentionPeriod",
+            "  Integer(10)",
+            "1.2.3.4.7",
+            "  UTF8String(note)",
+        ).joinToString("\n")
+    }
+
+    test("dumps an alternative name the JDK hands over as DER, and an other name not a string, beneath its type") {
+        val value = extensionValue(undecodedValuesCertificateDer(), "Subject Alternative Name")
+        val lines = value.lines()
+
+        value shouldNotContain "[B@"
+        lines.take(7) shouldBe listOf(
+            "X.400 Address:",
+            "  Sequence",
+            "      PrintableString(CZ)",
+            "EDI Party:",
+            "  Sequence",
+            "      Tagged [CONTEXT 1] IMPLICIT",
+            "          DER Octet String[11]",
+        )
+        lines[7] shouldEndWith "EDI Party"
+        lines.drop(8) shouldBe listOf(
+            "Other Name: Permanent Identifier",
+            "  Sequence",
+            "      UTF8String(12345) ",
+            "      ObjectIdentifier(1.2.3.4.5)",
+        )
     }
 })

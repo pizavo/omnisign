@@ -157,6 +157,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun archiveMissingManifest(): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_MISSING_MANIFEST))
 
+		/**
+		 * The configuration archive's trust manifest is of format [version], newer than this build reads, so
+		 * a newer OmniSign made the archive.
+		 */
+		fun archiveNewerVersion(version: String): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_NEWER_VERSION, version))
+
 		/** The configuration archive could not be read. */
 		fun archiveUnreadable(details: String? = null): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ARCHIVE_UNREADABLE), details)
