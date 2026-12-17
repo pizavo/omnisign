@@ -39,6 +39,7 @@ import org.slf4j.event.Level
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.KeyStore
+import java.security.Security
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.ConcurrentHashMap
@@ -879,13 +880,21 @@ class DssServiceFactory(
 		 *
 		 * Both properties are process-global and read by the JDK before the first TLS
 		 * handshake, so call this once at host startup ahead of any network use. A value
-		 * an operator has already set for either property is respected and left intact.
+		 * an operator has already set for either property is respected and left intact:
+		 * [AIA_CA_ISSUERS_PROPERTY] as a system property, and [ALLOWED_AIA_LOCATIONS_PROPERTY]
+		 * as a system property or in the JDK's `java.security` file, where the JDK reads it as
+		 * a security property that a system property of the same name overrides. That file
+		 * ships it empty, the deny-all default, so only a value that is not blank there counts
+		 * as the operator's. An operator's allowlist that leaves out [DIGICERT_AIA_REPOSITORY]
+		 * keeps the endpoints with an incomplete chain unreachable.
 		 */
 		fun enableAiaCaIssuerFetching() {
 			if (System.getProperty(AIA_CA_ISSUERS_PROPERTY) == null) {
 				System.setProperty(AIA_CA_ISSUERS_PROPERTY, "true")
 			}
-			if (System.getProperty(ALLOWED_AIA_LOCATIONS_PROPERTY) == null) {
+			val operatorAllowlist = System.getProperty(ALLOWED_AIA_LOCATIONS_PROPERTY)
+				?: Security.getProperty(ALLOWED_AIA_LOCATIONS_PROPERTY)?.takeIf { it.isNotBlank() }
+			if (operatorAllowlist == null) {
 				System.setProperty(ALLOWED_AIA_LOCATIONS_PROPERTY, DIGICERT_AIA_REPOSITORY)
 			}
 		}

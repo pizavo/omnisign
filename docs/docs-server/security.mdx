@@ -135,6 +135,13 @@ for chains that end at a trusted certificate, so its URLs come from trusted CAs 
 restricted this way. The desktop app and the CLI apply the same scheme, time and size limits but allow
 internal addresses, because they process their own user's documents.
 
+The JVM can download a missing issuer too, while it checks the TLS certificate of a server OmniSign
+connects to, such as one that publishes a trusted list. Its allowlist,
+`com.sun.security.allowedAIALocations`, refuses every URL by default. Unless you have set that list
+yourself, in the JDK's `java.security` file or as a system property, OmniSign sets it to DigiCert's
+repository `http://cacerts.digicert.com` alone, which the Irish trusted list's server needs. A list
+you have set is kept as it is, so add that repository to it if the server should download that list.
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable
