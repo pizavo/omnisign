@@ -38,19 +38,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.multiLangUriList
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.run
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.runQuietly
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt basicConstraintsText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt digestHexColon
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt extendedKeyUsageText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt keyUsageText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt publicKeyFields
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt qcPdsText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt qcTypeText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt renderExtension
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt toHex
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt toHexColon
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt toHexColon
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt userNoticeText
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/util/CertificateDetailsExtractor.kt validityFields
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPartyCreditsReader.kt ThirdPartyCreditsReader.load
 
 # Files with more than one top-level type.

@@ -103,11 +103,13 @@ private fun attributeValueText(value: ASN1Encodable): String = shownInReport(
         ?: runCatching { IETFUtils.valueToString(value) }.getOrDefault(value.toString()),
 )
 
+/** The instants the certificate is valid from and until, for the "Validity" section. */
 private fun validityFields(certificate: X509Certificate): List<CertificateField> = listOf(
     CertificateField("Not Before", certificate.notBefore.toInstant().toString()),
     CertificateField("Not After", certificate.notAfter.toInstant().toString()),
 )
 
+/** The algorithm of the certificate's public key and, for an RSA or EC key, its size in bits. */
 private fun publicKeyFields(certificate: X509Certificate): List<CertificateField> {
     val key = certificate.publicKey
     val size = when (key) {
@@ -132,6 +134,7 @@ private fun extensionFields(certificate: X509Certificate): List<CertificateField
     }
 }
 
+/** The value of the extension [oid], decoded where it is a common one and ASN.1-dumped otherwise. */
 private fun renderExtension(certificate: X509Certificate, oid: String): String = when (oid) {
     "2.5.29.15" -> keyUsageText(certificate)
     "2.5.29.37" -> extendedKeyUsageText(certificate)
@@ -147,6 +150,7 @@ private fun renderExtension(certificate: X509Certificate, oid: String): String =
     else -> asn1DumpText(certificate.getExtensionValue(oid))
 }
 
+/** The names of the key usages the certificate allows, or `(none)` when it names none. */
 private fun keyUsageText(certificate: X509Certificate): String {
     val bits = certificate.keyUsage ?: return "(none)"
     return KEY_USAGE_NAMES
@@ -154,11 +158,13 @@ private fun keyUsageText(certificate: X509Certificate): String {
         .joinToString(", ").ifEmpty { "(none)" }
 }
 
+/** The extended key usages of the certificate, by name where known and by dotted OID otherwise. */
 private fun extendedKeyUsageText(certificate: X509Certificate): String {
     val usages = runCatching { certificate.extendedKeyUsage }.getOrNull() ?: return "(none)"
     return usages.joinToString(", ") { EKU_OID_NAMES[it] ?: it }
 }
 
+/** Whether the certificate is a CA and, if it is, how long a path of CAs may follow it. */
 private fun basicConstraintsText(certificate: X509Certificate): String = when (val pathLen = certificate.basicConstraints) {
     -1 -> "CA: false"
     Int.MAX_VALUE -> "CA: true, path length: unlimited"
@@ -358,6 +364,7 @@ private fun policyInformationText(info: PolicyInformation): String = buildString
     }
 }
 
+/** The explicit text of a user-notice policy qualifier, or the qualifier as is when it has none. */
 private fun userNoticeText(qualifier: ASN1Encodable): String =
     runCatching { UserNotice.getInstance(qualifier).explicitText?.string ?: qualifier.toString() }
         .getOrDefault(qualifier.toString())
@@ -389,6 +396,7 @@ private fun qcStatementText(statement: QCStatement): String {
     }
 }
 
+/** Each PKI disclosure statement of a `QcPDS` statement as its URL with its language, or [info] as is. */
 private fun qcPdsText(info: ASN1Encodable?): String =
     runCatching {
         ASN1Sequence.getInstance(info).toArray().joinToString(", ") { location ->
@@ -399,6 +407,7 @@ private fun qcPdsText(info: ASN1Encodable?): String =
         }
     }.getOrDefault(info?.toString().orEmpty())
 
+/** The types a `QcType` statement names, by name where known and by dotted OID otherwise. */
 private fun qcTypeText(info: ASN1Encodable?): String =
     runCatching {
         ASN1Sequence.getInstance(info).toArray().joinToString(", ") { type ->
@@ -428,13 +437,17 @@ private fun fingerprintFields(der: ByteArray): List<CertificateField> = listOf(
  */
 internal fun sha256FingerprintOf(der: ByteArray): String = digestHexColon(der, "SHA-256")
 
+/** The [algorithm] digest of [data] as colon-separated pairs of uppercase hex digits. */
 private fun digestHexColon(data: ByteArray, algorithm: String): String =
     MessageDigest.getInstance(algorithm).digest(data).toHexColon()
 
+/** The bytes as colon-separated pairs of uppercase hex digits. */
 private fun ByteArray.toHexColon(): String = joinToString(":") { "%02X".format(it) }
 
+/** The bytes as uppercase hex digits with no separator. */
 private fun ByteArray.toHex(): String = joinToString("") { "%02X".format(it) }
 
+/** The number in uppercase hex, padded to whole bytes and written as colon-separated pairs. */
 private fun BigInteger.toHexColon(): String =
     toString(16).uppercase()
         .let { if (it.length % 2 == 1) "0$it" else it }

@@ -353,6 +353,7 @@ open class AdESPolicy {
 		
 		policy.cryptographic?.let { result += it }
 		
+		/** Add the constraints of [basic] and of its signing and CA certificates, those it has. */
 		fun addFromBasicConstraints(basic: eu.europa.esig.dss.policy.jaxb.BasicSignatureConstraints?) {
 			basic?.cryptographic?.let { result += it }
 			basic?.signingCertificate?.cryptographic?.let { result += it }
