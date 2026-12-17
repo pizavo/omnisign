@@ -50,11 +50,15 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 		val indent = " ".repeat(3)
 		echo("")
 		echo("Last successful run: ${record.lastSuccessAt?.formatDateTime(dateFormat = dateFormat) ?: "never"}")
-		echo(
-			"Last run: ${record.lastRunAt.formatDateTime(dateFormat = dateFormat)} — ${record.outcome.label} " +
-					"(checked ${record.checked}, renewed ${record.renewed}, " +
-					"skipped ${record.skipped}, errors ${record.errors})"
-		)
+		if (record.holdsRun) {
+			echo(
+				"Last run: ${record.lastRunAt.formatDateTime(dateFormat = dateFormat)} — ${record.outcome.label} " +
+						"(checked ${record.checked}, renewed ${record.renewed}, " +
+						"skipped ${record.skipped}, errors ${record.errors})"
+			)
+		} else {
+			echo("Last run: none has finished yet")
+		}
 		record.runStartedAt?.let { startedAt ->
 			val started = startedAt.formatDateTime(dateFormat = dateFormat)
 			if (activityProbe.isRunInFlight()) {

@@ -82,4 +82,16 @@ data class RenewalRunRecord(
     val lastStaleNotifiedAt: Instant? = null,
     val runStartedAt: Instant? = null,
     val consecutiveInterruptions: Int = 0,
-)
+) {
+
+    /**
+     * Whether the record holds a run, one that finished or one the next run found killed, rather than
+     * only the [runStartedAt] marker that the first run on a fresh installation saves before it begins.
+     * That marker needs a record to live in, so the rest of such a record is filler: [lastRunAt] is when
+     * the run began, and [outcome] reads [RenewalRunOutcome.INTERRUPTED] with no interruption counted in
+     * [consecutiveInterruptions], a pairing no recorded run has. A status shows such a record as no run
+     * finished yet, never as an interrupted run.
+     */
+    val holdsRun: Boolean
+        get() = outcome != RenewalRunOutcome.INTERRUPTED || consecutiveInterruptions > 0
+}

@@ -314,6 +314,9 @@ class RenewBatchUseCase(
      * inside its window. A record without [RenewalRunRecord.firstRunAt], new or written by an earlier
      * version, gets it here, so that clock starts with this run.
      *
+     * On a fresh installation there is no record to stamp, so the marker goes into one that holds no run
+     * ([RenewalRunRecord.holdsRun]), which a status shows as no run finished yet.
+     *
      * Once [INTERRUPTION_ALERT_THRESHOLD] runs in a row have died, [alertSink] is told here and not
      * through the returned result, because a run that is about to be killed never returns one. The
      * staleness alert cannot serve this case for the same reason: it is only ever evaluated by a run

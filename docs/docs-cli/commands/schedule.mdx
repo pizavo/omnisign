@@ -104,7 +104,8 @@ did. Three lines are worth knowing:
   setup that has failed since it was set up is flagged too. On an installation upgraded from a
   version that did not record the first run, that clock starts at the first run after the upgrade.
 - **Last run** — its outcome and counts. `interrupted` means the run began and was killed before it
-  could finish, which is what a restart landing on the scheduled time does.
+  could finish, which is what a restart landing on the scheduled time does. `none has finished yet`
+  means the first run on this installation is still under way, or was killed before it finished.
 - **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
   nothing is running, the run that set it was killed and the next run will record it as interrupted.
 

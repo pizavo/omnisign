@@ -2757,6 +2757,36 @@ class RenewBatchUseCaseTest : FunSpec({
         saved.last().runStartedAt.shouldBeNull()
     }
 
+    test("the record a fresh install's first run saves before its batch holds no run, and the one it leaves does") {
+        every { runRecordStore.load() } returns null
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig)
+
+        uc()
+
+        saved.first().holdsRun shouldBe false
+        saved.last().holdsRun shouldBe true
+    }
+
+    test("the record of a first run that the next run found killed holds that run") {
+        val died = Clock.System.now() - 1.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = died,
+            outcome = RenewalRunOutcome.INTERRUPTED,
+            firstRunAt = died,
+            runStartedAt = died,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig)
+
+        uc()
+
+        saved.first().outcome shouldBe RenewalRunOutcome.INTERRUPTED
+        saved.first().holdsRun shouldBe true
+    }
+
     test("a dry-run leaves no in-flight marker behind") {
         val uc = useCaseWith(baseConfig)
 

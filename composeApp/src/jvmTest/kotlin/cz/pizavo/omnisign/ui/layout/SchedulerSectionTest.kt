@@ -10,6 +10,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
+import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.label
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -18,15 +21,18 @@ import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.label_log_file_optional
 import omnisign.composeapp.generated.resources.scheduler_log_file_placeholder_windows
 import omnisign.composeapp.generated.resources.scheduler_needs_lingering
+import omnisign.composeapp.generated.resources.scheduler_no_run_finished
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
+import kotlin.time.Instant
 
 /**
  * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
  * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
- * the user is logged out is called out.
+ * the user is logged out is called out; and the marker the first run saves before any run has finished never shows
+ * as an interrupted last run.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -67,6 +73,62 @@ class SchedulerSectionTest : FunSpec({
 				Column { SchedulerSection(state = GlobalConfigEditState(schedulerInstalled = true), onFieldChange = {}) }
 			}
 			onNodeWithText(lingering).assertDoesNotExist()
+		}
+	}
+
+	test("the marker the first run saves before any run has finished reads as no run yet, not as an interrupted one") {
+		val noRun = getString(Res.string.scheduler_no_run_finished)
+		val started = Instant.parse("2026-12-17T02:00:00Z")
+		val marker = RenewalRunRecord(
+			lastRunAt = started,
+			outcome = RenewalRunOutcome.INTERRUPTED,
+			firstRunAt = started,
+			runStartedAt = started,
+		)
+		runComposeUiTest {
+			setContent {
+				Column {
+					SchedulerSection(
+						state = GlobalConfigEditState(
+							schedulerInstalled = true,
+							renewalRunRecord = marker,
+							renewalRunInFlight = true,
+						),
+						onFieldChange = {},
+					)
+				}
+			}
+			onNodeWithText(noRun).assertExists()
+			onNodeWithText(RenewalRunOutcome.INTERRUPTED.label, substring = true).assertDoesNotExist()
+		}
+	}
+
+	test("a run the next run found killed reads as the last run, interrupted") {
+		val noRun = getString(Res.string.scheduler_no_run_finished)
+		val started = Instant.parse("2026-12-16T02:00:00Z")
+		val dead = RenewalRunRecord(
+			lastRunAt = started,
+			outcome = RenewalRunOutcome.INTERRUPTED,
+			firstRunAt = started,
+			failuresSinceSuccess = 1,
+			runStartedAt = Instant.parse("2026-12-17T02:00:00Z"),
+			consecutiveInterruptions = 1,
+		)
+		runComposeUiTest {
+			setContent {
+				Column {
+					SchedulerSection(
+						state = GlobalConfigEditState(
+							schedulerInstalled = true,
+							renewalRunRecord = dead,
+							renewalRunInFlight = true,
+						),
+						onFieldChange = {},
+					)
+				}
+			}
+			onNodeWithText(noRun).assertDoesNotExist()
+			onNodeWithText("— ${RenewalRunOutcome.INTERRUPTED.label} (", substring = true).assertExists()
 		}
 	}
 
