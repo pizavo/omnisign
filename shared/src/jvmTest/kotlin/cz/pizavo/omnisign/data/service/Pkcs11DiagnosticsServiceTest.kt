@@ -411,4 +411,29 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 		verify { prober.runCertProbe("/test/lib.so", Pkcs11ProbeTimeout.MAX_SECONDS) }
 		report.environment.probeTimeoutSeconds shouldBe Pkcs11ProbeTimeout.MAX_SECONDS
 	}
+
+	test("runDiagnostics reports a candidate as present only when it is a regular file, which a directory is not") {
+		val folder = File.createTempFile("pkcs11-folder", "").also { it.delete(); it.mkdirs() }
+		val library = File.createTempFile("vendor-pkcs11", ".so").also { it.writeBytes(ByteArray(3)) }
+		try {
+			val collector = newCandidateCollector()
+			every { collector.collectCandidates(any(), any()) } returns listOf(
+				"Folder" to folder.absolutePath,
+				"Library" to library.absolutePath,
+			)
+
+			val report = Pkcs11DiagnosticsService(
+				newDeduplicator(), collector, newProber(), newConfigRepo(), newPcscMonitor(),
+				startProcess = fakeStarter(),
+			).runDiagnostics()
+
+			report.mergedCandidates shouldBe listOf(
+				Pkcs11DiagnosticsReport.Candidate("Folder", folder.absolutePath, exists = false, sizeBytes = null),
+				Pkcs11DiagnosticsReport.Candidate("Library", library.absolutePath, exists = true, sizeBytes = 3),
+			)
+		} finally {
+			folder.delete()
+			library.delete()
+		}
+	}
 })

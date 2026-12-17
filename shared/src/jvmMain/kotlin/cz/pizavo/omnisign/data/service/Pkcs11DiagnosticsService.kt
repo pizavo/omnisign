@@ -204,13 +204,13 @@ class Pkcs11DiagnosticsService(
 	}
 
 	/**
-	 * Convert a `(name, path)` pair into a [Pkcs11DiagnosticsReport.Candidate], reading file
-	 * existence and size as a snapshot.
+	 * Convert a `(name, path)` pair into a [Pkcs11DiagnosticsReport.Candidate], reading whether the
+	 * path names a regular file, which a directory is not, and its size as a snapshot.
 	 */
 	private fun toCandidate(name: String, path: String): Pkcs11DiagnosticsReport.Candidate {
 		val file = File(path)
-		val exists = file.exists()
-		val size = if (exists && file.isFile) file.length() else null
+		val exists = file.isFile
+		val size = if (exists) file.length() else null
 		return Pkcs11DiagnosticsReport.Candidate(name, path, exists, size)
 	}
 

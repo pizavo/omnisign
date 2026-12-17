@@ -143,8 +143,9 @@ data class Pkcs11DiagnosticsReport(
 	 *   `C_Initialize` / slot enumeration cost — useful precisely because that is the cost
 	 *   the discovery layer pays today.
 	 * @property pid PID of the spawned subprocess; `null` only for [Outcome.NO_COMMAND].
-	 * @property exitCode Subprocess exit code; `null` for [Outcome.SUCCESS] / [Outcome.TIMED_OUT]
-	 *   / [Outcome.NO_COMMAND].  Values > 128 typically encode a POSIX signal number plus 128.
+	 * @property exitCode Subprocess exit code: `0` for [Outcome.SUCCESS], the code it exited with for
+	 *   [Outcome.CRASHED], `null` for [Outcome.TIMED_OUT] / [Outcome.NO_COMMAND].  Values > 128
+	 *   typically encode a POSIX signal number plus 128.
 	 * @property stderrSnippet Truncated stderr captured from a crashed subprocess; `null` otherwise.
 	 * @property identities Token identities parsed from the subprocess `stdout` when [outcome]
 	 *   is [Outcome.SUCCESS]; empty otherwise.

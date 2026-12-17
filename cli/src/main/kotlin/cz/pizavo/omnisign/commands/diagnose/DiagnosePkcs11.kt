@@ -130,7 +130,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 	}
 
 	private fun StringBuilder.appendCandidate(candidate: Pkcs11DiagnosticsReport.Candidate) {
-		val existsTag = if (candidate.exists) "✅" else "⚠️  not found"
+		val existsTag = if (candidate.exists) "✅" else "⚠️  not a file"
 		val sizeTag = candidate.sizeBytes?.let { " (${formatSize(it)})" } ?: ""
 		appendLine("    ● ${candidate.name} $existsTag$sizeTag")
 		appendLine("      ${candidate.path}")

@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.commands.diagnose
 
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
@@ -58,5 +59,19 @@ class DiagnosePkcs11Test : FunSpec({
 		result.stdout shouldContain "pkcs11-${fixture.tokenSerial}"
 		result.stdout shouldContain fixture.library
 		result.stdout shouldNotContain "shown as placeholders"
+	}
+
+	test("marks a candidate that is no regular file as not a file") {
+		val missing = Pkcs11DiagnosticsReport.Candidate(
+			name = "Gone",
+			path = "/opt/pkcs11/gone-pkcs11.so",
+			exists = false,
+			sizeBytes = null,
+		)
+		coEvery { service.runDiagnostics(any()) } returns fixture.report.copy(mergedCandidates = listOf(missing))
+
+		val result = Omnisign().test(listOf("diagnose", "pkcs11", "--unredacted"))
+
+		result.stdout shouldContain "● Gone ⚠️  not a file"
 	}
 })
