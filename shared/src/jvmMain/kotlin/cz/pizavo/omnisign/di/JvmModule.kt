@@ -45,7 +45,14 @@ val jvmRepositoryModule = module {
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }
 	single { Pkcs11LibP11KitModuleResolver(prober = get(), probeTimeout = get()) }
-	single { Pkcs11CandidateCollector(pcscCalaisResolver = get(), libP11KitModuleResolver = get()) }
+	single { Pkcs11CryptoTokenKitResolver(startProcess = ProcessBuilder::start) }
+	single {
+		Pkcs11CandidateCollector(
+			pcscCalaisResolver = get(),
+			libP11KitModuleResolver = get(),
+			cryptoTokenKitResolver = get(),
+		)
+	}
 	single { Pkcs11TokenInfoDeduplicator() }
 	single { PcscMonitorService(recovery = get()) }
 	single {

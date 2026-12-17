@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.di
 
+import cz.pizavo.omnisign.data.service.Pkcs11CryptoTokenKitResolver
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
@@ -50,6 +51,7 @@ class JvmKoinGraphTest : FunSpec({
 
 	val injections = injectedParameters(
 		definition<Pkcs11DiagnosticsService>(Function1::class),
+		definition<Pkcs11CryptoTokenKitResolver>(Function1::class),
 	)
 
 	test("the shared JVM graph resolves every dependency it declares") {

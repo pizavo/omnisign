@@ -10,21 +10,28 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import io.mockk.verify
 import java.io.File
 
 /**
  * Verifies [Pkcs11CandidateCollector] filename heuristics, vendor-name derivation, proxy-path
  * recognition, the OS-source fan-out, and the candidate-enumeration cache.
  *
- * The Windows PC/SC + Calais branch ([Pkcs11PcscCalaisResolver]) and the Linux libp11-kit
- * branch ([Pkcs11LibP11KitModuleResolver]) are driven through mocks, so no PC/SC context is
- * opened and no discovery subprocess is spawned.  These tests cover the OS-agnostic surface, the
- * Linux module-enumeration branch, and the macOS p11-kit-proxy branch.
+ * The Windows PC/SC + Calais branch ([Pkcs11PcscCalaisResolver]), the Linux libp11-kit
+ * branch ([Pkcs11LibP11KitModuleResolver]) and the macOS CryptoTokenKit branch
+ * ([Pkcs11CryptoTokenKitResolver]) are driven through mocks, so no PC/SC context is opened and
+ * no discovery subprocess or helper command is started.  These tests cover the OS-agnostic
+ * surface, the Linux module-enumeration branch, and the macOS branches.
  */
 class Pkcs11CandidateCollectorTest : FunSpec({
 
+	/** A macOS CryptoTokenKit resolver that finds nothing, without starting `security` or `pluginkit`. */
+	fun noCryptoTokenKit(): Pkcs11CryptoTokenKitResolver = mockk {
+		every { resolvePkcs11Libraries() } returns emptyList()
+	}
+
 	/**
-	 * A collector whose Windows and Linux sources find nothing, without a PC/SC context or a
+	 * A collector whose Windows, Linux and macOS sources find nothing, without a PC/SC context or a
 	 * subprocess.
 	 */
 	fun collector() = Pkcs11CandidateCollector(
@@ -34,6 +41,7 @@ class Pkcs11CandidateCollectorTest : FunSpec({
 		libP11KitModuleResolver = mockk<Pkcs11LibP11KitModuleResolver> {
 			every { resolveModulePaths() } returns emptyList()
 		},
+		cryptoTokenKitResolver = noCryptoTokenKit(),
 	)
 
 	test("isPkcs11FileName matches known PKCS11 naming patterns") {
@@ -140,13 +148,34 @@ class Pkcs11CandidateCollectorTest : FunSpec({
 		val resolver = mockk<Pkcs11LibP11KitModuleResolver> {
 			every { resolveModulePaths() } returns listOf(opensc.absolutePath)
 		}
-		val c = Pkcs11CandidateCollector(libP11KitModuleResolver = resolver)
+		val c = Pkcs11CandidateCollector(
+			pcscCalaisResolver = mockk(),
+			libP11KitModuleResolver = resolver,
+			cryptoTokenKitResolver = noCryptoTokenKit(),
+		)
 
 		val result = c.discoverViaOs(os = "linux", jvmIs64Bit = true)
 
 		result.shouldHaveSize(1)
 		result.first().first shouldBe "OpenSC"
 		result.first().second shouldBe opensc.absolutePath
+	}
+
+	test("discoverViaOs on macOS offers the CryptoTokenKit bridge the resolver finds, and only on macOS") {
+		val bridge = "macOS Smart Card (PC/SC)" to "/usr/lib/ssh-keychain.dylib"
+		val cryptoTokenKit = mockk<Pkcs11CryptoTokenKitResolver> {
+			every { resolvePkcs11Libraries() } returns listOf(bridge)
+		}
+		val c = Pkcs11CandidateCollector(
+			pcscCalaisResolver = mockk { every { resolvePkcs11Paths() } returns emptyList() },
+			libP11KitModuleResolver = mockk { every { resolveModulePaths() } returns emptyList() },
+			cryptoTokenKitResolver = cryptoTokenKit,
+		)
+
+		c.discoverViaOs(os = "mac os x", jvmIs64Bit = true).first() shouldBe bridge
+		c.discoverViaOs(os = "windows 11", jvmIs64Bit = true).shouldBeEmpty()
+		c.discoverViaOs(os = "linux", jvmIs64Bit = true).shouldBeEmpty()
+		verify(exactly = 1) { cryptoTokenKit.resolvePkcs11Libraries() }
 	}
 
 	test("discoverViaP11KitProxy returns empty list when no proxy path exists") {

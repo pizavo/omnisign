@@ -11,8 +11,9 @@ import kotlin.io.path.Path
  *
  * Sources, merged in this order (first wins when two paths name the same file):
  * 1. OS-native sources ([discoverViaOs]) — PC/SC + Calais on Windows (via
- *    [Pkcs11PcscCalaisResolver]), `security` / `pluginkit` plus the p11-kit proxy on
- *    macOS, and the p11-kit-registered modules via libp11-kit
+ *    [Pkcs11PcscCalaisResolver]), the CryptoTokenKit bridge (via
+ *    [Pkcs11CryptoTokenKitResolver]) plus the p11-kit proxy on macOS, and the
+ *    p11-kit-registered modules via libp11-kit
  *    ([Pkcs11LibP11KitModuleResolver]) on Linux.
  * 2. App-data drop directory — any PKCS#11-named file under `<appDataDir>/omnisign/pkcs11/`.
  * 3. User-supplied paths — entries from
@@ -29,10 +30,15 @@ import kotlin.io.path.Path
  * @property libP11KitModuleResolver Linux libp11-kit module enumerator; only consulted on
  *   Linux.  Injected so the native enumeration (run in a subprocess) stays isolated and the
  *   collector remains unit-testable.
+ * @property cryptoTokenKitResolver macOS resolver of the CryptoTokenKit bridge; only consulted
+ *   on macOS.  Injected so that the `security` / `pluginkit` commands it runs stay isolated
+ *   and the collector remains unit-testable.
  */
 class Pkcs11CandidateCollector(
 	private val pcscCalaisResolver: Pkcs11PcscCalaisResolver = Pkcs11PcscCalaisResolver(),
 	private val libP11KitModuleResolver: Pkcs11LibP11KitModuleResolver = Pkcs11LibP11KitModuleResolver(),
+	private val cryptoTokenKitResolver: Pkcs11CryptoTokenKitResolver =
+		Pkcs11CryptoTokenKitResolver(startProcess = ProcessBuilder::start),
 ) {
 
 	/**
@@ -226,8 +232,9 @@ class Pkcs11CandidateCollector(
 	 *
 	 * - **Windows**: PC/SC + Calais ATR mapping via [Pkcs11PcscCalaisResolver]
 	 *   (`SCardListReaders` → `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`).
-	 * - **macOS**: `security list-smartcards`, `pluginkit -mAT com.apple.ctk.token`, plus the
-	 *   p11-kit *proxy* if the user installed p11-kit via Homebrew.
+	 * - **macOS**: the CryptoTokenKit bridge `ssh-keychain.dylib` while `security` or `pluginkit`
+	 *   finds a token ([Pkcs11CryptoTokenKitResolver]), plus the p11-kit *proxy* if the user
+	 *   installed p11-kit via Homebrew.
 	 * - **Linux**: the PKCS#11 modules registered with p11-kit, enumerated via libp11-kit
 	 *   ([Pkcs11LibP11KitModuleResolver]).
 	 *
@@ -255,7 +262,7 @@ class Pkcs11CandidateCollector(
 			)
 
 			os.contains("mac") -> listOf(
-				{ discoverViaMacOsSecurity() },
+				{ cryptoTokenKitResolver.resolvePkcs11Libraries() },
 				{ discoverViaP11KitProxy() },
 			)
 
@@ -353,42 +360,6 @@ class Pkcs11CandidateCollector(
 			lower.contains("p11-kit-proxy") || lower.contains("p11kitproxy") -> "p11-kit Proxy"
 			else -> libraryPath.substringAfterLast('/').substringAfterLast('\\')
 		}
-	}
-
-	/**
-	 * Detect the macOS CryptoTokenKit PKCS#11 shim (`/usr/lib/libctkpcscd.dylib`) when a
-	 * smart card or CTK token extension is actually present.
-	 *
-	 * Uses `security list-smartcards` and `pluginkit -mAT com.apple.ctk.token`.
-	 * The shim is only returned when at least one card or CTK extension is found, avoiding a
-	 * spurious PKCS#11 slot on systems with no tokens.  Other middleware paths (OpenSC, etc.)
-	 * are covered by [discoverViaP11KitProxy] when the user has installed p11-kit via
-	 * Homebrew, or by the user-controlled escape hatches in [collectCandidates].
-	 *
-	 * Returns an empty list when neither tool is available or no tokens are present.
-	 */
-	private fun discoverViaMacOsSecurity(): List<Pair<String, String>> {
-		val shimPath = "/usr/lib/libctkpcscd.dylib"
-		if (!File(shimPath).exists()) return emptyList()
-
-		val hasCard = runCatching {
-			Runtime.getRuntime()
-				.exec(arrayOf("security", "list-smartcards"))
-				.inputStream.bufferedReader().readText().isNotBlank()
-		}.getOrDefault(false)
-
-		if (hasCard) return listOf("macOS Smart Card (PC/SC)" to shimPath)
-
-		val ctkExtensions = runCatching {
-			val output = Runtime.getRuntime()
-				.exec(arrayOf("pluginkit", "-mAT", "com.apple.ctk.token"))
-				.inputStream.bufferedReader().readText()
-			Regex("""^\s*\+\s*(\S+)""", RegexOption.MULTILINE)
-				.findAll(output).map { it.groupValues[1] }.toList()
-		}.getOrDefault(emptyList())
-
-		if (ctkExtensions.isEmpty()) return emptyList()
-		return listOf("macOS CryptoTokenKit (${ctkExtensions.size} extension(s))" to shimPath)
 	}
 
 	/**
