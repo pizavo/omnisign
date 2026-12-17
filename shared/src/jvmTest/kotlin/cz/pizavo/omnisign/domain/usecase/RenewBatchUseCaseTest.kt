@@ -734,6 +734,73 @@ class RenewBatchUseCaseTest : FunSpec({
         coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
     }
 
+    test("a dry run names the step each document would take, in its row and in the job's log") {
+        val dir = subDir("dry-run-steps")
+        val steps = listOf(
+            File(dir, "a-promote.pdf") to RenewalReason.BELOW_LT,
+            File(dir, "b-refresh.pdf") to RenewalReason.LT_REFRESH_NEEDED,
+            File(dir, "c-renew.pdf") to RenewalReason.TIMESTAMP_EXPIRING,
+        )
+        steps.forEach { (file, reason) ->
+            file.writeText("ORIGINAL")
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                RenewalAssessment.needed(reason).right()
+        }
+        val log = File(tmpDir, "dry-run-steps.log")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))(dryRun = true).shouldNotBeNull()
+
+        result.jobs.single().files.map { it.status to it.reason } shouldContainExactly steps.map { (_, reason) ->
+            RenewFileStatus.Status.DRY_RUN to reason
+        }
+        val (promote, refresh, renew) = steps.map { (file, _) -> file.absolutePath }
+        log.readLines().map { it.substringAfter(' ') } shouldContainExactly listOf(
+            "[DRY-RUN] [PROMOTED] $promote — would be extended to PADES_BASELINE_LTA",
+            "[DRY-RUN] [REFRESHED] $refresh — would be extended to PADES_BASELINE_LT",
+            "[DRY-RUN] [RENEWED] $renew — would be extended to PADES_BASELINE_LTA",
+        )
+    }
+
+    test("a document whose step fails names in its row the step that failed") {
+        val dir = subDir("error-reasons")
+        val failed = File(dir, "a-failed.pdf").also { it.writeText("ORIGINAL") }
+        val short = File(dir, "b-short.pdf").also { it.writeText("ORIGINAL") }
+        val unmoved = File(dir, "c-unmoved.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(failed.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.BELOW_LT).right()
+        coEvery { archivingRepository.needsArchivalRenewal(short.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery { archivingRepository.needsArchivalRenewal(unmoved.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING).right()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".c-unmoved.pdf.verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == failed.name }) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("boom")).left()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == short.name }) } returns ArchivingResult(
+            outputBytes = "SHORT".toByteArray(),
+            outputName = short.name,
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LT.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LT,
+        ).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == unmoved.name }) } returns ArchivingResult(
+            outputBytes = "UNMOVED".toByteArray(),
+            outputName = unmoved.name,
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        result.jobs.single().files.map { it.status to it.reason } shouldContainExactly listOf(
+            RenewFileStatus.Status.ERROR to RenewalReason.BELOW_LT,
+            RenewFileStatus.Status.ERROR to RenewalReason.LT_NOT_SEALED,
+            RenewFileStatus.Status.ERROR to RenewalReason.ALGORITHM_WEAKENING,
+        )
+    }
+
     test("extension error is isolated — other files continue") {
         val dir = subDir("iso-ext")
         val bad = File(dir, "iso-bad.pdf").also { it.createNewFile() }
@@ -2964,7 +3031,10 @@ class RenewBatchUseCaseTest : FunSpec({
         val result = uc()
 
         result.shouldNotBeNull()
-        result.jobs.single().files.forEach { it.status shouldBe RenewFileStatus.Status.ERROR }
+        result.jobs.single().files.forEach {
+            it.status shouldBe RenewFileStatus.Status.ERROR
+            it.reason shouldBe RenewalReason.TIMESTAMP_EXPIRING
+        }
     }
 
     test("a timestamp server that answers again resets the breaker") {

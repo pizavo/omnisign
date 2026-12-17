@@ -756,8 +756,18 @@ class RenewBatchUseCase(
                         if (dryRun) {
                             totalRenewed++
                             jobRenewed++
-                            appendLog(job.logFile, "[DRY-RUN] $path — would be re-timestamped")
-                            fileStatuses.add(RenewFileStatus(path = path, status = RenewFileStatus.Status.DRY_RUN))
+                            appendLog(
+                                job.logFile,
+                                "[DRY-RUN] ${assessment.reason.renewedTag()} $path — would be extended to " +
+                                    targetLevel.name,
+                            )
+                            fileStatuses.add(
+                                RenewFileStatus(
+                                    path = path,
+                                    status = RenewFileStatus.Status.DRY_RUN,
+                                    reason = assessment.reason,
+                                )
+                            )
                             return@fold
                         }
 
@@ -774,6 +784,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -794,6 +805,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -809,6 +821,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = writabilityError,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -824,6 +837,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = "Could not read file",
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -846,6 +860,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason.replaceFirstChar { it.uppercaseChar() },
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -870,6 +885,7 @@ class RenewBatchUseCase(
                                         path = path,
                                         status = RenewFileStatus.Status.ERROR,
                                         message = error.message,
+                                        reason = assessment.reason,
                                     )
                                 )
                             },
@@ -896,6 +912,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                             warnings = result.warnings,
                                         )
                                     )
@@ -919,6 +936,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                             warnings = result.warnings,
                                         )
                                     )
@@ -941,6 +959,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = shortfall,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold
@@ -990,6 +1009,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold
@@ -1006,6 +1026,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold

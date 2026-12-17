@@ -101,6 +101,10 @@ omnisign renew --job university
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
+In a job's [log file](schedule#schedule-job-add-options), a dry run tags each file with the step it
+would take, as a renewal tags it with the step it took:
+`[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
+
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
 `[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
 the other files, the summary and the notes that another run is in progress or that no job is
@@ -317,4 +321,5 @@ Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`,
 `jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
 `path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
 (`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
-`null`.
+`null`. The `reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file
+the step that failed, unless the file could not be checked at all.
