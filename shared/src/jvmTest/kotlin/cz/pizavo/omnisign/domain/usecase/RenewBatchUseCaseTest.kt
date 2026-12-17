@@ -3432,6 +3432,37 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    test("a seal after a refresh that leaves the document needing the same seal is dropped for the refresh") {
+        val dir = subDir("refresh-seal-falls-short")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns ArchivingResult(
+            outputBytes = "SEALED".toByteArray(),
+            outputName = "a.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = 1) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        File(dir, "a.pdf").readText() shouldBe "REFRESHED"
+        result.renewed shouldBe 1
+        result.errors shouldBe 0
+        val row = result.jobs.single().files.single()
+        row.status shouldBe RenewFileStatus.Status.RENEWED
+        row.reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+        row.warnings.shouldBeEmpty()
+    }
+
     test("a timestamp server answering with something that is not a token also trips the breaker") {
         val dir = subDir("tsa-garbage")
         listOf("a", "b", "c", "d", "e").forEach { name ->
