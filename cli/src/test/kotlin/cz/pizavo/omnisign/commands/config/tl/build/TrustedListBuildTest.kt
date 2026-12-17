@@ -44,7 +44,8 @@ import java.io.File
  * asking for more input that would not be saved either. Input that ends before every question is
  * answered stops it too, whatever kind of question meets the end, keeping what was saved and
  * neither compiling nor registering the draft. The wizard refuses the name of a draft that exists
- * before its first question, so it never replaces one. `service add` stores a certificate given by
+ * before its first question, so it never replaces one. It asks for the territory again until it is a
+ * two-letter code, rather than cutting a country's name short. `service add` stores a certificate given by
  * a relative path by its absolute path, which `compile` finds whatever directory it runs in.
  */
 class TrustedListBuildTest : FunSpec({
@@ -173,6 +174,23 @@ class TrustedListBuildTest : FunSpec({
 		result.stderr shouldContain "Failed to save draft: Failed to save configuration"
 		result.stdout shouldNotContain "Trust Service Providers"
 		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
+	}
+
+	test("create asks for the territory again until it is two letters, and stores it in upper case") {
+		val savedDraft = slot<CustomTrustedListDraft>()
+		coEvery { manageTl.upsertDraft(capture(savedDraft)) } returns
+			ConfigurationError.saveFailed(details = "stop here").left()
+		val answers = listOf("Slovakia", "S", " sk ") + schemeAnswers.drop(1).toMutableList().apply { set(5, "") }
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = answers.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 1
+		Regex.fromLiteral("rather than its name").findAll(result.stdout).count() shouldBe 2
+		savedDraft.captured.territory shouldBe "SK"
+		savedDraft.captured.schemeOperatorAddress?.countryName shouldBe "SK"
 	}
 
 	test("create stops at a provider it cannot save, and exits non-zero") {

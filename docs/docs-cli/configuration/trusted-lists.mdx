@@ -170,6 +170,10 @@ never replaces a draft and its providers; to enter the scheme-level fields again
 and run `create` once more.
 :::
 
+The wizard takes the scheme's territory as a two-letter code, an ISO 3166-1 alpha-2 code such as
+`CZ`, or `EU`, in either case, and asks again for anything else, such as a country's name. The code
+is also the country it offers for each address.
+
 The wizard saves the draft once the scheme questions are answered, and each provider once its
 services are entered. If its input ends before every question is answered, as when the answers are
 piped from a file one line short or you press Ctrl+D (Ctrl+Z and Enter on Windows), it stops with

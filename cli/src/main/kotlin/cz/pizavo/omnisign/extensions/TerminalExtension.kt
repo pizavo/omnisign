@@ -21,6 +21,29 @@ internal fun Terminal.promptRequired(text: String, hint: String? = null, default
 	}
 }
 
+/** Two letters, the form of an ISO 3166-1 alpha-2 code and of `EU`, which name the territory of a scheme. */
+private val TERRITORY_CODE = Regex("[A-Za-z]{2}")
+
+/**
+ * Prompt for the territory of a trusted list scheme, re-asking until the answer, without the spaces around
+ * it, is two letters: an ISO 3166-1 alpha-2 code, or `EU`.
+ *
+ * A name such as `Slovakia` is asked for again rather than cut to its first two letters, which would name
+ * another country, here Sierra Leone, in the compiled list and in every address the territory is the
+ * default country of.
+ *
+ * @param default The code a blank answer stands for.
+ * @return The code in upper case.
+ * @throws InputEndedError when standard input ends before a code is given.
+ */
+internal fun Terminal.promptTerritory(default: String): String {
+	while (true) {
+		val answer = readAnswer("Territory (ISO 3166-1 alpha-2, e.g. CZ)", default = default).trim()
+		if (TERRITORY_CODE.matches(answer)) return answer.uppercase()
+		println("   ⚠️ Enter the territory's two-letter code, such as CZ, SK or EU, rather than its name.")
+	}
+}
+
 /**
  * Prompt for the postal and electronic address ETSI TS 119612 requires of both the scheme operator
  * and every trust service provider.

@@ -34,7 +34,8 @@ import java.io.File
  * 3. For each TSP: one or more services — name, type URI, status URI, signing cert
  * 4. Optional immediate compilation and registration as a trusted list source
  *
- * Required fields are re-prompted until a non-blank answer is given.
+ * Required fields are re-prompted until a non-blank answer is given, and the territory until it is
+ * a two-letter code ([promptTerritory]).
  * Progress is persisted after each completed TSP so the session can be
  * resumed via the non-interactive subcommands.  If the user presses Ctrl+C
  * at any point the in-progress draft is deleted and the process exits cleanly.
@@ -117,10 +118,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		t.println("  Press Ctrl+C at any time to cancel and discard the draft.\n")
 		
 		t.println("── Step 1: Scheme information ───────────────────────────────")
-		val territory = t.promptRequired(
-			"Territory (ISO 3166-1 alpha-2, e.g. CZ)",
-			default = "XX"
-		).uppercase().take(2)
+		val territory = t.promptTerritory(default = "XX")
 		
 		val operatorName = t.promptRequired(
 			"Scheme operator name",
