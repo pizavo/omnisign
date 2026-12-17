@@ -2,6 +2,9 @@ package cz.pizavo.omnisign.commands.config
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.parameters.options.convert
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.boolean
@@ -18,6 +21,7 @@ import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -25,6 +29,7 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.runBlocking
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
@@ -45,6 +50,13 @@ import kotlin.time.Clock
  *
  * `--check-revocation` and `--use-eu-lotl` take Clikt's boolean words in any case: true/false,
  * yes/no, on/off, 1/0, and t/f and y/n. Any other value is a usage error, so nothing is saved.
+ *
+ * The `--clear-*` flags remove a setting, as those of `config profile edit` remove a profile's:
+ * `--clear-encryption-algorithm` leaves the algorithm to the signing key, `--clear-timestamp` removes the
+ * timestamp server, and `--clear-algo-constraints` and `--clear-algo-expiry-overrides` remove the algorithm
+ * constraints or only their date overrides, which `--remove-algo-expiry-override` removes one at a time. A
+ * clear flag given with an option that sets what it removes stops the command with nothing saved
+ * ([refuseClearWithSetting]).
  */
 class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -61,7 +73,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		"--encryption-algorithm", "-E",
 		help = "Default encryption algorithm (${EncryptionAlgorithm.entries.joinToString { it.name }})"
 	).enum<EncryptionAlgorithm>()
-	
+
+	private val clearEncryptionAlgorithm by option(
+		"--clear-encryption-algorithm",
+		help = "Remove the default encryption algorithm, so that it is inferred from the signing key"
+	).flag(default = false)
+
 	private val signatureLevel by option(
 		"--signature-level", "-L",
 		help = "Default signature level (${SignatureLevel.entries.joinToString { it.name }})"
@@ -92,7 +109,12 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		help = "Hash algorithm timestamp requests digest with (${HashAlgorithm.entries.joinToString { it.name }}); " +
 				"SHA512 when never set. Set SHA256 for a server that refuses SHA512 with badAlg."
 	).enum<HashAlgorithm>()
-	
+
+	private val clearTimestamp by option(
+		"--clear-timestamp",
+		help = "Remove the entire default timestamp server configuration"
+	).flag(default = false)
+
 	private val validationPolicy by option(
 		"--validation-policy",
 		help = "Default validation policy (${ValidationPolicyType.entries.joinToString { it.name }})"
@@ -125,7 +147,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		help = "Severity after the policy update date " +
 				"(${AlgorithmConstraintLevel.entries.joinToString { it.name }})"
 	).enum<AlgorithmConstraintLevel>()
-	
+
+	private val clearAlgoConstraints by option(
+		"--clear-algo-constraints",
+		help = "Remove both algorithm expiration levels, every per-algorithm expiration date override and the " +
+				"policy update date (back to the validation policy's own)"
+	).flag(default = false)
+
 	private val algoExpiryOverride by option(
 		"--algo-expiry-override",
 		help = "Per-algorithm expiration date override in ALGORITHM=DATE format, or " +
@@ -135,7 +163,21 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				"moved earlier. Repeatable. Hash algorithm dates apply to both pre-signing checks " +
 				"and DSS validation."
 	).expiryOverrides()
-	
+
+	private val clearAlgoExpiryOverrides by option(
+		"--clear-algo-expiry-overrides",
+		help = "Remove all per-algorithm expiration date overrides"
+	).flag(default = false)
+
+	private val removeAlgoExpiryOverride by option(
+		"--remove-algo-expiry-override",
+		help = "Remove one per-algorithm expiration date override, named ALGORITHM or ALGORITHM:KEY_SIZE as " +
+				"'config show' lists it (e.g. RIPEMD160, RSA:1900). Repeatable."
+	).convert("ALG[:SIZE]") { entry ->
+		entry.trim().takeUnless { it.isEmpty() || '=' in it }
+			?: fail("'$entry' is not ALGORITHM or ALGORITHM:KEY_SIZE, such as RIPEMD160 or RSA:1900")
+	}.multiple()
+
 	private val disableHashAlgorithm by option(
 		"--disable-hash-algorithm",
 		help = "Globally disable a hash algorithm so it cannot be selected at any level. Repeatable."
@@ -179,10 +221,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				.all { it == null } && algoExpiryOverride.isEmpty()
 				&& disableHashAlgorithm.isEmpty() && enableHashAlgorithm.isEmpty()
 				&& disableEncryptionAlgorithm.isEmpty() && enableEncryptionAlgorithm.isEmpty()
+				&& !clearEncryptionAlgorithm && !clearTimestamp && !clearAlgoConstraints && !clearAlgoExpiryOverrides
+				&& removeAlgoExpiryOverride.isEmpty()
 		) {
 			echo("No options provided. Run 'config set --help' for available options.")
 			return@runBlocking
 		}
+		refuseClearWithSetting()
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		val stored = configRepository.getCurrentConfig().global
 		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
@@ -193,11 +238,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val result = setGlobalConfig {
-			val hasAlgoChange = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
-					algoExpiryOverride.isNotEmpty()
 			copy(
 				defaultHashAlgorithm = hashAlgorithm ?: defaultHashAlgorithm,
-				defaultEncryptionAlgorithm = encryptionAlgorithm ?: defaultEncryptionAlgorithm,
+				defaultEncryptionAlgorithm = if (clearEncryptionAlgorithm) {
+					null
+				} else {
+					encryptionAlgorithm ?: defaultEncryptionAlgorithm
+				},
 				defaultSignatureLevel = signatureLevel ?: defaultSignatureLevel,
 				timestampServer = updatedTimestampServer,
 				disabledHashAlgorithms = (disabledHashAlgorithms + disableHashAlgorithm) - enableHashAlgorithm.toSet(),
@@ -211,14 +258,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 					customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
 					checkRevocation = checkRevocation ?: validation.checkRevocation,
 					useEuLotl = useEuLotl ?: validation.useEuLotl,
-					algorithmConstraints = validation.algorithmConstraints.copy(
-						expirationLevel = algoExpirationLevel
-							?: validation.algorithmConstraints.expirationLevel,
-						expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate
-							?: validation.algorithmConstraints.expirationLevelAfterUpdate,
-						expirationDateOverrides = validation.algorithmConstraints.expirationDateOverrides
-								+ algoExpiryOverride.toMap()
-					).let { if (hasAlgoChange) it.stampedToday(today) else it })
+					algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints, today),
+				)
 			)
 		}
 		result.fold(
@@ -226,12 +267,108 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			ifRight = {
 				echo("✅ Global configuration updated.")
 				warnIfTimestampPasswordLeftBehind(storedTimestampServer, updatedTimestampServer)
+				warnOfOverridesNotSet(stored.validation.algorithmConstraints)
 			}
 		)
 	}
-	
+
 	/**
-	 * Build the updated [TimestampServerConfig], merging CLI options onto [existing].
+	 * Stop the command with status 1, before anything is saved or stored, when a clear flag is given with an
+	 * option that sets what the flag removes, as `config profile edit` refuses `--clear-validation-policy`
+	 * with `--validation-policy-file`: which of the two was meant cannot be told. So does
+	 * `--remove-algo-expiry-override` with an `--algo-expiry-override` of the same name.
+	 */
+	private fun refuseClearWithSetting() {
+		val setsOverride = "--algo-expiry-override".takeIf { algoExpiryOverride.isNotEmpty() }
+		val clashes = listOf(
+			"--clear-encryption-algorithm".takeIf { clearEncryptionAlgorithm } to
+					listOfNotNull("--encryption-algorithm".takeIf { encryptionAlgorithm != null }),
+			"--clear-timestamp".takeIf { clearTimestamp } to listOfNotNull(
+				"--timestamp-url".takeIf { timestampUrl != null },
+				"--timestamp-username".takeIf { timestampUsername != null },
+				"--timestamp-password".takeIf { timestampPassword != null },
+				"--timestamp-timeout".takeIf { timestampTimeout != null },
+				"--timestamp-hash-algorithm".takeIf { timestampHashAlgorithm != null },
+			),
+			"--clear-algo-constraints".takeIf { clearAlgoConstraints } to listOfNotNull(
+				"--algo-expiration-level".takeIf { algoExpirationLevel != null },
+				"--algo-expiration-level-after-update".takeIf { algoExpirationLevelAfterUpdate != null },
+				setsOverride,
+			),
+			"--clear-algo-expiry-overrides".takeIf { clearAlgoExpiryOverrides } to listOfNotNull(setsOverride),
+		)
+		clashes.forEach { (flag, settings) ->
+			if (flag != null && settings.isNotEmpty()) {
+				refuse("$flag removes what ${settings.joinToString(" and ")} would set")
+			}
+		}
+		val setAndRemoved = algoExpiryOverride.map { it.first }.filter { it in removeAlgoExpiryOverride }
+		if (setAndRemoved.isNotEmpty()) {
+			refuse(
+				"--remove-algo-expiry-override removes the override of ${setAndRemoved.joinToString()} that " +
+						"--algo-expiry-override would set"
+			)
+		}
+	}
+
+	/**
+	 * End the command with status 1 after printing [clash], the two options that contradict each other, on
+	 * stderr, with nothing saved.
+	 */
+	private fun refuse(clash: String): Nothing {
+		echo("❌ $clash, so nothing was saved. Give only one of them.", err = true)
+		throw ProgramResult(1)
+	}
+
+	/**
+	 * The global algorithm constraints with the options applied to [existing].
+	 *
+	 * [clearAlgoConstraints] resets them, as `config profile edit` resets a profile's, the policy update date
+	 * included: the validation policy's own levels and dates apply again, and the built-in update date.
+	 * Otherwise [clearAlgoExpiryOverrides] or [removeAlgoExpiryOverride] take overrides away before
+	 * [algoExpiryOverride] adds its own, and the result is stamped with [today]
+	 * ([AlgorithmConstraintsConfig.stampedToday]) when a level or an override is given, or an override was
+	 * removed; one that is not set is not removed, so naming it changes nothing and leaves the date alone.
+	 */
+	private fun patchAlgorithmConstraints(
+		existing: AlgorithmConstraintsConfig,
+		today: LocalDate,
+	): AlgorithmConstraintsConfig {
+		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
+		val kept = if (clearAlgoExpiryOverrides) {
+			emptyMap()
+		} else {
+			existing.expirationDateOverrides - removeAlgoExpiryOverride.toSet()
+		}
+		val patched = existing.copy(
+			expirationLevel = algoExpirationLevel ?: existing.expirationLevel,
+			expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate ?: existing.expirationLevelAfterUpdate,
+			expirationDateOverrides = kept + algoExpiryOverride.toMap(),
+		)
+		val changed = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
+				algoExpiryOverride.isNotEmpty() || kept.size < existing.expirationDateOverrides.size
+		return if (changed) patched.stampedToday(today) else patched
+	}
+
+	/**
+	 * Warn of each override [removeAlgoExpiryOverride] names that [existing], the constraints as they were
+	 * before the save, did not hold, as when its name is spelt otherwise than `config show` lists it: none
+	 * was removed for it. A clear flag that removed every override leaves nothing to warn of.
+	 */
+	private fun warnOfOverridesNotSet(existing: AlgorithmConstraintsConfig) {
+		if (clearAlgoConstraints || clearAlgoExpiryOverrides) return
+		removeAlgoExpiryOverride.filter { it !in existing.expirationDateOverrides }.forEach { key ->
+			echo(
+				"⚠️ No expiration date override is set for $key, so none was removed. 'config show' lists " +
+						"the overrides that are set.",
+				err = true
+			)
+		}
+	}
+
+	/**
+	 * Build the updated [TimestampServerConfig], merging CLI options onto [existing], or `null` when
+	 * [clearTimestamp] removes it, which [refuseClearWithSetting] gives with no other timestamp server option.
 	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
 	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the effective URL and username
 	 * together (see [storeTimestampPassword]). The password itself is never written to the config file.
@@ -246,6 +383,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	 * so that a password the keychain does not keep stops the command before anything is saved.
 	 */
 	private fun buildTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
+		if (clearTimestamp) return null
 		val base = existing ?: TimestampServerConfig(url = "")
 		val effectiveUrl = timestampUrl ?: base.url
 		val effectiveUsername = timestampUsername ?: base.username
