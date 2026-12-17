@@ -58,6 +58,13 @@ class Pkcs11CandidateCollector(
 	private var generation = 0L
 
 	/**
+	 * The index of each path in the candidate list [collectCandidates] returned last, from
+	 * [candidateCache] or collected anew, which [candidateRank] reads.
+	 */
+	@Volatile
+	private var latestRanks: Map<String, Int> = emptyMap()
+
+	/**
 	 * Composite cache key reflecting the inputs that determine the candidate list.
 	 *
 	 * @property dropDirPath Absolute path of the app-data drop directory, or `null` when none.
@@ -123,7 +130,7 @@ class Pkcs11CandidateCollector(
 		)
 		candidateCache[cacheKey]?.let {
 			logger.debug { "Candidate cache hit (${it.size} entry(-ies))" }
-			return it
+			return it.alsoRanked()
 		}
 		val collectedIn = generation
 		val os = System.getProperty("os.name").lowercase()
@@ -132,7 +139,26 @@ class Pkcs11CandidateCollector(
 		synchronized(lock) {
 			if (generation == collectedIn) candidateCache[cacheKey] = candidates
 		}
-		return candidates
+		return candidates.alsoRanked()
+	}
+
+	/**
+	 * Where [path] stood in the candidate list [collectCandidates] returned last: its index, or
+	 * [Int.MAX_VALUE] for a path that list does not hold.
+	 *
+	 * [Pkcs11Discoverer.getCachedTokens] orders the cached probes by it, as
+	 * [Pkcs11Discoverer.discoverTokens] orders them by the candidate list itself, so that a token
+	 * two libraries report is listed with the same library either way.
+	 *
+	 * @param path The library path, as the candidate list spells it.
+	 */
+	internal fun candidateRank(path: String): Int = latestRanks[path] ?: Int.MAX_VALUE
+
+	/**
+	 * Record this candidate list's order as the one [candidateRank] reads, and return the list.
+	 */
+	private fun List<Pair<String, String>>.alsoRanked(): List<Pair<String, String>> = also { candidates ->
+		latestRanks = candidates.withIndex().associate { (index, candidate) -> candidate.second to index }
 	}
 
 	/**

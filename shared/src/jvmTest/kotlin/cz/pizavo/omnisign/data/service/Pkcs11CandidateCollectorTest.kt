@@ -5,6 +5,7 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
@@ -211,5 +212,31 @@ class Pkcs11CandidateCollectorTest : FunSpec({
 		val second = c.collectCandidates(userPkcs11Libraries = listOf("b" to lib2.absolutePath))
 
 		(first === second) shouldBe false
+	}
+
+	test("candidateRank follows the candidate list collected last, from the cache or anew") {
+		val first = File.createTempFile("eTPKCS11", ".dll").also { it.deleteOnExit() }
+		val second = File.createTempFile("opensc-pkcs11", ".dll").also { it.deleteOnExit() }
+		val forward = listOf("First" to first.absolutePath, "Second" to second.absolutePath)
+		val c = collector()
+
+		c.collectCandidates(userPkcs11Libraries = forward)
+		c.candidateRank(first.absolutePath) shouldBeLessThan c.candidateRank(second.absolutePath)
+
+		c.collectCandidates(userPkcs11Libraries = forward.reversed())
+		c.candidateRank(second.absolutePath) shouldBeLessThan c.candidateRank(first.absolutePath)
+
+		c.collectCandidates(userPkcs11Libraries = forward)
+		c.candidateRank(first.absolutePath) shouldBeLessThan c.candidateRank(second.absolutePath)
+	}
+
+	test("candidateRank puts a path the last candidate list lacks after every candidate") {
+		val lib = File.createTempFile("eTPKCS11", ".dll").also { it.deleteOnExit() }
+		val c = collector()
+
+		c.candidateRank(lib.absolutePath) shouldBe Int.MAX_VALUE
+		c.collectCandidates(userPkcs11Libraries = listOf("Test" to lib.absolutePath))
+		c.candidateRank(lib.absolutePath) shouldBeLessThan Int.MAX_VALUE
+		c.candidateRank(File(lib.parentFile, "absent-pkcs11.dll").absolutePath) shouldBe Int.MAX_VALUE
 	}
 })
