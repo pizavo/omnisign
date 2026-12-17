@@ -50,8 +50,9 @@ import kotlin.time.Duration.Companion.milliseconds
  *   [PcscContextRecovery.openTerminals], which builds a new terminal factory on each call;
  *   tests inject a fake [CardTerminals].
  * @property pollTimeoutMillis How long [CardTerminals.waitForChange] blocks per iteration
- *   before re-polling.  Short enough to react to shutdown promptly; long enough to avoid
- *   busy-spinning.  Defaults to 30 seconds.
+ *   before re-polling.  The JDK's wait watches only the readers present when it starts, so a
+ *   reader plugged in meanwhile is noticed when the wait ends: this bounds how late.  Defaults
+ *   to 2 seconds, the interval at which the loop polls while no reader exists.
  * @property scope Coroutine scope the background watcher runs on.  Defaults to a private
  *   [SupervisorJob]-backed [Dispatchers.IO] scope so collector failures never propagate
  *   and the daemon threads don't keep the JVM alive; tests override with a `TestScope`
@@ -200,6 +201,13 @@ class PcscMonitorService(
 	 *   service has since stopped.
 	 * - **Anything else**: terminate the loop as before.
 	 *
+	 * A wait that ends without a failure is followed by a cheap check of which readers exist
+	 * and which hold a card ([presence]), which connects to no card.  Only when that check
+	 * differs from the last snapshot, or the wait reported a change, does the loop take a full
+	 * [snapshot], which connects to each card present to read its ATR, and emit the difference.
+	 * The JDK's wait does not see a reader plugged in after it started, so this check is what
+	 * reports such a reader, at most [pollTimeoutMillis] later.
+	 *
 	 * The loop checks on every turn whether its coroutine has been cancelled ([close]), since
 	 * a turn whose [CardTerminals.waitForChange] reports no change, or whose events fit in the
 	 * buffer, never suspends; a cancellation that ends a pause is passed on rather than logged
@@ -253,11 +261,9 @@ class PcscMonitorService(
 					}
 
 					else -> {
-						val current = snapshot(watched)
-						if (poll.getOrDefault(false) || current != previous) {
-							emitDiff(previous, current)
-							previous = current
-						}
+						val changed = poll.getOrDefault(false) ||
+							presence(watched) != previous.mapValues { it.value.cardPresent }
+						if (changed) previous = emitSnapshotDiff(watched, previous)
 					}
 				}
 			}
@@ -285,9 +291,10 @@ class PcscMonitorService(
 	 * Take a fresh [snapshot] and emit a [PcscEvent] for every difference from
 	 * [previous].
 	 *
-	 * Used by the no-readers polling branch of [runWatchLoop]: while the reader set is
-	 * empty the event-driven [CardTerminals.waitForChange] cannot fire, so a hot-insert
-	 * is observed only by comparing successive snapshots here.
+	 * Used by the no-readers polling branch of [runWatchLoop], where the event-driven
+	 * [CardTerminals.waitForChange] cannot fire while the reader set is empty, so a hot-insert
+	 * is observed only by comparing successive snapshots here, and by its event-driven branch
+	 * once a wait or the [presence] check has seen a change.
 	 *
 	 * @param terminals The terminals to snapshot.
 	 * @param previous The prior snapshot to diff against.
@@ -338,6 +345,18 @@ class PcscMonitorService(
 	 * PC/SC stack cannot be reached.
 	 */
 	private fun acquireTerminals(): CardTerminals? = runCatching { terminalsProvider() }.getOrNull()
+
+	/**
+	 * Read which readers exist and whether each holds a card, without connecting to any card:
+	 * the check [runWatchLoop] makes after each wait before it takes a full [snapshot].
+	 * Returns an empty map when enumeration fails, as [snapshot] does, and reports a reader
+	 * whose card presence cannot be read as holding none, as [snapshot] does.
+	 */
+	private fun presence(terminals: CardTerminals): Map<String, Boolean> {
+		return runCatching {
+			terminals.list().associate { it.name to runCatching { it.isCardPresent }.getOrDefault(false) }
+		}.getOrDefault(emptyMap())
+	}
 
 	/**
 	 * Read the current snapshot of every reader.  Returns an empty map when enumeration
@@ -400,12 +419,13 @@ class PcscMonitorService(
 		val logger = KotlinLogging.logger {}
 
 		/**
-		 * Default poll timeout for [CardTerminals.waitForChange].  Long enough to be a
-		 * proper "block until change" without burning CPU; short enough that a clean
-		 * shutdown only waits at most this duration before the watcher coroutine notices
-		 * cancellation.
+		 * Default poll timeout for [CardTerminals.waitForChange].  The JDK waits only on the
+		 * readers listed when the wait starts, so a reader plugged in during it is seen when it
+		 * ends; as short as the no-readers poll ([NO_READERS_POLL_INTERVAL_MILLIS]), so that a
+		 * reader added beside another is noticed as soon as the first reader of all.  Each
+		 * turn then costs a reader listing and a presence check, not a connection to each card.
 		 */
-		const val DEFAULT_POLL_TIMEOUT_MILLIS = 30_000L
+		const val DEFAULT_POLL_TIMEOUT_MILLIS = 2_000L
 
 		/**
 		 * Pause before each attempt of the watch loop to open the readers: after a
