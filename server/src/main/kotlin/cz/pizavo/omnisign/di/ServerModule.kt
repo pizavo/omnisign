@@ -27,12 +27,16 @@ import cz.pizavo.omnisign.config.ServerConfigLoader
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.TrustReconciler
+import cz.pizavo.omnisign.config.withoutServerInternals
 import cz.pizavo.omnisign.data.repository.AiaFetchPolicy
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
+import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.ktor.client.*
 import io.ktor.client.engine.HttpClientEngine
@@ -58,6 +62,10 @@ import java.nio.file.Path
  * - [ConfigRepository] (read-only [ReadOnlyConfigRepository]) backed by the provider's
  *   signing.yml, overriding the home-directory `FileConfigRepository` from
  *   `jvmRepositoryModule` so the server never reads or writes the user's config file.
+ * - [ConfigArchivePort] for `GET /api/v1/config/export`, overriding the `jvmRepositoryModule`
+ *   binding with a [ConfigArchiveUseCase] over the signing.yml configuration without its server
+ *   internals ([withoutServerInternals]): the PKCS#11 libraries and the paths on the server's
+ *   file system. The desktop app and the CLI keep exporting their whole configuration.
  * - [TrustStore] (content-addressed [FileTrustStore]) rooted at the server's writable trust
  *   directory ([ServerConfig.trustStoreDir], or a server-local default), overriding the
  *   `jvmRepositoryModule` binding so the server never touches a co-located desktop trust store.
@@ -147,6 +155,10 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 	single<ServerConfigLoader> { ServerConfigLoader() }
 	single<PasswordCallback> { ServerPasswordCallback() }
 	single<ConfigRepository> { ReadOnlyConfigRepository(signingConfig) }
+	single<ConfigArchivePort> {
+		val exported = ReadOnlyConfigRepository(signingConfig.withoutServerInternals())
+		ConfigArchiveUseCase(exported, ExportImportConfigUseCase(exported, get(), get()), get())
+	}
 	single { DocumentOperationLimiter(Runtime.getRuntime().availableProcessors()) }
 
 	single<TrustStore> { FileTrustStore(serverTrustDir(serverConfig)) }

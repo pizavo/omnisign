@@ -60,9 +60,16 @@ standard `Accept-Language` header, so the server renders the
 ## Exporting the configuration
 
 **Backup → Export** has a single action: **Export** <AppIcon name="download" label="Export" />. It
-downloads the server's entire configuration — the global settings, every profile, and all the trusted
-certificates they reference — as one ZIP archive. It is a useful way to hand the exact policy to an
-auditor, or to seed a desktop installation with the same settings.
+downloads the server's configuration — the global settings, every profile, and all the trusted
+certificates they reference — as one ZIP archive. It is a useful way to hand the policy to an auditor,
+or to seed a desktop installation with the same settings.
+
+The archive leaves out what only makes sense on the server: its PKCS#11 libraries and every path on
+its file system. A custom validation policy keeps its type but loses its file, so a desktop app that
+imports the archive validates under it only once you choose the policy file in its Settings. Trusted
+lists read from a file on the server, or verified against a certificate in one, are left out whole,
+and so is every list of the same name, so that no profile trusts a list it did not trust on the
+server; the trusted certificates are all there.
 
 The desktop app names this panel **Import & Export** and offers an **Import** beside the export. The
 web app has none: an import would replace the configuration, and the server's configuration is

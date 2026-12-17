@@ -34,9 +34,9 @@ package cz.pizavo.omnisign.config
  *   key, and is rejected when it holds several). The keystore password is supplied from the environment
  *   via `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` (never in YAML), mirroring the TLS keystore. When
  *   `null`, signing falls back to PKCS#11 token discovery, so an HSM-backed deployment leaves this
- *   unset. When set, the keystore's certificate(s) are also surfaced through
- *   `GET /api/v1/certificates` alongside any discovered tokens, so a remote client (e.g. the web
- *   app) can select this signing identity. Meaningless when [AllowedOperation.SIGN] is not in
+ *   unset. When set, `GET /api/v1/certificates` lists the keystore's certificate(s) alone, without
+ *   looking for tokens, so a remote client (e.g. the web app) can select this signing identity and
+ *   no certificate the server would not sign with. Meaningless when [AllowedOperation.SIGN] is not in
  *   [allowed]; a path set without SIGN is rejected at startup by [validateOperationsConfig].
  */
 data class OperationsConfig(

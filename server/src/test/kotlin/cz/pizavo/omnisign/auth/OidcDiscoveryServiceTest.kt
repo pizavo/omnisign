@@ -1,9 +1,17 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -14,12 +22,19 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.ByteReadChannel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import org.slf4j.LoggerFactory
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -27,8 +42,9 @@ import kotlin.time.Instant
  *
  * The cache must (a) skip the network on a fresh hit, (b) refetch after the TTL
  * elapses, (c) serve the stale entry when a refetch fails after we already had one,
- * and (d) propagate the failure when the very first fetch fails (no fallback
- * available). One test per row of that table pins the contract.
+ * without another attempt for a minute, and (d) propagate the failure when the very
+ * first fetch fails (no fallback available). One test per row of that table pins the
+ * contract. A fetch of one provider's document must not hold up another provider's.
  */
 class OidcDiscoveryServiceTest : FunSpec({
 
@@ -48,6 +64,19 @@ class OidcDiscoveryServiceTest : FunSpec({
           "jwks_uri": "https://idp.example/jwks"
         }
     """.trimIndent()
+
+    /** Run [block] and return the warnings the auth package logged meanwhile. */
+    fun warningsLoggedBy(block: () -> Unit): List<String> {
+        val appender = ListAppender<ILoggingEvent>().apply { start() }
+        val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
+        auth.addAppender(appender)
+        try {
+            block()
+        } finally {
+            auth.detachAppender(appender)
+        }
+        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+    }
 
     fun mockClient(responder: (callIndex: Int) -> Pair<HttpStatusCode, String?>): Pair<HttpClient, () -> Int> {
         var callCount = 0
@@ -121,6 +150,145 @@ class OidcDiscoveryServiceTest : FunSpec({
 
         callCount() shouldBe 2
         second shouldBe first
+    }
+
+    test("after a refresh fails, the stale document is served without another attempt for a minute") {
+        val (client, callCount) = mockClient { callIndex ->
+            if (callIndex == 1) HttpStatusCode.OK to discoveryJson
+            else HttpStatusCode.InternalServerError to null
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        val first = runBlocking { service.discover(provider) }
+        clock.advance(25.hours)
+        val warnings = warningsLoggedBy { runBlocking { service.discover(provider) } }
+        clock.advance(59.seconds)
+        val duringPause = runBlocking { service.discover(provider) }
+
+        warnings shouldHaveSize 1
+        warnings.single() shouldContain "Failed to refresh OIDC discovery document for 'test-idp'"
+        warnings.single() shouldContain "will retry in 1m"
+        callCount() shouldBe 2
+        duringPause shouldBe first
+
+        clock.advance(1.seconds)
+        runBlocking { service.discover(provider) }
+
+        callCount() shouldBe 3
+    }
+
+    test("a refresh that succeeds after a failed one keeps the document for the whole TTL again") {
+        val (client, callCount) = mockClient { callIndex ->
+            if (callIndex == 2) HttpStatusCode.InternalServerError to null
+            else HttpStatusCode.OK to discoveryJson
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        runBlocking { service.discover(provider) }
+        clock.advance(25.hours)
+        runBlocking { service.discover(provider) }
+        clock.advance(2.minutes)
+        runBlocking { service.discover(provider) }
+        clock.advance(23.hours)
+        runBlocking { service.discover(provider) }
+
+        callCount() shouldBe 3
+    }
+
+    test("a fetch of one provider's document does not hold up the fetch of another's") {
+        val other = provider.copy(
+            name = "other-idp",
+            discoveryUrl = "https://other.example/.well-known/openid-configuration",
+        )
+        val hungFetchStarted = CompletableDeferred<Unit>()
+        val releaseHungFetch = CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.url.host == "idp.example") {
+                hungFetchStarted.complete(Unit)
+                releaseHungFetch.await()
+            }
+            respond(
+                content = ByteReadChannel(discoveryJson),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = HttpClient(engine) {
+            install(ContentNegotiation) {
+                json(Json { ignoreUnknownKeys = true })
+            }
+        }
+        val service = OidcDiscoveryService(client, FixedClock(Instant.fromEpochSeconds(1_700_000_000)))
+
+        runBlocking {
+            val hung = launch { service.discover(provider) }
+            hungFetchStarted.await()
+
+            val document = withTimeoutOrNull(5.seconds) { service.discover(other) }
+
+            releaseHungFetch.complete(Unit)
+            hung.join()
+            document?.issuer shouldBe "https://idp.example"
+        }
+    }
+
+    test("a refresh that is cancelled is no failure, so the next call refreshes the document") {
+        var callCount = 0
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        val engine = MockEngine { _ ->
+            callCount += 1
+            if (callCount == 2) {
+                refreshStarted.complete(Unit)
+                releaseRefresh.await()
+            }
+            respond(
+                content = ByteReadChannel(discoveryJson),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        val client = HttpClient(engine) {
+            install(ContentNegotiation) {
+                json(Json { ignoreUnknownKeys = true })
+            }
+        }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = OidcDiscoveryService(client, clock)
+
+        val warnings = warningsLoggedBy {
+            runBlocking {
+                withTimeout(30.seconds) {
+                    service.discover(provider)
+                    clock.advance(25.hours)
+                    val refresh = launch { service.discover(provider) }
+                    refreshStarted.await()
+                    refresh.cancelAndJoin()
+                    releaseRefresh.complete(Unit)
+
+                    refresh.isCancelled shouldBe true
+                    service.discover(provider)
+                }
+            }
+        }
+
+        callCount shouldBe 3
+        warnings.shouldBeEmpty()
+    }
+
+    test("a GitHub provider, which has no discovery document, is refused without a request") {
+        val (client, callCount) = mockClient { _ -> HttpStatusCode.OK to discoveryJson }
+        val service = OidcDiscoveryService(client, FixedClock(Instant.fromEpochSeconds(1_700_000_000)))
+        val github = provider.copy(name = "github", preset = SsoProviderPreset.GITHUB, discoveryUrl = null)
+
+        val refusal = shouldThrow<IllegalStateException> {
+            runBlocking { service.discover(github) }
+        }
+
+        refusal.message shouldContain "has no discovery document"
+        callCount() shouldBe 0
     }
 
     test("first-fetch failure with no cached entry propagates the exception") {

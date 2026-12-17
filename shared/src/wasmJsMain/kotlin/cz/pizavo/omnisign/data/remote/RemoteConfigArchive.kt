@@ -10,13 +10,14 @@ import io.ktor.client.call.body
 import io.ktor.client.request.get
 
 /**
- * Web-target [ConfigArchivePort] that downloads the server's full configuration archive, letting a
+ * Web-target [ConfigArchivePort] that downloads the server's configuration archive, letting a
  * web user carry a deployment's configuration to a desktop app.
  *
- * [exportFullConfig] fetches `GET /api/v1/config/export` — the very same ZIP the desktop Backup
- * export produces, assembled server-side from the configuration text plus the trusted certificates
- * it references. [importFullConfig] is unsupported: the server's configuration is provider-authored
- * and read-only over the API, so there is nothing to import into on this target.
+ * [exportFullConfig] fetches `GET /api/v1/config/export` — a ZIP in the layout of the desktop
+ * Backup export, assembled server-side from the configuration text plus the trusted certificates
+ * it references, without the server's PKCS#11 libraries and the paths on its file system.
+ * [importFullConfig] is unsupported: the server's configuration is provider-authored and
+ * read-only over the API, so there is nothing to import into on this target.
  *
  * @param client Pre-configured Ktor client anchored at the OmniSign server (see [webDataModule]).
  */

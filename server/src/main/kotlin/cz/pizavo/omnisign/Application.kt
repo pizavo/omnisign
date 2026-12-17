@@ -421,7 +421,8 @@ private fun Application.attachPkcs11CacheInvalidatorIfNeeded(serverConfig: Serve
  * is gated behind `SIGN` and will never be invoked.
  *
  * The warmup applies the signing policy's `pkcs11ProbeTimeoutSeconds` before it probes, so the
- * policy's timeout holds from startup, not only from the first rediscovery.
+ * policy's timeout holds from startup, not only from the first rediscovery. A warmup that fails is
+ * logged as a warning; one that the server's stopping cancels ends quietly ([runBackgroundStep]).
  *
  * @param serverConfig Current server configuration.
  */
@@ -436,13 +437,17 @@ private fun Application.launchPkcs11WarmupIfNeeded(serverConfig: ServerConfig) {
 	val signal: MutableStateFlow<Boolean> = get()
 
 	launch(Dispatchers.IO) {
-		try {
+		runBackgroundStep(
+			onFailure = { e ->
+				logger.warn(e) {
+					"PKCS#11 background warmup failed — certificate discovery will use subprocess probing"
+				}
+				signal.value = true
+			},
+		) {
 			val config = configRepo.getCurrentConfig()
 			logger.info { "Launching PKCS#11 background warmup (${config.global.customPkcs11Libraries.size} user lib(s))" }
 			warmupService.warmup(config)
-		} catch (e: Exception) {
-			logger.warn(e) { "PKCS#11 background warmup failed — certificate discovery will use subprocess probing" }
-			signal.value = true
 		}
 	}
 }
@@ -454,6 +459,9 @@ private fun Application.launchPkcs11WarmupIfNeeded(serverConfig: ServerConfig) {
  *
  * Skipped when neither `VALIDATE` nor `SIGN` is allowed (a `TIMESTAMP`-only server
  * never builds a trust chain), mirroring [launchPkcs11WarmupIfNeeded]'s gating.
+ *
+ * The cycle runs until the server stops, whose cancellation ends it quietly; only a cycle that
+ * fails is logged as a warning ([runBackgroundStep]).
  *
  * @param serverConfig Current server configuration.
  */
@@ -467,11 +475,15 @@ private fun Application.launchTrustedListRefreshIfNeeded(serverConfig: ServerCon
 
 	val scheduler: TrustedListRefreshScheduler = get()
 	launch(Dispatchers.IO) {
-		try {
+		runBackgroundStep(
+			onFailure = { e ->
+				logger.warn(e) {
+					"Trusted-list refresh cycle stopped — validation will fall back to offline-first loading"
+				}
+			},
+		) {
 			logger.info { "Launching trusted-list background warmup and refresh cycle" }
 			scheduler.run()
-		} catch (e: Exception) {
-			logger.warn(e) { "Trusted-list refresh cycle stopped — validation will fall back to offline-first loading" }
 		}
 	}
 }
@@ -484,7 +496,8 @@ private fun Application.launchTrustedListRefreshIfNeeded(serverConfig: ServerCon
  * has passed — so this cycle is about disk, not correctness: without it, abandoned flows and
  * sessions that expire without an explicit logout would accumulate rows forever over a long
  * uptime. It prunes once at boot (draining whatever the previous run left behind across a
- * deploy) and then on [SESSION_STORE_PRUNE_INTERVAL].
+ * deploy) and then on [SESSION_STORE_PRUNE_INTERVAL]. A sweep that fails is logged and retried at
+ * the next one; the server's stopping ends the cycle quietly ([runBackgroundStep]).
  *
  * Skipped entirely while authentication is off, with [authConfig] `null` or setting
  * `enabled: false`: no session row is then ever written, and resolving the stores here would
@@ -509,7 +522,11 @@ internal fun Application.launchSessionStorePruneIfNeeded(authConfig: cz.pizavo.o
 
 	return launch(Dispatchers.IO) {
 		while (isActive) {
-			try {
+			runBackgroundStep(
+				onFailure = { e ->
+					logger.warn(e) { "Session-store prune cycle failed — expired rows will be retried next cycle" }
+				},
+			) {
 				val pruned = refreshTokenStore.pruneExpired() +
 						handoffCodeStore.pruneExpired() +
 						loginRequestStore.pruneExpired() +
@@ -517,8 +534,6 @@ internal fun Application.launchSessionStorePruneIfNeeded(authConfig: cz.pizavo.o
 				if (pruned > 0) {
 					logger.debug { "Session-store prune removed $pruned expired row(s)" }
 				}
-			} catch (e: Exception) {
-				logger.warn(e) { "Session-store prune cycle failed — expired rows will be retried next cycle" }
 			}
 			delay(SESSION_STORE_PRUNE_INTERVAL)
 		}
@@ -550,26 +565,5 @@ private fun loadKeyStore(path: String, password: String): KeyStore {
 	val keyStore = KeyStore.getInstance(type)
 	file.inputStream().use { keyStore.load(it, password.toCharArray()) }
 	return keyStore
-}
-
-/**
- * Derive the externally reachable base URL for the server.
- *
- * Used to build OAuth2 redirect URIs. Reads the `OMNISIGN_EXTERNAL_URL` environment
- * variable first, falling back to constructing a URL from
- * [ListenConfig.host][cz.pizavo.omnisign.config.ListenConfig.host] and the active port/scheme.
- *
- * @param serverConfig Current server configuration.
- * @return Base URL string (no trailing slash).
- */
-private fun resolveExternalUrl(serverConfig: ServerConfig): String {
-	System.getenv("OMNISIGN_EXTERNAL_URL")?.takeIf { it.isNotBlank() }?.let { return it.trimEnd('/') }
-
-	val proxyEnabled = serverConfig.proxy?.enabled == true
-	val tlsActive = serverConfig.tls != null && !proxyEnabled
-	val scheme = if (tlsActive) "https" else "http"
-	val port = if (tlsActive) serverConfig.tls.port else serverConfig.listen.port
-	val host = serverConfig.listen.host.let { if (it == "0.0.0.0") "localhost" else it }
-	return "$scheme://$host:$port"
 }
 
