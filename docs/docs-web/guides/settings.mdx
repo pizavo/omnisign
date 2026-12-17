@@ -28,7 +28,7 @@ fully editable.
 | **Validation** → Algorithm Constraints      | Read-only                                                   |
 | **Validation** → Trusted Certificates       | A read-only list of what the server trusts                  |
 | **Validation** → Trusted Lists              | A read-only list; no add form, no **Build Custom TL**       |
-| **Backup** → Import & Export                | **Export** works; **Import** is hidden                      |
+| **Backup** → Export                         | **Export** works; there is no **Import**                    |
 | **Language & Region**                       | Fully editable                                              |
 | Tokens / PKCS#11 Libraries                  | Hidden                                                      |
 | Archiving (Renewal Jobs, Scheduler)         | Hidden                                                      |
@@ -59,14 +59,14 @@ standard `Accept-Language` header, so the server renders the
 
 ## Exporting the configuration
 
-**Backup → Import & Export** has a single working action: **Export**
-<AppIcon name="download" label="Export" />. It downloads the server's entire configuration — the
-global settings, every profile, and all the trusted certificates they reference — as one ZIP archive.
-It is a useful way to hand the exact policy to an auditor, or to seed a desktop installation with the
-same settings.
+**Backup → Export** has a single action: **Export** <AppIcon name="download" label="Export" />. It
+downloads the server's entire configuration — the global settings, every profile, and all the trusted
+certificates they reference — as one ZIP archive. It is a useful way to hand the exact policy to an
+auditor, or to seed a desktop installation with the same settings.
 
-**Import** is hidden. It would replace the configuration, and the server's configuration is read-only
-over the API.
+The desktop app names this panel **Import & Export** and offers an **Import** beside the export. The
+web app has none: an import would replace the configuration, and the server's configuration is
+read-only over the API.
 
 ## What's stored in your browser
 

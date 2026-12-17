@@ -44,6 +44,7 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED to Res.string.err_server_timestamp_not_allowed,
 	MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED to Res.string.err_server_certificate_not_allowed,
 	MessageKey.SERVER_FILE_TOO_LARGE to Res.string.err_server_file_too_large,
+	MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST to Res.string.err_server_file_too_large_at_most,
 	MessageKey.SERVER_OPERATION_DISABLED to Res.string.err_server_operation_disabled,
 	MessageKey.SERVER_RATE_LIMIT_EXCEEDED to Res.string.err_server_rate_limit_exceeded,
 	MessageKey.SERVER_TIMESTAMP_FAILED to Res.string.err_server_timestamp_failed,

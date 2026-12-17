@@ -2,8 +2,10 @@ package cz.pizavo.omnisign.data.remote
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.testing.mockApiClient
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
@@ -17,8 +19,9 @@ import io.ktor.http.headersOf
 
 /**
  * Verifies the shared server-error plumbing every `Remote*Repository` maps its failures through:
- * reading the server's error code off a failed request, keying the codes a user can act on, and
- * the suspending `mapLeft` the mapping needs because reading a response body suspends.
+ * reading the server's error code off a failed request, keying the codes a user can act on, naming
+ * the server's upload limit, read from its capabilities, when it refuses a document as larger than
+ * that, and the suspending `mapLeft` the mapping needs because reading a response body suspends.
  */
 class ServerErrorMappingTest : FunSpec({
 
@@ -71,6 +74,48 @@ class ServerErrorMappingTest : FunSpec({
 	test("serverErrorText keys an upload larger than the server accepts, as a file or as a whole request") {
 		serverErrorText("FILE_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
 		serverErrorText("PAYLOAD_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+	}
+
+	test("serverErrorText names the most the server accepts with an upload larger than that, when it is known") {
+		serverErrorText("FILE_TOO_LARGE", maxFileSize = 50L shl 20) shouldBe
+			LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "50 MB")
+		serverErrorText("PAYLOAD_TOO_LARGE", maxFileSize = 100L shl 20) shouldBe
+			LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "100 MB")
+	}
+
+	test("serverErrorText names no upload limit with a refusal of anything else") {
+		serverErrorText("RATE_LIMIT_EXCEEDED", maxFileSize = 1024) shouldBe
+			LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+		serverErrorText("SIGNING_FAILED", maxFileSize = 1024).shouldBeNull()
+	}
+
+	test("uploadLimitFor reads the server's capabilities for an upload larger than it accepts, and for nothing else") {
+		var reads = 0
+		val capabilities = object : CapabilitiesRepository {
+			override suspend fun get(): CapabilitiesResponse {
+				reads++
+				return CapabilitiesResponse(
+					allowedOperations = listOf("VALIDATE"),
+					profiles = emptyList(),
+					maxFileSize = 50L shl 20,
+					authEnabled = false,
+				)
+			}
+		}
+
+		capabilities.uploadLimitFor("FILE_TOO_LARGE") shouldBe (50L shl 20)
+		capabilities.uploadLimitFor("PAYLOAD_TOO_LARGE") shouldBe (50L shl 20)
+		capabilities.uploadLimitFor("RATE_LIMIT_EXCEEDED").shouldBeNull()
+		capabilities.uploadLimitFor(null).shouldBeNull()
+		reads shouldBe 2
+	}
+
+	test("uploadLimitFor leaves the limit unknown when the server's capabilities cannot be read") {
+		val capabilities = object : CapabilitiesRepository {
+			override suspend fun get(): CapabilitiesResponse = error("the server cannot be reached")
+		}
+
+		capabilities.uploadLimitFor("FILE_TOO_LARGE").shouldBeNull()
 	}
 
 	test("serverErrorText keys an operation the server no longer permits and a request over its rate limit") {

@@ -5,12 +5,20 @@ import arrow.core.left
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.value.byteSizeText
+import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import io.ktor.client.plugins.ResponseException
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.Json
 
 /** Tolerant reader for the server's [ApiError] error envelope. */
 private val serverErrorJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * The codes with which the server refuses an upload larger than it accepts: as a file, `FILE_TOO_LARGE`, or as a
+ * whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets first, as it declares its length.
+ */
+private val UPLOAD_TOO_LARGE_CODES = setOf("FILE_TOO_LARGE", "PAYLOAD_TOO_LARGE")
 
 /**
  * The server's [ApiError.error] code from a failed request, or `null` when this is a network /
@@ -33,25 +41,42 @@ suspend fun Throwable.serverErrorCode(): String? {
  * analogue and may meet any operation — the deliberate server-side gating rejections a user can act
  * on, a [profileName] the server has no profile for, an upload larger than the server accepts (as a
  * file, `FILE_TOO_LARGE`, or as a whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets
- * first, as it declares its length), and the server's rate limit. Returns `null` for every other code
- * (operation-specific refusals, unclassified server or DSS failures, transport errors), signalling the
- * caller to map it itself or to use its own generic remote-failure message; either way the server's
- * free-form text is never surfaced.
+ * first, as it declares its length), which names the [maxFileSize] the server accepts when it is
+ * known, and the server's rate limit. Returns `null` for every other code (operation-specific
+ * refusals, unclassified server or DSS failures, transport errors), signalling the caller to map it
+ * itself or to use its own generic remote-failure message; either way the server's free-form text is
+ * never surfaced.
  *
  * @param code The server's error code, as [serverErrorCode] reads it.
  * @param profileName The profile the failed request named, which a `PROFILE_NOT_FOUND` rejection
  *   is about, or `null` when it named none.
+ * @param maxFileSize The most bytes the server accepts in a file, as [uploadLimitFor] reads it for
+ *   [code], or `null` when it is not known, which leaves the limit unnamed.
  */
-fun serverErrorText(code: String?, profileName: String? = null): LocalizableText? = when (code) {
-    "INVALID_CONFIGURATION" -> LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)
-    "TIMESTAMP_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED)
-    "CERTIFICATE_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
-    "OPERATION_DISABLED" -> LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED)
-    "FILE_TOO_LARGE", "PAYLOAD_TOO_LARGE" -> LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
-    "RATE_LIMIT_EXCEEDED" -> LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
-    "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }
-    else -> null
-}
+fun serverErrorText(code: String?, profileName: String? = null, maxFileSize: Long? = null): LocalizableText? =
+    when (code) {
+        "INVALID_CONFIGURATION" -> LocalizableText.of(MessageKey.SERVER_INVALID_CONFIGURATION)
+        "TIMESTAMP_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED)
+        "CERTIFICATE_NOT_ALLOWED" -> LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
+        "OPERATION_DISABLED" -> LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED)
+        in UPLOAD_TOO_LARGE_CODES -> maxFileSize
+            ?.let { LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, byteSizeText(it)) }
+            ?: LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+        "RATE_LIMIT_EXCEEDED" -> LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+        "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }
+        else -> null
+    }
+
+/**
+ * The most bytes the server accepts in a file, as its capabilities report it now, when [code] refuses
+ * an upload as larger than that; `null` for any other code, and when the capabilities cannot be read,
+ * so that [serverErrorText] then leaves the limit unnamed. The capabilities are read only for such a
+ * refusal, after it, so that the limit named is the one the server holds at that moment.
+ *
+ * @param code The server's error code, as [serverErrorCode] reads it.
+ */
+suspend fun CapabilitiesRepository.uploadLimitFor(code: String?): Long? =
+    if (code in UPLOAD_TOO_LARGE_CODES) Either.catch { get().maxFileSize }.getOrNull() else null
 
 /**
  * Like `Either.mapLeft`, but [transform] may suspend — needed because turning a failed request into a

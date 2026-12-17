@@ -34,6 +34,7 @@
 	<string name="settingscat_backup">Záloha</string>
 	<string name="settingscat_backup_desc">Exportujte celú konfiguráciu do archívu ZIP alebo importujte archív na jej nahradenie.</string>
 	<string name="settingscat_config_backup">Import a export</string>
+	<string name="settingscat_config_backup_server">Export</string>
 	<string name="settingscat_config_backup_desc">Exportujte celú konfiguráciu – globálne nastavenia, každý profil a všetky dôveryhodné certifikáty – do jediného archívu ZIP alebo importujte archív na nahradenie aktuálnej konfigurácie.</string>
 	<string name="settingscat_config_backup_desc_server">Exportujte celú konfiguráciu servera – globálne nastavenia, každý profil a všetky dôveryhodné certifikáty – do jediného archívu ZIP.</string>
 	<string name="settingscat_appearance">Vzhľad</string>

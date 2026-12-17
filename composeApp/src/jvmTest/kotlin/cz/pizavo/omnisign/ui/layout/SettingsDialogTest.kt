@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
@@ -35,8 +36,10 @@ import omnisign.composeapp.generated.resources.settings_validation_tl_last_refre
 import omnisign.composeapp.generated.resources.settings_validation_tl_not_downloaded
 import omnisign.composeapp.generated.resources.settings_validation_tl_refreshed_by_server
 import omnisign.composeapp.generated.resources.settingscat_backup_desc
+import omnisign.composeapp.generated.resources.settingscat_config_backup
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
+import omnisign.composeapp.generated.resources.settingscat_config_backup_server
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import kotlin.time.Instant
@@ -46,8 +49,9 @@ import kotlin.time.Instant
  * staged into the global trusted lists being edited, as one added with the add form is, and the form
  * is view-only while the configuration is still being read. A configuration the server owns, as the
  * web app shows it, says that the server refreshes its trusted lists rather than that they were never
- * refreshed, and its Backup panel describes and offers the export alone. The app's own configuration
- * names the trusted lists the last refresh could not download below the time of that refresh.
+ * refreshed, and its Backup panel is named for, describes and offers the export alone. The app's own
+ * configuration names the trusted lists the last refresh could not download below the time of that
+ * refresh.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -228,6 +232,26 @@ class SettingsDialogTest : FunSpec({
 				onNodeWithContentDescription(import).assertExists()
 				onAllNodesWithText(serverOnly).fetchSemanticsNodes().shouldBeEmpty()
 			}
+		}
+	}
+
+	test("a configuration the server owns names its Backup panel Export, in the navigation and over the panel") {
+		val export = getString(Res.string.settingscat_config_backup_server)
+		val importAndExport = getString(Res.string.settingscat_config_backup)
+
+		showSettings(SettingsCategory.ConfigBackup, readOnly = true) {
+			onAllNodesWithText(export).fetchSemanticsNodes() shouldHaveSize 2
+			onAllNodesWithText(importAndExport).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("a configuration of the app's own names its Backup panel Import & Export, in the navigation and over it") {
+		val export = getString(Res.string.settingscat_config_backup_server)
+		val importAndExport = getString(Res.string.settingscat_config_backup)
+
+		showSettings(SettingsCategory.ConfigBackup, readOnly = false) {
+			onAllNodesWithText(importAndExport).fetchSemanticsNodes() shouldHaveSize 2
+			onAllNodesWithText(export).fetchSemanticsNodes().shouldBeEmpty()
 		}
 	}
 })

@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.testing.bodyText
 import cz.pizavo.omnisign.testing.mockApiClient
+import cz.pizavo.omnisign.testing.tooLargeUploadClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -260,11 +261,21 @@ class RemoteSigningRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
-	test("says the document is larger than the server accepts when it refuses the upload") {
+	test("says the document is larger than the server accepts when it refuses it, naming no limit it cannot read") {
 		val error = refusal("PAYLOAD_TOO_LARGE", HttpStatusCode.PayloadTooLarge)
 
 		error.shouldBeInstanceOf<SigningError.SigningFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+		error.details shouldBe null
+	}
+
+	test("names the most the server accepts when it refuses a document as larger, as its capabilities report it") {
+		val error = RemoteSigningRepository(tooLargeUploadClient(maxFileSize = 50L shl 20))
+			.signDocument(SigningParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.shouldBeLeft()
+
+		error.shouldBeInstanceOf<SigningError.SigningFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "50 MB")
 		error.details shouldBe null
 	}
 

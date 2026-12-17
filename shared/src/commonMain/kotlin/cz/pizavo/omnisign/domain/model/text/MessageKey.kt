@@ -106,8 +106,11 @@ enum class MessageKey {
 	/** Web target: the server does not permit the selected signing certificate. */
 	SERVER_CERTIFICATE_NOT_ALLOWED,
 
-	/** Web target: the document is larger than the server accepts. */
+	/** Web target: the document is larger than the server accepts, which the app could not learn. */
 	SERVER_FILE_TOO_LARGE,
+
+	/** Web target: the document is larger than the server accepts (arg: that limit, as `byteSizeText` writes it). */
+	SERVER_FILE_TOO_LARGE_AT_MOST,
 
 	/** Web target: the server does not permit the operation, though it did when the app loaded. */
 	SERVER_OPERATION_DISABLED,

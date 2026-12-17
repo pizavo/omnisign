@@ -10,12 +10,14 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import java.util.Locale
 
 /**
  * Verifies that the messages the web app shows when the server refuses a request resolve to the
  * Czech and Slovak resources, so that a web user reads why in their own language, and that each
- * English resource reads as the English template that logs and a key without a resource show.
+ * English resource reads as the English template that logs and a key without a resource show. A
+ * refusal of a document larger than the server accepts names that limit in each language.
  */
 @OptIn(ExperimentalTestApi::class)
 class ServerRefusalTextTest : FunSpec({
@@ -29,7 +31,7 @@ class ServerRefusalTextTest : FunSpec({
 		MessageKey.SERVER_RATE_LIMIT_EXCEEDED,
 		MessageKey.SERVER_TIMESTAMP_FAILED,
 		MessageKey.SERVER_ALGORITHM_EXPIRED,
-	).map { LocalizableText.of(it) }
+	).map { LocalizableText.of(it) } + LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "50 MB")
 
 	/**
 	 * Resolve each of [texts] as the app does under the language [tag], and restore the JVM's default
@@ -67,5 +69,9 @@ class ServerRefusalTextTest : FunSpec({
 
 	test("each English message reads as its English template") {
 		resolveAll("en") shouldBe texts.map { it.english() }
+	}
+
+	test("a refusal of a document larger than the server accepts names that limit in every language") {
+		listOf("en", "cs", "sk").forEach { tag -> resolveAll(tag).last() shouldContain "50 MB" }
 	}
 })
