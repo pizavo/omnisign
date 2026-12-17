@@ -140,4 +140,15 @@ class CommandFailureTest : FunSpec({
 				"'omnisign certificates list --keystore <file>' for those of a PKCS#12 file.",
 		)
 	}
+
+	test("ends a new profile named none with why the name is refused and how an import takes another") {
+		val result = failingWith(ConfigurationError.profileNameReserved("None"), summary = "Failed to save profile")
+
+		result.errorLines() shouldBe listOf(
+			"❌ Failed to save profile: A profile cannot be named 'None', which stands for no profile; choose " +
+				"another name",
+			"Hint: 'omnisign config profile use none' clears the active profile, so it could never activate a " +
+				"profile of that name. Choose another name; 'omnisign config profile import' takes one with --name.",
+		)
+	}
 })

@@ -278,6 +278,8 @@ internal object EnglishMessages {
 			"Profile '%1\$s' does not exist"
 		MessageKey.CONFIG_PROFILE_EXISTS ->
 			"Profile '%1\$s' already exists; choose another name or edit that profile"
+		MessageKey.CONFIG_PROFILE_NAME_RESERVED ->
+			"A profile cannot be named '%1\$s', which stands for no profile; choose another name"
 		MessageKey.CONFIG_NO_PROFILE_NAMED ->
 			"No profile named '%1\$s' found"
 		MessageKey.CONFIG_TRUSTED_LIST_NOT_FOUND ->

@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.disabledDefaultError
 import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
 import cz.pizavo.omnisign.domain.model.config.invalidAlgorithmDateError
+import cz.pizavo.omnisign.domain.model.config.isProfileClearingWord
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -223,7 +224,8 @@ class ExportImportConfigUseCase(
 	 * profile whose hash or encryption override is among the algorithms it disables, as
 	 * [disabledOverrideError] describes, or that has an algorithm constraint date that is not in the
 	 * form `YYYY-MM-DD`, as [invalidAlgorithmDateError] describes; the error names the profile as it
-	 * would have been saved. The certificates the profile carries inline are moved into the trust
+	 * would have been saved. So is a profile saved under a new name that stands for no profile, as
+	 * [saveProfile] describes. The certificates the profile carries inline are moved into the trust
 	 * store, as [saveProfile] describes.
 	 *
 	 * @param text Serialized profile text.
@@ -262,7 +264,10 @@ class ExportImportConfigUseCase(
 	 * A profile whose hash or encryption override is among the algorithms it disables is refused and
 	 * nothing is saved, as [disabledOverrideError] describes, and so is one with an algorithm
 	 * constraint date that is not in the form `YYYY-MM-DD`, as [invalidAlgorithmDateError] describes;
-	 * the error names the profile as it would have been saved. Before a profile of a new name is
+	 * the error names the profile as it would have been saved. A profile of a new name that is `none`
+	 * in any case ([isProfileClearingWord]), the word that stands for no profile, is refused with
+	 * [ConfigurationError.profileNameReserved], as [ManageProfileUseCase] refuses it, while one that
+	 * replaces a stored profile of such a name is saved. Before a profile of a new name is
 	 * saved, every trust scope no profile owns is dropped, as [clearOrphanedProfileScopes] describes,
 	 * so it does not inherit the certificates of a removed profile of that name; when that fails,
 	 * nothing is saved. The stored profiles are read with [ConfigRepository.loadConfig], so a stored
@@ -305,6 +310,9 @@ class ExportImportConfigUseCase(
 		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		val owned = current.profiles.ownedProfileScopeNames()
 		if (finalProfile.name !in owned) {
+			if (isProfileClearingWord(finalProfile.name)) {
+				return ConfigurationError.profileNameReserved(finalProfile.name).left()
+			}
 			trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
 		}
 		val moved = storeInline(inline).getOrElse { return it.left() }

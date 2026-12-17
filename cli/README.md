@@ -589,6 +589,8 @@ policy file given with another policy, fail the command, and nothing is saved. A
 Profiles let you store sets of configuration values that can be activated per-operation with `--profile <name>`.
 `sign`, `validate` and `timestamp` exit with status 1 on a profile that does not exist, whether
 `--profile` names it or it is the active profile, instead of running on the global settings alone.
+No new profile may be named `none`, in any case, which `config profile use none` reads as clearing the
+active profile; while a profile saved so by an earlier version exists, `use none` fails and changes nothing.
 
 | Subcommand                               | Description                                                     |
 |------------------------------------------|-----------------------------------------------------------------|

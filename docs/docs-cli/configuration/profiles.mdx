@@ -30,6 +30,14 @@ can therefore stop instead of signing with settings that never took effect.
 leave behind. They exit with status 1 before they read the document, instead of running on the
 global settings alone; `config profile use none` clears the active profile.
 
+Since `none` stands for no profile, in any case, no new profile may take it as its name: `create` and
+`import` refuse it, with `--name` too, as the desktop app does, and save nothing. A profile that an
+earlier version saved under such a name keeps working with `--profile`, and `edit` and `create` can
+still change it, but while it exists `config profile use none` changes nothing and exits with
+status 1. Rename it to activate it, or to clear the active profile again: export it with
+`config profile export`, import it with `config profile import --name <new name>`, and remove it with
+`config profile remove`.
+
 ## Create and edit options
 
 `create` and `edit` accept the following options:
