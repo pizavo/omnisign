@@ -167,6 +167,33 @@ class RenewBatchUseCaseTest : FunSpec({
         result.shouldBeNull()
     }
 
+    test("a job name the configuration does not hold leaves no run in the record of a fresh install") {
+        val store = FileRenewalRunRecordStore(File(tmpDir, "unknown-job-fresh.json").toPath())
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc(jobName = "typo").shouldBeNull()
+
+        store.load().shouldBeNull()
+    }
+
+    test("a job name the configuration does not hold leaves the record of the last run as it was") {
+        val store = FileRenewalRunRecordStore(File(tmpDir, "unknown-job-kept.json").toPath())
+        val lastRun = RenewalRunRecord(
+            lastRunAt = Instant.fromEpochSeconds(1_000_000),
+            outcome = RenewalRunOutcome.SUCCESS,
+            checked = 4,
+            lastSuccessAt = Instant.fromEpochSeconds(1_000_000),
+        )
+        store.save(lastRun)
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc(jobName = "typo").shouldBeNull()
+
+        store.load() shouldBe lastRun
+    }
+
     test("returns empty jobs list when no renewal jobs configured") {
         val uc = useCaseWith(baseConfig)
         val result = uc()

@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewJobResult
@@ -215,7 +216,9 @@ class RenewBatchUseCase(
      *
      * Before the batch starts, the run is marked as in flight (see [markRunStarted]) and any marker a
      * previous run left behind is written up as an interrupted run. A dry-run neither marks nor
-     * records anything.
+     * records anything, and nor does a run of a [jobName] the configuration does not hold: it ends
+     * before the run is marked, so that a mistyped name leaves no run in the record that never
+     * happened.
      *
      * @param jobName Optional name of a single job to execute. When `null`, all
      *   configured jobs are processed.
@@ -242,15 +245,14 @@ class RenewBatchUseCase(
         }
         if (lock == null) return RenewBatchResult(alreadyRunning = true, stalenessAlert = recordSkippedRun())
         return try {
+            val config = configRepository.loadConfig()
+            if (jobName != null && config.getOrNull()?.renewalJobs?.containsKey(jobName) == false) return null
             if (!dryRun) markRunStarted()
-            val run = runBatch(jobName, dryRun)
-            when {
-                run == null -> {
-                    if (!dryRun) clearRunMarker()
-                    null
-                }
-                dryRun -> run.result
-                else -> run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
+            val run = runBatch(config, jobName, dryRun)
+            if (dryRun) {
+                run.result
+            } else {
+                run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
             }
         } finally {
             lock.close()
@@ -330,20 +332,6 @@ class RenewBatchUseCase(
             }
         } catch (e: Exception) {
             logger.warn(e) { "Could not mark the renewal run as started" }
-        }
-    }
-
-    /**
-     * Clear [RenewalRunRecord.runStartedAt] for a run that ended without producing a result, which
-     * happens when the requested job does not exist. Without this the next run would read the marker
-     * as a run that was killed. A persistence failure is logged and otherwise ignored.
-     */
-    private suspend fun clearRunMarker() {
-        try {
-            val previous = runRecordStore.load() ?: return
-            if (previous.runStartedAt != null) runRecordStore.save(previous.copy(runStartedAt = null))
-        } catch (e: Exception) {
-            logger.warn(e) { "Could not clear the renewal run marker" }
         }
     }
 
@@ -516,19 +504,19 @@ class RenewBatchUseCase(
      * Execute the configured renewal jobs while the [RenewalLock] is held; see [invoke] for the
      * parameters.
      *
-     * @return The run's result, with what [recordRun] needs besides it, or `null` when the requested
-     *   job does not exist.
+     * @param config The configuration as [ConfigRepository.loadConfig] loaded it, which holds
+     *   [jobName] when it could be loaded and a job is named, as [invoke] has made sure.
+     * @return The run's result, with what [recordRun] needs besides it.
      */
-    private suspend fun runBatch(jobName: String?, dryRun: Boolean): BatchRun? {
-        val appConfig = configRepository.loadConfig().getOrElse { error ->
+    private suspend fun runBatch(config: OperationResult<AppConfig>, jobName: String?, dryRun: Boolean): BatchRun {
+        val appConfig = config.getOrElse { error ->
             val reason = error.message.removeSuffix(".") + error.details?.let { " ($it)" }.orEmpty()
             logger.error { "Renewal did not start — $reason" }
             return BatchRun(RenewBatchResult(dryRun = dryRun, configError = reason))
         }
 
         val jobsToRun = if (jobName != null) {
-            val job = appConfig.renewalJobs[jobName] ?: return null
-            mapOf(jobName to job)
+            mapOf(jobName to appConfig.renewalJobs.getValue(jobName))
         } else {
             appConfig.renewalJobs
         }
