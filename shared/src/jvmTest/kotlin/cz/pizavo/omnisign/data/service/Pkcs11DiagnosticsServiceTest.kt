@@ -20,6 +20,13 @@ import io.mockk.unmockkAll
 import io.mockk.verify
 import java.io.File
 import java.io.IOException
+import java.lang.module.ModuleDescriptor
+import java.lang.module.ModuleFinder
+import java.lang.module.ModuleReader
+import java.lang.module.ModuleReference
+import java.net.URI
+import java.util.Optional
+import java.util.stream.Stream
 
 /**
  * Verifies [Pkcs11DiagnosticsService] correctly classifies subprocess outcomes, builds the
@@ -59,6 +66,31 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 	fun newPcscMonitor(): PcscMonitorService = mockk<PcscMonitorService>().also { monitor ->
 		every { monitor.currentReaders() } returns emptyList()
+	}
+
+	/**
+	 * A named module with no classes, in a layer of its own, which no option has given native access and to which
+	 * no JDK module opens a package, unlike the unnamed module the specs run in.
+	 */
+	fun isolatedModule(): Module {
+		val descriptor = ModuleDescriptor.newModule("omnisign.diagnostics.isolated").build()
+		val reference = object : ModuleReference(descriptor, null) {
+			override fun open(): ModuleReader = object : ModuleReader {
+				override fun find(name: String): Optional<URI> = Optional.empty()
+				override fun list(): Stream<String> = Stream.empty()
+				override fun close() = Unit
+			}
+		}
+		val finder = object : ModuleFinder {
+			override fun find(name: String): Optional<ModuleReference> =
+				Optional.ofNullable(reference.takeIf { name == descriptor.name() })
+
+			override fun findAll(): Set<ModuleReference> = setOf(reference)
+		}
+		val boot = ModuleLayer.boot()
+		val configuration = boot.configuration().resolve(finder, ModuleFinder.of(), setOf(descriptor.name()))
+		val layer = boot.defineModulesWithOneLoader(configuration, ClassLoader.getSystemClassLoader())
+		return layer.findModule(descriptor.name()).get()
 	}
 
 	/** A configuration whose `pkcs11ProbeTimeoutSeconds` is [seconds]. */
@@ -214,6 +246,29 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 		report.environment.osName shouldNotBe ""
 		report.environment.javaHome shouldNotBe ""
 		report.environment.classpathChars shouldNotBe -1
+	}
+
+	test("runDiagnostics reports native access and the open smart-card internals of the module the code runs in") {
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+		).runDiagnostics()
+
+		report.environment.nativeAccessEnabled shouldBe true
+		report.environment.nativeAccessFlagPresent shouldBe true
+		report.environment.smartcardioOpened shouldBe true
+	}
+
+	test("runDiagnostics reports native access as the module has it, not as the command line asks for it") {
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), newCandidateCollector(), newProber(), newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+			codeModule = isolatedModule(),
+		).runDiagnostics()
+
+		report.environment.nativeAccessEnabled shouldBe false
+		report.environment.nativeAccessFlagPresent shouldBe true
+		report.environment.smartcardioOpened shouldBe false
 	}
 
 	test("runDiagnostics with no candidates produces empty probes and tokens") {

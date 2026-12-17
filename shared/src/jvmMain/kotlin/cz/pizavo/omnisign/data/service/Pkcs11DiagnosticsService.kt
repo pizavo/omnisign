@@ -9,6 +9,7 @@ import java.lang.management.ManagementFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.jvm.optionals.getOrNull
 
 /**
  * Read-only diagnostic probe over the PKCS#11 discovery layer.
@@ -46,6 +47,9 @@ import kotlin.concurrent.thread
  * @property osName The operating system's name, as the JVM's `os.name` gives it, which the report
  *   shows and which decides where discovery looks for libraries and whether the `p11-kit` /
  *   `pkg-config` commands run, as they do on Linux only.
+ * @property codeModule The module of OmniSign's code, for which the report says whether native access
+ *   is enabled and whether the JDK's smart-card internals are open to it: the module of this class,
+ *   another in the specs.
  */
 class Pkcs11DiagnosticsService(
 	private val deduplicator: Pkcs11TokenInfoDeduplicator,
@@ -58,6 +62,7 @@ class Pkcs11DiagnosticsService(
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
 	private val externalCommandTimeoutSeconds: Long = DEFAULT_EXTERNAL_COMMAND_TIMEOUT_SECONDS,
 	private val osName: String = System.getProperty("os.name") ?: "unknown",
+	private val codeModule: Module = Pkcs11DiagnosticsService::class.java.module,
 ) {
 
 	/**
@@ -163,8 +168,8 @@ class Pkcs11DiagnosticsService(
 	}
 
 	/**
-	 * Build the [Pkcs11DiagnosticsReport.Environment] block from JVM system properties and
-	 * the [java.lang.management.RuntimeMXBean] argument list.
+	 * Build the [Pkcs11DiagnosticsReport.Environment] block from JVM system properties, the
+	 * [java.lang.management.RuntimeMXBean] argument list, and what [codeModule] may access.
 	 *
 	 * @param probeTimeoutSeconds The probe timeout the report's probes run with.
 	 */
@@ -172,6 +177,8 @@ class Pkcs11DiagnosticsService(
 		val classpath = System.getProperty("java.class.path") ?: ""
 		val jvmArgs = runCatching { ManagementFactory.getRuntimeMXBean().inputArguments }.getOrDefault(emptyList())
 		val nativeAccessFlag = jvmArgs.any { arg -> arg.startsWith("--enable-native-access") }
+		val smartcardioOpened = ModuleLayer.boot().findModule(SMARTCARDIO_MODULE).getOrNull()
+			?.isOpen(SMARTCARDIO_INTERNAL_PACKAGE, codeModule) == true
 		return Pkcs11DiagnosticsReport.Environment(
 			osName = osName,
 			osArch = System.getProperty("os.arch") ?: "unknown",
@@ -180,7 +187,9 @@ class Pkcs11DiagnosticsService(
 			javaVersion = System.getProperty("java.version") ?: "unknown",
 			javaHome = System.getProperty("java.home") ?: "unknown",
 			classpathChars = classpath.length,
+			nativeAccessEnabled = codeModule.isNativeAccessEnabled,
 			nativeAccessFlagPresent = nativeAccessFlag,
+			smartcardioOpened = smartcardioOpened,
 			probeTimeoutSeconds = probeTimeoutSeconds,
 		)
 	}
@@ -341,5 +350,15 @@ class Pkcs11DiagnosticsService(
 		 * Conversion factor used to express nanosecond differences in milliseconds.
 		 */
 		const val NANOS_PER_MILLI = 1_000_000L
+
+		/**
+		 * The JDK module that holds `javax.smartcardio`.
+		 */
+		const val SMARTCARDIO_MODULE = "java.smartcardio"
+
+		/**
+		 * The internal package of [SMARTCARDIO_MODULE] that PC/SC recovery reaches into by reflection.
+		 */
+		const val SMARTCARDIO_INTERNAL_PACKAGE = "sun.security.smartcardio"
 	}
 }

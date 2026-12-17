@@ -23,7 +23,8 @@ import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.TokenSummary
  * characters, the fewest a value replaced in error output may have, and its `CKA_ID` two, which error output keeps.
  * The library the user added with `config pkcs11 add` carries the name they gave it, [libraryName], into the merged
  * candidates and its probe, as the diagnostics service passes it on, and lies on a removable medium, which Linux
- * mounts in a folder named after the account, [userName], outside the home folder.
+ * mounts in a folder named after the account, [userName], outside the home folder. The JVM runs as `java -jar` runs
+ * the published JAR, whose manifest enables native access with no `--enable-native-access` on the command line.
  *
  * @param home The home folder most of the report's paths start with.
  */
@@ -56,7 +57,9 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 			javaVersion = "25.0.1",
 			javaHome = "$home/.jdks/jbr-25.0.1",
 			classpathChars = 4096,
-			nativeAccessFlagPresent = true,
+			nativeAccessEnabled = true,
+			nativeAccessFlagPresent = false,
+			smartcardioOpened = true,
 			probeTimeoutSeconds = 45,
 		),
 		candidatesByLayer = CandidatesByLayer(

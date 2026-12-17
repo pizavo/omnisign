@@ -84,7 +84,8 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 
 	/**
 	 * Append the Environment section: the operating system, the JVM's bitness, version and home, the classpath size,
-	 * whether native access is enabled, and how long each library probe may take.
+	 * whether native access is enabled and the command line asks for it, whether the JDK's smart-card internals are
+	 * open to OmniSign, and how long each library probe may take.
 	 */
 	private fun StringBuilder.appendEnvironment(env: Pkcs11DiagnosticsReport.Environment) {
 		appendLine()
@@ -95,8 +96,16 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine("  Java version:             ${env.javaVersion}")
 		appendLine("  java.home:                ${env.javaHome}")
 		appendLine("  classpath length:         ${env.classpathChars} chars")
-		val nativeAccess = if (env.nativeAccessFlagPresent) "yes" else "not detected"
-		appendLine("  --enable-native-access:   $nativeAccess")
+		val nativeAccess = if (env.nativeAccessEnabled) "enabled" else "NOT enabled"
+		appendLine("  native access:            $nativeAccess")
+		val nativeAccessFlag = if (env.nativeAccessFlagPresent) "on the command line" else "not on the command line"
+		appendLine("  --enable-native-access:   $nativeAccessFlag")
+		val smartcardio = if (env.smartcardioOpened) {
+			"open"
+		} else {
+			"NOT open — no recovery from a smart-card service restart"
+		}
+		appendLine("  sun.security.smartcardio: $smartcardio")
 		appendLine("  probe timeout:            ${env.probeTimeoutSeconds} s")
 	}
 

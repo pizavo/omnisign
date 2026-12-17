@@ -26,8 +26,11 @@ keystore, and never calls `C_Login` (no PIN is requested).
 
 ### What the report covers
 
-- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, whether
-  `--enable-native-access` is present, and the probe timeout: how long each library probe may
+- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, whether native
+  access is enabled, which `java -jar` turns on from the JAR's manifest with no
+  `--enable-native-access` on the command line, whether that option is on the command line, whether
+  the JDK's `sun.security.smartcardio` package is open to OmniSign, without which it cannot recover
+  when the smart-card service restarts, and the probe timeout: how long each library probe may
   take before it is stopped, which `--pkcs11-probe-timeout` of
   [`config set`](../configuration/overview#config-set) sets for discovery and for this report.
 - **Candidate sources** — the PKCS#11 libraries discovery would consider, grouped by layer:

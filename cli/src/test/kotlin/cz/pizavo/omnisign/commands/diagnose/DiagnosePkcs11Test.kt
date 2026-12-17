@@ -63,6 +63,30 @@ class DiagnosePkcs11Test : FunSpec({
 		result.stdout shouldNotContain "shown as placeholders"
 	}
 
+	test("prints native access as enabled from the JVM's own answer, not from its command line") {
+		val result = Omnisign().test(listOf("diagnose", "pkcs11"))
+
+		result.stdout shouldContain "  native access:            enabled"
+		result.stdout shouldContain "  --enable-native-access:   not on the command line"
+		result.stdout shouldContain "  sun.security.smartcardio: open"
+	}
+
+	test("prints native access not enabled and the smart-card internals closed as such") {
+		val environment = fixture.report.environment.copy(
+			nativeAccessEnabled = false,
+			nativeAccessFlagPresent = true,
+			smartcardioOpened = false,
+		)
+		coEvery { service.runDiagnostics(any()) } returns fixture.report.copy(environment = environment)
+
+		val result = Omnisign().test(listOf("diagnose", "pkcs11"))
+
+		result.stdout shouldContain "  native access:            NOT enabled"
+		result.stdout shouldContain "  --enable-native-access:   on the command line"
+		result.stdout shouldContain
+			"  sun.security.smartcardio: NOT open — no recovery from a smart-card service restart"
+	}
+
 	test("marks a candidate that is no regular file as not a file") {
 		val missing = Pkcs11DiagnosticsReport.Candidate(
 			name = "Gone",

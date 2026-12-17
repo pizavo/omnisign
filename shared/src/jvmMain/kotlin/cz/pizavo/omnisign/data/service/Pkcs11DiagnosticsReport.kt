@@ -58,8 +58,15 @@ data class Pkcs11DiagnosticsReport(
 	 * @property javaHome Resolved `java.home` directory.
 	 * @property classpathChars Length of `java.class.path` in characters; 0 when unset
 	 *   (a known signal that the subprocess probe must use the native-launcher fallback).
-	 * @property nativeAccessFlagPresent Whether `--enable-native-access=ALL-UNNAMED` was
-	 *   resolved on the command line (heuristic via `RuntimeMXBean.inputArguments`).
+	 * @property nativeAccessEnabled Whether OmniSign's code may call native libraries, as its module
+	 *   reports it, whether the command line's `--enable-native-access` or the JAR manifest's
+	 *   `Enable-Native-Access` attribute, which `java -jar` applies, enabled it.
+	 * @property nativeAccessFlagPresent Whether the JVM's command line, as
+	 *   `RuntimeMXBean.inputArguments` gives it, holds an `--enable-native-access` option.
+	 * @property smartcardioOpened Whether the JDK's `java.smartcardio` module opens its internal
+	 *   `sun.security.smartcardio` package to OmniSign's code, as the command line's `--add-opens`
+	 *   or the JAR manifest's `Add-Opens` attribute does, so that PC/SC recovery can reset a
+	 *   stale smart-card context without a restart.
 	 * @property probeTimeoutSeconds How long, in seconds, each library probe of the report could
 	 *   take before its subprocess was killed: the configured `pkcs11ProbeTimeoutSeconds`,
 	 *   clamped to the range discovery accepts.
@@ -72,7 +79,9 @@ data class Pkcs11DiagnosticsReport(
 		val javaVersion: String,
 		val javaHome: String,
 		val classpathChars: Int,
+		val nativeAccessEnabled: Boolean,
 		val nativeAccessFlagPresent: Boolean,
+		val smartcardioOpened: Boolean,
 		val probeTimeoutSeconds: Long,
 	)
 
