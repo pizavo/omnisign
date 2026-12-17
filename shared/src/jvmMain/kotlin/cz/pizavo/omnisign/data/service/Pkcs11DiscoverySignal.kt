@@ -38,11 +38,11 @@ class Pkcs11DiscoverySignal {
 	/**
 	 * `true` while at least one discovery cycle is in flight, `false` when none is.
 	 *
-	 * Initial value is `false` because warmup is always launched at bootstrap, well before
-	 * any UI dialog can read this — warmup's first action is [beginDiscovery], which flips
-	 * the flag synchronously on the warmup coroutine before any consumer can observe it.
-	 * Falling back to `false` (rather than an initial `true` that warmup later clears)
-	 * avoids the "dialog spinner forever" failure mode if warmup ever fails to launch.
+	 * Initial value is `false` because the applications start warmup through
+	 * [Pkcs11WarmupService.launchIn], which calls [beginDiscovery] before it returns, before the
+	 * warmup's coroutine runs and before any command or dialog can read the cache.  Falling back
+	 * to `false` (rather than an initial `true` that warmup later clears) avoids the "dialog
+	 * spinner forever" failure mode if warmup is never launched.
 	 */
 	val discoveryRunning: StateFlow<Boolean> = _discoveryRunning.asStateFlow()
 

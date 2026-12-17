@@ -332,16 +332,7 @@ fun main(args: Array<String> = emptyArray()) {
 
 		koin.get<Pkcs11CacheInvalidator>()
 
-		CoroutineScope(Dispatchers.IO).launch {
-			try {
-				val config = warmupConfigRepo.getCurrentConfig()
-				logger.info { "Launching PKCS#11 background warmup (${config.global.customPkcs11Libraries.size} user lib(s))" }
-				warmupService.warmup(config)
-			} catch (e: Exception) {
-				logger.warn(e) { "PKCS#11 background warmup failed — certificate discovery will use subprocess probing" }
-				koin.get<MutableStateFlow<Boolean>>().value = true
-			}
-		}
+		warmupService.launchIn(CoroutineScope(Dispatchers.IO)) { warmupConfigRepo.getCurrentConfig() }
 
 		val trustedListScheduler = koin.get<TrustedListRefreshScheduler>()
 		CoroutineScope(Dispatchers.IO).launch {

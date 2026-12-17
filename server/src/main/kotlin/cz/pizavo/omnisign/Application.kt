@@ -43,9 +43,9 @@ import io.ktor.server.netty.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlin.time.Duration.Companion.hours
 import org.koin.ktor.ext.get
@@ -412,9 +412,10 @@ private fun Application.attachPkcs11CacheInvalidatorIfNeeded(serverConfig: Serve
  * Launch a background PKCS#11 warmup cycle when [AllowedOperation.SIGN] is enabled.
  *
  * Signing requires PKCS#11 token discovery to list available certificates.  The warmup
- * cycle pre-initializes PKCS#11 middleware libraries in-process so that subsequent
- * certificate discovery calls use the fast in-process path rather than spawning
- * unreliable subprocesses.
+ * probes each candidate PKCS#11 library in a subprocess, once more for a library whose probe
+ * timed out, and fills the probe cache that the certificate listing reads.  It is started
+ * through [Pkcs11WarmupService.launchIn], which opens its discovery bracket at once, so that a
+ * certificate request that arrives before the warmup's coroutine runs waits for it.
  *
  * When `SIGN` is not in [OperationsConfig.allowed][cz.pizavo.omnisign.config.OperationsConfig.allowed],
  * warmup is skipped entirely because the certificate discovery route (`GET /api/v1/certificates`)
@@ -422,7 +423,7 @@ private fun Application.attachPkcs11CacheInvalidatorIfNeeded(serverConfig: Serve
  *
  * The warmup applies the signing policy's `pkcs11ProbeTimeoutSeconds` before it probes, so the
  * policy's timeout holds from startup, not only from the first rediscovery. A warmup that fails is
- * logged as a warning; one that the server's stopping cancels ends quietly ([runBackgroundStep]).
+ * logged as a warning; one that the server's stopping cancels ends quietly.
  *
  * @param serverConfig Current server configuration.
  */
@@ -434,22 +435,8 @@ private fun Application.launchPkcs11WarmupIfNeeded(serverConfig: ServerConfig) {
 
 	val warmupService: Pkcs11WarmupService = get()
 	val configRepo: ConfigRepository = get()
-	val signal: MutableStateFlow<Boolean> = get()
 
-	launch(Dispatchers.IO) {
-		runBackgroundStep(
-			onFailure = { e ->
-				logger.warn(e) {
-					"PKCS#11 background warmup failed — certificate discovery will use subprocess probing"
-				}
-				signal.value = true
-			},
-		) {
-			val config = configRepo.getCurrentConfig()
-			logger.info { "Launching PKCS#11 background warmup (${config.global.customPkcs11Libraries.size} user lib(s))" }
-			warmupService.warmup(config)
-		}
-	}
+	warmupService.launchIn(this + Dispatchers.IO) { configRepo.getCurrentConfig() }
 }
 
 /**

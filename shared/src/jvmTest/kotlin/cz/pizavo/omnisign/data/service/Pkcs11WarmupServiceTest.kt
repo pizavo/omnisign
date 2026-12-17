@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.data.service
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -7,14 +11,16 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.slf4j.LoggerFactory
 import java.io.File
 
 /**
  * Verifies [Pkcs11WarmupService] orchestration: the candidates it collects, subprocess result
- * handling, [Pkcs11CrashBlacklist] updates, the identities it primes [Pkcs11ProbeCache] with,
- * parallelism cap, and signal lifecycle.
+ * handling, the second probe of a library whose probe timed out, [Pkcs11CrashBlacklist] updates,
+ * the identities it primes [Pkcs11ProbeCache] with, parallelism cap, and signal lifecycle.
  *
  * The probe seam is the injected [Pkcs11Prober] mock — warmup branches on the
  * [Pkcs11SubprocessResult] it returns and parses successes via [Pkcs11Prober.parseIdentities].
@@ -46,6 +52,22 @@ class Pkcs11WarmupServiceTest : FunSpec({
 	 * lifecycle tests and no-ops for the rest.
 	 */
 	fun newDiscoverySignal() = mockk<Pkcs11DiscoverySignal>(relaxUnitFun = true)
+
+	/** Run [block] and return the warnings the warmup service logged meanwhile. */
+	suspend fun warningsLoggedDuring(block: suspend () -> Unit): List<String> {
+		val logbackLogger = LoggerFactory.getLogger(Pkcs11WarmupService::class.java.name) as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logbackLogger.addAppender(it)
+		}
+		try {
+			block()
+		} finally {
+			logbackLogger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+	}
 
 	val eTokenIdentities = listOf(
 		Pkcs11TokenIdentity(label = "eToken", serialNumber = "SN-1", libraryPath = "/test/etoken.so"),
@@ -127,6 +149,94 @@ class Pkcs11WarmupServiceTest : FunSpec({
 
 		blacklist.isCrashed("/test/hung.so").shouldBeFalse()
 		signal.value.shouldBeTrue()
+	}
+
+	test("warmup probes a library whose probe timed out once more and primes the cache with what it finds") {
+		val probeCache = Pkcs11ProbeCache(prober = mockk())
+		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
+		every { collector.collectCandidates(any(), any()) } returns listOf("eToken" to "/test/etoken.so")
+		val prober = mockk<Pkcs11Prober>()
+		every { prober.runProbe("/test/etoken.so", any()) } returnsMany listOf(
+			Pkcs11SubprocessResult.TimedOut(pid = 210L),
+			Pkcs11SubprocessResult.Success(pid = 211L, stdout = "eToken\tSN-1\t0\n"),
+		)
+		every { prober.parseIdentities("eToken\tSN-1\t0\n", "/test/etoken.so") } returns eTokenIdentities
+
+		Pkcs11WarmupService(
+			collector, probeCache, prober, Pkcs11CrashBlacklist(), MutableStateFlow(false), newDiscoverySignal(),
+		).warmup()
+
+		probeCache.cachedProbes() shouldBe mapOf("/test/etoken.so" to eTokenIdentities)
+		verify(exactly = 2) { prober.runProbe("/test/etoken.so", any()) }
+	}
+
+	test("warmup probes a library that keeps timing out twice, and once more only the libraries that timed out") {
+		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
+		every { collector.collectCandidates(any(), any()) } returns listOf(
+			"Hung Lib" to "/test/hung.so",
+			"Crash Lib" to "/test/crash.so",
+			"Safe Lib" to "/test/safe.so",
+			"No Cmd" to "/test/nocmd.so",
+		)
+		val prober = mockk<Pkcs11Prober>()
+		every { prober.runProbe("/test/hung.so", any()) } returns Pkcs11SubprocessResult.TimedOut(pid = 220L)
+		every { prober.runProbe("/test/crash.so", any()) } returns
+				Pkcs11SubprocessResult.Crashed(pid = 221L, exitCode = 139, stderr = "")
+		every { prober.runProbe("/test/safe.so", any()) } returns Pkcs11SubprocessResult.Success(pid = 222L, stdout = "")
+		every { prober.runProbe("/test/nocmd.so", any()) } returns null
+		every { prober.parseIdentities(any(), any()) } returns emptyList()
+
+		Pkcs11WarmupService(
+			collector, newProbeCache(), prober, Pkcs11CrashBlacklist(), MutableStateFlow(false), newDiscoverySignal(),
+		).warmup()
+
+		verify(exactly = 2) { prober.runProbe("/test/hung.so", any()) }
+		verify(exactly = 1) { prober.runProbe("/test/crash.so", any()) }
+		verify(exactly = 1) { prober.runProbe("/test/safe.so", any()) }
+		verify(exactly = 1) { prober.runProbe("/test/nocmd.so", any()) }
+	}
+
+	test("warmup logs that it probes a timed-out library once more, and how one that times out again comes back") {
+		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
+		every { collector.collectCandidates(any(), any()) } returns listOf("Hung Lib" to "/test/hung.so")
+		val prober = mockk<Pkcs11Prober>()
+		every { prober.runProbe("/test/hung.so", any()) } returnsMany listOf(
+			Pkcs11SubprocessResult.TimedOut(pid = 240L),
+			Pkcs11SubprocessResult.TimedOut(pid = 241L),
+		)
+
+		val warnings = warningsLoggedDuring {
+			Pkcs11WarmupService(
+				collector, newProbeCache(), prober, Pkcs11CrashBlacklist(), MutableStateFlow(false),
+				newDiscoverySignal(),
+			).warmup()
+		}
+
+		warnings.size shouldBe 2
+		warnings[0] shouldContain "pid=240"
+		warnings[0] shouldContain "probing it once more after the other libraries"
+		warnings[1] shouldContain "pid=241"
+		warnings[1] shouldContain "timed out again"
+		warnings[1] shouldContain "not probed again until a card or reader event or a manual rescan"
+	}
+
+	test("warmup probes a library once more within its discovery bracket") {
+		val collector = mockk<Pkcs11CandidateCollector>(relaxUnitFun = true)
+		every { collector.collectCandidates(any(), any()) } returns listOf("Hung Lib" to "/test/hung.so")
+		val prober = mockk<Pkcs11Prober>()
+		every { prober.runProbe("/test/hung.so", any()) } returns Pkcs11SubprocessResult.TimedOut(pid = 230L)
+		val discoverySignal = newDiscoverySignal()
+
+		Pkcs11WarmupService(
+			collector, newProbeCache(), prober, Pkcs11CrashBlacklist(), MutableStateFlow(false), discoverySignal,
+		).warmup()
+
+		verifyOrder {
+			discoverySignal.beginDiscovery()
+			prober.runProbe("/test/hung.so", any())
+			prober.runProbe("/test/hung.so", any())
+			discoverySignal.endDiscovery()
+		}
 	}
 
 	test("warmup leaves library off blacklist when command cannot be resolved") {
