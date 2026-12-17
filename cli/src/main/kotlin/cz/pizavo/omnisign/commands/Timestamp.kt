@@ -79,7 +79,6 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 		"Extend a signed PDF to a higher PAdES level (add timestamp, revocation data, or archival timestamp)"
 	
 	override fun run(): Unit = runBlocking {
-		warnIfTimestampPasswordInClear(configOverrides.timestampUrl, configOverrides.timestampUsername)
 		val resolvedConfigResult = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
 				configOverrides.resolve(
@@ -103,6 +102,7 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			failWith(error, "Configuration Error")
 		}
 		val resolvedConfig = resolvedConfigResult.getOrNull()!!
+		if (configOverrides.setsTimestampServer) warnIfTimestampPasswordInClear(listOf(resolvedConfig.timestampServer))
 		
 		val parameters = ArchivingParameters(
 			inputBytes = inputFile.toFile().readBytes(),

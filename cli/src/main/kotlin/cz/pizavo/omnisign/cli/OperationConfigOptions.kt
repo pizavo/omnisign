@@ -100,6 +100,13 @@ class OperationConfigOptions : OptionGroup(
 		help = "Exclude global custom trusted lists — use only the active profile's TLs"
 	).flag(default = false)
 	
+	/**
+	 * Whether [timestampUrl] or [timestampUsername] is given, so that the timestamp server the command uses is set
+	 * on its command line.
+	 */
+	val setsTimestampServer: Boolean
+		get() = timestampUrl != null || timestampUsername != null
+
 	/** Hash algorithms additionally disabled for this single operation. */
 	val disableHashAlgorithm by option(
 		"--disable-hash-algorithm",

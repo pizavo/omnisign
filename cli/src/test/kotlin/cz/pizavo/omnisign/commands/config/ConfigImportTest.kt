@@ -4,8 +4,13 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import io.kotest.core.spec.style.FunSpec
@@ -14,6 +19,7 @@ import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -30,23 +36,31 @@ import java.io.File
  * would be decoded as mojibake, and a text file routed to the archive importer would be rejected for
  * the wrong reason. Every failure path is checked for a non-zero exit so a provisioning script never
  * proceeds on an import that silently did nothing.
+ *
+ * After an import, a timestamp server reached over plain http with a username, the global one and with
+ * `--all` each profile's own, is warned of on stderr, as `config set` warns of one it saves.
  */
 class ConfigImportTest : FunSpec({
 
 	val archive: ConfigArchiveUseCase = mockk()
 	val exportImport: ExportImportConfigUseCase = mockk()
+	val configRepository: ConfigRepository = mockk()
 
 	extension(
 		KoinExtension(
 			module {
 				single { archive }
 				single { exportImport }
+				single { configRepository }
 			},
 			mode = KoinLifecycleMode.Test,
 		),
 	)
 
-	beforeTest { clearMocks(archive, exportImport) }
+	beforeTest {
+		clearMocks(archive, exportImport, configRepository)
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+	}
 
 	val tmpDir = tempdir()
 
@@ -142,4 +156,52 @@ class ConfigImportTest : FunSpec({
 		result.stderr shouldContain "Import failed"
 		result.stderr shouldContain "manifest entry missing"
 	}
+
+	test("warns on stderr of each imported plain http timestamp server with a username, a shared one once") {
+		val overHttp = TimestampServerConfig(url = "http://tsa.example.com", username = "alice")
+		coEvery { archive.importApp(any()) } returns Unit.right()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(timestampServer = overHttp),
+			profiles = mapOf(
+				"same" to ProfileConfig(name = "same", timestampServer = overHttp),
+				"other" to ProfileConfig(name = "other", timestampServer = overHttp.copy(username = "bob")),
+				"secure" to ProfileConfig(
+					name = "secure",
+					timestampServer = overHttp.copy(url = "https://tsa.example.com"),
+				),
+			),
+		)
+
+		val result = Omnisign().test(listOf("config", "import", fileWith("plain.zip", zipBytes), "--all"))
+
+		result.statusCode shouldBe 0
+		result.stderr.lines().filter { "clear text" in it } shouldBe listOf(
+			"⚠️ The timestamp server http://tsa.example.com is reached over plain http, so the password of " +
+				"'alice' goes over the network in clear text with every request. Use an https URL if the server " +
+				"offers one.",
+			"⚠️ The timestamp server http://tsa.example.com is reached over plain http, so the password of " +
+				"'bob' goes over the network in clear text with every request. Use an https URL if the server " +
+				"offers one.",
+		)
+	}
+
+	test("a global import warns of the global timestamp server only, and nothing after a failed import") {
+		val overHttp = TimestampServerConfig(url = "http://tsa.example.com", username = "alice")
+		coEvery { archive.importGlobal(any()) } returns Unit.right()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			profiles = mapOf("plain" to ProfileConfig(name = "plain", timestampServer = overHttp)),
+		)
+
+		val global = Omnisign().test(listOf("config", "import", fileWith("global.zip", zipBytes)))
+		coEvery { configRepository.getCurrentConfig() } returns
+			AppConfig(global = GlobalConfig(timestampServer = overHttp))
+		coEvery { archive.importGlobal(any()) } returns ConfigurationError.loadFailed(details = "broken").left()
+		val failed = Omnisign().test(listOf("config", "import", fileWith("failed.zip", zipBytes)))
+
+		global.statusCode shouldBe 0
+		global.stderr shouldNotContain "clear text"
+		failed.statusCode shouldBe 1
+		failed.stderr shouldNotContain "clear text"
+	}
+
 })

@@ -48,10 +48,12 @@ hash algorithm, even when it gives the default `SHA512`. Validation settings
 resolve one by one too: `--validation-policy` replaces only the policy, while revocation checking
 and the EU LOTL still come from the profile or the global configuration.
 
-`sign` and `timestamp` warn on stderr when `--timestamp-url` names a plain `http://` URL and
-`--timestamp-username` is given: the password goes with every request, by HTTP Basic authentication,
-and plain http leaves it in clear text on the network. They timestamp all the same; give the server's
-`https://` URL where it has one.
+When `--timestamp-url` or `--timestamp-username` is given, `sign` and `timestamp` warn on stderr if the
+timestamp server they then use, with the stored settings merged in as above, has a plain `http://` URL
+and a username: the password goes with every request, by HTTP Basic authentication, and plain http
+leaves it in clear text on the network. So a `--timestamp-username` given for a stored `http://` server
+is warned of too. With neither option they print no such warning, as the command that stored the server
+already did. They timestamp all the same; give the server's `https://` URL where it has one.
 
 ## Environment variables
 

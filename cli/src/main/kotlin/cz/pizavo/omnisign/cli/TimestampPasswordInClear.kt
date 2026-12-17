@@ -30,3 +30,15 @@ fun timestampPasswordInClearWarning(url: String?, username: String?): String? =
 fun CliktCommand.warnIfTimestampPasswordInClear(url: String?, username: String?) {
 	timestampPasswordInClearWarning(url, username)?.let { echo(it, err = true) }
 }
+
+/**
+ * Print [timestampPasswordInClearWarning] to stderr for each of [servers] that has one, a warning
+ * that two of them share printed once.
+ *
+ * @param servers The timestamp servers a command set or uses, `null` for one left unset.
+ */
+fun CliktCommand.warnIfTimestampPasswordInClear(servers: List<TimestampServerConfig?>) {
+	servers.mapNotNull { timestampPasswordInClearWarning(it?.url, it?.username) }
+		.distinct()
+		.forEach { echo(it, err = true) }
+}

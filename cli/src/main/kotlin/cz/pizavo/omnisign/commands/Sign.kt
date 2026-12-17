@@ -176,7 +176,6 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			)
 		}
 		val visibleSignatureParameters = buildVisibleSignatureParameters()
-		warnIfTimestampPasswordInClear(configOverrides.timestampUrl, configOverrides.timestampUsername)
 
 		val resolvedConfig = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->
@@ -192,6 +191,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 					it
 				}
 			}
+		if (configOverrides.setsTimestampServer) warnIfTimestampPasswordInClear(listOf(resolvedConfig.timestampServer))
 
 		val outputPath = outputFile.toAbsolutePath().toString()
 		val resolvedKeystorePassword = keystore?.let {

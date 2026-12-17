@@ -8,7 +8,9 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
 import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import kotlinx.coroutines.runBlocking
@@ -22,7 +24,9 @@ import kotlin.io.path.readBytes
  *
  * A ZIP archive produced by `config export` is detected automatically and its bundled trusted
  * certificates are restored into the trust store; a plain configuration file (the legacy text
- * format) is still accepted, with its format inferred from the extension or `--format`.
+ * format) is still accepted, with its format inferred from the extension or `--format`. After the
+ * import it warns, as `config set` does, of an imported timestamp server, the global one and with
+ * `--all` each profile's own, that receives its password in clear text.
  *
  * Usage examples:
  * ```
@@ -34,6 +38,7 @@ import kotlin.io.path.readBytes
 class ConfigImport : CliktCommand(name = "import"), KoinComponent {
 	private val archive: ConfigArchiveUseCase by inject()
 	private val exportImport: ExportImportConfigUseCase by inject()
+	private val configRepository: ConfigRepository by inject()
 
 	private val inputFile by argument(
 		help = "Source file path: a ZIP archive, or a plain configuration file in the legacy text format."
@@ -74,6 +79,9 @@ class ConfigImport : CliktCommand(name = "import"), KoinComponent {
 				echo("✅ $scope configuration imported from $inputFile")
 			}
 		)
+		val imported = configRepository.getCurrentConfig()
+		val profiles = if (all) imported.profiles.values.map { it.timestampServer } else emptyList()
+		warnIfTimestampPasswordInClear(listOf(imported.global.timestampServer) + profiles)
 	}
 
 	private fun resolveFormat(filePath: String, explicit: ConfigFormat?): ConfigFormat? {
