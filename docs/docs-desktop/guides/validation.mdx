@@ -247,7 +247,10 @@ membership: the text report as an `EU LOTL: Yes` line on every signature and tim
 the JSON report as `euLotlBacked`, `true` or `false`, on every one. In the Plain Text report, a line
 break or another control character in a value taken from the document or a certificate, such as the
 signer's name, is written as a `\u` escape too, so no value starts a line that reads like one of the
-report's own. After selecting a format, a save dialog lets you choose the output location.
+report's own. Its dates follow the **Date format** chosen in
+[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
+English, the language of the whole report; the JSON report writes ISO 8601 times. After selecting a
+format, a save dialog lets you choose the output location.
 
 ## Understanding results
 

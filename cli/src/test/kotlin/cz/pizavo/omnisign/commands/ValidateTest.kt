@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -23,6 +24,8 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.*
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import cz.pizavo.omnisign.domain.model.value.FormatPreferences
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
@@ -37,8 +40,11 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.unmockkStatic
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -113,23 +119,40 @@ class ValidateTest : FunSpec({
 	
 	beforeTest {
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig
+		mockkStatic(::loadFormatPreferences)
+		every { loadFormatPreferences() } returns FormatPreferences()
 	}
-	
+
+	afterTest { unmockkStatic(::loadFormatPreferences) }
+
 
 	test("validate command should be instantiable") {
 		Validate().shouldNotBeNull()
 	}
-	
+
 	test("successful validation prints report to stdout") {
 		val input = tmpFile("signed.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
-		
+
 		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
-		
+
 		result.output shouldContain "Validation Report"
 		result.output shouldContain "test.pdf"
 		result.output shouldContain "VALID"
 		result.output shouldContain "Test Signer"
+		result.statusCode shouldBe 0
+	}
+
+	test("the report writes its dates in the format config date-format set") {
+		val input = tmpFile("dated.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		every { loadFormatPreferences() } returns FormatPreferences(DateFormat.ISO_8601)
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+
+		result.output shouldContain "Validation time: 2026-03-14, "
+		result.output shouldContain "  Time:           2026-03-14, "
+		result.output shouldNotContain "March"
 		result.statusCode shouldBe 0
 	}
 	

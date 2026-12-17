@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.signature.displayLabel
 import cz.pizavo.omnisign.domain.model.signature.roleLabel
 import cz.pizavo.omnisign.domain.model.text.shownInReport
+import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.model.value.formatDateTime
 
@@ -30,10 +31,16 @@ import cz.pizavo.omnisign.domain.model.value.formatDateTime
  * @param detailed When `true`, every certificate in a chain is followed by its full parsed dump —
  *   each [cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection] and field; when
  *   `false`, the chain is a one-line-per-certificate summary (role, common name, trust source).
+ * @param dateFormat Date style of every date and time the report shows, such as the format the user
+ *   chose with the CLI's `config date-format` or in the app's settings. [DateFormat.SYSTEM] names
+ *   the day and the month in English, the language of the rest of the report.
  * @return Multi-line text representation of the report. Every line ends with `\n`, on every
  *   platform.
  */
-fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildString {
+fun ValidationReport.toPlainText(
+	detailed: Boolean = false,
+	dateFormat: DateFormat = DateFormat.SYSTEM,
+): String = buildString {
 	/**
 	 * Append the details of the timestamp [ts], each line indented by [pad]: its indication,
 	 * production time, qualification and TSA, its certificate chain, and its messages.
@@ -41,7 +48,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 	fun StringBuilder.appendTimestampDetails(ts: TimestampValidationResult, pad: String) {
 		appendLine("${pad}Indication:      ${ts.indication}")
 		ts.subIndication?.let { appendLine("${pad}Sub-indication:  ${it.shown()}") }
-		appendLine("${pad}Production time: ${ts.productionTime.formatDateTime()}")
+		appendLine("${pad}Production time: ${ts.productionTime.formatDateTime(dateFormat = dateFormat)}")
 		ts.qualification?.let { appendLine("${pad}Qualification:   ${it.shown()}") }
 		ts.tsaSubjectDN?.let { appendLine("${pad}TSA:             ${it.shown()}") }
 		if (ts.euLotlBacked) appendLine("${pad}EU LOTL:         Yes")
@@ -73,7 +80,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 	appendLine("OmniSign — Validation Report")
 	appendLine("════════════════════════════════════════")
 	appendLine("Document:        ${documentName.shown()}")
-	appendLine("Validation time: ${validationTime.formatDateTime()}")
+	appendLine("Validation time: ${validationTime.formatDateTime(dateFormat = dateFormat)}")
 	appendLine("Overall result:  $overallResult")
 	if (overallTrustTier != SignatureTrustTier.NOT_QUALIFIED) {
 		appendLine("Trust tier:      ${overallTrustTier.label().english()}")
@@ -90,7 +97,7 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 			sig.subIndication?.let { appendLine("  Sub-indication: ${it.shown()}") }
 			appendLine("  Signed by:      ${sig.signedBy.shown()}")
 			appendLine("  Level:          ${sig.signatureLevel.shown()}")
-			appendLine("  Time:           ${sig.signatureTime.formatDateTime()}")
+			appendLine("  Time:           ${sig.signatureTime.formatDateTime(dateFormat = dateFormat)}")
 			sig.signatureQualification?.let { appendLine("  Qualification:  ${it.shown()}") }
 			if (sig.trustTier != SignatureTrustTier.NOT_QUALIFIED) {
 				appendLine("  Trust tier:     ${sig.trustTier.label().english()}")
@@ -111,8 +118,8 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 			appendLine("    Subject:      ${sig.certificate.subjectDN.shown()}")
 			appendLine("    Issuer:       ${sig.certificate.issuerDN.shown()}")
 			appendLine("    Serial:       ${sig.certificate.serialNumber.shown()}")
-			appendLine("    Valid from:   ${sig.certificate.validFrom.formatDate()}")
-			appendLine("    Valid to:     ${sig.certificate.validTo.formatDate()}")
+			appendLine("    Valid from:   ${sig.certificate.validFrom.formatDate(dateFormat = dateFormat)}")
+			appendLine("    Valid to:     ${sig.certificate.validTo.formatDate(dateFormat = dateFormat)}")
 			if (sig.certificate.keyUsages.isNotEmpty()) {
 				appendLine("    Key usages:   ${sig.certificate.keyUsages.joinToString().shown()}")
 			}
@@ -122,13 +129,13 @@ fun ValidationReport.toPlainText(detailed: Boolean = false): String = buildStrin
 			if (sig.revocations.isNotEmpty()) {
 				appendLine()
 				appendLine("  Revocation:")
-				sig.revocations.revocationConclusion(sig.signatureTime)?.let {
+				sig.revocations.revocationConclusion(sig.signatureTime, dateFormat)?.let {
 					appendLine("    ${it.english().shown()}")
 				}
 				val labelWidth = sig.revocations.flatMap { it.displayRows() }.maxOf { it.first.english().length } + 1
 				sig.revocations.forEach { revocation ->
 					appendLine()
-					revocation.displayRows().forEach { (label, value) ->
+					revocation.displayRows(dateFormat).forEach { (label, value) ->
 						appendLine("    ${"${label.english()}:".padEnd(labelWidth)} ${value.english().shown()}")
 					}
 				}

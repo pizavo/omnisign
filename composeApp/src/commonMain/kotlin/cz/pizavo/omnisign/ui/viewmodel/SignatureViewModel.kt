@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.toPlainText
 import cz.pizavo.omnisign.domain.model.validation.json.toJsonReport
 import cz.pizavo.omnisign.domain.model.validation.json.toJsonString
+import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.ui.model.PdfDocumentInfo
@@ -134,13 +135,16 @@ class SignatureViewModel(
      *
      * Returns the serialized string or `null` when no report is loaded or the
      * requested raw XML format is not available.
+     *
+     * @param dateFormat Date style of the plain-text report, the format the user chose in the
+     *   app's settings. The JSON report writes ISO 8601 times and the XML reports DSS's own.
      */
-    fun exportReport(format: ReportExportFormat): String? {
+    fun exportReport(format: ReportExportFormat, dateFormat: DateFormat = DateFormat.SYSTEM): String? {
         val loaded = _state.value as? SignaturePanelState.Loaded ?: return null
         val report = loaded.report
 
         return when (format) {
-            ReportExportFormat.TXT -> report.toPlainText()
+            ReportExportFormat.TXT -> report.toPlainText(dateFormat = dateFormat)
             ReportExportFormat.JSON -> report.toJsonReport().toJsonString()
             else -> {
                 val rawKey = format.rawReportFormat ?: return null

@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
@@ -208,7 +209,7 @@ class Validate : CliktCommand(
 	 * Print the validation report as plain text via [toPlainText] — the same rendering the desktop
 	 * `.txt` export uses, so the terminal and the export never drift and both carry the full
 	 * certificate chain and revocation evidence. [detailed] is forwarded to expand every certificate
-	 * into its full parsed dump.
+	 * into its full parsed dump, and every date is written in the format `config date-format` set.
 	 *
 	 * Two CLI-only additions wrap that shared body: in [detailed] mode the resolved configuration that
 	 * was actually applied, and — for a [ValidationResult.VALID] signature whose timestamps report
@@ -221,7 +222,7 @@ class Validate : CliktCommand(
 		parameters: ValidationParameters,
 		resolvedConfig: ResolvedConfig?,
 	) {
-		echo(report.toPlainText(detailed = detailed).trimEnd())
+		echo(report.toPlainText(detailed = detailed, dateFormat = loadFormatPreferences().dateFormat).trimEnd())
 
 		if (detailed) {
 			echo("")

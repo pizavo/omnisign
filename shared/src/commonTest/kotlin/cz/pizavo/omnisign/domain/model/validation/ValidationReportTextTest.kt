@@ -6,6 +6,8 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import io.kotest.assertions.assertSoftly
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
@@ -131,6 +133,60 @@ class ValidationReportTextTest : FunSpec({
 		text shouldContain "The signing certificate was not revoked as of"
 		text shouldContain "Embedded in document, sealed by document timestamp"
 		text shouldContain "Response produced:"
+	}
+
+	test("writes every date in the date format the caller passes") {
+		/** Noon UTC of the ISO [date], which falls on that date from UTC−11 to UTC+11. */
+		fun noon(date: String) = Instant.parse("${date}T12:00:00Z")
+
+		/** A timestamp of [type] produced at noon of [date]. */
+		fun stamp(type: String, date: String) = timestamp(type, "CN=$type TSA").copy(productionTime = noon(date))
+
+		val dated = ValidationReport(
+			documentName = "doc.pdf",
+			validationTime = noon("2026-03-14"),
+			overallResult = ValidationResult.VALID,
+			signatures = listOf(
+				report.signatures.single().copy(
+					signatureTime = noon("2026-02-10"),
+					certificate = cert.copy(validFrom = noon("2025-01-15"), validTo = noon("2027-01-15")),
+					timestamps = listOf(stamp("Signature timestamp", "2026-02-11")),
+					revocations = listOf(
+						RevocationInfo(
+							method = "OCSP",
+							status = "GOOD",
+							revoked = false,
+							embedded = true,
+							sealedByTimestamp = true,
+							origin = "DSS_DICTIONARY",
+							producedAt = noon("2026-02-10"),
+							thisUpdate = noon("2026-02-09"),
+							nextUpdate = noon("2026-02-16"),
+						),
+					),
+				),
+			),
+			timestamps = listOf(stamp("Document timestamp", "2026-02-12")),
+		)
+
+		val lines = dated.toPlainText(dateFormat = DateFormat.ISO_8601).lines()
+
+		/** The lines of the report that start with [prefix]. */
+		fun line(prefix: String) = lines.filter { it.startsWith(prefix) }
+
+		assertSoftly {
+			line("Validation time: ").single() shouldContain "2026-03-14, "
+			line("  Time:           ").single() shouldContain "2026-02-10, "
+			line("    Valid from:   ").single() shouldBe "    Valid from:   2025-01-15"
+			line("    Valid to:     ").single() shouldBe "    Valid to:     2027-01-15"
+			line("    The signing certificate was not revoked as of ").single() shouldContain "2026-02-10, "
+			line("    Response produced: ").single() shouldContain "2026-02-10, "
+			line("    Status as of:      ").single() shouldContain "2026-02-09, "
+			line("    Fresh until:       ").single() shouldContain "2026-02-16, "
+			line("      Production time: ").single() shouldContain "2026-02-11, "
+			line("    Production time: ").single() shouldContain "2026-02-12, "
+			lines.joinToString("\n") shouldNotContain Regex("January|February|March")
+		}
 	}
 
 	test("keeps a blank line between the notice of no signatures and the section after it") {
