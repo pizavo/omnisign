@@ -18,6 +18,8 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -48,6 +50,8 @@ import java.io.File
  * two-letter code, rather than cutting a country's name short, and takes a certificate's path and the
  * output file's pasted in quotes without them. `service add` stores a certificate given by
  * a relative path by its absolute path, which `compile` finds whatever directory it runs in.
+ * After registering the list it compiled, `compile --register` and the wizard both say that it is
+ * unsigned and how to have it verified, naming the profile it went into.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -144,6 +148,49 @@ class TrustedListBuildTest : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Failed to register: No profile named 'ghost' found"
+	}
+
+	/** The lines that say a registered list is unsigned and how to have it verified in [profile]. */
+	fun unsignedAdvice(profile: String) = listOf(
+		"⚠️ The compiled list is unsigned, so its signature will not be verified.",
+		"   To have it verified, sign it with an enveloped XAdES signature,",
+		"   then: config tl add --name internal --source <signed file> --signing-cert <cert> --profile $profile",
+	)
+
+	test("compile --register says that the list it registered is unsigned and how to have it verified") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register", "--profile", "archive",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContainAll unsignedAdvice("archive")
+		result.stdout shouldNotContain "No signing certificate"
+	}
+
+	test("compile --register names no profile in its advice when it registered the list globally") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), null) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContain
+			"   then: config tl add --name internal --source <signed file> --signing-cert <cert>"
 	}
 
 	test("create refuses the name of a draft that exists, asking nothing and changing nothing") {
@@ -284,6 +331,27 @@ class TrustedListBuildTest : FunSpec({
 		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
 		written.captured.absolutePath shouldBe output.absolutePath
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
+	}
+
+	test("create says, as compile does, that the list it registered is unsigned and how to have it verified") {
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns
+			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+		val serviceAnswers = listOf("y", "Timestamping", "1", "1", certificate.absolutePath, "n")
+		val compileAnswers = listOf("n", "y", File(tmpDir, "advised.xml").absolutePath, "y")
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal", "--profile", "archive"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + serviceAnswers + compileAnswers)
+				.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContainAll unsignedAdvice("archive")
+		result.stdout shouldNotContain "No signing certificate"
 	}
 
 	test("create stops when the input ends before the scheme is saved, and saves nothing") {

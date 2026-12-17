@@ -19,6 +19,9 @@ import java.io.File
 /**
  * Compile a TL builder draft into an ETSI TS 119612 XML file and optionally
  * register it as a custom trusted list source.
+ *
+ * The compiled list is unsigned, so after registering it the command says that nothing verifies it
+ * and how to have it verified ([unsignedListAdvice]), as the `create` wizard does.
  */
 class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
@@ -57,7 +60,7 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 						ifLeft = { failWith(it, "Failed to register") },
 						ifRight = {
 							echo("✅ Registered as trusted list '$draftName' in $scope.")
-							echo("⚠️ No signing certificate — TL signature will not be verified.")
+							unsignedListAdvice(draftName, profile).forEach { echo(it) }
 						}
 					)
 				} else {

@@ -134,8 +134,9 @@ Both `create` and `compile` accept `-p, --profile <name>` to register the compil
 profile's validation config instead of the global config.
 
 The compiled list is not signed, so `create` and `compile` register it without a signing
-certificate, and it is used whatever it says. To have it verified, sign the file with an enveloped
-XAdES signature and register the signed file with `config tl add --signing-cert`.
+certificate, and it is used whatever it says. Both say so after registering it, and how to have it
+verified: sign the file with an enveloped XAdES signature and register the signed file under the
+same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
 command that loads the list reads the new version from that file.

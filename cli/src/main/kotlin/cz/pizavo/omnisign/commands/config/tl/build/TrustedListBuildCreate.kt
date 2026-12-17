@@ -241,9 +241,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 				ifLeft = { failWith(it, "Failed to register") },
 				ifRight = {
 					t.println("✅ Registered as trusted list '$name' in $scope.")
-					t.println("⚠️ No signing certificate — TL signature will not be verified.")
-					t.println("   The compiled list is unsigned. To have it verified, sign it with an enveloped XAdES signature,")
-					t.println("   then: config tl add --name $name --source <signed file> --signing-cert <cert>")
+					unsignedListAdvice(name, profile).forEach { t.println(it) }
 				}
 			)
 		} else {
