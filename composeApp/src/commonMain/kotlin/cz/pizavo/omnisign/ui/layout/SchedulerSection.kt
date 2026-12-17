@@ -101,14 +101,18 @@ fun SchedulerSection(
 			)
 			Spacer(modifier = Modifier.height(4.dp))
 			Text(
-				text = stringResource(
-					Res.string.scheduler_last_run,
-					record.lastRunAt.formattedDateTime(),
-					record.outcome.label,
-					record.checked,
-					record.renewed,
-					record.errors,
-				),
+				text = if (record.holdsRun) {
+					stringResource(
+						Res.string.scheduler_last_run,
+						record.lastRunAt.formattedDateTime(),
+						record.outcome.label,
+						record.checked,
+						record.renewed,
+						record.errors,
+					)
+				} else {
+					stringResource(Res.string.scheduler_no_run_finished)
+				},
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.textSecondary,
 			)

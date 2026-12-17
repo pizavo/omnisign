@@ -64,6 +64,10 @@ renewed when its timestamps age.
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
 | `--dry-run`        | Report which files need renewal without modifying any file.            |
 
+A dry run changes nothing that [`schedule status`](schedule#schedule-status) shows and raises no
+notification. That holds also when another run holds the renewal lock, and when the lock cannot be
+opened, which a dry run reports on stderr with exit status 1 as any run does.
+
 A run of one job among several (`--job`) shows in [`schedule status`](schedule#schedule-status) as the
 last run, but when it succeeds it does not move the last successful run, reset the count of
 unsuccessful runs or clear the staleness warning, as the jobs it leaves out may still be failing; only
@@ -96,6 +100,10 @@ omnisign renew --job university
 | `[SKIP]`      | Nothing was due, or the job declines this document's step                               |
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
+
+In a job's [log file](schedule#schedule-job-add-options), a dry run tags each file with the step it
+would take, as a renewal tags it with the step it took:
+`[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
 
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
 `[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
@@ -204,7 +212,7 @@ then waits out the full connection timeout. Against a large backlog that is hour
 nothing.
 
 A run therefore stops calling a timestamp server after **three consecutive documents** fail against
-it, and reports the rest immediately:
+it, and reports at once the remaining documents whose step needs it:
 
 ```
 [ERROR] /archive/e.pdf — the timestamp server https://tsa.example.com could not be reached
@@ -223,6 +231,13 @@ run until the timestamp server is set to
 [one the server accepts](../configuration/overview#timestamp-hash-algorithm). The count is kept for
 each server and hash algorithm, so a job whose profile sets another algorithm for the same server
 still runs.
+
+Refreshing the revocation data of a B-LT document calls no timestamp server, as the document already
+has its timestamp, so a refresh neither counts towards the three nor resets the count. Sealing the
+refreshed document in the same run does call the server, and counts like any other document. Once
+the run has stopped calling the server, it still refreshes the B-LT documents that need it, since the
+revocation data they lack may not be obtainable later, and leaves only their seal to the next run, as
+it does when that seal fails; such a document is reported as refreshed, not as an error.
 
 The skipped documents are reported as errors, not as skips. They are retried in full on the next run.
 
@@ -274,7 +289,8 @@ notification after the job completes:
 Two further notifications are run-wide rather than per-job, so they ignore the per-job opt-in:
 
 - **Renewal has stalled** — no run of every job has succeeded for the configured number of days (14
-  by default).
+  by default), counted from the last success or, while no run has succeeded, from the first run.
+  A dry run, and a run skipped because another run holds the lock, never starts that clock.
 - **Runs keep being interrupted** — three runs in a row were stopped before they could finish, which
   a restart or a shutdown landing on the scheduled time will do. A single interruption is not
   announced; the next run normally completes and nothing is wrong. Raised once per streak rather than
@@ -309,4 +325,5 @@ Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`,
 `jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
 `path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
 (`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
-`null`.
+`null`. The `reason` of a `DRY_RUN` file names the step it would take, and that of an `ERROR` file
+the step that failed, unless the file could not be checked at all.

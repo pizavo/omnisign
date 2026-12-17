@@ -21,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
@@ -40,10 +41,13 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -165,6 +169,33 @@ class RenewBatchUseCaseTest : FunSpec({
         val uc = useCaseWith(baseConfig)
         val result = uc(jobName = "nonexistent")
         result.shouldBeNull()
+    }
+
+    test("a job name the configuration does not hold leaves no run in the record of a fresh install") {
+        val store = FileRenewalRunRecordStore(File(tmpDir, "unknown-job-fresh.json").toPath())
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc(jobName = "typo").shouldBeNull()
+
+        store.load().shouldBeNull()
+    }
+
+    test("a job name the configuration does not hold leaves the record of the last run as it was") {
+        val store = FileRenewalRunRecordStore(File(tmpDir, "unknown-job-kept.json").toPath())
+        val lastRun = RenewalRunRecord(
+            lastRunAt = Instant.fromEpochSeconds(1_000_000),
+            outcome = RenewalRunOutcome.SUCCESS,
+            checked = 4,
+            lastSuccessAt = Instant.fromEpochSeconds(1_000_000),
+        )
+        store.save(lastRun)
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        uc(jobName = "typo").shouldBeNull()
+
+        store.load() shouldBe lastRun
     }
 
     test("returns empty jobs list when no renewal jobs configured") {
@@ -705,6 +736,73 @@ class RenewBatchUseCaseTest : FunSpec({
         result.dryRun shouldBe true
         result.jobs.first().files.first().status shouldBe RenewFileStatus.Status.DRY_RUN
         coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+    }
+
+    test("a dry run names the step each document would take, in its row and in the job's log") {
+        val dir = subDir("dry-run-steps")
+        val steps = listOf(
+            File(dir, "a-promote.pdf") to RenewalReason.BELOW_LT,
+            File(dir, "b-refresh.pdf") to RenewalReason.LT_REFRESH_NEEDED,
+            File(dir, "c-renew.pdf") to RenewalReason.TIMESTAMP_EXPIRING,
+        )
+        steps.forEach { (file, reason) ->
+            file.writeText("ORIGINAL")
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+                RenewalAssessment.needed(reason).right()
+        }
+        val log = File(tmpDir, "dry-run-steps.log")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))(dryRun = true).shouldNotBeNull()
+
+        result.jobs.single().files.map { it.status to it.reason } shouldContainExactly steps.map { (_, reason) ->
+            RenewFileStatus.Status.DRY_RUN to reason
+        }
+        val (promote, refresh, renew) = steps.map { (file, _) -> file.absolutePath }
+        log.readLines().map { it.substringAfter(' ') } shouldContainExactly listOf(
+            "[DRY-RUN] [PROMOTED] $promote — would be extended to PADES_BASELINE_LTA",
+            "[DRY-RUN] [REFRESHED] $refresh — would be extended to PADES_BASELINE_LT",
+            "[DRY-RUN] [RENEWED] $renew — would be extended to PADES_BASELINE_LTA",
+        )
+    }
+
+    test("a document whose step fails names in its row the step that failed") {
+        val dir = subDir("error-reasons")
+        val failed = File(dir, "a-failed.pdf").also { it.writeText("ORIGINAL") }
+        val short = File(dir, "b-short.pdf").also { it.writeText("ORIGINAL") }
+        val unmoved = File(dir, "c-unmoved.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(failed.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.BELOW_LT).right()
+        coEvery { archivingRepository.needsArchivalRenewal(short.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery { archivingRepository.needsArchivalRenewal(unmoved.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING).right()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".c-unmoved.pdf.verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == failed.name }) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("boom")).left()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == short.name }) } returns ArchivingResult(
+            outputBytes = "SHORT".toByteArray(),
+            outputName = short.name,
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LT.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LT,
+        ).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == unmoved.name }) } returns ArchivingResult(
+            outputBytes = "UNMOVED".toByteArray(),
+            outputName = unmoved.name,
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        result.jobs.single().files.map { it.status to it.reason } shouldContainExactly listOf(
+            RenewFileStatus.Status.ERROR to RenewalReason.BELOW_LT,
+            RenewFileStatus.Status.ERROR to RenewalReason.LT_NOT_SEALED,
+            RenewFileStatus.Status.ERROR to RenewalReason.ALGORITHM_WEAKENING,
+        )
     }
 
     test("extension error is isolated — other files continue") {
@@ -1654,6 +1752,23 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    test("a backup is named after the UTC date and time it was written at, in basic ISO form") {
+        val dir = subDir("backup-name")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val basicIso = { instant: Instant -> instant.toString().take(19).filterNot { it == '-' || it == ':' } + "Z" }
+        val uc = useCaseWith(baseConfig)
+
+        val before = basicIso(Clock.System.now())
+        val backup = uc.writeBackup(file, "ORIGINAL".toByteArray())
+        val after = basicIso(Clock.System.now())
+
+        backup.name shouldMatch Regex("doc\\.pdf\\.\\d{8}T\\d{6}Z\\.bak")
+        val stamp = backup.name.removePrefix("doc.pdf.").removeSuffix(".bak")
+        stamp shouldBeGreaterThanOrEqualTo before
+        stamp shouldBeLessThanOrEqualTo after
+        backup.readText() shouldBe "ORIGINAL"
+    }
+
     test("pruneBackups keeps only the newest N and ignores unrelated files") {
         val dir = subDir("backup-prune")
         val file = File(dir, "doc.pdf").apply { writeText("live") }
@@ -2430,6 +2545,133 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    /** Have the archive find a PDF in [dir] due for a re-timestamp that fails, so that every run is unsuccessful. */
+    fun failingIn(dir: File) {
+        val file = File(dir, "bad.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("tsa down")).left()
+    }
+
+    test("a setup no run of which has succeeded raises the staleness alert once its first run is past the threshold") {
+        val dir = subDir("stale-never")
+        failingIn(dir)
+        val firstRun = Clock.System.now() - 20.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 20,
+            firstRunAt = firstRun,
+        )
+
+        val result = renewIn(dir)
+
+        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 20
+        verify { runRecordStore.save(match { it.firstRunAt == firstRun && it.lastStaleNotifiedAt != null }) }
+    }
+
+    test("a record from a version without the first run starts the clock at the next run and raises no alert then") {
+        val dir = subDir("stale-upgrade")
+        failingIn(dir)
+        val store = FileRenewalRunRecordStore(File(tmpDir, "stale-upgrade.json").toPath())
+        File(tmpDir, "stale-upgrade.json").writeText(
+            """
+            {
+                "lastRunAt": "1970-01-12T13:46:40Z",
+                "outcome": "COMPLETED_WITH_ERRORS",
+                "errors": 1,
+                "failuresSinceSuccess": 30
+            }
+            """.trimIndent()
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(renewalJobs = mapOf("j" to job))
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        val before = Clock.System.now()
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        val firstRun = store.load().shouldNotBeNull().firstRunAt.shouldNotBeNull()
+        firstRun shouldBeGreaterThanOrEqualTo before
+
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
+    }
+
+    test("a run marks a record from a version without the first run with both its start and the first run") {
+        val dir = subDir("stale-upgrade-mark")
+        failingIn(dir)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Instant.fromEpochSeconds(1_000_000),
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+        )
+        val before = Clock.System.now()
+
+        renewIn(dir)
+
+        verify {
+            runRecordStore.save(
+                match { it.runStartedAt != null && it.firstRunAt?.let { first -> first >= before } == true }
+            )
+        }
+    }
+
+    test("a success resets the clock of a setup that had never succeeded, keeping its first run") {
+        val dir = subDir("stale-first-success")
+        dueForRenewal(File(dir, "ok.pdf").also { it.writeText("ORIGINAL") })
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+            firstRunAt = longAgo,
+            lastStaleNotifiedAt = longAgo,
+        )
+
+        val result = renewIn(dir)
+
+        result.stalenessAlert.shouldBeNull()
+        verify {
+            runRecordStore.save(
+                match {
+                    it.lastSuccessAt != null && it.failuresSinceSuccess == 0 &&
+                        it.lastStaleNotifiedAt == null && it.firstRunAt == longAgo
+                }
+            )
+        }
+    }
+
+    test("a run skipped for a held lock measures a setup that has never succeeded from its first run") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            firstRunAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        uc().shouldNotBeNull().stalenessAlert.shouldNotBeNull()
+        verify { runRecordStore.save(match { it.lastStaleNotifiedAt != null && it.firstRunAt == longAgo }) }
+    }
+
+    test("a run skipped for a held lock starts no clock on a record without the first run") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
     test("raises a staleness alert when a held lock has blocked renewal past the threshold") {
         val longAgo = Instant.fromEpochSeconds(1_000_000)
         every { runRecordStore.load() } returns RenewalRunRecord(
@@ -2474,6 +2716,36 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    test("a dry run that finds the lock held raises no staleness alert and records nothing") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.SUCCESS,
+            lastSuccessAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        val result = uc(dryRun = true).shouldNotBeNull()
+
+        result.alreadyRunning shouldBe true
+        result.dryRun shouldBe true
+        result.stalenessAlert.shouldBeNull()
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
+    test("a dry run that cannot establish the lock is reported as a dry run and records no failed run") {
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk on fire") }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, runRecordStore)
+
+        val result = uc(dryRun = true).shouldNotBeNull()
+
+        result.lockError shouldBe "disk on fire"
+        result.dryRun shouldBe true
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
     test("marks the run as in flight before the batch and clears the marker once it finishes") {
         val saved = mutableListOf<RenewalRunRecord>()
         every { runRecordStore.save(capture(saved)) } returns Unit
@@ -2483,6 +2755,36 @@ class RenewBatchUseCaseTest : FunSpec({
 
         saved.first().runStartedAt.shouldNotBeNull()
         saved.last().runStartedAt.shouldBeNull()
+    }
+
+    test("the record a fresh install's first run saves before its batch holds no run, and the one it leaves does") {
+        every { runRecordStore.load() } returns null
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig)
+
+        uc()
+
+        saved.first().holdsRun shouldBe false
+        saved.last().holdsRun shouldBe true
+    }
+
+    test("the record of a first run that the next run found killed holds that run") {
+        val died = Clock.System.now() - 1.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = died,
+            outcome = RenewalRunOutcome.INTERRUPTED,
+            firstRunAt = died,
+            runStartedAt = died,
+        )
+        val saved = mutableListOf<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val uc = useCaseWith(baseConfig)
+
+        uc()
+
+        saved.first().outcome shouldBe RenewalRunOutcome.INTERRUPTED
+        saved.first().holdsRun shouldBe true
     }
 
     test("a dry-run leaves no in-flight marker behind") {
@@ -2907,7 +3209,10 @@ class RenewBatchUseCaseTest : FunSpec({
         val result = uc()
 
         result.shouldNotBeNull()
-        result.jobs.single().files.forEach { it.status shouldBe RenewFileStatus.Status.ERROR }
+        result.jobs.single().files.forEach {
+            it.status shouldBe RenewFileStatus.Status.ERROR
+            it.reason shouldBe RenewalReason.TIMESTAMP_EXPIRING
+        }
     }
 
     test("a timestamp server that answers again resets the breaker") {
@@ -2941,6 +3246,251 @@ class RenewBatchUseCaseTest : FunSpec({
         coVerify(exactly = 5) { archivingRepository.extendDocument(any()) }
         result.renewed shouldBe 1
         result.errors shouldBe 4
+    }
+
+    /** Have the archive find each of [names], PDFs in [dir], due for the step [reason] calls for. */
+    fun dueIn(dir: File, reason: RenewalReason, vararg names: String) = names.forEach { name ->
+        val file = File(dir, "$name.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(reason).right()
+    }
+
+    /** Have every refresh to B-LT succeed, as one does without calling the timestamp server. */
+    fun refreshesSucceed() {
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LT })
+        } answers {
+            ArchivingResult(
+                outputBytes = "REFRESHED".toByteArray(),
+                outputName = firstArg<ArchivingParameters>().inputName,
+                newSignatureLevel = SignatureLevel.PADES_BASELINE_LT.name,
+                achievedLevel = SignatureLevel.PADES_BASELINE_LT,
+            ).right()
+        }
+    }
+
+    val unreachable = ArchivingError.TimestampFailed(
+        text = LocalizableText.Literal("Timestamp server could not be reached."),
+        kind = TimestampFailureKind.UNREACHABLE,
+    )
+
+    test("a refresh, which calls no timestamp server, does not reset the breaker") {
+        val dir = subDir("tsa-refresh-no-reset")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 1
+        val files = result.jobs.single().files.associateBy { File(it.path).name }
+        files.getValue("c.pdf").status shouldBe RenewFileStatus.Status.RENEWED
+        files.getValue("e.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+    }
+
+    test("a seal after a refresh that fails against the timestamp server counts towards the breaker") {
+        val dir = subDir("tsa-refresh-seal-fails")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a", "b", "c")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "d")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 3
+        result.errors shouldBe 1
+        val files = result.jobs.single().files.associateBy { File(it.path).name }
+        files.getValue("d.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+        File(dir, "a.pdf").readText() shouldBe "REFRESHED"
+    }
+
+    test("a refresh-only job keeps refreshing once its seals have tripped the breaker, and stops sealing") {
+        val dir = subDir("tsa-refresh-only-outage")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a", "b", "c", "d", "e")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = 5) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LT })
+        }
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 5
+        result.errors shouldBe 0
+        result.jobs.single().files.forEach {
+            it.status shouldBe RenewFileStatus.Status.RENEWED
+            it.reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+            File(it.path).readText() shouldBe "REFRESHED"
+        }
+    }
+
+    test("a refresh after the breaker has tripped is still made, while a step that needs the server is not") {
+        val dir = subDir("tsa-refresh-after-trip")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "c", "f")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "d", "e")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 2
+        result.errors shouldBe 4
+        val files = result.jobs.single().files.associateBy { File(it.path).name }
+        listOf("d.pdf", "e.pdf").forEach { name ->
+            files.getValue(name).status shouldBe RenewFileStatus.Status.RENEWED
+            files.getValue(name).reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+            File(dir, name).readText() shouldBe "REFRESHED"
+        }
+        files.getValue("f.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+        File(dir, "f.pdf").readText() shouldBe "ORIGINAL"
+    }
+
+    test("a seal after a refresh that obtains a timestamp resets the breaker") {
+        val dir = subDir("tsa-refresh-seal-resets")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e", "f")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right() andThen
+            RenewalAssessment.notNeeded().right()
+        coEvery {
+            archivingRepository.extendDocument(
+                match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName != "c.pdf" }
+            )
+        } returns unreachable.left()
+        coEvery {
+            archivingRepository.extendDocument(
+                match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName == "c.pdf" }
+            )
+        } returns ArchivingResult(
+            outputBytes = "SEALED".toByteArray(),
+            outputName = "c.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = 6) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        File(dir, "c.pdf").readText() shouldBe "SEALED"
+        result.errors shouldBe 5
+    }
+
+    listOf<Triple<String, SignatureLevel, OperationResult<RenewalAssessment>>>(
+        Triple("reaches only B-LT", SignatureLevel.PADES_BASELINE_LT, RenewalAssessment.notNeeded().right()),
+        Triple(
+            "cannot be checked",
+            SignatureLevel.PADES_BASELINE_LTA,
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("unreadable")).left(),
+        ),
+        Triple(
+            "still needs sealing",
+            SignatureLevel.PADES_BASELINE_LTA,
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right(),
+        ),
+    ).forEachIndexed { index, (outcome, achieved, sealedVerdict) ->
+        test("a seal after a refresh that $outcome still resets the breaker, and the refresh is kept") {
+            val dir = subDir("tsa-refresh-seal-unkept-$index")
+            dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e", "f")
+            dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+            refreshesSucceed()
+            coEvery {
+                archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right() andThen sealedVerdict
+            coEvery {
+                archivingRepository.extendDocument(
+                    match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName != "c.pdf" }
+                )
+            } returns unreachable.left()
+            coEvery {
+                archivingRepository.extendDocument(
+                    match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName == "c.pdf" }
+                )
+            } returns ArchivingResult(
+                outputBytes = "SEALED".toByteArray(),
+                outputName = "c.pdf",
+                newSignatureLevel = achieved.name,
+                achievedLevel = achieved,
+            ).right()
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+            val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+            coVerify(exactly = 6) {
+                archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+            }
+            File(dir, "c.pdf").readText() shouldBe "REFRESHED"
+            result.errors shouldBe 5
+        }
+    }
+
+    test("a seal after a refresh that leaves the document needing the same seal is dropped for the refresh") {
+        val dir = subDir("refresh-seal-falls-short")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns ArchivingResult(
+            outputBytes = "SEALED".toByteArray(),
+            outputName = "a.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = 1) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        File(dir, "a.pdf").readText() shouldBe "REFRESHED"
+        result.renewed shouldBe 1
+        result.errors shouldBe 0
+        val row = result.jobs.single().files.single()
+        row.status shouldBe RenewFileStatus.Status.RENEWED
+        row.reason shouldBe RenewalReason.LT_REFRESH_NEEDED
+        row.warnings.shouldBeEmpty()
     }
 
     test("a timestamp server answering with something that is not a token also trips the breaker") {
@@ -3168,6 +3718,66 @@ class RenewBatchUseCaseTest : FunSpec({
         val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
 
         shouldThrow<CancellationException> { uc() }
+    }
+
+    test("cancelling a run while a renewed document is checked stops the run instead of failing the document") {
+        val dir = subDir("cancelled-verify")
+        val file = File(dir, "doc.pdf").also { it.writeText("ORIGINAL") }
+        val next = File(dir, "next.pdf").also { it.writeText("ORIGINAL") }
+        dueForRenewal(file)
+        coEvery { archivingRepository.needsArchivalRenewal(next.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } throws CancellationException("run cancelled")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+
+        shouldThrow<CancellationException> { uc() }
+
+        file.readText() shouldBe "ORIGINAL"
+        dir.list().orEmpty().sorted() shouldContainExactly listOf("doc.pdf", "next.pdf")
+        coVerify(exactly = 0) { archivingRepository.needsArchivalRenewal(next.absolutePath, any(), any()) }
+    }
+
+    test("cancelling a run while it reads the staleness settings stops it instead of recording it") {
+        val dir = subDir("cancelled-staleness")
+        val file = File(dir, "bad.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(any()) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("tsa down")).left()
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+            lastSuccessAt = longAgo,
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        coEvery { configRepository.loadConfig() } returns baseConfig.copy(renewalJobs = mapOf("j" to job)).right()
+        coEvery { configRepository.getCurrentConfig() } throws CancellationException("run cancelled")
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore)
+
+        shouldThrow<CancellationException> { uc() }
+
+        verify(exactly = 0) { runRecordStore.save(match { it.runStartedAt == null }) }
+    }
+
+    test("cancelling a run skipped for a held lock while it reads the staleness settings stops it") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.SUCCESS,
+            lastSuccessAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } throws CancellationException("run cancelled")
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        shouldThrow<CancellationException> { uc() }
+
+        verify(exactly = 0) { runRecordStore.save(any()) }
     }
 
     test("a run aborted mid-batch leaves a marker the next run turns into a recorded failure") {

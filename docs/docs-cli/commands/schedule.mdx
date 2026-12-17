@@ -100,9 +100,13 @@ did. Three lines are worth knowing:
 - **Last successful run** — when a run of every job last completed cleanly: the clock the staleness
   warning measures against. A run of one job among several ([`renew --job`](renew#options)) shows as
   the last run but does not move it, as the jobs it left out may still be failing. `never` means no
-  run of every job has completed cleanly yet.
+  run of every job has completed cleanly yet; the warning then measures from the first run, so a
+  setup that has failed since it was set up is flagged too. On an installation upgraded from a
+  version that did not record the first run, that clock starts at the first run after the upgrade,
+  and runs of such a version, of the CLI or of the desktop app, do not restart it later.
 - **Last run** — its outcome and counts. `interrupted` means the run began and was killed before it
-  could finish, which is what a restart landing on the scheduled time does.
+  could finish, which is what a restart landing on the scheduled time does. `none has finished yet`
+  means the first run on this installation is still under way, or was killed before it finished.
 - **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
   nothing is running, the run that set it was killed and the next run will record it as interrupted.
 

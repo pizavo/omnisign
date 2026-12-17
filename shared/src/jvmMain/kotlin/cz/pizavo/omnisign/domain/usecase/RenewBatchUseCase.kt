@@ -19,9 +19,11 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.renewalGlobLiteralPath
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewJobResult
@@ -39,6 +41,12 @@ import cz.pizavo.omnisign.domain.port.RenewalLock
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.format.DateTimeFormat
+import kotlinx.datetime.format.char
+import kotlinx.datetime.toLocalDateTime
 import java.io.File
 import java.io.IOError
 import java.io.IOException
@@ -48,48 +56,56 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
-import java.nio.file.FileVisitOption
 import java.nio.file.FileVisitResult
-import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.Paths
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.EnumSet
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
 import kotlin.io.path.readAttributes
+import kotlin.io.path.visitFileTree
 import kotlin.io.path.writeBytes
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
-import kotlin.time.toJavaInstant
 
 private val logger = KotlinLogging.logger {}
 
 /**
- * Executes all configured renewal jobs (or a single named job), checking each
- * matched PDF against its renewal buffer and re-timestamping it in place — always to
- * PAdES B-LTA — when its outermost document timestamp, or a signature timestamp not yet
- * sealed by one, is nearing the expiry of its signing certificate or of one of its
- * algorithms. Because the target is always B-LTA, a matched B-T or B-LT document is
- * promoted to B-LTA as part of renewal.
+ * Executes all configured renewal jobs (or a single named job), checking each matched PDF and taking,
+ * in place, the preservation step its level calls for ([RenewalReason]):
+ *
+ * - A B-B or B-T document, which holds no long-term validation material, is promoted to B-LTA, unless
+ *   its job declines promotion ([RenewalJob.promoteBelowLt]), which leaves it skipped by policy.
+ * - A B-LT document whose revocation data does not cover the signature is refreshed to B-LT, since an
+ *   archival timestamp would seal that gap rather than close it. The refreshed document is sealed to
+ *   B-LTA in the same run ([sealAfterRefresh]), or by the next run when that seal fails or the run
+ *   has stopped calling the timestamp server.
+ * - A B-LT document whose revocation data does cover the signature is sealed to B-LTA.
+ * - A B-LTA document is re-timestamped, to B-LTA again, when its outermost document timestamp, or a
+ *   signature timestamp not yet sealed by one, nears the expiry of its signing certificate or of one
+ *   of its algorithms.
+ *
+ * The first three steps are due as soon as a run finds them, as the material they need is available
+ * now and may not be later; only the last waits until the deadline falls within the job's renewal
+ * buffer.
  *
  * A file is only overwritten once the extension is known to have delivered. Two independent checks
  * guard that, and either one leaves the original untouched and logs the reason rather than reporting
  * a renewal that did not happen: the cause, when the extension reports
  * [cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationDataMissing], and the effect,
  * when [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel] read back out of the
- * produced bytes is below B-LTA. Overwriting an archive with a weaker document would not just lose
- * ground — the fresh timestamp resets the renewal clock, hiding the gap until it too ages.
+ * produced bytes is below the level the step extends to. Overwriting an archive with a weaker
+ * document would not just lose ground — the fresh timestamp resets the renewal clock, hiding the gap
+ * until it too ages.
  *
  * A renewed document replaces the original through [replaceFileContentsIfUnchanged], which writes as
  * [replaceFileContents], the writer the CLI and the desktop app save documents with, does. Where a new
@@ -140,17 +156,24 @@ private val logger = KotlinLogging.logger {}
  * sound, because re-collection failed for a certificate that has since expired.
  *
  * A run stops calling a timestamp server that has failed [TSA_FAILURE_LIMIT] consecutive documents
- * with a [TimestampFailureKind] that [isServerWide], and fails the remaining documents immediately.
- * Reaching the TSA is the last step of an extension, so without this every document would first parse
- * the archive and collect revocation data, then wait out the connection timeout, before failing.
+ * with a [TimestampFailureKind] that [isServerWide], and fails immediately the remaining documents whose
+ * step calls it. Reaching the TSA is the last step of an extension, so without this every document would
+ * first parse the archive and collect revocation data, then wait out the connection timeout, before
+ * failing.
  *
  * Only failures that would repeat count — the server was unreachable, answered with something that
  * is not a timestamp token, or refused the hash algorithm it is set to with `badAlg`. Any other RFC
- * 3161 rejection concerns one request and never trips the breaker, and any completed extension
- * resets the count. The count is kept per server and hash algorithm, as a server that refuses one
- * algorithm may accept the one another job sends it. Skipped documents are recorded as errors rather than
- * skips, because a run of skips would report success, reset the last-success timestamp, and hold off
- * the staleness alert over documents nothing renewed.
+ * 3161 rejection concerns one request and never trips the breaker, and any extension that obtained a
+ * timestamp resets the count. Refreshing the revocation data of a B-LT document obtains none, as the
+ * document already holds its timestamp, so it neither counts nor resets, while sealing the refreshed
+ * document in the same run ([sealAfterRefresh]) counts like any other call to the server; otherwise a
+ * refresh between failures would keep the breaker from tripping during an outage. Once the breaker has
+ * tripped, a refresh still goes ahead, since it needs no timestamp server and the revocation data it
+ * embeds may not be obtainable later, and only its seal is left to the next run, as for a seal that
+ * fails. The count is kept per server and hash algorithm, as a server that refuses one algorithm may
+ * accept the one another job sends it. Skipped documents are recorded as errors rather than skips,
+ * because a run of skips would report success, reset the last-success timestamp, and hold off the
+ * staleness alert over documents nothing renewed.
  *
  * The same goes for documents a job cannot reach at all. A glob whose folder does not exist or cannot
  * be read, a search of that folder that stops early, and a listed file that is no longer there are
@@ -214,8 +237,15 @@ class RenewBatchUseCase(
      * run is recorded as failed, rather than as a successful run of no jobs on the defaults.
      *
      * Before the batch starts, the run is marked as in flight (see [markRunStarted]) and any marker a
-     * previous run left behind is written up as an interrupted run. A dry-run neither marks nor
-     * records anything.
+     * previous run left behind is written up as an interrupted run. A run of a [jobName] the
+     * configuration does not hold neither marks nor records anything: it ends before the run is
+     * marked, so that a mistyped name leaves no run in the record that never happened.
+     *
+     * A dry-run neither marks nor records anything either, and that includes a dry-run that finds the
+     * lock held, which evaluates no staleness, and one that cannot establish the lock, which is not
+     * recorded as failed. Its result is marked [RenewBatchResult.dryRun] on every path, so that
+     * nothing notifies of it: a dry-run that stamped the staleness alert as raised would hold off the
+     * alert of the scheduled runs for a whole threshold window.
      *
      * @param jobName Optional name of a single job to execute. When `null`, all
      *   configured jobs are processed.
@@ -225,9 +255,9 @@ class RenewBatchUseCase(
      *   [RenewBatchResult.alreadyRunning] when another run holds the lock, or a result with
      *   [RenewBatchResult.lockError] when the lock could not be acquired, or a result with
      *   [RenewBatchResult.configError] when the configuration could not be loaded, or `null` when the
-     *   requested [jobName] does not exist. A completed run or a lock-skipped run additionally
-     *   carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long without a
-     *   successful run of every job.
+     *   requested [jobName] does not exist. A completed run or a lock-skipped run that is not a dry-run
+     *   additionally carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long
+     *   without a successful run of every job.
      */
     suspend operator fun invoke(
         jobName: String? = null,
@@ -236,21 +266,29 @@ class RenewBatchUseCase(
         val lock = try {
             renewalLock.tryAcquire()
         } catch (e: Exception) {
-            val result = RenewBatchResult(lockError = e.message ?: "the renewal lock could not be acquired")
-            recordRun(BatchRun(result), emitStaleness = false)
+            val result = RenewBatchResult(
+                dryRun = dryRun,
+                lockError = e.message ?: "the renewal lock could not be acquired",
+            )
+            if (!dryRun) recordRun(BatchRun(result), emitStaleness = false)
             return result
         }
-        if (lock == null) return RenewBatchResult(alreadyRunning = true, stalenessAlert = recordSkippedRun())
+        if (lock == null) {
+            return RenewBatchResult(
+                dryRun = dryRun,
+                alreadyRunning = true,
+                stalenessAlert = if (dryRun) null else recordSkippedRun(),
+            )
+        }
         return try {
+            val config = configRepository.loadConfig()
+            if (jobName != null && config.getOrNull()?.renewalJobs?.containsKey(jobName) == false) return null
             if (!dryRun) markRunStarted()
-            val run = runBatch(jobName, dryRun)
-            when {
-                run == null -> {
-                    if (!dryRun) clearRunMarker()
-                    null
-                }
-                dryRun -> run.result
-                else -> run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
+            val run = runBatch(config, jobName, dryRun)
+            if (dryRun) {
+                run.result
+            } else {
+                run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
             }
         } finally {
             lock.close()
@@ -269,10 +307,15 @@ class RenewBatchUseCase(
      * is known about how far it got, and it adds one to the failures since the last success. That
      * count is what eventually lets the staleness alert fire on a machine interrupted every night.
      *
-     * Three fields are carried forward: [RenewalRunRecord.lastSuccessAt] is the staleness clock,
+     * Four fields are carried forward: [RenewalRunRecord.lastSuccessAt] is the staleness clock,
+     * [RenewalRunRecord.firstRunAt] the clock while no run has succeeded,
      * [RenewalRunRecord.unrecoverablePaths] keeps already-reported terminal documents from being
      * announced again, and [RenewalRunRecord.lastStaleNotifiedAt] keeps the alert from re-firing
-     * inside its window.
+     * inside its window. A record without [RenewalRunRecord.firstRunAt], new or written by an earlier
+     * version, gets it here, so that clock starts with this run.
+     *
+     * On a fresh installation there is no record to stamp, so the marker goes into one that holds no run
+     * ([RenewalRunRecord.holdsRun]), which a status shows as no run finished yet.
      *
      * Once [INTERRUPTION_ALERT_THRESHOLD] runs in a row have died, [alertSink] is told here and not
      * through the returned result, because a run that is about to be killed never returns one. The
@@ -292,13 +335,15 @@ class RenewBatchUseCase(
                     RenewalRunRecord(
                         lastRunAt = now,
                         outcome = RenewalRunOutcome.INTERRUPTED,
+                        firstRunAt = now,
                         runStartedAt = now,
                     )
                 )
                 return
             }
+            val firstRunAt = previous.firstRunAt ?: now
             if (deadRunStartedAt == null) {
-                runRecordStore.save(previous.copy(runStartedAt = now))
+                runRecordStore.save(previous.copy(firstRunAt = firstRunAt, runStartedAt = now))
                 return
             }
             val streak = previous.consecutiveInterruptions + 1
@@ -319,6 +364,7 @@ class RenewBatchUseCase(
                     errorDetails = emptyList(),
                     warnings = emptyList(),
                     jobs = emptyList(),
+                    firstRunAt = firstRunAt,
                     failuresSinceSuccess = previous.failuresSinceSuccess + 1,
                     runStartedAt = now,
                     consecutiveInterruptions = streak,
@@ -334,24 +380,12 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Clear [RenewalRunRecord.runStartedAt] for a run that ended without producing a result, which
-     * happens when the requested job does not exist. Without this the next run would read the marker
-     * as a run that was killed. A persistence failure is logged and otherwise ignored.
-     */
-    private suspend fun clearRunMarker() {
-        try {
-            val previous = runRecordStore.load() ?: return
-            if (previous.runStartedAt != null) runRecordStore.save(previous.copy(runStartedAt = null))
-        } catch (e: Exception) {
-            logger.warn(e) { "Could not clear the renewal run marker" }
-        }
-    }
-
-    /**
      * Persist a [RenewalRunRecord] summarising [run], carrying the last-success timestamp forward
      * and counting consecutive failures since it. Never called for dry-runs or for runs skipped
      * because another run held the lock. A persistence failure is logged and otherwise ignored, so
-     * status bookkeeping can never break a run.
+     * status bookkeeping can never break a run. A [CancellationException] is re-thrown instead, which
+     * leaves the marker [markRunStarted] set, so that the next run records the cancelled one as
+     * interrupted.
      *
      * Only a successful run of every job is a success here. A run of one job among several
      * ([BatchRun.partial]) is recorded as the last run, but when it succeeds it leaves
@@ -370,11 +404,16 @@ class RenewBatchUseCase(
      * configuration failure reported separately — and renewal has now gone
      * [SchedulerConfig.stalenessThresholdDays] without a success, a [StalenessAlert] is returned (via
      * [decideStaleness]) and [RenewalRunRecord.lastStaleNotifiedAt] is stamped so the alert re-fires
-     * at most once per threshold window. Staleness is wall-clock time since [RenewalRunRecord.lastSuccessAt] —
-     * including time the machine was off, since the renewal buffer expires in real time — yet a
-     * powered-off machine never trips it, because staleness is only evaluated when a run actually
+     * at most once per threshold window. Staleness is wall-clock time since
+     * [RenewalRunRecord.lastSuccessAt], or since [RenewalRunRecord.firstRunAt] while no run has
+     * succeeded — including time the machine was off, since the renewal buffer expires in real time —
+     * yet a powered-off machine never trips it, because staleness is only evaluated when a run actually
      * executes and a successful run of every job resets the clock. Lock-skipped runs evaluate it too,
      * via [recordSkippedRun].
+     *
+     * The record keeps the previous [RenewalRunRecord.firstRunAt], or takes the current time when the
+     * previous record lacks one, as [markRunStarted] normally has set it already. A run that could not
+     * take the lock is recorded as a failed run and so may set it; a dry run never reaches this point.
      *
      * @param run The run to record.
      * @param emitStaleness Whether to evaluate and return the staleness alert for this run.
@@ -393,9 +432,10 @@ class RenewBatchUseCase(
             val succeeded = outcome == RenewalRunOutcome.SUCCESS
             val advances = succeeded && !run.partial
             val lastSuccessAt = if (advances) now else previous?.lastSuccessAt
+            val firstRunAt = previous?.firstRunAt ?: now
             val previousNotifiedAt = previous?.lastStaleNotifiedAt
             val staleAlert = if (!advances && emitStaleness) {
-                decideStaleness(now, lastSuccessAt, previousNotifiedAt)
+                decideStaleness(now, lastSuccessAt ?: firstRunAt, previousNotifiedAt)
             } else {
                 null
             }
@@ -441,6 +481,7 @@ class RenewBatchUseCase(
                     warnings = warnings,
                     jobs = jobs,
                     lastSuccessAt = lastSuccessAt,
+                    firstRunAt = firstRunAt,
                     failuresSinceSuccess = failuresSinceSuccess,
                     lastStaleNotifiedAt = nextNotifiedAt,
                     runStartedAt = null,
@@ -448,6 +489,8 @@ class RenewBatchUseCase(
                 )
             )
             staleAlert
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.warn(e) { "Could not persist the renewal run record" }
             null
@@ -455,32 +498,39 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Decide whether renewal is now stale enough to warn, given when it [lastSuccessAt] last succeeded
-     * (or `null` if it never has) and when the staleness alert was last raised ([previousNotifiedAt]).
-     * Staleness is wall-clock time since the last success, so a long absence counts toward it. Reads
+     * Decide whether renewal is now stale enough to warn, given the instant its clock runs from
+     * ([since]: the last success, or the first run while no run has succeeded; `null` when neither is
+     * known, which never warns) and when the staleness alert was last raised ([previousNotifiedAt]).
+     * Staleness is wall-clock time since [since], so a long absence counts toward it. Reads
      * the live [SchedulerConfig.stalenessNotificationEnabled] / [SchedulerConfig.stalenessThresholdDays];
-     * a config-read failure falls back to defaults so bookkeeping never breaks a run.
+     * a config-read failure falls back to defaults so bookkeeping never breaks a run, while a
+     * [CancellationException] is re-thrown, as cancelling the run is no failure to read past.
      *
      * @return The [StalenessAlert] to raise, or `null` when renewal is not (yet) stale or was already
      *   warned about within the current threshold window.
      */
     private suspend fun decideStaleness(
         now: Instant,
-        lastSuccessAt: Instant?,
+        since: Instant?,
         previousNotifiedAt: Instant?,
     ): StalenessAlert? {
-        if (lastSuccessAt == null) return null
-        val scheduler = runCatching { configRepository.getCurrentConfig().schedulerConfig }
-            .getOrDefault(SchedulerConfig())
+        if (since == null) return null
+        val scheduler = try {
+            configRepository.getCurrentConfig().schedulerConfig
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            SchedulerConfig()
+        }
         val thresholdDays = scheduler.stalenessThresholdDays
-        val sinceSuccess = now - lastSuccessAt
+        val elapsed = now - since
         val staleEnough = scheduler.stalenessNotificationEnabled &&
             thresholdDays >= 1 &&
-            sinceSuccess >= thresholdDays.days
+            elapsed >= thresholdDays.days
         val notifiedRecently = previousNotifiedAt != null &&
             now - previousNotifiedAt < thresholdDays.days
         return if (staleEnough && !notifiedRecently) {
-            StalenessAlert(daysWithoutSuccess = sinceSuccess.inWholeDays.toInt())
+            StalenessAlert(daysWithoutSuccess = elapsed.inWholeDays.toInt())
         } else {
             null
         }
@@ -489,11 +539,14 @@ class RenewBatchUseCase(
     /**
      * Evaluate staleness for a scheduled run that was skipped because another run already held the
      * lock, so a lock that stays held is surfaced rather than silently swallowed. Measures wall-clock
-     * time since [RenewalRunRecord.lastSuccessAt] just like a completed run; when that now exceeds
+     * time since [RenewalRunRecord.lastSuccessAt], or since [RenewalRunRecord.firstRunAt] while there is
+     * none, just like a completed run; when that now exceeds
      * [SchedulerConfig.stalenessThresholdDays] it returns a [StalenessAlert] and stamps
      * [RenewalRunRecord.lastStaleNotifiedAt] (the only field a skip ever writes, leaving the recorded
-     * last-run status untouched). With no prior record there is nothing to measure against, so it does
-     * nothing. A persistence failure is logged and otherwise ignored, so a skipped run can never break.
+     * last-run status untouched). It never sets [RenewalRunRecord.firstRunAt], as a skip runs nothing
+     * and the run holding the lock sets it. With no prior record, or one that holds neither instant,
+     * there is nothing to measure against, so it does nothing. A persistence failure is logged and
+     * otherwise ignored, so a skipped run can never break; a [CancellationException] is re-thrown.
      *
      * @return A [StalenessAlert] when renewal has now gone too long without a success, otherwise `null`.
      */
@@ -501,11 +554,17 @@ class RenewBatchUseCase(
         return try {
             val previous = runRecordStore.load() ?: return null
             val now = Clock.System.now()
-            val staleAlert = decideStaleness(now, previous.lastSuccessAt, previous.lastStaleNotifiedAt)
+            val staleAlert = decideStaleness(
+                now,
+                previous.lastSuccessAt ?: previous.firstRunAt,
+                previous.lastStaleNotifiedAt,
+            )
             if (staleAlert != null) {
                 runRecordStore.save(previous.copy(lastStaleNotifiedAt = now))
             }
             staleAlert
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             logger.warn(e) { "Could not evaluate renewal staleness for a skipped run" }
             null
@@ -516,19 +575,19 @@ class RenewBatchUseCase(
      * Execute the configured renewal jobs while the [RenewalLock] is held; see [invoke] for the
      * parameters.
      *
-     * @return The run's result, with what [recordRun] needs besides it, or `null` when the requested
-     *   job does not exist.
+     * @param config The configuration as [ConfigRepository.loadConfig] loaded it, which holds
+     *   [jobName] when it could be loaded and a job is named, as [invoke] has made sure.
+     * @return The run's result, with what [recordRun] needs besides it.
      */
-    private suspend fun runBatch(jobName: String?, dryRun: Boolean): BatchRun? {
-        val appConfig = configRepository.loadConfig().getOrElse { error ->
+    private suspend fun runBatch(config: OperationResult<AppConfig>, jobName: String?, dryRun: Boolean): BatchRun {
+        val appConfig = config.getOrElse { error ->
             val reason = error.message.removeSuffix(".") + error.details?.let { " ($it)" }.orEmpty()
             logger.error { "Renewal did not start — $reason" }
             return BatchRun(RenewBatchResult(dryRun = dryRun, configError = reason))
         }
 
         val jobsToRun = if (jobName != null) {
-            val job = appConfig.renewalJobs[jobName] ?: return null
-            mapOf(jobName to job)
+            mapOf(jobName to appConfig.renewalJobs.getValue(jobName))
         } else {
             appConfig.renewalJobs
         }
@@ -550,7 +609,7 @@ class RenewBatchUseCase(
          * Consecutive server-wide timestamp failures, per TSA URL and hash algorithm, within this run.
          * Keyed by URL so that jobs sharing a timestamp server share the verdict, while a job pointing
          * at a different server is unaffected, and by hash algorithm because a server that refuses one
-         * may accept another. Any completed extension resets the entry.
+         * may accept another. Any extension that obtained a timestamp from the server resets the entry.
          */
         val tsaServerFailures = mutableMapOf<Pair<String, HashAlgorithm>, Int>()
 
@@ -628,6 +687,35 @@ class RenewBatchUseCase(
                 if (seal.need != RenewalNeed.NEEDED || !ages(seal.reason)) return
                 tsaSealsDueAt = tsaSealsDueAt?.let { maxOf(it, dueAt) } ?: dueAt
             }
+
+            /**
+             * Count [error], the failure of an extension that may have called the job's timestamp server,
+             * towards the breaker when it [isServerWide]. Any other failure says nothing about the next
+             * document and leaves the count as it is.
+             */
+            fun countTimestampFailure(error: OperationError) {
+                val kind = (error as? ArchivingError.TimestampFailed)?.kind
+                if (tsaKey != null && kind?.isServerWide == true) {
+                    tsaServerFailures[tsaKey] = (tsaServerFailures[tsaKey] ?: 0) + 1
+                    tsaFailureKinds[tsaKey] = kind
+                }
+            }
+
+            /**
+             * Reset the breaker's count for the job's timestamp server once an extension has obtained a
+             * timestamp from it, which shows the server answers again.
+             */
+            fun resetTimestampFailures() {
+                if (tsaKey != null) tsaServerFailures[tsaKey] = 0
+            }
+
+            /**
+             * The job's timestamp server, keyed as in [tsaServerFailures], once this run has stopped
+             * calling it after [TSA_FAILURE_LIMIT] server-wide failures in a row; `null` while the run
+             * still calls it, and for a job without one.
+             */
+            fun givenUpTimestampServer(): Pair<String, HashAlgorithm>? =
+                tsaKey?.takeIf { (tsaServerFailures[it] ?: 0) >= TSA_FAILURE_LIMIT }
 
             /**
              * Record [path] as past its preservation deadline: counted apart from errors, logged and
@@ -715,24 +803,36 @@ class RenewBatchUseCase(
                         if (dryRun) {
                             totalRenewed++
                             jobRenewed++
-                            appendLog(job.logFile, "[DRY-RUN] $path — would be re-timestamped")
-                            fileStatuses.add(RenewFileStatus(path = path, status = RenewFileStatus.Status.DRY_RUN))
+                            appendLog(
+                                job.logFile,
+                                "[DRY-RUN] ${assessment.reason.renewedTag()} $path — would be extended to " +
+                                    targetLevel.name,
+                            )
+                            fileStatuses.add(
+                                RenewFileStatus(
+                                    path = path,
+                                    status = RenewFileStatus.Status.DRY_RUN,
+                                    reason = assessment.reason,
+                                )
+                            )
                             return@fold
                         }
 
-                        if (tsaKey != null && (tsaServerFailures[tsaKey] ?: 0) >= TSA_FAILURE_LIMIT) {
+                        val givenUp = givenUpTimestampServer()
+                        if (targetLevel == SignatureLevel.PADES_BASELINE_LTA && givenUp != null) {
                             totalErrors++
                             jobErrors++
                             val reason = "the timestamp server $tsaUrl " +
-                                "${tsaFailureDescription(tsaFailureKinds[tsaKey], tsaKey.second)} on the last " +
+                                "${tsaFailureDescription(tsaFailureKinds[givenUp], givenUp.second)} on the last " +
                                 "$TSA_FAILURE_LIMIT attempts, so this run stopped calling it; " +
-                                tsaBreakerOutlook(tsaFailureKinds[tsaKey])
+                                tsaBreakerOutlook(tsaFailureKinds[givenUp])
                             logFileError(job.logFile, path, reason)
                             fileStatuses.add(
                                 RenewFileStatus(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -753,6 +853,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -768,6 +869,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = writabilityError,
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -783,6 +885,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = "Could not read file",
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -805,6 +908,7 @@ class RenewBatchUseCase(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
                                     message = reason.replaceFirstChar { it.uppercaseChar() },
+                                    reason = assessment.reason,
                                 )
                             )
                             return@fold
@@ -820,11 +924,7 @@ class RenewBatchUseCase(
                             )
                         ).fold(
                             ifLeft = { error ->
-                                val failureKind = (error as? ArchivingError.TimestampFailed)?.kind
-                                if (tsaKey != null && failureKind?.isServerWide == true) {
-                                    tsaServerFailures[tsaKey] = (tsaServerFailures[tsaKey] ?: 0) + 1
-                                    tsaFailureKinds[tsaKey] = failureKind
-                                }
+                                countTimestampFailure(error)
                                 totalErrors++
                                 jobErrors++
                                 logFileError(job.logFile, path, "renewal failed: ${error.message}")
@@ -833,11 +933,12 @@ class RenewBatchUseCase(
                                         path = path,
                                         status = RenewFileStatus.Status.ERROR,
                                         message = error.message,
+                                        reason = assessment.reason,
                                     )
                                 )
                             },
                             ifRight = { result ->
-                                if (tsaKey != null) tsaServerFailures[tsaKey] = 0
+                                if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) resetTimestampFailures()
                                 if (result.revocationDataMissing && obtainsMaterial(assessment.reason)) {
                                     val deadline = assessment.dueAt
                                     if (assessment.deadlineIsFinal && deadline != null && deadline <= Clock.System.now()) {
@@ -859,6 +960,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                             warnings = result.warnings,
                                         )
                                     )
@@ -882,6 +984,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                             warnings = result.warnings,
                                         )
                                     )
@@ -904,15 +1007,17 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = shortfall,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold
                                 }
                                 val renewedAssessment = renewed.getOrNull()!!
 
-                                val sealed = if (
+                                val sealing = if (
                                     assessment.reason == RenewalReason.LT_REFRESH_NEEDED &&
-                                    renewedAssessment.reason == RenewalReason.LT_NOT_SEALED
+                                    renewedAssessment.reason == RenewalReason.LT_NOT_SEALED &&
+                                    givenUpTimestampServer() == null
                                 ) {
                                     sealAfterRefresh(
                                         file, renewedAssessment, result.outputBytes, resolvedConfig, job.renewalBufferDays,
@@ -920,6 +1025,11 @@ class RenewBatchUseCase(
                                 } else {
                                     null
                                 }
+                                sealing?.fold(
+                                    ifLeft = { countTimestampFailure(it) },
+                                    ifRight = { resetTimestampFailures() },
+                                )
+                                val sealed = sealing?.getOrNull()
                                 sealed?.let { learnSealDeadline(it.assessment) }
                                 val finalBytes = sealed?.bytes ?: result.outputBytes
                                 val completedReason = if (sealed != null) {
@@ -948,6 +1058,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold
@@ -964,6 +1075,7 @@ class RenewBatchUseCase(
                                             path = path,
                                             status = RenewFileStatus.Status.ERROR,
                                             message = reason,
+                                            reason = assessment.reason,
                                         )
                                     )
                                     return@fold
@@ -1155,9 +1267,10 @@ class RenewBatchUseCase(
      *
      * [RenewalReason.LT_REFRESH_NEEDED] deliberately targets B-LT rather than B-LTA: its revocation
      * data does not cover the signature, and an archival timestamp would seal that gap rather than
-     * close it. Refreshing first leaves the document at B-LT with data that does cover it, and the
-     * next run seals it as [RenewalReason.LT_NOT_SEALED]. Every other reason is closed by reaching
-     * B-LTA, which embeds revocation data and anchors it in one operation.
+     * close it. Refreshing first leaves the document at B-LT with data that does cover it, which the
+     * same run seals as [RenewalReason.LT_NOT_SEALED] ([sealAfterRefresh]), or the next run when that
+     * seal fails. Every other reason is closed by reaching B-LTA, which embeds revocation data and
+     * anchors it in one operation.
      */
     private fun targetLevelFor(reason: RenewalReason?): SignatureLevel =
         if (reason == RenewalReason.LT_REFRESH_NEEDED) {
@@ -1223,8 +1336,8 @@ class RenewBatchUseCase(
      * the run report success.
      *
      * Any other pattern the platform cannot parse at all is reported as a configuration error for the
-     * job, which the caller surfaces like an unresolvable profile. Both the root ([Paths.get], which
-     * rejects characters illegal in a path) and the wildcard tail
+     * job, which the caller surfaces like an unresolvable profile. Both the root
+     * ([kotlin.io.path.Path], which rejects characters illegal in a path) and the wildcard tail
      * ([java.nio.file.FileSystem.getPathMatcher], which rejects an unclosed `[` or `{`) raise
      * unchecked exceptions, while add-time validation inspects only the root. A root relative to a
      * Windows drive that is not there, such as `Z:docs`, which a hand-edited configuration may hold,
@@ -1261,13 +1374,13 @@ class RenewBatchUseCase(
 
             val (rootStr, tail) = split
             val rootPath = try {
-                Paths.get(rootStr).toAbsolutePath().normalize()
+                Path(rootStr).toAbsolutePath().normalize()
             } catch (e: IOError) {
                 return malformedGlob(glob, "its directory '$rootStr' cannot be made an absolute path", e, logFile)
             } catch (e: Exception) {
                 return malformedGlob(glob, "its directory '$rootStr' is not a valid path", e, logFile)
             }
-            if (!Files.isDirectory(rootPath)) {
+            if (!rootPath.isDirectory()) {
                 unreachable += unreachableGlobPath(
                     rootPath.toString(),
                     "the folder does not exist or cannot be reached",
@@ -1287,7 +1400,7 @@ class RenewBatchUseCase(
             val matched = mutableListOf<Pair<Path, Any>>()
             var nonPdfCount = 0
             try {
-                Files.walkFileTree(rootPath, object : SimpleFileVisitor<Path>() {
+                rootPath.visitFileTree(object : SimpleFileVisitor<Path>() {
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         if (attrs.isSymbolicLink) {
                             followLink(file)
@@ -1314,7 +1427,7 @@ class RenewBatchUseCase(
                             return
                         }
                         if (target.isDirectory) {
-                            Files.walkFileTree(link, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Int.MAX_VALUE, this)
+                            link.visitFileTree(this, followLinks = true)
                         } else {
                             visitFile(link, target)
                         }
@@ -1494,7 +1607,7 @@ class RenewBatchUseCase(
      * @return The copy that was written.
      */
     internal fun writeBackup(file: File, originalBytes: ByteArray): File {
-        val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toJavaInstant())
+        val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toLocalDateTime(TimeZone.UTC))
         val backupFile = File(file.absoluteFile.parentFile, "${file.name}.$timestamp.bak")
         writeAtomically(backupFile, originalBytes)
         return backupFile
@@ -1659,6 +1772,9 @@ class RenewBatchUseCase(
      * around it and be picked up as a document of the job: counted, re-validated, and possibly
      * re-timestamped on every run from then on.
      *
+     * A [CancellationException] raised during the check is re-thrown rather than turned into a reason,
+     * so that cancelling the run stops it instead of failing one document and moving on to the next.
+     *
      * @return the renewed document's assessment, or a human-readable reason it could not be assessed.
      */
     private suspend fun assessRenewedOutput(
@@ -1678,6 +1794,8 @@ class RenewBatchUseCase(
             verifyFile.writeBytes(outputBytes)
             checkRenewalUseCase(verifyFile.absolutePathString(), bufferDays, resolvedConfig)
                 .mapLeft { "the renewed document failed validation: ${it.message}" }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             "could not validate the renewed document: ${e.message}".left()
         } finally {
@@ -1780,11 +1898,14 @@ class RenewBatchUseCase(
      *
      * A failure is not an error. The refresh itself succeeded and is worth keeping; the caller writes
      * the refreshed document and the next run seals it, which is precisely the behaviour this
-     * optimisation shortcuts.
+     * optimisation shortcuts. The seal is the one step of the two that calls the timestamp server,
+     * though, so the caller still counts its failure towards the breaker, and its success resets the
+     * count, as for any other document; once the breaker has tripped, the caller does not seal at all.
      *
      * @param refreshed The assessment of [refreshedBytes], which the seal has to move on from.
-     * @return the sealed document with its assessment, or `null` when sealing did not happen and the
-     *   refreshed bytes stand.
+     * @return the error the extension that seals failed with; or the sealed document with its
+     *   assessment, or `null` when the timestamp server answered but the seal does not stand, so that
+     *   the refreshed bytes do.
      */
     private suspend fun sealAfterRefresh(
         file: File,
@@ -1792,7 +1913,7 @@ class RenewBatchUseCase(
         refreshedBytes: ByteArray,
         resolvedConfig: ResolvedConfig,
         bufferDays: Int,
-    ): RenewedOutput? {
+    ): OperationResult<RenewedOutput?> {
         val sealed = extendDocumentUseCase(
             ArchivingParameters(
                 inputBytes = refreshedBytes,
@@ -1800,15 +1921,15 @@ class RenewBatchUseCase(
                 targetLevel = SignatureLevel.PADES_BASELINE_LTA,
                 resolvedConfig = resolvedConfig,
             )
-        ).getOrNull() ?: return null
+        ).getOrElse { return it.left() }
 
-        if (sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA) return null
+        if (sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA) return null.right()
         val assessment = assessRenewedOutput(file, sealed.outputBytes, resolvedConfig, bufferDays).getOrNull()
-            ?: return null
+            ?: return null.right()
         if (renewalShortfall(refreshed, assessment, resolvedConfig.timestampServer?.url, bufferDays) != null) {
-            return null
+            return null.right()
         }
-        return RenewedOutput(sealed.outputBytes, assessment)
+        return RenewedOutput(sealed.outputBytes, assessment).right()
     }
 
     /**
@@ -1927,11 +2048,17 @@ class RenewBatchUseCase(
         internal const val INTERRUPTION_ALERT_THRESHOLD: Int = 3
 
         /**
-         * Formats the UTC instant embedded in a backup file name, in basic ISO-8601
+         * Formats the UTC date and time embedded in a backup file name, in basic ISO-8601
          * (e.g. `20260614T020000Z`) so the name is a valid filename on Windows (no `:`).
          */
-        private val BACKUP_TIMESTAMP: DateTimeFormatter =
-            DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC)
+        private val BACKUP_TIMESTAMP: DateTimeFormat<LocalDateTime> = LocalDateTime.Format {
+            date(LocalDate.Formats.ISO_BASIC)
+            char('T')
+            hour()
+            minute()
+            second()
+            char('Z')
+        }
     }
 }
 

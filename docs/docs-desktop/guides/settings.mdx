@@ -306,7 +306,7 @@ Configure the OS-level daily scheduler that runs renewal jobs automatically.
 | Run at (hour)            | Hour of the day (0–23) for the daily run (default: 2).                                                                                                                                                                                                                         |
 | Run at (minute)          | Minute of the hour (0–59) for the daily run (default: 0).                                                                                                                                                                                                                      |
 | Log file                 | Optional absolute path of an append-only log file for scheduler output. A relative path is marked as wrong and Save refuses it, as a scheduled run does not start in a folder of your choosing; on Windows, a run that cannot open its log file never starts OmniSign. On Linux, Save also creates the file and its missing folders, and reports a file it cannot write to instead of installing the scheduler, as every run would fail before OmniSign starts. |
-| Warn when renewal stalls | Raise an OS notification when renewal has gone the number of days below without a successful run (default: on). It is checked only when a scheduled run executes, so a computer that was simply off does not trigger it, and a successful run clears it.                       |
+| Warn when renewal stalls | Raise an OS notification when renewal has gone the number of days below without a successful run (default: on), counted from the first run while no run has succeeded yet. It is checked only when a scheduled run executes, so a computer that was simply off does not trigger it, and a successful run clears it.                       |
 | Warn after (days)        | Shown while the switch above is on: how many days without a successful run before the notification, which then repeats at most once per this many days while the problem lasts (default: 14; Save refuses a value below 1).                                                    |
 
 ![Scheduler settings](/img/desktop/settings-scheduler.avif)
@@ -361,7 +361,8 @@ is, and so is one whose program was never stored, as when only the renewal job o
 1.16.0 or earlier set it up; saving a change here sets it up for the program OmniSign runs from.
 
 Below the installation indicator the section reports what the last run actually did — when renewal
-last succeeded, and the last run's outcome with its checked / renewed / error counts. Warning rows
+last succeeded, and the last run's outcome with its checked / renewed / error counts, or that no run
+has finished yet while the first one is under way or after it was killed. Warning rows
 appear when documents have passed their preservation deadline, when runs have failed since the last
 success, and when a run began and never finished.
 

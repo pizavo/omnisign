@@ -8,7 +8,9 @@ package cz.pizavo.omnisign.domain.model.result
  * @property message Optional human-readable error or informational message.
  * @property warnings User-friendly warning summaries emitted during renewal.
  * @property reason The preservation gap this outcome relates to, when one applies: what the file
- *   needed, was promoted for, was skipped over, or can no longer have done.
+ *   needed, was promoted for, was skipped over, or can no longer have done. A file a dry-run would
+ *   extend names the step it would take, and a file whose step failed after it was assessed names the
+ *   step that failed.
  */
 data class RenewFileStatus(
     val path: String,
@@ -45,7 +47,7 @@ data class RenewFileStatus(
          */
         UNRECOVERABLE,
 
-        /** Dry-run mode — the file would have been extended. */
+        /** Dry-run mode — the file would have been extended. [RenewFileStatus.reason] says for what. */
         DRY_RUN,
 
         /** An error occurred while checking or extending the file. */
