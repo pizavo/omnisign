@@ -47,8 +47,8 @@ private val MenuWidth = 340.dp
 /**
  * An icon button that opens a popup menu listing available [ReportExportFormat] options.
  *
- * Each menu item shows the format [label][ReportExportFormat.label] and its
- * [description][ReportExportFormat.description]. Selecting an item invokes
+ * Each menu item shows the format's name ([exportFormatLabel]) and its description
+ * ([exportFormatDescription]) in the UI language. Selecting an item invokes
  * [onFormatSelected] and closes the popup.
  *
  * @param availableFormats Formats that the user can choose from. Formats not in this
@@ -176,12 +176,12 @@ private fun ExportMenuItem(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = format.label,
+                text = exportFormatLabel(format),
                 style = LumoTheme.typography.body2,
                 color = if (enabled) LumoTheme.colors.text else LumoTheme.colors.textDisabled,
             )
             Text(
-                text = format.description,
+                text = exportFormatDescription(format),
                 style = LumoTheme.typography.body3,
                 color = if (enabled) LumoTheme.colors.textSecondary else LumoTheme.colors.textDisabled,
             )
@@ -193,6 +193,37 @@ private fun ExportMenuItem(
         )
     }
 }
+
+/**
+ * The name the export menu gives [format], in the UI language.
+ */
+@Composable
+internal fun exportFormatLabel(format: ReportExportFormat): String = stringResource(
+    when (format) {
+        ReportExportFormat.TXT -> Res.string.exportreport_format_txt
+        ReportExportFormat.JSON -> Res.string.exportreport_format_json
+        ReportExportFormat.XML_DETAILED -> Res.string.exportreport_format_xml_detailed
+        ReportExportFormat.XML_SIMPLE -> Res.string.exportreport_format_xml_simple
+        ReportExportFormat.XML_DIAGNOSTIC -> Res.string.exportreport_format_xml_diagnostic
+        ReportExportFormat.XML_ETSI -> Res.string.exportreport_format_xml_etsi
+    },
+)
+
+/**
+ * The one-line description of what [format] holds that the export menu shows beneath its name, in
+ * the UI language.
+ */
+@Composable
+internal fun exportFormatDescription(format: ReportExportFormat): String = stringResource(
+    when (format) {
+        ReportExportFormat.TXT -> Res.string.exportreport_format_txt_description
+        ReportExportFormat.JSON -> Res.string.exportreport_format_json_description
+        ReportExportFormat.XML_DETAILED -> Res.string.exportreport_format_xml_detailed_description
+        ReportExportFormat.XML_SIMPLE -> Res.string.exportreport_format_xml_simple_description
+        ReportExportFormat.XML_DIAGNOSTIC -> Res.string.exportreport_format_xml_diagnostic_description
+        ReportExportFormat.XML_ETSI -> Res.string.exportreport_format_xml_etsi_description
+    },
+)
 
 
 

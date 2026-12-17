@@ -23,13 +23,6 @@ class ReportExportFormatTest : FunSpec({
         ReportExportFormat.XML_ETSI.rawReportFormat shouldBe RawReportFormat.XML_ETSI
     }
 
-    test("every entry has a non-blank label and description") {
-        ReportExportFormat.entries.forEach { format ->
-            format.label.shouldNotBeBlank()
-            format.description.shouldNotBeBlank()
-        }
-    }
-
     test("every entry has a non-blank extension") {
         ReportExportFormat.entries.forEach { format ->
             format.extension.shouldNotBeBlank()

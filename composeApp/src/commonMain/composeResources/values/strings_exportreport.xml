@@ -3,4 +3,16 @@
 	<string name="exportreport_icon_content_description">Export validation report</string>
 	<string name="exportreport_section_label">Export format</string>
 	<string name="exportreport_failed">The report could not be saved: %1$s</string>
+	<string name="exportreport_format_txt">Plain Text</string>
+	<string name="exportreport_format_txt_description">Human-readable summary with signature details, timestamps, and warnings.</string>
+	<string name="exportreport_format_json">JSON</string>
+	<string name="exportreport_format_json_description">Machine-readable JSON with signatures, certificates, timestamps, and a summary.</string>
+	<string name="exportreport_format_xml_detailed">XML — Detailed Report</string>
+	<string name="exportreport_format_xml_detailed_description">ETSI EN 319 102-1 detailed report with per-check building-block results.</string>
+	<string name="exportreport_format_xml_simple">XML — Simple Report</string>
+	<string name="exportreport_format_xml_simple_description">DSS simple report — concise per-signature summary in XML.</string>
+	<string name="exportreport_format_xml_diagnostic">XML — Diagnostic Data</string>
+	<string name="exportreport_format_xml_diagnostic_description">Full low-level cryptographic evidence (certificates, revocation data, timestamps).</string>
+	<string name="exportreport_format_xml_etsi">XML — ETSI Validation Report</string>
+	<string name="exportreport_format_xml_etsi_description">ETSI TS 119 102-2 SVR — standardised interoperable validation report.</string>
 </resources>
