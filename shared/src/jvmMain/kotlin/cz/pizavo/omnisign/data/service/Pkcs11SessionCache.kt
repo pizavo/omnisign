@@ -41,7 +41,10 @@ import kotlin.time.Duration.Companion.minutes
  * rescans for tokens ([Pkcs11CacheInvalidator.rescan] calls [invalidateAll] too), when it fails
  * to sign (the signature drops it with [invalidate], as its token is most likely gone), when a
  * fresh unlock of the same token replaces it ([put]), and when the cache is closed ([close]). The
- * sessions still held when the process exits end with it.
+ * JVM Koin module closes the cache when Koin stops: the CLI stops it when a command ends, the
+ * server when it stops, through Koin's Ktor plugin, and the desktop app when a headless renewal
+ * ends. The desktop app's window ends its process without stopping Koin, so the sessions it still
+ * holds then end with the process, which logs none of their tokens out.
  *
  * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is
  * only ever stopped with it held, so a countdown that has run out closes its session only while it
@@ -142,7 +145,7 @@ class Pkcs11SessionCache(
 
 	/**
 	 * Close every held session, as [invalidateAll] does, waiting for any countdown that holds [mutex]
-	 * meanwhile.
+	 * meanwhile. The JVM Koin module calls it when Koin stops.
 	 */
 	override fun close() = runBlocking { invalidateAll() }
 

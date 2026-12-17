@@ -22,12 +22,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.bind
 import org.koin.dsl.module
+import org.koin.dsl.onClose
 
 /**
  * JVM-specific DI module for repository implementations.
  *
  * Its [AiaFetchPolicy] lets AIA downloads reach internal addresses, which suits the desktop app and
  * the CLI; the server overrides it.
+ *
+ * Its [Pkcs11SessionCache] is closed when Koin stops, which logs out every PKCS#11 token the
+ * cache still holds unlocked.
  *
  * Note: PasswordCallback must be provided by the UI layer (Compose Desktop/CLI).
  * Register it in your application's Koin configuration:
@@ -40,7 +44,7 @@ val jvmRepositoryModule = module {
 	single { PcscContextRecovery() }
 	single { Pkcs11DiscoverySignal() }
 	single { Pkcs11ProbeTimeout() }
-	single { Pkcs11SessionCache() }
+	single { Pkcs11SessionCache() } onClose { it?.close() }
 	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get(), crashBlacklist = get()) }
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }

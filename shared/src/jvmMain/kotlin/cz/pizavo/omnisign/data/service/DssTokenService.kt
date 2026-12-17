@@ -239,10 +239,11 @@ class DssTokenService(
 	 * agree.
 	 *
 	 * The session is **not** closed here — the cache owns its lifetime and closes it once it goes
-	 * unused, on card removal ([Pkcs11CacheInvalidator]) or at process shutdown. Passive discovery
-	 * ([loadCertificatesSilent], [listCertificatesNoLogin]) is deliberately *not* routed through
-	 * this path, so background listing never opens a session: [listCertificatesNoLogin] lists the
-	 * certificates of one only while it is already open.
+	 * unused, on card removal ([Pkcs11CacheInvalidator]) or when Koin stops
+	 * ([Pkcs11SessionCache.close]). Passive discovery ([loadCertificatesSilent],
+	 * [listCertificatesNoLogin]) is deliberately *not* routed through this path, so background
+	 * listing never opens a session: [listCertificatesNoLogin] lists the certificates of one only
+	 * while it is already open.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
