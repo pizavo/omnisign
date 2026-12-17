@@ -269,6 +269,9 @@ class DssTokenService(
 	 * session. Opening a second session instead would replace the first in the cache, which closes
 	 * it, and closing any session logs the token out for every session this process holds with it,
 	 * the one kept included.
+	 *
+	 * A caller cancelled while it waits for its turn, or while it looks for a kept session, ends
+	 * cancelled rather than with a failed listing, and leaves a session kept for the token as it is.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
@@ -277,6 +280,8 @@ class DssTokenService(
 		try {
 			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			sessionCache.invalidate(tokenInfo.id)
 			SigningError.loadCertificatesFromTokenFailed(tokenInfo.name, details = e.message, cause = e).left()

@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.model.DSSException
@@ -12,12 +14,20 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.Runs
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -39,9 +49,10 @@ import kotlin.time.Duration.Companion.days
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
  * is held for it. While a session is held, no other connection to the token is opened, as closing one would log the
  * token out for the held session too: a listing without prompting reads the session, and a second unlock that
- * arrives while the first one still logs in waits for it and is served from its session. The token is a MockK
- * [AbstractSignatureTokenConnection] that the service opens through its token factory, which hands the test the PIN
- * protection the service logs in with.
+ * arrives while the first one still logs in waits for it and is served from its session. An unlock cancelled while
+ * it waits for that turn, or while it looks for a kept session, ends cancelled and drops no session. The token is a
+ * MockK [AbstractSignatureTokenConnection] that the service opens through its token factory, which hands the test the
+ * PIN protection the service logs in with; the cancellation specs look sessions up in a MockK [Pkcs11SessionCache].
  */
 class DssTokenServiceUnlockTest : FunSpec({
 
@@ -184,6 +195,73 @@ class DssTokenServiceUnlockTest : FunSpec({
 		opened.get() shouldBe 1
 		verify(exactly = 0) { first.close() }
 		cache.get(card.id)?.token shouldBe first
+	}
+
+	test("an unlock cancelled while it looks for a kept session ends cancelled and drops no session") {
+		val looking = CompletableDeferred<Unit>()
+		var lookups = 0
+		val cache = mockk<Pkcs11SessionCache>()
+		coEvery { cache.get(card.id) } coAnswers {
+			if (lookups++ == 0) {
+				null
+			} else {
+				looking.complete(Unit)
+				awaitCancellation()
+			}
+		}
+		coEvery { cache.invalidate(any()) } just Runs
+		val service = service(mockk(), cache, mutableListOf())
+		var outcome: OperationResult<List<CertificateEntry>>? = null
+
+		val unlocking = launch { outcome = service.loadCertificates(card, "1234") }
+		looking.await()
+		unlocking.cancelAndJoin()
+
+		unlocking.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		coVerify(exactly = 0) { cache.invalidate(any()) }
+	}
+
+	test("an unlock cancelled while it waits for another unlock of the token ends cancelled") {
+		val key = keyOf("Card Holder")
+		val first = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
+		val firstLoggingIn = CountDownLatch(1)
+		val firstMayFinish = CountDownLatch(1)
+		val secondLookedUp = CompletableDeferred<Unit>()
+		val lookups = AtomicInteger()
+		val cache = mockk<Pkcs11SessionCache>()
+		coEvery { cache.get(card.id) } coAnswers {
+			if (lookups.incrementAndGet() == 3) secondLookedUp.complete(Unit)
+			null
+		}
+		coEvery { cache.put(any(), any()) } just Runs
+		coEvery { cache.invalidate(any()) } just Runs
+		val service = DssTokenService(
+			mockk<PasswordCallback>(),
+			sessionCache = cache,
+			openPkcs11Token = { _, _ ->
+				firstLoggingIn.countDown()
+				firstMayFinish.await()
+				first
+			},
+		)
+		var outcome: OperationResult<List<CertificateEntry>>? = null
+
+		try {
+			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			withContext(Dispatchers.IO) { firstLoggingIn.await(5, TimeUnit.SECONDS) } shouldBe true
+			val waiting = launch(Dispatchers.IO) { outcome = service.loadCertificates(card, "1234") }
+			secondLookedUp.await()
+			waiting.cancelAndJoin()
+
+			waiting.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			firstMayFinish.countDown()
+			firstUnlock.await().shouldBeRight()
+			coVerify(exactly = 0) { cache.invalidate(any()) }
+		} finally {
+			firstMayFinish.countDown()
+		}
 	}
 
 	test("a token that refuses the PIN is closed, holds no session, and its PIN is wiped") {
