@@ -9,6 +9,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.longs.shouldBeInRange
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -382,6 +383,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 			listOf("Lib" to "/test/lib.so")
 		}
 		val prober = newProber()
+		every { prober.runProbe("/test/lib.so", 42) } returns Pkcs11SubprocessResult.Success(pid = 6L, stdout = "")
 		every { prober.runCertProbe("/test/lib.so", 42) } returns Pkcs11SubprocessResult.Success(pid = 7L, stdout = "")
 
 		val report = Pkcs11DiagnosticsService(
@@ -392,7 +394,8 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 
 		timeoutsSeenByCollection shouldBe listOf(42L, 42L)
 		verify { prober.runProbe("/test/lib.so", 42) }
-		report.rawNoLoginCertificates.single().subprocessSucceeded shouldBe true
+		report.rawNoLoginCertificates.single().probe?.outcome shouldBe
+			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS
 		report.environment.probeTimeoutSeconds shouldBe 42
 	}
 
@@ -400,6 +403,7 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 		val collector = newCandidateCollector()
 		every { collector.collectCandidates(any(), any()) } returns listOf("Lib" to "/test/lib.so")
 		val prober = newProber()
+		every { prober.runProbe(any(), any()) } returns Pkcs11SubprocessResult.Success(pid = 6L, stdout = "")
 
 		val report = Pkcs11DiagnosticsService(
 			newDeduplicator(), collector, prober, configRepoWithProbeTimeout(1000), newPcscMonitor(),
@@ -435,5 +439,105 @@ class Pkcs11DiagnosticsServiceTest : FunSpec({
 			folder.delete()
 			library.delete()
 		}
+	}
+
+	test("runDiagnostics records SPAWN_FAILED with the reason when the probe subprocess cannot start") {
+		val collector = newCandidateCollector()
+		every { collector.collectCandidates(any(), any()) } returns listOf("Lib" to "/test/lib.so")
+		val prober = newProber()
+		every { prober.runProbe("/test/lib.so", any()) } throws
+			IOException("Cannot run program \"java\": CreateProcess error=206, The filename or extension is too long")
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+		).runDiagnostics()
+
+		val probe = report.probes.single()
+		probe.outcome shouldBe Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SPAWN_FAILED
+		probe.failure!! shouldContain "java.io.IOException: Cannot run program"
+		probe.failure!! shouldContain "error=206"
+		probe.pid shouldBe null
+		probe.exitCode shouldBe null
+	}
+
+	test("runDiagnostics reports how long a probe took in milliseconds") {
+		val probeMillis = 60L
+		val collector = newCandidateCollector()
+		every { collector.collectCandidates(any(), any()) } returns listOf("Slow" to "/test/slow.so")
+		val prober = newProber()
+		every { prober.runProbe("/test/slow.so", any()) } answers {
+			Thread.sleep(probeMillis)
+			Pkcs11SubprocessResult.TimedOut(pid = 3L)
+		}
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+		).runDiagnostics()
+
+		report.probes.single().totalMillis shouldBeInRange probeMillis..probeMillis * 100
+	}
+
+	test("runDiagnostics runs no certificate probe for a library whose identity probe did not succeed") {
+		val collector = newCandidateCollector()
+		every { collector.collectCandidates(any(), any()) } returns listOf(
+			"Crash" to "/test/crash.so",
+			"Hung" to "/test/hung.so",
+			"No command" to "/test/nocmd.so",
+			"Unstartable" to "/test/unstartable.so",
+		)
+		val prober = newProber()
+		every { prober.runProbe("/test/crash.so", any()) } returns
+			Pkcs11SubprocessResult.Crashed(pid = 1L, exitCode = 139, stderr = "SIGSEGV")
+		every { prober.runProbe("/test/hung.so", any()) } returns Pkcs11SubprocessResult.TimedOut(pid = 2L)
+		every { prober.runProbe("/test/unstartable.so", any()) } throws IOException("error=206")
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+		).runDiagnostics()
+
+		verify(exactly = 0) { prober.runCertProbe(any(), any()) }
+		report.rawNoLoginCertificates.map { it.libraryPath to it.probe } shouldBe listOf(
+			"/test/crash.so" to null,
+			"/test/hung.so" to null,
+			"/test/nocmd.so" to null,
+			"/test/unstartable.so" to null,
+		)
+	}
+
+	test("runDiagnostics records what came of each certificate probe, apart from the identity probe") {
+		val collector = newCandidateCollector()
+		every { collector.collectCandidates(any(), any()) } returns listOf(
+			"Crash" to "/test/crash.so",
+			"Hung" to "/test/hung.so",
+			"Unstartable" to "/test/unstartable.so",
+		)
+		val prober = newProber()
+		every { prober.runProbe(any(), any()) } returns Pkcs11SubprocessResult.Success(pid = 1L, stdout = "")
+		every { prober.runCertProbe("/test/crash.so", any()) } returns
+			Pkcs11SubprocessResult.Crashed(pid = 11L, exitCode = 139, stderr = "SIGSEGV in C_FindObjects")
+		every { prober.runCertProbe("/test/hung.so", any()) } returns Pkcs11SubprocessResult.TimedOut(pid = 12L)
+		every { prober.runCertProbe("/test/unstartable.so", any()) } throws IOException("error=206")
+
+		val report = Pkcs11DiagnosticsService(
+			newDeduplicator(), collector, prober, newConfigRepo(), newPcscMonitor(),
+			startProcess = fakeStarter(),
+		).runDiagnostics()
+
+		report.probes.map { it.outcome }.toSet() shouldBe setOf(Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS)
+		val (crashed, hung, unstartable) = report.rawNoLoginCertificates.map { it.probe!! }
+		crashed.name shouldBe "Crash"
+		crashed.path shouldBe "/test/crash.so"
+		crashed.outcome shouldBe Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.CRASHED
+		crashed.pid shouldBe 11L
+		crashed.exitCode shouldBe 139
+		crashed.stderrSnippet shouldBe "SIGSEGV in C_FindObjects"
+		hung.outcome shouldBe Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.TIMED_OUT
+		hung.pid shouldBe 12L
+		unstartable.outcome shouldBe Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SPAWN_FAILED
+		unstartable.failure shouldBe "java.io.IOException: error=206"
+		report.rawNoLoginCertificates.forEach { it.certificates.shouldBeEmpty() }
 	}
 })

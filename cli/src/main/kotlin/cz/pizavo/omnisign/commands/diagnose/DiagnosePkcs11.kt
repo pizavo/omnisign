@@ -182,26 +182,42 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 	}
 
 	private fun StringBuilder.appendProbe(probe: Pkcs11DiagnosticsReport.ProbeOutcome) {
+		appendLine("  ● ${probe.name} — ${outcomeSummary(probe)}")
+		appendLine("    ${probe.path}")
+		appendProbeOutput(probe)
+		if (probe.identities.isEmpty()) return
+		appendLine("    identities (${probe.identities.size}):")
+		for (identity in probe.identities) {
+			val slotHex = "0x%X".format(identity.slotId)
+			val label = identity.label.ifBlank { "(blank label)" }
+			appendLine("      - $label / serial ${identity.serialNumber} / slot ${identity.slotId} ($slotHex)")
+		}
+	}
+
+	/**
+	 * Say in a few words what came of [probe], how long it took and the PID of its subprocess, such as
+	 * `✅ SUCCESS in 120 ms (pid 4242)`.
+	 */
+	private fun outcomeSummary(probe: Pkcs11DiagnosticsReport.ProbeOutcome): String {
 		val outcomeTag = when (probe.outcome) {
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS -> "✅ SUCCESS"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.CRASHED -> "💥 CRASHED (exit ${probe.exitCode})"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.TIMED_OUT -> "⏱️  TIMED OUT"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.NO_COMMAND -> "❌ NO COMMAND"
+			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SPAWN_FAILED -> "❌ COULD NOT START"
 		}
 		val pidTag = probe.pid?.let { " (pid $it)" } ?: ""
-		appendLine("  ● ${probe.name} — $outcomeTag in ${probe.totalMillis} ms$pidTag")
-		appendLine("    ${probe.path}")
+		return "$outcomeTag in ${probe.totalMillis} ms$pidTag"
+	}
+
+	/**
+	 * Append why the subprocess of [probe] could not start and what it wrote to standard error, where it says either.
+	 */
+	private fun StringBuilder.appendProbeOutput(probe: Pkcs11DiagnosticsReport.ProbeOutcome) {
+		probe.failure?.let { appendLine("    reason: $it") }
 		probe.stderrSnippet?.let { stderr ->
 			appendLine("    stderr:")
 			appendIndentedBlock(stderr, "      ", emptyMessage = "")
-		}
-		if (probe.identities.isEmpty()) return
-		appendLine("    identities (${probe.identities.size}):")
-		for (identity in probe.identities) {
-			val slotHex = "0x%X".format(identity.slotId)
-			appendLine(
-				"      - ${identity.label.ifBlank { "(blank label)" }} / serial ${identity.serialNumber} / slot ${identity.slotId} ($slotHex)"
-			)
 		}
 	}
 
@@ -295,8 +311,14 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 	private fun StringBuilder.appendRawNoLoginScan(scan: Pkcs11DiagnosticsReport.RawNoLoginCertScan) {
 		appendLine()
 		appendLine("  ● ${scan.libraryPath}")
-		if (!scan.subprocessSucceeded) {
-			appendLine("    ⚠️  --certs subprocess did not succeed — see the Probes section above")
+		val probe = scan.probe
+		if (probe == null) {
+			appendLine("    ⏭️  not probed — this library's probe in the Probes section above did not succeed")
+			return
+		}
+		if (probe.outcome != Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS) {
+			appendLine("    ⚠️  --certs probe: ${outcomeSummary(probe)}")
+			appendProbeOutput(probe)
 			return
 		}
 		if (scan.certificates.isEmpty()) {

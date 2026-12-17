@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.ProbeOutcome
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import java.io.File
@@ -64,9 +65,11 @@ class Pkcs11DiagnosticsService(
 	 *
 	 * Steps, in order: load the configuration and apply its probe timeout, collect environment,
 	 * enumerate candidates per layer, query `pkg-config` / `p11-kit` (Linux), enumerate PC/SC
-	 * readers, run a fresh subprocess probe per merged candidate **sequentially**, and finally
-	 * compute the deduplicated [cz.pizavo.omnisign.domain.service.TokenInfo] list via
-	 * [Pkcs11TokenInfoDeduplicator.buildTokenInfoList].
+	 * readers, run a fresh subprocess probe per merged candidate **sequentially**, compute the
+	 * deduplicated [cz.pizavo.omnisign.domain.service.TokenInfo] list via
+	 * [Pkcs11TokenInfoDeduplicator.buildTokenInfoList], and finally run the no-login certificate
+	 * scans: the `--certs` probe of a library runs only when its identity probe succeeded, since
+	 * one that crashed, hung or could not start would fail again the same way.
 	 *
 	 * @param appDataPkcs11Dir Optional drop directory for user-placed PKCS#11 libraries;
 	 *   when omitted, the platform-appropriate default under `<appData>/omnisign/pkcs11/`
@@ -102,9 +105,17 @@ class Pkcs11DiagnosticsService(
 			"${reader.name}$cardTag"
 		}
 
-		val probeOutcomes = mutableListOf<Pkcs11DiagnosticsReport.ProbeOutcome>()
-		val probedTriples = mergedCandidates.map { candidate ->
-			val identities = runTimedProbe(candidate.name, candidate.path, timeoutSeconds, probeOutcomes)
+		val identityProbes = mergedCandidates.map { candidate ->
+			val (outcome, stdout) = timedProbe(candidate.name, candidate.path) {
+				prober.runProbe(candidate.path, timeoutSeconds)
+			}
+			val identities = stdout?.let { prober.parseIdentities(it, candidate.path) }.orEmpty()
+			val reportIdentities = identities.map {
+				Pkcs11DiagnosticsReport.Identity(it.label, it.serialNumber, it.slotId)
+			}
+			outcome.copy(identities = reportIdentities) to identities
+		}
+		val probedTriples = mergedCandidates.zip(identityProbes) { candidate, (_, identities) ->
 			Triple(candidate.name, candidate.path, identities)
 		}
 
@@ -122,14 +133,16 @@ class Pkcs11DiagnosticsService(
 			.filter { it.type == TokenType.PKCS11 && it.path != null }
 			.map { token -> noLoginProbe.enumerate(token.name, token.path!!, token.pkcs11SlotId) }
 
-		val rawNoLoginCertificates = mergedCandidates.map { candidate ->
-			val result = runCatching { prober.runCertProbe(candidate.path, timeoutSeconds) }.getOrNull()
+		val rawNoLoginCertificates = mergedCandidates.zip(identityProbes) { candidate, (identityProbe, _) ->
+			val certProbe = if (identityProbe.outcome == ProbeOutcome.Outcome.SUCCESS) {
+				timedProbe(candidate.name, candidate.path) { prober.runCertProbe(candidate.path, timeoutSeconds) }
+			} else {
+				null
+			}
 			Pkcs11DiagnosticsReport.RawNoLoginCertScan(
 				libraryPath = candidate.path,
-				subprocessSucceeded = result is Pkcs11SubprocessResult.Success,
-				certificates = (result as? Pkcs11SubprocessResult.Success)
-					?.let { parseProbeCertificates(it.stdout) }
-					?: emptyList(),
+				probe = certProbe?.first,
+				certificates = certProbe?.second?.let { parseProbeCertificates(it) }.orEmpty(),
 			)
 		}
 
@@ -141,7 +154,7 @@ class Pkcs11DiagnosticsService(
 			mergedCandidates = mergedCandidates,
 			p11Kit = p11Kit,
 			pcscReaders = pcscReaders,
-			probes = probeOutcomes.toList().sortedBy { it.path },
+			probes = identityProbes.map { it.first }.sortedBy { it.path },
 			tokens = tokens,
 			noLoginEnumeration = noLoginEnumeration,
 			rawNoLoginCertificates = rawNoLoginCertificates,
@@ -215,74 +228,55 @@ class Pkcs11DiagnosticsService(
 	}
 
 	/**
-	 * Run a single timed subprocess probe for [libraryPath], killed after [timeoutSeconds],
-	 * record the outcome in [outcomes], and return the parsed token identities so the dedup
-	 * helper can apply its rules to them.
+	 * Run one probe subprocess through [run], timing it, and classify what came of it.
+	 *
+	 * A [run] that throws, as starting a process does when the system refuses it, gives
+	 * [ProbeOutcome.Outcome.SPAWN_FAILED] with the exception; one that returns `null`, having
+	 * resolved no probe command, gives [ProbeOutcome.Outcome.NO_COMMAND].
+	 *
+	 * @param name The library's display name.
+	 * @param libraryPath The library the probe loads.
+	 * @param run Starts the probe subprocess and waits for it, killed after the probe timeout.
+	 * @return the outcome, without identities, and the subprocess's standard output when it
+	 *   succeeded, `null` otherwise.
 	 */
-	private fun runTimedProbe(
+	private fun timedProbe(
 		name: String,
 		libraryPath: String,
-		timeoutSeconds: Long,
-		outcomes: MutableList<Pkcs11DiagnosticsReport.ProbeOutcome>,
-	): List<Pkcs11TokenIdentity> {
+		run: () -> Pkcs11SubprocessResult?,
+	): Pair<ProbeOutcome, String?> {
 		val startNanos = System.nanoTime()
-		val result = runCatching { prober.runProbe(libraryPath, timeoutSeconds) }.getOrNull()
+		val result = runCatching(run)
 		val totalMillis = (System.nanoTime() - startNanos) / NANOS_PER_MILLI
-
-		val (outcome, identities) = when (result) {
-			null -> Pkcs11DiagnosticsReport.ProbeOutcome(
-				name = name,
-				path = libraryPath,
-				outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.NO_COMMAND,
-				totalMillis = totalMillis,
-				pid = null,
-				exitCode = null,
-				stderrSnippet = null,
-				identities = emptyList(),
-			) to emptyList()
-
-			is Pkcs11SubprocessResult.TimedOut -> Pkcs11DiagnosticsReport.ProbeOutcome(
-				name = name,
-				path = libraryPath,
-				outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.TIMED_OUT,
-				totalMillis = totalMillis,
-				pid = result.pid,
-				exitCode = null,
-				stderrSnippet = null,
-				identities = emptyList(),
-			) to emptyList()
-
-			is Pkcs11SubprocessResult.Crashed -> Pkcs11DiagnosticsReport.ProbeOutcome(
-				name = name,
-				path = libraryPath,
-				outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.CRASHED,
-				totalMillis = totalMillis,
-				pid = result.pid,
-				exitCode = result.exitCode,
-				stderrSnippet = result.stderr.takeIf { it.isNotBlank() },
-				identities = emptyList(),
-			) to emptyList()
-
-			is Pkcs11SubprocessResult.Success -> {
-				val parsed = prober.parseIdentities(result.stdout, libraryPath)
-				val reportIdentities = parsed.map {
-					Pkcs11DiagnosticsReport.Identity(it.label, it.serialNumber, it.slotId)
-				}
-				Pkcs11DiagnosticsReport.ProbeOutcome(
-					name = name,
-					path = libraryPath,
-					outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS,
-					totalMillis = totalMillis,
-					pid = result.pid,
-					exitCode = 0,
-					stderrSnippet = null,
-					identities = reportIdentities,
-				) to parsed
-			}
+		val unstarted = ProbeOutcome(
+			name = name,
+			path = libraryPath,
+			outcome = ProbeOutcome.Outcome.NO_COMMAND,
+			totalMillis = totalMillis,
+			pid = null,
+			exitCode = null,
+			stderrSnippet = null,
+			identities = emptyList(),
+		)
+		val failure = result.exceptionOrNull()
+		if (failure != null) {
+			return unstarted.copy(outcome = ProbeOutcome.Outcome.SPAWN_FAILED, failure = failure.toString()) to null
 		}
+		return when (val spawned = result.getOrNull()) {
+			null -> unstarted to null
+			is Pkcs11SubprocessResult.TimedOut ->
+				unstarted.copy(outcome = ProbeOutcome.Outcome.TIMED_OUT, pid = spawned.pid) to null
 
-		outcomes.add(outcome)
-		return identities
+			is Pkcs11SubprocessResult.Crashed -> unstarted.copy(
+				outcome = ProbeOutcome.Outcome.CRASHED,
+				pid = spawned.pid,
+				exitCode = spawned.exitCode,
+				stderrSnippet = spawned.stderr.takeIf { it.isNotBlank() },
+			) to null
+
+			is Pkcs11SubprocessResult.Success ->
+				unstarted.copy(outcome = ProbeOutcome.Outcome.SUCCESS, pid = spawned.pid, exitCode = 0) to spawned.stdout
+		}
 	}
 
 	/**

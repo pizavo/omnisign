@@ -38,7 +38,8 @@ keystore, and never calls `C_Login` (no PIN is requested).
 - **PC/SC readers** — the card readers the OS reports (empty usually means `pcscd`/winscard is
   unreachable or no reader is connected).
 - **Per-candidate probes** — each library is probed in an isolated subprocess, stopped after the
-  probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`),
+  probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`
+  / `COULD NOT START`, with the reason the system gave for refusing to start the probe),
   wall-clock time, and any token identities found.
 - **Final tokens** — the tokens exactly as discovery would emit them, including whether each
   requires a PIN.
@@ -46,7 +47,9 @@ keystore, and never calls `C_Login` (no PIN is requested).
   twice: through Java's PKCS#11 key store, which lists nothing on a token that requires a login or
   takes its PIN on a reader's PIN pad and reports such a token as not viable, and straight from each
   library in a separate process, which lists the certificates any token shows before a login.
-  Neither sends a PIN, and neither makes a PIN pad ask for one.
+  Neither sends a PIN, and neither makes a PIN pad ask for one. The separate process runs only for a
+  library whose probe above succeeded; when it fails itself, the report shows its own outcome, time,
+  exit code and error output.
 
 ### Using it in a bug report
 

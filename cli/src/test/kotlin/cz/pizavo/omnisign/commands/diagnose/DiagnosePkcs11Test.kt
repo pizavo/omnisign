@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -57,6 +58,7 @@ class DiagnosePkcs11Test : FunSpec({
 		result.statusCode shouldBe 0
 		result.stdout shouldContain "subject: ${fixture.subject}"
 		result.stdout shouldContain "pkcs11-${fixture.tokenSerial}"
+		result.stdout shouldContain "      - ${fixture.tokenLabel} / serial ${fixture.tokenSerial} / slot 1 (0x1)"
 		result.stdout shouldContain fixture.library
 		result.stdout shouldNotContain "shown as placeholders"
 	}
@@ -73,5 +75,49 @@ class DiagnosePkcs11Test : FunSpec({
 		val result = Omnisign().test(listOf("diagnose", "pkcs11", "--unredacted"))
 
 		result.stdout shouldContain "● Gone ⚠️  not a file"
+	}
+
+	test("prints why a probe could not start, what came of a certificate probe, and a certificate probe not run") {
+		val probe = fixture.report.probes.single().copy(
+			outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SPAWN_FAILED,
+			pid = null,
+			exitCode = null,
+			stderrSnippet = null,
+			identities = emptyList(),
+			failure = "java.io.IOException: CreateProcess error=206",
+		)
+		val scan = fixture.report.rawNoLoginCertificates.single()
+		val crashedScan = scan.copy(
+			probe = scan.probe!!.copy(
+				outcome = Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.CRASHED,
+				exitCode = 139,
+				stderrSnippet = "SIGSEGV in C_FindObjects",
+			),
+			certificates = emptyList(),
+		)
+		val skippedScan = scan.copy(
+			libraryPath = "/opt/pkcs11/other-pkcs11.so",
+			probe = null,
+			certificates = emptyList(),
+		)
+		coEvery { service.runDiagnostics(any()) } returns fixture.report.copy(
+			probes = listOf(probe),
+			rawNoLoginCertificates = listOf(crashedScan, skippedScan),
+		)
+
+		val result = Omnisign().test(listOf("diagnose", "pkcs11", "--unredacted"))
+		val lines = result.stdout.lines()
+
+		lines shouldContain "  ● ${fixture.libraryName} — ❌ COULD NOT START in 120 ms"
+		lines shouldContain "    reason: java.io.IOException: CreateProcess error=206"
+		lines.windowed(3) shouldContain listOf(
+			"    ⚠️  --certs probe: 💥 CRASHED (exit 139) in 140 ms (pid 4243)",
+			"    stderr:",
+			"      SIGSEGV in C_FindObjects",
+		)
+		lines.windowed(2) shouldContain listOf(
+			"  ● /opt/pkcs11/other-pkcs11.so",
+			"    ⏭️  not probed — this library's probe in the Probes section above did not succeed",
+		)
 	}
 })

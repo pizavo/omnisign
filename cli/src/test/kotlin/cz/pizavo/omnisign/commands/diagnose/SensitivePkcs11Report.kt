@@ -135,7 +135,17 @@ class SensitivePkcs11Report(val home: String = "/home/jnovak") {
 		rawNoLoginCertificates = listOf(
 			RawNoLoginCertScan(
 				libraryPath = library,
-				subprocessSucceeded = true,
+				probe = ProbeOutcome(
+					name = libraryName,
+					path = library,
+					outcome = ProbeOutcome.Outcome.SUCCESS,
+					totalMillis = 140,
+					pid = 4243,
+					exitCode = 0,
+					stderrSnippet = "warning: reading certificates of token $tokenLabel, serial $tokenSerial, " +
+						"cached in $home/.cache/opensc",
+					identities = emptyList(),
+				),
 				certificates = listOf(
 					RawNoLoginCert(
 						subjectDN = subject,
