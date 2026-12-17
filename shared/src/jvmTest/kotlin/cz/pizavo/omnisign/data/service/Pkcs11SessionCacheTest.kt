@@ -13,15 +13,25 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -33,7 +43,8 @@ import kotlin.time.Duration.Companion.seconds
  * that has gone unused: a session is closed once it has gone unused for the idle time, each use
  * counts it again from then, and a session a signature has borrowed is not closed before the
  * signature hands it back; no countdown runs on for a session the cache no longer holds, and
- * shutting down waits for the tokens to log out no longer than its timeout, logging the ones it
+ * a session put while its caller is cancelled is stored all the same, as nothing else would close
+ * its token; shutting down waits for the tokens to log out no longer than its timeout, logging the ones it
  * left, and takes the sessions from their countdowns before closing them, so a countdown that
  * runs out meanwhile closes none again; with a zero timeout it does not wait for them at all. The held tokens are
  * relaxed MockK [AbstractSignatureTokenConnection]s so
@@ -132,6 +143,37 @@ class Pkcs11SessionCacheTest : FunSpec({
 		cache.put("t1", session(token))
 		cache.close()
 		verify { token.close() }
+	}
+
+	test("put stores a session even when its caller is cancelled while it waits for the lock") {
+		val holdingLock = CountDownLatch(1)
+		val releaseLock = CountDownLatch(1)
+		val firstDispatch = AtomicBoolean(true)
+		val blockingFirstDispatch = object : CoroutineDispatcher() {
+			override fun dispatch(context: CoroutineContext, block: Runnable) {
+				if (firstDispatch.compareAndSet(true, false)) {
+					holdingLock.countDown()
+					releaseLock.await()
+				}
+			}
+		}
+		val cache = Pkcs11SessionCache(scope = CoroutineScope(blockingFirstDispatch))
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val holder = thread { runBlocking { cache.put("t1", session(mockk(relaxed = true))) } }
+
+		try {
+			withContext(Dispatchers.IO) { holdingLock.await(5, TimeUnit.SECONDS) } shouldBe true
+			val storing = launch(start = CoroutineStart.UNDISPATCHED) { cache.put("t2", session(token)) }
+			storing.cancel()
+			releaseLock.countDown()
+			storing.join()
+
+			cache.get("t2") shouldBe session(token)
+			verify(exactly = 0) { token.close() }
+		} finally {
+			releaseLock.countDown()
+			holder.join()
+		}
 	}
 
 	test("a token may take five seconds, by default, to log out as the cache closes") {
