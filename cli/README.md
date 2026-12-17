@@ -756,7 +756,7 @@ Register custom ETSI Trusted List sources for signature validation.
 | Option                    | Description                                                                 |
 |---------------------------|-----------------------------------------------------------------------------|
 | `-n, --name <name>`       | **(Required)** Unique label for this trusted list                           |
-| `-s, --source <url/path>` | **(Required)** HTTPS URL or file path to the TL XML                         |
+| `-s, --source <url/path>` | **(Required)** HTTPS URL, `file:` URL or path of an existing TL XML file    |
 | `--signing-cert <path>`   | PEM/DER certificate to verify the TL's XML signature (strongly recommended) |
 | `-p, --profile <name>`    | Store in the given profile instead of the global config                     |
 

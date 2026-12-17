@@ -20,7 +20,7 @@ Register a custom trusted list source.
 | Option                    | Description                                                                           |
 |---------------------------|---------------------------------------------------------------------------------------|
 | `-n, --name <name>`       | **(Required)** Unique label for this trusted list                                     |
-| `-s, --source <url/path>` | **(Required)** HTTPS URL or file path to the TL XML                                   |
+| `-s, --source <url/path>` | **(Required)** HTTPS URL, `file:` URL or path of an existing TL XML file              |
 | `--signing-cert <path>`   | PEM/DER certificate the TL's XML signature must verify against (strongly recommended) |
 | `-p, --profile <name>`    | Store in the given profile instead of the global config                               |
 
@@ -29,12 +29,26 @@ certificate. A list that is unsigned, signed with another key or changed after i
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
 refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns that
-it will not be verified, and, for an `http://` source, that anyone on the network path can change
-the certificates it lists.
+it will not be verified, and, for an `http://` source, that the list arrives unencrypted, so anyone
+on the network path can change the certificates it lists. An `http://` source with `--signing-cert`
+gets no such warning: a list changed on the way no longer verifies and is not used.
 
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
 another directory, in the desktop app or in a scheduled renewal.
+
+`--source` takes an `https://` or `http://` URL, a `file:` URL, such as one `config tl list`
+shows, or a file path. The scheme may be written in any case and is stored in lower case. A `file:`
+URL, with one slash or three, and a path are stored as the `file:` URL of the file, and `add`
+refuses them when no readable file is there. It refuses a URL that names no host, and any other
+scheme, such as a mistyped `htps:`, rather than read it as a file name; DSS also downloads `ftp:` and
+`ldap:` URLs, which `add` takes too. A refused source is named on stderr with status 1, and nothing
+is registered.
+
+On Windows, a `file:` URL with a host, such as `file://server/share/tl.xml`, names a file on a
+shared folder of that computer, which `add` looks for there. A host that is a drive letter, as in
+`file://C:/lists/tl.xml`, is refused before anything is looked up, since Windows would look for a
+computer named `C` on the network: write `file:///C:/lists/tl.xml`, with three slashes, or the path.
 
 ## `config tl list`
 
