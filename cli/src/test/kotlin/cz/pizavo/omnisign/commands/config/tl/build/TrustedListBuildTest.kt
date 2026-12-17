@@ -45,7 +45,8 @@ import java.io.File
  * answered stops it too, whatever kind of question meets the end, keeping what was saved and
  * neither compiling nor registering the draft. The wizard refuses the name of a draft that exists
  * before its first question, so it never replaces one. It asks for the territory again until it is a
- * two-letter code, rather than cutting a country's name short. `service add` stores a certificate given by
+ * two-letter code, rather than cutting a country's name short, and takes a certificate's path and the
+ * output file's pasted in quotes without them. `service add` stores a certificate given by
  * a relative path by its absolute path, which `compile` finds whatever directory it runs in.
  */
 class TrustedListBuildTest : FunSpec({
@@ -258,6 +259,31 @@ class TrustedListBuildTest : FunSpec({
 			),
 		)
 		verify(exactly = 0) { compiler.compileTo(any(), any()) }
+	}
+
+	test("create takes a certificate path and an output path pasted in quotes without the quotes") {
+		val savedTsp = slot<TrustServiceProviderDraft>()
+		val written = slot<File>()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns
+			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
+		every { compiler.compileTo(any(), capture(written)) } just Runs
+		val output = File(tmpDir, "quoted list.xml")
+		val serviceAnswers = listOf("y", "Timestamping", "1", "1", " \"${certificate.absolutePath}\" ", "n")
+		val compileAnswers = listOf("n", "y", "\"${output.absolutePath}\"", "n")
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + serviceAnswers + compileAnswers)
+				.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldNotContain "File not found or not readable"
+		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
+		written.captured.absolutePath shouldBe output.absolutePath
+		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
 
 	test("create stops when the input ends before the scheme is saved, and saves nothing") {

@@ -35,7 +35,8 @@ import java.io.File
  * 4. Optional immediate compilation and registration as a trusted list source
  *
  * Required fields are re-prompted until a non-blank answer is given, and the territory until it is
- * a two-letter code ([promptTerritory]).
+ * a two-letter code ([promptTerritory]). A certificate's path and the output file's are read with
+ * [pathFromAnswer], so a path pasted in quotes is taken without them.
  * Progress is persisted after each completed TSP so the session can be
  * resumed via the non-interactive subcommands.  If the user presses Ctrl+C
  * at any point the in-progress draft is deleted and the process exits cleanly.
@@ -223,9 +224,11 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		}
 		
 		val defaultOut = "$name.xml"
-		val outPathRaw = t.promptOptional("Output file path", hint = "(press Enter for default: $defaultOut)")
+		val outPath = t.promptOptional("Output file path", hint = "(press Enter for default: $defaultOut)")
+			?.let { pathFromAnswer(it) }
+			?.ifBlank { null }
 			?: defaultOut
-		val outputFile = File(outPathRaw)
+		val outputFile = File(outPath)
 		
 		runCatching { compiler.compileTo(draft, outputFile) }.fold(
 			onFailure = { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) },

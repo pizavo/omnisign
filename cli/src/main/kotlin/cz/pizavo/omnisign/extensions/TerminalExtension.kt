@@ -101,15 +101,42 @@ internal fun Terminal.promptUriWithHints(label: String, hints: List<Pair<String,
 	}
 }
 
+/** The quotes a path may come wrapped in. */
+private const val PATH_QUOTES = "\"'"
+
+/** A backslash and the character it escapes, as a POSIX shell reads the pair. */
+private val ESCAPED_CHARACTER = Regex("""\\(.)""")
+
 /**
- * Prompt for a certificate file path, validating existence and readability.
+ * The path a user gave as [answer], read as a shell would read it: without the spaces around it, and
+ * without one pair of matching quotes around it, which Windows' Copy as path and a terminal a file is
+ * dropped on put around a path with spaces. In an answer without quotes, each character a backslash
+ * escapes stands in place of the pair where [backslashEscapes] holds, as on Linux and macOS, whose
+ * terminals escape the spaces and brackets of a dropped file's path that way. Windows keeps every
+ * backslash, its separator.
+ *
+ * @param answer The answer as typed or pasted.
+ * @param backslashEscapes Whether a backslash escapes the character after it.
+ * @return The path the answer names.
+ */
+internal fun pathFromAnswer(answer: String, backslashEscapes: Boolean = File.separatorChar == '/'): String {
+	val path = answer.trim()
+	if (path.length >= 2 && path.first() in PATH_QUOTES && path.last() == path.first()) {
+		return path.substring(1, path.length - 1)
+	}
+	return if (backslashEscapes) ESCAPED_CHARACTER.replace(path) { it.groupValues[1] } else path
+}
+
+/**
+ * Prompt for a certificate file path, validating existence and readability. The answer is read with
+ * [pathFromAnswer], so a pasted path in quotes is found.
  *
  * @throws InputEndedError when standard input ends before the path of a readable file is given.
  */
 internal fun Terminal.promptCertPath(): String {
 	while (true) {
 		val raw = readAnswer("   Certificate file (PEM or DER)")
-		val file = File(raw.trim())
+		val file = File(pathFromAnswer(raw))
 		if (file.exists() && file.isFile && file.canRead()) return file.absolutePath
 		
 		println("   ⚠️ File not found or not readable: ${file.absolutePath}")

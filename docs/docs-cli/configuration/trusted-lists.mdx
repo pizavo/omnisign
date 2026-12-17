@@ -174,6 +174,11 @@ The wizard takes the scheme's territory as a two-letter code, an ISO 3166-1 alph
 `CZ`, or `EU`, in either case, and asks again for anything else, such as a country's name. The code
 is also the country it offers for each address.
 
+A path the wizard asks for, a certificate's or the output file's, may be pasted in quotes, as
+Windows' **Copy as path** gives it or a terminal writes a file dropped on it. On Linux and macOS, a
+backslash in a path without quotes escapes the character after it, as a terminal writes the spaces
+and brackets of a dropped file's path, so `My\ PKI` reads as `My PKI`.
+
 The wizard saves the draft once the scheme questions are answered, and each provider once its
 services are entered. If its input ends before every question is answered, as when the answers are
 piped from a file one line short or you press Ctrl+D (Ctrl+Z and Enter on Windows), it stops with
