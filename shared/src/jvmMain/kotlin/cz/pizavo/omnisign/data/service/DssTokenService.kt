@@ -212,12 +212,18 @@ class DssTokenService(
 	 * SunPKCS11 drive the module's secure pad (it detects `CKF_PROTECTED_AUTHENTICATION_PATH` and
 	 * logs in with no application-supplied PIN) — so the user enters the PIN once, on the module's
 	 * own pad, instead of twice.
+	 *
+	 * The registered library is matched by the file it names ([Pkcs11CandidateCollector.libraryKey]),
+	 * as discovery matches candidates, since the token's path is spelled as the source that found the
+	 * library first spells it, such as p11-kit's link to the library the user registered.
 	 */
 	private suspend fun isProtectedAuthPathLibrary(tokenInfo: TokenInfo): Boolean {
 		if (tokenInfo.type != TokenType.PKCS11) return false
 		val path = tokenInfo.path ?: return false
-		return configRepository?.getCurrentConfig()?.global?.customPkcs11Libraries
-			?.any { it.path == path && it.protectedAuthenticationPath } == true
+		val libraries = configRepository?.getCurrentConfig()?.global?.customPkcs11Libraries.orEmpty()
+		val os = System.getProperty("os.name").lowercase()
+		val library = candidateCollector.libraryKey(path, os)
+		return libraries.any { it.protectedAuthenticationPath && candidateCollector.libraryKey(it.path, os) == library }
 	}
 
 	/**
