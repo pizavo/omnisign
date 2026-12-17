@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.domain.usecase
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
+import cz.pizavo.omnisign.domain.model.config.isProfileClearingWord
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -39,6 +40,11 @@ class ManageProfileUseCase(
      * Before a profile of a new name is saved, every trust scope no profile owns is dropped, as
      * [clearOrphanedProfileScopes] describes, so the new profile does not inherit the certificates of a
      * removed profile of that name. When that fails, nothing is saved.
+     *
+     * A profile of a new name that is `none` in any case ([isProfileClearingWord]), the word `config profile
+     * use` reads as clearing the active profile, is refused with [ConfigurationError.profileNameReserved] and
+     * nothing is saved. A stored profile of such a name, saved before the name was refused, can still be
+     * replaced.
      *
      * Which profiles exist is read with [ConfigRepository.loadConfig], which fails when the stored
      * configuration cannot be read. [ConfigRepository.getCurrentConfig] would fall back on the configuration
@@ -80,6 +86,11 @@ class ManageProfileUseCase(
      * trust scope no profile owns is dropped first, as [upsert] describes, and when that fails, nothing is
      * saved.
      *
+     * A profile of a new name that is the word standing for no profile, `none` in any case
+     * ([isProfileClearingWord]), is refused with [ConfigurationError.profileNameReserved] before anything is
+     * dropped or saved, since `config profile use` could never activate it. A stored profile that already has
+     * such a name can still be replaced, so one saved before the name was refused keeps working.
+     *
      * @param profile The profile to save.
      * @param current The stored configuration, as [ConfigRepository.loadConfig] has just read it.
      * @return Unit on success or an error.
@@ -87,6 +98,7 @@ class ManageProfileUseCase(
     private suspend fun save(profile: ProfileConfig, current: AppConfig): OperationResult<Unit> {
         val owned = current.profiles.ownedProfileScopeNames()
         if (profile.name !in owned) {
+            if (isProfileClearingWord(profile.name)) return ConfigurationError.profileNameReserved(profile.name).left()
             trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
         }
         val updated = current.copy(profiles = current.profiles + (profile.name to profile))

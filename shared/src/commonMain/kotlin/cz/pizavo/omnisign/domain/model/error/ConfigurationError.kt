@@ -253,6 +253,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun profileExists(profileName: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_PROFILE_EXISTS, profileName))
 
+		/**
+		 * [profileName] is the word that stands for no profile
+		 * ([cz.pizavo.omnisign.domain.model.config.isProfileClearingWord]), so a new profile cannot take that name.
+		 */
+		fun profileNameReserved(profileName: String): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_PROFILE_NAME_RESERVED, profileName))
+
 		/** No profile named [profileName] was found for a trusted-list operation. */
 		fun noProfileNamed(profileName: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_NO_PROFILE_NAMED, profileName))

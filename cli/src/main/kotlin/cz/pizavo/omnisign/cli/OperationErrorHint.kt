@@ -14,7 +14,8 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
  * [failWith] prints the hint after it: for signing at a level that carries a timestamp without a
  * timestamp server, the options that configure one; for a hash algorithm whose expiration date
  * has passed under a FAIL level, the options that lower the level; and for a certificate alias that
- * is missing or matches no certificate, the commands that list the aliases.
+ * is missing or matches no certificate, the commands that list the aliases; and for a new profile named
+ * `none`, why the name is refused and how an import takes another.
  */
 fun OperationError.cliHint(): String? = when {
 	this is SigningError.TimestampError && messageKey == MessageKey.SIGNING_TSA_REQUIRED ->
@@ -32,6 +33,10 @@ fun OperationError.cliHint(): String? = when {
 	messageKey == MessageKey.SIGNING_NO_CERT_FOUND_FOR_ALIAS ->
 		"Run 'omnisign certificates list' to see the aliases of the certificates on your tokens, or " +
 			"'omnisign certificates list --keystore <file>' for those of a PKCS#12 file."
+
+	messageKey == MessageKey.CONFIG_PROFILE_NAME_RESERVED ->
+		"'omnisign config profile use none' clears the active profile, so it could never activate a profile " +
+			"of that name. Choose another name; 'omnisign config profile import' takes one with --name."
 
 	else -> null
 }

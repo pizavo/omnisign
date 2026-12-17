@@ -5,9 +5,12 @@ import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -29,7 +32,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import org.koin.dsl.module
+import kotlin.time.Clock
 
 /**
  * Behavioral tests for the [ConfigSet] command, guarding the validation-related options against
@@ -48,6 +54,12 @@ import org.koin.dsl.module
  *
  * `--check-revocation` and `--use-eu-lotl` take yes/no, on/off and 1/0 as well as true/false, in any
  * case, and refuse any other value instead of keeping the stored one while reporting it saved.
+ *
+ * The clear flags remove the default encryption algorithm, the timestamp server, the algorithm constraints
+ * with their policy update date, or only the expiry overrides, and `--remove-algo-expiry-override` one
+ * override; the date is stamped only when an override was in fact removed. A clear flag given with an
+ * option that sets what it removes is refused, with nothing saved and no password asked for. With no option
+ * at all, nothing is saved either.
  */
 class ConfigSetTest : FunSpec({
 
@@ -90,6 +102,13 @@ class ConfigSetTest : FunSpec({
 		result.statusCode shouldBe 0
 		return update.captured(base)
 	}
+
+	/** The global settings with no other validation setting than the algorithm [constraints]. */
+	fun globalWith(constraints: AlgorithmConstraintsConfig) =
+		GlobalConfig(validation = ValidationConfig(algorithmConstraints = constraints))
+
+	/** Today's date in the form the policy update date takes, as `config set` stamps it. */
+	fun today(): String = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString()
 
 	test("--check-revocation false is applied to the persisted validation config, and no policy with it") {
 		val updated = applyConfigSet("--check-revocation", "false")
@@ -473,6 +492,188 @@ class ConfigSetTest : FunSpec({
 			result.statusCode shouldBe 1
 			result.stderr shouldContain "invalid value for --algo-expiry-override: '$value' is not ALGORITHM=DATE " +
 				"or ALGORITHM:KEY_SIZE=DATE, such as SHA256=2030-12-31"
+		}
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
+	test("saves nothing and points to the help when no option is given") {
+		val result = Omnisign().test(listOf("config", "set"))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "No options provided"
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+	}
+
+	test("keeps the encryption algorithm and the algorithm levels no option sets, and sets those given") {
+		val levels = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.WARN,
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.IGNORE,
+			policyUpdateDate = "2025-01-01",
+		)
+		val base = globalWith(levels).copy(defaultEncryptionAlgorithm = EncryptionAlgorithm.ECDSA)
+
+		applyConfigSet("--hash-algorithm", "SHA384", base = base) shouldBe
+			base.copy(defaultHashAlgorithm = HashAlgorithm.SHA384)
+		val updated = applyConfigSet(
+			"-E", "RSA", "--algo-expiration-level-after-update", "WARN",
+			base = base,
+		)
+		updated.defaultEncryptionAlgorithm shouldBe EncryptionAlgorithm.RSA
+		updated.validation.algorithmConstraints shouldBe levels.copy(
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN,
+			policyUpdateDate = today(),
+		)
+	}
+
+	test("--clear-encryption-algorithm removes the default encryption algorithm, leaving it to the key") {
+		val updated = applyConfigSet(
+			"--clear-encryption-algorithm",
+			base = GlobalConfig(defaultEncryptionAlgorithm = EncryptionAlgorithm.ECDSA),
+		)
+
+		updated.defaultEncryptionAlgorithm shouldBe null
+	}
+
+	test("--clear-timestamp removes the timestamp server without a word or a password prompt") {
+		val stored = TimestampServerConfig(
+			url = "https://tsa.example.com/tsr",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://tsa.example.com/tsr",
+		)
+		val base = GlobalConfig(timestampServer = stored, defaultHashAlgorithm = HashAlgorithm.SHA384)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "set", "--clear-timestamp"))
+
+		result.statusCode shouldBe 0
+		result.stderr shouldBe ""
+		update.captured(base) shouldBe base.copy(timestampServer = null)
+		verify(exactly = 0) { passwordCallback.requestPassword(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("--clear-algo-constraints removes the levels, the overrides and the policy update date") {
+		val constraints = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.WARN,
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.IGNORE,
+			policyUpdateDate = "2025-01-01",
+			expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+		)
+		val base = GlobalConfig(
+			validation = ValidationConfig(checkRevocation = false, algorithmConstraints = constraints),
+		)
+
+		val updated = applyConfigSet("--clear-algo-constraints", base = base)
+
+		updated.validation shouldBe ValidationConfig(checkRevocation = false)
+	}
+
+	test("--clear-algo-expiry-overrides removes every override, stamping the date only when there were any") {
+		val levels = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.WARN,
+			policyUpdateDate = "2025-01-01",
+		)
+		val withOverrides = levels.copy(expirationDateOverrides = mapOf("SHA1" to "2030-01-01"))
+
+		applyConfigSet("--clear-algo-expiry-overrides", base = globalWith(withOverrides))
+			.validation.algorithmConstraints shouldBe levels.copy(policyUpdateDate = today())
+		applyConfigSet("--clear-algo-expiry-overrides", base = globalWith(levels))
+			.validation.algorithmConstraints shouldBe levels
+	}
+
+	test("--remove-algo-expiry-override removes the overrides it names and stamps the date") {
+		val constraints = AlgorithmConstraintsConfig(
+			policyUpdateDate = "2025-01-01",
+			expirationDateOverrides =
+				mapOf("RIPEMD160" to "2030-01-01", "RSA:1900" to "2030-12-31", "SHA1" to "2029-01-01"),
+		)
+
+		val updated = applyConfigSet(
+			"--remove-algo-expiry-override", "RIPEMD160",
+			"--remove-algo-expiry-override", " RSA:1900 ",
+			base = globalWith(constraints),
+		)
+
+		updated.validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig(
+			policyUpdateDate = today(),
+			expirationDateOverrides = mapOf("SHA1" to "2029-01-01"),
+		)
+	}
+
+	test("--remove-algo-expiry-override of an override that is not set changes nothing and says so") {
+		val constraints = AlgorithmConstraintsConfig(
+			policyUpdateDate = "2025-01-01",
+			expirationDateOverrides = mapOf("SHA3_256" to "2030-01-01"),
+		)
+		val base = globalWith(constraints)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "set", "--remove-algo-expiry-override", "SHA3-256"))
+
+		result.statusCode shouldBe 0
+		update.captured(base) shouldBe base
+		result.stderr shouldContain "No expiration date override is set for SHA3-256, so none was removed."
+	}
+
+	test("refuses a clear flag given with an option that sets what it removes, and saves nothing") {
+		val clashes = mapOf(
+			listOf("--clear-encryption-algorithm", "-E", "RSA") to
+				"--clear-encryption-algorithm removes what --encryption-algorithm would set",
+			listOf("--clear-timestamp", "--timestamp-url", "https://tsa.example.com", "--timestamp-password", "-") to
+				"--clear-timestamp removes what --timestamp-url and --timestamp-password would set",
+			listOf("--clear-timestamp", "--timestamp-username", "u", "--timestamp-timeout", "5") to
+				"--clear-timestamp removes what --timestamp-username and --timestamp-timeout would set",
+			listOf("--clear-timestamp", "--timestamp-hash-algorithm", "SHA256") to
+				"--clear-timestamp removes what --timestamp-hash-algorithm would set",
+			listOf("--clear-algo-constraints", "--algo-expiration-level", "WARN") to
+				"--clear-algo-constraints removes what --algo-expiration-level would set",
+			listOf("--clear-algo-constraints", "--algo-expiration-level-after-update", "WARN") to
+				"--clear-algo-constraints removes what --algo-expiration-level-after-update would set",
+			listOf("--clear-algo-constraints", "--algo-expiry-override", "SHA1=2030-01-01") to
+				"--clear-algo-constraints removes what --algo-expiry-override would set",
+			listOf("--clear-algo-expiry-overrides", "--algo-expiry-override", "SHA1=2030-01-01") to
+				"--clear-algo-expiry-overrides removes what --algo-expiry-override would set",
+			listOf("--remove-algo-expiry-override", "SHA1", "--algo-expiry-override", "SHA1=2030-01-01") to
+				"--remove-algo-expiry-override removes the override of SHA1 that --algo-expiry-override would set",
+		)
+		for ((args, message) in clashes) {
+			val result = Omnisign().test(listOf("config", "set") + args)
+
+			result.statusCode shouldBe 1
+			result.stderr.trim() shouldBe "❌ $message, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { setGlobalConfig(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("takes a clear flag with options that set something else, and one override removed beside another set") {
+		val base = globalWith(AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA1" to "2029-01-01")))
+
+		val updated = applyConfigSet(
+			"--clear-encryption-algorithm", "--clear-timestamp", "--hash-algorithm", "SHA512",
+			"--remove-algo-expiry-override", "SHA1", "--algo-expiry-override", "RIPEMD160=2030-01-01",
+			base = base,
+		)
+
+		updated.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+		updated.validation.algorithmConstraints shouldBe AlgorithmConstraintsConfig(
+			policyUpdateDate = today(),
+			expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+		)
+	}
+
+	test("refuses an override to remove that has a date or no name, and saves nothing") {
+		for (value in listOf("SHA1=2030-12-31", "", " ")) {
+			val result = Omnisign().test(listOf("config", "set", "--remove-algo-expiry-override", value))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "invalid value for --remove-algo-expiry-override: '$value' is not " +
+				"ALGORITHM or ALGORITHM:KEY_SIZE, such as RIPEMD160 or RSA:1900"
 		}
 		coVerify(exactly = 0) { setGlobalConfig(any()) }
 	}

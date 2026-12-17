@@ -78,6 +78,21 @@ Print the resolved configuration file path. Useful for scripting or debugging.
 omnisign config path
 ```
 
+## `config date-format`
+
+Show or set how the CLI prints dates, such as the validity dates of `certificates list` and the
+expiry dates of `config trust list`. Without an argument it prints the format in use and every
+format with an example; given one of `SYSTEM`, `DMY_SLASH`, `DMY_DOT`, `MDY_SLASH` or `ISO_8601`,
+it sets that one. The desktop app shows dates in the same format, set in its Settings.
+
+```bash
+omnisign config date-format
+omnisign config date-format DMY_DOT
+```
+
+A format that cannot be saved, because the configuration folder is read-only or the disk is full,
+say, ends the command with status 1, and the format in use stays as it was.
+
 ## `config set`
 
 Modify the global (default) configuration. Only provided options are updated.
@@ -123,6 +138,31 @@ omnisign config set \
   --timestamp-url https://tsa.example.com/tsr \
   --use-eu-lotl true
 ```
+
+### Removing a setting
+
+These flags remove a setting again, as the `--clear-*` flags of
+[`config profile edit`](profiles#create-and-edit-options) remove a profile's:
+
+| Flag                                         | Effect                                            |
+|----------------------------------------------|---------------------------------------------------|
+| `--clear-encryption-algorithm`               | Leave the encryption algorithm to the signing key |
+| `--clear-timestamp`                          | Remove the default timestamp server               |
+| `--clear-algo-constraints`                   | Remove levels, date overrides and the update date |
+| `--clear-algo-expiry-overrides`              | Remove every expiration date override             |
+| `--remove-algo-expiry-override <ALG[:SIZE]>` | Remove one expiration date override (repeatable)  |
+
+`--remove-algo-expiry-override` names an override as `config show` lists it, such as `RIPEMD160` or
+`RSA:1900`; for one that is not set it changes nothing and says so. After `--clear-algo-constraints`
+the validation policy's own levels and dates apply, with the built-in policy update date. Removing an
+override stamps the update date with today's, as setting one does, and a flag that removes nothing
+leaves the date alone.
+
+A flag given with an option that sets what it removes, such as `--clear-timestamp` with
+`--timestamp-url`, stops the command with status 1 before anything is saved, as does
+`--remove-algo-expiry-override` with an `--algo-expiry-override` of the same name. The password of a
+removed timestamp server stays in the OS credential store but is no longer used: when you set a
+server again, give its password again with `--timestamp-password`.
 
 ### Custom validation policy
 

@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.types.enum
+import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.preferences.saveFormatPreferences
 import cz.pizavo.omnisign.domain.model.value.DateFormat
@@ -19,7 +20,8 @@ import kotlin.time.Instant
  * The preference is persisted to `preferences/format.json` — the same cross-surface store the desktop
  * application reads — so a format chosen here is honoured by both surfaces. Invoked without an
  * argument, it prints the current format and a table of every available format with its pattern and a
- * worked example.
+ * worked example. A format that cannot be saved ends the command with status 1 ([failWith]), the
+ * format in use left as it was.
  */
 class ConfigDateFormat : CliktCommand(name = "date-format") {
 
@@ -47,8 +49,10 @@ class ConfigDateFormat : CliktCommand(name = "date-format") {
 			echo("")
 			echo("Set with: config date-format <FORMAT>")
 		} else {
-			saveFormatPreferences(FormatPreferences(target))
-			echo("✅ Date format set to ${target.name} (${target.displayPattern}).")
+			saveFormatPreferences(FormatPreferences(target)).fold(
+				ifLeft = { failWith(it, "The date format was not changed") },
+				ifRight = { echo("✅ Date format set to ${target.name} (${target.displayPattern}).") },
+			)
 		}
 	}
 

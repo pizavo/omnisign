@@ -3,11 +3,11 @@ package cz.pizavo.omnisign.commands.config.pkcs11
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.fileExistsAt
 import cz.pizavo.omnisign.domain.usecase.ManagePkcs11LibrariesUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.io.File
 
 /**
  * CLI subcommand for listing all registered custom PKCS#11 middleware library entries.
@@ -32,7 +32,7 @@ class Pkcs11LibraryLister : CliktCommand(name = "list"), KoinComponent {
                 } else {
                     echo("Registered PKCS#11 libraries:")
                     libraries.forEach { lib ->
-                        val exists = File(lib.path).exists()
+                        val exists = fileExistsAt(lib.path)
                         val status = if (exists) "✅" else "⚠️  (file not found)"
                         echo("  ● ${lib.name}  $status")
                         echo("    Path: ${lib.path}")

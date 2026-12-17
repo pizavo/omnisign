@@ -5,7 +5,9 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.option
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import kotlinx.coroutines.runBlocking
@@ -15,7 +17,8 @@ import org.koin.core.component.inject
 /**
  * CLI subcommand for listing all directly trusted certificates in a scope.
  *
- * A `--profile` that names no profile is refused rather than listed as empty.
+ * Each certificate's expiry is printed in the date format set with `config date-format`, as the other
+ * commands print dates. A `--profile` that names no profile is refused rather than listed as empty.
  */
 class TrustCertLister : CliktCommand(name = "list"), KoinComponent {
 	private val trustStore: TrustStore by inject()
@@ -40,9 +43,10 @@ class TrustCertLister : CliktCommand(name = "list"), KoinComponent {
 					echo("No trusted certificates in $scopeLabel. Add one with: config trust add --cert <file>")
 				} else {
 					echo("Trusted certificates ($scopeLabel):")
+					val dateFormat = loadFormatPreferences().dateFormat
 					certs.forEach { c ->
 						echo("● ${c.subjectDN} [${c.type}]")
-						echo("  expires ${c.notAfter}")
+						echo("  expires ${c.notAfter.formatDate(dateFormat = dateFormat)}")
 						echo("  ${c.fingerprint}")
 					}
 				}

@@ -556,6 +556,14 @@ omnisign config set [options]
 | `--enable-encryption-algorithm <alg>`          | Re-enable a globally disabled encryption algorithm. Repeatable.                   |
 | `--pkcs11-probe-timeout <sec>`                 | Max seconds to wait for a single PKCS#11 library probe (1–120)                    |
 | `--trusted-list-refresh-interval <hours>`      | Hours a downloaded trusted list (EU LOTL / custom) is cached before re-fetch (min 1) |
+| `--clear-encryption-algorithm`                 | Remove the default encryption algorithm, so the signing key's is used             |
+| `--clear-timestamp`                            | Remove the entire default timestamp server configuration                          |
+| `--clear-algo-constraints`                     | Remove both expiration levels, every date override and the policy update date     |
+| `--clear-algo-expiry-overrides`                | Remove every per-algorithm expiration date override                               |
+| `--remove-algo-expiry-override <ALG[:SIZE]>`   | Remove one expiration date override, named as `config show` lists it. Repeatable. |
+
+A `--clear-*` or `--remove-*` flag given with an option that sets what it removes stops the command,
+and nothing is saved.
 
 **Example:**
 
@@ -589,6 +597,8 @@ policy file given with another policy, fail the command, and nothing is saved. A
 Profiles let you store sets of configuration values that can be activated per-operation with `--profile <name>`.
 `sign`, `validate` and `timestamp` exit with status 1 on a profile that does not exist, whether
 `--profile` names it or it is the active profile, instead of running on the global settings alone.
+No new profile may be named `none`, in any case, which `config profile use none` reads as clearing the
+active profile; while a profile saved so by an earlier version exists, `use none` fails and changes nothing.
 
 | Subcommand                               | Description                                                     |
 |------------------------------------------|-----------------------------------------------------------------|
@@ -624,7 +634,7 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 | `--clear-signature-level`       | Fall back to the global signature level                     |
 | `--clear-timestamp`             | Remove the entire timestamp server config from this profile |
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
-| `--clear-algo-constraints`      | Reset all algorithm constraint overrides to defaults        |
+| `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 
 `export` options:

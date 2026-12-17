@@ -121,6 +121,7 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 		Res.string.err_config_profile_trusted_certificate_unreadable,
 	MessageKey.CONFIG_PROFILE_NOT_FOUND to Res.string.err_config_profile_not_found,
 	MessageKey.CONFIG_PROFILE_EXISTS to Res.string.err_config_profile_exists,
+	MessageKey.CONFIG_PROFILE_NAME_RESERVED to Res.string.err_config_profile_name_reserved,
 	MessageKey.CONFIG_NO_PROFILE_NAMED to Res.string.err_config_no_profile_named,
 	MessageKey.CONFIG_TRUSTED_LIST_NOT_FOUND to Res.string.err_config_trusted_list_not_found,
 	MessageKey.CONFIG_TRUSTED_LIST_NOT_FOUND_IN_PROFILE to Res.string.err_config_trusted_list_not_found_in_profile,

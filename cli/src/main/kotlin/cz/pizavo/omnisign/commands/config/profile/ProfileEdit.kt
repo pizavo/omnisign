@@ -134,7 +134,8 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	).enum<AlgorithmConstraintLevel>()
 	private val clearAlgoConstraints by option(
 		"--clear-algo-constraints",
-		help = "Reset all algorithm constraint overrides to defaults for this profile"
+		help = "Remove all algorithm constraint overrides and the policy update date from this profile " +
+				"(fall back to global)"
 	).flag(default = false)
 	private val algoExpiryOverride by option(
 		"--algo-expiry-override",
@@ -309,13 +310,15 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	}
 	
 	/**
-	 * Resolve the patched [AlgorithmConstraintsConfig] — reset to defaults when
-	 * [clearAlgoConstraints] is set, otherwise merge the provided options onto the existing value.
+	 * Resolve the patched [AlgorithmConstraintsConfig] — reset when [clearAlgoConstraints] is set,
+	 * otherwise merge the provided options onto the existing value and stamp it with today's date
+	 * ([AlgorithmConstraintsConfig.stampedToday]). The reset leaves the policy update date unset too, so
+	 * the profile takes it from the global configuration with the rest of its algorithm settings: a
+	 * stamp of its own would outrank the global date and change which expired algorithms count as
+	 * expired after the update.
 	 */
 	private fun patchAlgorithmConstraints(base: ValidationConfig): AlgorithmConstraintsConfig {
-		if (clearAlgoConstraints) return AlgorithmConstraintsConfig().stampedToday(
-			Clock.System.todayIn(TimeZone.currentSystemDefault())
-		)
+		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
 		val existing = base.algorithmConstraints
 		val updatedOverrides = when {
 			clearAlgoExpiryOverrides -> emptyMap()

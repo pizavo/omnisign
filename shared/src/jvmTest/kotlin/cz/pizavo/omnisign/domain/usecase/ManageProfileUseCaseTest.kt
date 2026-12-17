@@ -55,6 +55,9 @@ import kotlin.io.path.writeText
  * stored configuration drops no scope and saves nothing, a lookup then returns the read's error rather
  * than reporting the profile missing, and a profile stored under a key other than its name keeps both
  * scopes.
+ *
+ * No new profile may be named `none`, in any case, the word `config profile use` reads as clearing the
+ * active profile, while a stored profile of that name can still be replaced.
  */
 class ManageProfileUseCaseTest : FunSpec({
 
@@ -148,6 +151,31 @@ class ManageProfileUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { trustStore.scopes() }
 		coVerify(exactly = 0) { trustStore.clearProfileScope(any()) }
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("create and upsert refuse a new profile named none in any case, and drop and save nothing") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("home" to profile("home"))).right()
+
+		useCase.create(profile("none")).shouldBeLeft() shouldBe ConfigurationError.profileNameReserved("none")
+		useCase.upsert(profile("None")).shouldBeLeft() shouldBe ConfigurationError.profileNameReserved("None")
+		useCase.upsert(profile("NONE")).shouldBeLeft() shouldBe ConfigurationError.profileNameReserved("NONE")
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
+	test("upsert replaces a stored profile named none, and a name that only contains the word is a new name") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("None" to profile("None"))).right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsert(profile("None", hash = HashAlgorithm.SHA384)).shouldBeRight()
+		saved.captured.profiles["None"]?.hashAlgorithm shouldBe HashAlgorithm.SHA384
+
+		useCase.create(profile("nonesuch")).shouldBeRight()
+		saved.captured.profiles.keys shouldBe setOf("None", "nonesuch")
 	}
 
 	test("create refuses the name of a profile stored under another key") {

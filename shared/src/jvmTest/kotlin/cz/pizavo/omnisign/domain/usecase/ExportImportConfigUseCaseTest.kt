@@ -63,7 +63,8 @@ import kotlin.time.Instant
  * leaves the trust store alone. An
  * import that cannot read the stored configuration drops no scope. A profile stored under a key other
  * than its name keeps both scopes, whether a whole configuration or another profile is imported, and one
- * that an import renames does not inherit a leftover scope of its new name.
+ * that an import renames does not inherit a leftover scope of its new name. A profile import refuses a
+ * new profile named `none` in any case, the word that stands for no profile, and replaces a stored one.
  *
  * The certificates an imported configuration carries inline, among them those of an export made before
  * the trust store, end up in the trust store, in the global scope or the scope of their profile's name,
@@ -523,6 +524,39 @@ class ExportImportConfigUseCaseTest : FunSpec({
 			.shouldBeLeft() shouldBe failure
 
 		coVerify(exactly = 0) { repository.saveConfig(any()) }
+	}
+
+	test("importProfile refuses a new profile named none in any case, by the file or by the name it is given") {
+		val repository: ConfigRepository = mockk()
+		val store = storeWithScopes("p1")
+		coEvery { repository.loadConfig() } returns baseConfig.right()
+		val imports = ExportImportConfigUseCase(repository, registry, store)
+		val namedNone = jsonSerializer.serializeProfile(ProfileConfig(name = "None")).shouldBeRight()
+		val imported = jsonSerializer.serializeProfile(ProfileConfig(name = "imported")).shouldBeRight()
+
+		imports.importProfile(namedNone, ConfigFormat.JSON).shouldBeLeft() shouldBe
+			ConfigurationError.profileNameReserved("None")
+		imports.importProfile(imported, ConfigFormat.JSON, overrideName = "NONE").shouldBeLeft() shouldBe
+			ConfigurationError.profileNameReserved("NONE")
+
+		coVerify(exactly = 0) { store.scopes() }
+		coVerify(exactly = 0) { repository.saveConfig(any()) }
+	}
+
+	test("importProfile replaces a stored profile named none") {
+		val repository: ConfigRepository = mockk()
+		coEvery { repository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("none" to ProfileConfig(name = "none"))).right()
+		val saved = slot<AppConfig>()
+		coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
+		val serialized =
+			jsonSerializer.serializeProfile(ProfileConfig(name = "none", hashAlgorithm = HashAlgorithm.SHA384))
+				.shouldBeRight()
+
+		ExportImportConfigUseCase(repository, registry, storeWithScopes("none"))
+			.importProfile(serialized, ConfigFormat.JSON).shouldBeRight() shouldBe "none"
+
+		saved.captured.profiles["none"]?.hashAlgorithm shouldBe HashAlgorithm.SHA384
 	}
 
 	test("importApp and importProfile drop no trust scope and save nothing when the stored configuration cannot be read") {

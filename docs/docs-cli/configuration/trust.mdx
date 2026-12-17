@@ -49,7 +49,8 @@ On success the subject DN and fingerprint are printed. The original file is not 
 
 ## `config trust list`
 
-List the trusted certificates in a scope — each shows subject, role, expiry, and fingerprint.
+List the trusted certificates in a scope — each shows subject, role, expiry, and fingerprint. The
+expiry date is printed in the format set with [`config date-format`](overview#config-date-format).
 
 ```bash
 omnisign config trust list
@@ -63,8 +64,10 @@ omnisign config trust list --profile university
 ## `config trust remove <fingerprint>`
 
 Remove a trusted certificate from a scope by its fingerprint. A unique **prefix** is accepted, so
-you can paste just the first few characters shown by `config trust list`. A prefix that matches no
-certificate, or more than one, removes nothing and also exits with status 1.
+you can paste just the first few characters shown by `config trust list`, in either case and with or
+without `sha256-`. A prefix that matches no certificate, or more than one, removes nothing and also
+exits with status 1, and so does one with no hex digit, such as an empty argument, which would
+otherwise match every certificate, or one with anything but hex digits after `sha256-`.
 
 ```bash
 omnisign config trust remove sha256-1a2b3c

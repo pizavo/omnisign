@@ -461,6 +461,26 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("confirmCreate refuses the name none in any case, as the word for no profile, and keeps the row open") {
+        runTest(testDispatcher) {
+            val config = AppConfig()
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+
+            val vm = ProfileViewModel(manageProfile, getConfig, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startCreate()
+            vm.confirmCreate(" None ")
+            advanceUntilIdle()
+
+            val state = vm.state.value
+            state.error shouldBe
+                ProfileError.Domain(LocalizableText.of(MessageKey.CONFIG_PROFILE_NAME_RESERVED, "None"))
+            state.creatingNew shouldBe true
+            coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+        }
+    }
+
     test("startEdit loads profile and switches to Editing mode") {
         runTest(testDispatcher) {
             val config = AppConfig(

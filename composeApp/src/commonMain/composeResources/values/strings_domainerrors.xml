@@ -107,6 +107,7 @@
 	<string name="err_config_profile_trusted_certificate_unreadable">A trusted certificate in profile '%1$s' cannot be read</string>
 	<string name="err_config_profile_not_found">Profile '%1$s' does not exist</string>
 	<string name="err_config_profile_exists">Profile '%1$s' already exists; choose another name or edit that profile</string>
+	<string name="err_config_profile_name_reserved">A profile cannot be named '%1$s', which stands for no profile; choose another name</string>
 	<string name="err_config_no_profile_named">No profile named '%1$s' found</string>
 	<string name="err_config_trusted_list_not_found">No trusted list named '%1$s' found</string>
 	<string name="err_config_trusted_list_not_found_in_profile">No trusted list named '%1$s' found in profile '%2$s'</string>

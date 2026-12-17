@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -11,6 +12,8 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import cz.pizavo.omnisign.domain.model.value.FormatPreferences
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -18,13 +21,17 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.koin.dsl.module
 import kotlin.time.Instant
 
@@ -33,11 +40,14 @@ import kotlin.time.Instant
  * prefix `remove` has to resolve before it removes anything.
  *
  * A prefix that matches no certificate, or more than one, removes nothing and exits with status 1,
- * as does every failure of the store itself. A store that cannot be read is reported as such, not as
- * a prefix that matched nothing, which would send the user looking for a typo. A `--profile` that names
- * no profile is refused before the store is touched, so a mistyped name never leaves certificates that a
- * profile created later under it would trust; so is one given while the configuration cannot be read, with
- * the error that names the file.
+ * as does every failure of the store itself. So does a prefix with no hex digit, such as the empty
+ * argument an unset shell variable gives, before the store is read: it would match every certificate.
+ * A prefix may be in upper case and leave out `sha256-`. A store that cannot be read is reported as
+ * such, not as a prefix that matched nothing, which would send the user looking for a typo. A
+ * `--profile` that names no profile is refused before the store is touched, so a mistyped name never
+ * leaves certificates that a profile created later under it would trust; so is one given while the
+ * configuration cannot be read, with the error that names the file. `list` prints expiry dates in the
+ * format set with `config date-format`, which the spec stubs rather than reading the real preference.
  */
 class ConfigTrustTest : FunSpec({
 
@@ -79,6 +89,22 @@ class ConfigTrustTest : FunSpec({
 		result.stderr shouldContain "Details: not an X.509 certificate"
 	}
 
+	test("list prints each expiry in the date format set with config date-format") {
+		val certificate = trusted("sha256-1a2b3c").copy(notAfter = Instant.parse("2036-01-15T12:00:00Z"))
+		coEvery { trustStore.list(TrustScope.Global) } returns listOf(certificate).right()
+		mockkStatic(::loadFormatPreferences)
+		every { loadFormatPreferences() } returns FormatPreferences(DateFormat.DMY_DOT)
+
+		val result = try {
+			Omnisign().test(listOf("config", "trust", "list"))
+		} finally {
+			unmockkStatic(::loadFormatPreferences)
+		}
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContain "  expires 15.01.2036"
+	}
+
 	test("list reports a store it cannot read and exits non-zero") {
 		coEvery { trustStore.list(TrustScope.Global) } returns
 			TrustStoreError.operationFailed(details = "index unreadable").left()
@@ -98,6 +124,44 @@ class ConfigTrustTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stdout shouldContain "sha256-1a2b3c removed"
+	}
+
+	test("remove refuses a fingerprint with no hex digit, or anything else, and leaves even a lone certificate") {
+		coEvery { trustStore.list(TrustScope.Global) } returns listOf(trusted("sha256-1a2b3c")).right()
+
+		for (argument in listOf("", "sha256-", "SHA256-", "sha256-1a:2b", "1g", "zz")) {
+			val result = Omnisign().test(listOf("config", "trust", "remove", argument))
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "'$argument' is not the start of a certificate fingerprint"
+		}
+		coVerify(exactly = 0) { trustStore.list(any()) }
+		coVerify(exactly = 0) { trustStore.remove(any(), any()) }
+	}
+
+	test("remove takes a prefix in upper case, or without sha256-") {
+		coEvery { trustStore.list(TrustScope.Global) } returns
+			listOf(trusted("sha256-1a2b3c"), trusted("sha256-ffee00")).right()
+		coEvery { trustStore.remove(TrustScope.Global, "sha256-1a2b3c") } returns Unit.right()
+
+		for (argument in listOf("SHA256-1A2B", "1a2b", "1A")) {
+			val result = Omnisign().test(listOf("config", "trust", "remove", argument))
+
+			result.statusCode shouldBe 0
+			result.stdout shouldContain "sha256-1a2b3c removed"
+		}
+		coVerify(exactly = 3) { trustStore.remove(TrustScope.Global, "sha256-1a2b3c") }
+	}
+
+	test("remove takes a prefix of hex digits from either end of their ranges") {
+		coEvery { trustStore.list(TrustScope.Global) } returns
+			listOf(trusted("sha256-09af1a"), trusted("sha256-1a2b3c")).right()
+		coEvery { trustStore.remove(TrustScope.Global, "sha256-09af1a") } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "trust", "remove", "09AF"))
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "sha256-09af1a removed"
 	}
 
 	test("remove refuses a prefix that matches no certificate") {

@@ -14,7 +14,7 @@ import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.nio.file.Path
+import kotlin.io.path.Path
 import kotlin.io.path.readBytes
 
 /**
@@ -54,7 +54,7 @@ class ConfigImport : CliktCommand(name = "import"), KoinComponent {
 		"Import a global (or full) configuration from a ZIP archive or legacy text file"
 
 	override fun run(): Unit = runBlocking {
-		val bytes = runCatching { Path.of(inputFile).readBytes() }.getOrElse { e ->
+		val bytes = runCatching { Path(inputFile).readBytes() }.getOrElse { e ->
 			echo("❌ Cannot read file '$inputFile': ${e.message}", err = true)
 			throw ProgramResult(1)
 		}

@@ -54,7 +54,12 @@ internal actual fun writeUiPreferences(preferences: UiPreferences) {
 /** JVM implementation — delegates to the shared `preferences/format.json` store. */
 internal actual fun readFormatPreference(): DateFormat? = loadFormatPreferencesOrNull()?.dateFormat
 
-/** JVM implementation — delegates to the shared `preferences/format.json` store. */
+/**
+ * JVM implementation — delegates to the shared `preferences/format.json` store, and logs a warning
+ * when the store cannot save the format, as [writeUiPreferences] does for the other preferences.
+ */
 internal actual fun writeFormatPreference(dateFormat: DateFormat) {
-	saveFormatPreferences(FormatPreferences(dateFormat))
+	saveFormatPreferences(FormatPreferences(dateFormat)).onLeft { error ->
+		logger.warn(error.cause) { error.message }
+	}
 }

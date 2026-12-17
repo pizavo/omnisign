@@ -107,6 +107,7 @@
 	<string name="err_config_profile_trusted_certificate_unreadable">Dôveryhodný certifikát v profile '%1$s' nemožno prečítať</string>
 	<string name="err_config_profile_not_found">Profil '%1$s' neexistuje</string>
 	<string name="err_config_profile_exists">Profil '%1$s' už existuje; zvoľte iný názov alebo upravte tento profil</string>
+	<string name="err_config_profile_name_reserved">Profil nemôže mať názov '%1$s', ktorý znamená žiadny profil; zvoľte iný názov</string>
 	<string name="err_config_no_profile_named">Nenašiel sa žiadny profil s názvom '%1$s'</string>
 	<string name="err_config_trusted_list_not_found">Nenašiel sa žiadny dôveryhodný zoznam s názvom '%1$s'</string>
 	<string name="err_config_trusted_list_not_found_in_profile">Nenašiel sa žiadny dôveryhodný zoznam s názvom '%1$s' v profile '%2$s'</string>
