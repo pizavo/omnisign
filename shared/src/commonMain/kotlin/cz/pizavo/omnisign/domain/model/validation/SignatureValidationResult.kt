@@ -30,8 +30,11 @@ import kotlin.time.Instant
  * @property trustTier Derived eIDAS trust tier based on the signature qualification — see [SignatureTrustTier].
  * @property euLotlBacked True when the signature's eIDAS qualification trust anchor is on the EU
  *   LOTL (or a national trusted list that is a member of it), as opposed to a user-added custom
- *   trusted list. Together with a [SignatureTrustTier.QUALIFIED_QSCD] tier this marks an
- *   EU-recognised Qualified Electronic Signature.
+ *   trusted list. It says where the qualification of the signing certificate comes from, not that
+ *   the signature is a Qualified Electronic Signature, even with a [SignatureTrustTier.QUALIFIED_QSCD]
+ *   [trustTier]: that tier is certificate-level, and DSS gives it to seals and to failed and
+ *   indeterminate signatures too. An EU-recognised Qualified Electronic Signature also needs the
+ *   [signatureQualification] `QESig` and the [indication] [ValidationIndication.TOTAL_PASSED].
  * @property hashAlgorithm Digest algorithm used in the signature (e.g. "SHA256").
  * @property encryptionAlgorithm Encryption algorithm of the signing key (e.g. "RSA", "ECDSA").
  * @property timestamps Timestamp tokens embedded within or covering this signature (e.g., signature timestamps).

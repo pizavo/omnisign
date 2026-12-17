@@ -282,7 +282,10 @@ was issued.
 
 :::info
 A signature can be cryptographically valid (PASSED) even when the certificate is not qualified.
-Qualification relates to eIDAS legal standing, not cryptographic strength.
+Qualification relates to eIDAS legal standing, not cryptographic strength. The other way round, a
+signature's rosette describes its certificate: a signature that failed validation, or whose
+validation was indeterminate, still shows the rosette of a qualified certificate. Only a signature
+that passed, whose **Qualification** reads *QESig*, is a qualified electronic signature.
 :::
 
 ### EU LOTL membership
