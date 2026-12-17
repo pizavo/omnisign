@@ -22,12 +22,14 @@ import kotlin.io.path.createFile
 import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.fileAttributesView
+import kotlin.io.path.fileSize
 import kotlin.io.path.fileStore
 import kotlin.io.path.getAttribute
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
 import kotlin.io.path.readAttributes
+import kotlin.io.path.readBytes
 import kotlin.io.path.readSymbolicLink
 import kotlin.random.Random
 
@@ -85,16 +87,45 @@ private val OWNER_ONLY: FileAttribute<Set<PosixFilePermission>> = PosixFilePermi
  * @throws IncompleteWriteException when a write in place fails part way.
  * @throws IOException when the bytes cannot be written otherwise, the file at [path] then left as it was.
  */
-fun replaceFileContents(path: Path, bytes: ByteArray): Unit = replaceFileContents(path, bytes, ::moveOver)
+fun replaceFileContents(path: Path, bytes: ByteArray): Unit = replaceFileContents(path, bytes, null, ::moveOver)
 
 /**
- * Replace the contents of the file at [path] with [bytes] as the public [replaceFileContents] does, moving the new
- * file into place through [moveIntoPlace], which lets the specs make that step fail.
+ * Replace the contents of the file at [path] with [bytes] as [replaceFileContents] does, but only while the file
+ * still holds [expectedContents], what the caller read from it before it made [bytes] from them, so that a save
+ * another program made in the meantime is not overwritten. It has a name of its own rather than being an overload
+ * of [replaceFileContents], so that a reference to that function, as a spec that mocks it takes, stays unambiguous.
+ *
+ * The file is read and compared at the last step before the one that replaces it: after the new file beside it has
+ * been written and forced to disk, just before it is moved over the file, and, for a file written in place, just
+ * before it is opened and cut. The check and that step are still two steps, so a save that lands between them is
+ * lost, and on Linux and macOS so is a write that another program, holding the file open since before the move,
+ * makes after it. A file that is gone is not created again, and neither are the directories it was in.
+ *
+ * @param path The file to replace.
+ * @param bytes The complete new contents.
+ * @param expectedContents What the file has to hold for it to be replaced.
+ * @throws ContentsChangedException when the file holds anything else, is gone, or cannot be read, which it leaves as
+ *   it is.
+ * @throws WriteRefusedException when [path] names a directory, a file that may not be written to, or a loop of
+ *   symbolic links, which it leaves as they were.
+ * @throws IncompleteWriteException when a write in place fails part way.
+ * @throws IOException when the bytes cannot be written otherwise, the file at [path] then left as it was.
+ */
+fun replaceFileContentsIfUnchanged(path: Path, bytes: ByteArray, expectedContents: ByteArray): Unit =
+	replaceFileContents(path, bytes, expectedContents, ::moveOver)
+
+/**
+ * Replace the contents of the file at [path] with [bytes] as the public [replaceFileContents] and
+ * [replaceFileContentsIfUnchanged] do, moving the new file into place through [moveIntoPlace], which lets the specs
+ * make that step fail.
  *
  * @param path The file to replace or create.
  * @param bytes The complete new contents.
+ * @param expectedContents What the file has to hold for it to be replaced, or `null` to replace it whatever it holds.
  * @param moveIntoPlace Moves the new file over the file it replaces, or into the place of one that does not exist
  *   yet, as [moveOver] does.
+ * @throws ContentsChangedException when [expectedContents] are given and the file holds anything else, is gone, or
+ *   cannot be read, which it leaves as it is.
  * @throws WriteRefusedException when [path] names a directory, a file that may not be written to, or a loop of
  *   symbolic links, which it leaves as they were.
  * @throws IncompleteWriteException when a write in place fails part way.
@@ -103,6 +134,7 @@ fun replaceFileContents(path: Path, bytes: ByteArray): Unit = replaceFileContent
 internal fun replaceFileContents(
 	path: Path,
 	bytes: ByteArray,
+	expectedContents: ByteArray? = null,
 	moveIntoPlace: (replacement: Path, target: Path) -> Unit,
 ) {
 	val attributes = try {
@@ -110,30 +142,51 @@ internal fun replaceFileContents(
 	} catch (_: NoSuchFileException) {
 		null
 	} catch (_: FileSystemException) {
-		val channel = path.openInPlaceOrNull()
+		val channel = path.openInPlaceOrNull(expectedContents)
 		if (channel != null) return writeInPlace(channel, path, bytes, sync = false)
 		null
 	}
 	when {
-		attributes == null -> Unit
+		attributes == null -> path.checkHolds(expectedContents)
 		attributes.isDirectory -> throw WriteRefusedException(path, WriteRefusedException.Refusal.DIRECTORY)
 		attributes.isWrittenInPlace { windowsReparseTag(followLinks(path.toAbsolutePath())) } ->
-			return writeInPlace(openInPlace(path), path, bytes, sync = false)
+			return writeInPlace(openInPlace(path, expectedContents), path, bytes, sync = false)
 		!path.isWritable() -> throw WriteRefusedException(path, WriteRefusedException.Refusal.READ_ONLY)
 	}
 	val target = followLinks(path.toAbsolutePath())
 	if (attributes != null && target.hasOtherNames()) {
-		return writeInPlace(openInPlace(target), target, bytes, sync = true)
+		return writeInPlace(openInPlace(target, expectedContents), target, bytes, sync = true)
 	}
 	target.createParentDirectories()
 	val replacement = target.createReplacement(replacing = attributes != null)
-		?: return writeInPlace(openInPlace(target), target, bytes, sync = true)
+		?: return writeInPlace(openInPlace(target, expectedContents), target, bytes, sync = true)
 	try {
 		FileChannel.open(replacement, StandardOpenOption.WRITE).use { it.writeFully(bytes, sync = true) }
+		target.checkHolds(expectedContents)
 		moveIntoPlace(replacement, target)
 	} finally {
 		replacement.deleteIfExists()
 	}
+}
+
+/**
+ * Make sure the file at this path holds [expected], where the caller of [replaceFileContents] gave contents it
+ * expects the file to hold, just before the step that replaces it.
+ *
+ * @throws ContentsChangedException when it holds anything else, is gone, or cannot be read.
+ */
+private fun Path.checkHolds(expected: ByteArray?) {
+	if (expected != null && !holds(expected)) throw ContentsChangedException(this)
+}
+
+/**
+ * Whether the file at this path can be read and holds exactly [bytes]. A file of another size is not read at all, so
+ * one another program made too large to read is reported as changed rather than failing the write.
+ */
+private fun Path.holds(bytes: ByteArray): Boolean = try {
+	fileSize() == bytes.size.toLong() && readBytes().contentEquals(bytes)
+} catch (_: IOException) {
+	false
 }
 
 /**
@@ -312,18 +365,35 @@ private fun moveOver(replacement: Path, target: Path) {
 }
 
 /**
- * Open the file at [path] to write it in place, cutting away what it holds where it is a regular file.
+ * Open the file at [path] to write it in place, cutting away what it holds where it is a regular file, once it is
+ * found to hold [expectedContents], where they are given ([checkHolds]).
  *
+ * @throws ContentsChangedException when the file does not hold [expectedContents].
  * @throws IOException when it cannot be opened, the file then left as it was.
  */
-private fun openInPlace(path: Path): FileChannel =
-	FileChannel.open(path, StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)
+private fun openInPlace(path: Path, expectedContents: ByteArray?): FileChannel {
+	path.checkHolds(expectedContents)
+	return FileChannel.open(
+		path,
+		StandardOpenOption.WRITE,
+		StandardOpenOption.CREATE,
+		StandardOpenOption.TRUNCATE_EXISTING,
+	)
+}
 
-/** Open the file at this path to write it in place ([openInPlace]), or return `null` where it cannot be opened. */
-private fun Path.openInPlaceOrNull(): FileChannel? = try {
-	openInPlace(this)
-} catch (_: IOException) {
-	null
+/**
+ * Open the file at this path to write it in place ([openInPlace]) once it is found to hold [expectedContents], where
+ * they are given, or return `null` where it cannot be opened.
+ *
+ * @throws ContentsChangedException when the file does not hold [expectedContents].
+ */
+private fun Path.openInPlaceOrNull(expectedContents: ByteArray?): FileChannel? {
+	checkHolds(expectedContents)
+	return try {
+		openInPlace(this, null)
+	} catch (_: IOException) {
+		null
+	}
 }
 
 /**

@@ -5,7 +5,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
-import cz.pizavo.omnisign.data.file.replaceFileContents
+import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -1569,7 +1569,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 dir.listFiles { f -> f.name.endsWith(".bak") && f.name != older.name }!!
                     .mapTo(copiesDuringWrite) { it.readText() }
                 callOriginal()
@@ -1717,7 +1717,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } throws
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } throws
                 AccessDeniedException(File(dir, ".omnisign-1.tmp").path, file.path, null)
             useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
         } finally {
@@ -1749,7 +1749,7 @@ class RenewBatchUseCaseTest : FunSpec({
         mockkStatic(fileReplacement)
         try {
             reasons.forEach { (failure, reason) ->
-                every { replaceFileContents(any(), any()) } throws failure
+                every { replaceFileContentsIfUnchanged(any(), any(), any()) } throws failure
                 renewIn(dir).jobs.single().files.single().message shouldBe
                     "the renewed document could not replace the original: $reason; the original was left unchanged"
             }
@@ -1768,7 +1768,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 file.writeText("ORIG")
                 throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
             }
@@ -1794,7 +1794,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 file.writeText("ORIG")
                 throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
             }
@@ -1819,7 +1819,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 file.writeText("ORIG")
                 throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
             }
@@ -1841,7 +1841,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 file.writeText("ORIG")
                 throw OutOfMemoryError("Java heap space")
             }
@@ -1865,7 +1865,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } throws OutOfMemoryError("Java heap space")
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } throws OutOfMemoryError("Java heap space")
             renewIn(dir)
         } finally {
             unmockkStatic(fileReplacement)
@@ -1884,7 +1884,7 @@ class RenewBatchUseCaseTest : FunSpec({
 
         mockkStatic(fileReplacement)
         val result = try {
-            every { replaceFileContents(any(), any()) } answers {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
                 file.delete()
                 throw IOException("Input/output error")
             }
@@ -1898,6 +1898,92 @@ class RenewBatchUseCaseTest : FunSpec({
         result.jobs.single().files.single().message shouldBe "the renewed document could not replace the " +
             "original: Input/output error (IOException), and the original may have been changed; restore it " +
             "from its backup ${backup.name}"
+    }
+
+    val changedMeanwhile = "the document was changed after renewal read it, as when another program saves it, or " +
+        "could no longer be read, so the renewed document was not written over it; the document was left as it " +
+        "is now, and the next run will check it again"
+
+    /**
+     * Have the archive find [file] due for a re-timestamp that succeeds, while another program does [meanwhile] to
+     * it during the timestamp call.
+     */
+    fun changedDuringTimestampCall(file: File, meanwhile: () -> Unit) {
+        dueForRenewal(file)
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } coAnswers {
+            meanwhile()
+            ArchivingResult(
+                outputBytes = "RENEWED".toByteArray(),
+                outputName = file.name,
+                newSignatureLevel = "PAdES-BASELINE-LTA",
+                achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+            ).right()
+        }
+    }
+
+    test("a document another program saves during the timestamp call is left as saved, and loses its copy") {
+        listOf(0, 3).forEach { backups ->
+            val dir = subDir("saved-meanwhile-$backups")
+            val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+            val log = File(subDir("saved-meanwhile-log-$backups"), "job.log")
+            changedDuringTimestampCall(file) { file.writeText("SAVED BY ANOTHER PROGRAM") }
+            val job = RenewalJob(
+                name = "j",
+                globs = listOf(globDir(dir)),
+                backupRetention = backups,
+                logFile = log.absolutePath,
+            )
+
+            val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+            result.success shouldBe false
+            result.errors shouldBe 1
+            result.renewed shouldBe 0
+            result.jobs.single().errors shouldBe 1
+            result.jobs.single().files.single().status shouldBe RenewFileStatus.Status.ERROR
+            result.jobs.single().files.single().message shouldBe changedMeanwhile
+            log.readText() shouldContain "[ERROR] ${file.absolutePath} — $changedMeanwhile"
+            file.readText() shouldBe "SAVED BY ANOTHER PROGRAM"
+            dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+        }
+    }
+
+    test("a document another program deletes during the timestamp call is not written again") {
+        val dir = subDir("deleted-meanwhile")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        changedDuringTimestampCall(file) { file.delete() }
+
+        val result = renewIn(dir, backups = 3)
+
+        result.errors shouldBe 1
+        result.jobs.single().files.single().message shouldBe changedMeanwhile
+        dir.list()!!.toList().shouldBeEmpty()
+    }
+
+    test("a document another program saved during renewal is in the run record as an error, so the run failed") {
+        val dir = subDir("saved-meanwhile-record")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        changedDuringTimestampCall(file) { file.writeText("SAVED BY ANOTHER PROGRAM") }
+        val previousSuccess = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = previousSuccess,
+            outcome = RenewalRunOutcome.SUCCESS,
+            lastSuccessAt = previousSuccess,
+        )
+
+        renewIn(dir)
+
+        verify {
+            runRecordStore.save(
+                match {
+                    it.outcome == RenewalRunOutcome.COMPLETED_WITH_ERRORS &&
+                        it.failuresSinceSuccess == 1 &&
+                        it.lastSuccessAt == previousSuccess &&
+                        it.errorDetails.map { error -> error.path to error.message } ==
+                        listOf(file.absolutePath to changedMeanwhile)
+                }
+            )
+        }
     }
 
     test("keeps the original and errors when the renewed output still needs renewal") {

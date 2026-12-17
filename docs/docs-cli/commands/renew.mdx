@@ -156,6 +156,23 @@ original is found to hold what it held before, so a document that cannot be writ
 a copy with every run. When the original no longer holds it, or cannot be read, the copy is kept
 whatever the failure was, and the error names it.
 
+A document that another program saves while it is being renewed, as it may during the seconds the
+timestamp server takes to answer, is left as that program saved it. Just before the renewed document
+would take its place, `renew` checks that the file still holds what it read. When it holds anything
+else, has been moved or deleted, or cannot be read, the renewed document is not written, the copy
+made before the timestamp call is deleted, and the file is reported as an error, so the run does not
+count as a success and the next run checks the document again:
+
+```
+[ERROR] /archive/a.pdf — the document was changed after renewal read it, as when another program
+        saves it, or could no longer be read, so the renewed document was not written over it; the
+        document was left as it is now, and the next run will check it again
+```
+
+The check and the write are two steps, so a save that lands in the moment between them is still
+lost, and on Linux and macOS so is a write that a program holding the document open makes after the
+renewed document has taken its place.
+
 ## When a folder cannot be reached
 
 A glob is searched from the folder before its first wildcard, `/srv/archive` in
