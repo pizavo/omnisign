@@ -184,9 +184,10 @@ The result is a thin envelope — `success`, the validation `report`, `rawReport
     "validationTime": "2026-03-28T12:00:00Z",
     "overallResult": "VALID",
     "overallTrustTier": null,
+    "overallEuLotlBacked": false,
     "signatures": [ "…" ],
     "timestamps": [ "…" ],
-    "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0 },
+    "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0, "policyUntrusted": 0 },
     "tlWarnings": []
   },
   "rawReportPath": null,
@@ -200,7 +201,16 @@ it is `[]`, a flag that is off is `false`, and a value that does not apply is `n
 
 Each signature carries its signing-certificate `chain` — every entry with its parsed `details` and
 `trustedVia` trust sources — and its `revocations`; each signature and timestamp carries
-`euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. A chain entry's
+`euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`, and the report's
+`overallEuLotlBacked` is `true` when every signature's is.
+
+Each signature and timestamp also carries `policyUntrusted`, `true` when its trust anchor is a
+certificate of the [trust store](../configuration/trust) trusted only for the other role: a
+signature whose anchor was added with `--type TSA`, or a timestamp whose anchor was added with
+`--type CA`. Such a signature keeps the `indication` the validation gave it, and the summary counts
+it under that indication, but the `overallResult` is never `VALID` with it: a document whose
+signatures all passed is then `INDETERMINATE`. The summary's `policyUntrusted` counts these
+signatures, and the last of their `errors` gives the reason. A chain entry's
 `details` hold the text the full-certificate view shows, so a control character in a value the
 certificate holds appears there as a `\u` escape, as in the text report; every other string holds
 its value as it is. When the operation fails, `report` is null and `error` holds `message`,

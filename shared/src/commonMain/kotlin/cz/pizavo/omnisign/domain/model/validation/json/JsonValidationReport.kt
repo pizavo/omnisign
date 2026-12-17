@@ -13,6 +13,8 @@ import kotlinx.serialization.Serializable
  * @property validationTime ISO-8601 timestamp of the validation execution.
  * @property overallResult Aggregated validation outcome name.
  * @property overallTrustTier Highest eIDAS trust tier among all passed signatures (e.g. "QUALIFIED_QSCD"), or `null` when not qualified.
+ * @property overallEuLotlBacked True when the document has signatures and the trust anchor of every
+ *   one is on the EU LOTL; see [cz.pizavo.omnisign.domain.model.validation.ValidationReport.overallEuLotlBacked].
  * @property signatures Per-signature validation results.
  * @property timestamps Document-level timestamp results.
  * @property summary Counters of passed / failed / indeterminate signatures.
@@ -24,6 +26,7 @@ data class JsonValidationReport(
     val validationTime: String,
     val overallResult: String,
     val overallTrustTier: String?,
+    val overallEuLotlBacked: Boolean,
     val signatures: List<JsonSignatureReport>,
     val timestamps: List<JsonTimestampReport>,
     val summary: JsonValidationSummary?,

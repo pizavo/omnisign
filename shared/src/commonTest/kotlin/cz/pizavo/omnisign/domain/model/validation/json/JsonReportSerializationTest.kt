@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import io.kotest.assertions.assertSoftly
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -158,6 +159,43 @@ class JsonReportSerializationTest : FunSpec({
         summary.passed shouldBe 1
         summary.failed shouldBe 0
         summary.indeterminate shouldBe 0
+    }
+
+    test("toJsonReport says which signatures and timestamps the trust policy distrusts, and counts the signatures") {
+        val signed = sampleReport.signatures.single()
+        val distrusted = sampleReport.copy(
+            overallResult = ValidationResult.INDETERMINATE,
+            signatures = listOf(
+                signed.copy(
+                    policyUntrusted = true,
+                    timestamps = listOf(signed.timestamps.single().copy(policyUntrusted = true)),
+                ),
+            ),
+        ).toJsonReport()
+
+        val signature = distrusted.signatures.single()
+        assertSoftly {
+            signature.indication shouldBe "TOTAL_PASSED"
+            signature.policyUntrusted shouldBe true
+            signature.timestamps.single().policyUntrusted shouldBe true
+            distrusted.timestamps.single().policyUntrusted shouldBe false
+            distrusted.overallResult shouldBe "INDETERMINATE"
+            distrusted.summary shouldBe JsonValidationSummary(
+                total = 1,
+                passed = 1,
+                failed = 0,
+                indeterminate = 0,
+                policyUntrusted = 1,
+            )
+            sampleReport.toJsonReport().signatures.single().policyUntrusted shouldBe false
+        }
+    }
+
+    test("toJsonReport carries whether every signature's trust anchor is on the EU LOTL") {
+        sampleReport.toJsonReport().overallEuLotlBacked shouldBe true
+        val offList = sampleReport.signatures.single().copy(signatureId = "sig-2", euLotlBacked = false)
+        val mixed = sampleReport.copy(signatures = sampleReport.signatures + offList)
+        mixed.toJsonReport().overallEuLotlBacked shouldBe false
     }
 
     test("toJsonString produces valid non-blank JSON with expected keys") {
@@ -309,11 +347,16 @@ class JsonReportSerializationTest : FunSpec({
         report["tlWarnings"] shouldBe JsonArray(emptyList())
         report["timestamps"] shouldBe JsonArray(emptyList())
         report["overallTrustTier"] shouldBe JsonNull
+        report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)
+        report.getValue("summary").jsonObject["policyUntrusted"] shouldBe JsonPrimitive(0)
         val signature = report.getValue("signatures").jsonArray.single().jsonObject
         signature["euLotlBacked"] shouldBe JsonPrimitive(false)
+        signature["policyUntrusted"] shouldBe JsonPrimitive(false)
         signature["subIndication"] shouldBe JsonNull
         signature["errors"] shouldBe JsonArray(emptyList())
-        signature.getValue("timestamps").jsonArray.single().jsonObject["euLotlBacked"] shouldBe JsonPrimitive(false)
+        val timestamp = signature.getValue("timestamps").jsonArray.single().jsonObject
+        timestamp["euLotlBacked"] shouldBe JsonPrimitive(false)
+        timestamp["policyUntrusted"] shouldBe JsonPrimitive(false)
     }
 })
 

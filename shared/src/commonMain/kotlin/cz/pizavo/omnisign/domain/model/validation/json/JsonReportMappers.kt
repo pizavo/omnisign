@@ -26,6 +26,7 @@ fun ValidationReport.toJsonReport(): JsonValidationReport {
         validationTime = validationTime.toString(),
         overallResult = overallResult.name,
         overallTrustTier = overallTrustTier.takeIf { it != SignatureTrustTier.NOT_QUALIFIED }?.name,
+        overallEuLotlBacked = overallEuLotlBacked,
         signatures = signatures.map { it.toJsonReport() },
         timestamps = timestamps.map { it.toJsonReport() },
         summary = JsonValidationSummary(
@@ -33,6 +34,7 @@ fun ValidationReport.toJsonReport(): JsonValidationReport {
             passed = passed,
             failed = failed,
             indeterminate = indeterminate,
+            policyUntrusted = signatures.count { it.policyUntrusted },
         ),
         tlWarnings = tlWarnings.map { it.english() },
     )
@@ -52,6 +54,7 @@ fun SignatureValidationResult.toJsonReport(): JsonSignatureReport =
         qualification = signatureQualification,
         trustTier = trustTier.name,
         euLotlBacked = euLotlBacked,
+        policyUntrusted = policyUntrusted,
         hashAlgorithm = hashAlgorithm,
         encryptionAlgorithm = encryptionAlgorithm,
         certificate = certificate.toJsonReport(),
@@ -156,6 +159,7 @@ fun TimestampValidationResult.toJsonReport(): JsonTimestampReport =
         qualification = qualification,
         tsaSubjectDN = tsaSubjectDN,
         euLotlBacked = euLotlBacked,
+        policyUntrusted = policyUntrusted,
         errors = errors.map { it.english() },
         warnings = warnings.map { it.english() },
         infos = infos,

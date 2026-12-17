@@ -13,6 +13,11 @@ import kotlinx.serialization.Serializable
  * @property signatureTime ISO-8601 best signature time.
  * @property qualification eIDAS qualification label.
  * @property trustTier eIDAS trust tier classification name (e.g. "QUALIFIED_QSCD", "QUALIFIED", "NOT_QUALIFIED").
+ * @property euLotlBacked True when the signature's trust anchor is on the EU LOTL.
+ * @property policyUntrusted True when the active scope's trust policy trusts the signature's trust
+ *   anchor, a certificate of the trust store, for timestamping only. Such a signature keeps the
+ *   [indication] DSS gave it, but the report's overall result is never VALID with it; the reason is
+ *   the last entry of [errors].
  * @property hashAlgorithm Digest algorithm name.
  * @property encryptionAlgorithm Encryption algorithm name.
  * @property certificate Signing certificate details.
@@ -36,6 +41,7 @@ data class JsonSignatureReport(
     val qualification: String?,
     val trustTier: String?,
     val euLotlBacked: Boolean,
+    val policyUntrusted: Boolean,
     val hashAlgorithm: String?,
     val encryptionAlgorithm: String?,
     val certificate: JsonCertificateReport,

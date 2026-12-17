@@ -293,8 +293,11 @@ class ValidateTest : FunSpec({
 		report["tlWarnings"] shouldBe JsonArray(emptyList())
 		report["timestamps"] shouldBe JsonArray(emptyList())
 		report["overallTrustTier"] shouldBe JsonNull
+		report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)
+		report.getValue("summary").jsonObject["policyUntrusted"] shouldBe JsonPrimitive(0)
 		val signature = report.getValue("signatures").jsonArray.single().jsonObject
 		signature["euLotlBacked"] shouldBe JsonPrimitive(false)
+		signature["policyUntrusted"] shouldBe JsonPrimitive(false)
 		signature["subIndication"] shouldBe JsonNull
 		signature["errors"] shouldBe JsonArray(emptyList())
 		val certificate = signature.getValue("certificate").jsonObject
