@@ -16,10 +16,12 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.port.SchedulerPort
+import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -48,6 +50,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
 import kotlinx.coroutines.withContext
@@ -3131,6 +3134,28 @@ class SettingsViewModelTest : FunSpec({
 
             vm.state.value.pendingTrustedCertAdds.shouldBeEmpty()
             vm.state.value.trustedCertAddError.shouldNotBeNull()
+        }
+    }
+
+    test("names the trusted lists the refresh backend could not download, and none without a backend") {
+        runTest(testDispatcher) {
+            val port: TrustedListRefreshPort = mockk {
+                every { running } returns MutableStateFlow(emptySet())
+                every { lastRefreshAt } returns MutableStateFlow(null)
+                every { trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
+                every { undownloadedLists } returns MutableStateFlow(listOf("eidas.gov.ie"))
+            }
+
+            val withPort = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore,
+                ioDispatcher = testDispatcher, trustedListRefreshPort = port,
+            )
+            val withoutPort = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+
+            withPort.trustedListsNotDownloaded.value shouldBe listOf("eidas.gov.ie")
+            withoutPort.trustedListsNotDownloaded.value.shouldBeEmpty()
         }
     }
 })

@@ -71,8 +71,8 @@ import kotlin.time.Instant
  * @param ioDispatcher Dispatcher for blocking calls: scheduler processes, and the credential store,
  *   which can block until the user answers the keyring's unlock prompt.
  * @param trustedListRefreshPort Optional trusted-list refresh backend. Drives the
- *   "Refresh now" control and the last-refreshed indicator. `null` on targets
- *   without a DSS backend (web).
+ *   "Refresh now" control, the last-refreshed indicator and the lists it could not download.
+ *   `null` on targets without a DSS backend (web).
  * @param configArchive Optional full-configuration archive port backing the Backup
  *   (export / import) settings section: on the desktop it exports and imports local archives, on
  *   the web it downloads the server's configuration and refuses an import. `null` where neither is
@@ -157,6 +157,14 @@ class SettingsViewModel(
     /** When the trusted lists were last refreshed, or `null` if never this process. */
     val trustedListLastRefreshAt: StateFlow<Instant?> =
         trustedListRefreshPort?.lastRefreshAt ?: MutableStateFlow<Instant?>(null)
+
+    /**
+     * The hosts of the trusted lists that the last refresh of their source could not download though
+     * it refreshed the source, such as member-state lists of the EU LOTL, which Settings names beside
+     * the last refresh. Empty when there are none or no refresh backend is available (web).
+     */
+    val trustedListsNotDownloaded: StateFlow<List<String>> =
+        trustedListRefreshPort?.undownloadedLists ?: MutableStateFlow(emptyList())
 
     /**
      * Live progress of loading the trusted lists (EU LOTL members + custom lists), driving the

@@ -50,12 +50,24 @@ interface TrustedListRefreshPort {
 	val lastFailure: StateFlow<TrustedListRefreshFailure?>
 
 	/**
+	 * The hosts of the trusted lists that the last refresh of their source could not download though
+	 * it refreshed the source, such as member-state lists of an EU LOTL it downloaded, or empty when
+	 * there are none. Each goes on supplying the trust of its last downloaded copy, if there is one.
+	 * Unlike [lastFailure], these lists are no cue to notify the user: the desktop names them in
+	 * Settings, and the CLI's `config tl refresh` warns about them. A refresh that cannot refresh a
+	 * source leaves its lists as they were, as it leaves [lastRefreshAt]. Always empty on targets
+	 * without a DSS backend (web).
+	 */
+	val undownloadedLists: StateFlow<List<String>>
+
+	/**
 	 * Trigger an immediate online refresh of every retained trusted source and
 	 * suspend until it completes. Safe to call repeatedly; concurrent callers
 	 * coalesce on the registry's per-entry locks.
 	 *
-	 * The outcome is also published through [lastRefreshAt] and [lastFailure], which may combine it
-	 * with another refresh running at the same time; the returned value covers this refresh alone.
+	 * The outcome is also published through [lastRefreshAt], [lastFailure] and [undownloadedLists],
+	 * which may combine it with another refresh running at the same time; the returned value covers
+	 * this refresh alone.
 	 *
 	 * @return The sources this refresh could not refresh, or `null` when it refreshed every one
 	 *   of them.

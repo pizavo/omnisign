@@ -20,7 +20,9 @@ import org.koin.core.component.inject
  * of paying the download on a validation's critical path.
  *
  * When a list could not be refreshed, or the refresh could not run at all, the command
- * says so on stderr and exits with status 1.
+ * says so on stderr and exits with status 1. A list that a refreshed list points to, such as a
+ * member-state list of the EU LOTL, and that could not be downloaded is named in a warning on
+ * stderr instead, without changing the exit status, since its last downloaded copy is still used.
  */
 class TrustedListRefresh : CliktCommand(name = "refresh"), KoinComponent {
 	private val refreshPort: TrustedListRefreshPort by inject()
@@ -36,10 +38,35 @@ class TrustedListRefresh : CliktCommand(name = "refresh"), KoinComponent {
 			echo("❌ Could not refresh the trusted lists: ${e.message ?: e::class.simpleName}", err = true)
 			throw ProgramResult(1)
 		}
+		warnAboutUndownloaded(refreshPort.undownloadedLists.value)
 		failure?.let { reportFailure(it) }
 		val at = refreshPort.lastRefreshAt.value
 		val dateFormat = loadFormatPreferences().dateFormat
 		echo("✅ Trusted lists refreshed${at?.let { " at ${it.formatDateTime(dateFormat = dateFormat)}" } ?: ""}.")
+	}
+
+	/**
+	 * Name on stderr the lists at [hosts], which the refresh could not download though it refreshed
+	 * the list pointing to them, one on a line of its own when there are several. Prints nothing when
+	 * [hosts] is empty.
+	 */
+	private fun warnAboutUndownloaded(hosts: List<String>) {
+		when (hosts.size) {
+			0 -> return
+			1 -> echo(
+				"⚠️ The trusted list at ${hosts.single()} could not be downloaded. " +
+					"Validations use its last downloaded copy, if any.",
+				err = true,
+			)
+			else -> {
+				echo(
+					"⚠️ ${hosts.size} trusted lists could not be downloaded. " +
+						"Validations use their last downloaded copies, if any:",
+					err = true,
+				)
+				hosts.forEach { echo("  • $it", err = true) }
+			}
+		}
 	}
 
 	/**

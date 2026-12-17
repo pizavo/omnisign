@@ -914,35 +914,49 @@ class DssServiceFactory(
 			summary: TLValidationJobSummary,
 			strategy: SynchronizationStrategy<TLInfo, LOTLInfo>,
 		): List<LocalizableText> {
-			val failedHosts = mutableListOf<String>()
-			val unverifiedHosts = mutableListOf<String>()
-
-			val tlInfos = summary.lotlInfos.flatMap { lotlInfo ->
-				when {
-					!lotlInfo.isDownloaded() -> {
-						failedHosts += extractTlHost(lotlInfo.url)
-						lotlInfo.tlInfos
-					}
-					!strategy.canBeSynchronized(lotlInfo) -> {
-						unverifiedHosts += extractTlHost(lotlInfo.url)
-						emptyList()
-					}
-					else -> lotlInfo.tlInfos
-				}
-			} + summary.otherTLInfos
-
-			for (tlInfo in tlInfos) {
-				when {
-					!tlInfo.isDownloaded() -> failedHosts += extractTlHost(tlInfo.url)
-					!strategy.canBeSynchronized(tlInfo) -> unverifiedHosts += extractTlHost(tlInfo.url)
-				}
-			}
+			val keptOut = summary.lotlInfos.filter { it.isDownloaded() && !strategy.canBeSynchronized(it) } +
+				listsInUse(summary, strategy).filter { it.isDownloaded() && !strategy.canBeSynchronized(it) }
 
 			return listOfNotNull(
-				trustedListWarning(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, failedHosts),
-				trustedListWarning(MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED, unverifiedHosts),
+				trustedListWarning(
+					MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
+					undownloadedListHosts(summary, strategy),
+				),
+				trustedListWarning(
+					MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
+					keptOut.map { extractTlHost(it.url) },
+				),
 			)
 		}
+
+		/**
+		 * The hosts of the lists the refresh that produced [summary] could not download, those
+		 * [collectTlWarnings] names in [MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE]: a list of
+		 * trusted lists, such as the EU LOTL, and the member-state and standalone lists, but not the
+		 * lists that a list of trusted lists [strategy] keeps out points to.
+		 *
+		 * @param strategy The synchronization strategy of the job that produced [summary].
+		 */
+		internal fun undownloadedListHosts(
+			summary: TLValidationJobSummary,
+			strategy: SynchronizationStrategy<TLInfo, LOTLInfo>,
+		): List<String> =
+			(summary.lotlInfos + listsInUse(summary, strategy))
+				.filterNot { it.isDownloaded() }
+				.map { extractTlHost(it.url) }
+
+		/**
+		 * The trusted lists of [summary] whose trust can be used: those a list of trusted lists
+		 * points to, unless [strategy] keeps that list out because its signature could not be
+		 * verified, and those given directly. A list of trusted lists that could not be downloaded
+		 * still counts, since a job that loaded it before goes on refreshing the lists it pointed to.
+		 */
+		private fun listsInUse(
+			summary: TLValidationJobSummary,
+			strategy: SynchronizationStrategy<TLInfo, LOTLInfo>,
+		): List<TLInfo> =
+			summary.lotlInfos.filter { !it.isDownloaded() || strategy.canBeSynchronized(it) }.flatMap { it.tlInfos } +
+				summary.otherTLInfos
 
 		/**
 		 * Whether the refresh that produced [summary] downloaded any of the lists its job was given,

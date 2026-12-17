@@ -10,7 +10,8 @@ not part of the eIDAS trust framework.
 
 `add`, `list` and `remove`, and every `build` subcommand, say why on stderr and exit with status 1
 when they fail, whether no profile, trusted list or draft has the given name or the configuration
-could not be saved. So does `refresh` when a trusted list cannot be refreshed.
+could not be saved. So does `refresh` when a trusted list cannot be refreshed, except a member-state
+list of the EU LOTL, which it only warns about.
 
 ## `config tl add`
 
@@ -84,6 +85,19 @@ commands still use the copy in the cache:
 A list whose signing certificate cannot be read is reported the same way, after a warning that names
 the file, and so is a list whose signature could not be verified, after a warning that names its
 address. The command also exits with status 1, saying why, when the refresh cannot run at all.
+
+A member-state list the EU LOTL points to is not reported that way. When the command refreshes the
+EU LOTL but cannot download some of the lists it points to, it names each by its host in a warning
+on stderr and still exits with status 0, since validations go on using the last downloaded copy of
+such a list, if there is one, and name it among their
+[trusted list notices](../commands/validate#trusted-list-notices):
+
+```text
+⚠️ 2 trusted lists could not be downloaded. Validations use their last downloaded copies, if any:
+  • eidas.gov.ie
+  • www.gns.gov.pt
+✅ Trusted lists refreshed at 16/12/2026 18:04.
+```
 
 ## `config tl build` — Build custom trusted lists
 

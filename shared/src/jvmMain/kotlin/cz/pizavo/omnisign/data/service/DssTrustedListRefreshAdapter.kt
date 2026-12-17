@@ -29,5 +29,7 @@ class DssTrustedListRefreshAdapter(
 
 	override val lastFailure: StateFlow<TrustedListRefreshFailure?> get() = signal.lastFailure
 
+	override val undownloadedLists: StateFlow<List<String>> get() = signal.undownloadedLists
+
 	override suspend fun refreshNow() = scheduler.refreshNow()
 }
