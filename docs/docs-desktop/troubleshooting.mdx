@@ -111,15 +111,18 @@ Common fixes:
    under **Settings → Tokens → PKCS#11 Libraries**, or copy the library file into the **drop
    directory** (shown there and in the diagnostic dialog). SafeNet Authentication Client on Windows,
    for example, registers CSP/minidriver entries but no PKCS#11 path.
-4. **Raise the probe timeout for slow middleware.** If the diagnostic shows a candidate library
-   whose probe *times out* on a low-powered machine, increase **Probe timeout** under
-   **Settings → Tokens → PKCS#11 Libraries**. This only helps middleware that is merely slow to
-   initialize — a library that always times out regardless is likely incompatible, so remove it
-   and rely on a registered driver (such as OpenSC) instead. When OmniSign starts, a library whose
-   probe times out is probed once more after the other libraries, and the signing dialog waits for
-   that second probe. A library whose second probe times out too is probed again only when a card
-   or reader is inserted or removed or when you use **Rescan tokens**, so its token stays missing
-   until then: rescan after raising the timeout, or once the middleware has finished loading,
-   which can take a while after the computer starts.
+4. **Raise the probe timeout for slow middleware.** The diagnostic dialog lists the candidate
+   libraries but not how their probes went. A library whose probe *times out* leaves a warning in
+   the log that names its path and says `timed out after` with the timeout in seconds: open the
+   log folder with **Open folder** in the Help panel's [Support section](#the-support-section) and
+   look in `omnisign.log`. If a library times out on a low-powered machine, increase **Probe
+   timeout** under **Settings → Tokens → PKCS#11 Libraries**. This only helps middleware that is
+   merely slow to initialize — a library that always times out regardless is likely incompatible,
+   so remove it and rely on a registered driver (such as OpenSC) instead. When OmniSign starts, a
+   library whose probe times out is probed once more after the other libraries, and the signing
+   dialog waits for that second probe. A library whose second probe times out too is probed again
+   only when a card or reader is inserted or removed or when you use **Rescan tokens**, so its
+   token stays missing until then: rescan after raising the timeout, or once the middleware has
+   finished loading, which can take a while after the computer starts.
 5. **Load the key from a file instead.** If you have a `.p12` / `.pfx` export, use the import
    button <AppIcon name="upload" label="Import PKCS#12 file" /> in the signing dialog to sign without the token.
