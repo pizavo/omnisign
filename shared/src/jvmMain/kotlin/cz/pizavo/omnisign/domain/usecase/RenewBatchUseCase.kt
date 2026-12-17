@@ -78,20 +78,31 @@ import kotlin.time.toJavaInstant
 private val logger = KotlinLogging.logger {}
 
 /**
- * Executes all configured renewal jobs (or a single named job), checking each
- * matched PDF against its renewal buffer and re-timestamping it in place — always to
- * PAdES B-LTA — when its outermost document timestamp, or a signature timestamp not yet
- * sealed by one, is nearing the expiry of its signing certificate or of one of its
- * algorithms. Because the target is always B-LTA, a matched B-T or B-LT document is
- * promoted to B-LTA as part of renewal.
+ * Executes all configured renewal jobs (or a single named job), checking each matched PDF and taking,
+ * in place, the preservation step its level calls for ([RenewalReason]):
+ *
+ * - A B-B or B-T document, which holds no long-term validation material, is promoted to B-LTA, unless
+ *   its job declines promotion ([RenewalJob.promoteBelowLt]), which leaves it skipped by policy.
+ * - A B-LT document whose revocation data does not cover the signature is refreshed to B-LT, since an
+ *   archival timestamp would seal that gap rather than close it. The refreshed document is sealed to
+ *   B-LTA in the same run ([sealAfterRefresh]), or by the next run when that seal fails.
+ * - A B-LT document whose revocation data does cover the signature is sealed to B-LTA.
+ * - A B-LTA document is re-timestamped, to B-LTA again, when its outermost document timestamp, or a
+ *   signature timestamp not yet sealed by one, nears the expiry of its signing certificate or of one
+ *   of its algorithms.
+ *
+ * The first three steps are due as soon as a run finds them, as the material they need is available
+ * now and may not be later; only the last waits until the deadline falls within the job's renewal
+ * buffer.
  *
  * A file is only overwritten once the extension is known to have delivered. Two independent checks
  * guard that, and either one leaves the original untouched and logs the reason rather than reporting
  * a renewal that did not happen: the cause, when the extension reports
  * [cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationDataMissing], and the effect,
  * when [cz.pizavo.omnisign.domain.model.result.ArchivingResult.achievedLevel] read back out of the
- * produced bytes is below B-LTA. Overwriting an archive with a weaker document would not just lose
- * ground — the fresh timestamp resets the renewal clock, hiding the gap until it too ages.
+ * produced bytes is below the level the step extends to. Overwriting an archive with a weaker
+ * document would not just lose ground — the fresh timestamp resets the renewal clock, hiding the gap
+ * until it too ages.
  *
  * A renewed document replaces the original through [replaceFileContentsIfUnchanged], which writes as
  * [replaceFileContents], the writer the CLI and the desktop app save documents with, does. Where a new
@@ -1218,9 +1229,10 @@ class RenewBatchUseCase(
      *
      * [RenewalReason.LT_REFRESH_NEEDED] deliberately targets B-LT rather than B-LTA: its revocation
      * data does not cover the signature, and an archival timestamp would seal that gap rather than
-     * close it. Refreshing first leaves the document at B-LT with data that does cover it, and the
-     * next run seals it as [RenewalReason.LT_NOT_SEALED]. Every other reason is closed by reaching
-     * B-LTA, which embeds revocation data and anchors it in one operation.
+     * close it. Refreshing first leaves the document at B-LT with data that does cover it, which the
+     * same run seals as [RenewalReason.LT_NOT_SEALED] ([sealAfterRefresh]), or the next run when that
+     * seal fails. Every other reason is closed by reaching B-LTA, which embeds revocation data and
+     * anchors it in one operation.
      */
     private fun targetLevelFor(reason: RenewalReason?): SignatureLevel =
         if (reason == RenewalReason.LT_REFRESH_NEEDED) {
