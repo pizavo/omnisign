@@ -511,7 +511,7 @@ enum class MessageKey {
 	/** Trust tier label: not qualified, or qualification undetermined. */
 	TRUST_TIER_NOT_QUALIFIED,
 
-	/** Qualification info: the private key resides in a QSCD at issuance and signing time. */
+	/** Qualification info: the private key resides in a QSCD at the best-signature time. */
 	SIGNATURE_QSCD_RESIDENCE,
 
 	/** Sanitized warning: CRL/OCSP revocation data could not be retrieved (arg: affected-count phrase). */

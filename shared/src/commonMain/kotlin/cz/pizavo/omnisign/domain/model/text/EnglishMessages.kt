@@ -382,7 +382,7 @@ internal object EnglishMessages {
 		MessageKey.TRUST_TIER_NOT_QUALIFIED ->
 			"Not qualified"
 		MessageKey.SIGNATURE_QSCD_RESIDENCE ->
-			"The private key resides in a QSCD at both issuance and signing time."
+			"The private key resides in a QSCD at (best) signing time."
 		MessageKey.WARNING_REVOCATION_NOT_FOUND ->
 			"Revocation data (CRL/OCSP) could not be retrieved for %1\$s. " +
 				"Long-term signature validity may be affected."

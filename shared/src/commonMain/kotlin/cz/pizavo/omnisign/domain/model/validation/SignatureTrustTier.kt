@@ -45,11 +45,15 @@ fun SignatureTrustTier.label(): LocalizableText = when (this) {
 
 /**
  * A one-line confirmation — for the qualification-info surface — that the signing key resides in a
- * qualified signature creation device. Returned only for [SignatureTrustTier.QUALIFIED_QSCD], the
- * tier DSS assigns when the QSCD condition holds at both the certificate's issuance time and the
- * best-signature time; it is the positive inverse of DSS's two "private key does not reside in a
- * QSCD …" qualification warnings, and (since either failing check drops the `_QSCD` qualification)
- * cannot coexist with them. `null` for the other tiers, where no such confirmation applies.
+ * qualified signature creation device at the best-signature time. Returned only for
+ * [SignatureTrustTier.QUALIFIED_QSCD], the tier of the `_QSCD` qualifications, which DSS gives when
+ * the certificate's qualification at the best-signature time says the key is on a QSCD: DSS takes
+ * the QSCD status of the final qualification from that time alone. It is the positive inverse of
+ * DSS's warning that the private key does not reside in a QSCD at (best) signing time, which never
+ * comes with this tier. DSS's other warning, that the key did not reside in a QSCD when the
+ * certificate was issued, can: the trusted list may record the issuing service as having added the
+ * QSCD status after it issued the certificate. `null` for the other tiers, where no such
+ * confirmation applies.
  */
 fun SignatureTrustTier.qscdResidenceInfo(): LocalizableText? = when (this) {
 	SignatureTrustTier.QUALIFIED_QSCD -> LocalizableText.of(MessageKey.SIGNATURE_QSCD_RESIDENCE)
