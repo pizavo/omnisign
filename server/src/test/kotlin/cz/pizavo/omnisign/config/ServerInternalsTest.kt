@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -179,5 +180,48 @@ class ServerInternalsTest : FunSpec({
 			trustedLists(shadowing, name).containsAll(trustedLists(exported, name)) shouldBe true
 		}
 		trustedLists(exported, "local") shouldBe listOf(webList)
+	}
+
+	val sharedPath = sharedFile.copy(source = "/srv/omnisign/shared.xml")
+
+	/** Checks that [config] trusts no list named `shared` after the export, and nowhere more than on the server. */
+	fun shouldLeaveOutShared(config: AppConfig) {
+		val exported = config.withoutServerInternals()
+		(listOf(null) + config.profiles.keys).forEach { name ->
+			trustedLists(config, name).containsAll(trustedLists(exported, name)) shouldBe true
+			trustedLists(exported, name).map { it.name } shouldNotContain "shared"
+		}
+	}
+
+	test("a list that a later global list of the same name read from a file replaced is left out everywhere") {
+		shouldLeaveOutShared(
+			AppConfig(
+				global = GlobalConfig(
+					validation = ValidationConfig(customTrustedLists = listOf(sharedWeb, webList, sharedPath)),
+				),
+				profiles = mapOf(
+					"inheriting" to ProfileConfig(name = "inheriting"),
+					"own" to ProfileConfig(
+						name = "own",
+						validation = ValidationConfig(customTrustedLists = listOf(replacedWeb)),
+					),
+				),
+			),
+		)
+	}
+
+	test("a list that a later list of the same name read from a file replaced in one profile is left out too") {
+		shouldLeaveOutShared(
+			AppConfig(
+				global = GlobalConfig(validation = ValidationConfig(customTrustedLists = listOf(webList))),
+				profiles = mapOf(
+					"twice" to ProfileConfig(
+						name = "twice",
+						validation = ValidationConfig(customTrustedLists = listOf(sharedWeb, sharedFile)),
+					),
+					"inheriting" to ProfileConfig(name = "inheriting"),
+				),
+			),
+		)
 	}
 })

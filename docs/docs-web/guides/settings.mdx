@@ -68,8 +68,8 @@ The archive leaves out what only makes sense on the server: its PKCS#11 librarie
 its file system. A custom validation policy keeps its type but loses its file, so a desktop app that
 imports the archive validates under it only once you choose the policy file in its Settings. Trusted
 lists read from a file on the server, or verified against a certificate in one, are left out whole,
-and so is a global list of the same name that such a profile list replaces, so that no profile trusts
-a list it did not trust on the server; the trusted certificates are all there.
+and so is every list of the same name, so that no profile trusts a list it did not trust on the
+server; the trusted certificates are all there.
 
 The desktop app names this panel **Import & Export** and offers an **Import** beside the export. The
 web app has none: an import would replace the configuration, and the server's configuration is

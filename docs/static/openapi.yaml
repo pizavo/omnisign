@@ -761,7 +761,7 @@ paths:
         attachment in the layout of the desktop Backup export, which a desktop app can import.
         Contains no secrets, and none of the server's internals: the PKCS#11 libraries, the
         validation policy file, the trusted lists read from a file or verified against a certificate
-        in one (with the global list of the same name that such a profile list replaces), and the
+        in one (with every list of the same name, in any profile or globally), and the
         paths of trusted certificates are left out; a custom validation policy keeps its type without
         its file. The certificates themselves are in the archive.
       operationId: exportConfig
