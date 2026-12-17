@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.ui.model.SignaturePanelState
 import cz.pizavo.omnisign.ui.model.localized
 import cz.pizavo.omnisign.ui.model.localizedMessages
 import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import cz.pizavo.omnisign.ui.platform.formattedDate
 import cz.pizavo.omnisign.ui.platform.formattedDateTime
 import omnisign.composeapp.generated.resources.*
@@ -463,7 +464,8 @@ private fun RevocationAccordion(revocations: List<RevocationInfo>, asOf: Instant
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val outcome = revocations.revocationOutcome(asOf)
-            revocations.revocationConclusion(asOf, LocalAppDateFormat.current)?.let { conclusion ->
+            val language = LocalAppLocale.current
+            revocations.revocationConclusion(asOf, LocalAppDateFormat.current, language)?.let { conclusion ->
                 Text(
                     text = conclusion.localized(),
                     style = LumoTheme.typography.body2,
@@ -496,7 +498,7 @@ private fun RevocationAccordion(revocations: List<RevocationInfo>, asOf: Instant
  */
 @Composable
 private fun RevocationEntry(revocation: RevocationInfo) {
-    revocation.displayRows(LocalAppDateFormat.current).forEach { (label, value) ->
+    revocation.displayRows(LocalAppDateFormat.current, LocalAppLocale.current).forEach { (label, value) ->
         LabelValue(label = label.localized(), value = value.localized())
     }
 }

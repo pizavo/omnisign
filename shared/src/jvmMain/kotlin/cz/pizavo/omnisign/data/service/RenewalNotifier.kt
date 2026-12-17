@@ -28,8 +28,8 @@ import java.util.ResourceBundle
  * user to ignore it.
  *
  * Titles and bodies are resolved from the `renewal-notifications` resource bundle in the locale
- * supplied by [localeProvider], so a Czech-configured run shows Czech text while any other locale
- * falls back to the English base bundle.
+ * supplied by [localeProvider], so a Czech- or Slovak-configured run shows its text in that language
+ * while any other locale falls back to the English base bundle.
  *
  * @property notificationService The platform OS-notification sink.
  * @property localeProvider Supplies the locale used to resolve the message bundle. Evaluated on each
@@ -154,7 +154,8 @@ class RenewalNotifier(
 		/**
 		 * Bundle-lookup control that disables the default-locale fallback: a requested locale resolves
 		 * to its own bundle (and parent chain) or the English base, never the machine default. This
-		 * keeps a non-Czech default locale from leaking into an explicitly English- or other-locale run.
+		 * keeps a Czech or Slovak default locale from leaking into an explicitly English- or
+		 * other-locale run.
 		 */
 		private val NO_FALLBACK: ResourceBundle.Control =
 			ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES)

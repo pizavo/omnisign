@@ -15,7 +15,10 @@ import org.jetbrains.compose.resources.stringResource
  */
 sealed interface RegionChoice {
 
-	/** No region forced: the UI follows the system/browser locale and the default date format. */
+	/**
+	 * No region forced: the UI follows the system/browser locale and the default date format, which
+	 * names the day and the month in that UI language.
+	 */
 	data object System : RegionChoice
 
 	/** A bundled region preset pairing a language with its conventional date format. */

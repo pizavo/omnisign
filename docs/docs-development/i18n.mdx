@@ -236,7 +236,7 @@ not translated — Czech is always `Čeština`, never `Tschechisch`.
 :::note[Mirror `values-cs/`, not `values/`]
 Three catalogs in `values/` are empty placeholders — `strings_dropdown.xml`, `strings_infotooltip.xml`,
 and `strings_password.xml`. Neither `values-cs/` nor `values-sk/` has a variant of them, which is why
-those directories hold 35 files against the base directory's 38. Do not create empty translations.
+those directories hold three files fewer than the base directory. Do not create empty translations.
 :::
 
 ### Plural categories are per language
@@ -249,8 +249,8 @@ The base catalog only needs `one` and `other`. Czech and Slovak both need four c
 | `values-cs`   | `one`, `few`, `many`, `other` |
 | `values-sk`   | `one`, `few`, `many`, `other` |
 
-Not every catalog exercises all four — `many` appears only where a `%1$s`-substituted count needs the
-genitive singular (`strings_warningrow.xml` in both, plus four more files in `values-cs`).
+Not every catalog exercises all four — `many`, the genitive singular a `%1$s`-substituted count needs,
+is in every plural of `values-cs` but in `values-sk` only in `strings_warningrow.xml`.
 
 Follow the CLDR plural rules for the language you are adding. Supplying too few categories does not
 fail the build.
@@ -277,6 +277,18 @@ language a one-click preset.
 It is genuinely optional. `RegionPreset.match(languageTag, dateFormat)` returns `null` when no entry
 matches, and the region selector falls back to showing `Custom`. The language itself works either way.
 
+### Optionally, day and month names
+
+The *System default* date format, `DateFormat.SYSTEM`, names the day and the month in the UI
+language: `formattedDateTime()` and `formattedDate()` pass `LocalAppLocale.current` to the shared
+`InstantFormatter`, and `DateFormat.pattern(language)` picks the layout by the tag's primary subtag.
+English writes `Sat, 14 March 2026`, Czech `so 14. března 2026` and Slovak `so 14. marca 2026`, with
+the month in the genitive, as CLDR's format context gives it. Any other language gets the English
+layout, and so do the CLI and the logs, which pass no language.
+
+To give a new language its own layout, add a pattern for it to `DateFormat`, with its abbreviated
+day names and its month names in the form a date takes, and a branch for its tag in `pattern`.
+
 ### How the switch behaves
 
 Choosing a language does **not** stage an edit like the rest of the settings dialog. The language is
@@ -292,8 +304,8 @@ change still has to enable the Save button.
 
 :::note[Czech and Slovak use an en dash]
 Where English writes an em dash (`—`), the Czech and Slovak catalogs write an en dash (`–`). This
-includes the `OmniSign —` title prefix. The rule is absolute: `values-cs/` and `values-sk/` currently
-contain **zero** em dashes between them, against 22 in `values/`.
+includes the `OmniSign —` title prefix. The rule is absolute: `values-cs/` and `values-sk/` contain
+**no** em dash at all, wherever `values/` has one.
 
 If you sweep this mechanically, byte-replace `E2 80 94` with `E2 80 93` in the localized catalogs
 only. Leave English on the em dash.

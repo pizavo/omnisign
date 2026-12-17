@@ -11,16 +11,19 @@ package cz.pizavo.omnisign.domain.model.text
  */
 internal object EnglishMessages {
 
+	/** A `%n$s` placeholder of a template, its number in the first group. */
+	private val PLACEHOLDER = Regex("%(\\d+)\\\$s")
+
 	/**
 	 * Render [key]'s English template, substituting [args] into its `%n$s` placeholders.
+	 *
+	 * Every placeholder is replaced in one pass over the template, as Compose Resources does on the
+	 * desktop and the web, so a placeholder that an argument itself contains, such as a profile named
+	 * `a%2$s`, is shown as written rather than replaced by a later argument. A placeholder without an
+	 * argument stays as it is.
 	 */
-	fun render(key: MessageKey, args: List<String>): String {
-		var result = template(key)
-		for ((index, arg) in args.withIndex()) {
-			result = result.replace("%${index + 1}\$s", arg)
-		}
-		return result
-	}
+	fun render(key: MessageKey, args: List<String>): String =
+		PLACEHOLDER.replace(template(key)) { match -> args.getOrNull(match.groupValues[1].toInt() - 1) ?: match.value }
 
 	/**
 	 * The raw English template for [key], before argument substitution.

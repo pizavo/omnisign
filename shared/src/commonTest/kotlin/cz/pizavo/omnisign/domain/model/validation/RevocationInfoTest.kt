@@ -230,6 +230,30 @@ class RevocationInfoTest : FunSpec({
 		ISO_DATE.findAll(revokedLater.revocationConclusion(asOf, DateFormat.ISO_8601)!!.english()).count() shouldBe 2
 		DOTTED_DATE.findAll(revokedLater.revocationConclusion(asOf, DateFormat.DMY_DOT)!!.english()).count() shouldBe 2
 	}
+
+	test("the conclusion and every row name the month in the language they are given") {
+		val token = revocation(status = "GOOD", producedAt = Instant.parse("2026-01-15T09:50:00Z"))
+			.copy(nextUpdate = Instant.parse("2026-01-22T09:50:00Z"))
+		val revokedLater = revocation(status = "REVOKED", revocationDate = asOf + 100.days)
+		val laterConclusion = listOf(revokedLater).revocationConclusion(asOf, language = "cs")!!.english()
+		val revokedOn = revokedLater.displayRows(language = "sk")
+			.single { (label, _) -> label.english() == "Revoked on" }.second.english()
+		val slovakTimes = token.displayRows(DateFormat.SYSTEM, "sk").map { it.second.english() }
+
+		mapOf(
+			"conclusion" to listOf(token).revocationConclusion(asOf, DateFormat.SYSTEM, "cs")!!.english()
+				.contains("ledna 2026"),
+			"later revocation in the conclusion" to laterConclusion.contains("dubna 2026"),
+			"time rows" to (slovakTimes.count { "januára 2026" in it } == 2),
+			"revocation date row" to revokedOn.contains("apríla 2026"),
+		) shouldBe mapOf(
+			"conclusion" to true,
+			"later revocation in the conclusion" to true,
+			"time rows" to true,
+			"revocation date row" to true,
+		)
+		token.displayRows().count { "January 2026" in it.second.english() } shouldBe 2
+	}
 })
 
 /** `2026-01-15`, wherever in the world the test runs. */
