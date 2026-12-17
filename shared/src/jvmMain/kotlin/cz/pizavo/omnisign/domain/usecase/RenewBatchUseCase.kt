@@ -215,10 +215,15 @@ class RenewBatchUseCase(
      * run is recorded as failed, rather than as a successful run of no jobs on the defaults.
      *
      * Before the batch starts, the run is marked as in flight (see [markRunStarted]) and any marker a
-     * previous run left behind is written up as an interrupted run. A dry-run neither marks nor
-     * records anything, and nor does a run of a [jobName] the configuration does not hold: it ends
-     * before the run is marked, so that a mistyped name leaves no run in the record that never
-     * happened.
+     * previous run left behind is written up as an interrupted run. A run of a [jobName] the
+     * configuration does not hold neither marks nor records anything: it ends before the run is
+     * marked, so that a mistyped name leaves no run in the record that never happened.
+     *
+     * A dry-run neither marks nor records anything either, and that includes a dry-run that finds the
+     * lock held, which evaluates no staleness, and one that cannot establish the lock, which is not
+     * recorded as failed. Its result is marked [RenewBatchResult.dryRun] on every path, so that
+     * nothing notifies of it: a dry-run that stamped the staleness alert as raised would hold off the
+     * alert of the scheduled runs for a whole threshold window.
      *
      * @param jobName Optional name of a single job to execute. When `null`, all
      *   configured jobs are processed.
@@ -228,9 +233,9 @@ class RenewBatchUseCase(
      *   [RenewBatchResult.alreadyRunning] when another run holds the lock, or a result with
      *   [RenewBatchResult.lockError] when the lock could not be acquired, or a result with
      *   [RenewBatchResult.configError] when the configuration could not be loaded, or `null` when the
-     *   requested [jobName] does not exist. A completed run or a lock-skipped run additionally
-     *   carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long without a
-     *   successful run of every job.
+     *   requested [jobName] does not exist. A completed run or a lock-skipped run that is not a dry-run
+     *   additionally carries a [RenewBatchResult.stalenessAlert] when renewal has now gone too long
+     *   without a successful run of every job.
      */
     suspend operator fun invoke(
         jobName: String? = null,
@@ -239,11 +244,20 @@ class RenewBatchUseCase(
         val lock = try {
             renewalLock.tryAcquire()
         } catch (e: Exception) {
-            val result = RenewBatchResult(lockError = e.message ?: "the renewal lock could not be acquired")
-            recordRun(BatchRun(result), emitStaleness = false)
+            val result = RenewBatchResult(
+                dryRun = dryRun,
+                lockError = e.message ?: "the renewal lock could not be acquired",
+            )
+            if (!dryRun) recordRun(BatchRun(result), emitStaleness = false)
             return result
         }
-        if (lock == null) return RenewBatchResult(alreadyRunning = true, stalenessAlert = recordSkippedRun())
+        if (lock == null) {
+            return RenewBatchResult(
+                dryRun = dryRun,
+                alreadyRunning = true,
+                stalenessAlert = if (dryRun) null else recordSkippedRun(),
+            )
+        }
         return try {
             val config = configRepository.loadConfig()
             if (jobName != null && config.getOrNull()?.renewalJobs?.containsKey(jobName) == false) return null

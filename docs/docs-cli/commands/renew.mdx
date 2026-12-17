@@ -64,6 +64,10 @@ renewed when its timestamps age.
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
 | `--dry-run`        | Report which files need renewal without modifying any file.            |
 
+A dry run changes nothing that [`schedule status`](schedule#schedule-status) shows and raises no
+notification. That holds also when another run holds the renewal lock, and when the lock cannot be
+opened, which a dry run reports on stderr with exit status 1 as any run does.
+
 A run of one job among several (`--job`) shows in [`schedule status`](schedule#schedule-status) as the
 last run, but when it succeeds it does not move the last successful run, reset the count of
 unsuccessful runs or clear the staleness warning, as the jobs it leaves out may still be failing; only

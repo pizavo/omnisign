@@ -2501,6 +2501,36 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    test("a dry run that finds the lock held raises no staleness alert and records nothing") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.SUCCESS,
+            lastSuccessAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        val result = uc(dryRun = true).shouldNotBeNull()
+
+        result.alreadyRunning shouldBe true
+        result.dryRun shouldBe true
+        result.stalenessAlert.shouldBeNull()
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
+    test("a dry run that cannot establish the lock is reported as a dry run and records no failed run") {
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk on fire") }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, runRecordStore)
+
+        val result = uc(dryRun = true).shouldNotBeNull()
+
+        result.lockError shouldBe "disk on fire"
+        result.dryRun shouldBe true
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
     test("marks the run as in flight before the batch and clears the marker once it finishes") {
         val saved = mutableListOf<RenewalRunRecord>()
         every { runRecordStore.save(capture(saved)) } returns Unit
