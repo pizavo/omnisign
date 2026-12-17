@@ -298,7 +298,11 @@ its own override, as `config set` and `config profile` refuse them too. An archi
 before anything changes — its configuration, its manifest and every certificate the import
 restores — so a refused import leaves the configuration and the trusted certificates as they
 were. Every archive `config export` writes holds the manifest, `trust-manifest.json`, even one
-with no certificates, so one without it is refused too. An archive replaces the trusted
+with no certificates, so one without it is refused too. The manifest names the version of its
+format, which goes up only when that format changes, not with every release. An archive whose
+manifest is of a newer version than your OmniSign reads was made by a newer OmniSign, and it is
+refused with an error that says so: update OmniSign to import it. An archive from a release that
+wrote no version imports as before. An archive replaces the trusted
 certificates of what it imports: a full import leaves only the certificates the archive holds,
 global and of each profile, and importing the global settings replaces the global trusted
 certificates, leaving those of your profiles as they are. The certificates it replaces are removed

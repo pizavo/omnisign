@@ -36,6 +36,10 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.spyk
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -62,7 +66,9 @@ import kotlin.io.path.writeBytes
  * Verifies [ConfigArchiveUseCase] round-trips the configuration and its scoped trust material
  * through the ZIP archive: a global cert, through a global archive and through a full one, a
  * profile-scoped cert (with name override), and a cert-free export, whose trust manifest names its
- * format version as every export's does. An archive of another kind
+ * format version as every export's does. An archive a newer version made, by its manifest's version,
+ * is refused before anything else of it is read, and one whose manifest names no version imports as
+ * one of version 1. An archive of another kind
  * than the import reads is refused with nothing changed, and a global import restores the global
  * trust scope alone. An archive that holds no manifest, or whose manifest or a certificate it lists
  * cannot be read, is refused in the same way, as are one whose entry names are not UTF-8 and one that
@@ -859,5 +865,79 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		withClue("full") { refusesKeepingAll { it.importApp(full) } }
 		withClue("global") { refusesKeepingAll { it.importGlobal(global) } }
 		withClue("profile") { refusesKeepingAll { it.importProfile(profile) } }
+	}
+
+	/** [archive] with its trust manifest's fields changed by [change]. */
+	fun withManifest(archive: ByteArray, change: (Map<String, JsonElement>) -> Map<String, JsonElement>): ByteArray {
+		val entries = unzip(archive)
+		val manifest = Json.parseToJsonElement(entries.getValue("trust-manifest.json").decodeToString()).jsonObject
+		return zip(entries + ("trust-manifest.json" to JsonObject(change(manifest)).toString().encodeToByteArray()))
+	}
+
+	test("a full, a global and a profile import refuse an archive a newer version made, before reading anything else") {
+		val sourceStore = newStore()
+		sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.CA)
+		val source = archiveUseCase(inMemoryRepo(withP1), sourceStore)
+		val existing = withP1.copy(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))
+		val exports = mapOf(
+			"full" to source.exportApp(ConfigFormat.JSON).shouldBeRight(),
+			"global" to source.exportGlobal(ConfigFormat.JSON).shouldBeRight(),
+			"profile" to source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight(),
+		)
+		val imports = mapOf<String, suspend (ConfigArchiveUseCase, ByteArray) -> OperationResult<*>>(
+			"full" to { useCase, archive -> useCase.importApp(archive) },
+			"global" to { useCase, archive -> useCase.importGlobal(archive) },
+			"profile" to { useCase, archive -> useCase.importProfile(archive) },
+		)
+
+		/** [archive] with a manifest of version 2 that this build could read, the rest left as it is. */
+		fun sameFormat(archive: ByteArray) = withManifest(archive) { it + ("version" to JsonPrimitive(2)) }
+
+		/**
+		 * [archive] with a manifest of version 2 that adds a field this build does not know, and without the
+		 * configuration entry this build looks for.
+		 */
+		fun newFormat(archive: ByteArray) = zip(
+			unzip(withManifest(archive) { it + ("version" to JsonPrimitive(2)) + ("signers" to JsonArray(emptyList())) })
+				.filterKeys { !it.startsWith("config.") } + ("configuration.json" to "{}".encodeToByteArray()),
+		)
+
+		for ((kind, export) in exports) {
+			for ((variant, archive) in listOf("same format" to sameFormat(export), "new format" to newFormat(export))) {
+				withClue("$kind, $variant") {
+					val destRepo = inMemoryRepo(existing)
+					val destStore = newStore()
+					val oldRoot = destStore.trust(TrustScope.Global, selfSignedDer("OldRoot"), TrustedCertificateType.CA)
+					val oldCa = destStore.trust(p1, selfSignedDer("OldCa"), TrustedCertificateType.CA)
+
+					val error = imports.getValue(kind)(archiveUseCase(destRepo, destStore), archive).shouldBeLeft()
+
+					error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+						LocalizableText.of(MessageKey.CONFIG_ARCHIVE_NEWER_VERSION, "2")
+					error.message shouldBe "Configuration archive was made by a newer version of OmniSign " +
+						"(trust manifest format 2); update OmniSign to import it"
+					destRepo.getCurrentConfig() shouldBe existing
+					trusted(destStore, TrustScope.Global) shouldBe listOf(oldRoot to TrustedCertificateType.CA)
+					trusted(destStore, p1) shouldBe listOf(oldCa to TrustedCertificateType.CA)
+				}
+			}
+		}
+	}
+
+	test("an archive whose trust manifest names no version, as older builds wrote it, imports as one of version 1") {
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val newCa = sourceStore.trust(p1, selfSignedDer("NewCa"), TrustedCertificateType.TSA)
+		val export = archiveUseCase(inMemoryRepo(withP1), sourceStore).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val archive = withManifest(export) { it - "version" }
+		val destRepo = inMemoryRepo(AppConfig())
+		val destStore = newStore()
+
+		archiveUseCase(destRepo, destStore).importApp(archive).shouldBeRight()
+
+		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
+		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
+		trusted(destStore, p1) shouldBe listOf(newCa to TrustedCertificateType.TSA)
 	}
 })
