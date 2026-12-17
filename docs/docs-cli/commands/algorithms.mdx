@@ -26,8 +26,18 @@ omnisign algorithms hash list
 | `SHA3_256`  | SHA-3 family. Not yet universally supported by all TSAs.               |
 | `SHA3_384`  | SHA-3 family.                                                          |
 | `SHA3_512`  | SHA-3 family.                                                          |
-| `WHIRLPOOL` | ISO/IEC 10118-3. Limited TSA and verifier support.                     |
-| `RIPEMD160` | Legacy. Expiring in ETSI recommendations; use only for compatibility.  |
+| `WHIRLPOOL` | ISO/IEC 10118-3. **Expired** since 2020-12-01; see below.              |
+| `RIPEMD160` | Legacy, 160-bit output. **Expired** since 2014-08-01; see below.       |
+
+`WHIRLPOOL` and `RIPEMD160` expired, under ETSI TS 119 312 as the default validation policy of
+DSS 6.5.1 encodes it, before that policy was last updated. The default expiration level, `FAIL`,
+therefore refuses to sign or timestamp with either, and `algorithms hash list` marks both
+`❌ EXPIRED`. Use them only where a verifier needs them, after setting
+[`--algo-expiration-level WARN`](../configuration/overview#config-set), which signs with a
+warning, or moving their dates with an
+[expiration date override](../configuration/overview#expiration-date-overrides). DSS pairs
+`WHIRLPOOL` with no signature algorithm, so no RSA, ECDSA or DSA key signs with it whatever the
+expiration level.
 
 ## `algorithms encryption list`
 
