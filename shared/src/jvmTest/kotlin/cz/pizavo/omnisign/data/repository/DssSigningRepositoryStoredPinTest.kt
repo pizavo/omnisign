@@ -178,7 +178,8 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		coEvery { tokenService.requestPin(card) } returns null
 
 		repository.listAvailableCertificates(promptForLocked = false)
-		repository.signDocument(signingParameters(slotId = 0L)).shouldBeLeft()
+		repository.signDocument(signingParameters(slotId = 0L))
+			.shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
 
 		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "0000") }
 		coVerify(exactly = 1) { tokenService.requestPin(card) }

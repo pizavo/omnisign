@@ -652,9 +652,12 @@ class DssSigningRepository(
 	 * requested, together with its [AbstractSignatureTokenConnection] and the source [TokenType].
 	 *
 	 * When no token yields a matching key, the error is the one the last token that could not be
-	 * opened failed with, such as a PKCS#12 file that refuses its password, so that the user learns
-	 * why instead of being told that no certificate was found. Only when every token tried opened is
-	 * the error that no certificate, or none for the requested alias, was found.
+	 * opened failed with, such as a PKCS#12 file that refuses its password, or
+	 * [SigningError.pinEntryCancelled] for a token whose PIN prompt was cancelled or, as on a server,
+	 * could not be shown, so that the user learns why instead of being told that no certificate was
+	 * found. Only when every token tried opened is the error that no certificate, or none for the
+	 * requested alias, was found. When the tokens cannot be discovered at all, the error is the one
+	 * discovery failed with.
 	 *
 	 * Uses a two-pass strategy to avoid unnecessary PIN prompts:
 	 *
@@ -691,7 +694,7 @@ class DssSigningRepository(
 	): OperationResult<ResolvedKey> {
 		val alias = parameters.certificateAlias
 		val noKey = alias?.let { SigningError.noCertificateFoundForAlias(it) } ?: SigningError.noCertificateFound()
-		val tokens = tokenService.discoverTokens().getOrNull() ?: return noKey.left()
+		val tokens = tokenService.discoverTokens().getOrElse { return it.left() }
 		
 		val presentTokens = tokens
 			.filter { alias == null || alias.endsWith("@${it.id}") }
@@ -715,7 +718,10 @@ class DssSigningRepository(
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
-			val password = tokenService.requestPin(tokenInfo) ?: continue
+			val password = tokenService.requestPin(tokenInfo) ?: run {
+				openFailure = SigningError.pinEntryCancelled(tokenInfo.name)
+				continue
+			}
 			
 			tryResolveFromToken(tokenInfo, password, parameters, passwordIsStored = false)
 				.onLeft { openFailure = it }
