@@ -68,6 +68,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * often a B-LT request whose revocation data could not be fetched — is reported as what it is. A
  * signing tool that overstated a conformance level would be worse than one that declined to state
  * it, and the request alone is not evidence of anything.
+ *
+ * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
+ * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
+ * of the operation.
  */
 class DssSigningRepository(
 	private val tokenService: TokenService,
@@ -268,6 +272,8 @@ class DssSigningRepository(
 					sessionCache.release(borrowedFrom, tokenConnection)
 				}
 			}
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			val url = tsaUrl
 			if (url != null &&
@@ -354,6 +360,8 @@ class DssSigningRepository(
 					).right()
 				}
 			)
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.listCertificatesFailed(details = e.message, cause = e).left()
 		}
@@ -520,6 +528,8 @@ class DssSigningRepository(
 				?: return SigningError.tokenNotFound(tokenId).left()
 			val certsResult = tokenService.loadCertificates(token, null)
 			certsResult.map { certs -> certs.toAvailableCertificateInfoList(token) }
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.unlockTokenFailed(details = e.message, cause = e).left()
 		}
@@ -535,6 +545,8 @@ class DssSigningRepository(
 				"PKCS#12 Password Required",
 			) ?: return SigningError.passwordEntryCancelled().left()
 			keystoreCertificates(file, password)
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.loadCertificatesFromFileFailed(details = e.message, cause = e).left()
 		}
@@ -549,6 +561,8 @@ class DssSigningRepository(
 			val file = File(keystoreFile)
 			if (!file.exists()) return SigningError.fileNotFound(file.path).left()
 			keystoreCertificates(file, keystorePassword?.value ?: "")
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.listCertificatesFailed(details = e.message, cause = e).left()
 		}

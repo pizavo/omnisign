@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -32,6 +33,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1106,6 +1108,69 @@ class DssSigningRepositoryTest : FunSpec({
 			advanceTimeBy(5.minutes)
 			runCurrent()
 			io.mockk.verify(exactly = 1) { cachedToken.close() }
+		}
+	}
+
+	/**
+	 * A repository over [tokens] and [config] instead of this spec's shared mocks, for the specs
+	 * that cancel an operation at one of their calls.
+	 */
+	fun repositoryOver(tokens: TokenService, config: ConfigRepository = configRepository) = DssSigningRepository(
+		tokens, config, credentialStore, dssServiceFactory,
+		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
+		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), logCapture,
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+	)
+
+	/** The cancellation of the calling coroutine, raised where an operation suspends. */
+	fun cancellation() = CancellationException("cancelled")
+
+	test("signDocument passes on a cancellation rather than returning it as a failed signature") {
+		val config = mockk<ConfigRepository> { coEvery { getCurrentConfig() } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(mockk(), config).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled.pdf").readBytes(),
+					inputName = "cancelled.pdf",
+					addTimestamp = false,
+				)
+			)
+		}
+	}
+
+	test("listAvailableCertificates passes on a cancellation rather than returning it as a failed listing") {
+		val tokens = mockk<TokenService> { coEvery { discoverTokens() } throws cancellation() }
+
+		shouldThrow<CancellationException> { repositoryOver(tokens).listAvailableCertificates() }
+	}
+
+	test("unlockToken passes on a cancellation rather than returning it as a failed unlock") {
+		val token = TokenInfo(id = "pkcs11-CANCEL", name = "Card", type = TokenType.PKCS11, requiresPin = true)
+		val tokens = mockk<TokenService> {
+			coEvery { discoverTokens() } returns listOf(token).right()
+			coEvery { probeTokenPresent(token) } returns false
+			coEvery { loadCertificates(token, null) } throws cancellation()
+		}
+		val repository = repositoryOver(tokens)
+		repository.listAvailableCertificates().shouldBeRight()
+
+		shouldThrow<CancellationException> { repository.unlockToken(token.id) }
+	}
+
+	test("loadCertificatesFromFile passes on a cancellation rather than returning it as a failed load") {
+		val tokens = mockk<TokenService> { coEvery { requestPassword(any(), any()) } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(tokens).loadCertificatesFromFile(tmpFile("cancelled-prompt.p12").path)
+		}
+	}
+
+	test("listCertificatesFromKeystore passes on a cancellation rather than returning it as a failed listing") {
+		val tokens = mockk<TokenService> { coEvery { loadCertificatesSilent(any(), any()) } throws cancellation() }
+
+		shouldThrow<CancellationException> {
+			repositoryOver(tokens).listCertificatesFromKeystore(tmpFile("cancelled-listing.p12").path, null)
 		}
 	}
 })
