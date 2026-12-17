@@ -336,6 +336,7 @@ class Pkcs11DiagnosticsService(
 		}
 	}
 
+	/** Whether [osLower], a lower-cased `os.name`, names neither Windows nor macOS, as Linux does. */
 	private fun isLinux(osLower: String): Boolean =
 		!osLower.contains("win") && !osLower.contains("mac")
 
