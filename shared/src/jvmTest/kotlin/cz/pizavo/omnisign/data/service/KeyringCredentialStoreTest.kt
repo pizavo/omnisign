@@ -28,14 +28,15 @@ import io.mockk.unmockkStatic
 import org.slf4j.LoggerFactory
 
 /**
- * Verifies [KeyringCredentialStore]'s in-memory fallback and what it logs about it, and that a
- * password the OS keychain refuses comes back as an error.
+ * Verifies [KeyringCredentialStore]'s in-memory fallback and what it logs about it, that a
+ * password the OS keychain refuses comes back as an error, and that a deletion it refuses is logged.
  *
  * `memoryOnlyStore` makes both keychain backends unavailable, so these tests run the fallback on
- * every OS and never touch the keychain of the machine running them; the refused write is played
- * by a mock standing in for java-keyring. The java-keyring path itself (Windows/macOS) depends on
- * the host and its desktop session and is not unit-testable in isolation; the Linux Secret Service
- * store is tested on its own, against a mock provider, by [FreedesktopSecretServiceStoreTest].
+ * every OS and never touch the keychain of the machine running them; the refused write and the
+ * refused deletion are played by a mock standing in for java-keyring. The java-keyring path itself
+ * (Windows/macOS) depends on the host and its desktop session and is not unit-testable in isolation;
+ * the Linux Secret Service store is tested on its own, against a mock provider, by
+ * [FreedesktopSecretServiceStoreTest].
  */
 class KeyringCredentialStoreTest : FunSpec({
 
@@ -103,6 +104,25 @@ class KeyringCredentialStoreTest : FunSpec({
 
 		error.details shouldBe "Error code 1312"
 		error.cause.shouldBeInstanceOf<PasswordAccessException>()
+	}
+
+	test("warns, with the keychain's reason, rather than throwing, when the OS keychain refuses to delete a password") {
+		val keyring = mockk<Keyring> {
+			every { deletePassword(any(), any()) } throws PasswordAccessException("Error code 5")
+		}
+		mockkStatic(Keyring::class)
+		val store = try {
+			every { Keyring.create() } returns keyring
+			KeyringCredentialStore()
+		} finally {
+			unmockkStatic(Keyring::class)
+		}
+
+		val warnings = eventsLoggedDuring { store.deletePassword("svc", "acct") }.filter { it.level == Level.WARN }
+
+		warnings.single().formattedMessage shouldBe
+			"Failed to delete credential via the OS keychain for service=svc account=acct"
+		warnings.single().throwableProxy.message shouldBe "Error code 5"
 	}
 
 	test("returns null for a password it never stored") {

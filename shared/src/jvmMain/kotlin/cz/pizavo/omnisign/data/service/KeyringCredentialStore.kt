@@ -28,7 +28,8 @@ private val logger = KotlinLogging.logger {}
  * 3. **In-memory map** — last resort; credentials do not survive process restarts.
  *
  * A keychain that refuses to store a password makes [setPassword] return a
- * [ConfigurationError.SaveFailed]; a failed read or delete is treated as a missing entry.
+ * [ConfigurationError.SaveFailed]; a failed read is treated as a missing entry, and a failed delete
+ * is logged as a warning.
  *
  * Falling back to memory is logged at INFO when the store is built, and the first password kept
  * in memory logs a warning. A process that only reads passwords, or never touches the store at
@@ -108,12 +109,22 @@ class KeyringCredentialStore : CredentialStore {
         }
     }
 
+    /**
+     * Remove the password stored for [service] and [account].
+     *
+     * java-keyring reports a keychain that refuses the deletion, such as a Windows `CredDelete` error
+     * or a macOS keychain that denies access, by the same [PasswordAccessException] as an entry that
+     * does not exist. Either is logged as a warning that carries the keychain's own reason, rather than
+     * thrown, so that a password the keychain kept does not go unnoticed.
+     */
     override fun deletePassword(service: String, account: String) {
         when {
             keyring != null -> try {
                 keyring.deletePassword(service, account)
-            } catch (_: PasswordAccessException) {
-                // Entry did not exist; nothing to do.
+            } catch (e: PasswordAccessException) {
+                logger.warn(e) {
+                    "Failed to delete credential via the OS keychain for service=$service account=$account"
+                }
             }
             secretServiceFallback != null -> secretServiceFallback.deletePassword(service, account)
             else -> memoryFallback.remove("$service/$account")
