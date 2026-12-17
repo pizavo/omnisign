@@ -12,16 +12,17 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
  *
  * Left out are [GlobalConfig.customPkcs11Libraries], as `GET /api/v1/config/global` leaves them
  * out; in the global settings and in every profile, the validation settings' paths, as
- * [withoutServerPaths] describes; the trusted-list drafts and the renewal jobs, whose certificate
- * paths, globs and log files name files; and the scheduler's program and log file. The
- * server's `signing.yml` can set none of the last three, which only the desktop app and the CLI
- * keep. Everything else is kept, the certificates the trust store holds travel in the archive
- * beside it, and a timestamp server's password is never written.
+ * [withoutServerPaths] describes, and each global trusted list that a profile replaces with one of
+ * those it leaves out, as [shadowedByServerLocal] explains; the trusted-list drafts and the renewal
+ * jobs, whose certificate paths, globs and log files name files; and the scheduler's program and
+ * log file. The server's `signing.yml` can set none of the last three, which only the desktop app
+ * and the CLI keep. Everything else is kept, the certificates the trust store holds travel in the
+ * archive beside it, and a timestamp server's password is never written.
  */
 fun AppConfig.withoutServerInternals(): AppConfig = copy(
 	global = global.copy(
 		customPkcs11Libraries = emptyList(),
-		validation = global.validation.withoutServerPaths(),
+		validation = global.validation.withoutServerPaths(alsoLeftOut = shadowedByServerLocal()),
 	),
 	profiles = profiles.mapValues { (_, profile) ->
 		profile.copy(validation = profile.validation?.withoutServerPaths())
@@ -32,7 +33,24 @@ fun AppConfig.withoutServerInternals(): AppConfig = copy(
 )
 
 /**
- * These validation settings without the paths on the server's file system.
+ * The names of the trusted lists that a profile reads from a file on the server, as
+ * [isServerLocal] decides.
+ *
+ * A profile's trusted list replaces the global list of the same name. Were only the profile's list
+ * left out, the profile would trust the global list on the machine that imports the export, a list
+ * it did not trust on the server. The global list of each of these names is left out too, so that
+ * the global settings and the profiles that did not replace it trust less than on the server,
+ * never more.
+ */
+private fun AppConfig.shadowedByServerLocal(): Set<String> =
+	profiles.values
+		.flatMap { it.validation?.customTrustedLists.orEmpty() }
+		.filter { it.isServerLocal() }
+		.mapTo(mutableSetOf()) { it.name }
+
+/**
+ * These validation settings without the paths on the server's file system, and without the
+ * trusted lists named in [alsoLeftOut].
  *
  * The custom validation policy's file is left out, while the policy type is kept, so that a
  * configuration that validated under a custom policy fails to validate until a policy file is
@@ -41,9 +59,9 @@ fun AppConfig.withoutServerInternals(): AppConfig = copy(
  * [isServerLocal] decides: without that certificate it would be trusted unchecked. A trusted
  * certificate given by its path is left out too; the archive carries it from the trust store.
  */
-private fun ValidationConfig.withoutServerPaths(): ValidationConfig = copy(
+private fun ValidationConfig.withoutServerPaths(alsoLeftOut: Set<String> = emptySet()): ValidationConfig = copy(
 	customPolicyPath = null,
-	customTrustedLists = customTrustedLists.filterNot { it.isServerLocal() },
+	customTrustedLists = customTrustedLists.filterNot { it.isServerLocal() || it.name in alsoLeftOut },
 	trustedCertificates = trustedCertificates.filter { it.path == null },
 )
 

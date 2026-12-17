@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -18,6 +19,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 
 /**
@@ -139,5 +141,43 @@ class ServerInternalsTest : FunSpec({
 			profiles = mapOf("plain" to ProfileConfig(name = "plain", validation = ValidationConfig())),
 		)
 		plain.withoutServerInternals() shouldBe plain
+	}
+
+	val sharedWeb = CustomTrustedListConfig(name = "shared", source = "https://tl.example.org/shared.xml")
+	val sharedFile = CustomTrustedListConfig(name = "shared", source = "file:///srv/omnisign/shared.xml")
+	val replacedWeb = CustomTrustedListConfig(name = "web", source = "https://tl.example.org/replaced.xml")
+	val shadowing = AppConfig(
+		global = GlobalConfig(validation = ValidationConfig(customTrustedLists = listOf(sharedWeb, webList))),
+		profiles = mapOf(
+			"local" to ProfileConfig(
+				name = "local",
+				validation = ValidationConfig(customTrustedLists = listOf(sharedFile)),
+			),
+			"replacing" to ProfileConfig(
+				name = "replacing",
+				validation = ValidationConfig(customTrustedLists = listOf(replacedWeb)),
+			),
+			"inheriting" to ProfileConfig(name = "inheriting"),
+		),
+	)
+
+	/** The custom trusted lists [config] trusts under the profile [name], or under the global settings alone. */
+	fun trustedLists(config: AppConfig, name: String?): List<CustomTrustedListConfig> =
+		ResolvedConfig.resolve(config.global, name?.let { config.profiles.getValue(it) }, null)
+			.getOrNull().shouldNotBeNull().validation.customTrustedLists
+
+	test("a global trusted list that a profile replaces with one read from a file on the server is left out too") {
+		val exported = shadowing.withoutServerInternals()
+		exported.global.validation.customTrustedLists shouldBe listOf(webList)
+		exported.profiles.getValue("local").validation!!.customTrustedLists.shouldBeEmpty()
+		exported.profiles.getValue("replacing").validation!!.customTrustedLists shouldBe listOf(replacedWeb)
+	}
+
+	test("no profile trusts a list after the export that it did not trust on the server") {
+		val exported = shadowing.withoutServerInternals()
+		(listOf(null) + shadowing.profiles.keys).forEach { name ->
+			trustedLists(shadowing, name).containsAll(trustedLists(exported, name)) shouldBe true
+		}
+		trustedLists(exported, "local") shouldBe listOf(webList)
 	}
 })

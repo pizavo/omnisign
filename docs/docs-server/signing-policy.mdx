@@ -200,7 +200,10 @@ profile per request.
 The web app's **Export**, `GET /api/v1/config/export`, hands this policy out as a ZIP that a desktop
 app can import. It leaves out what only describes the server: `customPkcs11Libraries`, every
 `customPolicyPath`, each `customTrustedLists` entry whose `source` is not an `http` or `https` URL or
-that names a `signingCertPath`, and each `trustedCertificates` entry given by `path`. A
-`policyType: CUSTOM_FILE` is kept without its file, so a desktop app validates under it only once a
-policy file is set there, never under the default policy. The trusted certificates themselves travel
-in the archive, from the trust directory.
+that names a `signingCertPath`, and each `trustedCertificates` entry given by `path`. Where a
+profile's list left out that way replaces a global list of the same name, the global list is left out
+too, so that the profile does not trust the global list on the desktop: the global settings and the
+other profiles then trust less than on the server, never more. A `policyType: CUSTOM_FILE` is kept
+without its file, so a desktop app validates under it only once a policy file is set there, never
+under the default policy. The trusted certificates themselves travel in the archive, from the trust
+directory.
