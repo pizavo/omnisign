@@ -30,6 +30,7 @@ interface Pkcs11Prober {
 	 *
 	 * @param libraryPath Absolute path to the PKCS#11 shared library.
 	 * @param timeoutSeconds Wall-clock kill timeout; only reached when the process hangs.
+	 * @throws java.io.IOException when the system refuses to start the resolved command.
 	 */
 	fun runProbe(
 		libraryPath: String,
@@ -42,6 +43,7 @@ interface Pkcs11Prober {
 	 *
 	 * @param libraryPath Absolute path to the PKCS#11 shared library.
 	 * @param timeoutSeconds Wall-clock kill timeout; only reached when the process hangs.
+	 * @throws java.io.IOException when the system refuses to start the resolved command.
 	 */
 	fun runCertProbe(
 		libraryPath: String,

@@ -430,4 +430,24 @@ class Pkcs11ReportRedactorTest : FunSpec({
 		redacted.rawNoLoginCertificates.single().certificates.map { it.slotId } shouldBe listOf(1L, 1L)
 		redacted.totalElapsedMillis shouldBe 1500L
 	}
+
+	test("hides the values in the reason a probe could not start and in the certificate probe, by their placeholders") {
+		val reason = "java.io.IOException: Cannot run program \"${fixture.home}/.jdks/jbr-25.0.1/bin/java\" " +
+			"for token ${fixture.tokenSerial}"
+		val report = fixture.report.copy(
+			probes = fixture.report.probes.map {
+				it.copy(outcome = ProbeOutcome.Outcome.SPAWN_FAILED, failure = reason, identities = emptyList())
+			},
+		)
+
+		val result = redactor.redact(report)
+		val certificateProbe = result.rawNoLoginCertificates.single().probe.shouldNotBeNull()
+
+		result.probes.single().failure shouldBe
+			"java.io.IOException: Cannot run program \"~/.jdks/jbr-25.0.1/bin/java\" for token [token serial 1]"
+		certificateProbe.name shouldBe result.mergedCandidates.single().name
+		certificateProbe.path shouldBe "/media/[user]/TOKENS/opensc-pkcs11.so"
+		certificateProbe.stderrSnippet shouldBe "warning: reading certificates of token [token 1], serial " +
+			"[token serial 1], cached in ~/.cache/opensc"
+	}
 })

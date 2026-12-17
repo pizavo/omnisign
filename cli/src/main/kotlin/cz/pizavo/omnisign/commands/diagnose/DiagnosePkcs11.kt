@@ -67,6 +67,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendFooter(report.totalElapsedMillis)
 	}
 
+	/** Append the report's title between two separator lines. */
 	private fun StringBuilder.appendHeader() {
 		appendLine(SEPARATOR)
 		appendLine("  PKCS#11 DIAGNOSTIC REPORT")
@@ -84,7 +85,8 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 
 	/**
 	 * Append the Environment section: the operating system, the JVM's bitness, version and home, the classpath size,
-	 * whether native access is enabled, and how long each library probe may take.
+	 * whether native access is enabled and the command line asks for it, whether the JDK's smart-card internals are
+	 * open to OmniSign, and how long each library probe may take.
 	 */
 	private fun StringBuilder.appendEnvironment(env: Pkcs11DiagnosticsReport.Environment) {
 		appendLine()
@@ -95,11 +97,20 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLine("  Java version:             ${env.javaVersion}")
 		appendLine("  java.home:                ${env.javaHome}")
 		appendLine("  classpath length:         ${env.classpathChars} chars")
-		val nativeAccess = if (env.nativeAccessFlagPresent) "yes" else "not detected"
-		appendLine("  --enable-native-access:   $nativeAccess")
+		val nativeAccess = if (env.nativeAccessEnabled) "enabled" else "NOT enabled"
+		appendLine("  native access:            $nativeAccess")
+		val nativeAccessFlag = if (env.nativeAccessFlagPresent) "on the command line" else "not on the command line"
+		appendLine("  --enable-native-access:   $nativeAccessFlag")
+		val smartcardio = if (env.smartcardioOpened) {
+			"open"
+		} else {
+			"NOT open — no recovery from a smart-card service restart"
+		}
+		appendLine("  sun.security.smartcardio: $smartcardio")
 		appendLine("  probe timeout:            ${env.probeTimeoutSeconds} s")
 	}
 
+	/** Append the Candidate sources section: the libraries each discovery layer found, layer by layer. */
 	private fun StringBuilder.appendCandidatesByLayer(layers: Pkcs11DiagnosticsReport.CandidatesByLayer) {
 		appendLine()
 		appendLine("Candidate sources")
@@ -109,6 +120,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendLayer("User-supplied", layers.userSupplied)
 	}
 
+	/** Append the candidates one discovery layer, named [label], found, or `(none)`. */
 	private fun StringBuilder.appendLayer(label: String, items: List<Pkcs11DiagnosticsReport.Candidate>) {
 		appendLine("  $label (${items.size}):")
 		if (items.isEmpty()) {
@@ -118,6 +130,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (candidate in items) appendCandidate(candidate)
 	}
 
+	/** Append the merged candidate list, the libraries discovery probes once duplicates are dropped. */
 	private fun StringBuilder.appendMergedCandidates(merged: List<Pkcs11DiagnosticsReport.Candidate>) {
 		appendLine()
 		appendLine("Merged candidate list (${merged.size} unique after dedup)")
@@ -129,13 +142,15 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (candidate in merged) appendCandidate(candidate)
 	}
 
+	/** Append one candidate library: its name, whether it is a regular file and how large, and its path. */
 	private fun StringBuilder.appendCandidate(candidate: Pkcs11DiagnosticsReport.Candidate) {
-		val existsTag = if (candidate.exists) "✅" else "⚠️  not found"
+		val existsTag = if (candidate.exists) "✅" else "⚠️  not a file"
 		val sizeTag = candidate.sizeBytes?.let { " (${formatSize(it)})" } ?: ""
 		appendLine("    ● ${candidate.name} $existsTag$sizeTag")
 		appendLine("      ${candidate.path}")
 	}
 
+	/** Append what the `p11-kit` and `pkg-config` commands printed, when [truth] holds it, as on Linux. */
 	private fun StringBuilder.appendP11Kit(truth: Pkcs11DiagnosticsReport.P11KitTruth?) {
 		if (truth == null) return
 		appendLine()
@@ -151,6 +166,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		appendIndentedBlock(truth.listTokensOutput, "    ", emptyMessage = "(unavailable)")
 	}
 
+	/** Append each line of [text] after [indent], or [emptyMessage] when [text] is `null` or blank. */
 	private fun StringBuilder.appendIndentedBlock(text: String?, indent: String, emptyMessage: String) {
 		if (text.isNullOrBlank()) {
 			appendLine("$indent$emptyMessage")
@@ -159,6 +175,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		text.lineSequence().forEach { line -> appendLine("$indent$line") }
 	}
 
+	/** Append the PC/SC readers section, one line per reader with its card state. */
 	private fun StringBuilder.appendPcscReaders(readers: List<String>) {
 		appendLine()
 		appendLine("PC/SC readers (${readers.size})")
@@ -170,6 +187,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (name in readers) appendLine("  - $name")
 	}
 
+	/** Append the section of the identity probes, one per merged candidate library. */
 	private fun StringBuilder.appendProbes(probes: List<Pkcs11DiagnosticsReport.ProbeOutcome>) {
 		appendLine()
 		appendLine("Per-candidate subprocess probes (${probes.size})")
@@ -181,30 +199,48 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (probe in probes) appendProbe(probe)
 	}
 
+	/** Append one identity probe: its outcome, its library's path, its output, and the tokens it found. */
 	private fun StringBuilder.appendProbe(probe: Pkcs11DiagnosticsReport.ProbeOutcome) {
+		appendLine("  ● ${probe.name} — ${outcomeSummary(probe)}")
+		appendLine("    ${probe.path}")
+		appendProbeOutput(probe)
+		if (probe.identities.isEmpty()) return
+		appendLine("    identities (${probe.identities.size}):")
+		for (identity in probe.identities) {
+			val slotHex = "0x%X".format(identity.slotId)
+			val label = identity.label.ifBlank { "(blank label)" }
+			appendLine("      - $label / serial ${identity.serialNumber} / slot ${identity.slotId} ($slotHex)")
+		}
+	}
+
+	/**
+	 * Say in a few words what came of [probe], how long it took and the PID of its subprocess, such as
+	 * `✅ SUCCESS in 120 ms (pid 4242)`.
+	 */
+	private fun outcomeSummary(probe: Pkcs11DiagnosticsReport.ProbeOutcome): String {
 		val outcomeTag = when (probe.outcome) {
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS -> "✅ SUCCESS"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.CRASHED -> "💥 CRASHED (exit ${probe.exitCode})"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.TIMED_OUT -> "⏱️  TIMED OUT"
 			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.NO_COMMAND -> "❌ NO COMMAND"
+			Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SPAWN_FAILED -> "❌ COULD NOT START"
 		}
 		val pidTag = probe.pid?.let { " (pid $it)" } ?: ""
-		appendLine("  ● ${probe.name} — $outcomeTag in ${probe.totalMillis} ms$pidTag")
-		appendLine("    ${probe.path}")
+		return "$outcomeTag in ${probe.totalMillis} ms$pidTag"
+	}
+
+	/**
+	 * Append why the subprocess of [probe] could not start and what it wrote to standard error, where it says either.
+	 */
+	private fun StringBuilder.appendProbeOutput(probe: Pkcs11DiagnosticsReport.ProbeOutcome) {
+		probe.failure?.let { appendLine("    reason: $it") }
 		probe.stderrSnippet?.let { stderr ->
 			appendLine("    stderr:")
 			appendIndentedBlock(stderr, "      ", emptyMessage = "")
 		}
-		if (probe.identities.isEmpty()) return
-		appendLine("    identities (${probe.identities.size}):")
-		for (identity in probe.identities) {
-			val slotHex = "0x%X".format(identity.slotId)
-			appendLine(
-				"      - ${identity.label.ifBlank { "(blank label)" }} / serial ${identity.serialNumber} / slot ${identity.slotId} ($slotHex)"
-			)
-		}
 	}
 
+	/** Append the tokens discovery would list, after it has merged those that share a serial number. */
 	private fun StringBuilder.appendTokens(tokens: List<Pkcs11DiagnosticsReport.TokenSummary>) {
 		appendLine()
 		appendLine("Final tokens as discovery would emit them (${tokens.size})")
@@ -241,6 +277,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (result in results) appendNoLoginResult(result)
 	}
 
+	/** Append what the no-login `KeyStore` enumeration of one token listed, or why it could not run. */
 	private fun StringBuilder.appendNoLoginResult(result: Pkcs11DiagnosticsReport.NoLoginEnumeration) {
 		val slotTag = result.slotId?.let { " slot $it (0x%X)".format(it) } ?: " (default slot)"
 		appendLine()
@@ -292,11 +329,18 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		for (scan in scans) appendRawNoLoginScan(scan)
 	}
 
+	/** Append the certificates one library's `--certs` probe read without a PIN, or what came of that probe. */
 	private fun StringBuilder.appendRawNoLoginScan(scan: Pkcs11DiagnosticsReport.RawNoLoginCertScan) {
 		appendLine()
 		appendLine("  ● ${scan.libraryPath}")
-		if (!scan.subprocessSucceeded) {
-			appendLine("    ⚠️  --certs subprocess did not succeed — see the Probes section above")
+		val probe = scan.probe
+		if (probe == null) {
+			appendLine("    ⏭️  not probed — this library's probe in the Probes section above did not succeed")
+			return
+		}
+		if (probe.outcome != Pkcs11DiagnosticsReport.ProbeOutcome.Outcome.SUCCESS) {
+			appendLine("    ⚠️  --certs probe: ${outcomeSummary(probe)}")
+			appendProbeOutput(probe)
 			return
 		}
 		if (scan.certificates.isEmpty()) {
@@ -315,6 +359,7 @@ class DiagnosePkcs11 : CliktCommand(name = "pkcs11"), KoinComponent {
 		}
 	}
 
+	/** Append how long the whole diagnostic run took, between two separator lines. */
 	private fun StringBuilder.appendFooter(totalElapsedMillis: Long) {
 		appendLine()
 		appendLine(SEPARATOR)

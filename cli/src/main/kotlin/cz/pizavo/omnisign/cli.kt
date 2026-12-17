@@ -20,7 +20,6 @@ import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -185,11 +184,13 @@ internal fun exitStatusOf(
  * When the invoked subcommand reads the PKCS#11 tokens (`sign` or `certificates`), a background
  * warmup is launched once the migrations have run, and runs alongside the command:
  * [Pkcs11WarmupService] probes each candidate library in a subprocess, as all PKCS#11 probing is
- * done, fills the shared probe cache with the tokens it finds, and records the libraries that
- * crash. The `MutableStateFlow<Boolean>` registered for it only marks the warmup done, so that a
- * second call returns at once; nothing waits on it. Instead, the warmup brackets its pass with
+ * done, probes once more the libraries whose probe timed out, fills the shared probe cache with
+ * the tokens it finds, and records the libraries that crash. The `MutableStateFlow<Boolean>`
+ * registered for it only marks the warmup done, so that a second call returns at once; nothing
+ * waits on it. Instead, the warmup brackets its pass with
  * [Pkcs11DiscoverySignal.beginDiscovery][cz.pizavo.omnisign.data.service.Pkcs11DiscoverySignal.beginDiscovery]
- * and [endDiscovery][cz.pizavo.omnisign.data.service.Pkcs11DiscoverySignal.endDiscovery], and
+ * and [endDiscovery][cz.pizavo.omnisign.data.service.Pkcs11DiscoverySignal.endDiscovery], opened
+ * by [Pkcs11WarmupService.launchIn] before the command runs, and
  * [DssTokenService.discoverTokens][cz.pizavo.omnisign.data.service.DssTokenService.discoverTokens],
  * through which the command reads the tokens, waits while that signal reports a pass running,
  * then reads the probe cache without starting a discovery of its own.
@@ -243,17 +244,8 @@ fun main(args: Array<String>) {
 
 	if (needsWarmup) {
 		val koin = getKoin()
-		CoroutineScope(Dispatchers.IO).launch {
-			try {
-				val warmupService = koin.get<Pkcs11WarmupService>()
-				val config = koin.get<ConfigRepository>().getCurrentConfig()
-				logger.info { "Launching PKCS#11 background warmup (${config.global.customPkcs11Libraries.size} user lib(s))" }
-				warmupService.warmup(config)
-			} catch (e: Exception) {
-				logger.warn(e) { "PKCS#11 background warmup failed — certificate discovery will use subprocess probing" }
-				koin.get<MutableStateFlow<Boolean>>().value = true
-			}
-		}
+		val configRepository = koin.get<ConfigRepository>()
+		koin.get<Pkcs11WarmupService>().launchIn(CoroutineScope(Dispatchers.IO)) { configRepository.getCurrentConfig() }
 	}
 
 	val exitCode = try {

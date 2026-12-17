@@ -17,13 +17,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
 import java.security.Security
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.smartcardio.ATR
 import javax.smartcardio.Card
 import javax.smartcardio.CardException
@@ -90,12 +94,12 @@ class PcscMonitorServiceTest : FunSpec({
 	}
 
 	test("currentReaders returns empty list when terminals provider returns null") {
-		val service = PcscMonitorService(terminalsProvider = { null })
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { null })
 		service.currentReaders().shouldBeEmpty()
 	}
 
 	test("currentReaders returns empty list when terminals provider throws") {
-		val service = PcscMonitorService(terminalsProvider = { error("pcscd unreachable") })
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { error("pcscd unreachable") })
 		service.currentReaders().shouldBeEmpty()
 	}
 
@@ -170,7 +174,7 @@ class PcscMonitorServiceTest : FunSpec({
 		val terminals = mockk<CardTerminals>()
 		every { terminals.list() } returns listOf(emptyReader, cardReader)
 
-		val service = PcscMonitorService(terminalsProvider = { terminals })
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals })
 
 		val readers = service.currentReaders()
 
@@ -188,7 +192,7 @@ class PcscMonitorServiceTest : FunSpec({
 		val terminals = mockk<CardTerminals>()
 		every { terminals.list() } returns listOf(reader)
 
-		val service = PcscMonitorService(terminalsProvider = { terminals })
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals })
 
 		val readers = service.currentReaders()
 
@@ -487,5 +491,110 @@ class PcscMonitorServiceTest : FunSpec({
 		val events = eventsLoggedDuring { closeOncePolled(service, scope, terminals) }
 
 		events.filter { it.level.isGreaterOrEqual(Level.WARN) }.shouldBeEmpty()
+	}
+
+	/**
+	 * A reader named [name] that holds a card whose ATR it reads through a connection, so that a
+	 * spec can count the connections the monitor makes.
+	 */
+	fun readerWithCard(name: String): CardTerminal {
+		val card = mockk<Card>()
+		every { card.atr } returns ATR(byteArrayOf(0x3B, 0x00))
+		every { card.disconnect(false) } returns Unit
+		return mockk<CardTerminal> {
+			every { this@mockk.name } returns name
+			every { isCardPresent } returns true
+			every { connect("*") } returns card
+		}
+	}
+
+	test("the watcher waits on its readers two seconds at a time by default") {
+		val reader = mockk<CardTerminal>()
+		every { reader.name } returns "Reader 0"
+		every { reader.isCardPresent } returns false
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } returns listOf(reader)
+		every { terminals.waitForChange(any()) } answers {
+			Thread.sleep(10)
+			false
+		}
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+
+		closeOncePolled(service, scope, terminals)
+
+		verify { terminals.waitForChange(2_000L) }
+		verify(exactly = 0) { terminals.waitForChange(neq(2_000L)) }
+	}
+
+	test("the watcher connects to no card on a turn whose readers and cards did not change") {
+		val reader = readerWithCard("Reader 0")
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } returns listOf(reader)
+		every { terminals.waitForChange(any()) } answers {
+			Thread.sleep(10)
+			false
+		}
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+
+		service.events
+		verify(atLeast = 3, timeout = 5_000) { terminals.waitForChange(any()) }
+		closeOncePolled(service, scope, terminals)
+
+		verify(exactly = 1) { reader.connect("*") }
+	}
+
+	test("a turn whose wait reports a change reads the cards again") {
+		val reader = readerWithCard("Reader 0")
+		val terminals = mockk<CardTerminals>()
+		val waits = AtomicInteger()
+		every { terminals.list() } returns listOf(reader)
+		every { terminals.waitForChange(any()) } answers {
+			Thread.sleep(10)
+			waits.incrementAndGet() == 1
+		}
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+
+		service.events
+		verify(atLeast = 3, timeout = 5_000) { terminals.waitForChange(any()) }
+		closeOncePolled(service, scope, terminals)
+
+		verify(exactly = 2) { reader.connect("*") }
+	}
+
+	test("a reader plugged in beside another during a wait that reports no change is reported after it") {
+		val first = mockk<CardTerminal>()
+		every { first.name } returns "Reader 0"
+		every { first.isCardPresent } returns false
+		val second = mockk<CardTerminal>()
+		every { second.name } returns "Reader 1"
+		every { second.isCardPresent } returns false
+		val plugged = AtomicBoolean(false)
+		val terminals = mockk<CardTerminals>()
+		every { terminals.list() } answers { if (plugged.get()) listOf(first, second) else listOf(first) }
+		every { terminals.waitForChange(any()) } answers {
+			Thread.sleep(10)
+			false
+		}
+		val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val collectorScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+		val service = PcscMonitorService(recovery = inertRecovery(), terminalsProvider = { terminals }, scope = scope)
+		val events = CopyOnWriteArrayList<PcscEvent>()
+
+		try {
+			collectorScope.launch { service.events.collect { events += it } }
+			verify(atLeast = 2, timeout = 5_000) { terminals.waitForChange(any()) }
+			plugged.set(true)
+			withTimeout(5_000) {
+				while (PcscEvent.ReaderConnected("Reader 1") !in events) delay(10)
+			}
+			closeOncePolled(service, scope, terminals)
+		} finally {
+			collectorScope.cancel()
+		}
+
+		events.toList() shouldBe listOf(PcscEvent.ReaderConnected("Reader 1"))
 	}
 })

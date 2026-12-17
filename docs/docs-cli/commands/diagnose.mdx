@@ -26,8 +26,11 @@ keystore, and never calls `C_Login` (no PIN is requested).
 
 ### What the report covers
 
-- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, whether
-  `--enable-native-access` is present, and the probe timeout: how long each library probe may
+- **Environment** — OS, JVM bitness, Java version, `java.home`, classpath size, whether native
+  access is enabled, which `java -jar` turns on from the JAR's manifest with no
+  `--enable-native-access` on the command line, whether that option is on the command line, whether
+  the JDK's `sun.security.smartcardio` package is open to OmniSign, without which it cannot recover
+  when the smart-card service restarts, and the probe timeout: how long each library probe may
   take before it is stopped, which `--pkcs11-probe-timeout` of
   [`config set`](../configuration/overview#config-set) sets for discovery and for this report.
 - **Candidate sources** — the PKCS#11 libraries discovery would consider, grouped by layer:
@@ -38,7 +41,8 @@ keystore, and never calls `C_Login` (no PIN is requested).
 - **PC/SC readers** — the card readers the OS reports (empty usually means `pcscd`/winscard is
   unreachable or no reader is connected).
 - **Per-candidate probes** — each library is probed in an isolated subprocess, stopped after the
-  probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`),
+  probe timeout; the report shows the outcome (`SUCCESS` / `CRASHED` / `TIMED OUT` / `NO COMMAND`
+  / `COULD NOT START`, with the reason the system gave for refusing to start the probe),
   wall-clock time, and any token identities found.
 - **Final tokens** — the tokens exactly as discovery would emit them, including whether each
   requires a PIN.
@@ -46,7 +50,9 @@ keystore, and never calls `C_Login` (no PIN is requested).
   twice: through Java's PKCS#11 key store, which lists nothing on a token that requires a login or
   takes its PIN on a reader's PIN pad and reports such a token as not viable, and straight from each
   library in a separate process, which lists the certificates any token shows before a login.
-  Neither sends a PIN, and neither makes a PIN pad ask for one.
+  Neither sends a PIN, and neither makes a PIN pad ask for one. The separate process runs only for a
+  library whose probe above succeeded; when it fails itself, the report shows its own outcome, time,
+  exit code and error output.
 
 ### Using it in a bug report
 
@@ -84,8 +90,9 @@ present but failing to initialize — often a 32-bit/64-bit mismatch or a missin
 A library that is missing entirely usually means it needs registering with
 [`config pkcs11 add`](../configuration/pkcs11) or dropping into the drop directory.
 
-A library whose probe times out when a command starts is left out of that command, so `sign` and
-`certificates list` do not find its tokens. Middleware that was only slow to load, as it can be just
-after the computer starts, is found when you run the command again; for middleware that is always
-slow, raise the timeout with `config set --pkcs11-probe-timeout`.
+A library whose probe times out when a command starts is probed once more after the other
+libraries, and `sign` and `certificates list` wait for that second probe. A library whose second
+probe times out too is left out of that command, so they do not find its tokens. Middleware that was
+only slow to load, as it can be just after the computer starts, is found when you run the command
+again; for middleware that is always slow, raise the timeout with `config set --pkcs11-probe-timeout`.
 :::

@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.Candidate
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.Identity
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.NoLoginEnumeration
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.P11KitTruth
+import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.ProbeOutcome
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.RawNoLoginCertScan
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsReport.TokenSummary
 import java.net.URLDecoder
@@ -79,21 +80,16 @@ class Pkcs11ReportRedactor(
 				userSupplied = layers.userSupplied.map { candidate(it, own, placeholders) },
 			),
 			mergedCandidates = report.mergedCandidates.map { candidate(it, own, placeholders) },
-			probes = report.probes.map { probe ->
-				probe.copy(
-					name = libraryName(probe.name, probe.path, own, placeholders),
-					path = hideFolders(probe.path),
-					identities = probe.identities.map { identity(it, placeholders) },
-				)
-			},
+			probes = report.probes.map { probe(it, own, placeholders) },
 			tokens = report.tokens.map { token(it, placeholders) },
 			noLoginEnumeration = report.noLoginEnumeration.map { noLogin(it, placeholders) },
-			rawNoLoginCertificates = report.rawNoLoginCertificates.map { rawScan(it, placeholders) },
+			rawNoLoginCertificates = report.rawNoLoginCertificates.map { rawScan(it, own, placeholders) },
 		)
 		return structured.copy(
 			p11Kit = report.p11Kit?.let { p11Kit(it, placeholders) },
-			probes = structured.probes.map { probe ->
-				probe.copy(stderrSnippet = probe.stderrSnippet?.let { freeText(it, placeholders) })
+			probes = structured.probes.map { probeOutput(it, placeholders) },
+			rawNoLoginCertificates = structured.rawNoLoginCertificates.map { scan ->
+				scan.copy(probe = scan.probe?.let { probeOutput(it, placeholders) })
 			},
 			noLoginEnumeration = structured.noLoginEnumeration.map { result ->
 				val error = result.error?.let { providerNameHidden(it, result.tokenName) }
@@ -197,10 +193,36 @@ class Pkcs11ReportRedactor(
 	)
 
 	/**
-	 * [scan] with the identifying values of its certificates and the home folder in its library path replaced.
+	 * [probe] with the name the user gave its library, the home folder in its path and the labels and serial numbers
+	 * of the tokens it found replaced; its error output is left to [probeOutput].
 	 */
-	private fun rawScan(scan: RawNoLoginCertScan, placeholders: Placeholders): RawNoLoginCertScan = scan.copy(
+	private fun probe(probe: ProbeOutcome, own: Set<Pair<String, String>>, placeholders: Placeholders): ProbeOutcome =
+		probe.copy(
+			name = libraryName(probe.name, probe.path, own, placeholders),
+			path = hideFolders(probe.path),
+			identities = probe.identities.map { identity(it, placeholders) },
+		)
+
+	/**
+	 * [probe] with the hidden values in its standard error and in the reason it could not start replaced, once the
+	 * structured values have taken their placeholders.
+	 */
+	private fun probeOutput(probe: ProbeOutcome, placeholders: Placeholders): ProbeOutcome = probe.copy(
+		stderrSnippet = probe.stderrSnippet?.let { freeText(it, placeholders) },
+		failure = probe.failure?.let { freeText(it, placeholders) },
+	)
+
+	/**
+	 * [scan] with the identifying values of its certificates, the home folder in its library path and what [probe]
+	 * replaces in its `--certs` probe replaced.
+	 */
+	private fun rawScan(
+		scan: RawNoLoginCertScan,
+		own: Set<Pair<String, String>>,
+		placeholders: Placeholders,
+	): RawNoLoginCertScan = scan.copy(
 		libraryPath = hideFolders(scan.libraryPath),
+		probe = scan.probe?.let { probe(it, own, placeholders) },
 		certificates = scan.certificates.map { certificate ->
 			certificate.copy(
 				subjectDN = placeholders.of(SUBJECT, certificate.subjectDN),

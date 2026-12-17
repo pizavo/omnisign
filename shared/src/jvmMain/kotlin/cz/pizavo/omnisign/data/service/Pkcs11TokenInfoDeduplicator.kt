@@ -23,10 +23,12 @@ class Pkcs11TokenInfoDeduplicator {
 	 *    contribute to the result.  Libraries that probe successfully but expose no inserted
 	 *    token are surfaced only via diagnostics, not as user-visible tokens.
 	 * 2. **Serial number** — the same normalised serial collapses to a single entry; direct
-	 *    libraries are processed before proxy paths so direct paths win.
+	 *    libraries are processed before proxy paths so direct paths win, and among libraries of
+	 *    the same kind the first in [probedCandidates] wins.
 	 *
 	 * @param probedCandidates Triples of `(display name, absolute path, identities)` —
-	 *   one per candidate library, in any order.
+	 *   one per candidate library, in candidate priority order, which decides the library a
+	 *   token two direct libraries report is listed with.
 	 * @return Deduplicated [TokenInfo] list ready to surface to the caller.
 	 */
 	fun buildTokenInfoList(

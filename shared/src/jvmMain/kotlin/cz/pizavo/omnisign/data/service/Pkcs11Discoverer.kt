@@ -164,7 +164,10 @@ class Pkcs11Discoverer(
 	 * candidate enumeration is run, no [discoveryGate] is engaged.  It walks the entries that
 	 * earlier discovery cycles (warmup, [discoverTokens], or [Pkcs11ProbeCache.primeCache])
 	 * populated and runs them through [Pkcs11TokenInfoDeduplicator.buildTokenInfoList] for the same serial-based dedup
-	 * that [discoverTokens] applies.
+	 * that [discoverTokens] applies.  The entries go in the order of the candidate list collected
+	 * last ([Pkcs11CandidateCollector.candidateRank]), the order [discoverTokens] probes in, and a
+	 * library that list does not hold after it, by path; so a token that two libraries report is
+	 * listed with the library [discoverTokens] chose, not with whichever the cache holds first.
 	 *
 	 * Intended for consumers that should never trigger their own discovery cycle — most
 	 * notably [DssTokenService.discoverTokens] for the sign-dialog hot path.  Pair the call
@@ -176,9 +179,9 @@ class Pkcs11Discoverer(
 	 *   [Pkcs11ProbeCache.invalidateProbes] when nothing has refilled the cache yet).
 	 */
 	fun getCachedTokens(): List<TokenInfo> {
-		val probedCandidates = probeCache.cachedProbes().map { (path, identities) ->
-			Triple(candidateCollector.deriveMiddlewareName(path), path, identities)
-		}
+		val probedCandidates = probeCache.cachedProbes().entries
+			.sortedWith(compareBy({ candidateCollector.candidateRank(it.key) }, { it.key }))
+			.map { (path, identities) -> Triple(candidateCollector.deriveMiddlewareName(path), path, identities) }
 		return deduplicator.buildTokenInfoList(probedCandidates)
 	}
 

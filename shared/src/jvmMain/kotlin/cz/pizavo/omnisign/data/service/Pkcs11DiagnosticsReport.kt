@@ -58,8 +58,15 @@ data class Pkcs11DiagnosticsReport(
 	 * @property javaHome Resolved `java.home` directory.
 	 * @property classpathChars Length of `java.class.path` in characters; 0 when unset
 	 *   (a known signal that the subprocess probe must use the native-launcher fallback).
-	 * @property nativeAccessFlagPresent Whether `--enable-native-access=ALL-UNNAMED` was
-	 *   resolved on the command line (heuristic via `RuntimeMXBean.inputArguments`).
+	 * @property nativeAccessEnabled Whether OmniSign's code may call native libraries, as its module
+	 *   reports it, whether the command line's `--enable-native-access` or the JAR manifest's
+	 *   `Enable-Native-Access` attribute, which `java -jar` applies, enabled it.
+	 * @property nativeAccessFlagPresent Whether the JVM's command line, as
+	 *   `RuntimeMXBean.inputArguments` gives it, holds an `--enable-native-access` option.
+	 * @property smartcardioOpened Whether the JDK's `java.smartcardio` module opens its internal
+	 *   `sun.security.smartcardio` package to OmniSign's code, as the command line's `--add-opens`
+	 *   or the JAR manifest's `Add-Opens` attribute does, so that PC/SC recovery can reset a
+	 *   stale smart-card context without a restart.
 	 * @property probeTimeoutSeconds How long, in seconds, each library probe of the report could
 	 *   take before its subprocess was killed: the configured `pkcs11ProbeTimeoutSeconds`,
 	 *   clamped to the range discovery accepts.
@@ -72,7 +79,9 @@ data class Pkcs11DiagnosticsReport(
 		val javaVersion: String,
 		val javaHome: String,
 		val classpathChars: Int,
+		val nativeAccessEnabled: Boolean,
 		val nativeAccessFlagPresent: Boolean,
+		val smartcardioOpened: Boolean,
 		val probeTimeoutSeconds: Long,
 	)
 
@@ -142,12 +151,18 @@ data class Pkcs11DiagnosticsReport(
 	 *   its exit notification, in milliseconds.  Includes JVM cold-start in addition to
 	 *   `C_Initialize` / slot enumeration cost — useful precisely because that is the cost
 	 *   the discovery layer pays today.
-	 * @property pid PID of the spawned subprocess; `null` only for [Outcome.NO_COMMAND].
-	 * @property exitCode Subprocess exit code; `null` for [Outcome.SUCCESS] / [Outcome.TIMED_OUT]
-	 *   / [Outcome.NO_COMMAND].  Values > 128 typically encode a POSIX signal number plus 128.
+	 * @property pid PID of the spawned subprocess; `null` only for [Outcome.NO_COMMAND] and
+	 *   [Outcome.SPAWN_FAILED], where none started.
+	 * @property exitCode Subprocess exit code: `0` for [Outcome.SUCCESS], the code it exited with for
+	 *   [Outcome.CRASHED], `null` for [Outcome.TIMED_OUT] / [Outcome.NO_COMMAND] /
+	 *   [Outcome.SPAWN_FAILED].  Values > 128 typically encode a POSIX signal number plus 128.
 	 * @property stderrSnippet Truncated stderr captured from a crashed subprocess; `null` otherwise.
 	 * @property identities Token identities parsed from the subprocess `stdout` when [outcome]
-	 *   is [Outcome.SUCCESS]; empty otherwise.
+	 *   is [Outcome.SUCCESS]; empty otherwise, and always for the `--certs` probe of a
+	 *   [RawNoLoginCertScan].
+	 * @property failure Why the subprocess could not be started, for [Outcome.SPAWN_FAILED]: the
+	 *   exception the system's refusal raised, such as Windows' `CreateProcess error=206` for a
+	 *   command line too long; `null` otherwise.
 	 */
 	data class ProbeOutcome(
 		val name: String,
@@ -158,6 +173,7 @@ data class Pkcs11DiagnosticsReport(
 		val exitCode: Int?,
 		val stderrSnippet: String?,
 		val identities: List<Identity>,
+		val failure: String? = null,
 	) {
 		/**
 		 * Coarse result of running a [Pkcs11ProbeWorker] subprocess.
@@ -166,8 +182,10 @@ data class Pkcs11DiagnosticsReport(
 		 * - [CRASHED] — non-zero exit, often a SIGSEGV from misbehaving middleware.
 		 * - [TIMED_OUT] — subprocess did not exit within the configured timeout and was killed.
 		 * - [NO_COMMAND] — [Pkcs11Prober] could not resolve a usable probe executable.
+		 * - [SPAWN_FAILED] — the probe command was resolved, but its subprocess could not be
+		 *   started; [failure] says why.
 		 */
-		enum class Outcome { SUCCESS, CRASHED, TIMED_OUT, NO_COMMAND }
+		enum class Outcome { SUCCESS, CRASHED, TIMED_OUT, NO_COMMAND, SPAWN_FAILED }
 	}
 
 	/**
@@ -269,17 +287,18 @@ data class Pkcs11DiagnosticsReport(
 	 * PKCS#11 library.
 	 *
 	 * @property libraryPath Absolute path of the probed PKCS#11 module.
-	 * @property subprocessSucceeded Whether the `--certs` probe subprocess exited cleanly.
-	 *   `false` means it crashed, timed out, or could not be launched (see the Probes
-	 *   section for the reason); [certificates] is then empty for that reason, not because
-	 *   the token has no public certs.
-	 * @property certificates Certificates readable without a PIN.  Empty with
-	 *   [subprocessSucceeded] `true` means the token exposes no public certificate objects
-	 *   (they are private — Route A would not work for this token).
+	 * @property probe What came of the `--certs` probe subprocess, with its timing, exit code,
+	 *   stderr or the reason it could not start; `null` when it was not run, because the
+	 *   library's identity probe in [Pkcs11DiagnosticsReport.probes] did not succeed.  Unless
+	 *   its outcome is [ProbeOutcome.Outcome.SUCCESS], [certificates] is empty for that reason,
+	 *   not because the token has no public certs.
+	 * @property certificates Certificates readable without a PIN.  Empty after a successful
+	 *   [probe] means the token exposes no public certificate objects (they are private —
+	 *   Route A would not work for this token).
 	 */
 	data class RawNoLoginCertScan(
 		val libraryPath: String,
-		val subprocessSucceeded: Boolean,
+		val probe: ProbeOutcome?,
 		val certificates: List<RawNoLoginCert>,
 	)
 

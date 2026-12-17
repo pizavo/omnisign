@@ -566,4 +566,37 @@ class Pkcs11DiscovererTest : FunSpec({
 		cache.invalidateProbes()
 		d.getCachedTokens().shouldBeEmpty()
 	}
+
+	test("getCachedTokens lists a token two libraries report with the library discoverTokens chose") {
+		val libraries = List(3) {
+			File.createTempFile("shared-serial", ".dll").also { it.deleteOnExit() }.absolutePath
+		}
+		val cache = probeCacheOf { path ->
+			listOf(Pkcs11TokenIdentity(label = "Shared", serialNumber = "SN-SHARED", libraryPath = path))
+		}
+		val d = Pkcs11Discoverer(probeCache = cache, candidateCollector = collector())
+		libraries.forEach { cache.probeLibrary(it) }
+		val preferred = libraries.first { it != cache.cachedProbes().keys.first() && it != libraries.min() }
+		val candidateOrder = listOf(preferred) + (libraries - preferred)
+
+		val discovered = d.discoverTokens(userPkcs11Libraries = candidateOrder.map { "Library" to it })
+
+		discovered.single { it.id == "pkcs11-SN-SHARED" }.path shouldBe candidateOrder.first()
+		d.getCachedTokens().single().path shouldBe candidateOrder.first()
+	}
+
+	test("getCachedTokens orders libraries no candidate list holds by path") {
+		val cache = probeCacheOf()
+		val d = Pkcs11Discoverer(probeCache = cache, candidateCollector = collector())
+		val paths = listOf("/opt/e-pkcs11.so", "/opt/d-pkcs11.so", "/opt/b-pkcs11.so")
+		paths.forEach { path ->
+			cache.primeCache(
+				path,
+				listOf(Pkcs11TokenIdentity(label = "Shared", serialNumber = "SN-UNRANKED", libraryPath = path)),
+				cache.generation,
+			)
+		}
+
+		d.getCachedTokens().single().path shouldBe "/opt/b-pkcs11.so"
+	}
 })

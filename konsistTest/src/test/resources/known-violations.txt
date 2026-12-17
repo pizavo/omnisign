@@ -8,20 +8,6 @@
 # Functions without KDoc.
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/ConfigImport.kt ConfigImport.resolveFormat
 function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/profile/ProfileImport.kt ProfileImport.resolveFormat
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendCandidate
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendCandidatesByLayer
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendFooter
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendHeader
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendIndentedBlock
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendLayer
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendMergedCandidates
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendNoLoginResult
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendP11Kit
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendPcscReaders
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendProbe
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendProbes
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendRawNoLoginScan
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/diagnose/DiagnosePkcs11.kt DiagnosePkcs11.appendTokens
 function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt LocalAppLocale.provides
 function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt absoluteGlobExample
 function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globNeedsFilePattern
@@ -43,7 +29,6 @@ function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/use
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.createDssToken
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11DiagnosticsService.kt Pkcs11DiagnosticsService.isLinux
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildSchemeInformation
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildService
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildTrustStatusList

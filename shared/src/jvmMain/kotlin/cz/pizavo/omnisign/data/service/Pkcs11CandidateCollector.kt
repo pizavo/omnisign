@@ -3,12 +3,13 @@ package cz.pizavo.omnisign.data.service
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.Path
 
 /**
  * Enumerates candidate PKCS#11 middleware library paths from every discovery source,
- * deduplicated by absolute path, **without** probing any of them.
+ * deduplicated by the file they name ([libraryKey]), **without** probing any of them.
  *
- * Sources, merged in this order (first wins on path collision):
+ * Sources, merged in this order (first wins when two paths name the same file):
  * 1. OS-native sources ([discoverViaOs]) — PC/SC + Calais on Windows (via
  *    [Pkcs11PcscCalaisResolver]), `security` / `pluginkit` plus the p11-kit proxy on
  *    macOS, and the p11-kit-registered modules via libp11-kit
@@ -58,6 +59,13 @@ class Pkcs11CandidateCollector(
 	private var generation = 0L
 
 	/**
+	 * The index of each path in the candidate list [collectCandidates] returned last, from
+	 * [candidateCache] or collected anew, which [candidateRank] reads.
+	 */
+	@Volatile
+	private var latestRanks: Map<String, Int> = emptyMap()
+
+	/**
 	 * Composite cache key reflecting the inputs that determine the candidate list.
 	 *
 	 * @property dropDirPath Absolute path of the app-data drop directory, or `null` when none.
@@ -92,7 +100,9 @@ class Pkcs11CandidateCollector(
 	 * Enumerate all unique candidate PKCS#11 library paths without probing them.
 	 *
 	 * This is the discovery-only first phase: OS-native sources, the app-data drop directory,
-	 * and user-supplied libraries are merged and deduplicated by absolute path.  No
+	 * and user-supplied libraries are merged and deduplicated by the file they name, so that a
+	 * library two sources spell differently, through a symbolic link, `..` or, on Windows,
+	 * another case, is probed once rather than by two subprocesses at the same time.  No
 	 * subprocess is spawned (other than the OS-discovery sub-helpers' own spawns, which are
 	 * themselves rate-limited and gated on prerequisites) and no PKCS#11 function is called.
 	 *
@@ -111,7 +121,8 @@ class Pkcs11CandidateCollector(
 	 *   added to the candidate list without any config change.
 	 * @param userPkcs11Libraries Additional `(display name, path)` pairs supplied by the user.
 	 *   Only entries whose file exists on disk are included.
-	 * @return Deduplicated list of `(display name, absolute path)` pairs.
+	 * @return Deduplicated list of `(display name, path)` pairs, each library spelled as the
+	 *   source that named it first spells it.
 	 */
 	fun collectCandidates(
 		appDataPkcs11Dir: File? = null,
@@ -123,7 +134,7 @@ class Pkcs11CandidateCollector(
 		)
 		candidateCache[cacheKey]?.let {
 			logger.debug { "Candidate cache hit (${it.size} entry(-ies))" }
-			return it
+			return it.alsoRanked()
 		}
 		val collectedIn = generation
 		val os = System.getProperty("os.name").lowercase()
@@ -132,7 +143,26 @@ class Pkcs11CandidateCollector(
 		synchronized(lock) {
 			if (generation == collectedIn) candidateCache[cacheKey] = candidates
 		}
-		return candidates
+		return candidates.alsoRanked()
+	}
+
+	/**
+	 * Where [path] stood in the candidate list [collectCandidates] returned last: its index, or
+	 * [Int.MAX_VALUE] for a path that list does not hold.
+	 *
+	 * [Pkcs11Discoverer.getCachedTokens] orders the cached probes by it, as
+	 * [Pkcs11Discoverer.discoverTokens] orders them by the candidate list itself, so that a token
+	 * two libraries report is listed with the same library either way.
+	 *
+	 * @param path The library path, as the candidate list spells it.
+	 */
+	internal fun candidateRank(path: String): Int = latestRanks[path] ?: Int.MAX_VALUE
+
+	/**
+	 * Record this candidate list's order as the one [candidateRank] reads, and return the list.
+	 */
+	private fun List<Pair<String, String>>.alsoRanked(): List<Pair<String, String>> = also { candidates ->
+		latestRanks = candidates.withIndex().associate { (index, candidate) -> candidate.second to index }
 	}
 
 	/**
@@ -152,8 +182,7 @@ class Pkcs11CandidateCollector(
 
 		fun merge(candidates: List<Pair<String, String>>) {
 			for ((name, path) in candidates) {
-				val key = File(path).absolutePath
-				seen.putIfAbsent(key, name to path)
+				seen.putIfAbsent(libraryKey(path, os), name to path)
 			}
 		}
 
@@ -170,6 +199,20 @@ class Pkcs11CandidateCollector(
 
 		return seen.values.filterNot { (_, path) -> isSpyLibrary(File(path).name) }
 	}
+
+	/**
+	 * The key that every spelling of the library at [path] shares, by which the candidate list
+	 * is deduplicated: its real path, with symbolic links, `.` and `..` resolved and, on
+	 * Windows, each name in the case the file system stores; or, for a path that cannot be
+	 * resolved, such as one to a missing file, its absolute path, lower-cased where [os] is
+	 * Windows, whose file names ignore case.
+	 *
+	 * @param path The library path as a discovery source spells it.
+	 * @param os The lower-cased operating system name.
+	 */
+	internal fun libraryKey(path: String, os: String): String =
+		runCatching { Path(path).toRealPath().toString() }
+			.getOrElse { File(path).absolutePath.let { if (os.contains("win")) it.lowercase() else it } }
 
 	/**
 	 * Query OS-native sources for PKCS#11 middleware.
