@@ -2545,6 +2545,133 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    /** Have the archive find a PDF in [dir] due for a re-timestamp that fails, so that every run is unsuccessful. */
+    fun failingIn(dir: File) {
+        val file = File(dir, "bad.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } returns
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("tsa down")).left()
+    }
+
+    test("a setup no run of which has succeeded raises the staleness alert once its first run is past the threshold") {
+        val dir = subDir("stale-never")
+        failingIn(dir)
+        val firstRun = Clock.System.now() - 20.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Clock.System.now() - 1.days,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 20,
+            firstRunAt = firstRun,
+        )
+
+        val result = renewIn(dir)
+
+        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 20
+        verify { runRecordStore.save(match { it.firstRunAt == firstRun && it.lastStaleNotifiedAt != null }) }
+    }
+
+    test("a record from a version without the first run starts the clock at the next run and raises no alert then") {
+        val dir = subDir("stale-upgrade")
+        failingIn(dir)
+        val store = FileRenewalRunRecordStore(File(tmpDir, "stale-upgrade.json").toPath())
+        File(tmpDir, "stale-upgrade.json").writeText(
+            """
+            {
+                "lastRunAt": "1970-01-12T13:46:40Z",
+                "outcome": "COMPLETED_WITH_ERRORS",
+                "errors": 1,
+                "failuresSinceSuccess": 30
+            }
+            """.trimIndent()
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig.copy(renewalJobs = mapOf("j" to job))
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)
+
+        val before = Clock.System.now()
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        val firstRun = store.load().shouldNotBeNull().firstRunAt.shouldNotBeNull()
+        firstRun shouldBeGreaterThanOrEqualTo before
+
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
+    }
+
+    test("a run marks a record from a version without the first run with both its start and the first run") {
+        val dir = subDir("stale-upgrade-mark")
+        failingIn(dir)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = Instant.fromEpochSeconds(1_000_000),
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+        )
+        val before = Clock.System.now()
+
+        renewIn(dir)
+
+        verify {
+            runRecordStore.save(
+                match { it.runStartedAt != null && it.firstRunAt?.let { first -> first >= before } == true }
+            )
+        }
+    }
+
+    test("a success resets the clock of a setup that had never succeeded, keeping its first run") {
+        val dir = subDir("stale-first-success")
+        dueForRenewal(File(dir, "ok.pdf").also { it.writeText("ORIGINAL") })
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+            firstRunAt = longAgo,
+            lastStaleNotifiedAt = longAgo,
+        )
+
+        val result = renewIn(dir)
+
+        result.stalenessAlert.shouldBeNull()
+        verify {
+            runRecordStore.save(
+                match {
+                    it.lastSuccessAt != null && it.failuresSinceSuccess == 0 &&
+                        it.lastStaleNotifiedAt == null && it.firstRunAt == longAgo
+                }
+            )
+        }
+    }
+
+    test("a run skipped for a held lock measures a setup that has never succeeded from its first run") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            firstRunAt = longAgo,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        uc().shouldNotBeNull().stalenessAlert.shouldNotBeNull()
+        verify { runRecordStore.save(match { it.lastStaleNotifiedAt != null && it.firstRunAt == longAgo }) }
+    }
+
+    test("a run skipped for a held lock starts no clock on a record without the first run") {
+        val longAgo = Instant.fromEpochSeconds(1_000_000)
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = longAgo,
+            outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+            failuresSinceSuccess = 30,
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val uc = RenewBatchUseCase(checkRenewal, extend, configRepository, busyLock, runRecordStore)
+
+        uc().shouldNotBeNull().stalenessAlert.shouldBeNull()
+        verify(exactly = 0) { runRecordStore.save(any()) }
+    }
+
     test("raises a staleness alert when a held lock has blocked renewal past the threshold") {
         val longAgo = Instant.fromEpochSeconds(1_000_000)
         every { runRecordStore.load() } returns RenewalRunRecord(

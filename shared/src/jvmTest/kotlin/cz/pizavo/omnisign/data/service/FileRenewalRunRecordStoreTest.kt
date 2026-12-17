@@ -39,6 +39,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 			errorDetails = listOf(RenewalRunError(path = "/docs/a.pdf", message = "tsa down")),
 			warnings = listOf("weak digest algorithm"),
 			lastSuccessAt = Instant.fromEpochSeconds(1_600_000_000),
+			firstRunAt = Instant.fromEpochSeconds(1_500_000_000),
 			failuresSinceSuccess = 1,
 		)
 
@@ -47,7 +48,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		store.load() shouldBe record
 	}
 
-	test("a record written before the interrupted-run fields existed still loads") {
+	test("a record written before the interrupted-run fields and the first run existed still loads") {
 		val file = tempdir().resolve("last-renewal.json").toPath()
 		file.writeText(
 			"""
@@ -76,6 +77,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		record.failuresSinceSuccess shouldBe 1
 		record.runStartedAt.shouldBeNull()
 		record.consecutiveInterruptions shouldBe 0
+		record.firstRunAt.shouldBeNull()
 	}
 
 	test("a record carrying an unknown field from a newer version still loads") {

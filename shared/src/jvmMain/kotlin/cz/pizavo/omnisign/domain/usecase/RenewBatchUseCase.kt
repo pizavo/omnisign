@@ -303,10 +303,12 @@ class RenewBatchUseCase(
      * is known about how far it got, and it adds one to the failures since the last success. That
      * count is what eventually lets the staleness alert fire on a machine interrupted every night.
      *
-     * Three fields are carried forward: [RenewalRunRecord.lastSuccessAt] is the staleness clock,
+     * Four fields are carried forward: [RenewalRunRecord.lastSuccessAt] is the staleness clock,
+     * [RenewalRunRecord.firstRunAt] the clock while no run has succeeded,
      * [RenewalRunRecord.unrecoverablePaths] keeps already-reported terminal documents from being
      * announced again, and [RenewalRunRecord.lastStaleNotifiedAt] keeps the alert from re-firing
-     * inside its window.
+     * inside its window. A record without [RenewalRunRecord.firstRunAt], new or written by an earlier
+     * version, gets it here, so that clock starts with this run.
      *
      * Once [INTERRUPTION_ALERT_THRESHOLD] runs in a row have died, [alertSink] is told here and not
      * through the returned result, because a run that is about to be killed never returns one. The
@@ -326,13 +328,15 @@ class RenewBatchUseCase(
                     RenewalRunRecord(
                         lastRunAt = now,
                         outcome = RenewalRunOutcome.INTERRUPTED,
+                        firstRunAt = now,
                         runStartedAt = now,
                     )
                 )
                 return
             }
+            val firstRunAt = previous.firstRunAt ?: now
             if (deadRunStartedAt == null) {
-                runRecordStore.save(previous.copy(runStartedAt = now))
+                runRecordStore.save(previous.copy(firstRunAt = firstRunAt, runStartedAt = now))
                 return
             }
             val streak = previous.consecutiveInterruptions + 1
@@ -353,6 +357,7 @@ class RenewBatchUseCase(
                     errorDetails = emptyList(),
                     warnings = emptyList(),
                     jobs = emptyList(),
+                    firstRunAt = firstRunAt,
                     failuresSinceSuccess = previous.failuresSinceSuccess + 1,
                     runStartedAt = now,
                     consecutiveInterruptions = streak,
@@ -392,11 +397,16 @@ class RenewBatchUseCase(
      * configuration failure reported separately — and renewal has now gone
      * [SchedulerConfig.stalenessThresholdDays] without a success, a [StalenessAlert] is returned (via
      * [decideStaleness]) and [RenewalRunRecord.lastStaleNotifiedAt] is stamped so the alert re-fires
-     * at most once per threshold window. Staleness is wall-clock time since [RenewalRunRecord.lastSuccessAt] —
-     * including time the machine was off, since the renewal buffer expires in real time — yet a
-     * powered-off machine never trips it, because staleness is only evaluated when a run actually
+     * at most once per threshold window. Staleness is wall-clock time since
+     * [RenewalRunRecord.lastSuccessAt], or since [RenewalRunRecord.firstRunAt] while no run has
+     * succeeded — including time the machine was off, since the renewal buffer expires in real time —
+     * yet a powered-off machine never trips it, because staleness is only evaluated when a run actually
      * executes and a successful run of every job resets the clock. Lock-skipped runs evaluate it too,
      * via [recordSkippedRun].
+     *
+     * The record keeps the previous [RenewalRunRecord.firstRunAt], or takes the current time when the
+     * previous record lacks one, as [markRunStarted] normally has set it already. A run that could not
+     * take the lock is recorded as a failed run and so may set it; a dry run never reaches this point.
      *
      * @param run The run to record.
      * @param emitStaleness Whether to evaluate and return the staleness alert for this run.
@@ -415,9 +425,10 @@ class RenewBatchUseCase(
             val succeeded = outcome == RenewalRunOutcome.SUCCESS
             val advances = succeeded && !run.partial
             val lastSuccessAt = if (advances) now else previous?.lastSuccessAt
+            val firstRunAt = previous?.firstRunAt ?: now
             val previousNotifiedAt = previous?.lastStaleNotifiedAt
             val staleAlert = if (!advances && emitStaleness) {
-                decideStaleness(now, lastSuccessAt, previousNotifiedAt)
+                decideStaleness(now, lastSuccessAt ?: firstRunAt, previousNotifiedAt)
             } else {
                 null
             }
@@ -463,6 +474,7 @@ class RenewBatchUseCase(
                     warnings = warnings,
                     jobs = jobs,
                     lastSuccessAt = lastSuccessAt,
+                    firstRunAt = firstRunAt,
                     failuresSinceSuccess = failuresSinceSuccess,
                     lastStaleNotifiedAt = nextNotifiedAt,
                     runStartedAt = null,
@@ -479,9 +491,10 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Decide whether renewal is now stale enough to warn, given when it [lastSuccessAt] last succeeded
-     * (or `null` if it never has) and when the staleness alert was last raised ([previousNotifiedAt]).
-     * Staleness is wall-clock time since the last success, so a long absence counts toward it. Reads
+     * Decide whether renewal is now stale enough to warn, given the instant its clock runs from
+     * ([since]: the last success, or the first run while no run has succeeded; `null` when neither is
+     * known, which never warns) and when the staleness alert was last raised ([previousNotifiedAt]).
+     * Staleness is wall-clock time since [since], so a long absence counts toward it. Reads
      * the live [SchedulerConfig.stalenessNotificationEnabled] / [SchedulerConfig.stalenessThresholdDays];
      * a config-read failure falls back to defaults so bookkeeping never breaks a run, while a
      * [CancellationException] is re-thrown, as cancelling the run is no failure to read past.
@@ -491,10 +504,10 @@ class RenewBatchUseCase(
      */
     private suspend fun decideStaleness(
         now: Instant,
-        lastSuccessAt: Instant?,
+        since: Instant?,
         previousNotifiedAt: Instant?,
     ): StalenessAlert? {
-        if (lastSuccessAt == null) return null
+        if (since == null) return null
         val scheduler = try {
             configRepository.getCurrentConfig().schedulerConfig
         } catch (e: CancellationException) {
@@ -503,14 +516,14 @@ class RenewBatchUseCase(
             SchedulerConfig()
         }
         val thresholdDays = scheduler.stalenessThresholdDays
-        val sinceSuccess = now - lastSuccessAt
+        val elapsed = now - since
         val staleEnough = scheduler.stalenessNotificationEnabled &&
             thresholdDays >= 1 &&
-            sinceSuccess >= thresholdDays.days
+            elapsed >= thresholdDays.days
         val notifiedRecently = previousNotifiedAt != null &&
             now - previousNotifiedAt < thresholdDays.days
         return if (staleEnough && !notifiedRecently) {
-            StalenessAlert(daysWithoutSuccess = sinceSuccess.inWholeDays.toInt())
+            StalenessAlert(daysWithoutSuccess = elapsed.inWholeDays.toInt())
         } else {
             null
         }
@@ -519,12 +532,14 @@ class RenewBatchUseCase(
     /**
      * Evaluate staleness for a scheduled run that was skipped because another run already held the
      * lock, so a lock that stays held is surfaced rather than silently swallowed. Measures wall-clock
-     * time since [RenewalRunRecord.lastSuccessAt] just like a completed run; when that now exceeds
+     * time since [RenewalRunRecord.lastSuccessAt], or since [RenewalRunRecord.firstRunAt] while there is
+     * none, just like a completed run; when that now exceeds
      * [SchedulerConfig.stalenessThresholdDays] it returns a [StalenessAlert] and stamps
      * [RenewalRunRecord.lastStaleNotifiedAt] (the only field a skip ever writes, leaving the recorded
-     * last-run status untouched). With no prior record there is nothing to measure against, so it does
-     * nothing. A persistence failure is logged and otherwise ignored, so a skipped run can never break;
-     * a [CancellationException] is re-thrown.
+     * last-run status untouched). It never sets [RenewalRunRecord.firstRunAt], as a skip runs nothing
+     * and the run holding the lock sets it. With no prior record, or one that holds neither instant,
+     * there is nothing to measure against, so it does nothing. A persistence failure is logged and
+     * otherwise ignored, so a skipped run can never break; a [CancellationException] is re-thrown.
      *
      * @return A [StalenessAlert] when renewal has now gone too long without a success, otherwise `null`.
      */
@@ -532,7 +547,11 @@ class RenewBatchUseCase(
         return try {
             val previous = runRecordStore.load() ?: return null
             val now = Clock.System.now()
-            val staleAlert = decideStaleness(now, previous.lastSuccessAt, previous.lastStaleNotifiedAt)
+            val staleAlert = decideStaleness(
+                now,
+                previous.lastSuccessAt ?: previous.firstRunAt,
+                previous.lastStaleNotifiedAt,
+            )
             if (staleAlert != null) {
                 runRecordStore.save(previous.copy(lastStaleNotifiedAt = now))
             }
