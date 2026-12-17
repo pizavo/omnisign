@@ -174,7 +174,7 @@ class ConflatedProbeGate<T> {
 							"notifying ${accumulatedWaiters.size} waiter(s) with non-cancellation wrapper"
 				}
 				val wrapper = LeaderCancelledException(
-					"Discovery leader was cancelled — retry by reopening the dialog", e,
+					"Discovery leader was cancelled — retry with a rescan", e,
 				)
 				accumulatedWaiters.forEach { it.completeExceptionally(wrapper) }
 			} else {
