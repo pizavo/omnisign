@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.lang.foreign.FunctionDescriptor
 import java.lang.foreign.Linker
@@ -15,10 +16,16 @@ import java.nio.charset.CharacterCodingException
 import java.nio.file.AccessDeniedException
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.io.path.Path
 import kotlin.io.path.getAttribute
 import kotlin.io.path.inputStream
 import kotlin.jvm.optionals.getOrNull
+
+private val logger = KotlinLogging.logger {}
+
+/** The secret files whose access control list this process has warned of, so that it warns of each once. */
+private val filesWarnedOfAcl: MutableSet<Path> = ConcurrentHashMap.newKeySet()
 
 /**
  * Takes a secret from a file, but only from a file that is a safe place to keep one.
@@ -38,13 +45,22 @@ import kotlin.jvm.optionals.getOrNull
  * written with `echo` holds the secret it was given. Each refusal names the file and how to fix
  * it, and none contains the secret.
  *
+ * The mode bits do not show an extended access control list, which can give other users access
+ * all the same. A file the reader takes that carries one is still read, as operators share a
+ * root-owned secret with a service account that way, but the reader logs a warning that names the
+ * file and how to see the list, once for each file in a process. When it cannot tell whether a file
+ * carries one, it logs that at debug level and reads the file as it would otherwise.
+ *
  * @param probe Reads the [SecretFileFacts] of a file; replaced in tests.
  * @param effectiveUid Returns the id of the user this process runs as, or `null` when that cannot
  *   be told; replaced in tests.
+ * @param aclProbe Tells whether a file carries an extended access control list, throwing when it
+ *   cannot tell; replaced in tests.
  */
 class SecretFileReader(
 	private val probe: (Path) -> SecretFileFacts = SecretFileFacts::of,
 	private val effectiveUid: () -> Long? = ::currentEffectiveUid,
+	private val aclProbe: (Path) -> Boolean = { hasExtendedAcl(it) },
 ) {
 
 	/**
@@ -92,7 +108,31 @@ class SecretFileReader(
 			else -> text
 		}
 		if (secret.isBlank()) return refused("$subject is empty.").left()
+		warnOfAcl(realPath, subject)
 		return secret.sensitive().right()
+	}
+
+	/**
+	 * Warn that the file at [realPath], which the reader takes a secret from, carries an extended access
+	 * control list, unless this process has already warned of that file. A failure to tell is logged at
+	 * debug level only, so that it never stops the read.
+	 *
+	 * @param subject How the warning refers to the file.
+	 */
+	private fun warnOfAcl(realPath: Path, subject: String) {
+		val hasAcl = try {
+			aclProbe(realPath)
+		} catch (e: Exception) {
+			logger.debug(e) { "$subject was read without telling whether it carries an access control list" }
+			return
+		}
+		if (hasAcl && filesWarnedOfAcl.add(realPath)) {
+			logger.warn {
+				"$subject carries an access control list (ACL), which can give other users access to the secret " +
+					"that its mode bits do not show. See whom it lets in with getfacl '$realPath' on Linux or " +
+					"ls -le '$realPath' on macOS, and remove it unless they should read the secret."
+			}
+		}
 	}
 
 	/**

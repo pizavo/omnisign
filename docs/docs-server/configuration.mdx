@@ -102,6 +102,12 @@ A secret file is read only when all of these hold:
 Otherwise the server does not start and says what to change, such as `chmod 600 <file>`. One line
 break at the end of the file is dropped, and an empty file is refused.
 
+The mode bits do not show an access control list (ACL), which can let other users read a file all
+the same. A secret file that carries one is still read, but the server logs a warning that names
+it, once for each file while it runs. See whom the ACL lets in with `getfacl <file>` on Linux or
+`ls -le <file>` on macOS, and remove it with `setfacl -b <file>` or `chmod -N <file>` unless they
+should read the secret.
+
 Set each secret in one place only. When more than one of the variable, the `_FILE` variable and the
 systemd credential is set, the server does not start instead of choosing one; an empty variable does
 not count. Windows takes only the variable, because there the owner of a file and who may read it
