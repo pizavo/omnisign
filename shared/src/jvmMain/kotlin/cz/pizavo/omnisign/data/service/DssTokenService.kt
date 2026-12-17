@@ -18,6 +18,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
@@ -25,6 +27,7 @@ import org.bouncycastle.asn1.DEROctetString
 import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -69,6 +72,12 @@ class DssTokenService(
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
+
+	/**
+	 * One lock per token id, held while [loadCertificatesUnlocking] looks for an unlocked session of
+	 * the token and, when it holds none, unlocks the token.
+	 */
+	private val unlockLocks = ConcurrentHashMap<String, Mutex>()
 
 	override suspend fun getDiagnosticSnapshot(): Pkcs11DiagnosticSnapshot {
 		val readers = pcscMonitorService?.currentReaders()?.map { reader ->
@@ -254,12 +263,18 @@ class DssTokenService(
 	 * [listCertificatesNoLogin]) is deliberately *not* routed through this path, so background
 	 * listing never opens a session: [listCertificatesNoLogin] lists the certificates of one only
 	 * while it is already open.
+	 *
+	 * The unlocks of one token take turns ([unlockLocks]), so that a second unlock that arrives
+	 * while the first still logs in, as on a PIN pad, waits for it and is then served from its
+	 * session. Opening a second session instead would replace the first in the cache, which closes
+	 * it, and closing any session logs the token out for every session this process holds with it,
+	 * the one kept included.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
 		password: String?,
-	): OperationResult<List<CertificateEntry>> {
-		return try {
+	): OperationResult<List<CertificateEntry>> = unlockLocks.computeIfAbsent(tokenInfo.id) { Mutex() }.withLock {
+		try {
 			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
 		} catch (e: Exception) {
@@ -298,11 +313,16 @@ class DssTokenService(
 	 * Load certificates without prompting for credentials.
 	 * Returns an error immediately when the token requires a PIN and none is supplied.
 	 * Prefer this during passive discovery to avoid blocking on user input.
+	 *
+	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
+	 * ([unlockedCertificates]) rather than opened again, as closing the connection opened for the
+	 * listing would log the token out, and the session kept for its signatures with it.
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
 		password: String?,
-	): OperationResult<List<CertificateEntry>> = loadCertificatesInternal(tokenInfo, password)
+	): OperationResult<List<CertificateEntry>> =
+		unlockedCertificates(tokenInfo)?.right() ?: loadCertificatesInternal(tokenInfo, password)
 
 	/**
 	 * Enumerate a PKCS#11 token's public certificate objects without `C_Login`, along with the

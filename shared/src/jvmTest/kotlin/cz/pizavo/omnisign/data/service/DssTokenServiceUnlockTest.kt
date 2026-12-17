@@ -15,6 +15,10 @@ import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -23,6 +27,9 @@ import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
@@ -30,8 +37,11 @@ import kotlin.time.Duration.Companion.days
  * Verifies how [DssTokenService] unlocks a PKCS#11 token: it reads the token's keys in one login with the PIN, holds
  * the logged-in session in the [Pkcs11SessionCache], lists the token again from that session without asking for a
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
- * is held for it. The token is a MockK [AbstractSignatureTokenConnection] that the service opens through its token
- * factory, which hands the test the PIN protection the service logs in with.
+ * is held for it. While a session is held, no other connection to the token is opened, as closing one would log the
+ * token out for the held session too: a listing without prompting reads the session, and a second unlock that
+ * arrives while the first one still logs in waits for it and is served from its session. The token is a MockK
+ * [AbstractSignatureTokenConnection] that the service opens through its token factory, which hands the test the PIN
+ * protection the service logs in with.
  */
 class DssTokenServiceUnlockTest : FunSpec({
 
@@ -116,6 +126,64 @@ class DssTokenServiceUnlockTest : FunSpec({
 		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
 		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
 		protections.size shouldBe 1
+	}
+
+	test("an unlocked token is listed without prompting from its session, and no other connection to it is opened") {
+		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val key = keyOf("Card Holder")
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
+		val cache = Pkcs11SessionCache()
+		val service = service(token, cache, protections)
+
+		service.loadCertificates(card, "1234").shouldBeRight()
+		val listed = service.loadCertificatesSilent(card, "1234").shouldBeRight()
+
+		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
+		protections.size shouldBe 1
+		verify(exactly = 0) { token.close() }
+		cache.get(card.id)?.token shouldBe token
+	}
+
+	test("a second unlock of a token waits for the first one's login and is served from its session") {
+		val key = keyOf("Card Holder")
+		val first = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
+		val second = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
+		val firstLoggingIn = CountDownLatch(1)
+		val firstMayFinish = CountDownLatch(1)
+		val secondOpened = CountDownLatch(1)
+		val opened = AtomicInteger()
+		val cache = Pkcs11SessionCache()
+		val service = DssTokenService(
+			mockk<PasswordCallback>(),
+			sessionCache = cache,
+			openPkcs11Token = { _, _ ->
+				if (opened.incrementAndGet() == 1) {
+					firstLoggingIn.countDown()
+					firstMayFinish.await()
+					first
+				} else {
+					secondOpened.countDown()
+					second
+				}
+			},
+		)
+
+		val listings = try {
+			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			withContext(Dispatchers.IO) { firstLoggingIn.await(5, TimeUnit.SECONDS) } shouldBe true
+			val secondUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			withContext(Dispatchers.IO) { secondOpened.await(1, TimeUnit.SECONDS) } shouldBe false
+			firstMayFinish.countDown()
+			listOf(firstUnlock, secondUnlock).awaitAll()
+		} finally {
+			firstMayFinish.countDown()
+		}
+
+		val alias = pkcs11CertAlias(key.certificate.certificate, card)
+		listings.map { listing -> listing.shouldBeRight().map { it.alias } } shouldBe List(2) { listOf(alias) }
+		opened.get() shouldBe 1
+		verify(exactly = 0) { first.close() }
+		cache.get(card.id)?.token shouldBe first
 	}
 
 	test("a token that refuses the PIN is closed, holds no session, and its PIN is wiped") {
