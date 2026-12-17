@@ -8,13 +8,21 @@ List supported cryptographic algorithms with metadata.
 
 ## `algorithms hash list`
 
-Lists all supported hash algorithms with their ETSI TS 119 312 expiration dates and usage notes.
+Lists all supported hash algorithms with their expiration dates and usage notes.
 The algorithm name shown here is the value accepted by `--hash-algorithm` and
 [`--timestamp-hash-algorithm`](../configuration/overview#timestamp-hash-algorithm) throughout the CLI.
 
 ```bash
 omnisign algorithms hash list
+omnisign algorithms hash list --profile archive
 ```
+
+Each date is the one signing and validation hold the algorithm to: the ETSI TS 119 312 date of the
+default validation policy, or the date an
+[expiration date override](../configuration/overview#expiration-date-overrides) gives it in the
+global configuration or the profile, shown as `(expiration date override)`. The profile is the one
+`-p, --profile <name>` names, or else the active one, as for `sign`. An algorithm whose date has
+passed is marked `❌ EXPIRED` and left out of the recommended ones at the end.
 
 ### Supported hash algorithms
 

@@ -451,8 +451,11 @@ omnisign renew --job university
 
 #### `algorithms hash list`
 
-Lists all supported hash algorithms with their ETSI TS 119 312 expiration dates and usage notes.
+Lists all supported hash algorithms with their expiration dates and usage notes.
 The algorithm name shown here is the value accepted by `--hash-algorithm` throughout the CLI.
+Each date is the ETSI TS 119 312 date of the default validation policy, or the date an
+`--algo-expiry-override` of the global configuration or of the profile (`-p, --profile <name>`,
+or else the active one) gives it, shown as an override.
 
 ```shell
 omnisign algorithms hash list
