@@ -38,7 +38,8 @@ import org.purejava.secret.api.Pair as DBusPair
  *
  * The provider may lock the default collection, and lock an item on its own while the collection is unlocked,
  * as KeePassXC does when it asks the user to confirm each access. Like real providers, it refuses to read or
- * delete a locked item, and unlocks an object once the user confirms the prompt it shows.
+ * delete a locked item, and unlocks an object once the user confirms the prompt it shows. It may also refuse
+ * to open the encrypted session a read or a store needs, and the store closes on it every session it opened.
  */
 class FreedesktopSecretServiceStoreTest : FunSpec({
 
@@ -77,6 +78,9 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		/** The secrets the provider handed the store, encrypted for its session. */
 		val handedSecrets = mutableListOf<Secret>()
 
+		/** The sessions the store closed on the provider, by path, in the order it closed them. */
+		val closedSessions = mutableListOf<DBusPath>()
+
 		/** The objects the last unlock was asked for, which the next confirmed prompt unlocks. */
 		private var unlocking: List<DBusPath> = emptyList()
 
@@ -87,8 +91,12 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 				Secret(sessionPath, byteArrayOf(1, 2, 3)).also { encryptedSecrets += it }
 			}
 			justRun { session.clear() }
+			justRun { session.initialize() }
+			every { session.openSession() } returns true
+			justRun { session.generateSessionKey() }
 			every { client.isAvailable() } returns true
-			every { client.openSession() } returns session
+			every { client.newSession() } returns session
+			every { client.closeSession(any()) } answers { closedSessions += firstArg<DBusPath>() }
 			every { client.readAlias("default") } returns DBusResult.Success(collection)
 			every { client.isCollectionLocked(collection) } answers { DBusResult.Success(collectionLocked) }
 			every { client.searchItems(collection, attributes) } answers {
@@ -302,6 +310,61 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		provider.handedSecrets.single().secretValue.toList() shouldBe listOf<Byte>(0, 0, 0)
 		provider.encryptedSecrets.single().secretValue.toList() shouldBe listOf<Byte>(0, 0, 0)
 		verify(exactly = 2) { provider.session.clear() }
+	}
+
+	test("closes on the provider each session it opened, once the password travelled through it") {
+		val provider = Provider()
+		every { provider.client.createItem(collection, "omnisign-tsa/alice", attributes, any(), true) } returns
+			DBusResult.Success(DBusPair(item, noObject))
+		val store = provider.store()
+
+		store.getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeRight()
+
+		provider.closedSessions shouldBe listOf(sessionPath, sessionPath)
+		verifyOrder {
+			provider.session.initialize()
+			provider.session.openSession()
+			provider.session.generateSessionKey()
+			provider.client.getSecret(item, sessionPath)
+			provider.session.clear()
+			provider.client.closeSession(sessionPath)
+			provider.session.initialize()
+			provider.session.openSession()
+			provider.session.generateSessionKey()
+			provider.client.createItem(collection, "omnisign-tsa/alice", attributes, any(), true)
+			provider.session.clear()
+			provider.client.closeSession(sessionPath)
+		}
+	}
+
+	test("says the provider refused to open a session, rather than failing for want of the session's key") {
+		val provider = Provider()
+		every { provider.session.openSession() } returns false
+		every { provider.session.session } returns null
+		val store = provider.store()
+
+		val readEvents = eventsLoggedDuring { store.getPassword("omnisign-tsa", "alice").shouldBeNull() }
+		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+
+		val refusal = "The Secret Service provider refused to open an encrypted session"
+		storeError.shouldBeInstanceOf<ConfigurationError.SaveFailed>().details shouldBe refusal
+		readEvents.single { it.level == Level.WARN }.throwableProxy.message shouldBe refusal
+		verify(exactly = 0) { provider.session.generateSessionKey() }
+		verify(exactly = 0) { provider.client.readAlias(any()) }
+		verify(exactly = 2) { provider.session.clear() }
+		provider.closedSessions.shouldBeEmpty()
+	}
+
+	test("keeps the password it read, and says why, when the provider fails to close the session") {
+		val provider = Provider()
+		every { provider.client.closeSession(sessionPath) } throws DBusCallException("bus gone", null)
+
+		val warnings = warningsIn(eventsLoggedDuring {
+			provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		})
+
+		warnings.single() shouldBe "Failed to close the Secret Service session ${sessionPath.path}"
 	}
 
 	test("deletes an item the provider asks the user to confirm deleting, and warns when they do not confirm") {

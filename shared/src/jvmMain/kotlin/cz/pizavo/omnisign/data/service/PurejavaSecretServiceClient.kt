@@ -6,16 +6,19 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.freedesktop.dbus.DBusPath
 import org.purejava.secret.api.Collection
+import org.purejava.secret.api.ConnectionManager
 import org.purejava.secret.api.DBusMessageHandler.DBusResult
 import org.purejava.secret.api.EncryptedSession
 import org.purejava.secret.api.Item
 import org.purejava.secret.api.Prompt
 import org.purejava.secret.api.Secret
 import org.purejava.secret.api.Service
+import org.purejava.secret.api.Static
 import org.purejava.secret.api.handlers.CompletedHandler
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration
 import org.purejava.secret.api.Pair as DBusPair
+import org.purejava.secret.interfaces.Session as DBusSession
 
 private val logger = KotlinLogging.logger {}
 
@@ -25,7 +28,9 @@ private val logger = KotlinLogging.logger {}
  *
  * The library connects to the session bus when its classes load, so on a machine without one they do
  * not load, and [isAvailable] reports that no provider answers. The service and each collection are
- * built once and kept, as the library registers signal handlers for them that it never removes.
+ * built once and kept, as the library registers signal handlers for them that it never removes, and
+ * every session is opened through that one service. A session is closed through the D-Bus object at
+ * its own path, since the library's `Session` class reaches no particular session.
  */
 internal class PurejavaSecretServiceClient : SecretServiceClient {
 
@@ -41,10 +46,12 @@ internal class PurejavaSecretServiceClient : SecretServiceClient {
 		false
 	}
 
-	override fun openSession(): EncryptedSession = EncryptedSession(service).apply {
-		initialize()
-		openSession()
-		generateSessionKey()
+	override fun newSession(): EncryptedSession = EncryptedSession(service)
+
+	override fun closeSession(session: DBusPath) {
+		ConnectionManager.getInstance().connection
+			.getRemoteObject(Static.Service.SECRETS, session.path, DBusSession::class.java)
+			.Close()
 	}
 
 	override fun readAlias(name: String): DBusResult<DBusPath> = service.readAlias(name)
