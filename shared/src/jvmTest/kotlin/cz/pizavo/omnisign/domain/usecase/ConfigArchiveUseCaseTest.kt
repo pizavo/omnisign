@@ -35,6 +35,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.spyk
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -57,7 +61,8 @@ import kotlin.io.path.writeBytes
 /**
  * Verifies [ConfigArchiveUseCase] round-trips the configuration and its scoped trust material
  * through the ZIP archive: a global cert, through a global archive and through a full one, a
- * profile-scoped cert (with name override), and a cert-free export. An archive of another kind
+ * profile-scoped cert (with name override), and a cert-free export, whose trust manifest names its
+ * format version as every export's does. An archive of another kind
  * than the import reads is refused with nothing changed, and a global import restores the global
  * trust scope alone. An archive that holds no manifest, or whose manifest or a certificate it lists
  * cannot be read, is refused in the same way, as are one whose entry names are not UTF-8 and one that
@@ -263,6 +268,20 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		val destStore = newStore()
 		archiveUseCase(inMemoryRepo(AppConfig()), destStore).importGlobal(archive).shouldBeRight()
 		destStore.list(TrustScope.Global).shouldBeRight().shouldBeEmpty()
+	}
+
+	test("every export writes the format version of its trust manifest, though the manifest lists no certificate") {
+		val repo = inMemoryRepo(AppConfig(profiles = mapOf("p1" to ProfileConfig(name = "p1"))))
+		val useCase = archiveUseCase(repo, newStore())
+
+		listOf(
+			useCase.exportApp(ConfigFormat.JSON),
+			useCase.exportGlobal(ConfigFormat.JSON),
+			useCase.exportProfile("p1", ConfigFormat.JSON),
+		).forEach { result ->
+			val manifest = unzip(result.shouldBeRight()).getValue("trust-manifest.json").decodeToString()
+			Json.parseToJsonElement(manifest).jsonObject["version"]?.jsonPrimitive?.int shouldBe 1
+		}
 	}
 
 	test("an export over a trust index that cannot be read fails with the store's error rather than leaving the certs out") {
