@@ -8,7 +8,10 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import kotlin.io.path.exists
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 /**
@@ -17,9 +20,21 @@ import kotlin.time.Instant
  * The upgrade case matters because the record survives an update in place: every existing
  * installation has a `last-renewal.json` written before the interrupted-run fields existed, and a
  * record that failed to parse would be read as "no history" — silently resetting the last-success
- * timestamp and the failure counters the scheduler's whole reporting rests on.
+ * timestamp and the failure counters the scheduler's whole reporting rests on. The first run's time is
+ * kept in a file of its own as well, so that a run of an older version, which drops it from the record,
+ * cannot restart the clock the staleness alert measures from while no run has succeeded.
  */
 class FileRenewalRunRecordStoreTest : FunSpec({
+
+	val firstRun = Instant.fromEpochSeconds(1_700_000_000)
+
+	/** A record of a run that failed, in a setup whose first run began at [firstRunAt]. */
+	fun failedRun(firstRunAt: Instant?) = RenewalRunRecord(
+		lastRunAt = firstRun,
+		outcome = RenewalRunOutcome.FAILED,
+		firstRunAt = firstRunAt,
+		failuresSinceSuccess = 1,
+	)
 
 	test("load returns null when no record file exists") {
 		val store = FileRenewalRunRecordStore(tempdir().resolve("last-renewal.json").toPath())
@@ -93,5 +108,64 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		)
 
 		FileRenewalRunRecordStore(file).load().shouldNotBeNull().outcome shouldBe RenewalRunOutcome.SUCCESS
+	}
+
+	test("the first run's time outlives a run of an older version, which rewrites the record without it") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val store = FileRenewalRunRecordStore(file)
+		store.save(failedRun(firstRunAt = firstRun))
+		file.writeText(
+			"""
+			{
+				"lastRunAt": "2023-11-15T22:13:20Z",
+				"outcome": "FAILED",
+				"failuresSinceSuccess": 2
+			}
+			""".trimIndent()
+		)
+
+		store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
+	}
+
+	test("a later first-run time never replaces the one kept") {
+		val store = FileRenewalRunRecordStore(tempdir().resolve("last-renewal.json").toPath())
+		store.save(failedRun(firstRunAt = firstRun))
+
+		store.save(failedRun(firstRunAt = firstRun + 3.days))
+
+		store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
+	}
+
+	test("a record without a first-run time keeps no file for it") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+
+		FileRenewalRunRecordStore(file).save(failedRun(firstRunAt = null))
+
+		file.resolveSibling(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME).exists() shouldBe false
+	}
+
+	test("the file that keeps the first run's time is deleted once a run has succeeded") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val firstRunFile = file.resolveSibling(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME)
+		val store = FileRenewalRunRecordStore(file)
+		store.save(failedRun(firstRunAt = firstRun))
+		firstRunFile.exists() shouldBe true
+
+		store.save(failedRun(firstRunAt = firstRun).copy(lastSuccessAt = firstRun + 1.days))
+
+		firstRunFile.exists() shouldBe false
+		store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
+	}
+
+	test("a first-run file that cannot be read gives way to the record's own time, which replaces it") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val firstRunFile = file.resolveSibling(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME)
+		firstRunFile.writeText("not a time")
+		val store = FileRenewalRunRecordStore(file)
+
+		store.save(failedRun(firstRunAt = firstRun))
+
+		firstRunFile.readText() shouldBe firstRun.toString()
+		store.load().shouldNotBeNull().firstRunAt shouldBe firstRun
 	}
 })

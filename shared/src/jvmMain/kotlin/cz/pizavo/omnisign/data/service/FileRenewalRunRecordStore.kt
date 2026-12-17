@@ -6,9 +6,11 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
 import kotlin.io.path.createParentDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
 
@@ -19,20 +21,32 @@ private val logger = KotlinLogging.logger {}
  * (treated as "no history") and a write failure is logged rather than propagated, so status
  * bookkeeping can never break a renewal run.
  *
+ * [RenewalRunRecord.firstRunAt] is kept in a file of its own as well, [firstRunFile], which versions
+ * that predate the field never touch. The CLI and the desktop app share the record, and such a version
+ * drops the field whenever its run rewrites the record, so while it runs renewal beside a newer one, the
+ * newer one would take each of those runs for the first and restart the clock the staleness alert
+ * measures from while no run has succeeded. The file is written by the first save that carries the
+ * time, and again only when it holds no time that can be read, and [load] takes its time over the
+ * record's own. The first save of a record with a [RenewalRunRecord.lastSuccessAt] deletes it, as the
+ * alert then measures from that success, which every version carries forward.
+ *
  * @param file Path to the JSON record file.
+ * @param firstRunFile Path to the file that keeps the first run's time, beside [file] by default.
  */
 class FileRenewalRunRecordStore(
 	private val file: Path,
+	private val firstRunFile: Path = file.resolveSibling(FIRST_RUN_FILE_NAME),
 ) : RenewalRunRecordStore {
 
 	override fun load(): RenewalRunRecord? {
 		if (!file.exists()) return null
-		return try {
+		val record = try {
 			JSON.decodeFromString(RenewalRunRecord.serializer(), file.readText())
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not read the renewal run record at $file" }
-			null
+			return null
 		}
+		return record.copy(firstRunAt = loadFirstRunAt() ?: record.firstRunAt)
 	}
 
 	override fun save(record: RenewalRunRecord) {
@@ -42,9 +56,42 @@ class FileRenewalRunRecordStore(
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not write the renewal run record at $file" }
 		}
+		saveFirstRunAt(record)
+	}
+
+	/** The first run's time [firstRunFile] keeps, or `null` when it keeps none or cannot be read. */
+	private fun loadFirstRunAt(): Instant? {
+		if (!firstRunFile.exists()) return null
+		return try {
+			Instant.parse(firstRunFile.readText().trim())
+		} catch (e: Exception) {
+			logger.warn(e) { "Could not read the first renewal run's time at $firstRunFile" }
+			null
+		}
+	}
+
+	/**
+	 * Keep [record]'s first-run time in [firstRunFile] while the file holds none that can be read, or
+	 * delete the file once [record] has a success, after which nothing needs it.
+	 */
+	private fun saveFirstRunAt(record: RenewalRunRecord) {
+		val firstRunAt = record.firstRunAt
+		try {
+			if (record.lastSuccessAt != null) {
+				firstRunFile.deleteIfExists()
+			} else if (firstRunAt != null && loadFirstRunAt() == null) {
+				firstRunFile.createParentDirectories()
+				firstRunFile.writeText(firstRunAt.toString())
+			}
+		} catch (e: Exception) {
+			logger.warn(e) { "Could not keep the first renewal run's time at $firstRunFile" }
+		}
 	}
 
 	companion object {
+		/** Name of the file, beside the record, that keeps the first run's time. */
+		const val FIRST_RUN_FILE_NAME: String = "first-renewal-run.txt"
+
 		/** JSON format for the record file: pretty-printed and tolerant of unknown keys. */
 		private val JSON = Json {
 			prettyPrint = true

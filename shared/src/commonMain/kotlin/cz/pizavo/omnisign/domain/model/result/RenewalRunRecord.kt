@@ -41,7 +41,9 @@ import kotlin.time.Instant
  *   while [lastSuccessAt] is `null`, so that a setup whose runs have all failed since it was set up is
  *   flagged too. Set once and carried forward unchanged. A record written by a version that did not
  *   have it reads it as `null`, and the next real run sets it, so on an upgraded installation the
- *   clock starts at the first run after the upgrade rather than at once.
+ *   clock starts at the first run after the upgrade rather than at once. Such a version also drops it
+ *   whenever its run rewrites the record, which the CLI and the desktop app share, so the JVM store
+ *   keeps it in a file of its own too, which those versions never touch.
  * @property failuresSinceSuccess Non-successful runs since [lastSuccessAt]: 0 after a successful run
  *   of every job, and left as it was by a successful run of one job among several.
  * @property lastStaleNotifiedAt When the staleness notification was last raised — measured as
