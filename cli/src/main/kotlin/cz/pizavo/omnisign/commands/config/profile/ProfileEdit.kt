@@ -21,6 +21,7 @@ import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -223,6 +224,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 					ifRight = {
 						echo("✅ Profile '$name' updated.")
 						warnIfTimestampPasswordLeftBehind(existing.timestampServer, updated.timestampServer)
+						if (timestampUrl != null || timestampUsername != null) {
+							updated.timestampServer.let { warnIfTimestampPasswordInClear(it?.url, it?.username) }
+						}
 					}
 				)
 			}

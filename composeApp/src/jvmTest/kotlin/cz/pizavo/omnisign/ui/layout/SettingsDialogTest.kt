@@ -40,6 +40,7 @@ import omnisign.composeapp.generated.resources.settingscat_config_backup
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
 import omnisign.composeapp.generated.resources.settingscat_config_backup_server
+import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import kotlin.time.Instant
@@ -64,13 +65,14 @@ class SettingsDialogTest : FunSpec({
 	/**
 	 * Show [SettingsDialog] on [category], with the configuration the server's when [readOnly], as the web app
 	 * shows it, the trusted lists last refreshed at [lastRefreshAt] and the lists that refresh could not
-	 * download at [notDownloaded], and run [check] on it.
+	 * download at [notDownloaded], and run [check] on it. The settings shown are [state].
 	 */
 	fun showSettings(
 		category: SettingsCategory,
 		readOnly: Boolean,
 		lastRefreshAt: Instant? = null,
 		notDownloaded: List<String> = emptyList(),
+		state: GlobalConfigEditState = GlobalConfigEditState(),
 		check: ComposeUiTest.() -> Unit,
 	) {
 		runComposeUiTest {
@@ -78,7 +80,7 @@ class SettingsDialogTest : FunSpec({
 				CompositionLocalProvider(LocalUriHandler provides uriHandler) {
 					LumoTheme {
 						SettingsDialog(
-							state = GlobalConfigEditState(),
+							state = state,
 							hasChanges = false,
 							onFieldChange = {},
 							onSave = {},
@@ -254,4 +256,25 @@ class SettingsDialogTest : FunSpec({
 			onAllNodesWithText(export).fetchSemanticsNodes().shouldBeEmpty()
 		}
 	}
+
+	test("the timestamp server settings warn that a plain http server with a username receives the password in clear") {
+		val warning = getString(Res.string.warning_timestamp_password_in_clear)
+		val overHttp = GlobalConfigEditState(
+			timestampEnabled = true,
+			timestampUrl = "http://tsa.example.com/tsr",
+			timestampUsername = "alice",
+		)
+
+		showSettings(SettingsCategory.TimestampServer, readOnly = false, state = overHttp) {
+			onNodeWithText(warning).assertExists()
+		}
+		showSettings(
+			SettingsCategory.TimestampServer,
+			readOnly = false,
+			state = overHttp.copy(timestampUrl = "https://tsa.example.com/tsr"),
+		) {
+			onNodeWithText(warning).assertDoesNotExist()
+		}
+	}
+
 })

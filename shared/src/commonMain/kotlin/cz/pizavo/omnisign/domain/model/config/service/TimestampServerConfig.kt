@@ -55,7 +55,28 @@ data class TimestampServerConfig(
      */
     fun credentialKeyKeptFor(newUrl: String): String? = credentialKey?.takeIf { sameServer(newUrl, url) }
 
+    /**
+     * Whether this server receives its password in clear text, as [sendsPasswordInClear] decides
+     * for its [url] and [username].
+     */
+    fun sendsPasswordInClear(): Boolean = sendsPasswordInClear(url, username)
+
     companion object {
+        /**
+         * Whether a timestamp server at [url] that [username] logs in to receives the password in
+         * clear text: the URL is plain `http`, which carries the HTTP Basic credentials of every
+         * request unencrypted, and a username is set. Every place that sets or uses a timestamp
+         * server warns with this check; none refuses such a server.
+         *
+         * @param url The server's URL, as given, or `null` for none.
+         * @param username The username, or `null` or blank for none.
+         */
+        fun sendsPasswordInClear(url: String?, username: String?): Boolean =
+            !username.isNullOrBlank() && url?.trim()?.startsWith(PLAIN_HTTP_PREFIX, ignoreCase = true) == true
+
+        /** The scheme and separator of a URL whose requests travel unencrypted. */
+        private const val PLAIN_HTTP_PREFIX = "http://"
+
         /** The request timeout, in milliseconds, of a timestamp server whose configuration sets none. */
         const val DEFAULT_TIMEOUT_MS = 30000
 

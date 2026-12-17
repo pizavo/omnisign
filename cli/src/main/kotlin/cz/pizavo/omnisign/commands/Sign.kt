@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
 import cz.pizavo.omnisign.cli.resolveSecretOption
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.writeOutputFile
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
@@ -175,6 +176,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			)
 		}
 		val visibleSignatureParameters = buildVisibleSignatureParameters()
+		warnIfTimestampPasswordInClear(configOverrides.timestampUrl, configOverrides.timestampUsername)
 
 		val resolvedConfig = configRepository.profileForRun(profile)
 			.flatMap { (global, profileConfig) ->

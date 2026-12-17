@@ -8,6 +8,8 @@ import io.kotest.matchers.shouldBe
  * Behavioral tests for the credential key helpers of [TimestampServerConfig]: the key a new password is stored under,
  * which names the username and the server's URL, whether two URLs point at the same server, and the key a
  * configuration keeps without a new password, which stays only while its URL points at the server it was stored for.
+ * Also verifies which servers [TimestampServerConfig.sendsPasswordInClear] finds to receive their password in
+ * clear text.
  */
 class TimestampServerConfigTest : FunSpec({
 
@@ -47,5 +49,20 @@ class TimestampServerConfigTest : FunSpec({
 		tsa.credentialKeyKeptFor("https://TSA.example.com:443/other") shouldBe "k"
 		tsa.credentialKeyKeptFor("https://other.example.com/tsr").shouldBeNull()
 		tsa.copy(credentialKey = null).credentialKeyKeptFor("https://tsa.example.com/tsr").shouldBeNull()
+	}
+
+	test("sendsPasswordInClear holds for a plain http URL with a username, whatever the case of the scheme") {
+		TimestampServerConfig.sendsPasswordInClear("http://tsa.example.com/tsr", "alice") shouldBe true
+		TimestampServerConfig.sendsPasswordInClear("  HTTP://tsa.example.com", "alice") shouldBe true
+		TimestampServerConfig(url = "http://tsa.example.com", username = "alice").sendsPasswordInClear() shouldBe true
+	}
+
+	test("sendsPasswordInClear does not hold for https, for no username or for no URL") {
+		TimestampServerConfig.sendsPasswordInClear("https://tsa.example.com/tsr", "alice") shouldBe false
+		TimestampServerConfig.sendsPasswordInClear("http://tsa.example.com/tsr", null) shouldBe false
+		TimestampServerConfig.sendsPasswordInClear("http://tsa.example.com/tsr", " ") shouldBe false
+		TimestampServerConfig.sendsPasswordInClear(null, "alice") shouldBe false
+		TimestampServerConfig.sendsPasswordInClear("tsa.example.com/http://", "alice") shouldBe false
+		TimestampServerConfig(url = "https://tsa.example.com", username = "alice").sendsPasswordInClear() shouldBe false
 	}
 })

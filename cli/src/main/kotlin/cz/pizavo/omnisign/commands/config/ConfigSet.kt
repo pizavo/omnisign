@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
 import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.*
@@ -267,6 +268,9 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			ifRight = {
 				echo("✅ Global configuration updated.")
 				warnIfTimestampPasswordLeftBehind(storedTimestampServer, updatedTimestampServer)
+				if (timestampUrl != null || timestampUsername != null) {
+					warnIfTimestampPasswordInClear(updatedTimestampServer?.url, updatedTimestampServer?.username)
+				}
 				warnOfOverridesNotSet(stored.validation.algorithmConstraints)
 			}
 		)

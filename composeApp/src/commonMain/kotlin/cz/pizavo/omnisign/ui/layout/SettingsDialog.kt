@@ -928,6 +928,8 @@ private fun TimestampSection(
 			modifier = Modifier.fillMaxWidth(),
 		)
 
+		TimestampPasswordInClearWarning(url = state.timestampUrl, username = state.timestampUsername)
+
 		Spacer(modifier = Modifier.height(8.dp))
 
 		SettingsPasswordField(

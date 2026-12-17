@@ -64,7 +64,9 @@ status 1. Rename it to activate it, or to clear the active profile again: export
 The TSA password goes to the OS credential store, never into the profile. It is stored for the
 profile's username and server, and an `edit` that points the URL at another server leaves it behind,
 with a warning. Where there is no credential store, `--timestamp-password` is refused, and where the
-store does not keep the password, the command saves no profile — see the [Overview](overview).
+store does not keep the password, the command saves no profile — see the [Overview](overview). A URL
+or username that leaves the profile with a plain `http://` server and a username is saved with a
+warning on stderr that the password crosses the network in clear text.
 
 A profile with TSA settings of its own uses them instead of the global timestamp server, all of them:
 none of the global server's settings carry over. So `create` and `edit` refuse a username, password,
