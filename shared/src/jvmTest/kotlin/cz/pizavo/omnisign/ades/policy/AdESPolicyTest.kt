@@ -118,6 +118,19 @@ class AdESPolicyTest : FunSpec({
 		shouldThrowAny { policy.load(tempfile(suffix = ".xml").apply { writeText("<NotAPolicy/>") }) }
 	}
 
+	test("load leaves no policy file open, so it can be deleted at once, even one it refuses") {
+		val dir = tempdir()
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val valid = File(dir, "policy.xml").apply { writeText(xml) }
+		val refused = File(dir, "refused.xml").apply { writeText("<NotAPolicy/>") }
+
+		policy.load(valid)
+		shouldThrowAny { policy.load(refused) }
+
+		valid.delete() shouldBe true
+		refused.delete() shouldBe true
+	}
+
 	test("load applies FAIL expiration level to signature crypto suite") {
 		val config = AlgorithmConstraintsConfig(
 			expirationLevel = AlgorithmConstraintLevel.FAIL,

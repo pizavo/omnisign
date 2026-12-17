@@ -48,6 +48,8 @@ open class AdESPolicy {
 	 *
 	 * A [policyFile] is never replaced by the default: one that does not exist, cannot be read or
 	 * holds no validation policy throws, so that nothing is validated under a policy nobody chose.
+	 * The file is read through a stream closed before this returns: DSS's own reading of a file
+	 * leaves the parser's stream open until it is collected, which on Windows keeps the file locked.
 	 */
 	open fun load(
 		policyFile: File?,
@@ -57,7 +59,7 @@ open class AdESPolicy {
 	): ValidationPolicy {
 		val facade = ValidationPolicyFacade.newFacade()
 		val policy = if (policyFile != null) {
-			facade.getValidationPolicy(policyFile)
+			policyFile.inputStream().use { facade.getValidationPolicy(it) }
 		} else {
 			EtsiValidationPolicyFactory().loadDefaultValidationPolicy()
 		}
