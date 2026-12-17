@@ -141,7 +141,9 @@ bottom — joined by a dashed connector and marked by role:
 
 Selecting a row shows that certificate's full parsed dump in the right pane — every field and
 extension, with readable distinguished names, key usages, certificate policies, and AIA/CRL
-distribution points. The pane is selectable, so any value can be copied. A line break or another
+distribution points. What OmniSign does not decode is shown as an ASN.1 dump beneath its name: an
+unknown extension, a QC statement such as the amount of a `QcLimitValue`, and an alternative name
+such as an X.400 address. The pane is selectable, so any value can be copied. A line break or another
 control character in a value the certificate holds, such as a name, shows as a `\u` escape (a line
 break as `\u000a`), so each value stays on the line of its field.
 

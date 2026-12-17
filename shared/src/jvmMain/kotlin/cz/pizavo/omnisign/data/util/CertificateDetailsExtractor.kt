@@ -39,9 +39,10 @@ import java.security.interfaces.RSAPublicKey
 /**
  * Parse a DER-encoded X.509 certificate into a complete, display-ready [CertificateDetailSection]
  * dump — every distinguished-name component and every extension. The common fields are decoded to
- * readable text; anything else (a non-standard DN attribute, an unrecognised extension) is kept by
- * its dotted OID with a structured ASN.1 dump of its value, so nothing the certificate carries is
- * hidden.
+ * readable text, and anything else is kept, so nothing the certificate carries is hidden: a
+ * non-standard DN attribute under its dotted OID, and an unrecognised extension, a QC statement the
+ * extractor does not decode or an alternative name the JDK hands over only as DER with a structured
+ * ASN.1 dump of its value.
  *
  * Each string the certificate carries, such as a name, an address, a policy notice or a string in
  * an ASN.1 dump, is written with [shownInReport], so a line break or another control character in it
@@ -166,7 +167,10 @@ private fun basicConstraintsText(certificate: X509Certificate): String = when (v
 
 /**
  * One "type: value" line per entry of a Subject or Issuer Alternative Name extension, each value
- * written with [shownInReport]; `(none)` when [names] holds no entry.
+ * written with [shownInReport]; `(none)` when [names] holds no entry. An entry the JDK hands over
+ * only as DER, an `x400Address` or an `ediPartyName`, takes its type followed by the lines of the
+ * ASN.1 dump of that DER, as [jdkGeneralNameDer] reads it, instead of the default `[B@…` byte-array
+ * rendering.
  */
 private fun alternativeNamesText(names: Collection<List<*>>?): String {
     if (names.isNullOrEmpty()) return "(none)"
@@ -174,15 +178,36 @@ private fun alternativeNamesText(names: Collection<List<*>>?): String {
         val type = (entry.getOrNull(0) as? Int) ?: -1
         val typeName = GENERAL_NAME_TYPES[type] ?: "Type $type"
         val rawValue = entry.getOrNull(1)
-        val valueText = if (type == 0 && rawValue is ByteArray) otherNameText(rawValue) else rawValue?.toString().orEmpty()
-        "$typeName: ${shownInReport(valueText)}"
+        when {
+            rawValue !is ByteArray -> "$typeName: ${shownInReport(rawValue?.toString().orEmpty())}"
+            type == 0 -> "$typeName: ${otherNameText(rawValue)}"
+            else -> runCatching { dumpBeneath("$typeName:", jdkGeneralNameDer(type, rawValue)) }
+                .getOrElse { "$typeName: ${rawValue.toHex()}" }
+        }
     }
+}
+
+/**
+ * The ASN.1 object the DER [der] of a general name of type [type] encodes, as the JDK hands it over.
+ * The JDK hands an `x400Address` over as its `ORAddress` SEQUENCE under the tag of an IA5String, so
+ * that tag is set back to SEQUENCE's before it is read.
+ *
+ * @throws java.io.IOException When [der] is not DER.
+ */
+private fun jdkGeneralNameDer(type: Int, der: ByteArray): ASN1Primitive {
+    val bytes = if (type == X400_ADDRESS && der.firstOrNull() == IA5_STRING_TAG) {
+        der.copyOf().also { it[0] = SEQUENCE_TAG }
+    } else {
+        der
+    }
+    return ASN1Primitive.fromByteArray(bytes)
 }
 
 /**
  * Decode a SAN/IAN `otherName` entry (whose JDK representation is the raw DER of the
  * `SEQUENCE { type-id, [0] value }`) into "name: value" — the type by friendly name where known,
- * the value when it is a string — instead of the default `[B@…` byte-array rendering.
+ * the value written with [shownInReport] when it is a string, and the lines of its ASN.1 dump
+ * beneath the name otherwise — instead of the default `[B@…` byte-array rendering.
  */
 private fun otherNameText(der: ByteArray): String =
     runCatching {
@@ -190,11 +215,21 @@ private fun otherNameText(der: ByteArray): String =
         val typeId = (sequence.getObjectAt(0) as ASN1ObjectIdentifier).id
         val name = OTHER_NAME_TYPES[typeId] ?: typeId
         val value = runCatching {
-            val inner = (sequence.getObjectAt(1) as ASN1TaggedObject).baseObject.toASN1Primitive()
-            (inner as? ASN1String)?.string
+            (sequence.getObjectAt(1) as ASN1TaggedObject).baseObject.toASN1Primitive()
         }.getOrNull()
-        if (value != null) "$name: $value" else name
+        when (value) {
+            null -> name
+            is ASN1String -> "$name: ${shownInReport(value.string)}"
+            else -> dumpBeneath(name, value)
+        }
     }.getOrDefault("(unrecognised)")
+
+/**
+ * [label] followed by the lines of the ASN.1 dump of [value], indented by [ExtIndent], as
+ * [asn1DumpLines] writes them, without the space [ASN1Dump] writes after a string at the end.
+ */
+private fun dumpBeneath(label: String, value: ASN1Primitive): String =
+    (listOf(label) + asn1DumpLines(value, ExtIndent)).joinToString("\n").trimEnd()
 
 /**
  * The ASN.1 dump of the extension value [rawExtensionValue], the DER of its `extnValue` OCTET STRING,
@@ -327,7 +362,10 @@ private fun userNoticeText(qualifier: ASN1Encodable): String =
     runCatching { UserNotice.getInstance(qualifier).explicitText?.string ?: qualifier.toString() }
         .getOrDefault(qualifier.toString())
 
-/** Each QC statement by ETSI EN 319 412-5 name, with PDS URLs and QC types expanded. */
+/**
+ * Each QC statement by ETSI EN 319 412-5 name, with PDS URLs and QC types expanded and the
+ * information of any other statement dumped beneath it.
+ */
 private fun qcStatementsText(certificate: X509Certificate): String =
     runCatching {
         ASN1Sequence.getInstance(extensionValueAsn1(certificate, "1.3.6.1.5.5.7.1.3")).toArray()
@@ -337,7 +375,9 @@ private fun qcStatementsText(certificate: X509Certificate): String =
 /**
  * The QC statement [statement] by its ETSI EN 319 412-5 name, or its OID when it has none, followed
  * for a PDS statement by its locations and for a QC type statement by its types, written with
- * [shownInReport].
+ * [shownInReport]. Any other statement that carries information, such as the amount and currency of
+ * a QcLimitValue or the years of a QcRetentionPeriod, takes the lines of its ASN.1 dump beneath its
+ * name, as [dumpBeneath] writes them.
  */
 private fun qcStatementText(statement: QCStatement): String {
     val id = statement.statementId.id
@@ -345,7 +385,7 @@ private fun qcStatementText(statement: QCStatement): String {
     return when (id) {
         "0.4.0.1862.1.5" -> "$name: ${shownInReport(qcPdsText(statement.statementInfo))}"
         "0.4.0.1862.1.6" -> "$name: ${shownInReport(qcTypeText(statement.statementInfo))}"
-        else -> name
+        else -> statement.statementInfo?.let { dumpBeneath(name, it.toASN1Primitive()) } ?: name
     }
 }
 
@@ -404,6 +444,15 @@ private val KEY_USAGE_NAMES = listOf(
     "Digital Signature", "Non Repudiation", "Key Encipherment", "Data Encipherment",
     "Key Agreement", "Certificate Sign", "CRL Sign", "Encipher Only", "Decipher Only",
 )
+
+/** The type of an `x400Address` general name, as the JDK numbers the types of general names. */
+private const val X400_ADDRESS = 3
+
+/** The DER tag of an IA5String. */
+private const val IA5_STRING_TAG: Byte = 0x16
+
+/** The DER tag of a SEQUENCE. */
+private const val SEQUENCE_TAG: Byte = 0x30
 
 private val GENERAL_NAME_TYPES = mapOf(
     0 to "Other Name", 1 to "Email", 2 to "DNS", 3 to "X.400 Address",
