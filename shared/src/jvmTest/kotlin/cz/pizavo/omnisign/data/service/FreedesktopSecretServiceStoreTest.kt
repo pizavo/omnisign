@@ -367,6 +367,21 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		warnings.single() shouldBe "Failed to close the Secret Service session ${sessionPath.path}"
 	}
 
+	test("closes the session when the work in it fails, and reports that failure rather than hiding it") {
+		val provider = Provider()
+		every { provider.client.getSecret(item, sessionPath) } throws DBusCallException("bus gone", null)
+		every { provider.client.createItem(collection, "omnisign-tsa/alice", attributes, any(), true) } throws
+			DBusCallException("bus gone while storing", null)
+		val store = provider.store()
+
+		val readEvents = eventsLoggedDuring { store.getPassword("omnisign-tsa", "alice").shouldBeNull() }
+		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+
+		provider.closedSessions shouldBe listOf(sessionPath, sessionPath)
+		readEvents.single { it.level == Level.WARN }.throwableProxy.message shouldBe "bus gone"
+		storeError.shouldBeInstanceOf<ConfigurationError.SaveFailed>().details shouldBe "bus gone while storing"
+	}
+
 	test("deletes an item the provider asks the user to confirm deleting, and warns when they do not confirm") {
 		val deletePrompt = DBusPath("/org/freedesktop/secrets/prompt/d1")
 		val confirming = Provider()
