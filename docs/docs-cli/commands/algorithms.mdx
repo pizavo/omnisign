@@ -8,13 +8,21 @@ List supported cryptographic algorithms with metadata.
 
 ## `algorithms hash list`
 
-Lists all supported hash algorithms with their ETSI TS 119 312 expiration dates and usage notes.
+Lists all supported hash algorithms with their expiration dates and usage notes.
 The algorithm name shown here is the value accepted by `--hash-algorithm` and
 [`--timestamp-hash-algorithm`](../configuration/overview#timestamp-hash-algorithm) throughout the CLI.
 
 ```bash
 omnisign algorithms hash list
+omnisign algorithms hash list --profile archive
 ```
+
+Each date is the one signing and validation hold the algorithm to: the ETSI TS 119 312 date of the
+default validation policy, or the date an
+[expiration date override](../configuration/overview#expiration-date-overrides) gives it in the
+global configuration or the profile, shown as `(expiration date override)`. The profile is the one
+`-p, --profile <name>` names, or else the active one, as for `sign`. An algorithm whose date has
+passed is marked `❌ EXPIRED` and left out of the recommended ones at the end.
 
 ### Supported hash algorithms
 
@@ -26,8 +34,35 @@ omnisign algorithms hash list
 | `SHA3_256`  | SHA-3 family. Not yet universally supported by all TSAs.               |
 | `SHA3_384`  | SHA-3 family.                                                          |
 | `SHA3_512`  | SHA-3 family.                                                          |
-| `WHIRLPOOL` | ISO/IEC 10118-3. Limited TSA and verifier support.                     |
-| `RIPEMD160` | Legacy. Expiring in ETSI recommendations; use only for compatibility.  |
+| `WHIRLPOOL` | ISO/IEC 10118-3. **Expired** since 2020-12-01; see below.              |
+| `RIPEMD160` | Legacy, 160-bit output. **Expired** since 2014-08-01; see below.       |
+
+`WHIRLPOOL` and `RIPEMD160` expired, under ETSI TS 119 312 as the default validation policy of
+DSS 6.5.1 encodes it, before that policy was last updated. The default expiration level, `FAIL`,
+therefore refuses to sign or timestamp with either, and `algorithms hash list` marks both
+`❌ EXPIRED`. Use them only where a verifier needs them, after setting
+[`--algo-expiration-level WARN`](../configuration/overview#config-set), which signs with a
+warning, or moving their dates with an
+[expiration date override](../configuration/overview#expiration-date-overrides). DSS pairs
+`WHIRLPOOL` with no signature algorithm, so no RSA, ECDSA or DSA key signs with it whatever the
+expiration level.
+
+### JSON output
+
+Pass `--json` (the global flag) to get machine-readable output:
+
+```bash
+omnisign --json algorithms hash list --profile archive
+```
+
+Returns a JSON object with `success`, `algorithms`, `recommended` and `error`. Each algorithm has
+`name` (the value `--hash-algorithm` takes), `description`, `notes`, `expirationDate` (an ISO-8601
+date, `null` for an algorithm without one), `expirationDateSource` (`BUNDLED` for the date of the
+default validation policy, `OVERRIDE` for one an expiration date override gives, `null` without a
+date) and `expired`, which is `true` once the date has passed. `recommended` lists the names of the
+recommended algorithms that have not expired. Every key is always there: `error` is `null` unless
+the listing failed, as for a profile that does not exist, when `success` is `false`, the lists are
+empty and the command exits with status 1.
 
 ## `algorithms encryption list`
 
@@ -37,6 +72,12 @@ The algorithm name shown here is the value accepted by `--encryption-algorithm` 
 ```bash
 omnisign algorithms encryption list
 ```
+
+With `--json` (the global flag) it writes a JSON object with `success`, `algorithms` and `error`.
+Each algorithm has `name` (the value `--encryption-algorithm` takes), `description`, `notes`,
+`hasFixedHashAlgorithm`, which is `true` where the key decides the hash, as for `EDDSA`, and
+`compatibleHashAlgorithms`, the names of the hash algorithms it signs with, empty where the key
+decides the hash. Every key is always there, `null` or `[]` when it holds nothing.
 
 ### Supported encryption algorithms
 

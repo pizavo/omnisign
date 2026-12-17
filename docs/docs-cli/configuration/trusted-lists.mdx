@@ -20,7 +20,7 @@ Register a custom trusted list source.
 | Option                    | Description                                                                           |
 |---------------------------|---------------------------------------------------------------------------------------|
 | `-n, --name <name>`       | **(Required)** Unique label for this trusted list                                     |
-| `-s, --source <url/path>` | **(Required)** HTTPS URL or file path to the TL XML                                   |
+| `-s, --source <url/path>` | **(Required)** HTTPS URL, `file:` URL or path of an existing TL XML file              |
 | `--signing-cert <path>`   | PEM/DER certificate the TL's XML signature must verify against (strongly recommended) |
 | `-p, --profile <name>`    | Store in the given profile instead of the global config                               |
 
@@ -28,13 +28,29 @@ With `--signing-cert`, the list supplies trust only while its signature verifies
 certificate. A list that is unsigned, signed with another key or changed after it was signed is not
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
-refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns that
-it will not be verified, and, for an `http://` source, that anyone on the network path can change
-the certificates it lists.
+refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
+stderr that it will not be verified, and, for an `http://` source, that the list arrives
+unencrypted, so anyone on the network path can change the certificates it lists. An `http://`
+source with `--signing-cert` gets no such warning: a list changed on the way no longer verifies and
+is not used. With the global `--quiet` flag, `add` and `remove` leave out their confirmations, but
+`add` still gives these warnings.
 
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
 another directory, in the desktop app or in a scheduled renewal.
+
+`--source` takes an `https://` or `http://` URL, a `file:` URL, such as one `config tl list`
+shows, or a file path. The scheme may be written in any case and is stored in lower case. A `file:`
+URL, with one slash or three, and a path are stored as the `file:` URL of the file, and `add`
+refuses them when no readable file is there. It refuses a URL that names no host, and any other
+scheme, such as a mistyped `htps:`, rather than read it as a file name; DSS also downloads `ftp:` and
+`ldap:` URLs, which `add` takes too. A refused source is named on stderr with status 1, and nothing
+is registered.
+
+On Windows, a `file:` URL with a host, such as `file://server/share/tl.xml`, names a file on a
+shared folder of that computer, which `add` looks for there. A host that is a drive letter, as in
+`file://C:/lists/tl.xml`, is refused before anything is looked up, since Windows would look for a
+computer named `C` on the network: write `file:///C:/lists/tl.xml`, with three slashes, or the path.
 
 ## `config tl list`
 
@@ -44,6 +60,21 @@ List all registered custom trusted lists.
 omnisign config tl list
 omnisign config tl list --profile university
 ```
+
+### JSON output
+
+With the global `--json` flag, `config tl list` writes one JSON object and nothing else to stdout:
+
+```bash
+omnisign --json config tl list --profile university
+```
+
+The object has `success`, `profile` (the profile listed, or `null` for the global configuration),
+`trustedLists` and `error`. Each trusted list has `name`, `source` (as stored: a URL, a `file:` URL
+for a local file) and `signingCertPath` (`null` when the list's signature is not verified). Every
+key is always there: `trustedLists` is `[]` when no list is registered, and `error` is `null`
+unless the listing failed, as for a profile that does not exist, when `success` is `false` and the
+command exits with status 1.
 
 ## `config tl remove <name>`
 
@@ -120,8 +151,9 @@ Both `create` and `compile` accept `-p, --profile <name>` to register the compil
 profile's validation config instead of the global config.
 
 The compiled list is not signed, so `create` and `compile` register it without a signing
-certificate, and it is used whatever it says. To have it verified, sign the file with an enveloped
-XAdES signature and register the signed file with `config tl add --signing-cert`.
+certificate, and it is used whatever it says. Both say so after registering it, and how to have it
+verified: sign the file with an enveloped XAdES signature and register the signed file under the
+same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
 command that loads the list reads the new version from that file.
@@ -146,8 +178,15 @@ approach defaults to `http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropr
 approach appropriate to a list published outside an EU member-state supervisory scheme; and the
 historical information period defaults to `65535` days, the value EU trusted lists carry.
 
-`config tl build show <draft>` marks anything still outstanding, and `compile` names every gap at
-once rather than stopping at the first:
+`config tl build show <draft>` marks anything still outstanding: a field that is not set, the
+mandatory parts an address lacks, named after the parts it has, and a provider without a service:
+
+```text
+Operator addr. : Praha, CZ (missing: street address, electronic address — required to compile)
+    Services : (none — at least one required to compile)
+```
+
+`compile` names every gap at once rather than stopping at the first:
 
 ```text
 ❌ Trusted list 'my-org' cannot be compiled — ETSI TS 119612 requires: provider
@@ -162,6 +201,15 @@ or amend the rest non-interactively. `create` refuses the name of a draft that e
 never replaces a draft and its providers; to enter the scheme-level fields again, `delete` the draft
 and run `create` once more.
 :::
+
+The wizard takes the scheme's territory as a two-letter code, an ISO 3166-1 alpha-2 code such as
+`CZ`, or `EU`, in either case, and asks again for anything else, such as a country's name. The code
+is also the country it offers for each address.
+
+A path the wizard asks for, a certificate's or the output file's, may be pasted in quotes, as
+Windows' **Copy as path** gives it or a terminal writes a file dropped on it. On Linux and macOS, a
+backslash in a path without quotes escapes the character after it, as a terminal writes the spaces
+and brackets of a dropped file's path, so `My\ PKI` reads as `My PKI`.
 
 The wizard saves the draft once the scheme questions are answered, and each provider once its
 services are entered. If its input ends before every question is answered, as when the answers are
@@ -206,6 +254,33 @@ name, the state or the postal code.
 | `-o, --out <path>`     | Output path for the XML file (default: `<draft-name>.xml` in current directory)  |
 | `--register`           | After compiling, automatically register the output file as a custom TL source    |
 | `-p, --profile <name>` | When `--register` is used, store the TL in this profile instead of global config |
+
+`compile` writes its advice on signing the registered list to stderr. With the global `--quiet`
+flag it prints only that advice and its errors, and `delete`, `tsp add` and `remove` and `service
+add` and `remove` print only their errors.
+
+### JSON output of the builder
+
+With the global `--json` flag, `config tl build list` and `config tl build show` each write one
+JSON object and nothing else to stdout. Every key is always there, `null` or `[]` when it holds
+nothing; a failure, such as a draft that does not exist, sets `success` to `false`, fills `error`
+and exits with status 1.
+
+`config tl build list` writes `success`, `drafts` and `error`. Each draft has `name`, `territory`,
+`schemeOperatorName` (`""` when not set) and `trustServiceProviderCount`.
+
+`config tl build show <draft>` writes `success`, `draft` and `error`. The draft has `name`,
+`territory`, `schemeName`, `schemeInformationUri`, `schemeOperatorName`, `schemeOperatorAddress`,
+`statusDeterminationApproach`, `historicalInformationPeriod` and `trustServiceProviders`; a text
+field not set yet is `""`. Each provider has `name`, `tradeName`, `infoUrl`, `address` and
+`services`, and each service `name`, `typeIdentifier`, `status` and `certificatePath`. An address
+is `null` when not set, and otherwise has `streetAddress`, `postalCode`, `locality`,
+`stateOrProvince`, `countryName`, `electronicAddress` and `missingFields`, the keys of the parts
+the standard requires that it leaves blank, so a script can tell what keeps a draft from compiling:
+
+```bash
+omnisign --json config tl build show my-org | jq '.draft.schemeOperatorAddress.missingFields'
+```
 
 ### Example workflow
 

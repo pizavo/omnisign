@@ -2,10 +2,12 @@ package cz.pizavo.omnisign.commands.config.tl.build.service
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
@@ -18,10 +20,12 @@ import org.koin.core.component.inject
  * Add or replace a trust service under a TSP in a draft (non-interactive).
  *
  * The service's certificate is stored by its absolute path ([toStoredPath]), as the `create` wizard
- * stores it, so that the draft compiles whatever directory `compile` later runs in.
+ * stores it, so that the draft compiles whatever directory `compile` later runs in. `--quiet` leaves
+ * out the confirmation.
  */
 class TrustedListBuildServiceAdd : CliktCommand(name = "add"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
+	private val output by requireObject<OutputConfig>()
 	
 	private val draftName by argument(help = "Draft name")
 	private val tspName by argument(help = "TSP name")
@@ -45,7 +49,9 @@ class TrustedListBuildServiceAdd : CliktCommand(name = "add"), KoinComponent {
 		manageTl.upsertService(draftName, tspName, TrustServiceDraft(serviceName, typeId, status, cert.toStoredPath()))
 			.fold(
 				ifLeft = { failWith(it) },
-				ifRight = { echo("✅ Service '$serviceName' added to TSP '$tspName' in draft '$draftName'.") }
+				ifRight = {
+					if (!output.quiet) echo("✅ Service '$serviceName' added to TSP '$tspName' in draft '$draftName'.")
+				}
 			)
 	}
 }

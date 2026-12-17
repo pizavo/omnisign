@@ -5,8 +5,10 @@ import kotlinx.serialization.Serializable
 /**
  * A registered external trusted list source.
  *
- * The [source] field accepts either an HTTPS URL pointing to a remote TL XML document,
- * or a `file://`-prefixed absolute path to a locally stored XML file.
+ * The [source] field is where the TL XML is read from: a URL DSS downloads it over, `https://`
+ * above all, or `http://`, `ftp://` or `ldap://`, or the `file:` URL of a locally stored XML file.
+ * The CLI's `config tl add` and the desktop app store a file path given to them as its `file:` URL,
+ * and a URL with its scheme in lower case, which DSS matches only so.
  *
  * When [signingCertPath] is provided, the TL is used only while its own XML signature
  * verifies against that certificate: a TL that is unsigned, signed with another key or
@@ -25,7 +27,10 @@ data class CustomTrustedListConfig(
      * Source of the trusted list XML.
      * Accepted formats:
      * - `https://…` — fetched online at validation time
-     * - `file:///absolute/path/to/tl.xml` — loaded from the local filesystem
+     * - `http://…`, `ftp://…` or `ldap://…` — fetched online too, `http://` unencrypted, so that
+     *   only [signingCertPath] keeps a change on the way from being trusted
+     * - `file:///absolute/path/to/tl.xml` or `file:/absolute/path/to/tl.xml` — loaded from the
+     *   local filesystem
      */
     val source: String,
 

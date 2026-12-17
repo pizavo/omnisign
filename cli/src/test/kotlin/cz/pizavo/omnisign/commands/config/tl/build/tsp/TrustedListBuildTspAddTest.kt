@@ -33,6 +33,7 @@ import org.koin.dsl.module
  * for one, must leave the field genuinely unset rather than storing a hollow one — otherwise the compiler's
  * "which fields are missing" report would describe an address that exists but says nothing. For the same reason,
  * running the command again for a stored provider must keep its services and every field whose option is left out.
+ * With `--quiet` the command prints nothing when it succeeds.
  */
 class TrustedListBuildTspAddTest : FunSpec({
 
@@ -100,6 +101,19 @@ class TrustedListBuildTspAddTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		return tsp.captured
+	}
+
+	test("leaves out its confirmation and the note on the provider's services with --quiet") {
+		coEvery { manageTl.upsertTsp("draft", any()) } returns Unit.right()
+		coEvery { manageTl.getDraft("draft") } returns CustomTrustedListDraft(name = "draft").right()
+
+		val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "build", "tsp", "add", "draft", "--name", "TSP"))
+		val plain = Omnisign().test(listOf("config", "tl", "build", "tsp", "add", "draft", "--name", "TSP"))
+
+		quiet.statusCode shouldBe 0
+		quiet.stdout shouldBe ""
+		plain.stdout shouldContain "TSP 'TSP' added to draft 'draft'."
+		plain.stdout shouldContain "Add services with: config tl build service add draft"
 	}
 
 	test("carries the name, trade name and information URL") {

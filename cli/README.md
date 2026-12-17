@@ -173,23 +173,29 @@ omnisign [global-flags] [command]
 
 | Global flag         | Description                                                                                                                                            |
 |---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list` and `credits`; other commands print text |
+| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list`, `credits` and the lists below           |
 | `--verbose`         | Enable INFO-level logging to stderr                                                                                                                    |
 | `--debug`           | Enable DEBUG-level logging to stderr (most detail)                                                                                                     |
 | `--debug-extended`  | Also lower DSS / Apache library loggers to DEBUG (implies `--debug`)                                                                                   |
-| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate` and `renew` (see below); not with `--verbose`, `--debug` or `--debug-extended`   |
+| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate`, `renew` and `config tl` (see below); not with the logging flags                 |
 | `--log-file <path>` | Also write this run's log to the given file (appended, in addition to stderr)                                                                          |
 | `-v, --version`     | Print the application version and exit                                                                                                                 |
 
 All options can also be set via `OMNISIGN_`-prefixed environment variables (see
 [Environment Variables](#environment-variables)).
 
+`--json` also changes the output of `algorithms hash list`, `algorithms encryption list`,
+`config tl list`, `config tl build list` and `config tl build show`: each writes one JSON object
+with `success`, its list or draft, and `error`, and nothing else to stdout. The CLI guide documents
+the keys of each.
+
 With `--quiet`, `sign` and `timestamp` leave out their result summary, `validate` prints nothing
 unless the document cannot be validated (the exit status gives the verdict), and `renew` prints only
 the files that failed or whose deadline has passed, each under its job's name, and the warnings of
-renewed files. Other commands print as usual, and `--json` output stays complete. A command that
-passes `--quiet` with `--verbose`, `--debug` or `--debug-extended` stops with a usage error and
-status 1.
+renewed files. `config tl add` and `remove` and `config tl build compile`, `delete`, `tsp add` and
+`remove` and `service add` and `remove` leave out their confirmations and keep their warnings, on
+stderr. Other commands print as usual, and `--json` output stays complete. A command that passes
+`--quiet` with `--verbose`, `--debug` or `--debug-extended` stops with a usage error and status 1.
 
 | Command        | Description                                                                               |
 |----------------|-------------------------------------------------------------------------------------------|
@@ -451,8 +457,11 @@ omnisign renew --job university
 
 #### `algorithms hash list`
 
-Lists all supported hash algorithms with their ETSI TS 119 312 expiration dates and usage notes.
+Lists all supported hash algorithms with their expiration dates and usage notes.
 The algorithm name shown here is the value accepted by `--hash-algorithm` throughout the CLI.
+Each date is the ETSI TS 119 312 date of the default validation policy, or the date an
+`--algo-expiry-override` of the global configuration or of the profile (`-p, --profile <name>`,
+or else the active one) gives it, shown as an override.
 
 ```shell
 omnisign algorithms hash list
@@ -753,7 +762,7 @@ Register custom ETSI Trusted List sources for signature validation.
 | Option                    | Description                                                                 |
 |---------------------------|-----------------------------------------------------------------------------|
 | `-n, --name <name>`       | **(Required)** Unique label for this trusted list                           |
-| `-s, --source <url/path>` | **(Required)** HTTPS URL or file path to the TL XML                         |
+| `-s, --source <url/path>` | **(Required)** HTTPS URL, `file:` URL or path of an existing TL XML file    |
 | `--signing-cert <path>`   | PEM/DER certificate to verify the TL's XML signature (strongly recommended) |
 | `-p, --profile <name>`    | Store in the given profile instead of the global config                     |
 

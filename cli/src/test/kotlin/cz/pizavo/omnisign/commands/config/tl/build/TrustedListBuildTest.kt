@@ -18,6 +18,8 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -44,8 +46,14 @@ import java.io.File
  * asking for more input that would not be saved either. Input that ends before every question is
  * answered stops it too, whatever kind of question meets the end, keeping what was saved and
  * neither compiling nor registering the draft. The wizard refuses the name of a draft that exists
- * before its first question, so it never replaces one. `service add` stores a certificate given by
+ * before its first question, so it never replaces one. It asks for the territory again until it is a
+ * two-letter code, rather than cutting a country's name short, and takes a certificate's path and the
+ * output file's pasted in quotes without them. `service add` stores a certificate given by
  * a relative path by its absolute path, which `compile` finds whatever directory it runs in.
+ * After registering the list it compiled, `compile --register` and the wizard both say that it is
+ * unsigned and how to have it verified, naming the profile it went into; `compile` says so on
+ * stderr, as a warning `--quiet` keeps while it leaves out the confirmations of `compile`, `delete`,
+ * `tsp remove` and the `service` subcommands.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -144,6 +152,109 @@ class TrustedListBuildTest : FunSpec({
 		result.stderr shouldContain "Failed to register: No profile named 'ghost' found"
 	}
 
+	/** The lines that say a registered list is unsigned and how to have it verified in [profile]. */
+	fun unsignedAdvice(profile: String) = listOf(
+		"⚠️ The compiled list is unsigned, so its signature will not be verified.",
+		"   To have it verified, sign it with an enveloped XAdES signature,",
+		"   then: config tl add --name internal --source <signed file> --signing-cert <cert> --profile $profile",
+	)
+
+	test("compile --register says that the list it registered is unsigned and how to have it verified") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register", "--profile", "archive",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Registered as trusted list 'internal' in profile 'archive'."
+		result.stderr.lines() shouldContainAll unsignedAdvice("archive")
+		result.stderr shouldNotContain "No signing certificate"
+	}
+
+	test("compile --register with --quiet leaves out its confirmations and keeps its advice on stderr") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"--quiet", "config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register", "--profile", "archive",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldBe ""
+		result.stderr.lines() shouldContainAll unsignedAdvice("archive")
+	}
+
+	test("compile with --quiet leaves out the confirmation and the hint on registering the list") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		val output = File(tmpDir, "unregistered.xml").absolutePath
+
+		val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "build", "compile", "internal", "--out", output))
+		val plain = Omnisign().test(listOf("config", "tl", "build", "compile", "internal", "--out", output))
+
+		quiet.statusCode shouldBe 0
+		quiet.stdout shouldBe ""
+		plain.stdout shouldContain "Trusted list written to: $output"
+		plain.stdout shouldContain "To register it: config tl add --name internal --source $output"
+	}
+
+	mapOf(
+		"delete" to listOf("delete", "internal"),
+		"tsp remove" to listOf("tsp", "remove", "internal", "Internal TSP"),
+		"service add" to listOf(
+			"service", "add", "internal", "Internal TSP",
+			"--name", "Internal CA",
+			"--type-id", "http://uri.etsi.org/TrstSvc/Svctype/CA/QC",
+			"--status", "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted",
+			"--cert", certificate.absolutePath,
+		),
+		"service remove" to listOf("service", "remove", "internal", "Internal TSP", "Internal CA"),
+	).forEach { (name, command) ->
+		test("$name with --quiet leaves out its confirmation") {
+			coEvery { manageTl.deleteDraft("internal") } returns Unit.right()
+			coEvery { manageTl.removeTsp("internal", "Internal TSP") } returns Unit.right()
+			coEvery { manageTl.upsertService("internal", "Internal TSP", any()) } returns Unit.right()
+			coEvery { manageTl.removeService("internal", "Internal TSP", "Internal CA") } returns Unit.right()
+
+			val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "build") + command)
+			val plain = Omnisign().test(listOf("config", "tl", "build") + command)
+
+			quiet.statusCode shouldBe 0
+			quiet.stdout shouldBe ""
+			plain.stdout shouldContain "✅"
+		}
+	}
+
+	test("compile --register names no profile in its advice when it registered the list globally") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), null) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stderr.lines() shouldContain
+			"   then: config tl add --name internal --source <signed file> --signing-cert <cert>"
+	}
+
 	test("create refuses the name of a draft that exists, asking nothing and changing nothing") {
 		coEvery { manageTl.getDraft("internal") } returns draft.right()
 
@@ -173,6 +284,23 @@ class TrustedListBuildTest : FunSpec({
 		result.stderr shouldContain "Failed to save draft: Failed to save configuration"
 		result.stdout shouldNotContain "Trust Service Providers"
 		coVerify(exactly = 0) { manageTl.upsertTsp(any(), any()) }
+	}
+
+	test("create asks for the territory again until it is two letters, and stores it in upper case") {
+		val savedDraft = slot<CustomTrustedListDraft>()
+		coEvery { manageTl.upsertDraft(capture(savedDraft)) } returns
+			ConfigurationError.saveFailed(details = "stop here").left()
+		val answers = listOf("Slovakia", "S", " sk ") + schemeAnswers.drop(1).toMutableList().apply { set(5, "") }
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = answers.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 1
+		Regex.fromLiteral("rather than its name").findAll(result.stdout).count() shouldBe 2
+		savedDraft.captured.territory shouldBe "SK"
+		savedDraft.captured.schemeOperatorAddress?.countryName shouldBe "SK"
 	}
 
 	test("create stops at a provider it cannot save, and exits non-zero") {
@@ -240,6 +368,52 @@ class TrustedListBuildTest : FunSpec({
 			),
 		)
 		verify(exactly = 0) { compiler.compileTo(any(), any()) }
+	}
+
+	test("create takes a certificate path and an output path pasted in quotes without the quotes") {
+		val savedTsp = slot<TrustServiceProviderDraft>()
+		val written = slot<File>()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns
+			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
+		every { compiler.compileTo(any(), capture(written)) } just Runs
+		val output = File(tmpDir, "quoted list.xml")
+		val serviceAnswers = listOf("y", "Timestamping", "1", "1", " \"${certificate.absolutePath}\" ", "n")
+		val compileAnswers = listOf("n", "y", "\"${output.absolutePath}\"", "n")
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + serviceAnswers + compileAnswers)
+				.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldNotContain "File not found or not readable"
+		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
+		written.captured.absolutePath shouldBe output.absolutePath
+		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
+	}
+
+	test("create says, as compile does, that the list it registered is unsigned and how to have it verified") {
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
+		coEvery { manageTl.getDraft("internal") } returns
+			ConfigurationError.draftNotFound("internal").left() andThen draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+		val serviceAnswers = listOf("y", "Timestamping", "1", "1", certificate.absolutePath, "n")
+		val compileAnswers = listOf("n", "y", File(tmpDir, "advised.xml").absolutePath, "y")
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal", "--profile", "archive"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + serviceAnswers + compileAnswers)
+				.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout.lines() shouldContainAll unsignedAdvice("archive")
+		result.stdout shouldNotContain "No signing certificate"
 	}
 
 	test("create stops when the input ends before the scheme is saved, and saves nothing") {

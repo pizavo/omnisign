@@ -3,10 +3,12 @@ package cz.pizavo.omnisign.commands.config.tl.build
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
@@ -19,10 +21,15 @@ import java.io.File
 /**
  * Compile a TL builder draft into an ETSI TS 119612 XML file and optionally
  * register it as a custom trusted list source.
+ *
+ * The compiled list is unsigned, so after registering it the command says that nothing verifies it
+ * and how to have it verified ([unsignedListAdvice]), as the `create` wizard does, on stderr, as a
+ * warning, which `--quiet` keeps while it leaves out the confirmations and the hint on registering.
  */
 class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
 	private val compiler: TrustedListCompiler by inject()
+	private val output by requireObject<OutputConfig>()
 	
 	private val draftName by argument(help = "Draft name to compile")
 	private val out by option(
@@ -47,7 +54,7 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 				val outputFile = out?.toFile() ?: File("$draftName.xml")
 				runCatching { compiler.compileTo(draft, outputFile) }
 					.onFailure { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) }
-				echo("✅ Trusted list written to: ${outputFile.absolutePath}")
+				if (!output.quiet) echo("✅ Trusted list written to: ${outputFile.absolutePath}")
 				if (register) {
 					val scope = profile?.let { "profile '$it'" } ?: "global config"
 					manageTl.addTrustedList(
@@ -56,11 +63,11 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 					).fold(
 						ifLeft = { failWith(it, "Failed to register") },
 						ifRight = {
-							echo("✅ Registered as trusted list '$draftName' in $scope.")
-							echo("⚠️ No signing certificate — TL signature will not be verified.")
+							if (!output.quiet) echo("✅ Registered as trusted list '$draftName' in $scope.")
+							unsignedListAdvice(draftName, profile).forEach { echo(it, err = true) }
 						}
 					)
-				} else {
+				} else if (!output.quiet) {
 					echo("   To register it: config tl add --name $draftName --source ${outputFile.absolutePath}")
 				}
 			}

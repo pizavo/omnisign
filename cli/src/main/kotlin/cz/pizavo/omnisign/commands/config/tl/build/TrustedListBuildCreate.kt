@@ -34,7 +34,9 @@ import java.io.File
  * 3. For each TSP: one or more services — name, type URI, status URI, signing cert
  * 4. Optional immediate compilation and registration as a trusted list source
  *
- * Required fields are re-prompted until a non-blank answer is given.
+ * Required fields are re-prompted until a non-blank answer is given, and the territory until it is
+ * a two-letter code ([promptTerritory]). A certificate's path and the output file's are read with
+ * [pathFromAnswer], so a path pasted in quotes is taken without them.
  * Progress is persisted after each completed TSP so the session can be
  * resumed via the non-interactive subcommands.  If the user presses Ctrl+C
  * at any point the in-progress draft is deleted and the process exits cleanly.
@@ -117,10 +119,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		t.println("  Press Ctrl+C at any time to cancel and discard the draft.\n")
 		
 		t.println("── Step 1: Scheme information ───────────────────────────────")
-		val territory = t.promptRequired(
-			"Territory (ISO 3166-1 alpha-2, e.g. CZ)",
-			default = "XX"
-		).uppercase().take(2)
+		val territory = t.promptTerritory(default = "XX")
 		
 		val operatorName = t.promptRequired(
 			"Scheme operator name",
@@ -225,9 +224,11 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		}
 		
 		val defaultOut = "$name.xml"
-		val outPathRaw = t.promptOptional("Output file path", hint = "(press Enter for default: $defaultOut)")
+		val outPath = t.promptOptional("Output file path", hint = "(press Enter for default: $defaultOut)")
+			?.let { pathFromAnswer(it) }
+			?.ifBlank { null }
 			?: defaultOut
-		val outputFile = File(outPathRaw)
+		val outputFile = File(outPath)
 		
 		runCatching { compiler.compileTo(draft, outputFile) }.fold(
 			onFailure = { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) },
@@ -240,9 +241,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 				ifLeft = { failWith(it, "Failed to register") },
 				ifRight = {
 					t.println("✅ Registered as trusted list '$name' in $scope.")
-					t.println("⚠️ No signing certificate — TL signature will not be verified.")
-					t.println("   The compiled list is unsigned. To have it verified, sign it with an enveloped XAdES signature,")
-					t.println("   then: config tl add --name $name --source <signed file> --signing-cert <cert>")
+					unsignedListAdvice(name, profile).forEach { t.println(it) }
 				}
 			)
 		} else {

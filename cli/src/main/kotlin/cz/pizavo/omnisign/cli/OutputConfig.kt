@@ -14,7 +14,9 @@ package cz.pizavo.omnisign.cli
  *   loggers (DSS, Apache) were also lowered to DEBUG. Implies [debug] and [verbose].
  * @property quiet When true, `--quiet` was passed: sign and timestamp leave out their result
  *   summary, validate its report, and renew every line but those of the files that failed or
- *   can no longer be renewed and the warnings of renewed files. JSON output is never trimmed.
+ *   can no longer be renewed and the warnings of renewed files, and `config tl add` and `remove`
+ *   and `config tl build compile`, `delete`, `tsp` and `service` their confirmations, keeping
+ *   their warnings. JSON output is never trimmed.
  *   The root command refuses it together with any of the flags that set [verbose].
  */
 data class OutputConfig(

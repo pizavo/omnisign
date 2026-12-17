@@ -97,13 +97,21 @@ change the output of only the commands they name:
 
 | Flag                | Description                                                                                                                                            |
 |---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list` and `credits`; other commands print text |
+| `--json`            | Emit machine-readable JSON instead of text from `sign`, `timestamp`, `validate`, `renew`, `certificates list`, `credits` and the lists below           |
 | `--verbose`         | Raise logging to INFO on stderr                                                                                                                        |
 | `--debug`           | Raise logging to DEBUG on stderr (most detail)                                                                                                         |
 | `--debug-extended`  | Also lower DSS/Apache library loggers to DEBUG (implies `--debug`)                                                                                     |
-| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate` and `renew` ([quiet output](#quiet-output)); not with the logging flags          |
+| `--quiet`           | Print only failures and warnings from `sign`, `timestamp`, `validate`, `renew` and `config tl` ([quiet output](#quiet-output)); not with logging flags |
 | `--log-file <path>` | Also write this run's log to a file (appended, in addition to stderr)                                                                                  |
 | `-v, --version`     | Print the application version and exit                                                                                                                 |
+
+`--json` also changes the output of [`algorithms hash list`](commands/algorithms#json-output),
+[`algorithms encryption list`](commands/algorithms#json-output),
+[`config tl list`](configuration/trusted-lists#json-output),
+[`config tl build list` and `config tl build show`](configuration/trusted-lists#json-output-of-the-builder).
+Each writes one JSON object with `success`, its list or draft, and `error`, and nothing else to
+stdout, so a script can pipe it to a JSON parser; every key is there even when it holds `null` or an
+empty list. A command that fails writes `success: false` with the `error` and exits with status 1.
 
 Even with `--debug-extended`, the request headers and raw traffic of the HTTP client stay out of the
 log, because they can carry the HTTP Basic credentials of a timestamp server.
@@ -123,6 +131,9 @@ the names are formed. Explicit command-line flags always take precedence.
 - `renew` prints only the files that failed (`[ERROR]`) or whose deadline has passed (`[TERMINAL]`),
   each under the name of its job, and the warnings of renewed files. It leaves out the other files,
   the summary, and the notes that another run is in progress or that no job is configured.
+- `config tl add` and `remove`, and `config tl build compile`, `delete`, `tsp add` and `remove` and
+  `service add` and `remove`, leave out their confirmations. Their warnings, such as that a list is
+  registered without a signing certificate or fetched over plain HTTP, still go to stderr.
 - Other commands print as usual, and `--json` output stays complete whatever `--quiet` says.
 
 `--quiet` asks for less output, while `--verbose`, `--debug` and `--debug-extended` ask for more, so
