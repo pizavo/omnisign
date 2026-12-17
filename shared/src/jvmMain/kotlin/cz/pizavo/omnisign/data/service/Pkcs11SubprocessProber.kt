@@ -138,27 +138,14 @@ class Pkcs11SubprocessProber(
 	 * Parse a probe subprocess's `stdout` into [Pkcs11TokenIdentity] rows.
 	 *
 	 * Each non-empty tab-separated line carries `label\tserialNumber\tslotId` (current
-	 * format) or `label\tserialNumber` (legacy two-column, slot ID falls back to `0`).
-	 * Lines without a tab are dropped; non-numeric slot IDs degrade to `0`.
+	 * format) or `label\tserialNumber` (legacy two-column, slot ID falls back to `0`), read by
+	 * [parseIdentityRow], which undoes the escapes [formatIdentityRow] wrote into the label and
+	 * the serial number.  Lines without a tab are dropped; non-numeric slot IDs degrade to `0`.
 	 */
 	override fun parseIdentities(stdout: String, libraryPath: String): List<Pkcs11TokenIdentity> =
 		stdout.lines()
 			.filter { it.contains('\t') }
-			.mapNotNull { line ->
-				val parts = line.split('\t')
-				val (label, serial, slotIdRaw) = when (parts.size) {
-					3 -> Triple(parts[0], parts[1], parts[2])
-					2 -> Triple(parts[0], parts[1], "0")
-					else -> return@mapNotNull null
-				}
-				val slotId = slotIdRaw.toLongOrNull() ?: 0L
-				Pkcs11TokenIdentity(
-					label = label,
-					serialNumber = serial,
-					libraryPath = libraryPath,
-					slotId = slotId,
-				)
-			}
+			.mapNotNull { line -> parseIdentityRow(line, libraryPath) }
 
 	/**
 	 * Resolve the classpath for spawning a [Pkcs11ProbeWorker] via `java`.
