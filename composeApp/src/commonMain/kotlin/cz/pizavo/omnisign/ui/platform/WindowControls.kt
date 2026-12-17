@@ -12,25 +12,32 @@ import androidx.compose.ui.unit.dp
  * size changes.
  *
  * Each spacer passes a unique [String] key and its [LayoutCoordinates].
- * On JVM desktop the implementation stores the bounds of every registered
- * drag area so that `CustomTitleBar.forceHitTest` is called when the cursor
- * is inside **any** of them — giving the OS full native title-bar behavior
- * (drag with snap-assist, double-click maximize, right-click system menu).
- * On non-desktop platforms the default value is `null` and the spacers fall
- * back to [LocalWindowDragModifier].
+ * Where JBR's custom title bar is installed on the desktop window, as on
+ * Windows and macOS, the implementation stores the bounds of every registered
+ * drag area, and a timer polling the pointer every few milliseconds calls
+ * `CustomTitleBar.forceHitTest(false)` while the cursor is inside **any** of
+ * them — giving the OS full native title-bar behavior (drag with snap-assist,
+ * double-click maximize, right-click system menu). Elsewhere, as on Linux and
+ * on the web, the value is `null` and the spacers rely on
+ * [LocalWindowDragModifier] alone.
  */
 val LocalDragAreaCallback = staticCompositionLocalOf<((String, LayoutCoordinates) -> Unit)?> { null }
 
 /**
  * [Modifier] that makes a composable behave as a window drag handle.
  *
- * On JVM desktop **with JBR** this is a no-op [Modifier] because window
- * dragging is handled natively via an AWT overlay positioned by
- * [LocalDragAreaCallback].
- *
- * On JVM desktop **without JBR** this falls back to Compose-level drag
- * gestures that call `Window.setLocation`, and double-tap to toggle
- * maximizing / restore.
+ * On JVM desktop it takes one of three forms:
+ * - **Linux with the custom title bar** (the undecorated window the toolbar
+ *   heads): a press starts a move by the window manager through JBR's
+ *   `WindowMove`, with edge snapping, and a double-tap toggles maximize /
+ *   restore. Where `WindowMove` is not available, as on a native Wayland
+ *   session, it is the Compose-level fallback below.
+ * - **A window JBR's custom title bar is installed on**, as on Windows and
+ *   macOS: a no-op [Modifier], because the OS drags the window itself over
+ *   the areas registered through [LocalDragAreaCallback].
+ * - **Any other window**, such as one under Linux's native title bar: a
+ *   Compose-level fallback whose drag gestures call `Window.setLocation` and
+ *   whose double-tap toggles maximize / restore.
  *
  * On non-desktop platforms (e.g., Wasm) the default value is an empty
  * [Modifier] (no-op).

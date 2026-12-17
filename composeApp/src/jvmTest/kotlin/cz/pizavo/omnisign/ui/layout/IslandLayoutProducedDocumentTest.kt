@@ -67,8 +67,9 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * UI tests for what [IslandLayout] does once the Sign or the Timestamp dialog has saved the document it produced:
- * closing the dialog shows the saved document in the viewer, and a document the operating system asked to open while
- * the dialog was open shows after it, and stays.
+ * closing the dialog shows the saved document in the viewer, or the document the dialog holds when the saved file
+ * cannot be read back, and a document the operating system asked to open while the dialog was open shows after it,
+ * and stays.
  *
  * The dialogs reach their use cases through Koin, over mocked repositories that list one certificate and turn any
  * document into a new one-page PDF, and the shell saves what they produce through a [LocalDocumentSaver] that writes
@@ -245,9 +246,15 @@ class IslandLayoutProducedDocumentTest : FunSpec({
 	 * Opens a first document through the operating system's requests, has [produce] make the dialog it opens produce
 	 * a document, which the shell saves into a temporary directory, and closes the dialog. Checks that the viewer then
 	 * shows the saved document, or, when [requestMeanwhile] is set, that a second document the operating system asked
-	 * to open while the dialog was open shows instead once both have loaded, and stays.
+	 * to open while the dialog was open shows instead once both have loaded, and stays. When [savedUnreadable] is set,
+	 * the saved file no longer holds a PDF by the time the dialog closes, as when another program changed it, so the
+	 * viewer can show only the document the dialog holds.
 	 */
-	suspend fun checkProducedDocument(requestMeanwhile: Boolean, produce: ComposeUiTest.() -> Unit) {
+	suspend fun checkProducedDocument(
+		requestMeanwhile: Boolean,
+		savedUnreadable: Boolean = false,
+		produce: ComposeUiTest.() -> Unit,
+	) {
 		val close = getString(Res.string.action_close)
 		val first = pdfFile("first-")
 		val second = pdfFile("second-")
@@ -263,6 +270,7 @@ class IslandLayoutProducedDocumentTest : FunSpec({
 				produce()
 				if (requestMeanwhile) controller.offer(PlatformFile(second))
 				val produced = savedTo.listFiles().orEmpty().single()
+				if (savedUnreadable) produced.writeText("not a PDF")
 				onNodeWithContentDescription(close).performClick()
 
 				if (requestMeanwhile) {
@@ -285,6 +293,10 @@ class IslandLayoutProducedDocumentTest : FunSpec({
 
 	test("closing the Sign dialog after it saved its document shows the signed document") {
 		checkProducedDocument(requestMeanwhile = false, produce = signSteps())
+	}
+
+	test("closing the Sign dialog shows the signed document it holds when the saved file cannot be read back") {
+		checkProducedDocument(requestMeanwhile = false, savedUnreadable = true, produce = signSteps())
 	}
 
 	test("a document requested while the Timestamp dialog was open shows after the timestamped one, and stays") {

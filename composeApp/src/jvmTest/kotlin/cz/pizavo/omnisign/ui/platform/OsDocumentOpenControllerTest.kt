@@ -11,7 +11,8 @@ import java.io.File
 /**
  * Verifies [OsDocumentOpenController.fromArgs] only accepts a first argument that names an
  * existing regular file — so the internal `renew` / `probe` / `discover-modules` verbs and any
- * future verb are never mistaken for a document — and that the controller behaves as a
+ * future verb are never mistaken for a document, and a `file://` URI is not taken for a path,
+ * which is why the Linux desktop entry passes `%f` — and that the controller behaves as a
  * single-slot surface that [OsDocumentOpenController.consume] empties only for the document
  * it names.
  */
@@ -48,6 +49,10 @@ class OsDocumentOpenControllerTest : FunSpec({
 
 	test("ignores a directory") {
 		OsDocumentOpenController.fromArgs(arrayOf(dir.path)).shouldBeNull()
+	}
+
+	test("ignores the file:// URI a desktop entry's %U would pass for an existing file") {
+		OsDocumentOpenController.fromArgs(arrayOf(pdf.toURI().toString())).shouldBeNull()
 	}
 
 	test("considers only the first argument") {

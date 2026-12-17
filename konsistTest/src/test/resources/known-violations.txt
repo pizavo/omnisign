@@ -72,8 +72,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPa
 # Predate the rule.
 several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/model/PdfViewerState.kt PdfDocumentInfo,PdfViewerState
 several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/model/SidePanel.kt PanelSide,SidePanel
-several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/platform/PasswordDialogController.kt PasswordDialogController,PasswordDialogRequest
-several-top-level-types composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/WindowStateStore.kt PersistedWindowState,WindowStateStore
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryService.kt CachedDiscovery,OidcDiscoveryDocument,OidcDiscoveryService
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/PkceService.kt PkceChallenge,PkceService
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
@@ -102,9 +100,8 @@ object-declaration shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/
 object-declaration shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11ModuleDiscoveryWorker.kt Pkcs11ModuleDiscoveryWorker
 object-declaration shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/Pkcs11ProbeWorker.kt Pkcs11ProbeWorker
 object-declaration shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/service/SubprocessProbeFixture.kt SubprocessProbeFixture
-# On purpose: a constant holder read from a build resource, and a platform reflection shim.
+# On purpose: a constant holder read from a build resource.
 object-declaration cli/src/main/kotlin/cz/pizavo/omnisign/cli/BuildConfig.kt BuildConfig
-object-declaration composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/JbrTitleBarHelper.kt JbrTitleBarHelper
 # On purpose: Exposed declares database tables as objects.
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedHandoffCodeStore.kt ExposedHandoffCodeStore.HandoffCodes
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedLoginRequestStore.kt ExposedLoginRequestStore.LoginRequests

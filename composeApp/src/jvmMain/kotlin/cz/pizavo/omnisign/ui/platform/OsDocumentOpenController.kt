@@ -10,9 +10,10 @@ import java.io.File
  * JVM [DocumentOpenController] fed by the two ways a desktop OS hands a document to an app.
  *
  * Windows and Linux pass the file as the launcher's first command-line argument: the MSI
- * registers `"%1" %*` on the PDF ProgID, and the Linux desktop entry needs `Exec=… %U`. macOS
- * does not use the command line at all — it delivers an `openFiles` Apple event after the JVM
- * has started, which `main` forwards through [offer].
+ * registers `"%1" %*` on the PDF ProgID, and the Linux desktop entry needs `Exec=… %f`, not
+ * `%U`, which GIO expands to `file://` URIs that [fromArgs], accepting only a path, turns down.
+ * macOS does not use the command line at all — it delivers an `openFiles` Apple event after the
+ * JVM has started, which `main` forwards through [offer].
  *
  * @param initial File named on the command line, or `null` when the app was launched without one.
  */
