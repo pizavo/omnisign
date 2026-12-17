@@ -63,7 +63,9 @@ import kotlin.time.Duration.Companion.days
  * instead of failing the same way. A session that holds no key for the chosen certificate gives way
  * to a connection opened to the token for that signature alone, and is dropped, PIN refused or not, as that connection
  * closes, which logs the token out, even when it fails to close, so that the next signature asks
- * for the PIN instead of signing with a session no longer logged in.
+ * for the PIN instead of signing with a session no longer logged in. That connection is opened with
+ * the token's stored PIN or one the user enters, never with an empty PIN, which SunPKCS11 would send
+ * to `C_Login` on a slot not logged in.
  *
  * The session holds the key of a PKCS#12 file, so that everything up to the token's signature runs
  * for real; the session's token is a MockK [AbstractSignatureTokenConnection] that signs through the
@@ -145,13 +147,16 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		return out.toByteArray()
 	}
 
-	/** Sign a fresh PDF at PAdES-B with the key of [card]'s session, through [repository]. */
-	suspend fun sign(repository: DssSigningRepository): OperationResult<SigningResult> = repository.signDocument(
+	/** Sign a fresh PDF at PAdES-B with the key of [card]'s session, held at [slotId], through [repository]. */
+	suspend fun sign(
+		repository: DssSigningRepository,
+		slotId: Long? = card.pkcs11SlotId,
+	): OperationResult<SigningResult> = repository.signDocument(
 		SigningParameters(
 			inputBytes = plainPdf(),
 			inputName = "input.pdf",
 			certificateAlias = pkcs11CertAlias(key.certificate.certificate, card),
-			certificateSlotId = card.pkcs11SlotId,
+			certificateSlotId = slotId,
 			addTimestamp = false,
 			resolvedConfig = ResolvedConfig.resolve(
 				GlobalConfig(
@@ -220,12 +225,11 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		verify(exactly = 1) { opened.close() }
 		verify(exactly = 1) { kept.close() }
 		sessionCache.get(card.id).shouldBeNull()
-		coVerify(exactly = 0) { tokenService.requestPin(any()) }
 
 		sign(repository).shouldBeRight()
 
-		coVerify(exactly = 1) { tokenService.requestPin(card) }
-		coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234") }
+		coVerify(exactly = 2) { tokenService.requestPin(card) }
+		coVerify(exactly = 2) { tokenService.openSigningToken(card, "1234") }
 	}
 
 	test("a session is dropped when its token refuses the PIN of a connection opened to it for one signature") {
@@ -275,6 +279,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
+			coEvery { requestPin(card) } returns "1234"
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 
@@ -282,5 +287,54 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		verify(exactly = 1) { kept.close() }
 		sessionCache.get(card.id).shouldBeNull()
+	}
+
+	/**
+	 * A cache that holds an unlocked session of [card] whose key is not [key], and a token service that opens a
+	 * connection holding [key] at any slot and asks for the PIN `1234`.
+	 */
+	suspend fun sessionWithoutTheKey(): Pair<Pkcs11SessionCache, TokenService> {
+		val otherKey = Pkcs12SignatureToken(
+			keystore("OmniSign Other USB"),
+			KeyStore.PasswordProtection(password.toCharArray()),
+		).keys.single()
+		val sessionCache = Pkcs11SessionCache().apply {
+			put(card.id, Pkcs11SessionCache.CachedSession(mockk(relaxed = true), listOf(otherKey)))
+		}
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(key)
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(any(), any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns opened
+			}.right()
+			coEvery { requestPin(card) } returns "1234"
+		}
+		return sessionCache to tokenService
+	}
+
+	test("a token whose session lacks the certificate is opened with the PIN the user enters, never an empty one") {
+		val (sessionCache, tokenService) = sessionWithoutTheKey()
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+
+		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
+
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "") }
+		coVerify(exactly = 1) { tokenService.requestPin(card) }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "1234") }
+	}
+
+	test("a token whose session lacks the certificate is opened with its stored PIN, and no PIN is asked") {
+		val (sessionCache, tokenService) = sessionWithoutTheKey()
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), card.id) } returns "4321" }
+
+		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
+
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "") }
+		coVerify(exactly = 0) { tokenService.requestPin(any()) }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321") }
 	}
 })

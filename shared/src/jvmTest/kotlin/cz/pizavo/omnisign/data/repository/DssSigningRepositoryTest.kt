@@ -1136,6 +1136,8 @@ class DssSigningRepositoryTest : FunSpec({
 			coEvery { tokenService.probeTokenPresent(card) } returns true
 			val opened = signingTokenFor(certificate)
 			val openedToken = opened.getDssToken() as eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+			coEvery { credentialStore.getPassword(any(), card.id) } returns null
+			coEvery { tokenService.requestPin(card) } returns "1234"
 			coEvery { tokenService.openSigningToken(card, any()) } returns opened.right()
 
 			repositoryWith(cache).signDocument(
@@ -1147,7 +1149,7 @@ class DssSigningRepositoryTest : FunSpec({
 				)
 			)
 
-			io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(card, any()) }
+			io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234") }
 			io.mockk.verify(exactly = 1) { openedToken.close() }
 			advanceTimeBy(5.minutes)
 			runCurrent()
