@@ -28,10 +28,12 @@ With `--signing-cert`, the list supplies trust only while its signature verifies
 certificate. A list that is unsigned, signed with another key or changed after it was signed is not
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
-refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns that
-it will not be verified, and, for an `http://` source, that the list arrives unencrypted, so anyone
-on the network path can change the certificates it lists. An `http://` source with `--signing-cert`
-gets no such warning: a list changed on the way no longer verifies and is not used.
+refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
+stderr that it will not be verified, and, for an `http://` source, that the list arrives
+unencrypted, so anyone on the network path can change the certificates it lists. An `http://`
+source with `--signing-cert` gets no such warning: a list changed on the way no longer verifies and
+is not used. With the global `--quiet` flag, `add` and `remove` leave out their confirmations, but
+`add` still gives these warnings.
 
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
@@ -58,6 +60,21 @@ List all registered custom trusted lists.
 omnisign config tl list
 omnisign config tl list --profile university
 ```
+
+### JSON output
+
+With the global `--json` flag, `config tl list` writes one JSON object and nothing else to stdout:
+
+```bash
+omnisign --json config tl list --profile university
+```
+
+The object has `success`, `profile` (the profile listed, or `null` for the global configuration),
+`trustedLists` and `error`. Each trusted list has `name`, `source` (as stored: a URL, a `file:` URL
+for a local file) and `signingCertPath` (`null` when the list's signature is not verified). Every
+key is always there: `trustedLists` is `[]` when no list is registered, and `error` is `null`
+unless the listing failed, as for a profile that does not exist, when `success` is `false` and the
+command exits with status 1.
 
 ## `config tl remove <name>`
 
@@ -237,6 +254,33 @@ name, the state or the postal code.
 | `-o, --out <path>`     | Output path for the XML file (default: `<draft-name>.xml` in current directory)  |
 | `--register`           | After compiling, automatically register the output file as a custom TL source    |
 | `-p, --profile <name>` | When `--register` is used, store the TL in this profile instead of global config |
+
+`compile` writes its advice on signing the registered list to stderr. With the global `--quiet`
+flag it prints only that advice and its errors, and `delete`, `tsp add` and `remove` and `service
+add` and `remove` print only their errors.
+
+### JSON output of the builder
+
+With the global `--json` flag, `config tl build list` and `config tl build show` each write one
+JSON object and nothing else to stdout. Every key is always there, `null` or `[]` when it holds
+nothing; a failure, such as a draft that does not exist, sets `success` to `false`, fills `error`
+and exits with status 1.
+
+`config tl build list` writes `success`, `drafts` and `error`. Each draft has `name`, `territory`,
+`schemeOperatorName` (`""` when not set) and `trustServiceProviderCount`.
+
+`config tl build show <draft>` writes `success`, `draft` and `error`. The draft has `name`,
+`territory`, `schemeName`, `schemeInformationUri`, `schemeOperatorName`, `schemeOperatorAddress`,
+`statusDeterminationApproach`, `historicalInformationPeriod` and `trustServiceProviders`; a text
+field not set yet is `""`. Each provider has `name`, `tradeName`, `infoUrl`, `address` and
+`services`, and each service `name`, `typeIdentifier`, `status` and `certificatePath`. An address
+is `null` when not set, and otherwise has `streetAddress`, `postalCode`, `locality`,
+`stateOrProvince`, `countryName`, `electronicAddress` and `missingFields`, the keys of the parts
+the standard requires that it leaves blank, so a script can tell what keeps a draft from compiling:
+
+```bash
+omnisign --json config tl build show my-org | jq '.draft.schemeOperatorAddress.missingFields'
+```
 
 ### Example workflow
 

@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.cli.json
 
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
+import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
+import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
@@ -97,6 +101,86 @@ fun CertificateDiscoveryResult.toJsonCertificateList(): JsonCertificateList =
 				tokenName = locked.tokenName,
 				tokenType = locked.tokenTypeName,
 			)
+		},
+	)
+
+/**
+ * Convert an [EncryptionAlgorithm] to the [JsonEncryptionAlgorithm] DTO of `algorithms encryption list`.
+ */
+fun EncryptionAlgorithm.toJsonAlgorithm(): JsonEncryptionAlgorithm =
+	JsonEncryptionAlgorithm(
+		name = name,
+		description = description,
+		notes = notes,
+		hasFixedHashAlgorithm = hasFixedHashAlgorithm,
+		compatibleHashAlgorithms = compatibleHashAlgorithms.map { it.name },
+	)
+
+/**
+ * Convert a registered [CustomTrustedListConfig] to the [JsonTrustedList] DTO of `config tl list`.
+ */
+fun CustomTrustedListConfig.toJsonTrustedList(): JsonTrustedList =
+	JsonTrustedList(name = name, source = source, signingCertPath = signingCertPath)
+
+/**
+ * Convert a [CustomTrustedListDraft] to the [JsonTrustedListDraftSummary] DTO of `config tl build list`.
+ */
+fun CustomTrustedListDraft.toJsonDraftSummary(): JsonTrustedListDraftSummary =
+	JsonTrustedListDraftSummary(
+		name = name,
+		territory = territory,
+		schemeOperatorName = schemeOperatorName,
+		trustServiceProviderCount = trustServiceProviders.size,
+	)
+
+/**
+ * Convert a [CustomTrustedListDraft] to the [JsonTrustedListDraft] DTO of `config tl build show`.
+ */
+fun CustomTrustedListDraft.toJsonDraft(): JsonTrustedListDraft =
+	JsonTrustedListDraft(
+		name = name,
+		territory = territory,
+		schemeName = schemeName,
+		schemeInformationUri = schemeInformationUri,
+		schemeOperatorName = schemeOperatorName,
+		schemeOperatorAddress = schemeOperatorAddress?.toJsonAddress(),
+		statusDeterminationApproach = statusDeterminationApproach,
+		historicalInformationPeriod = historicalInformationPeriod,
+		trustServiceProviders = trustServiceProviders.map { tsp ->
+			JsonTrustServiceProvider(
+				name = tsp.name,
+				tradeName = tsp.tradeName,
+				infoUrl = tsp.infoUrl,
+				address = tsp.address?.toJsonAddress(),
+				services = tsp.services.map { service ->
+					JsonTrustService(
+						name = service.name,
+						typeIdentifier = service.typeIdentifier,
+						status = service.status,
+						certificatePath = service.certificatePath,
+					)
+				},
+			)
+		},
+	)
+
+/**
+ * Convert a [TrustedListAddress] to the [JsonTrustedListAddress] DTO, naming by their keys the parts
+ * ETSI TS 119612 requires that it leaves blank.
+ */
+fun TrustedListAddress.toJsonAddress(): JsonTrustedListAddress =
+	JsonTrustedListAddress(
+		streetAddress = streetAddress,
+		postalCode = postalCode,
+		locality = locality,
+		stateOrProvince = stateOrProvince,
+		countryName = countryName,
+		electronicAddress = electronicAddress,
+		missingFields = buildList {
+			if (streetAddress.isBlank()) add("streetAddress")
+			if (locality.isBlank()) add("locality")
+			if (countryName.isBlank()) add("countryName")
+			if (electronicAddress.isBlank()) add("electronicAddress")
 		},
 	)
 

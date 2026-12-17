@@ -47,6 +47,23 @@ warning, or moving their dates with an
 `WHIRLPOOL` with no signature algorithm, so no RSA, ECDSA or DSA key signs with it whatever the
 expiration level.
 
+### JSON output
+
+Pass `--json` (the global flag) to get machine-readable output:
+
+```bash
+omnisign --json algorithms hash list --profile archive
+```
+
+Returns a JSON object with `success`, `algorithms`, `recommended` and `error`. Each algorithm has
+`name` (the value `--hash-algorithm` takes), `description`, `notes`, `expirationDate` (an ISO-8601
+date, `null` for an algorithm without one), `expirationDateSource` (`BUNDLED` for the date of the
+default validation policy, `OVERRIDE` for one an expiration date override gives, `null` without a
+date) and `expired`, which is `true` once the date has passed. `recommended` lists the names of the
+recommended algorithms that have not expired. Every key is always there: `error` is `null` unless
+the listing failed, as for a profile that does not exist, when `success` is `false`, the lists are
+empty and the command exits with status 1.
+
 ## `algorithms encryption list`
 
 Lists all supported encryption (signing key) algorithms.
@@ -55,6 +72,12 @@ The algorithm name shown here is the value accepted by `--encryption-algorithm` 
 ```bash
 omnisign algorithms encryption list
 ```
+
+With `--json` (the global flag) it writes a JSON object with `success`, `algorithms` and `error`.
+Each algorithm has `name` (the value `--encryption-algorithm` takes), `description`, `notes`,
+`hasFixedHashAlgorithm`, which is `true` where the key decides the hash, as for `EDDSA`, and
+`compatibleHashAlgorithms`, the names of the hash algorithms it signs with, empty where the key
+decides the hash. Every key is always there, `null` or `[]` when it holds nothing.
 
 ### Supported encryption algorithms
 

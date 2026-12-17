@@ -23,6 +23,17 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.koin.dsl.module
 import kotlin.time.Clock
 
@@ -33,7 +44,8 @@ import kotlin.time.Clock
  * An `--algo-expiry-override` of the global configuration or of the profile, the active one or the
  * one `--profile` names, replaces the date of the default validation policy, as it does before
  * signing, and is marked as an override. An algorithm whose date has passed is marked expired and is
- * not recommended; one an override gives a later date is no longer marked.
+ * not recommended; one an override gives a later date is no longer marked. With `--json` the same
+ * listing is a JSON object, and stdout holds nothing else, a failure included.
  */
 class AlgorithmsHashListTest : FunSpec({
 
@@ -72,6 +84,15 @@ class AlgorithmsHashListTest : FunSpec({
 		lines shouldContain "  WHIRLPOOL ❌ EXPIRED"
 		lines shouldContain "  SHA256"
 		lines shouldContain "  Recommended: SHA256, SHA384, SHA512, SHA3_256, SHA3_512"
+	}
+
+	test("prints each algorithm's description and notes, and how to select one") {
+		val lines = list(AppConfig())
+
+		lines shouldContain "  SUPPORTED HASH ALGORITHMS (${HashAlgorithm.entries.size})"
+		lines shouldContain "    ${HashAlgorithm.SHA256.description}"
+		lines shouldContain "    ⚠️  ${HashAlgorithm.SHA3_256.notes}"
+		lines shouldContain "  Use --hash-algorithm <NAME> to select an algorithm."
 	}
 
 	test("marks an algorithm an override has expired, and no longer recommends it") {
@@ -129,6 +150,56 @@ class AlgorithmsHashListTest : FunSpec({
 		lines shouldContain "  ${HashAlgorithm.SHA512.name} ❌ EXPIRED"
 		lines shouldContain "  SHA3_256 ❌ EXPIRED"
 		lines shouldContain "  Recommended: SHA256, SHA384, SHA3_512"
+	}
+
+	test("writes the listing as JSON with --json, each date as it applies and where it comes from") {
+		val config = AppConfig(global = GlobalConfig(validation = overriding("SHA256" to "2020-01-01")))
+		coEvery { configRepository.getCurrentConfig() } returns config
+
+		val result = Omnisign().test(listOf("--json", "algorithms", "hash", "list"))
+
+		result.statusCode shouldBe 0
+		val json = Json.parseToJsonElement(result.stdout).jsonObject
+		json.keys shouldBe setOf("success", "algorithms", "recommended", "error")
+		json["success"] shouldBe JsonPrimitive(true)
+		json["error"] shouldBe JsonNull
+		json["recommended"] shouldBe buildJsonArray {
+			listOf("SHA384", "SHA512", "SHA3_256", "SHA3_512").forEach { add(it) }
+		}
+		val algorithms = json["algorithms"]!!.jsonArray.associateBy { it.jsonObject["name"]!!.jsonPrimitive.content }
+		algorithms.keys shouldBe HashAlgorithm.entries.map { it.name }.toSet()
+		algorithms["SHA256"] shouldBe buildJsonObject {
+			put("name", "SHA256")
+			put("description", HashAlgorithm.SHA256.description)
+			put("notes", HashAlgorithm.SHA256.notes)
+			put("expirationDate", "2020-01-01")
+			put("expirationDateSource", "OVERRIDE")
+			put("expired", true)
+		}
+		algorithms["RIPEMD160"]!!.jsonObject["expirationDate"] shouldBe JsonPrimitive("2014-08-01")
+		algorithms["RIPEMD160"]!!.jsonObject["expirationDateSource"] shouldBe JsonPrimitive("BUNDLED")
+		algorithms["SHA384"] shouldBe buildJsonObject {
+			put("name", "SHA384")
+			put("description", HashAlgorithm.SHA384.description)
+			put("notes", HashAlgorithm.SHA384.notes)
+			put("expirationDate", null as String?)
+			put("expirationDateSource", null as String?)
+			put("expired", false)
+		}
+	}
+
+	test("writes a profile that does not exist as a JSON error with --json, with empty lists, and exits non-zero") {
+		coEvery { configRepository.loadConfig() } returns AppConfig().right()
+
+		val result = Omnisign().test(listOf("--json", "algorithms", "hash", "list", "--profile", "ghost"))
+
+		result.statusCode shouldBe 1
+		val json = Json.parseToJsonElement(result.stdout).jsonObject
+		json.keys shouldBe setOf("success", "algorithms", "recommended", "error")
+		json["success"] shouldBe JsonPrimitive(false)
+		json["algorithms"] shouldBe JsonArray(emptyList())
+		json["recommended"] shouldBe JsonArray(emptyList())
+		json["error"]!!.jsonObject["message"]!!.jsonPrimitive.content shouldContain "Profile 'ghost' does not exist"
 	}
 
 	test("names a profile that does not exist and exits non-zero") {

@@ -2,9 +2,11 @@ package cz.pizavo.omnisign.commands.config.tl.build.tsp
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
+import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
 import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
@@ -19,10 +21,12 @@ import org.koin.core.component.inject
  * A draft is built up across several invocations, so running the command again for a provider the draft already has
  * completes that provider rather than starting it afresh: each option given replaces its field, and the provider keeps
  * its services, its place among the draft's providers and every field whose option is left out. An empty value clears
- * an optional field: the trade name, the state or the postal code.
+ * an optional field: the trade name, the state or the postal code. `--quiet` leaves out the confirmation and the note
+ * on the provider's services.
  */
 class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
+	private val output by requireObject<OutputConfig>()
 	
 	private val draftName by argument(help = "Draft name")
 	private val tspName by option("--name", "-n", help = "Official name of the TSP").required()
@@ -101,6 +105,7 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 		manageTl.upsertTsp(draftName, provider(existing)).fold(
 			ifLeft = { failWith(it) },
 			ifRight = {
+				if (output.quiet) return@fold
 				val services = existing?.services?.size ?: 0
 				echo(
 					if (existing == null) "✅ TSP '$tspName' added to draft '$draftName'."

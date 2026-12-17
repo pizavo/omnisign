@@ -20,6 +20,18 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 
 /**
@@ -29,7 +41,8 @@ import org.koin.dsl.module
  * A draft is normally inspected mid-authoring, so the interesting cases are the incomplete ones: an
  * absent address has to read as a missing requirement rather than as a blank line, or the user is
  * left to discover it from the compiler. So do the mandatory parts a partly filled address lacks,
- * and the service a provider without one needs.
+ * and the service a provider without one needs. With `--json` the draft is a JSON object, which
+ * names the parts an address lacks by their keys, and stdout holds nothing else.
  */
 class TrustedListBuildShowTest : FunSpec({
 
@@ -186,5 +199,103 @@ class TrustedListBuildShowTest : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "No TL draft named 'ghost' found"
+	}
+
+	test("writes the draft as JSON with --json, naming the address parts it lacks by their keys") {
+		val draft = CustomTrustedListDraft(
+			name = "internal",
+			territory = "CZ",
+			schemeOperatorName = "OmniSign Test Operator",
+			schemeOperatorAddress = TrustedListAddress(
+				streetAddress = "",
+				locality = "Praha",
+				countryName = "CZ",
+				postalCode = "16000",
+				electronicAddress = "",
+			),
+			trustServiceProviders = listOf(
+				TrustServiceProviderDraft(
+					name = "OmniSign Test TSP",
+					services = listOf(
+						TrustServiceDraft(
+							name = "Timestamping",
+							typeIdentifier = "http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST",
+							status = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted",
+							certificatePath = "/certs/tsa.pem",
+						),
+					),
+				),
+			),
+		)
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "build", "show", "internal"))
+
+		result.statusCode shouldBe 0
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			putJsonObject("draft") {
+				put("name", "internal")
+				put("territory", "CZ")
+				put("schemeName", "")
+				put("schemeInformationUri", "")
+				put("schemeOperatorName", "OmniSign Test Operator")
+				putJsonObject("schemeOperatorAddress") {
+					put("streetAddress", "")
+					put("postalCode", "16000")
+					put("locality", "Praha")
+					put("stateOrProvince", null as String?)
+					put("countryName", "CZ")
+					put("electronicAddress", "")
+					putJsonArray("missingFields") {
+						add("streetAddress")
+						add("electronicAddress")
+					}
+				}
+				put("statusDeterminationApproach", "http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropriate")
+				put("historicalInformationPeriod", 65535)
+				putJsonArray("trustServiceProviders") {
+					addJsonObject {
+						put("name", "OmniSign Test TSP")
+						put("tradeName", null as String?)
+						put("infoUrl", "")
+						put("address", null as String?)
+						putJsonArray("services") {
+							addJsonObject {
+								put("name", "Timestamping")
+								put("typeIdentifier", "http://uri.etsi.org/TrstSvc/Svctype/TSA/QTST")
+								put("status", "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted")
+								put("certificatePath", "/certs/tsa.pem")
+							}
+						}
+					}
+				}
+			}
+			put("error", null as String?)
+		}
+	}
+
+	test("writes a draft with nothing filled in as JSON with --json, its lists empty") {
+		coEvery { manageTl.getDraft("blank") } returns CustomTrustedListDraft(name = "blank").right()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "build", "show", "blank"))
+
+		result.statusCode shouldBe 0
+		val draft = Json.parseToJsonElement(result.stdout).jsonObject["draft"]!!.jsonObject
+		draft["schemeOperatorAddress"] shouldBe JsonNull
+		draft["trustServiceProviders"] shouldBe JsonArray(emptyList())
+	}
+
+	test("writes a draft that does not exist as a JSON error with --json and exits non-zero") {
+		coEvery { manageTl.getDraft("ghost") } returns ConfigurationError.draftNotFound("ghost").left()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "build", "show", "ghost"))
+
+		result.statusCode shouldBe 1
+		val json = Json.parseToJsonElement(result.stdout).jsonObject
+		json.keys shouldBe setOf("success", "draft", "error")
+		json["success"] shouldBe JsonPrimitive(false)
+		json["draft"] shouldBe JsonNull
+		json["error"]!!.jsonObject["message"]!!.jsonPrimitive.content shouldContain "No TL draft named 'ghost' found"
 	}
 })

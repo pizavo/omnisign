@@ -51,7 +51,9 @@ import java.io.File
  * output file's pasted in quotes without them. `service add` stores a certificate given by
  * a relative path by its absolute path, which `compile` finds whatever directory it runs in.
  * After registering the list it compiled, `compile --register` and the wizard both say that it is
- * unsigned and how to have it verified, naming the profile it went into.
+ * unsigned and how to have it verified, naming the profile it went into; `compile` says so on
+ * stderr, as a warning `--quiet` keeps while it leaves out the confirmations of `compile`, `delete`,
+ * `tsp remove` and the `service` subcommands.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -171,8 +173,68 @@ class TrustedListBuildTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout.lines() shouldContainAll unsignedAdvice("archive")
-		result.stdout shouldNotContain "No signing certificate"
+		result.stdout shouldContain "Registered as trusted list 'internal' in profile 'archive'."
+		result.stderr.lines() shouldContainAll unsignedAdvice("archive")
+		result.stderr shouldNotContain "No signing certificate"
+	}
+
+	test("compile --register with --quiet leaves out its confirmations and keeps its advice on stderr") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		coEvery { manageTl.addTrustedList(any(), "archive") } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"--quiet", "config", "tl", "build", "compile", "internal",
+				"--out", File(tmpDir, "advised.xml").absolutePath,
+				"--register", "--profile", "archive",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldBe ""
+		result.stderr.lines() shouldContainAll unsignedAdvice("archive")
+	}
+
+	test("compile with --quiet leaves out the confirmation and the hint on registering the list") {
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } just Runs
+		val output = File(tmpDir, "unregistered.xml").absolutePath
+
+		val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "build", "compile", "internal", "--out", output))
+		val plain = Omnisign().test(listOf("config", "tl", "build", "compile", "internal", "--out", output))
+
+		quiet.statusCode shouldBe 0
+		quiet.stdout shouldBe ""
+		plain.stdout shouldContain "Trusted list written to: $output"
+		plain.stdout shouldContain "To register it: config tl add --name internal --source $output"
+	}
+
+	mapOf(
+		"delete" to listOf("delete", "internal"),
+		"tsp remove" to listOf("tsp", "remove", "internal", "Internal TSP"),
+		"service add" to listOf(
+			"service", "add", "internal", "Internal TSP",
+			"--name", "Internal CA",
+			"--type-id", "http://uri.etsi.org/TrstSvc/Svctype/CA/QC",
+			"--status", "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted",
+			"--cert", certificate.absolutePath,
+		),
+		"service remove" to listOf("service", "remove", "internal", "Internal TSP", "Internal CA"),
+	).forEach { (name, command) ->
+		test("$name with --quiet leaves out its confirmation") {
+			coEvery { manageTl.deleteDraft("internal") } returns Unit.right()
+			coEvery { manageTl.removeTsp("internal", "Internal TSP") } returns Unit.right()
+			coEvery { manageTl.upsertService("internal", "Internal TSP", any()) } returns Unit.right()
+			coEvery { manageTl.removeService("internal", "Internal TSP", "Internal CA") } returns Unit.right()
+
+			val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "build") + command)
+			val plain = Omnisign().test(listOf("config", "tl", "build") + command)
+
+			quiet.statusCode shouldBe 0
+			quiet.stdout shouldBe ""
+			plain.stdout shouldContain "✅"
+		}
 	}
 
 	test("compile --register names no profile in its advice when it registered the list globally") {
@@ -189,7 +251,7 @@ class TrustedListBuildTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout.lines() shouldContain
+		result.stderr.lines() shouldContain
 			"   then: config tl add --name internal --source <signed file> --signing-cert <cert>"
 	}
 

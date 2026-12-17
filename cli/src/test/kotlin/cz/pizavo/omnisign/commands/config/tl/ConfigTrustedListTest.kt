@@ -23,6 +23,15 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.slot
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.koin.dsl.module
 import java.io.File
 import java.nio.file.Path
@@ -34,9 +43,11 @@ import kotlin.io.path.Path
  *
  * Each failure is explained on stderr with exit status 1, so a script never takes a trusted list it
  * failed to register for one that validation will use. A list registered without a signing
- * certificate is not verified, which `add` says, and it says too when such a list is fetched over
- * plain HTTP, where anyone on the network path can change it. A signing certificate given by a
- * relative path is stored by its absolute path, which runs in other directories still find.
+ * certificate is not verified, which `add` says on stderr, and it says too when such a list is
+ * fetched over plain HTTP, where anyone on the network path can change it; `--quiet` leaves out the
+ * confirmations of `add` and `remove`, never those warnings. `list --json` writes the lists as a JSON
+ * object and nothing else, a failure included. A signing certificate given by a relative path is
+ * stored by its absolute path, which runs in other directories still find.
  *
  * The source is stored in a form DSS reads: a URL with its scheme in lower case, and a `file:` URL
  * or a path as the `file:` URL of the file. A source `add` cannot read, a scheme DSS does not fetch
@@ -103,10 +114,90 @@ class ConfigTrustedListTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout shouldContain "TL signature will not be verified"
-		result.stdout shouldContain "The TL is fetched over plain HTTP: it arrives unencrypted and nothing checks its " +
+		result.stdout shouldContain "Trusted list 'internal' registered in global config."
+		result.stderr shouldContain "TL signature will not be verified"
+		result.stderr shouldContain "The TL is fetched over plain HTTP: it arrives unencrypted and nothing checks its " +
 			"signature, so anyone on the network path can change the certificates it lists. " +
 			"Use an https:// URL or --signing-cert."
+	}
+
+	test("add with --quiet leaves out its confirmation and keeps its warnings on stderr") {
+		coEvery { manageTl.addTrustedList(any(), null) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("--quiet", "config", "tl", "add", "--name", "internal", "--source", "http://tl.omnisign.test/tl.xml"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldBe ""
+		result.stderr shouldContain "TL signature will not be verified"
+		result.stderr shouldContain "The TL is fetched over plain HTTP"
+	}
+
+	test("remove with --quiet leaves out its confirmation") {
+		coEvery { manageTl.removeTrustedList("internal", null) } returns Unit.right()
+
+		val quiet = Omnisign().test(listOf("--quiet", "config", "tl", "remove", "internal"))
+		val plain = Omnisign().test(listOf("config", "tl", "remove", "internal"))
+
+		quiet.statusCode shouldBe 0
+		quiet.stdout shouldBe ""
+		plain.stdout shouldContain "Trusted list 'internal' removed from global config."
+	}
+
+	test("list writes the registered lists as JSON with --json, and nothing else on stdout") {
+		coEvery { manageTl.listTrustedLists("archive") } returns listOf(
+			CustomTrustedListConfig("national", "https://tl.omnisign.test/tl.xml", "/certs/tl-signer.pem"),
+			CustomTrustedListConfig("internal", "file:///lists/internal.xml"),
+		).right()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "list", "--profile", "archive"))
+
+		result.statusCode shouldBe 0
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			put("profile", "archive")
+			putJsonArray("trustedLists") {
+				addJsonObject {
+					put("name", "national")
+					put("source", "https://tl.omnisign.test/tl.xml")
+					put("signingCertPath", "/certs/tl-signer.pem")
+				}
+				addJsonObject {
+					put("name", "internal")
+					put("source", "file:///lists/internal.xml")
+					put("signingCertPath", null as String?)
+				}
+			}
+			put("error", null as String?)
+		}
+	}
+
+	test("list writes an empty JSON list with --json when no list is registered globally") {
+		coEvery { manageTl.listTrustedLists(null) } returns emptyList<CustomTrustedListConfig>().right()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "list"))
+
+		result.statusCode shouldBe 0
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", true)
+			put("profile", null as String?)
+			putJsonArray("trustedLists") {}
+			put("error", null as String?)
+		}
+	}
+
+	test("list writes a failure as a JSON error with --json and exits non-zero") {
+		coEvery { manageTl.listTrustedLists("ghost") } returns ConfigurationError.noProfileNamed("ghost").left()
+
+		val result = Omnisign().test(listOf("--json", "config", "tl", "list", "--profile", "ghost"))
+
+		result.statusCode shouldBe 1
+		val json = Json.parseToJsonElement(result.stdout).jsonObject
+		json.keys shouldBe setOf("success", "profile", "trustedLists", "error")
+		json["success"] shouldBe JsonPrimitive(false)
+		json["trustedLists"] shouldBe JsonArray(emptyList())
+		json["error"]!!.jsonObject["message"]!!.jsonPrimitive.content shouldContain "No profile named 'ghost' found"
 	}
 
 	test("add gives no warning about plain HTTP when a signing certificate verifies the list") {
@@ -123,8 +214,8 @@ class ConfigTrustedListTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout shouldNotContain "will not be verified"
-		result.stdout shouldNotContain "plain HTTP"
+		result.stderr shouldNotContain "will not be verified"
+		result.stderr shouldNotContain "plain HTTP"
 	}
 
 	test("add warns only that the signature will not be verified for an HTTPS list without a signing certificate") {
@@ -135,8 +226,8 @@ class ConfigTrustedListTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout shouldContain "TL signature will not be verified"
-		result.stdout shouldNotContain "plain HTTP"
+		result.stderr shouldContain "TL signature will not be verified"
+		result.stderr shouldNotContain "plain HTTP"
 	}
 
 	test("add stores a signing certificate given by a relative path as its absolute path") {
@@ -190,7 +281,7 @@ class ConfigTrustedListTest : FunSpec({
 		)
 
 		result.statusCode shouldBe 0
-		result.stdout shouldContain "fetched over plain HTTP"
+		result.stderr shouldContain "fetched over plain HTTP"
 	}
 
 	test("add stores a file: URL, with one slash or three and in any case, as the file: URL of the file") {

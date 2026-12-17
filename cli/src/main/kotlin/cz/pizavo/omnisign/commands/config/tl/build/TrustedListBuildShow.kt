@@ -2,8 +2,15 @@ package cz.pizavo.omnisign.commands.config.tl.build
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
+import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.json.JsonTrustedListDraftResult
+import cz.pizavo.omnisign.cli.json.cliJson
+import cz.pizavo.omnisign.cli.json.toJsonDraft
+import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
@@ -45,19 +52,31 @@ private fun TrustedListAddress.missingParts(): List<String> = buildList {
 }
 
 /**
- * Show the current state of a TL builder draft.
+ * Show the current state of a TL builder draft; with `--json`, as a [JsonTrustedListDraftResult].
  */
 class TrustedListBuildShow : CliktCommand(name = "show"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
-	
+	private val output by requireObject<OutputConfig>()
+
 	private val name by argument(help = "Draft name")
-	
+
 	override fun help(context: Context): String = "Show the contents of a TL builder draft"
-	
+
 	override fun run(): Unit = runBlocking {
 		manageTl.getDraft(name).fold(
-			ifLeft = { failWith(it) },
+			ifLeft = { error ->
+				if (output.json) {
+					val failed = JsonTrustedListDraftResult(success = false, error = error.toJsonError())
+					echo(cliJson.encodeToString(failed))
+					throw ProgramResult(1)
+				}
+				failWith(error)
+			},
 			ifRight = { draft ->
+				if (output.json) {
+					echo(cliJson.encodeToString(JsonTrustedListDraftResult(success = true, draft = draft.toJsonDraft())))
+					return@fold
+				}
 				echo("Draft          : ${draft.name}")
 				echo("Territory      : ${draft.territory}")
 				echo("Scheme name    : ${draft.schemeName.ifBlank { "(not set)" }}")

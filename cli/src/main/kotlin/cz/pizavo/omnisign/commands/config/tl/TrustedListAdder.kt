@@ -6,10 +6,12 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
@@ -42,13 +44,15 @@ private val DRIVE_LETTER_AUTHORITY = Regex("[A-Za-z]:?")
  * cannot read before it registers anything.  An optional PEM/DER certificate can be supplied that
  * the TL's own XML signature must verify against; a TL that does not verify supplies no trust.  Its
  * path is stored absolute ([toStoredPath]), as a local [source] is, so that the list is verified
- * whatever directory OmniSign later runs in.  Without one, the command warns that the signature will
- * not be verified, and also that a plain `http://` source arrives unencrypted, so that anyone on the
- * network path can change it.  When [profile] is specified the entry is stored inside that profile's
- * validation config; otherwise it is stored in the global config.
+ * whatever directory OmniSign later runs in.  Without one, the command warns on stderr that the
+ * signature will not be verified, and also that a plain `http://` source arrives unencrypted, so that
+ * anyone on the network path can change it; `--quiet` leaves out the confirmation, not the warnings.
+ * When [profile] is specified the entry is stored inside that profile's validation config; otherwise
+ * it is stored in the global config.
  */
 class TrustedListAdder : CliktCommand(name = "add"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
+	private val output by requireObject<OutputConfig>()
 
 	private val name by option(
 		"--name", "-n",
@@ -85,14 +89,15 @@ class TrustedListAdder : CliktCommand(name = "add"), KoinComponent {
 			ifLeft = { failWith(it) },
 			ifRight = {
 				val scope = profile?.let { "profile '$it'" } ?: "global config"
-				echo("✅ Trusted list '$name' registered in $scope.")
+				if (!output.quiet) echo("✅ Trusted list '$name' registered in $scope.")
 				if (tl.signingCertPath == null) {
-					echo("⚠️  No signing certificate provided — TL signature will not be verified.")
+					echo("⚠️  No signing certificate provided — TL signature will not be verified.", err = true)
 					if (source.startsWith("http://")) {
 						echo(
 							"⚠️  The TL is fetched over plain HTTP: it arrives unencrypted and nothing checks its " +
 									"signature, so anyone on the network path can change the certificates it lists. " +
-									"Use an https:// URL or --signing-cert."
+									"Use an https:// URL or --signing-cert.",
+							err = true,
 						)
 					}
 				}

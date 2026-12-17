@@ -36,8 +36,9 @@ import org.slf4j.LoggerFactory
  * lowers third-party library loggers (DSS, Apache) to DEBUG (it implies
  * `--debug`). The TSL loggers stay pinned at ERROR via `logback.xml` even
  * under `--debug-extended`. `--quiet` goes the other way, leaving out all
- * output of sign, timestamp, validate and renew but failures and warnings, so
- * it cannot be combined with any of the three ([refuseQuietWithLogging]).
+ * output of sign, timestamp, validate and renew but failures and warnings, and
+ * the confirmations of the `config tl` commands that change the configuration,
+ * so it cannot be combined with any of the three ([refuseQuietWithLogging]).
  *
  * **Security note — environment variable prefix:** The [Context.autoEnvvarPrefix] is set to
  * `OMNISIGN`, meaning every CLI option can be supplied via an environment variable whose name
@@ -66,7 +67,8 @@ class Omnisign : CliktCommand(name = "omnisign") {
 	private val json by option(
 		"--json",
 		help = "Emit machine-readable JSON instead of text from sign, timestamp, validate, renew, " +
-				"certificates list and credits"
+				"certificates list, credits, algorithms hash list, algorithms encryption list, config tl list, " +
+				"config tl build list and config tl build show"
 	).flag(default = false)
 	
 	private val verbose by option(
@@ -88,8 +90,9 @@ class Omnisign : CliktCommand(name = "omnisign") {
 		"--quiet",
 		help = "Print only failures and warnings: sign and timestamp leave out their result summary, validate its " +
 				"report (the exit status gives the verdict), and renew all but the files that failed or can no " +
-				"longer be renewed. --json output stays complete. Cannot be used with --verbose, --debug or " +
-				"--debug-extended"
+				"longer be renewed; config tl add and remove and config tl build compile, delete, tsp and service " +
+				"print only their warnings. --json output stays complete. Cannot be used with --verbose, " +
+				"--debug or --debug-extended"
 	).flag(default = false)
 
 	private val logFile by option(
