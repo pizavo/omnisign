@@ -15,8 +15,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlin.time.toJavaDuration
 
 /**
  * Process-wide cache of **unlocked** PKCS#11 signing sessions, keyed by the stable token id
@@ -42,11 +46,11 @@ import kotlin.time.Duration.Companion.minutes
  * to sign (the signature drops it with [invalidate], as its token is most likely gone), when a
  * connection that a signature opened to the same token closes (the signature drops it with
  * [invalidate] too, as that close has logged the token out), when a fresh unlock of the same
- * token replaces it ([put]), and when the cache is closed ([close]). The
- * JVM Koin module closes the cache when Koin stops: the CLI stops it when a command ends, the
- * server when it stops, through Koin's Ktor plugin, and the desktop app when a headless renewal
- * ends. The desktop app's window ends its process without stopping Koin, so the sessions it still
- * holds then end with the process, which logs none of their tokens out.
+ * token replaces it ([put]), and when the cache is closed ([close]). The JVM Koin module closes
+ * the cache when Koin stops, which the CLI does as a command ends, however it ends, the server as
+ * it stops, through Koin's Ktor plugin, and the desktop app once its window has closed and when a
+ * headless renewal ends. Closing it waits for the tokens to log out no longer than [closeTimeout],
+ * so that a token that is slow to answer, or was unplugged, cannot hold the process up as it ends.
  *
  * Thread-safety: the sessions and their idle countdowns are guarded by [mutex], and a countdown is
  * only ever stopped with it held, so a countdown that has run out closes its session only while it
@@ -55,10 +59,13 @@ import kotlin.time.Duration.Companion.minutes
  *
  * @param idleTimeout How long a session may go unused before it is closed.
  * @param scope Where the countdowns that close idle sessions run.
+ * @param closeTimeout How long [close] waits for the tokens of the sessions it closes to log out; zero
+ *   or less, and it does not wait.
  */
 class Pkcs11SessionCache(
 	private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
 	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+	private val closeTimeout: Duration = DEFAULT_CLOSE_TIMEOUT,
 ) : AutoCloseable {
 
 	private val mutex = Mutex()
@@ -137,19 +144,43 @@ class Pkcs11SessionCache(
 	 * or swapped card can never leave a stale, unusable session behind.
 	 */
 	suspend fun invalidateAll() {
-		val drained = mutex.withLock {
-			val copy = sessions.values.toList()
-			sessions.clear()
-			copy.onEach { it.stopCountdown() }
-		}
-		drained.forEach { closeQuietly(it.session.token) }
+		drain().forEach { closeQuietly(it.session.token) }
 	}
 
 	/**
 	 * Close every held session, as [invalidateAll] does, waiting for any countdown that holds [mutex]
 	 * meanwhile. The JVM Koin module calls it when Koin stops.
+	 *
+	 * Each session's token is closed, which logs it out, on a thread of its own, so that one that hangs
+	 * leaves no other logged in. This waits for all of them together no longer than [closeTimeout], and
+	 * not at all when it is zero or less: a token that is slow to answer, or was unplugged, could
+	 * otherwise hold up the process that is ending. How many are not closed by then is logged, and
+	 * those are left to end with the process.
 	 */
-	override fun close() = runBlocking { invalidateAll() }
+	override fun close() {
+		val drained = runBlocking { drain() }
+		val deadline = TimeSource.Monotonic.markNow() + closeTimeout
+		val closing = drained.map { held ->
+			thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(held.session.token) }
+		}
+		val left = closing.count { !it.join((-deadline.elapsedNow()).toJavaDuration()) }
+		if (left > 0) {
+			logger.warn {
+				"Logging out $left of ${drained.size} PKCS#11 token(s) took longer than $closeTimeout; " +
+					"those not logged out yet are left to end with the process"
+			}
+		}
+	}
+
+	/**
+	 * Take every held session out of the cache and stop its countdown, waiting for any countdown that
+	 * holds [mutex] meanwhile, and return the sessions taken, which the caller closes.
+	 */
+	private suspend fun drain(): List<HeldSession> = mutex.withLock {
+		val copy = sessions.values.toList()
+		sessions.clear()
+		copy.onEach { it.stopCountdown() }
+	}
 
 	/**
 	 * Stop the idle countdown of [held], the session of [tokenId], and start a new one unless a
@@ -216,10 +247,13 @@ class Pkcs11SessionCache(
 		}
 	}
 
-	/** The default [idleTimeout] and the cache's logger. */
+	/** The default [idleTimeout] and [closeTimeout], and the cache's logger. */
 	companion object {
 		/** How long a session may go unused, by default, before it is closed: five minutes. */
 		val DEFAULT_IDLE_TIMEOUT: Duration = 5.minutes
+
+		/** How long [close] waits, by default, for the tokens it closes to log out: five seconds. */
+		val DEFAULT_CLOSE_TIMEOUT: Duration = 5.seconds
 
 		private val logger = KotlinLogging.logger {}
 	}

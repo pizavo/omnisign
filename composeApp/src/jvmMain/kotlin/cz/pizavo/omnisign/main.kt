@@ -239,6 +239,10 @@ private fun markX11WindowTypeNormal(window: java.awt.Window) {
  *
  * The build toolchain guarantees JetBrains Runtime.
  *
+ * Once the window has closed, [exitDesktopApp] stops Koin, which logs out the PKCS#11 tokens the
+ * app still holds unlocked, and ends the process, which Compose's `application` would otherwise end
+ * itself before Koin could stop.
+ *
  * When invoked with the `renew` argument (e.g., by the OS scheduler), the app
  * runs the renewal batch in headless mode and exits without starting the GUI.
  *
@@ -297,7 +301,7 @@ fun main(args: Array<String> = emptyArray()) {
 		}
 	}
 
-	application {
+	application(exitProcessOnExit = false) {
 		startKoin {
 			modules(
 				appModule,
@@ -361,6 +365,7 @@ fun main(args: Array<String> = emptyArray()) {
 
 		JbrDecoratedWindow(onCloseRequest = ::exitApplication)
 	}
+	exitDesktopApp()
 }
 
 /**

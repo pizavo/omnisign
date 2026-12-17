@@ -138,9 +138,13 @@ DSS's `AbstractSignatureTokenConnection` is the deliberate exception: an unlocke
 outlives the operation that opened it, so it is pooled process-wide in `Pkcs11SessionCache` and closed
 once it has gone unused for five minutes, on card removal, when a fresh unlock replaces it or when
 Koin stops, through the `onClose` of its definition in `jvmRepositoryModule` — never by a `use`
-block. A signature borrows the session (`borrow`) and hands it back (`release`) in a
-`finally`, so that it is not closed while in use. One PIN-pad login therefore serves the signatures
-that follow it within that time.
+block. Every app stops Koin as it ends: the server as it stops, the CLI however its command ends
+(`runWithoutExit` keeps Clikt from ending the process first), and the desktop app once its window
+has closed (`exitDesktopApp`, after `application(exitProcessOnExit = false)`). Closing the cache
+closes each token on a thread of its own, so that one that hangs leaves no other logged in, and waits
+for all of them five seconds at most. A signature borrows the session (`borrow`)
+and hands it back (`release`) in a `finally`, so that it is not closed while in use. One PIN-pad
+login therefore serves the signatures that follow it within that time.
 
 ## Wrap credentials in `Sensitive<T>`
 

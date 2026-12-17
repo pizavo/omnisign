@@ -1,9 +1,15 @@
 package cz.pizavo.omnisign.data.service
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -12,18 +18,25 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.slf4j.LoggerFactory
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [Pkcs11SessionCache] storage, close-on-eviction semantics and the closing of a session
  * that has gone unused: a session is closed once it has gone unused for the idle time, each use
  * counts it again from then, and a session a signature has borrowed is not closed before the
  * signature hands it back; no countdown runs on for a session the cache no longer holds, and
- * shutting down takes the sessions from their countdowns before closing them, so a countdown that
- * runs out meanwhile closes none again. The held tokens are relaxed MockK [AbstractSignatureTokenConnection]s so
+ * shutting down waits for the tokens to log out no longer than its timeout, logging the ones it
+ * left, and takes the sessions from their countdowns before closing them, so a countdown that
+ * runs out meanwhile closes none again; with a zero timeout it does not wait for them at all. The held tokens are
+ * relaxed MockK [AbstractSignatureTokenConnection]s so
  * `close()` can be verified without real PKCS#11 hardware, and the idle countdowns run in virtual
  * time.
  */
@@ -44,6 +57,26 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	/** How many idle countdowns still run in the background scope of this test. */
 	fun TestScope.countdowns() = backgroundScope.coroutineContext.job.children.count { it.isActive }
+
+	/** Run [action] and return the warnings the cache logged meanwhile. */
+	fun warningsOf(action: () -> Unit): List<ILoggingEvent> {
+		val logger = LoggerFactory.getLogger(Pkcs11SessionCache::class.java.name) as Logger
+		val previousLevel = logger.level
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		logger.level = Level.WARN
+		logger.isAdditive = false
+		try {
+			action()
+		} finally {
+			logger.detachAppender(appender)
+			logger.level = previousLevel
+			logger.isAdditive = true
+		}
+		return appender.list.filter { it.level == Level.WARN }
+	}
 
 	test("a session may go unused for five minutes by default") {
 		Pkcs11SessionCache.DEFAULT_IDLE_TIMEOUT shouldBe 5.minutes
@@ -99,6 +132,104 @@ class Pkcs11SessionCacheTest : FunSpec({
 		cache.put("t1", session(token))
 		cache.close()
 		verify { token.close() }
+	}
+
+	test("a token may take five seconds, by default, to log out as the cache closes") {
+		Pkcs11SessionCache.DEFAULT_CLOSE_TIMEOUT shouldBe 5.seconds
+	}
+
+	test("close waits for the tokens to log out, and logs nothing when they do in time") {
+		val loggedOut = AtomicBoolean()
+		val token = mockk<AbstractSignatureTokenConnection> {
+			every { close() } answers {
+				Thread.sleep(300)
+				loggedOut.set(true)
+			}
+		}
+		val cache = Pkcs11SessionCache()
+		cache.put("t1", session(token))
+
+		val warnings = warningsOf { cache.close() }
+
+		loggedOut.get() shouldBe true
+		warnings.shouldBeEmpty()
+	}
+
+	test("close waits no longer than its timeout for a token that does not answer, and logs that it left it") {
+		val answer = CountDownLatch(1)
+		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val cache = Pkcs11SessionCache(closeTimeout = 200.milliseconds)
+		cache.put("t1", session(token))
+
+		try {
+			val warnings = warningsOf {
+				val closer = thread { cache.close() }
+				closer.join(5_000)
+				closer.isAlive shouldBe false
+			}
+
+			warnings.single().formattedMessage shouldContain "took longer than 200ms"
+			cache.get("t1").shouldBeNull()
+		} finally {
+			answer.countDown()
+		}
+	}
+
+	test("close does not wait for the tokens to log out when its timeout is zero, and logs that it left them") {
+		val answer = CountDownLatch(1)
+		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val cache = Pkcs11SessionCache(closeTimeout = Duration.ZERO)
+		cache.put("t1", session(token))
+
+		try {
+			val warnings = warningsOf {
+				val closer = thread { cache.close() }
+				closer.join(5_000)
+				closer.isAlive shouldBe false
+			}
+
+			warnings.single().formattedMessage shouldContain "took longer than 0s"
+		} finally {
+			answer.countDown()
+		}
+	}
+
+	test("close logs the other tokens out while one does not answer, and logs how many it left") {
+		val answer = CountDownLatch(1)
+		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val others = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
+		val cache = Pkcs11SessionCache(closeTimeout = 2.seconds)
+		cache.put("hanging", session(hanging))
+		others.forEachIndexed { index, token -> cache.put("other-$index", session(token)) }
+
+		try {
+			val warnings = warningsOf { cache.close() }
+
+			others.forEach { token -> verify(exactly = 1) { token.close() } }
+			warnings.single().formattedMessage shouldContain "Logging out 1 of 3 PKCS#11 token(s)"
+		} finally {
+			answer.countDown()
+		}
+	}
+
+	test("close waits for all the tokens within one timeout, not one for each") {
+		val answer = CountDownLatch(1)
+		val cache = Pkcs11SessionCache(closeTimeout = 500.milliseconds)
+		repeat(20) { index ->
+			cache.put("t$index", session(mockk { every { close() } answers { answer.await() } }))
+		}
+
+		try {
+			val warnings = warningsOf {
+				val closer = thread { cache.close() }
+				closer.join(5_000)
+				closer.isAlive shouldBe false
+			}
+
+			warnings.single().formattedMessage shouldContain "Logging out 20 of 20 PKCS#11 token(s)"
+		} finally {
+			answer.countDown()
+		}
 	}
 
 	test("closes a session once it has gone unused for the idle time, and the token is no longer unlocked") {
