@@ -19,6 +19,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.renewalGlobLiteralPath
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
@@ -147,11 +148,15 @@ private val logger = KotlinLogging.logger {}
  *
  * Only failures that would repeat count — the server was unreachable, answered with something that
  * is not a timestamp token, or refused the hash algorithm it is set to with `badAlg`. Any other RFC
- * 3161 rejection concerns one request and never trips the breaker, and any completed extension
- * resets the count. The count is kept per server and hash algorithm, as a server that refuses one
- * algorithm may accept the one another job sends it. Skipped documents are recorded as errors rather than
- * skips, because a run of skips would report success, reset the last-success timestamp, and hold off
- * the staleness alert over documents nothing renewed.
+ * 3161 rejection concerns one request and never trips the breaker, and any extension that obtained a
+ * timestamp resets the count. Refreshing the revocation data of a B-LT document obtains none, as the
+ * document already holds its timestamp, so it neither counts nor resets, while sealing the refreshed
+ * document in the same run ([sealAfterRefresh]) counts like any other call to the server; otherwise a
+ * refresh between failures would keep the breaker from tripping during an outage. The count is kept per
+ * server and hash algorithm, as a server that refuses one algorithm may accept the one another job sends
+ * it. Skipped documents are recorded as errors rather than skips, because a run of skips would report
+ * success, reset the last-success timestamp, and hold off the staleness alert over documents nothing
+ * renewed.
  *
  * The same goes for documents a job cannot reach at all. A glob whose folder does not exist or cannot
  * be read, a search of that folder that stops early, and a listed file that is no longer there are
@@ -552,7 +557,7 @@ class RenewBatchUseCase(
          * Consecutive server-wide timestamp failures, per TSA URL and hash algorithm, within this run.
          * Keyed by URL so that jobs sharing a timestamp server share the verdict, while a job pointing
          * at a different server is unaffected, and by hash algorithm because a server that refuses one
-         * may accept another. Any completed extension resets the entry.
+         * may accept another. Any extension that obtained a timestamp from the server resets the entry.
          */
         val tsaServerFailures = mutableMapOf<Pair<String, HashAlgorithm>, Int>()
 
@@ -629,6 +634,27 @@ class RenewBatchUseCase(
                 val dueAt = seal.dueAt ?: return
                 if (seal.need != RenewalNeed.NEEDED || !ages(seal.reason)) return
                 tsaSealsDueAt = tsaSealsDueAt?.let { maxOf(it, dueAt) } ?: dueAt
+            }
+
+            /**
+             * Count [error], the failure of an extension that may have called the job's timestamp server,
+             * towards the breaker when it [isServerWide]. Any other failure says nothing about the next
+             * document and leaves the count as it is.
+             */
+            fun countTimestampFailure(error: OperationError) {
+                val kind = (error as? ArchivingError.TimestampFailed)?.kind
+                if (tsaKey != null && kind?.isServerWide == true) {
+                    tsaServerFailures[tsaKey] = (tsaServerFailures[tsaKey] ?: 0) + 1
+                    tsaFailureKinds[tsaKey] = kind
+                }
+            }
+
+            /**
+             * Reset the breaker's count for the job's timestamp server once an extension has obtained a
+             * timestamp from it, which shows the server answers again.
+             */
+            fun resetTimestampFailures() {
+                if (tsaKey != null) tsaServerFailures[tsaKey] = 0
             }
 
             /**
@@ -822,11 +848,7 @@ class RenewBatchUseCase(
                             )
                         ).fold(
                             ifLeft = { error ->
-                                val failureKind = (error as? ArchivingError.TimestampFailed)?.kind
-                                if (tsaKey != null && failureKind?.isServerWide == true) {
-                                    tsaServerFailures[tsaKey] = (tsaServerFailures[tsaKey] ?: 0) + 1
-                                    tsaFailureKinds[tsaKey] = failureKind
-                                }
+                                countTimestampFailure(error)
                                 totalErrors++
                                 jobErrors++
                                 logFileError(job.logFile, path, "renewal failed: ${error.message}")
@@ -839,7 +861,7 @@ class RenewBatchUseCase(
                                 )
                             },
                             ifRight = { result ->
-                                if (tsaKey != null) tsaServerFailures[tsaKey] = 0
+                                if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) resetTimestampFailures()
                                 if (result.revocationDataMissing && obtainsMaterial(assessment.reason)) {
                                     val deadline = assessment.dueAt
                                     if (assessment.deadlineIsFinal && deadline != null && deadline <= Clock.System.now()) {
@@ -912,7 +934,7 @@ class RenewBatchUseCase(
                                 }
                                 val renewedAssessment = renewed.getOrNull()!!
 
-                                val sealed = if (
+                                val sealing = if (
                                     assessment.reason == RenewalReason.LT_REFRESH_NEEDED &&
                                     renewedAssessment.reason == RenewalReason.LT_NOT_SEALED
                                 ) {
@@ -922,6 +944,11 @@ class RenewBatchUseCase(
                                 } else {
                                     null
                                 }
+                                sealing?.fold(
+                                    ifLeft = { countTimestampFailure(it) },
+                                    ifRight = { resetTimestampFailures() },
+                                )
+                                val sealed = sealing?.getOrNull()
                                 sealed?.let { learnSealDeadline(it.assessment) }
                                 val finalBytes = sealed?.bytes ?: result.outputBytes
                                 val completedReason = if (sealed != null) {
@@ -1782,11 +1809,14 @@ class RenewBatchUseCase(
      *
      * A failure is not an error. The refresh itself succeeded and is worth keeping; the caller writes
      * the refreshed document and the next run seals it, which is precisely the behaviour this
-     * optimisation shortcuts.
+     * optimisation shortcuts. The seal is the one step of the two that calls the timestamp server,
+     * though, so the caller still counts its failure towards the breaker, and its success resets the
+     * count, as for any other document.
      *
      * @param refreshed The assessment of [refreshedBytes], which the seal has to move on from.
-     * @return the sealed document with its assessment, or `null` when sealing did not happen and the
-     *   refreshed bytes stand.
+     * @return the error the extension that seals failed with; or the sealed document with its
+     *   assessment, or `null` when the timestamp server answered but the seal does not stand, so that
+     *   the refreshed bytes do.
      */
     private suspend fun sealAfterRefresh(
         file: File,
@@ -1794,7 +1824,7 @@ class RenewBatchUseCase(
         refreshedBytes: ByteArray,
         resolvedConfig: ResolvedConfig,
         bufferDays: Int,
-    ): RenewedOutput? {
+    ): OperationResult<RenewedOutput?> {
         val sealed = extendDocumentUseCase(
             ArchivingParameters(
                 inputBytes = refreshedBytes,
@@ -1802,15 +1832,15 @@ class RenewBatchUseCase(
                 targetLevel = SignatureLevel.PADES_BASELINE_LTA,
                 resolvedConfig = resolvedConfig,
             )
-        ).getOrNull() ?: return null
+        ).getOrElse { return it.left() }
 
-        if (sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA) return null
+        if (sealed.achievedLevel != SignatureLevel.PADES_BASELINE_LTA) return null.right()
         val assessment = assessRenewedOutput(file, sealed.outputBytes, resolvedConfig, bufferDays).getOrNull()
-            ?: return null
+            ?: return null.right()
         if (renewalShortfall(refreshed, assessment, resolvedConfig.timestampServer?.url, bufferDays) != null) {
-            return null
+            return null.right()
         }
-        return RenewedOutput(sealed.outputBytes, assessment)
+        return RenewedOutput(sealed.outputBytes, assessment).right()
     }
 
     /**

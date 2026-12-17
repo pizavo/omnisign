@@ -228,6 +228,10 @@ run until the timestamp server is set to
 each server and hash algorithm, so a job whose profile sets another algorithm for the same server
 still runs.
 
+Refreshing the revocation data of a B-LT document calls no timestamp server, as the document already
+has its timestamp, so a refresh neither counts towards the three nor resets the count. Sealing the
+refreshed document in the same run does call the server, and counts like any other document.
+
 The skipped documents are reported as errors, not as skips. They are retried in full on the next run.
 
 ## When a new timestamp would not last

@@ -3000,6 +3000,113 @@ class RenewBatchUseCaseTest : FunSpec({
         result.errors shouldBe 4
     }
 
+    /** Have the archive find each of [names], PDFs in [dir], due for the step [reason] calls for. */
+    fun dueIn(dir: File, reason: RenewalReason, vararg names: String) = names.forEach { name ->
+        val file = File(dir, "$name.pdf").also { it.writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(reason).right()
+    }
+
+    /** Have every refresh to B-LT succeed, as one does without calling the timestamp server. */
+    fun refreshesSucceed() {
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LT })
+        } answers {
+            ArchivingResult(
+                outputBytes = "REFRESHED".toByteArray(),
+                outputName = firstArg<ArchivingParameters>().inputName,
+                newSignatureLevel = SignatureLevel.PADES_BASELINE_LT.name,
+                achievedLevel = SignatureLevel.PADES_BASELINE_LT,
+            ).right()
+        }
+    }
+
+    val unreachable = ArchivingError.TimestampFailed(
+        text = LocalizableText.Literal("Timestamp server could not be reached."),
+        kind = TimestampFailureKind.UNREACHABLE,
+    )
+
+    test("a refresh, which calls no timestamp server, does not reset the breaker") {
+        val dir = subDir("tsa-refresh-no-reset")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 1
+        val files = result.jobs.single().files.associateBy { File(it.path).name }
+        files.getValue("c.pdf").status shouldBe RenewFileStatus.Status.RENEWED
+        files.getValue("e.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+    }
+
+    test("a seal after a refresh that fails against the timestamp server counts towards the breaker") {
+        val dir = subDir("tsa-refresh-seal-fails")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "a", "b", "c")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "d")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right()
+        coEvery {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        } returns unreachable.left()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        result.renewed shouldBe 3
+        result.errors shouldBe 1
+        val files = result.jobs.single().files.associateBy { File(it.path).name }
+        files.getValue("d.pdf").message.shouldNotBeNull() shouldContain "stopped calling it"
+        File(dir, "a.pdf").readText() shouldBe "REFRESHED"
+    }
+
+    test("a seal after a refresh that obtains a timestamp resets the breaker") {
+        val dir = subDir("tsa-refresh-seal-resets")
+        dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e", "f")
+        dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+        refreshesSucceed()
+        coEvery {
+            archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+        } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right() andThen
+            RenewalAssessment.notNeeded().right()
+        coEvery {
+            archivingRepository.extendDocument(
+                match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName != "c.pdf" }
+            )
+        } returns unreachable.left()
+        coEvery {
+            archivingRepository.extendDocument(
+                match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName == "c.pdf" }
+            )
+        } returns ArchivingResult(
+            outputBytes = "SEALED".toByteArray(),
+            outputName = "c.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        coVerify(exactly = 6) {
+            archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+        }
+        File(dir, "c.pdf").readText() shouldBe "SEALED"
+        result.errors shouldBe 5
+    }
+
     test("a timestamp server answering with something that is not a token also trips the breaker") {
         val dir = subDir("tsa-garbage")
         listOf("a", "b", "c", "d", "e").forEach { name ->
