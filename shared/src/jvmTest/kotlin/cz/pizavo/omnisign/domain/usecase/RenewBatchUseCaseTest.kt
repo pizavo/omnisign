@@ -21,6 +21,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewBatchResult
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
@@ -3195,6 +3196,54 @@ class RenewBatchUseCaseTest : FunSpec({
         }
         File(dir, "c.pdf").readText() shouldBe "SEALED"
         result.errors shouldBe 5
+    }
+
+    listOf<Triple<String, SignatureLevel, OperationResult<RenewalAssessment>>>(
+        Triple("reaches only B-LT", SignatureLevel.PADES_BASELINE_LT, RenewalAssessment.notNeeded().right()),
+        Triple(
+            "cannot be checked",
+            SignatureLevel.PADES_BASELINE_LTA,
+            ArchivingError.ExtensionFailed(LocalizableText.Literal("unreadable")).left(),
+        ),
+        Triple(
+            "still needs sealing",
+            SignatureLevel.PADES_BASELINE_LTA,
+            RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right(),
+        ),
+    ).forEachIndexed { index, (outcome, achieved, sealedVerdict) ->
+        test("a seal after a refresh that $outcome still resets the breaker, and the refresh is kept") {
+            val dir = subDir("tsa-refresh-seal-unkept-$index")
+            dueIn(dir, RenewalReason.TIMESTAMP_EXPIRING, "a", "b", "d", "e", "f")
+            dueIn(dir, RenewalReason.LT_REFRESH_NEEDED, "c")
+            refreshesSucceed()
+            coEvery {
+                archivingRepository.needsArchivalRenewal(match { it.contains(".verify.") }, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED).right() andThen sealedVerdict
+            coEvery {
+                archivingRepository.extendDocument(
+                    match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName != "c.pdf" }
+                )
+            } returns unreachable.left()
+            coEvery {
+                archivingRepository.extendDocument(
+                    match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA && it.inputName == "c.pdf" }
+                )
+            } returns ArchivingResult(
+                outputBytes = "SEALED".toByteArray(),
+                outputName = "c.pdf",
+                newSignatureLevel = achieved.name,
+                achievedLevel = achieved,
+            ).right()
+            val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0)
+
+            val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+            coVerify(exactly = 6) {
+                archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+            }
+            File(dir, "c.pdf").readText() shouldBe "REFRESHED"
+            result.errors shouldBe 5
+        }
     }
 
     test("a timestamp server answering with something that is not a token also trips the breaker") {
