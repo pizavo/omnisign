@@ -10,8 +10,8 @@ import io.kotest.matchers.shouldBe
 /**
  * Verifies the base URL [resolveExternalUrl] builds the OAuth2 redirect URIs on: the one
  * `OMNISIGN_EXTERNAL_URL` names, or else one made of the listen host and the port and scheme the
- * server answers on, in which a host that binds every address stands for `localhost` and an IPv6
- * literal is put in brackets.
+ * server answers on, in which a host that binds every address, in any spelling, stands for
+ * `localhost`, and an IPv6 literal is put in brackets, with the `%` before a zone ID written `%25`.
  */
 class ExternalUrlTest : FunSpec({
 
@@ -32,6 +32,14 @@ class ExternalUrlTest : FunSpec({
 		"::1" to "http://[::1]:18080",
 		"2001:db8::7" to "http://[2001:db8::7]:18080",
 		"[::1]" to "http://[::1]:18080",
+		"::0" to "http://localhost:18080",
+		"0::0" to "http://localhost:18080",
+		"[::]" to "http://localhost:18080",
+		"[0:0:0:0:0:0:0:0]" to "http://localhost:18080",
+		"::ffff:0.0.0.0" to "http://localhost:18080",
+		"fe80::1%7" to "http://[fe80::1%257]:18080",
+		"[fe80::1%7]" to "http://[fe80::1%257]:18080",
+		"fe80::1%eth0" to "http://[fe80::1%25eth0]:18080",
 	).forEach { (host, url) ->
 		test("the listen host '$host' gives $url") {
 			plainUrlFor(host) shouldBe url

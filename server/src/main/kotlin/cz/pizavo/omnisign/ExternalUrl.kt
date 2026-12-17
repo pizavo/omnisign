@@ -1,12 +1,7 @@
 package cz.pizavo.omnisign
 
 import cz.pizavo.omnisign.config.ServerConfig
-
-/**
- * The listen hosts that bind every address of the machine, IPv4's and IPv6's, rather than one a
- * browser can be sent to.
- */
-private val WILDCARD_HOSTS = setOf("0.0.0.0", "::", "0:0:0:0:0:0:0:0")
+import java.net.InetAddress
 
 /**
  * Derive the externally reachable base URL for the server.
@@ -14,9 +9,10 @@ private val WILDCARD_HOSTS = setOf("0.0.0.0", "::", "0:0:0:0:0:0:0:0")
  * Used to build OAuth2 redirect URIs. Reads the `OMNISIGN_EXTERNAL_URL` environment
  * variable first, falling back to constructing a URL from
  * [ListenConfig.host][cz.pizavo.omnisign.config.ListenConfig.host] and the active port/scheme.
- * A host that binds every address, `0.0.0.0` or IPv6's `::`, stands for `localhost` there, and an
- * IPv6 literal such as `::1` is put in brackets, as a URL writes it, so that its colons are not read
- * as the port's.
+ * A host that binds every address, as [bindsEveryAddress] decides, stands for `localhost` there.
+ * An IPv6 literal such as `::1` is put in brackets, as a URL writes it, so that its colons are not
+ * read as the port's, and the `%` before its zone ID, as in `fe80::1%eth0`, is written `%25`, as
+ * RFC 6874 has a URL write it.
  *
  * @param serverConfig Current server configuration.
  * @param env Reads an environment variable; the process environment unless a test supplies another.
@@ -31,9 +27,22 @@ internal fun resolveExternalUrl(serverConfig: ServerConfig, env: (String) -> Str
 	val port = if (tlsActive) serverConfig.tls.port else serverConfig.listen.port
 	val listenHost = serverConfig.listen.host
 	val host = when {
-		listenHost in WILDCARD_HOSTS -> "localhost"
-		':' in listenHost && !listenHost.startsWith("[") -> "[$listenHost]"
+		bindsEveryAddress(listenHost) -> "localhost"
+		':' in listenHost -> "[${listenHost.removeSurrounding("[", "]").replace("%", "%25")}]"
 		else -> listenHost
 	}
 	return "$scheme://$host:$port"
 }
+
+/**
+ * Whether the listen [host] binds every address of the machine rather than one a browser can be
+ * sent to: an IP literal that names no address, in any spelling Java reads, such as `0.0.0.0`,
+ * `::`, `::0`, `[::]` or `0:0:0:0:0:0:0:0`. A host name is not looked up, and counts as no such
+ * literal.
+ */
+private fun bindsEveryAddress(host: String): Boolean =
+	try {
+		InetAddress.ofLiteral(host).isAnyLocalAddress
+	} catch (_: IllegalArgumentException) {
+		false
+	}
