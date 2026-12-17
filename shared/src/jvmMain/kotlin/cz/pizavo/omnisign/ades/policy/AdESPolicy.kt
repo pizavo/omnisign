@@ -309,6 +309,10 @@ open class AdESPolicy {
 	 * DSS resolves accepted algorithms hierarchically (context-specific overrides the
 	 * global `Cryptographic` section), so this method collects every reachable JAXB
 	 * [CryptographicConstraint] and strips disabled entries from all of them.
+	 *
+	 * An entry is stripped under every name DSS reads as the disabled algorithm ([isFor]): a policy
+	 * spells EdDSA `EdDSA` where [EncryptionAlgorithm.EDDSA] is named `EDDSA`, and may list ECDSA as
+	 * `EC`. DSS reads a digest algorithm by one spelling only, the one [HashAlgorithm.dssName] gives.
 	 */
 	private fun removeDisabledAlgorithms(
 		policy: ValidationPolicy,
@@ -325,7 +329,9 @@ open class AdESPolicy {
 				constraint.acceptableDigestAlgo?.algos?.removeAll { it.value in disabledDigestNames }
 			}
 			if (disabledEncryptionNames.isNotEmpty()) {
-				constraint.acceptableEncryptionAlgo?.algos?.removeAll { it.value in disabledEncryptionNames }
+				constraint.acceptableEncryptionAlgo?.algos?.removeAll { algo ->
+					disabledEncryptionNames.any { algo.isFor(it) }
+				}
 			}
 		}
 	}

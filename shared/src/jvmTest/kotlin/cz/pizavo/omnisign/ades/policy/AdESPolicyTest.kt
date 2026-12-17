@@ -43,7 +43,8 @@ import kotlin.time.Instant
  * A date is written only where that format reads it back as the same day, whatever the JVM's
  * default time zone. An override of a hash algorithm takes effect under its constant as under the
  * name DSS gives it. An expiry level the constraints leave unset keeps the policy's own, a custom
- * policy file's above all.
+ * policy file's above all. A disabled encryption algorithm leaves a policy file under every spelling
+ * DSS reads it by, such as `EdDSA` and `EC`.
  */
 class AdESPolicyTest : FunSpec({
 	
@@ -612,6 +613,26 @@ class AdESPolicyTest : FunSpec({
 		val globalAlgos = loaded.cryptographic?.acceptableEncryptionAlgo?.algos
 		globalAlgos.shouldNotBeNull()
 		globalAlgos.none { it.value == "RSA" } shouldBe true
+	}
+	
+	test("a disabled encryption algorithm leaves a policy file under every spelling DSS reads it by") {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val respelled = xml.replace(
+			"<Algo>PLAIN-ECDSA</Algo>",
+			"<Algo>PLAIN-ECDSA</Algo><Algo>EdDSA</Algo><Algo>EC</Algo>",
+		)
+		respelled shouldNotBe xml
+		val file = tempfile(suffix = ".xml").apply { writeText(respelled) }
+		val disabled = setOf(EncryptionAlgorithm.EDDSA, EncryptionAlgorithm.ECDSA)
+		
+		val kept = signatureSuite(policy.load(file) as EtsiValidationPolicy).shouldNotBeNull()
+		val stripped = signatureSuite(policy.load(file, disabledEncryptionAlgorithms = disabled) as EtsiValidationPolicy)
+			.shouldNotBeNull()
+		
+		encryptionAlgorithms(kept) shouldContain eu.europa.esig.dss.enumerations.EncryptionAlgorithm.EDDSA
+		encryptionAlgorithms(stripped) shouldNotContain eu.europa.esig.dss.enumerations.EncryptionAlgorithm.EDDSA
+		encryptionAlgorithms(stripped) shouldNotContain eu.europa.esig.dss.enumerations.EncryptionAlgorithm.ECDSA
+		encryptionAlgorithms(stripped) shouldContain eu.europa.esig.dss.enumerations.EncryptionAlgorithm.RSA
 	}
 	
 	test("disabled encryption and constraints can be applied together") {
