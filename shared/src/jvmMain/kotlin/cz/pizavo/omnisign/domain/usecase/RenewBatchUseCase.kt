@@ -87,7 +87,8 @@ private val logger = KotlinLogging.logger {}
  *   its job declines promotion ([RenewalJob.promoteBelowLt]), which leaves it skipped by policy.
  * - A B-LT document whose revocation data does not cover the signature is refreshed to B-LT, since an
  *   archival timestamp would seal that gap rather than close it. The refreshed document is sealed to
- *   B-LTA in the same run ([sealAfterRefresh]), or by the next run when that seal fails.
+ *   B-LTA in the same run ([sealAfterRefresh]), or by the next run when that seal fails or the run
+ *   has stopped calling the timestamp server.
  * - A B-LT document whose revocation data does cover the signature is sealed to B-LTA.
  * - A B-LTA document is re-timestamped, to B-LTA again, when its outermost document timestamp, or a
  *   signature timestamp not yet sealed by one, nears the expiry of its signing certificate or of one
@@ -155,9 +156,10 @@ private val logger = KotlinLogging.logger {}
  * sound, because re-collection failed for a certificate that has since expired.
  *
  * A run stops calling a timestamp server that has failed [TSA_FAILURE_LIMIT] consecutive documents
- * with a [TimestampFailureKind] that [isServerWide], and fails the remaining documents immediately.
- * Reaching the TSA is the last step of an extension, so without this every document would first parse
- * the archive and collect revocation data, then wait out the connection timeout, before failing.
+ * with a [TimestampFailureKind] that [isServerWide], and fails immediately the remaining documents whose
+ * step calls it. Reaching the TSA is the last step of an extension, so without this every document would
+ * first parse the archive and collect revocation data, then wait out the connection timeout, before
+ * failing.
  *
  * Only failures that would repeat count — the server was unreachable, answered with something that
  * is not a timestamp token, or refused the hash algorithm it is set to with `badAlg`. Any other RFC
@@ -165,11 +167,13 @@ private val logger = KotlinLogging.logger {}
  * timestamp resets the count. Refreshing the revocation data of a B-LT document obtains none, as the
  * document already holds its timestamp, so it neither counts nor resets, while sealing the refreshed
  * document in the same run ([sealAfterRefresh]) counts like any other call to the server; otherwise a
- * refresh between failures would keep the breaker from tripping during an outage. The count is kept per
- * server and hash algorithm, as a server that refuses one algorithm may accept the one another job sends
- * it. Skipped documents are recorded as errors rather than skips, because a run of skips would report
- * success, reset the last-success timestamp, and hold off the staleness alert over documents nothing
- * renewed.
+ * refresh between failures would keep the breaker from tripping during an outage. Once the breaker has
+ * tripped, a refresh still goes ahead, since it needs no timestamp server and the revocation data it
+ * embeds may not be obtainable later, and only its seal is left to the next run, as for a seal that
+ * fails. The count is kept per server and hash algorithm, as a server that refuses one algorithm may
+ * accept the one another job sends it. Skipped documents are recorded as errors rather than skips,
+ * because a run of skips would report success, reset the last-success timestamp, and hold off the
+ * staleness alert over documents nothing renewed.
  *
  * The same goes for documents a job cannot reach at all. A glob whose folder does not exist or cannot
  * be read, a search of that folder that stops early, and a listed file that is no longer there are
@@ -703,6 +707,14 @@ class RenewBatchUseCase(
             }
 
             /**
+             * The job's timestamp server, keyed as in [tsaServerFailures], once this run has stopped
+             * calling it after [TSA_FAILURE_LIMIT] server-wide failures in a row; `null` while the run
+             * still calls it, and for a job without one.
+             */
+            fun givenUpTimestampServer(): Pair<String, HashAlgorithm>? =
+                tsaKey?.takeIf { (tsaServerFailures[it] ?: 0) >= TSA_FAILURE_LIMIT }
+
+            /**
              * Record [path] as past its preservation deadline: counted apart from errors, logged and
              * announced only the first time, and never retried into a permanent run failure.
              */
@@ -803,13 +815,14 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        if (tsaKey != null && (tsaServerFailures[tsaKey] ?: 0) >= TSA_FAILURE_LIMIT) {
+                        val givenUp = givenUpTimestampServer()
+                        if (targetLevel == SignatureLevel.PADES_BASELINE_LTA && givenUp != null) {
                             totalErrors++
                             jobErrors++
                             val reason = "the timestamp server $tsaUrl " +
-                                "${tsaFailureDescription(tsaFailureKinds[tsaKey], tsaKey.second)} on the last " +
+                                "${tsaFailureDescription(tsaFailureKinds[givenUp], givenUp.second)} on the last " +
                                 "$TSA_FAILURE_LIMIT attempts, so this run stopped calling it; " +
-                                tsaBreakerOutlook(tsaFailureKinds[tsaKey])
+                                tsaBreakerOutlook(tsaFailureKinds[givenUp])
                             logFileError(job.logFile, path, reason)
                             fileStatuses.add(
                                 RenewFileStatus(
@@ -1000,7 +1013,8 @@ class RenewBatchUseCase(
 
                                 val sealing = if (
                                     assessment.reason == RenewalReason.LT_REFRESH_NEEDED &&
-                                    renewedAssessment.reason == RenewalReason.LT_NOT_SEALED
+                                    renewedAssessment.reason == RenewalReason.LT_NOT_SEALED &&
+                                    givenUpTimestampServer() == null
                                 ) {
                                     sealAfterRefresh(
                                         file, renewedAssessment, result.outputBytes, resolvedConfig, job.renewalBufferDays,
@@ -1883,7 +1897,7 @@ class RenewBatchUseCase(
      * the refreshed document and the next run seals it, which is precisely the behaviour this
      * optimisation shortcuts. The seal is the one step of the two that calls the timestamp server,
      * though, so the caller still counts its failure towards the breaker, and its success resets the
-     * count, as for any other document.
+     * count, as for any other document; once the breaker has tripped, the caller does not seal at all.
      *
      * @param refreshed The assessment of [refreshedBytes], which the seal has to move on from.
      * @return the error the extension that seals failed with; or the sealed document with its
