@@ -14,18 +14,34 @@ import org.koin.core.component.inject
  * Render an address on one line, or say it is missing.
  *
  * A draft is routinely shown mid-authoring, so an absent address is expected rather than an error —
- * but it does stop the list compiling, which is why it is spelled out rather than left blank.
+ * but it does stop the list compiling, which is why it is spelled out rather than left blank. So
+ * does a mandatory part an address lacks, which is named after the parts it has, as
+ * `Praha (missing: street address, country, electronic address — required to compile)`.
  */
-private fun TrustedListAddress?.describe(): String = when (this) {
-	null -> "(not set — required to compile)"
-	else -> listOfNotNull(
+private fun TrustedListAddress?.describe(): String {
+	if (this == null) return "(not set — required to compile)"
+	val written = listOfNotNull(
 		streetAddress.takeIf { it.isNotBlank() },
 		postalCode?.takeIf { it.isNotBlank() },
 		locality.takeIf { it.isNotBlank() },
 		stateOrProvince?.takeIf { it.isNotBlank() },
 		countryName.takeIf { it.isNotBlank() },
 		electronicAddress.takeIf { it.isNotBlank() },
-	).joinToString(", ").ifBlank { "(incomplete)" }
+	).joinToString(", ")
+	val missing = missingParts()
+	if (missing.isEmpty()) return written
+	return "$written (missing: ${missing.joinToString(", ")} — required to compile)".trimStart()
+}
+
+/**
+ * The parts of this address that ETSI TS 119612 requires and it lacks, named as the compiler names
+ * them when it refuses the draft, in the order the address is written.
+ */
+private fun TrustedListAddress.missingParts(): List<String> = buildList {
+	if (streetAddress.isBlank()) add("street address")
+	if (locality.isBlank()) add("locality")
+	if (countryName.isBlank()) add("country")
+	if (electronicAddress.isBlank()) add("electronic address")
 }
 
 /**
@@ -59,7 +75,7 @@ class TrustedListBuildShow : CliktCommand(name = "show"), KoinComponent {
 						echo("    Info URL : ${tsp.infoUrl.ifBlank { "(not set)" }}")
 						echo("    Address  : ${tsp.address.describe()}")
 						if (tsp.services.isEmpty()) {
-							echo("    Services : (none)")
+							echo("    Services : (none — at least one required to compile)")
 						} else {
 							tsp.services.forEach { svc ->
 								echo("    ▸ ${svc.name}")

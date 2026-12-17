@@ -146,8 +146,15 @@ approach defaults to `http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropr
 approach appropriate to a list published outside an EU member-state supervisory scheme; and the
 historical information period defaults to `65535` days, the value EU trusted lists carry.
 
-`config tl build show <draft>` marks anything still outstanding, and `compile` names every gap at
-once rather than stopping at the first:
+`config tl build show <draft>` marks anything still outstanding: a field that is not set, the
+mandatory parts an address lacks, named after the parts it has, and a provider without a service:
+
+```text
+Operator addr. : Praha, CZ (missing: street address, electronic address — required to compile)
+    Services : (none — at least one required to compile)
+```
+
+`compile` names every gap at once rather than stopping at the first:
 
 ```text
 ❌ Trusted list 'my-org' cannot be compiled — ETSI TS 119612 requires: provider
