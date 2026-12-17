@@ -523,6 +523,14 @@ class DssTokenService(
 		}.getOrDefault(null to null)
 	}
 
+	/**
+	 * Open the DSS token connection for [tokenInfo]: a PKCS#11 token through [openPkcs11Token] with
+	 * [password] as its PIN, a PKCS#12 file with [password] as the file's password, or the
+	 * operating system's certificate store, which takes no password.
+	 *
+	 * @throws IllegalStateException when a PKCS#11 token or a PKCS#12 file is given no [password].
+	 * @throws IllegalArgumentException when a PKCS#12 file token has no path.
+	 */
 	private fun createDssToken(
 		tokenInfo: TokenInfo,
 		password: String?,
@@ -539,6 +547,16 @@ class DssTokenService(
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()
+	}
+
+	/**
+	 * [SigningToken] adapter wrapping a DSS [AbstractSignatureTokenConnection].
+	 */
+	private class DssSigningToken(
+		private val token: AbstractSignatureTokenConnection,
+	) : SigningToken {
+		override fun getDssToken(): Any = token
+		override fun close() = token.close()
 	}
 
 	private companion object {
@@ -577,14 +595,4 @@ class DssTokenService(
 			"keyAgreement", "keyCertSign", "cRLSign", "encipherOnly", "decipherOnly",
 		)
 	}
-}
-
-/**
- * [SigningToken] adapter wrapping a DSS [AbstractSignatureTokenConnection].
- */
-private class DssSigningToken(
-	private val token: AbstractSignatureTokenConnection,
-) : SigningToken {
-	override fun getDssToken(): Any = token
-	override fun close() = token.close()
 }
