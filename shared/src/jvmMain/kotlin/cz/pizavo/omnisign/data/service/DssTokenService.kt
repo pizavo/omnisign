@@ -25,6 +25,7 @@ import org.bouncycastle.asn1.DEROctetString
 import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * JVM implementation of [TokenService] using the EU DSS library.
@@ -43,7 +44,8 @@ import java.security.cert.X509Certificate
  * [Pkcs11Discoverer.discoveryRunning] until any in-flight cycle (warmup, invalidator-launched
  * rediscovery) finishes, then reads [Pkcs11Discoverer.getCachedTokens] without triggering its
  * own discovery.  The producers are [Pkcs11WarmupService] at startup and
- * [Pkcs11CacheInvalidator] on PC/SC reader-state events.
+ * [Pkcs11CacheInvalidator] on PC/SC reader-state events.  A caller cancelled while it waits ends
+ * cancelled, rather than with a failed discovery.
  *
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
@@ -129,6 +131,8 @@ class DssTokenService(
 			}
 
 			tokens.right()
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.discoverTokensFailed(details = e.message, cause = e).left()
 		}
