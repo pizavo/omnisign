@@ -239,4 +239,61 @@ class Pkcs11CandidateCollectorTest : FunSpec({
 		c.candidateRank(lib.absolutePath) shouldBeLessThan Int.MAX_VALUE
 		c.candidateRank(File(lib.parentFile, "absent-pkcs11.dll").absolutePath) shouldBe Int.MAX_VALUE
 	}
+
+	test("collectCandidates keeps one candidate for a library two paths spell differently") {
+		val dir = File.createTempFile("pkcs11-alias", "").also { it.delete(); it.mkdirs() }
+		try {
+			File(dir, "sub").mkdirs()
+			val library = File(dir, "vendor-pkcs11.dll").also { it.createNewFile() }
+			val throughParent = File(File(File(dir, "sub"), ".."), "vendor-pkcs11.dll").absolutePath
+
+			val candidates = collector().collectCandidates(
+				userPkcs11Libraries = listOf("Direct" to library.absolutePath, "Through sub" to throughParent),
+			)
+
+			candidates.filter { (_, path) -> File(path).canonicalPath == library.canonicalPath } shouldBe
+				listOf("Direct" to library.absolutePath)
+		} finally {
+			dir.deleteRecursively()
+		}
+	}
+
+	test("collectCandidates keeps one candidate for two cases of a library path on Windows").config(
+		enabledIf = { System.getProperty("os.name").lowercase().contains("win") },
+	) {
+		val library = File.createTempFile("Vendor-PKCS11", ".dll").also { it.deleteOnExit() }
+
+		val candidates = collector().collectCandidates(
+			userPkcs11Libraries = listOf(
+				"As created" to library.absolutePath,
+				"Lower case" to library.absolutePath.lowercase(),
+			),
+		)
+
+		val sameFile = candidates.filter { (_, path) ->
+			File(path).canonicalPath.equals(library.canonicalPath, ignoreCase = true)
+		}
+		sameFile shouldBe listOf("As created" to library.absolutePath)
+	}
+
+	test("libraryKey resolves an existing library to its real path") {
+		val dir = File.createTempFile("pkcs11-key", "").also { it.delete(); it.mkdirs() }
+		try {
+			File(dir, "sub").mkdirs()
+			val library = File(dir, "vendor-pkcs11.so").also { it.createNewFile() }
+			val throughParent = File(File(File(dir, "sub"), ".."), "vendor-pkcs11.so").absolutePath
+
+			collector().libraryKey(throughParent, "linux") shouldBe library.toPath().toRealPath().toString()
+		} finally {
+			dir.deleteRecursively()
+		}
+	}
+
+	test("libraryKey folds the case of a path it cannot resolve only on Windows") {
+		val missing = File.createTempFile("Missing-PKCS11", ".dll").also { it.delete() }.absolutePath
+		val c = collector()
+
+		c.libraryKey(missing, "windows 11") shouldBe missing.lowercase()
+		c.libraryKey(missing, "linux") shouldBe missing
+	}
 })
