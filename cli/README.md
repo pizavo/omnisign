@@ -896,18 +896,22 @@ the [RenewalJob](#schedule-job--manage-renewal-jobs) entries stored in the confi
 #### `schedule install`
 
 Register (or replace) the daily `omnisign renew` job with the OS scheduler
-(cron on Linux/macOS, Task Scheduler on Windows).
+(systemd on Linux, launchd on macOS, Task Scheduler on Windows).
 
 ```
 omnisign schedule install [options]
 ```
 
-| Option              | Description                                                                                                                                                                                                                        |
-|---------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--cli-path <path>` | Absolute path to the omnisign binary. Auto-detected when omitted (may fail for `java -jar` invocations).                                                                                                                           |
-| `--hour <0-23>`     | Hour of day at which the job runs. Default: `2`                                                                                                                                                                                    |
-| `--minute <0-59>`   | Minute at which the job runs. Default: `0`                                                                                                                                                                                         |
-| `--log-file <path>` | Absolute path to an append-only log file for renewal output. On Linux, install creates the file and its missing folders, and refuses a relative path or a file it cannot write to, as every run would fail before OmniSign starts. |
+| Option              | Description                                                                                                                                                                                            |
+|---------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--cli-path <path>` | Path to the omnisign binary. Install refuses a file that does not exist or that you may not run. Auto-detected when omitted (may fail for `java -jar` invocations).                                    |
+| `--hour <0-23>`     | Hour of day at which the job runs. Default: `2`                                                                                                                                                        |
+| `--minute <0-59>`   | Minute at which the job runs. Default: `0`                                                                                                                                                             |
+| `--log-file <path>` | Path to an append-only log file for renewal output. On Linux, install creates the file and its missing folders, and refuses a file it cannot write to, as every run would fail before OmniSign starts. |
+
+A relative `--cli-path` or `--log-file` is read from the current directory and registered as an absolute path. A
+value that install refuses ends the command with status 1 before anything is registered or stored, and an install
+the OS scheduler refuses leaves a job that is already installed as it was.
 
 #### `schedule uninstall`
 
@@ -919,7 +923,8 @@ omnisign schedule uninstall
 
 #### `schedule status`
 
-Show whether the daily `omnisign renew` OS job is currently registered.
+Show whether the daily `omnisign renew` OS job is currently registered. On Linux a job whose systemd timer is
+turned off shows as not installed.
 
 ```shell
 omnisign schedule status

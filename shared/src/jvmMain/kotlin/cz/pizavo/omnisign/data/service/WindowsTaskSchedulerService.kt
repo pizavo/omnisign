@@ -60,9 +60,8 @@ class WindowsTaskSchedulerService(
 		runAtMinute: Int,
 		logFilePath: String?,
 	): List<String> {
-		val startTime = "%02d:%02d".format(runAtHour, runAtMinute)
 		val (exe, args) = buildAction(cliExecutablePath, logFilePath)
-		val script = buildRegisterScript(exe, args, startTime)
+		val script = buildRegisterScript(exe, args, clockTime(runAtHour, runAtMinute))
 		val encoded = Base64.Default.encode(script.toByteArray(Charsets.UTF_16LE))
 		return listOf("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
 	}

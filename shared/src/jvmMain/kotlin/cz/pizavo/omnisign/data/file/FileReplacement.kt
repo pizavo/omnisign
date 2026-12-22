@@ -356,7 +356,7 @@ internal fun BasicFileAttributes.isWrittenInPlace(reparseTag: () -> Int?): Boole
  * Move [replacement] over [target], atomically where the file system supports that, and in one move that replaces
  * [target] otherwise.
  */
-private fun moveOver(replacement: Path, target: Path) {
+internal fun moveOver(replacement: Path, target: Path) {
 	try {
 		replacement.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 	} catch (_: AtomicMoveNotSupportedException) {
@@ -395,6 +395,16 @@ private fun Path.openInPlaceOrNull(expectedContents: ByteArray?): FileChannel? {
 		null
 	}
 }
+
+/**
+ * Write [bytes] into the file at [path] in place, creating it where it does not exist, and force them to disk, for a
+ * caller that found no new file could take its place.
+ *
+ * @throws IncompleteWriteException when the write fails, which may leave the file incomplete.
+ * @throws IOException when the file cannot be opened, which is then left as it was.
+ */
+internal fun writeInPlace(path: Path, bytes: ByteArray): Unit =
+	writeInPlace(openInPlace(path, null), path, bytes, sync = true)
 
 /**
  * Write [bytes] through [channel], which [openInPlace] opened on the file at [path], and close it.

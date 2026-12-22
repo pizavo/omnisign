@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
@@ -11,6 +12,8 @@ import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
+import io.kotest.engine.spec.tempfile
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.shouldBe
@@ -28,6 +31,7 @@ import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
 import org.koin.dsl.module
+import java.io.File
 
 /**
  * Behavioral tests for what `schedule install` does once the job is registered: it stores the
@@ -36,7 +40,9 @@ import org.koin.dsl.module
  * saying that the desktop app may register the job again and to install it again once the
  * configuration can be saved, and warns when the job stops running while the user is logged out,
  * as a systemd user timer does where lingering is off, and says nothing more where it keeps
- * running.
+ * running. A time or path that would make a job that fails is refused before anything is registered
+ * or stored; which are is in
+ * [ScheduleInstallOptionsTest][cz.pizavo.omnisign.cli.ScheduleInstallOptionsTest].
  *
  * The OS scheduler and the configuration are mocks, so no test registers a job or writes a file.
  * The configuration's fallback read answers the defaults, as it does in a process that has read
@@ -46,7 +52,7 @@ class ScheduleInstallTest : FunSpec({
 
 	val scheduler: OsSchedulerService = mockk()
 	val configRepository: ConfigRepository = mockk()
-	val exe = "/opt/omnisign/bin/omnisign"
+	val exe = tempfile("omnisign").apply { setExecutable(true) }.absolutePath
 	val current = AppConfig(
 		renewalJobs = mapOf("contracts" to RenewalJob(name = "contracts", globs = listOf("/srv/contracts/*.pdf"))),
 		schedulerConfig = SchedulerConfig(
@@ -116,7 +122,7 @@ class ScheduleInstallTest : FunSpec({
 		every { scheduler.needsLingering() } returns false
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
-		val log = "/var/log/omnisign-renew.log"
+		val log = tempdir().resolve("omnisign-renew.log").absolutePath
 
 		val result = Omnisign().test(
 			listOf("schedule", "install", "--cli-path", exe, "--hour", "5", "--minute", "30", "--log-file", log),
@@ -135,6 +141,42 @@ class ScheduleInstallTest : FunSpec({
 			scheduler.install(exe, 5, 30, log)
 			configRepository.saveConfig(any())
 		}
+	}
+
+	test("install registers and stores a relative program and log file as absolute paths") {
+		every { scheduler.needsLingering() } returns false
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		withRelativeFile("omnisign") { typed, stored ->
+			File(stored).setExecutable(true)
+
+			val result = Omnisign().test(
+				listOf("schedule", "install", "--cli-path", typed, "--log-file", "$typed.log"),
+			)
+
+			result.statusCode shouldBe 0
+			verify(exactly = 1) { scheduler.install(stored, 2, 0, "$stored.log") }
+			saved.captured.schedulerConfig.cliExecutablePath shouldBe stored
+			saved.captured.schedulerConfig.logFilePath shouldBe "$stored.log"
+		}
+	}
+
+	test("install refuses a time or path that would make a job that fails, and registers and stores nothing") {
+		listOf(
+			listOf("--cli-path", exe, "--hour", "24"),
+			listOf("--cli-path", exe, "--minute", "60"),
+			listOf("--cli-path", "$exe-missing"),
+			listOf("--cli-path", exe, "--log-file", tempdir().absolutePath),
+		).forEach { options ->
+			val result = Omnisign().test(listOf("schedule", "install") + options)
+
+			result.statusCode shouldBe 1
+			result.stdout shouldNotContain "installed"
+		}
+
+		verify(exactly = 0) { scheduler.install(any(), any(), any(), any()) }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
 	test("install keeps the job and warns on stderr when the configuration cannot be saved") {

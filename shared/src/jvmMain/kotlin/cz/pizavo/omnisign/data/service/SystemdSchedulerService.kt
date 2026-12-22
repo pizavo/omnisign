@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.IOException
 import java.nio.file.AccessDeniedException
@@ -11,8 +12,8 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
 import kotlin.io.path.exists
+import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
-import kotlin.io.path.writeText
 
 private val logger = KotlinLogging.logger {}
 
@@ -40,6 +41,12 @@ private val logger = KotlinLogging.logger {}
  * when it can. The paths go into the service unit escaped for systemd, and [install] refuses one
  * that a unit cannot hold.
  *
+ * An [install] that fails once it has begun to write leaves the job as it was before: one that was set
+ * up goes on with its former units, and where there was none, no unit is left behind for
+ * [isInstalled] to find. [isInstalled] asks systemd about the timer, since the file alone does not
+ * tell that the timer runs: the user may have disabled it, and systemd refuses a timer whose time it
+ * cannot read, as earlier versions wrote for an hour of 24.
+ *
  * systemd availability is probed (`systemctl --user`) by [isAvailable] and inside [install],
  * never in the constructor, so constructing this service — for example when the Koin graph is
  * built inside a container that has no systemd — performs no I/O and cannot fail. When systemd
@@ -47,6 +54,8 @@ private val logger = KotlinLogging.logger {}
  * schedule `omnisign renew` with another scheduler (cron, supercronic, a Kubernetes
  * CronJob, …).
  *
+ * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
+ *   It has no default, so that no spec can start a real command by leaving it out.
  * @param userHome Home folder whose `.config/systemd/user` holds the unit files, the current
  *   user's unless the caller names another; tests do, so that they never touch the user's units.
  * @param systemctl The `systemctl` command this service runs; tests run a stand-in instead, so that
@@ -57,6 +66,7 @@ private val logger = KotlinLogging.logger {}
  *   unless the caller names another.
  */
 class SystemdSchedulerService(
+	private val startProcess: (ProcessBuilder) -> Process,
 	private val userHome: Path = Path(System.getProperty("user.home")),
 	private val systemctl: String = "systemctl",
 	private val loginctl: String = "loginctl",
@@ -76,11 +86,43 @@ class SystemdSchedulerService(
 		val serviceUnit = renderServiceUnit(cliExecutablePath, logFile)
 		val timerUnit = renderTimerUnit(runAtHour, runAtMinute)
 		val unitDir = userUnitDir()
-		unitDir.createDirectories()
-		unitDir.resolve(SERVICE_UNIT).writeText(serviceUnit)
-		unitDir.resolve(TIMER_UNIT).writeText(timerUnit)
-		run(systemctl, "--user", "daemon-reload")
-		run(systemctl, "--user", "enable", "--now", TIMER_UNIT)
+		val units = mapOf(unitDir / SERVICE_UNIT to serviceUnit, unitDir / TIMER_UNIT to timerUnit)
+		val formerUnits = units.keys.associateWith { if (it.exists()) it.readBytes() else null }
+		val wasInstalled = isInstalled()
+		try {
+			units.forEach { (unit, contents) -> replaceFileContents(unit, contents.encodeToByteArray()) }
+			run(systemctl, "--user", "daemon-reload")
+			run(systemctl, "--user", "enable", TIMER_UNIT)
+			run(systemctl, "--user", "start", TIMER_UNIT)
+		} catch (e: Exception) {
+			try {
+				restore(formerUnits, wasInstalled)
+			} catch (failure: IOException) {
+				e.addSuppressed(failure)
+			}
+			throw e
+		}
+	}
+
+	/**
+	 * Put the job back as it was before an [install] that failed part way: each unit file with its former
+	 * contents, or gone where there was none, and the timer running again where the job was installed, or
+	 * disabled where it was not.
+	 *
+	 * @param formerUnits What each unit file held before, `null` for one that did not exist.
+	 * @param wasInstalled Whether the job was installed before, as [isInstalled] told.
+	 * @throws IOException When a unit file cannot be put back.
+	 */
+	private fun restore(formerUnits: Map<Path, ByteArray?>, wasInstalled: Boolean) {
+		if (!wasInstalled) runQuietly(systemctl, "--user", "disable", "--now", TIMER_UNIT)
+		formerUnits.forEach { (unit, contents) ->
+			if (contents == null) unit.deleteIfExists() else replaceFileContents(unit, contents)
+		}
+		runQuietly(systemctl, "--user", "daemon-reload")
+		if (wasInstalled) {
+			runQuietly(systemctl, "--user", "enable", TIMER_UNIT)
+			runQuietly(systemctl, "--user", "start", TIMER_UNIT)
+		}
 	}
 
 	override fun uninstall() {
@@ -91,8 +133,49 @@ class SystemdSchedulerService(
 		runQuietly(systemctl, "--user", "daemon-reload")
 	}
 
-	override fun isInstalled(): Boolean =
-		userUnitDir().resolve(TIMER_UNIT).exists()
+	/**
+	 * Whether the timer's unit file exists and systemd does not say that the timer is off, disabled by
+	 * the user for example, or refused for what its file holds (see [timerEnabled]). Where systemd says
+	 * nothing either way, as without a user session, the file alone decides. A timer that is enabled but
+	 * was only stopped counts as installed, as systemd starts it again with the user's service manager, at
+	 * their next login or, with lingering, at the next boot.
+	 */
+	override fun isInstalled(): Boolean {
+		if (!(userUnitDir() / TIMER_UNIT).exists()) return false
+		return try {
+			val (exitCode, output) = execute(
+				systemctl, "--user", "show", TIMER_UNIT, "--property=LoadState", "--property=UnitFileState",
+			)
+			timerEnabled(exitCode, output) ?: true
+		} catch (e: IOException) {
+			logger.debug(e) { "systemctl is not available on this host" }
+			true
+		}
+	}
+
+	/**
+	 * Whether `systemctl --user show` of the timer's `LoadState` and `UnitFileState`, which exited with
+	 * [exitCode] and wrote [output], says that the timer is on: systemd could load its unit, and its state
+	 * is one `systemctl is-enabled` counts as enabled. Both are asked for, as a timer whose unit systemd
+	 * refuses for a setting in it, and so never starts, still counts as enabled.
+	 *
+	 * @param exitCode The exit code of `systemctl`.
+	 * @param output What `systemctl` wrote, its standard error included.
+	 * @return Whether the timer is on, or `null` when `systemctl` failed or did not say, so that nothing
+	 *   rests on a guess.
+	 */
+	internal fun timerEnabled(exitCode: Int, output: String): Boolean? {
+		if (exitCode != 0) return null
+		val properties = output.lines().associate { it.substringBefore('=').trim() to it.substringAfter('=', "").trim() }
+		val loadState = properties["LoadState"].orEmpty()
+		val unitFileState = properties["UnitFileState"].orEmpty()
+		return when {
+			loadState.isEmpty() -> null
+			loadState != "loaded" -> false
+			unitFileState.isEmpty() -> null
+			else -> unitFileState in ENABLED_STATES
+		}
+	}
 
 	/**
 	 * Whether a usable systemd user instance is reachable, without which [install] fails, as in
@@ -107,11 +190,8 @@ class SystemdSchedulerService(
 	 */
 	override fun needsLingering(): Boolean =
 		try {
-			val process = ProcessBuilder(loginctl, "show-user", userName, "--property=Linger")
-				.redirectErrorStream(true)
-				.start()
-			val output = process.inputStream.bufferedReader().readText()
-			lingeringOff(process.waitFor(), output)
+			val (exitCode, output) = execute(loginctl, "show-user", userName, "--property=Linger")
+			lingeringOff(exitCode, output)
 		} catch (e: IOException) {
 			logger.debug(e) { "loginctl is not available on this host" }
 			false
@@ -177,7 +257,7 @@ class SystemdSchedulerService(
 			appendLine("Description=OmniSign daily archival re-timestamping timer")
 			appendLine()
 			appendLine("[Timer]")
-			appendLine("OnCalendar=*-*-* %02d:%02d:00".format(runAtHour, runAtMinute))
+			appendLine("OnCalendar=*-*-* ${clockTime(runAtHour, runAtMinute)}:00")
 			appendLine("Persistent=true")
 			appendLine()
 			appendLine("[Install]")
@@ -214,7 +294,7 @@ class SystemdSchedulerService(
 			appendLine()
 			appendLine("\t${cliExecutablePath.shellWord()} renew")
 			appendLine()
-			appendLine("For example, a crontab line that runs daily at %02d:%02d:".format(runAtHour, runAtMinute))
+			appendLine("For example, a crontab line that runs daily at ${clockTime(runAtHour, runAtMinute)}:")
 			appendLine()
 			append("\t${manualCronLine(cliExecutablePath, runAtHour, runAtMinute, logFilePath)}")
 		}
@@ -317,15 +397,24 @@ class SystemdSchedulerService(
 	 */
 	private fun isSystemdAvailable(): Boolean =
 		try {
-			val process = ProcessBuilder(systemctl, "--user", "show-environment")
-				.redirectErrorStream(true)
-				.start()
-			process.inputStream.readAllBytes()
-			process.waitFor() == 0
+			execute(systemctl, "--user", "show-environment").first == 0
 		} catch (e: IOException) {
 			logger.debug(e) { "systemctl is not available on this host" }
 			false
 		}
+
+	/**
+	 * Run a command to its end.
+	 *
+	 * @param args The command and its arguments.
+	 * @return Its exit code, and what it wrote to standard output and standard error.
+	 * @throws IOException When it cannot be started.
+	 */
+	private fun execute(vararg args: String): Pair<Int, String> {
+		val process = startProcess(ProcessBuilder(*args).redirectErrorStream(true))
+		val output = process.inputStream.bufferedReader().readText()
+		return process.waitFor() to output
+	}
 
 	/**
 	 * Run a command and fail with its captured output when the exit code is non-zero.
@@ -333,9 +422,7 @@ class SystemdSchedulerService(
 	 * @param args The command and its arguments.
 	 */
 	private fun run(vararg args: String) {
-		val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-		val output = process.inputStream.bufferedReader().readText()
-		val exitCode = process.waitFor()
+		val (exitCode, output) = execute(*args)
 		if (exitCode != 0) {
 			error("systemctl command failed (exit $exitCode): ${args.joinToString(" ")}\n$output")
 		}
@@ -345,15 +432,14 @@ class SystemdSchedulerService(
 	 * Run a best-effort command, logging and swallowing any failure.
 	 *
 	 * Used for teardown steps (disable, daemon-reload) that must not abort [uninstall] when
-	 * the timer was already gone or systemd is no longer reachable.
+	 * the timer was already gone or systemd is no longer reachable, and for those of [restore], which
+	 * must not hide why [install] failed.
 	 *
 	 * @param args The command and its arguments.
 	 */
 	private fun runQuietly(vararg args: String) {
 		try {
-			val process = ProcessBuilder(*args).redirectErrorStream(true).start()
-			process.inputStream.readAllBytes()
-			process.waitFor()
+			execute(*args)
 		} catch (e: Exception) {
 			logger.debug(e) { "Ignoring failure of best-effort command: ${args.joinToString(" ")}" }
 		}
@@ -388,5 +474,8 @@ class SystemdSchedulerService(
 
 		/** File name of the generated systemd service unit. */
 		private const val SERVICE_UNIT = "${OsSchedulerService.JOB_TAG}.service"
+
+		/** The states of a unit file for which `systemctl is-enabled` succeeds. */
+		private val ENABLED_STATES = setOf("enabled", "enabled-runtime", "static", "alias", "indirect", "generated")
 	}
 }

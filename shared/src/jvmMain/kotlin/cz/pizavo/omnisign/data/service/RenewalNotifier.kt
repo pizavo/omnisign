@@ -52,7 +52,7 @@ class RenewalNotifier(
 	 * @param consecutive How many runs in a row have now been killed before finishing.
 	 */
 	override fun runsKeepBeingInterrupted(consecutive: Int) {
-		val messages = ResourceBundle.getBundle(BUNDLE, localeProvider(), NO_FALLBACK)
+		val messages = renewalNotificationTexts(localeProvider())
 		notificationService.notify(
 			title = messages.format("interrupted.title"),
 			body = messages.format("interrupted.body", consecutive),
@@ -81,7 +81,7 @@ class RenewalNotifier(
 	 */
 	fun notify(result: RenewBatchResult) {
 		if (result.dryRun) return
-		val messages = ResourceBundle.getBundle(BUNDLE, localeProvider(), NO_FALLBACK)
+		val messages = renewalNotificationTexts(localeProvider())
 		if (result.lockError != null) {
 			notificationService.notify(
 				title = messages.format("lockError.title"),
@@ -146,18 +146,4 @@ class RenewalNotifier(
 	 */
 	private fun ResourceBundle.format(key: String, vararg args: Any): String =
 		MessageFormat.format(getString(key), *args)
-
-	companion object {
-		/** Base name of the renewal-notification message bundle on the classpath. */
-		private const val BUNDLE = "renewal-notifications"
-
-		/**
-		 * Bundle-lookup control that disables the default-locale fallback: a requested locale resolves
-		 * to its own bundle (and parent chain) or the English base, never the machine default. This
-		 * keeps a Czech or Slovak default locale from leaking into an explicitly English- or
-		 * other-locale run.
-		 */
-		private val NO_FALLBACK: ResourceBundle.Control =
-			ResourceBundle.Control.getNoFallbackControl(ResourceBundle.Control.FORMAT_PROPERTIES)
-	}
 }

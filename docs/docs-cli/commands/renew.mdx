@@ -297,6 +297,10 @@ Two further notifications are run-wide rather than per-job, so they ignore the p
   nightly, the standing signal being `schedule status` and, on the desktop, a badge on the settings
   button.
 
+On Windows every notification but the one of a success stays on screen until you close it, for
+example with its **Dismiss** button, so a run that failed in the night is still announced there in
+the morning. The one of a success goes to the notification centre after a few seconds.
+
 :::note[Why an interrupted run is announced from the *next* run]
 A process that is killed executes no further code, so it cannot report its own death — no run record,
 no notification, no log entry is written. The following run is the first thing able to notice, which

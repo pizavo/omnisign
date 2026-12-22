@@ -1,14 +1,20 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.file.canMarkFiles
+import cz.pizavo.omnisign.data.file.isMarked
+import cz.pizavo.omnisign.data.file.mark
 import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlin.io.path.exists
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.days
@@ -62,6 +68,26 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 
 		store.load() shouldBe record
 	}
+
+	test("a save puts new files in place of the record and the first run's time, which a kill cannot leave cut short")
+		.config(enabled = tempdir().toPath().canMarkFiles()) {
+			val folder = tempdir().toPath()
+			val file = folder.resolve("last-renewal.json")
+			val firstRunFile = folder.resolve(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME)
+			val store = FileRenewalRunRecordStore(file)
+			store.save(failedRun(firstRun))
+			firstRunFile.writeText("no time")
+			file.mark()
+			firstRunFile.mark()
+
+			store.save(failedRun(firstRun).copy(failuresSinceSuccess = 2))
+
+			file.isMarked().shouldBeFalse()
+			firstRunFile.isMarked().shouldBeFalse()
+			store.load() shouldBe failedRun(firstRun).copy(failuresSinceSuccess = 2)
+			firstRunFile.readText() shouldBe firstRun.toString()
+			folder.listDirectoryEntries() shouldContainExactlyInAnyOrder listOf(file, firstRunFile)
+		}
 
 	test("a record written before the interrupted-run fields and the first run existed still loads") {
 		val file = tempdir().resolve("last-renewal.json").toPath()

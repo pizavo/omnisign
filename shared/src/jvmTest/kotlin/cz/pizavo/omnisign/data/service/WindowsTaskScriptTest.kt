@@ -21,6 +21,9 @@ class WindowsTaskScriptTest : FunSpec({
 	val spacedExe = "C:\\Users\\Jan Novak\\AppData\\Local\\omnisign-cli\\omnisign.exe"
 	val spacedLog = "C:\\Users\\Jan Novak\\renewal logs\\renew.log"
 
+	/** The script in [command], decoded from the argument after `-EncodedCommand`. */
+	fun scriptOf(command: List<String>): String = Base64.Default.decode(command.last()).toString(Charsets.UTF_16LE)
+
 	test("buildRegisterScript enables StartWhenAvailable for missed-run catch-up") {
 		val script = service.buildRegisterScript("C:\\omnisign\\omnisign.exe", "renew", "02:00")
 		script shouldContain "New-ScheduledTaskSettingsSet -StartWhenAvailable"
@@ -78,9 +81,15 @@ class WindowsTaskScriptTest : FunSpec({
 
 		command.take(4) shouldContainExactly listOf("powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand")
 		command.size shouldBe 5
-		val script = Base64.Default.decode(command[4]).toString(Charsets.UTF_16LE)
+		val script = scriptOf(command)
 		val (exe, args) = service.buildAction(spacedExe, spacedLog)
 		script shouldBe service.buildRegisterScript(exe, args, "02:05")
 		script shouldContain "-Argument '/s /c \"\"$spacedExe\" renew >> \"$spacedLog\" 2>&1\"'"
+	}
+
+	test("buildInstallCommand gives the time in ASCII digits whatever the regional format") {
+		val command = withArabicDigits { service.buildInstallCommand(spacedExe, 2, 5, null) }
+
+		scriptOf(command) shouldContain "New-ScheduledTaskTrigger -Daily -At '02:05';"
 	}
 })

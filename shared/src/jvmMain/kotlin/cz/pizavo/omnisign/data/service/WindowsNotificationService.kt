@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.repository.appConfigDirectory
 import java.nio.file.Path
+import java.util.Locale
 import kotlin.io.encoding.Base64
 import kotlin.io.path.absolutePathString
 import kotlin.io.path.createDirectories
@@ -34,16 +35,23 @@ import kotlin.io.path.outputStream
  * bypasses that parsing altogether; no `-ExecutionPolicy Bypass` is needed because nothing is read
  * from a file.
  *
- * CRITICAL urgency sets the toast scenario to "alarm" so it persists until dismissed.
+ * A toast of [NotificationUrgency.CRITICAL] is a reminder, which stays on screen until the user dismisses it,
+ * so that a failure of a renewal in the night is still there in the morning. Windows keeps only a reminder
+ * with a button there, and shows one without as any other toast, for a few seconds, so the toast gets a
+ * button that dismisses it. An "alarm" would stay too, but would also sound until then.
  *
  * @param iconDirectory The directory the bundled toast icon is extracted to, [appConfigDirectory]
  * unless a spec gives another.
  * @param run Starts a toast's process and waits for it to end. Unless a spec gives another, it
  * starts the process with this one's standard input, output and error.
+ * @param dismissLabel The label of the button that dismisses a critical toast, asked for with each toast.
+ * Unless a spec gives another, it is in the language of the default locale at that moment, as the text
+ * that [RenewalNotifier] gives the toast is.
  */
 class WindowsNotificationService(
 	private val iconDirectory: () -> Path = ::appConfigDirectory,
 	private val run: (ProcessBuilder) -> Unit = { process -> process.inheritIO().start().waitFor() },
+	private val dismissLabel: () -> String = { renewalNotificationTexts(Locale.getDefault()).getString("dismiss") },
 ) : OsNotificationService {
 
 	override fun notify(title: String, body: String, urgency: NotificationUrgency) {
@@ -63,8 +71,8 @@ class WindowsNotificationService(
 	 *
 	 * @param title The toast's first line.
 	 * @param body The toast's second line.
-	 * @param urgency Urgency of the toast; [NotificationUrgency.CRITICAL] shows it in the "alarm"
-	 * scenario.
+	 * @param urgency Urgency of the toast; [NotificationUrgency.CRITICAL] keeps it on screen until the user
+	 * dismisses it.
 	 * @param iconPath Absolute path of the icon registered with the app's identity when a toast is
 	 * shown for the first time, or `null` to register none.
 	 * @return The process, for [notify] to start.
@@ -82,14 +90,22 @@ class WindowsNotificationService(
 
 	/**
 	 * The toast's XML: [title] and [body] as the text of its two lines, escaped by [xmlEscape], in
-	 * the "alarm" scenario when [urgency] is [NotificationUrgency.CRITICAL] and in the default one
-	 * otherwise.
+	 * the "reminder" scenario with a button labelled [dismissLabel] when [urgency] is
+	 * [NotificationUrgency.CRITICAL], and in the default one without a button otherwise. The button's
+	 * action is one Windows carries out itself, so nothing of OmniSign has to run for it.
 	 */
 	private fun toastXml(title: String, body: String, urgency: NotificationUrgency): String {
-		val scenario = if (urgency == NotificationUrgency.CRITICAL) "alarm" else "default"
+		val stays = urgency == NotificationUrgency.CRITICAL
+		val scenario = if (stays) "reminder" else "default"
+		val actions = if (stays) {
+			val label = xmlEscape(dismissLabel()).replace("'", "&apos;")
+			"<actions><action activationType='system' arguments='dismiss' content='$label'/></actions>"
+		} else {
+			""
+		}
 		return "<toast scenario='$scenario'><visual><binding template='ToastGeneric'>" +
 			"<text>${xmlEscape(title)}</text><text>${xmlEscape(body)}</text>" +
-			"</binding></visual></toast>"
+			"</binding></visual>$actions</toast>"
 	}
 
 	/**

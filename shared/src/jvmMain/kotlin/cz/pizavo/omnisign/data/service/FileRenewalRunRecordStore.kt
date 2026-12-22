@@ -1,15 +1,14 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.file.replaceStateFile
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
-import kotlin.io.path.createParentDirectories
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -20,6 +19,14 @@ private val logger = KotlinLogging.logger {}
  * Reads and writes are best-effort: a missing or unparseable file yields `null` from [load]
  * (treated as "no history") and a write failure is logged rather than propagated, so status
  * bookkeeping can never break a renewal run.
+ *
+ * Both files are replaced in one step ([replaceStateFile]) rather than rewritten in place, so that a
+ * run killed while it saves, as by a restart at the scheduled time, or a power cut leaves the former
+ * contents, and a status that reads a file meanwhile reads either those or the new ones. A record cut
+ * short could not be parsed, and the history it holds, the last success and the count of interrupted
+ * runs among it, would be gone. Only where Windows goes on refusing that step, as another program has
+ * the file open, is the file rewritten in place, and a status that reads a part of it in that instant
+ * takes it for no history until it looks again.
  *
  * [RenewalRunRecord.firstRunAt] is kept in a file of its own as well, [firstRunFile], which versions
  * that predate the field never touch. The CLI and the desktop app share the record, and such a version
@@ -51,8 +58,7 @@ class FileRenewalRunRecordStore(
 
 	override fun save(record: RenewalRunRecord) {
 		try {
-			file.createParentDirectories()
-			file.writeText(JSON.encodeToString(RenewalRunRecord.serializer(), record))
+			replaceStateFile(file, JSON.encodeToString(RenewalRunRecord.serializer(), record))
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not write the renewal run record at $file" }
 		}
@@ -80,8 +86,7 @@ class FileRenewalRunRecordStore(
 			if (record.lastSuccessAt != null) {
 				firstRunFile.deleteIfExists()
 			} else if (firstRunAt != null && loadFirstRunAt() == null) {
-				firstRunFile.createParentDirectories()
-				firstRunFile.writeText(firstRunAt.toString())
+				replaceStateFile(firstRunFile, firstRunAt.toString())
 			}
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not keep the first renewal run's time at $firstRunFile" }
