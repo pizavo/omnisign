@@ -304,12 +304,15 @@ class DssValidationRepository(
 	 * signatures is [ValidationResult.NO_SIGNATURES] rather than VALID, because "every signature
 	 * passed" holds for it without proving anything.
 	 *
+	 * A date DSS does not give stays `null`, such as the validity of the signing certificate of a
+	 * signature that carries none. No other date is ever put in its place.
+	 *
 	 * @param anchorTypes DSS certificate id → per-reference trust type for the store-managed anchors,
 	 *   used to apply the post-validation downgrade.
 	 * @param trustedByList Whether a trusted list trusts a certificate at the validation time, which
 	 *   exempts a store anchor from the downgrade (see [managedAnchorType]).
 	 */
-	private fun convertReports(
+	internal fun convertReports(
 		reports: Reports,
 		documentName: String,
 		anchorTypes: Map<String, TrustedCertificateType>,
@@ -464,7 +467,7 @@ class DssValidationRepository(
 			type = tsw.type?.name?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Unknown",
 			indication = indication,
 			subIndication = subIndication,
-			productionTime = tsw.productionTime?.toKotlinInstant() ?: kotlin.time.Instant.fromEpochSeconds(0),
+			productionTime = tsw.productionTime?.toKotlinInstant(),
 			qualification = qualification,
 			tsaSubjectDN = tsaSubjectDN,
 			euLotlBacked = isEuLotlBacked(tsw.certificateChain),
@@ -517,7 +520,6 @@ class DssValidationRepository(
 		val signedBy = simpleReport.getSignedBy(signatureId) ?: "Unknown"
 		val signatureLevel = simpleReport.getSignatureFormat(signatureId)?.toString() ?: "Unknown"
 		val signatureTime = simpleReport.getBestSignatureTime(signatureId)?.toKotlinInstant()
-			?: kotlin.time.Instant.fromEpochSeconds(0)
 		
 		val sigWrapper = diagnosticData.getSignatureById(signatureId)
 		val signingCert = sigWrapper?.signingCertificate
@@ -544,8 +546,8 @@ class DssValidationRepository(
 			subjectDN = signingCert?.getCertificateDN()?.let(::readableDistinguishedName) ?: signedBy,
 			issuerDN = signingCert?.getCertificateIssuerDN()?.let(::readableDistinguishedName) ?: "Unknown",
 			serialNumber = signingCert?.serialNumber ?: "Unknown",
-			validFrom = signingCert?.notBefore?.toKotlinInstant() ?: kotlin.time.Instant.fromEpochSeconds(0),
-			validTo = signingCert?.notAfter?.toKotlinInstant() ?: kotlin.time.Instant.fromEpochSeconds(0),
+			validFrom = signingCert?.notBefore?.toKotlinInstant(),
+			validTo = signingCert?.notAfter?.toKotlinInstant(),
 			keyUsages = signingCert?.keyUsages?.map { it.name } ?: emptyList(),
 			isQualified = trustTier != SignatureTrustTier.NOT_QUALIFIED,
 			publicKeyAlgorithm = signingCert?.encryptionAlgorithm?.name,

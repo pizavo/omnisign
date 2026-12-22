@@ -354,6 +354,17 @@ class DssArchivingRepositoryTest : FunSpec({
 		coVerify(exactly = 0) { trustStore.resolve(any()) }
 	}
 
+	test("a document below B-LT whose signing certificate is unknown is not reported as one that can wait") {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
+		val trustStore = mockk<TrustStore>()
+		coEvery { trustStore.resolve(any()) } returns emptyList<ResolvedTrustAnchor>().right()
+		val (repo, _) = inspectingRepository(trustStore)
+		val pdf = File(tmpDir, "signed-without-certificate.pdf").apply { writeBytes(pdfSignedWithoutCertificate()) }
+
+		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(null)).shouldBeLeft()
+			.shouldBeInstanceOf<ArchivingError.RenewalStatusUndeterminable>()
+	}
+
 	/**
 	 * A repository whose configuration is read by [config] and whose trust anchors are resolved by
 	 * [trustStore], the two suspending calls a cancellation of the calling coroutine is raised at.
@@ -727,6 +738,31 @@ class DssArchivingRepositoryTest : FunSpec({
 		repository.hasUsableSigningCertificateRevocation(
 			signatureAt(DssSignatureLevel.PAdES_BASELINE_LT, certificateExpiry = null),
 		).shouldBeFalse()
+	}
+
+	test("revocation data for a signing certificate whose expiry is unknown is not usable, so it is refreshed") {
+		val undated = XmlCertificate().apply {
+			id = "undated-cert"
+			revocations.add(
+				XmlCertificateRevocation().apply {
+					revocation = XmlRevocation().apply {
+						id = "crl"
+						thisUpdate = Date(freshCert.toEpochMilliseconds())
+						setCertHashExtensionPresent(true)
+						setCertHashExtensionMatch(true)
+					}
+				},
+			)
+		}
+		val signature = SignatureWrapper(
+			XmlSignature().apply {
+				id = "sig"
+				signatureFormat = DssSignatureLevel.PAdES_BASELINE_LT
+				signingCertificate = XmlSigningCertificate().apply { certificate = undated }
+			},
+		)
+
+		repository.hasUsableSigningCertificateRevocation(signature).shouldBeFalse()
 	}
 
 	test("revocation data issued while the signing certificate was valid is usable below B-LT too") {

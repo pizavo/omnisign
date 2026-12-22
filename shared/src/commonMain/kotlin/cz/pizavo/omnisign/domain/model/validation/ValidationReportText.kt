@@ -8,6 +8,10 @@ import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.model.value.formatDateTime
+import kotlin.time.Instant
+
+/** What the report writes for a date it does not know, in place of the date. */
+private const val UNKNOWN_DATE = "Unknown"
 
 /**
  * Render this [ValidationReport] as a human-readable plain-text summary.
@@ -32,6 +36,9 @@ import cz.pizavo.omnisign.domain.model.value.formatDateTime
  * a certificate detail whose value spans lines, such as an ASN.1 dump, keeps its line breaks, with
  * each further line indented beneath its field.
  *
+ * A date the validation could not find, such as the validity of a signing certificate the signature
+ * does not carry, reads "Unknown".
+ *
  * @param detailed When `true`, every certificate in a chain is followed by its full parsed dump —
  *   each [cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection] and field; when
  *   `false`, the chain is a one-line-per-certificate summary (role, common name, trust source).
@@ -52,7 +59,7 @@ fun ValidationReport.toPlainText(
 	fun StringBuilder.appendTimestampDetails(ts: TimestampValidationResult, pad: String) {
 		appendLine("${pad}Indication:      ${ts.indication}")
 		ts.subIndication?.let { appendLine("${pad}Sub-indication:  ${it.shown()}") }
-		appendLine("${pad}Production time: ${ts.productionTime.formatDateTime(dateFormat = dateFormat)}")
+		appendLine("${pad}Production time: ${ts.productionTime.dateTimeOrUnknown(dateFormat)}")
 		ts.qualification?.let { appendLine("${pad}Qualification:   ${it.shown()}") }
 		ts.tsaSubjectDN?.let { appendLine("${pad}TSA:             ${it.shown()}") }
 		if (ts.euLotlBacked) appendLine("${pad}EU LOTL:         Yes")
@@ -101,7 +108,7 @@ fun ValidationReport.toPlainText(
 			sig.subIndication?.let { appendLine("  Sub-indication: ${it.shown()}") }
 			appendLine("  Signed by:      ${sig.signedBy.shown()}")
 			appendLine("  Level:          ${sig.signatureLevel.shown()}")
-			appendLine("  Time:           ${sig.signatureTime.formatDateTime(dateFormat = dateFormat)}")
+			appendLine("  Time:           ${sig.signatureTime.dateTimeOrUnknown(dateFormat)}")
 			sig.signatureQualification?.let { appendLine("  Qualification:  ${it.shown()}") }
 			if (sig.trustTier != SignatureTrustTier.NOT_QUALIFIED) {
 				appendLine("  Trust tier:     ${sig.trustTier.label().english()}")
@@ -122,8 +129,8 @@ fun ValidationReport.toPlainText(
 			appendLine("    Subject:      ${sig.certificate.subjectDN.shown()}")
 			appendLine("    Issuer:       ${sig.certificate.issuerDN.shown()}")
 			appendLine("    Serial:       ${sig.certificate.serialNumber.shown()}")
-			appendLine("    Valid from:   ${sig.certificate.validFrom.formatDate(dateFormat = dateFormat)}")
-			appendLine("    Valid to:     ${sig.certificate.validTo.formatDate(dateFormat = dateFormat)}")
+			appendLine("    Valid from:   ${sig.certificate.validFrom.dateOrUnknown(dateFormat)}")
+			appendLine("    Valid to:     ${sig.certificate.validTo.dateOrUnknown(dateFormat)}")
 			if (sig.certificate.keyUsages.isNotEmpty()) {
 				appendLine("    Key usages:   ${sig.certificate.keyUsages.joinToString().shown()}")
 			}
@@ -215,6 +222,14 @@ private fun StringBuilder.appendCertificateChain(
 		}
 	}
 }
+
+/** This instant as a date in [dateFormat], or [UNKNOWN_DATE] when it is not known. */
+private fun Instant?.dateOrUnknown(dateFormat: DateFormat): String =
+	this?.formatDate(dateFormat = dateFormat) ?: UNKNOWN_DATE
+
+/** This instant as a date and time in [dateFormat], or [UNKNOWN_DATE] when it is not known. */
+private fun Instant?.dateTimeOrUnknown(dateFormat: DateFormat): String =
+	this?.formatDateTime(dateFormat = dateFormat) ?: UNKNOWN_DATE
 
 /**
  * This value as the report writes it, on the line it shares with its label: see [shownInReport].

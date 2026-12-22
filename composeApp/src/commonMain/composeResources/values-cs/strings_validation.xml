@@ -25,6 +25,8 @@
 	<string name="revocation_conclusion_revoked_later">Podpisový certifikát nebyl ke dni %1$s zneplatněn; zneplatněn byl až později, dne %2$s.</string>
 	<string name="revocation_conclusion_not_revoked">Podpisový certifikát nebyl ke dni %1$s zneplatněn.</string>
 	<string name="revocation_conclusion_undetermined">Stav zneplatnění podpisového certifikátu nebyl ke dni %1$s určen.</string>
+	<string name="revocation_conclusion_revoked_time_unknown">Podpisový certifikát byl zneplatněn a čas podpisu není znám.</string>
+	<string name="revocation_conclusion_undetermined_time_unknown">Stav zneplatnění podpisového certifikátu nebyl určen, protože čas podpisu není znám.</string>
 	<string name="validation_indication_passed">PROŠLO</string>
 	<string name="validation_indication_failed">SELHALO</string>
 	<string name="validation_indication_indeterminate">NEURČITÉ</string>

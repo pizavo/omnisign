@@ -1654,8 +1654,9 @@ components:
           type: string
           description: PAdES level as a display string, e.g. `PAdES-BASELINE-LTA`.
         signatureTime:
-          type: string
+          type: [string, 'null']
           format: date-time
+          description: Best signature time; `null` when it is unknown.
         certificate:
           $ref: '#/components/schemas/CertificateInfo'
         signatureQualification:
@@ -1695,8 +1696,9 @@ components:
         subIndication:
           type: [string, 'null']
         productionTime:
-          type: string
+          type: [string, 'null']
           format: date-time
+          description: When the timestamp was produced; `null` when it is unknown.
         qualification:
           type: [string, 'null']
         tsaSubjectDN:
@@ -1771,11 +1773,13 @@ components:
         serialNumber:
           type: string
         validFrom:
-          type: string
+          type: [string, 'null']
           format: date-time
+          description: Start of validity; `null` when it is unknown, as when the signature carries no signing certificate.
         validTo:
-          type: string
+          type: [string, 'null']
           format: date-time
+          description: End of validity; `null` when it is unknown, which does not mean unlimited.
         keyUsages:
           type: array
           items:

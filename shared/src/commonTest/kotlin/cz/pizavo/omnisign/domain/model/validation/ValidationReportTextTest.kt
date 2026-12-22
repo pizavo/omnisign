@@ -189,6 +189,42 @@ class ValidationReportTextTest : FunSpec({
 		}
 	}
 
+	test("writes Unknown for every date the validation could not find") {
+		val undated = report.copy(
+			signatures = listOf(
+				report.signatures.single().copy(
+					signatureTime = null,
+					certificate = cert.copy(validFrom = null, validTo = null),
+					timestamps = listOf(timestamp("Signature timestamp", "CN=Sig TSA").copy(productionTime = null)),
+					revocations = listOf(
+						RevocationInfo(
+							method = "OCSP",
+							status = "GOOD",
+							revoked = false,
+							embedded = true,
+							sealedByTimestamp = true,
+							origin = "DSS_DICTIONARY",
+							producedAt = Instant.parse("2026-02-10T12:00:00Z"),
+						),
+					),
+				),
+			),
+			timestamps = listOf(timestamp("Archive timestamp", "CN=Archive TSA").copy(productionTime = null)),
+		)
+
+		val lines = undated.toPlainText().lines()
+
+		lines.filter { it.endsWith("Unknown") } shouldBe listOf(
+			"  Time:           Unknown",
+			"    Valid from:   Unknown",
+			"    Valid to:     Unknown",
+			"      Production time: Unknown",
+			"    Production time: Unknown",
+		)
+		lines shouldContain "    The signing certificate had an undetermined revocation status, " +
+			"because the time of the signature is unknown."
+	}
+
 	test("keeps a blank line between the notice of no signatures and the section after it") {
 		val unsigned = report.copy(overallResult = ValidationResult.NO_SIGNATURES, signatures = emptyList())
 		val tlWarningsOnly = unsigned.copy(

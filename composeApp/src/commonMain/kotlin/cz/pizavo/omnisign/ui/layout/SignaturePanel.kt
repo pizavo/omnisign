@@ -372,7 +372,10 @@ private fun SignatureAccordion(
             signature.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
             LabelValue(label = stringResource(Res.string.signature_label_signed_by), value = signature.signedBy)
             LabelValue(label = stringResource(Res.string.signature_label_level), value = signature.signatureLevel)
-            LabelValue(label = stringResource(Res.string.signature_label_time), value = signature.signatureTime.formattedDateTime())
+            LabelValue(
+                label = stringResource(Res.string.signature_label_time),
+                value = signature.signatureTime.dateTimeOrUnknown(),
+            )
             signature.signatureQualification?.let { LabelValue(label = stringResource(Res.string.signature_label_qualification), value = it) }
             if (signature.trustTier != SignatureTrustTier.NOT_QUALIFIED) {
                 LabelValue(label = stringResource(Res.string.signature_label_trust), value = signature.trustTier.label().localized())
@@ -428,8 +431,14 @@ private fun CertificateAccordion(signature: SignatureValidationResult) {
             LabelValue(label = stringResource(Res.string.signature_label_subject), value = signature.certificate.subjectDN)
             LabelValue(label = stringResource(Res.string.signature_label_issuer), value = signature.certificate.issuerDN)
             LabelValue(label = stringResource(Res.string.signature_label_serial), value = signature.certificate.serialNumber)
-            LabelValue(label = stringResource(Res.string.signature_label_valid_from), value = signature.certificate.validFrom.formattedDate())
-            LabelValue(label = stringResource(Res.string.signature_label_valid_to), value = signature.certificate.validTo.formattedDate())
+            LabelValue(
+                label = stringResource(Res.string.signature_label_valid_from),
+                value = signature.certificate.validFrom.dateOrUnknown(),
+            )
+            LabelValue(
+                label = stringResource(Res.string.signature_label_valid_to),
+                value = signature.certificate.validTo.dateOrUnknown(),
+            )
             if (signature.certificate.keyUsages.isNotEmpty()) {
                 LabelValue(label = stringResource(Res.string.signature_label_key_usages), value = localizedKeyUsages(signature.certificate.keyUsages))
             }
@@ -453,10 +462,11 @@ private fun CertificateAccordion(signature: SignatureValidationResult) {
  * the warning colour when it was revoked only later (see [revocationOutcome]), and as secondary
  * text otherwise.
  *
- * @param asOf The point in time the conclusion is stated against (best-signature-time).
+ * @param asOf The point in time the conclusion is stated against (best-signature-time), or `null` when
+ *   it is unknown, in which case the certificate is never said not to have been revoked.
  */
 @Composable
-private fun RevocationAccordion(revocations: List<RevocationInfo>, asOf: Instant) {
+private fun RevocationAccordion(revocations: List<RevocationInfo>, asOf: Instant?) {
     val title = if (revocations.size > 1) stringResource(Res.string.signature_section_revocation_checks, revocations.size) else stringResource(Res.string.signature_section_revocation_check)
     NestedAccordion(title = title) {
         Column(
@@ -573,7 +583,10 @@ private fun SignatureTimestampAccordion(timestamp: TimestampValidationResult) {
                 value = formatIndication(shownIndication(timestamp)),
             )
             timestamp.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
-            LabelValue(label = stringResource(Res.string.signature_label_production_time), value = timestamp.productionTime.formattedDateTime())
+            LabelValue(
+                label = stringResource(Res.string.signature_label_production_time),
+                value = timestamp.productionTime.dateTimeOrUnknown(),
+            )
             timestamp.qualification?.let { LabelValue(label = stringResource(Res.string.signature_label_qualification), value = it) }
             timestamp.tsaSubjectDN?.let { LabelValue(label = stringResource(Res.string.signature_label_tsa), value = it) }
             ViewFullCertificateAction(chain = timestamp.chain, trustRole = TrustedCertificateType.TSA)
@@ -638,7 +651,10 @@ private fun TimestampAccordion(
                 value = formatIndication(shownIndication(timestamp)),
             )
             timestamp.subIndication?.let { LabelValue(label = stringResource(Res.string.signature_label_sub_indication), value = it) }
-            LabelValue(label = stringResource(Res.string.signature_label_production_time), value = timestamp.productionTime.formattedDateTime())
+            LabelValue(
+                label = stringResource(Res.string.signature_label_production_time),
+                value = timestamp.productionTime.dateTimeOrUnknown(),
+            )
             timestamp.qualification?.let { LabelValue(label = stringResource(Res.string.signature_label_qualification), value = it) }
             timestamp.tsaSubjectDN?.let { LabelValue(label = stringResource(Res.string.signature_label_tsa), value = it) }
             ViewFullCertificateAction(chain = timestamp.chain, trustRole = TrustedCertificateType.TSA)
@@ -795,6 +811,20 @@ private fun NestedAccordion(
         },
     )
 }
+
+/**
+ * This instant as [formattedDate] shows it, or the UI language's word for an unknown one.
+ */
+@Composable
+private fun Instant?.dateOrUnknown(): String =
+    this?.formattedDate() ?: stringResource(Res.string.signature_date_unknown)
+
+/**
+ * This instant as [formattedDateTime] shows it, or the UI language's word for an unknown one.
+ */
+@Composable
+private fun Instant?.dateTimeOrUnknown(): String =
+    this?.formattedDateTime() ?: stringResource(Res.string.signature_date_unknown)
 
 /**
  * A label–value pair rendered as a single [Text].

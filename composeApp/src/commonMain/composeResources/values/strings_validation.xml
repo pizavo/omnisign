@@ -25,6 +25,8 @@
 	<string name="revocation_conclusion_revoked_later">The signing certificate was not revoked as of %1$s; it was revoked later, on %2$s.</string>
 	<string name="revocation_conclusion_not_revoked">The signing certificate was not revoked as of %1$s.</string>
 	<string name="revocation_conclusion_undetermined">The signing certificate had an undetermined revocation status as of %1$s.</string>
+	<string name="revocation_conclusion_revoked_time_unknown">The signing certificate was revoked, and the time of the signature is unknown.</string>
+	<string name="revocation_conclusion_undetermined_time_unknown">The signing certificate had an undetermined revocation status, because the time of the signature is unknown.</string>
 	<string name="validation_indication_passed">PASSED</string>
 	<string name="validation_indication_failed">FAILED</string>
 	<string name="validation_indication_indeterminate">INDETERMINATE</string>

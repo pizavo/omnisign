@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
  * @property subIndication Optional sub-indication detail.
  * @property signedBy Human-readable signer name.
  * @property signatureLevel PAdES signature level string.
- * @property signatureTime ISO-8601 best signature time.
+ * @property signatureTime ISO-8601 best signature time, or `null` when it is unknown.
  * @property qualification eIDAS qualification label.
  * @property trustTier eIDAS trust tier classification name (e.g. "QUALIFIED_QSCD", "QUALIFIED", "NOT_QUALIFIED").
  * @property euLotlBacked True when the signature's trust anchor is on the EU LOTL.
@@ -37,7 +37,7 @@ data class JsonSignatureReport(
     val subIndication: String?,
     val signedBy: String,
     val signatureLevel: String,
-    val signatureTime: String,
+    val signatureTime: String?,
     val qualification: String?,
     val trustTier: String?,
     val euLotlBacked: Boolean,

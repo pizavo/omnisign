@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
  * @property type Human-readable timestamp type.
  * @property indication Overall validation indication for this timestamp.
  * @property subIndication Optional sub-indication detail.
- * @property productionTime ISO-8601 timestamp production time.
+ * @property productionTime ISO-8601 timestamp production time, or `null` when it is unknown.
  * @property qualification Qualification level label.
  * @property tsaSubjectDN TSA certificate subject distinguished name.
  * @property euLotlBacked True when the TSA's trust anchor is on the EU LOTL.
@@ -28,7 +28,7 @@ data class JsonTimestampReport(
     val type: String,
     val indication: String,
     val subIndication: String?,
-    val productionTime: String,
+    val productionTime: String?,
     val qualification: String?,
     val tsaSubjectDN: String?,
     val euLotlBacked: Boolean,

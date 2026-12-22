@@ -198,6 +198,11 @@ The `report` is the same shape the desktop and web clients produce, so a pipelin
 them identically. Every key of the envelope and of the report is always there: a list with nothing in
 it is `[]`, a flag that is off is `false`, and a value that does not apply is `null`.
 
+A date the validation could not find is `null` too: `validFrom` and `validTo` in a signature's
+`certificate` when the signature carries no signing certificate, a signature's `signatureTime`, and a
+timestamp's `productionTime`. Take such a date for unknown, never for a certificate that is still
+valid. The text report writes `Unknown` in its place.
+
 Each signature carries its signing-certificate `chain` — every entry with its parsed `details` and
 `trustedVia` trust sources — and its `revocations`; each signature and timestamp carries
 `euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`, and the report's

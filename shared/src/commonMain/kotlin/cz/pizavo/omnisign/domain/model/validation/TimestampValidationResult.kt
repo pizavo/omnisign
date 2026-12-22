@@ -12,7 +12,8 @@ import kotlin.time.Instant
  * @property type Human-readable timestamp type (e.g. "Signature timestamp", "Archive timestamp").
  * @property indication Overall validation indication for this timestamp.
  * @property subIndication Optional sub-indication providing additional detail.
- * @property productionTime Point in time at which the timestamp was produced.
+ * @property productionTime Point in time at which the timestamp was produced, or `null` when DSS gives
+ *   none. A timestamp without one proves no date at which the document existed.
  * @property qualification Optional qualification level (e.g. QTSA).
  * @property tsaSubjectDN Distinguished name of the Timestamp Authority's certificate subject.
  * @property euLotlBacked True when the TSA's trust anchor is on the EU LOTL (or a national trusted
@@ -37,7 +38,7 @@ data class TimestampValidationResult(
     val type: String,
     val indication: ValidationIndication,
     val subIndication: String? = null,
-    val productionTime: Instant,
+    val productionTime: Instant? = null,
     val qualification: String? = null,
     val tsaSubjectDN: String? = null,
     val euLotlBacked: Boolean = false,

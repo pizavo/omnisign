@@ -138,6 +138,40 @@ class JsonReportSerializationTest : FunSpec({
         cert.sha256Fingerprint shouldBe "AA:BB:CC"
     }
 
+    test("toJsonReport writes each date in ISO 8601") {
+        val signature = sampleReport.toJsonReport().signatures.single()
+
+        signature.signatureTime shouldBe "2026-03-28T11:00:00Z"
+        signature.certificate.validFrom shouldBe "2025-01-01T00:00:00Z"
+        signature.certificate.validTo shouldBe "2027-12-31T23:59:59Z"
+        signature.timestamps.single().productionTime shouldBe "2026-03-28T11:00:01Z"
+    }
+
+    test("a date the validation could not find is null in the exported report and stays null when it is read back") {
+        val signed = sampleReport.signatures.single()
+        val exported = sampleReport.copy(
+            signatures = listOf(
+                signed.copy(
+                    signatureTime = null,
+                    certificate = sampleCert.copy(validFrom = null, validTo = null),
+                    timestamps = listOf(signed.timestamps.single().copy(productionTime = null)),
+                ),
+            ),
+        ).toJsonReport()
+
+        val text = exported.toJsonString()
+
+        val signature = Json.parseToJsonElement(text).jsonObject.getValue("signatures").jsonArray.single().jsonObject
+        val certificate = signature.getValue("certificate").jsonObject
+        assertSoftly {
+            signature["signatureTime"] shouldBe JsonNull
+            certificate["validFrom"] shouldBe JsonNull
+            certificate["validTo"] shouldBe JsonNull
+            signature.getValue("timestamps").jsonArray.single().jsonObject["productionTime"] shouldBe JsonNull
+            Json.decodeFromString<JsonValidationReport>(text) shouldBe exported
+        }
+    }
+
     test("toJsonReport maps revocation checks") {
         val revocations = sampleReport.toJsonReport().signatures.first().revocations
 

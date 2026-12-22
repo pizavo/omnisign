@@ -37,8 +37,9 @@ import kotlin.time.Instant
  * Tests for how [SignaturePanel] shows a signature or a timestamp that DSS passed but the trust policy distrusts: as
  * indeterminate in its shield, in the shield of its group and in its Indication row, as the overall result counts it,
  * while a failure stays a failure; how it shows a configuration that cannot be used, as a configuration error; and
- * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; and that
- * the overall results agree in gender in Czech and Slovak.
+ * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; that a date
+ * the validation could not find reads as unknown in English, Czech and Slovak; and that the overall results agree in
+ * gender in Czech and Slovak.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -166,7 +167,13 @@ class SignaturePanelTest : FunSpec({
 			origin = "EXTERNAL",
 			producedAt = Instant.parse("2026-03-27T09:00:30Z"),
 		)
-		val shown = report.copy(signatures = listOf(signature.copy(revocations = listOf(check))))
+		val dated = certificate.copy(
+			validFrom = Instant.parse("2025-01-01T12:00:00Z"),
+			validTo = Instant.parse("2028-01-01T12:00:00Z"),
+		)
+		val shown = report.copy(
+			signatures = listOf(signature.copy(certificate = dated, revocations = listOf(check))),
+		)
 		val locale = Locale.getDefault()
 		try {
 			runComposeUiTest {
@@ -176,17 +183,105 @@ class SignaturePanelTest : FunSpec({
 					}
 				}
 				onNodeWithText("Podpis 1 z 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+				onNodeWithText("Certifikát").performSemanticsAction(SemanticsActions.OnClick)
 				onNodeWithText("Kontrola zneplatnění").performSemanticsAction(SemanticsActions.OnClick)
 
 				listOf(
+					"Platný od: st 1. ledna 2025",
+					"Platný do: so 1. ledna 2028",
 					"Podpisový certifikát nebyl ke dni pá 27. března 2026, ",
 					"Odpověď vytvořena: pá 27. března 2026, ",
-				).map { onAllNodesWithText(it, substring = true).fetchSemanticsNodes().size } shouldBe listOf(1, 1)
+				).map { onAllNodesWithText(it, substring = true).fetchSemanticsNodes().size } shouldBe listOf(1, 1, 1, 1)
 				onAllNodesWithText("March", substring = true).assertCountEquals(0)
 			}
 		} finally {
 			Locale.setDefault(locale)
 		}
+	}
+
+	/**
+	 * How many nodes of [SignaturePanel] show each of [texts] under the language [tag], once the headers that
+	 * start with [headers] are opened in turn, for a report whose dates the validation could not find. The JVM's
+	 * default locale, which the desktop's [LocalAppLocale] sets, is restored afterwards.
+	 */
+	fun undatedCounts(tag: String, headers: List<String>, texts: List<String>): Map<String, Int> {
+		val undatedTimestamp = timestamp.copy(productionTime = null)
+		val check = RevocationInfo(
+			method = "OCSP",
+			status = "GOOD",
+			revoked = false,
+			embedded = false,
+			sealedByTimestamp = false,
+			origin = "EXTERNAL",
+			producedAt = Instant.parse("2026-03-27T09:00:30Z"),
+			accepted = true,
+		)
+		val undated = report.copy(
+			signatures = listOf(
+				signature.copy(
+					signatureTime = null,
+					certificate = certificate.copy(validFrom = null, validTo = null),
+					timestamps = listOf(undatedTimestamp),
+					revocations = listOf(check),
+				),
+			),
+			timestamps = listOf(undatedTimestamp),
+		)
+		val locale = Locale.getDefault()
+		var counts = emptyMap<String, Int>()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides tag) {
+						SignaturePanel(SignaturePanelState.Loaded(undated), onLoadSignatures = {})
+					}
+				}
+				headers.forEach {
+					onNodeWithText(it, substring = it.last().isDigit()).performSemanticsAction(SemanticsActions.OnClick)
+				}
+				counts = texts.associateWith { onAllNodesWithText(it).fetchSemanticsNodes().size }
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+		return counts
+	}
+
+	test("a date the validation could not find reads as unknown in English, Czech and Slovak") {
+		undatedCounts(
+			tag = "en",
+			headers = listOf("Signature 1 of 1", "Certificate", "Revocation check", "Timestamp 1 of 1"),
+			texts = listOf(
+				"Time: Unknown",
+				"Valid from: Unknown",
+				"Valid to: Unknown",
+				"Production time: Unknown",
+				"The signing certificate had an undetermined revocation status, " +
+					"because the time of the signature is unknown.",
+			),
+		).values.toList() shouldBe listOf(1, 1, 1, 2, 1)
+		undatedCounts(
+			tag = "cs",
+			headers = listOf("Podpis 1 z 1", "Certifikát", "Kontrola zneplatnění", "Časové razítko 1 z 1"),
+			texts = listOf(
+				"Čas: Není známo",
+				"Platný od: Není známo",
+				"Platný do: Není známo",
+				"Čas vytvoření: Není známo",
+				"Stav zneplatnění podpisového certifikátu nebyl určen, protože čas podpisu není znám.",
+			),
+		).values.toList() shouldBe listOf(1, 1, 1, 2, 1)
+		undatedCounts(
+			tag = "sk",
+			headers = listOf("Podpis 1 z 1", "Certifikát", "Kontrola zrušenia", "Časová pečiatka 1 z 1"),
+			texts = listOf(
+				"Čas: Nie je známe",
+				"Platný od: Nie je známe",
+				"Platný do: Nie je známe",
+				"Čas vytvorenia: Nie je známe",
+				"Podpisový certifikát mal neurčený stav zrušenia, pretože čas podpisu nie je známy.",
+			),
+		).values.toList() shouldBe listOf(1, 1, 1, 2, 1)
 	}
 
 	/**

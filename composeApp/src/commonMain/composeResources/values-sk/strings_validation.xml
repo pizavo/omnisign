@@ -25,6 +25,8 @@
 	<string name="revocation_conclusion_revoked_later">Podpisový certifikát nebol zrušený k %1$s; zrušený bol až neskôr, dňa %2$s.</string>
 	<string name="revocation_conclusion_not_revoked">Podpisový certifikát nebol zrušený k %1$s.</string>
 	<string name="revocation_conclusion_undetermined">Podpisový certifikát mal k %1$s neurčený stav zrušenia.</string>
+	<string name="revocation_conclusion_revoked_time_unknown">Podpisový certifikát bol zrušený a čas podpisu nie je známy.</string>
+	<string name="revocation_conclusion_undetermined_time_unknown">Podpisový certifikát mal neurčený stav zrušenia, pretože čas podpisu nie je známy.</string>
 	<string name="validation_indication_passed">PREŠLO</string>
 	<string name="validation_indication_failed">ZLYHALO</string>
 	<string name="validation_indication_indeterminate">NEURČITÉ</string>

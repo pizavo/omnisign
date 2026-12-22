@@ -306,6 +306,30 @@ class ValidateTest : FunSpec({
 		result.statusCode shouldBe 0
 	}
 
+	test("a date the validation could not find is null in the --json output and Unknown in the report") {
+		val input = tmpFile("undated.pdf")
+		val signature = sampleReport.signatures.single()
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.copy(
+			signatures = listOf(
+				signature.copy(
+					signatureTime = null,
+					certificate = signature.certificate.copy(validFrom = null, validTo = null),
+				),
+			),
+		).right()
+
+		val json = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath)).stdout
+		val text = Omnisign().test(listOf("validate", "-f", input.absolutePath)).stdout
+
+		val written = Json.parseToJsonElement(json).jsonObject.getValue("report").jsonObject
+			.getValue("signatures").jsonArray.single().jsonObject
+		written["signatureTime"] shouldBe JsonNull
+		written.getValue("certificate").jsonObject["validFrom"] shouldBe JsonNull
+		written.getValue("certificate").jsonObject["validTo"] shouldBe JsonNull
+		text.lines().filter { it.endsWith(" Unknown") }.map { it.substringBefore(':').trim() } shouldBe
+			listOf("Time", "Valid from", "Valid to")
+	}
+
 	test("validate --json writes every key of a failure, with null for the report and the error's empty parts") {
 		val input = tmpFile("bare-bad.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns ValidationError.ValidationFailed(

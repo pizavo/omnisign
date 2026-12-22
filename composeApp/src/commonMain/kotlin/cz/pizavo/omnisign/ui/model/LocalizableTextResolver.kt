@@ -169,6 +169,9 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.REVOCATION_CONCLUSION_REVOKED_LATER to Res.string.revocation_conclusion_revoked_later,
 	MessageKey.REVOCATION_CONCLUSION_NOT_REVOKED to Res.string.revocation_conclusion_not_revoked,
 	MessageKey.REVOCATION_CONCLUSION_UNDETERMINED to Res.string.revocation_conclusion_undetermined,
+	MessageKey.REVOCATION_CONCLUSION_REVOKED_TIME_UNKNOWN to Res.string.revocation_conclusion_revoked_time_unknown,
+	MessageKey.REVOCATION_CONCLUSION_UNDETERMINED_TIME_UNKNOWN to
+		Res.string.revocation_conclusion_undetermined_time_unknown,
 	MessageKey.TRUST_TIER_QUALIFIED to Res.string.trust_tier_qualified,
 	MessageKey.TRUST_TIER_RECOGNIZED to Res.string.trust_tier_recognized,
 	MessageKey.TRUST_TIER_NOT_QUALIFIED to Res.string.trust_tier_not_qualified,

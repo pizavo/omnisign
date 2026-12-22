@@ -8,7 +8,8 @@ import kotlin.time.Instant
  */
 sealed interface RevocationOutcome {
     /**
-     * A check says the certificate had been revoked by then.
+     * A check says the certificate had been revoked by then, or that it was revoked at all when that
+     * time is unknown.
      */
     data object Revoked : RevocationOutcome
 
@@ -28,7 +29,8 @@ sealed interface RevocationOutcome {
 
     /**
      * No check settles the status at that time: every good one had stopped being current before
-     * it or was rejected by the validation, or none gives a status.
+     * it or was rejected by the validation, or none gives a status. Nor does any settle it when that
+     * time is unknown, unless one says the certificate was revoked.
      */
     data object Undetermined : RevocationOutcome
 }

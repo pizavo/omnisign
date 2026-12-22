@@ -83,6 +83,9 @@ for the signing certificate, a nested **Revocation check** section follows — s
 also has a nested **Signature timestamp** section (production time, qualification, and TSA), expanded
 by default.
 
+A date the validation could not find shows as **Unknown**. The validity window does so when the
+signature carries no signing certificate to read it from.
+
 A signature's header carries up to two emblems: the qualification [rosette](#trust-levels) first,
 then the [EU-LOTL emblem](#eu-lotl-membership). The two are independent — a signature can be on the
 EU LOTL without being qualified, and vice versa.
@@ -107,6 +110,11 @@ checks give rather than from any one check's status:
 - *"The signing certificate had an undetermined revocation status as of …"* otherwise: no accepted
   check says `GOOD`, or every accepted `GOOD` check was made before that time and either its next
   update had passed by then or it names none.
+
+When the best-signature-time itself is unknown, the conclusion is read against the certificate. Any
+revocation counts, whatever its date: *"The signing certificate was revoked, and the time of the
+signature is unknown."*, in red. Without one the status stays undetermined, because no `GOOD` check
+can be shown to cover a time nobody knows.
 
 The validation accepts a check when its signature verifies, its issuer is known and leads to a
 trusted certificate, it gives a known status, it covers the signing certificate, and the

@@ -24,7 +24,8 @@ import kotlin.time.Instant
  * @property qualificationInfos eIDAS qualification informational messages.
  * @property signedBy Human-readable signer name from the certificate.
  * @property signatureLevel PAdES signature level (e.g. "PAdES-BASELINE-LTA").
- * @property signatureTime Point in time of the best signature time as determined by DSS.
+ * @property signatureTime Point in time of the best signature time as determined by DSS, or `null` when
+ *   DSS gives none. An unknown time never vouches for the certificate: see [revocationOutcome].
  * @property certificate Signing certificate details.
  * @property signatureQualification eIDAS qualification of the signature (e.g. "QESig", "AdESig").
  * @property trustTier Derived eIDAS trust tier based on the signature qualification — see [SignatureTrustTier].
@@ -59,7 +60,7 @@ data class SignatureValidationResult(
     val qualificationInfos: List<String> = emptyList(),
     val signedBy: String,
     val signatureLevel: String,
-    val signatureTime: Instant,
+    val signatureTime: Instant? = null,
     val certificate: CertificateInfo,
     val signatureQualification: String? = null,
     val trustTier: SignatureTrustTier = SignatureTrustTier.NOT_QUALIFIED,
