@@ -28,11 +28,14 @@ import java.io.File
  *    fresh data by the time the user opens the sign dialog.  The result is intentionally
  *    discarded — its only purpose is the side effect on the shared probe / candidate caches.
  *
- * Cache-key consistency: the rediscovery cycle uses the **same** `(appDataPkcs11Dir,
- * userPkcs11Libraries)` tuple that [DssTokenService.discoverTokens] passes when the dialog
- * opens, so the populated cache entry is the one the dialog will look up.  User libraries
- * are re-read from [ConfigRepository] on every event because the config may change
- * mid-session.
+ * What the cycle covers: it passes the drop directory that startup warmup scans and the user
+ * libraries, re-read from [ConfigRepository] on every event because the config may change
+ * mid-session, so that it probes every current candidate library.  The token listing,
+ * [DssTokenService.discoverTokens], starts no discovery of its own: it waits until no cycle is in
+ * flight ([Pkcs11Discoverer.discoveryRunning]) and reads [Pkcs11Discoverer.getCachedTokens], the
+ * probe cache, whose entries are keyed by library path alone.  The cache is filled only by the
+ * producers: [Pkcs11WarmupService] at startup, this service's rediscovery on PC/SC events, and
+ * [rescan], the user's Rescan, which is also the way to retry a cycle that failed.
  *
  * Concurrency: [Pkcs11Discoverer.discoverTokens] is gated by an internal
  * [ConflatedProbeGate] — at most one cycle runs at a time with at most one coalesced
@@ -58,9 +61,9 @@ import java.io.File
  *   ATR-resolved library is re-enumerated.
  * @property configRepository Source of [cz.pizavo.omnisign.domain.model.config.GlobalConfig.customPkcs11Libraries],
  *   re-read on every event so config changes during the session are respected.
- * @property appDataPkcs11Dir Drop directory passed to [Pkcs11Discoverer.discoverTokens] —
- *   must match the directory used by [DssTokenService.discoverTokens] so the populated
- *   cache entry has the same key the dialog will look up.
+ * @property appDataPkcs11Dir Drop directory passed to [Pkcs11Discoverer.discoverTokens], the one
+ *   [Pkcs11WarmupService] scans at startup, so that a library dropped there is probed by every
+ *   cycle and its tokens stay listed after one.
  * @property sessionCache Holds unlocked PKCS#11 signing sessions; dropped via
  *   [Pkcs11SessionCache.invalidateAll] on card removal / reader disconnect so a removed or
  *   swapped card never leaves a stale, unusable session behind, and on a manual [rescan].
@@ -218,7 +221,10 @@ class Pkcs11CacheInvalidator(
 					tokens.map { it.name }
 			}
 		} catch (e: Throwable) {
-			logger.warn(e) { "Background rediscovery after PC/SC event failed — next dialog open will probe lazily" }
+			logger.warn(e) {
+				"Background PKCS#11 rediscovery failed — the tokens stay unlisted until the next reader event " +
+					"or rescan"
+			}
 		}
 	}
 

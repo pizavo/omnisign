@@ -1,7 +1,9 @@
 package cz.pizavo.omnisign
 
+import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.core.main
+import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.mordant.terminal.Terminal
 import cz.pizavo.omnisign.cli.CliPasswordCallback
 import cz.pizavo.omnisign.cli.json.JsonError
@@ -120,13 +122,34 @@ private fun subcommandIndex(args: Array<String>): Int? =
 	args.indices.firstOrNull { index -> !args[index].startsWith("-") && args.getOrNull(index - 1) != "--log-file" }
 
 /**
+ * Run [command] on [args] as Clikt's `main` does, printing the help, the version or the error that a [CliktError]
+ * carries, but hand the error's status on as a [ProgramResult] instead of ending the process.
+ *
+ * Clikt's `main` ends the process at once, for a command that fails as for a mistyped option, so [main] would not
+ * stop Koin, which logs out the PKCS#11 tokens the command unlocked, before the process ends.
+ *
+ * @param command The root command.
+ * @param args The command-line arguments.
+ * @throws ProgramResult with the status of the [CliktError] the command ended with.
+ */
+internal fun runWithoutExit(command: CliktCommand, args: Array<String>) {
+	try {
+		command.parse(args)
+	} catch (e: CliktError) {
+		command.echoFormattedHelp(e)
+		throw ProgramResult(e.statusCode)
+	}
+}
+
+/**
  * Run [command], which runs the root command on [args], and return the status the process exits with: 0 when it
  * returns, the status of a [ProgramResult] it throws, and 1 when it throws anything else.
  *
- * Clikt reports its own errors and ends the process itself, and the commands report the failures they expect, so
- * what reaches here is a failure nothing reported. Its stack trace is logged at debug level, which `--debug`
- * prints, and it is reported in one line: through [out] as a JSON failure, as every `--json` result reports one,
- * when [args] ask for JSON ([requestsJson]), and through [err] otherwise, with a second line on how to see more.
+ * Clikt reports its own errors and the commands report the failures they expect, both then ending with a
+ * [ProgramResult] ([runWithoutExit]), so what else reaches here is a failure nothing reported. Its stack trace is
+ * logged at debug level, which `--debug` prints, and it is reported in one line: through [out] as a JSON failure,
+ * as every `--json` result reports one, when [args] ask for JSON ([requestsJson]), and through [err] otherwise,
+ * with a second line on how to see more.
  * It catches every [Throwable], an [Error] too, so that the [exitProcess] after it is never skipped.
  *
  * @param args The command-line arguments.
@@ -164,8 +187,10 @@ internal fun exitStatusOf(
 /**
  * Main entry point for the CLI application.
  *
- * Starts Koin DI, runs the root [Omnisign] command, and ends the process with the status
- * [exitStatusOf] gives its outcome, which reports in one line a failure no command reported.
+ * Starts Koin DI, runs the root [Omnisign] command ([runWithoutExit]), and ends the process with
+ * the status [exitStatusOf] gives its outcome, which reports in one line a failure no command
+ * reported. Koin is stopped first, whatever the outcome, which logs out the PKCS#11 tokens the
+ * command unlocked, as [jvmRepositoryModule] closes their session cache when Koin stops.
  *
  * The default locale is pinned to [Locale.ENGLISH] up front so the CLI is a stable,
  * locale-independent tool: its own output and any locale-driven text it surfaces (the DSS
@@ -250,7 +275,7 @@ fun main(args: Array<String>) {
 
 	val exitCode = try {
 		exitStatusOf(args, out = { terminal.println(it) }, err = { terminal.println(it, stderr = true) }) {
-			Omnisign().main(args)
+			runWithoutExit(Omnisign(), args)
 		}
 	} finally {
 		stopKoin()

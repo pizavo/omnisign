@@ -18,6 +18,8 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
@@ -25,6 +27,8 @@ import org.bouncycastle.asn1.DEROctetString
 import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * JVM implementation of [TokenService] using the EU DSS library.
@@ -43,7 +47,8 @@ import java.security.cert.X509Certificate
  * [Pkcs11Discoverer.discoveryRunning] until any in-flight cycle (warmup, invalidator-launched
  * rediscovery) finishes, then reads [Pkcs11Discoverer.getCachedTokens] without triggering its
  * own discovery.  The producers are [Pkcs11WarmupService] at startup and
- * [Pkcs11CacheInvalidator] on PC/SC reader-state events.
+ * [Pkcs11CacheInvalidator] on PC/SC reader-state events.  A caller cancelled while it waits ends
+ * cancelled, rather than with a failed discovery.
  *
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
@@ -67,6 +72,12 @@ class DssTokenService(
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
+
+	/**
+	 * One lock per token id, held while [loadCertificatesUnlocking] looks for an unlocked session of
+	 * the token and, when it holds none, unlocks the token.
+	 */
+	private val unlockLocks = ConcurrentHashMap<String, Mutex>()
 
 	override suspend fun getDiagnosticSnapshot(): Pkcs11DiagnosticSnapshot {
 		val readers = pcscMonitorService?.currentReaders()?.map { reader ->
@@ -129,6 +140,8 @@ class DssTokenService(
 			}
 
 			tokens.right()
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			SigningError.discoverTokensFailed(details = e.message, cause = e).left()
 		}
@@ -208,12 +221,18 @@ class DssTokenService(
 	 * SunPKCS11 drive the module's secure pad (it detects `CKF_PROTECTED_AUTHENTICATION_PATH` and
 	 * logs in with no application-supplied PIN) — so the user enters the PIN once, on the module's
 	 * own pad, instead of twice.
+	 *
+	 * The registered library is matched by the file it names ([Pkcs11CandidateCollector.libraryKey]),
+	 * as discovery matches candidates, since the token's path is spelled as the source that found the
+	 * library first spells it, such as p11-kit's link to the library the user registered.
 	 */
 	private suspend fun isProtectedAuthPathLibrary(tokenInfo: TokenInfo): Boolean {
 		if (tokenInfo.type != TokenType.PKCS11) return false
 		val path = tokenInfo.path ?: return false
-		return configRepository?.getCurrentConfig()?.global?.customPkcs11Libraries
-			?.any { it.path == path && it.protectedAuthenticationPath } == true
+		val libraries = configRepository?.getCurrentConfig()?.global?.customPkcs11Libraries.orEmpty()
+		val os = System.getProperty("os.name").lowercase()
+		val library = candidateCollector.libraryKey(path, os)
+		return libraries.any { it.protectedAuthenticationPath && candidateCollector.libraryKey(it.path, os) == library }
 	}
 
 	/**
@@ -239,21 +258,38 @@ class DssTokenService(
 	 * agree.
 	 *
 	 * The session is **not** closed here — the cache owns its lifetime and closes it once it goes
-	 * unused, on card removal ([Pkcs11CacheInvalidator]) or at process shutdown. Passive discovery
-	 * ([loadCertificatesSilent], [listCertificatesNoLogin]) is deliberately *not* routed through
-	 * this path, so background listing never opens a session: [listCertificatesNoLogin] lists the
-	 * certificates of one only while it is already open.
+	 * unused, on card removal ([Pkcs11CacheInvalidator]) or when Koin stops
+	 * ([Pkcs11SessionCache.close]). Passive discovery ([loadCertificatesSilent],
+	 * [listCertificatesNoLogin]) is deliberately *not* routed through this path, so background
+	 * listing never opens a session: [listCertificatesNoLogin] lists the certificates of one only
+	 * while it is already open.
+	 *
+	 * The unlocks of one token take turns ([unlockLocks]), so that a second unlock that arrives
+	 * while the first still logs in, as on a PIN pad, waits for it and is then served from its
+	 * session. Opening a second session instead would replace the first in the cache, which closes
+	 * it, and closing any session logs the token out for every session this process holds with it,
+	 * the one kept included.
+	 *
+	 * A caller cancelled while it waits for its turn, or while it looks for a kept session, ends
+	 * cancelled rather than with a failed listing, and leaves a session kept for the token as it is.
+	 * Anything else that stops the listing drops the session: an exception, returned as the listing's
+	 * error, and a JVM [Error], which is thrown on.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
 		password: String?,
-	): OperationResult<List<CertificateEntry>> {
-		return try {
+	): OperationResult<List<CertificateEntry>> = unlockLocks.computeIfAbsent(tokenInfo.id) { Mutex() }.withLock {
+		try {
 			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
+		} catch (e: CancellationException) {
+			throw e
 		} catch (e: Exception) {
 			sessionCache.invalidate(tokenInfo.id)
 			SigningError.loadCertificatesFromTokenFailed(tokenInfo.name, details = e.message, cause = e).left()
+		} catch (e: Error) {
+			sessionCache.invalidate(tokenInfo.id)
+			throw e
 		}
 	}
 
@@ -262,7 +298,14 @@ class DssTokenService(
 	 * hold the logged-in session in the [sessionCache] under [TokenInfo.id].
 	 *
 	 * The token's copy of the PIN is wiped once its keys are read, as the session signs with them
-	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once.
+	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once, and so
+	 * is one whose session the cache fails to store, as when the JVM can start no thread for the countdown
+	 * of its idle time: no one else would log it out any more.
+	 *
+	 * The token's [Pkcs11SessionCache.generation] is read before it logs in, so that a session whose
+	 * token is logged out before it is stored, as when a signature closes a connection it opened to
+	 * the token meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are
+	 * returned all the same.
 	 *
 	 * @throws IllegalStateException when [password] is null.
 	 */
@@ -270,14 +313,15 @@ class DssTokenService(
 		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
 		val protection = KeyStore.PasswordProtection(pin.toCharArray())
 		try {
+			val generation = sessionCache.generation(tokenInfo.id)
 			val token = openPkcs11Token(tokenInfo, protection)
-			val keys = try {
-				token.keys
+			try {
+				return Pkcs11SessionCache.CachedSession(token, token.keys)
+					.also { sessionCache.put(tokenInfo.id, it, generation) }
 			} catch (e: Throwable) {
 				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
 			}
-			return Pkcs11SessionCache.CachedSession(token, keys).also { sessionCache.put(tokenInfo.id, it) }
 		} finally {
 			protection.destroy()
 		}
@@ -287,11 +331,27 @@ class DssTokenService(
 	 * Load certificates without prompting for credentials.
 	 * Returns an error immediately when the token requires a PIN and none is supplied.
 	 * Prefer this during passive discovery to avoid blocking on user input.
+	 *
+	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
+	 * ([unlockedCertificates]) rather than opened again, as closing the connection opened for the
+	 * listing would log the token out, and the session kept for its signatures with it. A PKCS#11
+	 * token opened for the listing is counted as logged out once it has closed
+	 * ([Pkcs11SessionCache.invalidate]), however the listing ended, so that a session stored by an
+	 * unlock that ran meanwhile is not kept logged out.
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
 		password: String?,
-	): OperationResult<List<CertificateEntry>> = loadCertificatesInternal(tokenInfo, password)
+	): OperationResult<List<CertificateEntry>> {
+		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		return try {
+			loadCertificatesInternal(tokenInfo, password)
+		} finally {
+			if (tokenInfo.type == TokenType.PKCS11) {
+				sessionCache.invalidate(tokenInfo.id)
+			}
+		}
+	}
 
 	/**
 	 * Enumerate a PKCS#11 token's public certificate objects without `C_Login`, along with the
@@ -492,6 +552,14 @@ class DssTokenService(
 		}.getOrDefault(null to null)
 	}
 
+	/**
+	 * Open the DSS token connection for [tokenInfo]: a PKCS#11 token through [openPkcs11Token] with
+	 * [password] as its PIN, a PKCS#12 file with [password] as the file's password, or the
+	 * operating system's certificate store, which takes no password.
+	 *
+	 * @throws IllegalStateException when a PKCS#11 token or a PKCS#12 file is given no [password].
+	 * @throws IllegalArgumentException when a PKCS#12 file token has no path.
+	 */
 	private fun createDssToken(
 		tokenInfo: TokenInfo,
 		password: String?,
@@ -508,6 +576,16 @@ class DssTokenService(
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()
+	}
+
+	/**
+	 * [SigningToken] adapter wrapping a DSS [AbstractSignatureTokenConnection].
+	 */
+	private class DssSigningToken(
+		private val token: AbstractSignatureTokenConnection,
+	) : SigningToken {
+		override fun getDssToken(): Any = token
+		override fun close() = token.close()
 	}
 
 	private companion object {
@@ -546,14 +624,4 @@ class DssTokenService(
 			"keyAgreement", "keyCertSign", "cRLSign", "encipherOnly", "decipherOnly",
 		)
 	}
-}
-
-/**
- * [SigningToken] adapter wrapping a DSS [AbstractSignatureTokenConnection].
- */
-private class DssSigningToken(
-	private val token: AbstractSignatureTokenConnection,
-) : SigningToken {
-	override fun getDssToken(): Any = token
-	override fun close() = token.close()
 }

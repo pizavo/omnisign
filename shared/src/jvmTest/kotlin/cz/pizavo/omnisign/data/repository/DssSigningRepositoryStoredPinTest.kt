@@ -2,6 +2,10 @@ package cz.pizavo.omnisign.data.repository
 
 import arrow.core.left
 import arrow.core.right
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -30,7 +34,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import org.slf4j.LoggerFactory
 import java.io.IOException
+import java.security.ProviderException
 import javax.security.auth.login.FailedLoginException
 import javax.security.auth.login.LoginException
 import kotlin.time.Instant
@@ -38,7 +44,11 @@ import kotlin.time.Instant
 /**
  * Verifies that [DssSigningRepository] does not submit a stored token PIN to a slot that has refused
  * it, neither when listing certificates nor when signing, so that a stale PIN in the keychain cannot
- * use up the token's PIN retries.
+ * use up the token's PIN retries. A token that fails to close after its refusal has refused the PIN all
+ * the same, and a JVM error it closes with is logged, as the refusal it is added to is returned to
+ * nobody. Only a refusal makes a signature ask for the PIN after trying the stored one: a slot that
+ * accepts the stored PIN but lacks the certificate ends the signature with no certificate found, as a
+ * slot without it does after a PIN the user entered.
  *
  * Each test builds its own repository, because the refusals it remembers last as long as it does.
  */
@@ -109,6 +119,23 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 	 */
 	fun signingToken(connection: AbstractSignatureTokenConnection) =
 		mockk<SigningToken> { every { getDssToken() } returns connection }.right()
+
+	/**
+	 * Return the class names of the exceptions the warnings of [DssSigningRepository] hold while [action] runs.
+	 */
+	suspend fun loggedExceptionsOf(action: suspend () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger(DssSigningRepository::class.java.name) as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		try {
+			action()
+		} finally {
+			logger.detachAppender(appender)
+		}
+		return appender.list.filter { it.level == Level.WARN }.mapNotNull { it.throwableProxy?.className }
+	}
 
 	test("a stored PIN the token refused while listing is not submitted to it again") {
 		every { credentialStore.getPassword(any(), card.id) } returns "0000"
@@ -198,6 +225,91 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000") }
 		verify(exactly = 1) { refusingConnection.close() }
 		coVerify(exactly = 2) { tokenService.requestPin(card) }
+	}
+
+	test("a JVM error the token closes with after it refused its stored PIN is logged") {
+		val error = NoClassDefFoundError("sun/security/pkcs11/SunPKCS11")
+		val refusal = wrongPin().apply { addSuppressed(error) }
+		val refusingConnection = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } answers { throw wrongPin() }
+			every { close() } throws error
+		}
+		every { credentialStore.getPassword(any(), card.id) } returnsMany listOf("0000", "1111")
+		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns
+			SigningError.loadCertificatesFromTokenFailed(card.name, cause = refusal).left()
+		coEvery { tokenService.openSigningToken(card, "1111") } returns signingToken(refusingConnection)
+		coEvery { tokenService.requestPin(card) } returns null
+
+		val listing = loggedExceptionsOf { repository.listAvailableCertificates(promptForLocked = false).shouldBeRight() }
+		val signing = loggedExceptionsOf { repository.signDocument(signingParameters(slotId = 0L)).shouldBeLeft() }
+
+		listing shouldBe listOf(NoClassDefFoundError::class.java.name)
+		signing shouldBe listOf(NoClassDefFoundError::class.java.name)
+	}
+
+	listOf(
+		"an exception" to ProviderException("Token has been removed"),
+		"a JVM error" to NoClassDefFoundError("sun/security/pkcs11/SunPKCS11"),
+	).forEach { (kind, closeFailure) ->
+		test("a stored PIN the token refused is not submitted again when the token then fails to close with $kind") {
+			val refusingConnection = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+				every { keys } answers { throw wrongPin() }
+				every { close() } throws closeFailure
+			}
+			every { credentialStore.getPassword(any(), card.id) } returns "0000"
+			coEvery { tokenService.openSigningToken(card, "0000") } returns signingToken(refusingConnection)
+			coEvery { tokenService.requestPin(card) } returns null
+
+			repeat(3) {
+				repository.signDocument(signingParameters(slotId = 0L))
+					.shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
+			}
+
+			coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000") }
+			verify(exactly = 1) { refusingConnection.close() }
+			coVerify(exactly = 3) { tokenService.requestPin(card) }
+		}
+	}
+
+	test("a signature whose entered PIN is refused fails with the refusal, a failed close added to it") {
+		val refusal = wrongPin()
+		val closeFailure = ProviderException("Token has been removed")
+		val refusingConnection = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } throws refusal
+			every { close() } throws closeFailure
+		}
+		every { credentialStore.getPassword(any(), card.id) } returns null
+		coEvery { tokenService.requestPin(card) } returns "0000"
+		coEvery { tokenService.openSigningToken(card, "0000") } returns signingToken(refusingConnection)
+
+		repository.signDocument(signingParameters(slotId = 0L)).shouldBeLeft().cause shouldBe refusal
+
+		refusal.suppressedExceptions shouldBe listOf(closeFailure)
+	}
+
+	test("a stored PIN a slot without the certificate accepts ends with no certificate found and no PIN prompt") {
+		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+
+		repository.signDocument(signingParameters(slotId = 0L))
+			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
+
+		coVerify(exactly = 0) { tokenService.requestPin(any()) }
+		verify(exactly = 1) { emptySlot.close() }
+	}
+
+	test("a PIN entered for a slot where the certificate is not ends with no certificate found") {
+		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns null
+		coEvery { tokenService.requestPin(card) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+
+		repository.signDocument(signingParameters(slotId = 0L))
+			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
+
+		coVerify(exactly = 1) { tokenService.requestPin(card) }
+		verify(exactly = 1) { emptySlot.close() }
 	}
 
 	test("a slot that refused the stored PIN does not keep it from another slot of the card") {

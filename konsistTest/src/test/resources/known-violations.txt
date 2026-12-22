@@ -27,7 +27,6 @@ function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/
 function-without-kdoc server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock.advance
 function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssTokenService.createDssToken
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildSchemeInformation
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildService
@@ -50,7 +49,6 @@ several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDisco
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/CustomTrustedListDraft.kt CustomTrustedListDraft,TrustServiceDraft,TrustServiceProviderDraft
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/service/AlgorithmExpirationChecker.kt AlgorithmExpirationChecker,AlgorithmStatus
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/DssWarningSanitizer.kt DssWarningSanitizer,SanitizedWarnings
-several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/DssTokenService.kt DssSigningToken,DssTokenService
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/OsNotificationService.kt NotificationUrgency,OsNotificationService
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer
