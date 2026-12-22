@@ -9,6 +9,9 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
 import kotlin.io.path.exists
 import kotlin.io.path.readBytes
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 private val logger = KotlinLogging.logger {}
 
@@ -30,18 +33,23 @@ private val logger = KotlinLogging.logger {}
  * Unloading an agent stops the run it is in, and the desktop app calls [install] on every save of its
  * settings, so [install] leaves an agent alone that is loaded with the same property list already. A
  * changed one cannot take effect without loading the agent again, which stops a run in progress; the
- * run `RunAtLoad` starts at once then takes it up. An [install] that fails puts the former property
- * list back, or leaves none where there was none, as launchd would load the new one at the next login
- * though the install was reported as failed.
+ * run `RunAtLoad` starts at once then takes it up. launchd loads no agent whose run is still ending, so
+ * [install] waits for that. An [install] that fails puts the former property list back, or leaves none
+ * where there was none, as launchd would load the new one at the next login though the install was
+ * reported as failed. Where launchd refuses the former agent as well, the failure says that the job
+ * runs again only after the next login.
  *
  * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
  *   It has no default, so that no spec can start a real command by leaving it out.
  * @param userHome Home folder whose `Library/LaunchAgents` holds the property list, the current user's
  *   unless the caller names another; tests do, so that they never touch the user's agents.
+ * @param unloadTimeout How long [install] waits for the run of an agent it unloads to end, before it asks
+ *   launchd to load the agent all the same.
  */
 class LaunchdSchedulerService(
 	private val startProcess: (ProcessBuilder) -> Process,
 	private val userHome: Path = Path(System.getProperty("user.home")),
+	private val unloadTimeout: Duration = 30.seconds,
 ) : OsSchedulerService {
 
 	override fun install(
@@ -56,32 +64,61 @@ class LaunchdSchedulerService(
 		val domain = "gui/${currentUid()}"
 		val wasLoaded = isLoaded(domain)
 		if (wasLoaded && contents.contentEquals(formerContents)) return
+		var unloaded = false
 		try {
 			replaceFileContents(plist, contents)
-			runQuietly("launchctl", "bootout", "$domain/$LAUNCHD_LABEL")
+			unloaded = wasLoaded
+			unload(domain)
 			run("launchctl", "bootstrap", domain, plist.toString())
 		} catch (e: Exception) {
 			try {
-				restore(formerContents, if (wasLoaded) domain else null)
+				restore(formerContents, if (unloaded) domain else null)
 			} catch (failure: IOException) {
 				e.addSuppressed(failure)
+			} catch (failure: IllegalStateException) {
+				throw IllegalStateException("${e.message.orEmpty().trimEnd()}\n$FORMER_JOB_NOT_LOADED", e)
+					.apply { addSuppressed(failure) }
 			}
 			throw e
 		}
 	}
 
 	/**
+	 * Unload the agent, which stops a run it is in, and wait until launchd has let go of it, for up to
+	 * [unloadTimeout]. `launchctl bootout` can return while the run is still ending, and until it has ended
+	 * launchd refuses to load the agent again, the changed one and the former one alike.
+	 *
+	 * @param domain The user's launchd domain, `gui/<uid>`.
+	 * @throws IOException When `launchctl` cannot be started.
+	 */
+	private fun unload(domain: String) {
+		val since = TimeSource.Monotonic.markNow()
+		while (
+			(execute("launchctl", "bootout", "$domain/$LAUNCHD_LABEL").first == STILL_ENDING || isLoaded(domain)) &&
+			since.elapsedNow() < unloadTimeout
+		) {
+			Thread.sleep(UNLOAD_POLL_MILLIS)
+		}
+	}
+
+	/**
 	 * Put the property list back as it was before an [install] that failed part way, or delete it where
-	 * there was none, and load the agent again where it was loaded.
+	 * there was none, and load the agent again where the install unloaded it.
 	 *
 	 * @param formerContents What the property list held before, or `null` when there was none.
-	 * @param domain The launchd domain the agent was loaded in, or `null` when it was not loaded.
+	 * @param domain The launchd domain the agent was unloaded from, or `null` when it was not loaded or
+	 *   still is.
 	 * @throws IOException When the property list cannot be put back.
+	 * @throws IllegalStateException When launchd does not load the former agent.
 	 */
 	private fun restore(formerContents: ByteArray?, domain: String?) {
 		val plist = plistPath()
-		if (formerContents == null) plist.deleteIfExists() else replaceFileContents(plist, formerContents)
-		if (domain != null) runQuietly("launchctl", "bootstrap", domain, plist.toString())
+		if (formerContents == null) {
+			plist.deleteIfExists()
+			return
+		}
+		replaceFileContents(plist, formerContents)
+		if (domain != null) run("launchctl", "bootstrap", domain, plist.toString())
 	}
 
 	override fun uninstall() {
@@ -203,9 +240,8 @@ class LaunchdSchedulerService(
 	/**
 	 * Run a best-effort command, logging and swallowing any failure.
 	 *
-	 * Used to remove a previously loaded agent before re-bootstrapping, where a missing agent
-	 * is an expected and ignorable outcome, and to load the former agent again after an [install] that
-	 * failed, which must not hide why it did.
+	 * Used to remove the agent in [uninstall], where a missing agent is an expected and ignorable
+	 * outcome.
 	 *
 	 * @param args The command and its arguments.
 	 */
@@ -220,5 +256,15 @@ class LaunchdSchedulerService(
 	companion object {
 		/** Reverse-DNS launchd label, also used as the plist file name. */
 		private const val LAUNCHD_LABEL = "cz.pizavo.omnisign.renewal"
+
+		/** The exit code of `launchctl bootout` while the run it stops is still ending (`EINPROGRESS`). */
+		private const val STILL_ENDING = 36
+
+		/** How long [unload] waits before it asks again whether launchd has let go of the agent, in milliseconds. */
+		private const val UNLOAD_POLL_MILLIS = 200L
+
+		/** What an [install] that fails adds when launchd does not load the former agent again either. */
+		private const val FORMER_JOB_NOT_LOADED =
+			"launchd did not load the former job again either, so it next runs after you log in again."
 	}
 }

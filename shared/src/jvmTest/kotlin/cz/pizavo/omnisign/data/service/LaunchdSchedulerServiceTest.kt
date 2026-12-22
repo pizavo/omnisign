@@ -10,6 +10,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
@@ -18,11 +19,14 @@ import kotlin.io.path.div
 import kotlin.io.path.exists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies the plist rendering of [LaunchdSchedulerService], that it reports launchd available, and which
  * `launchctl` commands an install and an uninstall run: a loaded agent whose property list would not change is
- * left alone, and an install that fails leaves the job as it was before.
+ * left alone, a changed one is loaded once the run it stops has ended, and an install that fails leaves the job as
+ * it was before.
  *
  * Every service here gets [FakeCommands] for the commands it runs and a temporary home folder, so no test starts a
  * process or touches the user's agents, and all of them run on every platform. What launchd itself does with the
@@ -42,10 +46,23 @@ class LaunchdSchedulerServiceTest : FunSpec({
 	/** The command that loads the agent under [home]. */
 	fun bootstrap(home: Path): String = "launchctl bootstrap gui/501 ${plist(home)}"
 
-	/** Commands that answer for user 501, whose agent is [loaded] or not, calling [onCall] with each. */
+	/** What `launchctl print` answers while the agent is loaded. */
+	val loadedAgent = 0 to "state = running\n"
+
+	/** What `launchctl bootout` answers while the run it stops is still ending. */
+	val stillEnding = 36 to "Boot-out failed: 36: Operation now in progress\n"
+
+	/** What `launchctl bootstrap` answers when launchd refuses the agent. */
+	val refused = 5 to "Bootstrap failed: 5: Input/output error\n"
+
+	/**
+	 * Commands that answer for user 501, calling [onCall] with each. Their agent is [loaded] the first time a
+	 * service asks, or not, and gone afterwards.
+	 */
 	fun commandsOf(loaded: Boolean, onCall: (String) -> Unit = {}) = FakeCommands(onCall).apply {
 		answers[getUid] = 0 to "501\n"
-		if (!loaded) answers[printAgent] = 113 to "Could not find service in domain for user gui: 501\n"
+		answers[printAgent] = 113 to "Could not find service in domain for user gui: 501\n"
+		if (loaded) firstAnswers[printAgent] = mutableListOf(loadedAgent)
 	}
 
 	/** A home folder that holds the property list of an agent set up before, holding [contents]. */
@@ -102,7 +119,7 @@ class LaunchdSchedulerServiceTest : FunSpec({
 		launchd.install(exe, 2, 15, null)
 
 		plist(home).readText() shouldBe service.renderPlist(exe, 2, 15, null)
-		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, bootstrap(home))
+		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, printAgent, bootstrap(home))
 		launchd.isInstalled().shouldBeTrue()
 	}
 
@@ -122,7 +139,7 @@ class LaunchdSchedulerServiceTest : FunSpec({
 
 		LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
 
-		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, bootstrap(home))
+		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, printAgent, bootstrap(home))
 	}
 
 	test("install loads a loaded agent again when the job changes, once the new property list is written") {
@@ -134,9 +151,39 @@ class LaunchdSchedulerServiceTest : FunSpec({
 
 		LaunchdSchedulerService(commands, userHome = home).install(exe, 3, 0, null)
 
-		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, bootstrap(home))
+		commands.calls shouldContainExactly listOf(getUid, printAgent, bootOut, printAgent, bootstrap(home))
 		loaded shouldContainExactly listOf(service.renderPlist(exe, 3, 0, null))
 	}
+
+	test("install loads a changed agent only once the run it stops has ended, as launchd refuses it before") {
+		val home = homeWithAgent(service.renderPlist(exe, 2, 0, null))
+		val commands = commandsOf(loaded = true)
+		commands.firstAnswers[bootOut] = mutableListOf(stillEnding, stillEnding)
+		commands.firstAnswers[printAgent] = mutableListOf(loadedAgent, loadedAgent)
+
+		LaunchdSchedulerService(commands, userHome = home).install(exe, 3, 0, null)
+
+		commands.calls shouldContainExactly listOf(
+			getUid, printAgent,
+			bootOut, bootOut, bootOut, printAgent, bootOut, printAgent,
+			bootstrap(home),
+		)
+	}
+
+	test("install waits only so long for a run that does not end, and says that the former job is not loaded")
+		.config(timeout = 20.seconds, blockingTest = true) {
+			val home = homeWithAgent("former agent")
+			val commands = commandsOf(loaded = true)
+			commands.answers[bootOut] = stillEnding
+			commands.answers[bootstrap(home)] = 37 to "Bootstrap failed: 37: Operation already in progress\n"
+			val launchd = LaunchdSchedulerService(commands, userHome = home, unloadTimeout = 50.milliseconds)
+
+			val error = shouldThrow<IllegalStateException> { launchd.install(exe, 2, 0, null) }
+
+			error.message shouldContain "Bootstrap failed: 37: Operation already in progress\nlaunchd did not load"
+			error.message shouldContain "it next runs after you log in again."
+			plist(home).readText() shouldBe "former agent"
+		}
 
 	test("a new job that launchd does not load leaves no property list, which launchd would load at the next login") {
 		val home = tempdir().toPath()
@@ -158,14 +205,56 @@ class LaunchdSchedulerServiceTest : FunSpec({
 		val commands = commandsOf(loaded = true) { call ->
 			if (call == bootstrap(home)) loaded += plist(home).readText()
 		}
-		commands.answers[bootstrap(home)] = 5 to "Bootstrap failed: 5: Input/output error\n"
+		commands.firstAnswers[bootstrap(home)] = mutableListOf(refused)
 		val launchd = LaunchdSchedulerService(commands, userHome = home)
 
-		shouldThrow<IllegalStateException> { launchd.install(exe, 2, 0, null) }
+		val error = shouldThrow<IllegalStateException> { launchd.install(exe, 2, 0, null) }
 
+		error.message shouldNotContain "log in again"
 		loaded shouldContainExactly listOf(service.renderPlist(exe, 2, 0, null), "former agent")
 		plist(home).readText() shouldBe "former agent"
 		launchd.isInstalled().shouldBeTrue()
+	}
+
+	test("a loaded job stays loaded when its new property list cannot be written") {
+		val home = homeWithAgent("former agent")
+		val commands = commandsOf(loaded = true) { call ->
+			if (call == printAgent) {
+				plist(home).deleteExisting()
+				(plist(home).createDirectory() / "in-the-way").writeText("")
+			}
+		}
+
+		val error = shouldThrow<IOException> {
+			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
+		}
+
+		error.suppressed.toList() shouldHaveSize 1
+		commands.calls shouldContainExactly listOf(getUid, printAgent)
+	}
+
+	test("a job gets its property list back also when launchctl can no longer be started") {
+		val home = homeWithAgent("former agent")
+		lateinit var commands: FakeCommands
+		commands = commandsOf(loaded = false) { call -> if (call == bootOut) commands.missing += "launchctl" }
+
+		shouldThrow<IOException> { LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null) }
+
+		plist(home).readText() shouldBe "former agent"
+	}
+
+	test("a loaded job whose property list is gone leaves none and is not loaded again when an install fails") {
+		val home = tempdir().toPath()
+		val commands = commandsOf(loaded = true)
+		commands.answers[bootstrap(home)] = refused
+
+		val error = shouldThrow<IllegalStateException> {
+			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
+		}
+
+		error.message shouldNotContain "log in again"
+		plist(home).exists().shouldBeFalse()
+		commands.calls.count { it == bootstrap(home) } shouldBe 1
 	}
 
 	test("a job that is not loaded gets its property list back and is not loaded when an install fails") {
@@ -189,7 +278,7 @@ class LaunchdSchedulerServiceTest : FunSpec({
 				(plist(home).createDirectory() / "in-the-way").writeText("")
 			}
 		}
-		commands.answers[bootstrap(home)] = 5 to "Bootstrap failed: 5: Input/output error\n"
+		commands.answers[bootstrap(home)] = refused
 
 		val error = shouldThrow<IllegalStateException> {
 			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
