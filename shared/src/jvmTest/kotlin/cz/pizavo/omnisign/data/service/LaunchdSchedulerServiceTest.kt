@@ -17,6 +17,7 @@ import kotlin.io.path.createDirectory
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.div
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import kotlin.time.Duration.Companion.milliseconds
@@ -54,6 +55,10 @@ class LaunchdSchedulerServiceTest : FunSpec({
 
 	/** What `launchctl bootstrap` answers when launchd refuses the agent. */
 	val refused = 5 to "Bootstrap failed: 5: Input/output error\n"
+
+	/** What an install that fails adds when it leaves a job that was loaded before unloaded. */
+	val formerJobNotLoaded =
+		"The former job could not be loaded again either, so it does not run before you log in again."
 
 	/**
 	 * Commands that answer for user 501, calling [onCall] with each. Their agent is [loaded] the first time a
@@ -180,8 +185,7 @@ class LaunchdSchedulerServiceTest : FunSpec({
 
 			val error = shouldThrow<IllegalStateException> { launchd.install(exe, 2, 0, null) }
 
-			error.message shouldContain "Bootstrap failed: 37: Operation already in progress\nlaunchd did not load"
-			error.message shouldContain "it next runs after you log in again."
+			error.message shouldContain "Bootstrap failed: 37: Operation already in progress\n$formerJobNotLoaded"
 			plist(home).readText() shouldBe "former agent"
 		}
 
@@ -219,18 +223,67 @@ class LaunchdSchedulerServiceTest : FunSpec({
 	test("a loaded job stays loaded when its new property list cannot be written") {
 		val home = homeWithAgent("former agent")
 		val commands = commandsOf(loaded = true) { call ->
-			if (call == printAgent) {
+			if (call == printAgent && !plist(home).isDirectory()) {
 				plist(home).deleteExisting()
 				(plist(home).createDirectory() / "in-the-way").writeText("")
 			}
 		}
+		commands.answers[printAgent] = loadedAgent
 
 		val error = shouldThrow<IOException> {
 			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
 		}
 
+		error.message shouldNotContain "log in again"
 		error.suppressed.toList() shouldHaveSize 1
-		commands.calls shouldContainExactly listOf(getUid, printAgent)
+		commands.calls shouldContainExactly listOf(getUid, printAgent, printAgent)
+	}
+
+	test("a job that launchd does not let go of is not said to be gone when its install fails")
+		.config(timeout = 20.seconds, blockingTest = true) {
+			val home = homeWithAgent("former agent")
+			val commands = commandsOf(loaded = true)
+			commands.answers[printAgent] = loadedAgent
+			commands.answers[bootOut] = 1 to "Boot-out failed: 1: Operation not permitted\n"
+			commands.answers[bootstrap(home)] = refused
+			val launchd = LaunchdSchedulerService(commands, userHome = home, unloadTimeout = 50.milliseconds)
+
+			val error = shouldThrow<IllegalStateException> { launchd.install(exe, 2, 0, null) }
+
+			error.message shouldContain "Bootstrap failed: 5"
+			error.message shouldNotContain "log in again"
+			plist(home).readText() shouldBe "former agent"
+		}
+
+	test("a failed install says that the job it unloaded is gone when launchctl can no longer be started") {
+		val home = homeWithAgent("former agent")
+		lateinit var commands: FakeCommands
+		commands = commandsOf(loaded = true) { call -> if (call == bootOut) commands.missing += "launchctl" }
+
+		val error = shouldThrow<IllegalStateException> {
+			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
+		}
+
+		error.message shouldBe "Cannot run program \"launchctl\"\n$formerJobNotLoaded"
+		plist(home).readText() shouldBe "former agent"
+	}
+
+	test("a failed install says that the job it unloaded is gone when its property list cannot be put back") {
+		val home = homeWithAgent("former agent")
+		val commands = commandsOf(loaded = true) { call ->
+			if (call == bootstrap(home)) {
+				plist(home).deleteExisting()
+				(plist(home).createDirectory() / "in-the-way").writeText("")
+			}
+		}
+		commands.answers[bootstrap(home)] = refused
+
+		val error = shouldThrow<IllegalStateException> {
+			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
+		}
+
+		error.message shouldContain "Bootstrap failed: 5: Input/output error\n$formerJobNotLoaded"
+		commands.calls.count { it == bootstrap(home) } shouldBe 1
 	}
 
 	test("a job gets its property list back also when launchctl can no longer be started") {
@@ -262,10 +315,11 @@ class LaunchdSchedulerServiceTest : FunSpec({
 		val commands = commandsOf(loaded = false)
 		commands.answers[bootstrap(home)] = 119 to "Bootstrap failed: 119: Service is disabled\n"
 
-		shouldThrow<IllegalStateException> {
+		val error = shouldThrow<IllegalStateException> {
 			LaunchdSchedulerService(commands, userHome = home).install(exe, 2, 0, null)
 		}
 
+		error.message shouldNotContain "log in again"
 		plist(home).readText() shouldBe "former agent"
 		commands.calls.count { it == bootstrap(home) } shouldBe 1
 	}
@@ -285,6 +339,7 @@ class LaunchdSchedulerServiceTest : FunSpec({
 		}
 
 		error.message shouldContain "Bootstrap failed: 5"
+		error.message shouldNotContain "log in again"
 		error.suppressed.toList() shouldHaveSize 1
 	}
 

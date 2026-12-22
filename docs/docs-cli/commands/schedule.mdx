@@ -28,8 +28,8 @@ absolute path, as the scheduler starts the job in a directory of its own. A valu
 refuses, such as `--hour 24` (midnight is `--hour 0`), ends the command with status 1 before anything
 is registered or stored, so a job that is already installed goes on as it was. So does one whose
 replacement the OS scheduler refuses: `schedule install` then says why, exits with status 1 and puts
-the installed job back, and where there was none, it leaves nothing behind. Should launchd on macOS
-refuse the job that is put back as well, the command says so, and that job next runs when you log in
+the installed job back, and where there was none, it leaves nothing behind. Where macOS cannot load
+the job that is put back either, the command says so, and that job does not run before you log in
 again.
 
 A run missed while the computer was off or asleep is made up once, as soon as the computer is next

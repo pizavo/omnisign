@@ -36,8 +36,8 @@ private val logger = KotlinLogging.logger {}
  * run `RunAtLoad` starts at once then takes it up. launchd loads no agent whose run is still ending, so
  * [install] waits for that. An [install] that fails puts the former property list back, or leaves none
  * where there was none, as launchd would load the new one at the next login though the install was
- * reported as failed. Where launchd refuses the former agent as well, the failure says that the job
- * runs again only after the next login.
+ * reported as failed. Where the former agent is unloaded and cannot be loaded again, the failure says
+ * that the job does not run before the next login.
  *
  * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
  *   It has no default, so that no spec can start a real command by leaving it out.
@@ -64,22 +64,15 @@ class LaunchdSchedulerService(
 		val domain = "gui/${currentUid()}"
 		val wasLoaded = isLoaded(domain)
 		if (wasLoaded && contents.contentEquals(formerContents)) return
-		var unloaded = false
 		try {
 			replaceFileContents(plist, contents)
-			unloaded = wasLoaded
 			unload(domain)
 			run("launchctl", "bootstrap", domain, plist.toString())
 		} catch (e: Exception) {
-			try {
-				restore(formerContents, if (unloaded) domain else null)
-			} catch (failure: IOException) {
-				e.addSuppressed(failure)
-			} catch (failure: IllegalStateException) {
-				throw IllegalStateException("${e.message.orEmpty().trimEnd()}\n$FORMER_JOB_NOT_LOADED", e)
-					.apply { addSuppressed(failure) }
-			}
-			throw e
+			val failure = runCatching { restore(formerContents, domain.takeIf { wasLoaded }) }.exceptionOrNull() ?: throw e
+			e.addSuppressed(failure)
+			if (!wasLoaded || runCatching { isLoaded(domain) }.getOrDefault(false)) throw e
+			throw IllegalStateException("${e.message.orEmpty().trimEnd()}\n$FORMER_JOB_NOT_LOADED", e)
 		}
 	}
 
@@ -103,13 +96,13 @@ class LaunchdSchedulerService(
 
 	/**
 	 * Put the property list back as it was before an [install] that failed part way, or delete it where
-	 * there was none, and load the agent again where the install unloaded it.
+	 * there was none, and load the agent again where it was loaded before.
 	 *
 	 * @param formerContents What the property list held before, or `null` when there was none.
-	 * @param domain The launchd domain the agent was unloaded from, or `null` when it was not loaded or
-	 *   still is.
-	 * @throws IOException When the property list cannot be put back.
-	 * @throws IllegalStateException When launchd does not load the former agent.
+	 * @param domain The launchd domain the agent was loaded in, or `null` when it was not loaded.
+	 * @throws IOException When the property list cannot be put back, or `launchctl` cannot be started.
+	 * @throws IllegalStateException When launchd does not load the former agent, also because the install
+	 *   never got to unload it.
 	 */
 	private fun restore(formerContents: ByteArray?, domain: String?) {
 		val plist = plistPath()
@@ -263,8 +256,8 @@ class LaunchdSchedulerService(
 		/** How long [unload] waits before it asks again whether launchd has let go of the agent, in milliseconds. */
 		private const val UNLOAD_POLL_MILLIS = 200L
 
-		/** What an [install] that fails adds when launchd does not load the former agent again either. */
+		/** What an [install] that fails adds when it leaves the agent, loaded before, unloaded. */
 		private const val FORMER_JOB_NOT_LOADED =
-			"launchd did not load the former job again either, so it next runs after you log in again."
+			"The former job could not be loaded again either, so it does not run before you log in again."
 	}
 }
