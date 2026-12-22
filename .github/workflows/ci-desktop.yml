@@ -58,7 +58,7 @@ jobs:
 
       - name: Build and test
         if: steps.detect.outputs.relevant == 'true'
-        run: ./gradlew :shared:jvmTest :composeApp:jvmTest :composeApp:createDistributable
+        run: ./gradlew :shared:jvmTest :composeApp:jvmTest :composeApp:checkRuntimeModules :composeApp:createDistributable
 
       # Compose writes the app's Info.plist itself, declaring only the document types its own
       # fileAssociation DSL names, and Finder offers the app for a PDF only when one of them is PDF.

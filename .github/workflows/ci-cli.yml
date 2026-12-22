@@ -60,7 +60,7 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         env:
           OMNISIGN_SOFTHSM2_REQUIRED: ${{ matrix.os == 'ubuntu-latest' }}
-        run: ./gradlew :shared:jvmTest :cli:test :cli:shadowJar
+        run: ./gradlew :shared:jvmTest :cli:test :cli:checkRuntimeModules :cli:shadowJar
 
       - name: Install tooling
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
@@ -74,17 +74,38 @@ jobs:
 
       # The DEB goes onto the oldest Ubuntu it targets, which predates the t64 package names, and
       # the RPM onto Fedora, whose filesystem package any wrongly claimed directory conflicts with.
-      - name: Install the Linux packages
+      # There the installed CLI makes an HTTP request, on the Java runtime its package brings: it
+      # signs a blank page with a timestamp server at an address where nothing listens, and must say
+      # that it cannot reach the server. If that runtime lacks a JDK module, the error is another one.
+      - name: Install and try the Linux packages
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
         run: |
-          docker run --rm -v "$PWD/cli/build/jpackage/linux-deb:/pkg:ro" ubuntu:22.04 sh -ec '
+          cat > "$RUNNER_TEMP/try-cli.sh" <<'EOF'
+          omnisign --version
+          omnisign config set --use-eu-lotl false
+          printf '%s\n' '%PDF-1.4' '1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj' \
+            '2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj' \
+            '3 0 obj <</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]>> endobj' \
+            'trailer <</Root 1 0 R>>' '%%EOF' > page.pdf
+          if omnisign sign -f page.pdf -o signed.pdf \
+            -k /e2e/signer.test.p12 --keystore-password test1234 \
+            --signature-level PADES_BASELINE_T --timestamp-url http://127.0.0.1:9 > sign.log 2>&1
+          then
+            echo "Signed at B-T, although no timestamp server answered"
+            exit 1
+          fi
+          cat sign.log
+          grep -q 'Timestamp server (http://127.0.0.1:9) could not be reached' sign.log
+          EOF
+          mounts="-v $RUNNER_TEMP/try-cli.sh:/try-cli.sh:ro -v $PWD/cli/src/test/resources/e2e:/e2e:ro"
+          docker run --rm -v "$PWD/cli/build/jpackage/linux-deb:/pkg:ro" $mounts -w /tmp ubuntu:22.04 sh -ec '
             apt-get update -q
             DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends /pkg/*.deb
-            omnisign --version
+            . /try-cli.sh
           '
-          docker run --rm -v "$PWD/cli/build/jpackage/linux-rpm:/pkg:ro" fedora:latest sh -ec '
+          docker run --rm -v "$PWD/cli/build/jpackage/linux-rpm:/pkg:ro" $mounts -w /tmp fedora:latest sh -ec '
             dnf install -y -q --setopt=install_weak_deps=False /pkg/*.rpm
-            omnisign --version
+            . /try-cli.sh
           '
 
       - name: Verify third-party notices
