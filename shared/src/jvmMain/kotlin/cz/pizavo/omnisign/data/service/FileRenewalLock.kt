@@ -6,6 +6,7 @@ import java.nio.channels.FileChannel
 import java.nio.channels.OverlappingFileLockException
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createParentDirectories
 
 private val logger = KotlinLogging.logger {}
@@ -19,6 +20,12 @@ private val logger = KotlinLogging.logger {}
  * lock is released when the returned handle is closed and, as a backstop, by the OS when the
  * holding process exits.
  *
+ * While this instance holds the lock, a further attempt through it is refused before the lock file is
+ * touched. On Linux and macOS the OS releases a process's locks on a file as soon as the process closes
+ * any channel on it, so an attempt that opened a second one, only to be refused, would drop the lock on
+ * closing it, and another process could start renewing the same documents. This holds within one
+ * instance, so a process needs a single one for a lock file, which the DI graph gives it.
+ *
  * If the lock file cannot be created or locked at all — an unusual filesystem, a permission
  * problem — acquisition **fails closed**: the cause is logged and rethrown so the caller aborts the
  * run and reports the failure, rather than re-timestamping documents without the lock's protection.
@@ -28,7 +35,27 @@ private val logger = KotlinLogging.logger {}
  */
 class FileRenewalLock(private val lockFile: Path) : RenewalLock {
 
+	/** Whether the lock is held, or being acquired, through this instance. */
+	private val taken = AtomicBoolean(false)
+
 	override fun tryAcquire(): AutoCloseable? {
+		if (!taken.compareAndSet(false, true)) return null
+		var handle: AutoCloseable? = null
+		try {
+			handle = openAndLock()
+		} finally {
+			if (handle == null) taken.set(false)
+		}
+		return handle
+	}
+
+	/**
+	 * Open the lock file, creating it when it is missing, and lock it.
+	 *
+	 * @return A handle that releases the lock, once however often it is closed, or `null` when another
+	 *   process, or another instance in this one, holds it.
+	 */
+	private fun openAndLock(): AutoCloseable? {
 		val channel = try {
 			lockFile.createParentDirectories()
 			FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE)
@@ -43,7 +70,13 @@ class FileRenewalLock(private val lockFile: Path) : RenewalLock {
 				null
 			} else {
 				AutoCloseable {
-					channel.use { lock.release() }
+					if (channel.isOpen) {
+						try {
+							channel.use { lock.release() }
+						} finally {
+							taken.set(false)
+						}
+					}
 				}
 			}
 		} catch (_: OverlappingFileLockException) {
