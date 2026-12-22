@@ -177,7 +177,7 @@ class SystemdSchedulerService(
 			appendLine("Description=OmniSign daily archival re-timestamping timer")
 			appendLine()
 			appendLine("[Timer]")
-			appendLine("OnCalendar=*-*-* %02d:%02d:00".format(runAtHour, runAtMinute))
+			appendLine("OnCalendar=*-*-* ${clockTime(runAtHour, runAtMinute)}:00")
 			appendLine("Persistent=true")
 			appendLine()
 			appendLine("[Install]")
@@ -214,7 +214,7 @@ class SystemdSchedulerService(
 			appendLine()
 			appendLine("\t${cliExecutablePath.shellWord()} renew")
 			appendLine()
-			appendLine("For example, a crontab line that runs daily at %02d:%02d:".format(runAtHour, runAtMinute))
+			appendLine("For example, a crontab line that runs daily at ${clockTime(runAtHour, runAtMinute)}:")
 			appendLine()
 			append("\t${manualCronLine(cliExecutablePath, runAtHour, runAtMinute, logFilePath)}")
 		}
