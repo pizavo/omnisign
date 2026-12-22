@@ -136,7 +136,9 @@ class SystemdSchedulerService(
 	/**
 	 * Whether the timer's unit file exists and systemd does not say that the timer is off, disabled by
 	 * the user for example, or refused for what its file holds (see [timerEnabled]). Where systemd says
-	 * nothing either way, as without a user session, the file alone decides.
+	 * nothing either way, as without a user session, the file alone decides. A timer that is enabled but
+	 * was only stopped counts as installed, as systemd starts it again with the user's service manager, at
+	 * their next login or, with lingering, at the next boot.
 	 */
 	override fun isInstalled(): Boolean {
 		if (!(userUnitDir() / TIMER_UNIT).exists()) return false

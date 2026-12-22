@@ -24,7 +24,9 @@ private val logger = KotlinLogging.logger {}
  * run killed while it saves, as by a restart at the scheduled time, or a power cut leaves the former
  * contents, and a status that reads a file meanwhile reads either those or the new ones. A record cut
  * short could not be parsed, and the history it holds, the last success and the count of interrupted
- * runs among it, would be gone.
+ * runs among it, would be gone. Only where Windows goes on refusing that step, as another program has
+ * the file open, is the file rewritten in place, and a status that reads a part of it in that instant
+ * takes it for no history until it looks again.
  *
  * [RenewalRunRecord.firstRunAt] is kept in a file of its own as well, [firstRunFile], which versions
  * that predate the field never touch. The CLI and the desktop app share the record, and such a version

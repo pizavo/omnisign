@@ -2,7 +2,6 @@ package cz.pizavo.omnisign.data.file
 
 import java.nio.file.FileSystemException
 import java.nio.file.Path
-import kotlin.io.path.writeBytes
 
 /** How often [replaceStateFile] tries to move the new file into place before it writes into the old one. */
 internal const val STATE_FILE_MOVE_ATTEMPTS: Int = 5
@@ -18,9 +17,10 @@ private const val MOVE_RETRY_MILLIS: Long = 20
  * Windows refuses to replace a file while another program has it open, if only to read it, as the desktop app does
  * with the renewal's state and as antivirus and backup programs do. [replaceFileContents] fails then, which suits a
  * document the user is told about, but would silently drop a save here. So the move is tried again for a moment,
- * long enough for a reader to finish with a small file, and [text] is then written into the file in place, which
- * Windows allows and which only a kill in that instant could cut short. A failure before the move, as on a full
- * disk, is not met this way, since writing in place would then lose what the file holds.
+ * long enough for a reader to finish with a small file, and [text] is then written into the file in place and forced
+ * to disk, which Windows allows. Only a kill or a power cut in that instant could then cut the file short, and only a
+ * program that reads it in that instant could find a part of [text]. A failure before the move, as on a full disk, is
+ * not met this way, since writing in place would then lose what the file holds.
  *
  * @param file The file to replace or create.
  * @param text The complete new contents, written as UTF-8.
@@ -30,7 +30,7 @@ private const val MOVE_RETRY_MILLIS: Long = 20
 internal fun replaceStateFile(file: Path, text: String, move: (Path, Path) -> Unit = ::moveOver) {
 	val bytes = text.encodeToByteArray()
 	replaceFileContents(file, bytes) { replacement, target ->
-		if (!movedWithin(STATE_FILE_MOVE_ATTEMPTS) { move(replacement, target) }) target.writeBytes(bytes)
+		if (!movedWithin(STATE_FILE_MOVE_ATTEMPTS) { move(replacement, target) }) writeInPlace(target, bytes)
 	}
 }
 

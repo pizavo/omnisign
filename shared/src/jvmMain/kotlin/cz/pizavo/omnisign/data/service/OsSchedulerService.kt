@@ -34,9 +34,10 @@ interface OsSchedulerService {
 	fun uninstall()
 	
 	/**
-	 * Return true if the daily renewal job is currently registered in the OS scheduler, and false also
-	 * where the scheduler says that it is registered but turned off, as a systemd timer the user
-	 * disabled is. Finding out may start a process.
+	 * Return true if the daily renewal job is currently registered in the OS scheduler, and on Linux
+	 * false also where systemd says that the timer is registered but turned off, or that it cannot read
+	 * it. A job turned off in Task Scheduler on Windows, or with `launchctl disable` on macOS, still
+	 * counts as registered. Finding out may start a process.
 	 */
 	fun isInstalled(): Boolean
 

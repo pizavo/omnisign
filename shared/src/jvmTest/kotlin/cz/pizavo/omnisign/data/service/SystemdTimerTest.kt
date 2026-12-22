@@ -12,6 +12,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import java.io.IOException
 import java.nio.file.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createDirectory
@@ -200,6 +201,23 @@ class SystemdTimerTest : FunSpec({
 			daemonReload, enableTimer, startTimer,
 		)
 		systemd.isInstalled().shouldBeTrue()
+	}
+
+	test("an installed job gets the unit already replaced back when the other one cannot be written") {
+		val home = homeWithJob()
+		val commands = FakeCommands { call ->
+			if (call == showTimer) {
+				timerUnit(home).deleteExisting()
+				(timerUnit(home).createDirectory() / "in-the-way").writeText("")
+			}
+		}
+		commands.answers[showTimer] = answer("loaded", "enabled")
+
+		val error = shouldThrow<IOException> { serviceIn(home, commands).install(exe, 2, 0, null) }
+
+		serviceUnit(home).readText() shouldBe "former service"
+		error.suppressed.toList() shouldHaveSize 1
+		commands.calls shouldContainExactly listOf(probe, showTimer)
 	}
 
 	test("a job the user had disabled gets its units back and stays disabled when an install fails") {
