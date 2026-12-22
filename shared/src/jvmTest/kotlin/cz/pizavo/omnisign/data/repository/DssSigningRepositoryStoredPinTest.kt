@@ -38,7 +38,9 @@ import kotlin.time.Instant
 /**
  * Verifies that [DssSigningRepository] does not submit a stored token PIN to a slot that has refused
  * it, neither when listing certificates nor when signing, so that a stale PIN in the keychain cannot
- * use up the token's PIN retries.
+ * use up the token's PIN retries. Only a refusal makes a signature ask for the PIN after trying the
+ * stored one: a slot that accepts the stored PIN but lacks the certificate ends the signature with
+ * no certificate found, as a slot without it does after a PIN the user entered.
  *
  * Each test builds its own repository, because the refusals it remembers last as long as it does.
  */
@@ -198,6 +200,31 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000") }
 		verify(exactly = 1) { refusingConnection.close() }
 		coVerify(exactly = 2) { tokenService.requestPin(card) }
+	}
+
+	test("a stored PIN a slot without the certificate accepts ends with no certificate found and no PIN prompt") {
+		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+
+		repository.signDocument(signingParameters(slotId = 0L))
+			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
+
+		coVerify(exactly = 0) { tokenService.requestPin(any()) }
+		verify(exactly = 1) { emptySlot.close() }
+	}
+
+	test("a PIN entered for a slot where the certificate is not ends with no certificate found") {
+		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns null
+		coEvery { tokenService.requestPin(card) } returns "1234"
+		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+
+		repository.signDocument(signingParameters(slotId = 0L))
+			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
+
+		coVerify(exactly = 1) { tokenService.requestPin(card) }
+		verify(exactly = 1) { emptySlot.close() }
 	}
 
 	test("a slot that refused the stored PIN does not keep it from another slot of the card") {
