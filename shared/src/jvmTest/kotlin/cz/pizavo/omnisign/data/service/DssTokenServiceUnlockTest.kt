@@ -11,6 +11,7 @@ import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import eu.europa.esig.dss.token.DSSPrivateKeyEntry
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -47,12 +48,13 @@ import kotlin.time.Duration.Companion.days
  * Verifies how [DssTokenService] unlocks a PKCS#11 token: it reads the token's keys in one login with the PIN, holds
  * the logged-in session in the [Pkcs11SessionCache], lists the token again from that session without asking for a
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
- * is held for it. While a session is held, no other connection to the token is opened, as closing one would log the
- * token out for the held session too: a listing without prompting reads the session, and a second unlock that
- * arrives while the first one still logs in waits for it and is served from its session. An unlock cancelled while
- * it waits for that turn, or while it looks for a kept session, ends cancelled and drops no session. The token is a
- * MockK [AbstractSignatureTokenConnection] that the service opens through its token factory, which hands the test the
- * PIN protection the service logs in with; the cancellation specs look sessions up in a MockK [Pkcs11SessionCache].
+ * is held for it, nor for one whose certificates a JVM error keeps from being listed. While a session is held, no
+ * other connection to the token is opened, as closing one would log the token out for the held session too: a
+ * listing without prompting reads the session, and a second unlock that arrives while the first one still logs in
+ * waits for it and is served from its session. An unlock cancelled while it waits for that turn, or while it looks
+ * for a kept session, ends cancelled and drops no session. The token is a MockK [AbstractSignatureTokenConnection]
+ * that the service opens through its token factory, which hands the test the PIN protection the service logs in
+ * with; the cancellation specs look sessions up in a MockK [Pkcs11SessionCache].
  */
 class DssTokenServiceUnlockTest : FunSpec({
 
@@ -274,6 +276,23 @@ class DssTokenServiceUnlockTest : FunSpec({
 
 		service(token, cache, protections).loadCertificates(card, "0000").shouldBeLeft().details shouldBe
 			"Bad password for PKCS11"
+
+		verify(exactly = 1) { token.close() }
+		cache.get(card.id).shouldBeNull()
+		protections.single().isDestroyed shouldBe true
+	}
+
+	test("a JVM error that stops the listing of an unlocked token closes its session, wipes its PIN and is thrown on") {
+		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val unreadable = mockk<DSSPrivateKeyEntry> {
+			every { certificate } throws NoClassDefFoundError("sun/security/pkcs11/P11Key")
+		}
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(unreadable)
+		}
+		val cache = Pkcs11SessionCache()
+
+		shouldThrow<NoClassDefFoundError> { service(token, cache, protections).loadCertificates(card, "1234") }
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()

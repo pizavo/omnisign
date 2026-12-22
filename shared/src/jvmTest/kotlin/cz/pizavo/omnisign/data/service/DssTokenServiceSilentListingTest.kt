@@ -7,6 +7,7 @@ import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
@@ -20,8 +21,9 @@ import kotlinx.coroutines.runBlocking
  * Verifies that [DssTokenService] closes a PKCS#11 token it lists without prompting, whether its keys can be read or
  * not, so that a listing that fails, as on a stale PIN, leaves no provider or session behind; and that a token that
  * cannot be closed then still reports why its keys could not be read. Closing the listing logs the token out, so a
- * session that an unlock stored meanwhile is dropped from the [Pkcs11SessionCache]; a keystore file's listing drops
- * none. The token is a MockK [AbstractSignatureTokenConnection] that the service opens through its token factory.
+ * session that an unlock stored meanwhile is dropped from the [Pkcs11SessionCache], even when a JVM error ends the
+ * listing; a keystore file's listing drops none. The token is a MockK [AbstractSignatureTokenConnection] that the
+ * service opens through its token factory.
  */
 class DssTokenServiceSilentListingTest : FunSpec({
 
@@ -81,6 +83,28 @@ class DssTokenServiceSilentListingTest : FunSpec({
 		)
 
 		service.loadCertificatesSilent(card, "1234").shouldBeRight()
+
+		verify(exactly = 1) { listing.close() }
+		verify(exactly = 1) { kept.close() }
+		cache.get(card.id).shouldBeNull()
+	}
+
+	test("a session an unlock stores meanwhile is dropped too when a JVM error ends the listing, which is thrown on") {
+		val kept = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val listing = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } throws NoClassDefFoundError("sun/security/pkcs11/P11KeyStore")
+		}
+		val cache = Pkcs11SessionCache()
+		val service = DssTokenService(
+			mockk<PasswordCallback>(),
+			sessionCache = cache,
+			openPkcs11Token = { _, _ ->
+				runBlocking { cache.put(card.id, Pkcs11SessionCache.CachedSession(kept, emptyList())) }
+				listing
+			},
+		)
+
+		shouldThrow<NoClassDefFoundError> { service.loadCertificatesSilent(card, "1234") }
 
 		verify(exactly = 1) { listing.close() }
 		verify(exactly = 1) { kept.close() }

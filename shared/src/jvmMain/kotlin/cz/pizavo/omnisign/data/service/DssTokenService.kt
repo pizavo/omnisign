@@ -272,6 +272,8 @@ class DssTokenService(
 	 *
 	 * A caller cancelled while it waits for its turn, or while it looks for a kept session, ends
 	 * cancelled rather than with a failed listing, and leaves a session kept for the token as it is.
+	 * Anything else that stops the listing drops the session: an exception, returned as the listing's
+	 * error, and a JVM [Error], which is thrown on.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
@@ -285,6 +287,9 @@ class DssTokenService(
 		} catch (e: Exception) {
 			sessionCache.invalidate(tokenInfo.id)
 			SigningError.loadCertificatesFromTokenFailed(tokenInfo.name, details = e.message, cause = e).left()
+		} catch (e: Error) {
+			sessionCache.invalidate(tokenInfo.id)
+			throw e
 		}
 	}
 

@@ -278,13 +278,19 @@ class Pkcs11SessionCache(
 
 	/**
 	 * Close [token], logging rather than throwing when it fails, as a failed close leaves nothing
-	 * the caller could act on.
+	 * the caller could act on. An exception is logged for debugging only, as closing the token of a card
+	 * that was removed ends with one. A JVM [Error] is logged as a warning, with its stack trace, as it
+	 * means that something in the app is missing or broken, such as a class its Java runtime lacks.
+	 * Thrown, either would leave the other tokens the caller closes logged in, and the logout uncounted
+	 * ([generation]).
 	 */
 	private fun closeQuietly(token: AbstractSignatureTokenConnection) {
 		try {
 			token.close()
 		} catch (e: Exception) {
 			logger.debug(e) { "Failed to close a cached PKCS#11 session; ignoring" }
+		} catch (e: Error) {
+			logger.warn(e) { "A JVM error stopped a cached PKCS#11 session from closing; its token may stay logged in" }
 		}
 	}
 

@@ -36,9 +36,11 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.runBlocking
@@ -69,7 +71,8 @@ import kotlin.time.Duration.Companion.days
  * the next signature asks for the PIN instead of signing with a session no longer logged in. That connection is
  * opened with the token's stored PIN or one the user enters, never with an empty PIN, which SunPKCS11 would send
  * to `C_Login` on a slot not logged in. An unlock of the token that such a signature ends while it
- * logs in keeps no session either.
+ * logs in keeps no session either. A JVM error, such as a class the packaged Java runtime lacks, closes
+ * and drops as an exception does, and a session whose keys cannot be read is handed back.
  *
  * The session holds the key of a PKCS#12 file, so that everything up to the token's signature runs
  * for real; the session's token is a MockK [AbstractSignatureTokenConnection] that signs through the
@@ -198,6 +201,46 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sessionCache.get(card.id).shouldBeNull()
 		verify(exactly = 1) { token.close() }
+	}
+
+	test("a session whose token stops signing with a JVM error is closed and dropped") {
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } throws
+				NoClassDefFoundError("sun/security/pkcs11/P11Signature")
+		}
+		val sessionCache = unlockedWith(token)
+
+		sign(repository(sessionCache)).shouldBeLeft().shouldBeInstanceOf<SigningError.SigningFailed>()
+
+		sessionCache.get(card.id).shouldBeNull()
+		verify(exactly = 1) { token.close() }
+	}
+
+	test("a session is handed back once by each signature, whether its token signs or its keys cannot be read") {
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+		}
+		val unreadable = mockk<DSSPrivateKeyEntry> {
+			every { certificate } throws NoClassDefFoundError("sun/security/pkcs11/P11Key")
+		}
+		val sessionCache = mockk<Pkcs11SessionCache> {
+			coEvery { borrow(card.id) } returnsMany listOf(
+				Pkcs11SessionCache.CachedSession(token, listOf(unreadable)),
+				Pkcs11SessionCache.CachedSession(token, listOf(key)),
+			)
+			coEvery { release(any(), any()) } just Runs
+		}
+		val repository = repository(sessionCache)
+
+		sign(repository).shouldBeLeft()
+
+		coVerify(exactly = 1) { sessionCache.release(card.id, token) }
+
+		sign(repository).shouldBeRight()
+
+		coVerify(exactly = 2) { sessionCache.release(card.id, token) }
 	}
 
 	test("a session is dropped as a connection opened to its token for one signature closes, and the PIN is asked") {
@@ -401,5 +444,23 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "") }
 		coVerify(exactly = 0) { tokenService.requestPin(any()) }
 		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321") }
+	}
+
+	test("a session is dropped when a JVM error stops a connection opened to its token from reading the keys") {
+		val (sessionCache, tokenService) = sessionWithoutTheKey()
+		val kept = checkNotNull(sessionCache.get(card.id)).token
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } throws NoClassDefFoundError("sun/security/pkcs11/P11KeyStore")
+		}
+		coEvery { tokenService.openSigningToken(any(), any()) } returns mockk<SigningToken> {
+			every { getDssToken() } returns opened
+		}.right()
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+
+		sign(repository(sessionCache, tokenService, credentialStore)).shouldBeLeft()
+
+		verify(exactly = 1) { opened.close() }
+		verify(exactly = 1) { kept.close() }
+		sessionCache.get(card.id).shouldBeNull()
 	}
 })

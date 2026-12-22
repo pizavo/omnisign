@@ -307,7 +307,8 @@ class DssSigningRepository(
 	 * is closed and dropped from the cache rather than handed back, as the token it was opened on
 	 * is most likely gone: a token that is not a smart card can be unplugged and plugged back in
 	 * without any PC/SC event, which leaves a session that no longer works. The next signature then
-	 * opens the token again and asks for its PIN instead of failing the same way.
+	 * opens the token again and asks for its PIN instead of failing the same way. A JVM [Error] that
+	 * stops the signature drops the session as an exception does.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun signWith(
@@ -316,7 +317,7 @@ class DssSigningRepository(
 		algorithm: SignatureAlgorithm,
 	): SignatureValue = try {
 		resolved.token.sign(dataToSign, algorithm, resolved.privateKey)
-	} catch (e: Exception) {
+	} catch (e: Throwable) {
 		resolved.borrowedFrom?.let { sessionCache.invalidate(it) }
 		throw e
 	}
@@ -864,8 +865,8 @@ class DssSigningRepository(
 	 * both the certificate selection and the subsequent signature run off that single enumeration —
 	 * and the result is marked transient (closed right after signing). The token is closed at once
 	 * when it holds no matching key, or when reading its keys fails, as it does when the token
-	 * refuses [password]. Each of these closes goes through [closeTransient], so that a PKCS#11
-	 * token's session kept in the [sessionCache] is dropped with it.
+	 * refuses [password], or ends with a JVM [Error]. Each of these closes goes through
+	 * [closeTransient], so that a PKCS#11 token's session kept in the [sessionCache] is dropped with it.
 	 *
 	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
 	 *   the token failed to open with.
@@ -882,7 +883,7 @@ class DssSigningRepository(
 
 		val key = try {
 			selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
-		} catch (e: Exception) {
+		} catch (e: Throwable) {
 			closeTransient(dssToken, pkcs11TokenId)
 			throw e
 		}

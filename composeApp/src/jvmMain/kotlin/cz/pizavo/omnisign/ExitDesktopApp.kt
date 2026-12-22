@@ -11,7 +11,8 @@ private val logger = KotlinLogging.logger {}
  * status 0, as Compose's `application` would, so that threads a library leaves running cannot keep it alive.
  *
  * The cache gives a token that is slow to answer, or was unplugged, a few seconds to log out, so that it cannot
- * hold the exit up. A stop that fails is logged, and the process ends all the same.
+ * hold the exit up. A stop that fails, with an exception or a JVM [Error], is logged, and the process ends all the
+ * same.
  *
  * @param stopKoin Stops Koin; Koin's own `stopKoin` by default.
  * @param exitProcess Ends the process with the status it is given; Kotlin's `exitProcess` by default.
@@ -22,7 +23,7 @@ internal fun exitDesktopApp(
 ) {
 	try {
 		stopKoin()
-	} catch (e: Exception) {
+	} catch (e: Throwable) {
 		logger.warn(e) { "Stopping Koin as the app exits failed — unlocked PKCS#11 tokens may stay logged in" }
 	}
 	exitProcess(0)

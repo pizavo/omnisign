@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.slf4j.LoggerFactory
+import java.security.ProviderException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,7 +50,8 @@ import kotlin.time.Duration.Companion.seconds
  * sessions of other tokens alone; a session put once the cache is closed is closed too;
  * invalidating every session waits for a put that holds the lock; a session put with its token's
  * generation read before the token was logged out, by an invalidation of it or of every session, or by the closing
- * of an idle session, is closed rather than kept; shutting down waits for the tokens to log out
+ * of an idle session, is closed rather than kept; a token whose close ends with a JVM error keeps no other from
+ * being closed or counted as logged out; shutting down waits for the tokens to log out
  * no longer than its timeout, logging the ones it left, and takes the sessions from their countdowns before
  * closing them, so a countdown that runs out meanwhile closes none again; with a zero timeout it does not wait for
  * them at all; one that hangs leaves no other logged in, and all share the one timeout. The held tokens are
@@ -208,6 +210,42 @@ class Pkcs11SessionCacheTest : FunSpec({
 		} finally {
 			releaseLock.countDown()
 			holder.join()
+		}
+	}
+
+	test("a JVM error from one token's close keeps neither the other tokens open nor the logouts uncounted") {
+		val cache = Pkcs11SessionCache()
+		val failing = mockk<AbstractSignatureTokenConnection> {
+			every { close() } throws NoClassDefFoundError("sun/security/pkcs11/SunPKCS11")
+		}
+		val other = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val late = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val generation = cache.generation("t1")
+		cache.put("t1", session(failing))
+		cache.put("t2", session(other))
+
+		cache.invalidateAll()
+		cache.put("t1", session(late), generation)
+
+		verify(exactly = 1) { failing.close() }
+		verify(exactly = 1) { other.close() }
+		verify(exactly = 1) { late.close() }
+		cache.get("t1").shouldBeNull()
+	}
+
+	listOf(
+		"a JVM error" to NoClassDefFoundError("sun/security/pkcs11/SunPKCS11"),
+		"an exception" to ProviderException("Token has been removed"),
+	).forEach { (kind, failure) ->
+		test("a session whose close ends with $kind is logged as a warning only when that is a JVM error") {
+			val cache = Pkcs11SessionCache()
+			cache.put("t1", session(mockk { every { close() } throws failure }))
+
+			val warnings = warningsOf { runBlocking { cache.invalidate("t1") } }
+
+			warnings.map { it.throwableProxy.className } shouldBe
+				listOf(failure).filterIsInstance<Error>().map { it::class.java.name }
+			warnings.forEach { it.formattedMessage shouldContain "its token may stay logged in" }
 		}
 	}
 

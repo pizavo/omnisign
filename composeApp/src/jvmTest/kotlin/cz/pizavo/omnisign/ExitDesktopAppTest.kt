@@ -27,26 +27,31 @@ class ExitDesktopAppTest : FunSpec({
 		events shouldBe listOf("stop Koin", "exit 0")
 	}
 
-	test("a stop that fails is logged, and the process ends with status 0 all the same") {
-		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.ExitDesktopApp") as Logger
-		val appender = ListAppender<ILoggingEvent>().also {
-			it.start()
-			logger.addAppender(it)
-		}
-		logger.isAdditive = false
-		val statuses = mutableListOf<Int>()
+	listOf(
+		"an exception" to IllegalStateException("Koin is gone"),
+		"a JVM error" to NoClassDefFoundError("org/koin/core/Koin"),
+	).forEach { (kind, failure) ->
+		test("a stop that fails with $kind is logged, and the process ends with status 0 all the same") {
+			val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.ExitDesktopApp") as Logger
+			val appender = ListAppender<ILoggingEvent>().also {
+				it.start()
+				logger.addAppender(it)
+			}
+			logger.isAdditive = false
+			val statuses = mutableListOf<Int>()
 
-		try {
-			exitDesktopApp(stopKoin = { error("Koin is gone") }, exitProcess = { statuses += it })
-		} finally {
-			logger.detachAppender(appender)
-			logger.isAdditive = true
-		}
+			try {
+				exitDesktopApp(stopKoin = { throw failure }, exitProcess = { statuses += it })
+			} finally {
+				logger.detachAppender(appender)
+				logger.isAdditive = true
+			}
 
-		statuses shouldBe listOf(0)
-		val warning = appender.list.single()
-		warning.level shouldBe Level.WARN
-		warning.formattedMessage shouldContain "unlocked PKCS#11 tokens may stay logged in"
-		warning.throwableProxy.message shouldBe "Koin is gone"
+			statuses shouldBe listOf(0)
+			val warning = appender.list.single()
+			warning.level shouldBe Level.WARN
+			warning.formattedMessage shouldContain "unlocked PKCS#11 tokens may stay logged in"
+			warning.throwableProxy.message shouldBe failure.message
+		}
 	}
 })
