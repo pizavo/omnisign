@@ -35,6 +35,7 @@
 	<string name="signature_label_sha256">SHA-256</string>
 	<string name="signature_view_full_certificate">Zobraziť celý certifikát</string>
 	<string name="signature_label_production_time">Čas vytvorenia</string>
+	<string name="signature_date_unknown">Nie je známe</string>
 	<string name="signature_label_tsa">TSA</string>
 	<string name="signature_eu_qualified">Kvalifikovaný v EÚ</string>
 	<string name="signature_qualified">Kvalifikovaný</string>

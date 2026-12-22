@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -23,6 +24,8 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.*
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import cz.pizavo.omnisign.domain.model.value.FormatPreferences
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
@@ -37,8 +40,11 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.unmockkStatic
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -113,23 +119,40 @@ class ValidateTest : FunSpec({
 	
 	beforeTest {
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig
+		mockkStatic(::loadFormatPreferences)
+		every { loadFormatPreferences() } returns FormatPreferences()
 	}
-	
+
+	afterTest { unmockkStatic(::loadFormatPreferences) }
+
 
 	test("validate command should be instantiable") {
 		Validate().shouldNotBeNull()
 	}
-	
+
 	test("successful validation prints report to stdout") {
 		val input = tmpFile("signed.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
-		
+
 		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
-		
+
 		result.output shouldContain "Validation Report"
 		result.output shouldContain "test.pdf"
 		result.output shouldContain "VALID"
 		result.output shouldContain "Test Signer"
+		result.statusCode shouldBe 0
+	}
+
+	test("the report writes its dates in the format config date-format set") {
+		val input = tmpFile("dated.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		every { loadFormatPreferences() } returns FormatPreferences(DateFormat.ISO_8601)
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+
+		result.output shouldContain "Validation time: 2026-03-14, "
+		result.output shouldContain "  Time:           2026-03-14, "
+		result.output shouldNotContain "March"
 		result.statusCode shouldBe 0
 	}
 	
@@ -270,14 +293,41 @@ class ValidateTest : FunSpec({
 		report["tlWarnings"] shouldBe JsonArray(emptyList())
 		report["timestamps"] shouldBe JsonArray(emptyList())
 		report["overallTrustTier"] shouldBe JsonNull
+		report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)
+		report.getValue("summary").jsonObject["policyUntrusted"] shouldBe JsonPrimitive(0)
 		val signature = report.getValue("signatures").jsonArray.single().jsonObject
 		signature["euLotlBacked"] shouldBe JsonPrimitive(false)
+		signature["policyUntrusted"] shouldBe JsonPrimitive(false)
 		signature["subIndication"] shouldBe JsonNull
 		signature["errors"] shouldBe JsonArray(emptyList())
 		val certificate = signature.getValue("certificate").jsonObject
 		certificate["isQualified"] shouldBe JsonPrimitive(false)
 		certificate["chain"] shouldBe JsonArray(emptyList())
 		result.statusCode shouldBe 0
+	}
+
+	test("a date the validation could not find is null in the --json output and Unknown in the report") {
+		val input = tmpFile("undated.pdf")
+		val signature = sampleReport.signatures.single()
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.copy(
+			signatures = listOf(
+				signature.copy(
+					signatureTime = null,
+					certificate = signature.certificate.copy(validFrom = null, validTo = null),
+				),
+			),
+		).right()
+
+		val json = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath)).stdout
+		val text = Omnisign().test(listOf("validate", "-f", input.absolutePath)).stdout
+
+		val written = Json.parseToJsonElement(json).jsonObject.getValue("report").jsonObject
+			.getValue("signatures").jsonArray.single().jsonObject
+		written["signatureTime"] shouldBe JsonNull
+		written.getValue("certificate").jsonObject["validFrom"] shouldBe JsonNull
+		written.getValue("certificate").jsonObject["validTo"] shouldBe JsonNull
+		text.lines().filter { it.endsWith(" Unknown") }.map { it.substringBefore(':').trim() } shouldBe
+			listOf("Time", "Valid from", "Valid to")
 	}
 
 	test("validate --json writes every key of a failure, with null for the report and the error's empty parts") {

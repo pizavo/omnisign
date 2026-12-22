@@ -105,14 +105,20 @@ data class RevocationInfo(
  * the outcome: a revocation dated before [asOf] means the certificate was revoked by then, however
  * late the check that reports it, and an embedded good check says nothing about a time after it
  * stopped being current.
+ *
+ * An [asOf] of `null` stands for an unknown time, which is read against the certificate. Any
+ * revocation counts as [RevocationOutcome.Revoked], since nothing shows it came after the signature,
+ * and without one the outcome is [RevocationOutcome.Undetermined], since no good check can be shown
+ * to cover a time nobody knows. Neither [RevocationOutcome.RevokedLater] nor
+ * [RevocationOutcome.NotRevoked] ever comes of it.
  */
-fun List<RevocationInfo>.revocationOutcome(asOf: Instant): RevocationOutcome? {
+fun List<RevocationInfo>.revocationOutcome(asOf: Instant?): RevocationOutcome? {
     if (isEmpty()) return null
     val revocationDates = filter { it.revoked }.map { it.revocationDate }
     return when {
-        revocationDates.any { it == null || it <= asOf } -> RevocationOutcome.Revoked
+        revocationDates.any { it == null || asOf == null || it <= asOf } -> RevocationOutcome.Revoked
         revocationDates.isNotEmpty() -> RevocationOutcome.RevokedLater(revocationDates.filterNotNull().min())
-        any { it.vouchesForGoodStatusAt(asOf) } -> RevocationOutcome.NotRevoked
+        asOf != null && any { it.vouchesForGoodStatusAt(asOf) } -> RevocationOutcome.NotRevoked
         else -> RevocationOutcome.Undetermined
     }
 }
@@ -135,20 +141,28 @@ private fun RevocationInfo.vouchesForGoodStatusAt(asOf: Instant): Boolean {
  * One-line conclusion about the signing certificate's revocation status as of [asOf]
  * (best-signature-time), stating its [revocationOutcome]. Returns `null` when there is no
  * revocation data. The supporting details (method, source, responder, times) are presented as
- * structured fields per check, so this stays a bare statement of the outcome.
+ * structured fields per check, so this stays a bare statement of the outcome. When [asOf] is `null`
+ * the conclusion says that the time of the signature is unknown instead of naming a time.
  *
- * @param dateFormat Date style for [asOf] and for a later revocation date. A caller rendering into
- *   a surface that lets the user pick one — the desktop signature panel — must pass it, or this line
+ * @param dateFormat Date style for [asOf] and for a later revocation date. Every caller passes the
+ *   style the user chose, as the signature panel and the plain-text report do, or this line
  *   disagrees with every other date beside it; see [displayRows].
  * @param language BCP 47 tag of the UI language those dates are shown in, or `null` for English.
  */
 fun List<RevocationInfo>.revocationConclusion(
-    asOf: Instant,
+    asOf: Instant?,
     dateFormat: DateFormat = DateFormat.SYSTEM,
     language: String? = null,
 ): LocalizableText? {
     val outcome = revocationOutcome(asOf) ?: return null
-    val time = asOf.formatDateTime(dateFormat = dateFormat, language = language)
+    val time = asOf?.formatDateTime(dateFormat = dateFormat, language = language)
+        ?: return LocalizableText.of(
+            if (outcome == RevocationOutcome.Revoked) {
+                MessageKey.REVOCATION_CONCLUSION_REVOKED_TIME_UNKNOWN
+            } else {
+                MessageKey.REVOCATION_CONCLUSION_UNDETERMINED_TIME_UNKNOWN
+            },
+        )
     return when (outcome) {
         RevocationOutcome.Revoked -> LocalizableText.of(MessageKey.REVOCATION_CONCLUSION_REVOKED, time)
         is RevocationOutcome.RevokedLater -> LocalizableText.of(
@@ -169,10 +183,11 @@ fun List<RevocationInfo>.revocationConclusion(
  * right after its status, since that is why a good one does not settle the conclusion.
  *
  * Times are rendered here rather than handed back as instants, so [dateFormat] and [language] are
- * how a caller says which style to use. They default to [DateFormat.SYSTEM] in English for the
- * plain-text report, which has no user to ask; a surface that does let the user choose them — the
- * desktop signature panel, through `LocalAppDateFormat` and `LocalAppLocale` — must pass that
- * choice, or these rows are the only dates in the panel ignoring it.
+ * how a caller says which style to use. They default to [DateFormat.SYSTEM] in English. Every
+ * caller passes the style the user chose, or these rows are the only dates beside them ignoring it:
+ * the signature panel the date format and language of `LocalAppDateFormat` and `LocalAppLocale`,
+ * and the plain-text report the date format its own caller hands it, in English, the language of
+ * the rest of that report.
  *
  * @param dateFormat Date style for every time row.
  * @param language BCP 47 tag of the UI language every time row is shown in, or `null` for English.

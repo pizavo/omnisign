@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -28,12 +29,15 @@ import eu.europa.esig.dss.model.TimestampBinary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
+import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
+import eu.europa.esig.dss.simplereport.jaxb.XmlSignature
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.KeyStoreCertificateSource
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
+import eu.europa.esig.dss.validation.reports.Reports
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -43,6 +47,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
@@ -97,6 +102,9 @@ import java.util.Properties
  * anchors passes, one over a document changed afterwards fails, one without an anchor is
  * indeterminate, and a signature anchored at a CA the store trusts for timestamps only keeps the
  * document from being valid.
+ *
+ * A date DSS does not give, such as the validity of a signing certificate the signature does not carry,
+ * is unknown in the report rather than a made-up date.
  */
 class DssValidationRepositoryTest : FunSpec({
 
@@ -594,6 +602,49 @@ class DssValidationRepositoryTest : FunSpec({
 			ValidationIndication.TOTAL_FAILED
 		reportOf(storeRepository(storeWith()), timestamped).timestamps.single().indication shouldBe
 			ValidationIndication.INDETERMINATE
+	}
+
+	test("the validity of a signing certificate the signature does not carry is unknown, not a made-up date") {
+		val signature = reportOf(offlineRepository, pdfSignedWithoutCertificate()).signatures.single()
+
+		signature.certificate.chain.shouldBeEmpty()
+		signature.certificate.validFrom.shouldBeNull()
+		signature.certificate.validTo.shouldBeNull()
+		signature.indication shouldNotBe ValidationIndication.TOTAL_PASSED
+	}
+
+	/** DSS's own reports on [pdf], validated without a trust anchor or a network. */
+	fun dssReports(pdf: ByteArray): Reports = PDFDocumentValidator(InMemoryDocument(pdf)).apply {
+		setCertificateVerifier(offlineVerifier())
+		setPdfObjFactory(PdfBoxNativeObjectFactory())
+	}.validateDocument()
+
+	/** The report the repository makes of [reports]. */
+	fun converted(reports: Reports): ValidationReport = offlineRepository.convertReports(
+		reports = reports,
+		documentName = "document.pdf",
+		anchorTypes = emptyMap(),
+		trustSourcesOf = { emptyList() },
+		trustedByList = { false },
+	)
+
+	test("a signature's time that DSS does not give is unknown, not a made-up date") {
+		val reports = dssReports(signedPdf())
+		val inSimpleReport = reports.simpleReportJaxb.signatureOrTimestampOrEvidenceRecord
+			.filterIsInstance<XmlSignature>().single()
+
+		converted(reports).signatures.single().signatureTime shouldBe inSimpleReport.bestSignatureTime.toKotlinInstant()
+		inSimpleReport.bestSignatureTime = null
+		converted(reports).signatures.single().signatureTime.shouldBeNull()
+	}
+
+	test("a timestamp's production time that DSS does not give is unknown, not a made-up date") {
+		val reports = dssReports(timestampedPdf())
+		val inDiagnosticData = reports.diagnosticDataJaxb.usedTimestamps.single()
+
+		converted(reports).timestamps.single().productionTime shouldBe inDiagnosticData.productionTime.toKotlinInstant()
+		inDiagnosticData.productionTime = null
+		converted(reports).timestamps.single().productionTime.shouldBeNull()
 	}
 })
 

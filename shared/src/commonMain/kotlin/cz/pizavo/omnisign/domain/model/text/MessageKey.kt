@@ -502,6 +502,12 @@ enum class MessageKey {
 	/** Revocation conclusion: undetermined status as of a time (arg: time). */
 	REVOCATION_CONCLUSION_UNDETERMINED,
 
+	/** Revocation conclusion: the certificate was revoked, and the time of the signature is unknown. */
+	REVOCATION_CONCLUSION_REVOKED_TIME_UNKNOWN,
+
+	/** Revocation conclusion: undetermined status, because the time of the signature is unknown. */
+	REVOCATION_CONCLUSION_UNDETERMINED_TIME_UNKNOWN,
+
 	/** Trust tier label: qualified certificate on a QSCD. */
 	TRUST_TIER_QUALIFIED,
 
@@ -511,7 +517,7 @@ enum class MessageKey {
 	/** Trust tier label: not qualified, or qualification undetermined. */
 	TRUST_TIER_NOT_QUALIFIED,
 
-	/** Qualification info: the private key resides in a QSCD at issuance and signing time. */
+	/** Qualification info: the private key resides in a QSCD at the best-signature time. */
 	SIGNATURE_QSCD_RESIDENCE,
 
 	/** Sanitized warning: CRL/OCSP revocation data could not be retrieved (arg: affected-count phrase). */

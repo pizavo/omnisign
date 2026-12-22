@@ -25,6 +25,8 @@
 	<string name="revocation_conclusion_revoked_later">Podpisový certifikát nebol zrušený k %1$s; zrušený bol až neskôr, dňa %2$s.</string>
 	<string name="revocation_conclusion_not_revoked">Podpisový certifikát nebol zrušený k %1$s.</string>
 	<string name="revocation_conclusion_undetermined">Podpisový certifikát mal k %1$s neurčený stav zrušenia.</string>
+	<string name="revocation_conclusion_revoked_time_unknown">Podpisový certifikát bol zrušený a čas podpisu nie je známy.</string>
+	<string name="revocation_conclusion_undetermined_time_unknown">Podpisový certifikát mal neurčený stav zrušenia, pretože čas podpisu nie je známy.</string>
 	<string name="validation_indication_passed">PREŠLO</string>
 	<string name="validation_indication_failed">ZLYHALO</string>
 	<string name="validation_indication_indeterminate">NEURČITÉ</string>
@@ -44,7 +46,7 @@
 	<string name="trust_tier_qualified">Kvalifikovaný</string>
 	<string name="trust_tier_recognized">Uznaný</string>
 	<string name="trust_tier_not_qualified">Nekvalifikovaný</string>
-	<string name="signature_qscd_residence">Súkromný kľúč sa nachádza v QSCD v čase vydania aj v čase podpisu.</string>
+	<string name="signature_qscd_residence">Súkromný kľúč sa nachádza v QSCD v (najlepšom) čase podpisu.</string>
 	<string name="validation_signature_policy_untrusted">Podpis nie je podľa zásady dôveryhodný: jeho kotva dôvery je dôveryhodná len pre časové pečiatky, nie pre podpisovanie</string>
 	<string name="validation_timestamp_policy_untrusted">Časová pečiatka nie je podľa zásady dôveryhodná: jej kotva dôvery je dôveryhodná len ako certifikačná autorita, nie pre časové pečiatky</string>
 	<string name="validation_hash_disabled">Hašovací algoritmus %1$s je vo vašej konfigurácii zakázaný</string>

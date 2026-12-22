@@ -16,8 +16,10 @@ import kotlin.time.Instant
  * judged as of the best-signature-time from the dates the checks give: a revocation dated by then
  * means the certificate was revoked, one dated later means it was revoked only afterwards, and a
  * good check settles the status only when it was issued at or after that time or was still current
- * then, before its next update, both with a few minutes' leeway for responders' clocks. The full
- * check list (rendered elsewhere) is what carries method, source and time detail.
+ * then, before its next update, both with a few minutes' leeway for responders' clocks. A
+ * best-signature-time nobody knows is read against the certificate: a revocation of any date counts,
+ * and no good check settles the status. The full check list (rendered elsewhere) is what carries
+ * method, source and time detail.
  */
 class RevocationInfoTest : FunSpec({
 
@@ -197,6 +199,34 @@ class RevocationInfoTest : FunSpec({
 			revocation(status = "GOOD", thisUpdate = asOf + 5.minutes, accepted = true),
 			revocation(status = "REVOKED", revocationDate = revokedOn, accepted = false),
 		).revocationOutcome(asOf) shouldBe RevocationOutcome.RevokedLater(revokedOn)
+	}
+
+	test("an unknown best-signature-time lets no good check vouch for the certificate") {
+		val good = listOf(
+			revocation(status = "GOOD", accepted = true, thisUpdate = asOf, nextUpdate = asOf + 7.days),
+		)
+
+		good.revocationOutcome(null) shouldBe RevocationOutcome.Undetermined
+		good.revocationConclusion(null)!!.english() shouldBe "The signing certificate had an undetermined " +
+			"revocation status, because the time of the signature is unknown."
+	}
+
+	test("an unknown best-signature-time counts a revocation of any date against the certificate") {
+		listOf(null, asOf - 100.days, asOf + 100.days).forEach { date ->
+			val tokens = listOf(
+				revocation(status = "GOOD", accepted = true, thisUpdate = asOf),
+				revocation(status = "REVOKED", revocationDate = date),
+			)
+
+			tokens.revocationOutcome(null) shouldBe RevocationOutcome.Revoked
+			tokens.revocationConclusion(null)!!.english() shouldBe
+				"The signing certificate was revoked, and the time of the signature is unknown."
+		}
+	}
+
+	test("no revocation data yields no outcome and no conclusion for an unknown best-signature-time either") {
+		emptyList<RevocationInfo>().revocationOutcome(null).shouldBeNull()
+		emptyList<RevocationInfo>().revocationConclusion(null).shouldBeNull()
 	}
 
 	test("a check the validation did not accept says so right after its status, and no other check does") {

@@ -25,6 +25,8 @@
 	<string name="revocation_conclusion_revoked_later">The signing certificate was not revoked as of %1$s; it was revoked later, on %2$s.</string>
 	<string name="revocation_conclusion_not_revoked">The signing certificate was not revoked as of %1$s.</string>
 	<string name="revocation_conclusion_undetermined">The signing certificate had an undetermined revocation status as of %1$s.</string>
+	<string name="revocation_conclusion_revoked_time_unknown">The signing certificate was revoked, and the time of the signature is unknown.</string>
+	<string name="revocation_conclusion_undetermined_time_unknown">The signing certificate had an undetermined revocation status, because the time of the signature is unknown.</string>
 	<string name="validation_indication_passed">PASSED</string>
 	<string name="validation_indication_failed">FAILED</string>
 	<string name="validation_indication_indeterminate">INDETERMINATE</string>
@@ -44,7 +46,7 @@
 	<string name="trust_tier_qualified">Qualified</string>
 	<string name="trust_tier_recognized">Recognized</string>
 	<string name="trust_tier_not_qualified">Not qualified</string>
-	<string name="signature_qscd_residence">The private key resides in a QSCD at both issuance and signing time.</string>
+	<string name="signature_qscd_residence">The private key resides in a QSCD at (best) signing time.</string>
 	<string name="validation_signature_policy_untrusted">Signature distrusted by policy: its trust anchor is trusted for timestamping only, not for signing</string>
 	<string name="validation_timestamp_policy_untrusted">Timestamp distrusted by policy: its trust anchor is trusted as a certificate authority only, not for timestamping</string>
 	<string name="validation_hash_disabled">Hash algorithm %1$s is disabled in your configuration</string>

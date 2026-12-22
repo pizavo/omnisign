@@ -43,32 +43,23 @@ omnisign validate -f contract.pdf --profile university --validation-policy CUSTO
 
 ## Sample output
 
+Dates are written in the format set with
+[`config date-format`](../configuration/overview#config-date-format), here the default `SYSTEM`.
+
 ```
 OmniSign — Validation Report
 ════════════════════════════════════════
 Document:        thesis-signed.pdf
-Validation time: 2026-03-22T13:59:25Z
+Validation time: Sun, 22 March 2026, 14:59:25 (+01:00)
 Overall result:  VALID
 
 ── Signature 1 of 1 ──
   Indication:     TOTAL_PASSED
   Signed by:      John Doe
   Level:          PAdES-BASELINE-LTA
-  Time:           2026-03-21T20:43:08Z
+  Time:           Sat, 21 March 2026, 21:43:08 (+01:00)
   Hash algorithm: SHA512
   Encryption:     RSA
-
-  Certificate:
-    Subject:      CN=John Doe, O=Example University, C=CZ
-    Issuer:       CN=CA RSA 1, O=Example CA, C=GR
-    Serial:       73660465370300728244807694835464941913
-    Valid from:   2025-09-12
-    Valid to:     2027-09-12
-    Public key:   RSA
-    SHA-256:      9F:86:D0:81:88:4C:7D:65
-  Certificate chain:
-    Certificate Authority: CA RSA 1
-    Signing certificate: John Doe
   Errors:
     • Unable to build a certificate chain up to a trusted list!
   Warnings:
@@ -76,10 +67,22 @@ Overall result:  VALID
   Information:
     • The certificate is not qualified.
 
+  Certificate:
+    Subject:      CN=John Doe, O=Example University, C=CZ
+    Issuer:       CN=CA RSA 1, O=Example CA, C=GR
+    Serial:       73660465370300728244807694835464941913
+    Valid from:   Fri, 12 September 2025
+    Valid to:     Sun, 12 September 2027
+    Public key:   RSA
+    SHA-256:      9F:86:D0:81:88:4C:7D:65
+  Certificate chain:
+    Certificate Authority: CA RSA 1
+    Signing certificate: John Doe
+
 ── Document Timestamps ──
   1. Document timestamp
     Indication:      TOTAL_PASSED
-    Production time: 2026-03-21T20:43:09Z
+    Production time: Sat, 21 March 2026, 21:43:09 (+01:00)
     TSA:             CN=tsa.example.com, O=TSA Provider
     EU LOTL:         Yes
     Certificate chain:
@@ -87,8 +90,7 @@ Overall result:  VALID
       Timestamp certificate: tsa.example.com
 
 ── Trusted List Warnings ──
-  ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for
-    certificates from these sources may be incomplete.
+  ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for certificates from these sources may be incomplete.
 ```
 
 ## Understanding the output
@@ -181,9 +183,10 @@ The result is a thin envelope — `success`, the validation `report`, `rawReport
     "validationTime": "2026-03-28T12:00:00Z",
     "overallResult": "VALID",
     "overallTrustTier": null,
+    "overallEuLotlBacked": false,
     "signatures": [ "…" ],
     "timestamps": [ "…" ],
-    "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0 },
+    "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0, "policyUntrusted": 0 },
     "tlWarnings": []
   },
   "rawReportPath": null,
@@ -195,9 +198,23 @@ The `report` is the same shape the desktop and web clients produce, so a pipelin
 them identically. Every key of the envelope and of the report is always there: a list with nothing in
 it is `[]`, a flag that is off is `false`, and a value that does not apply is `null`.
 
+A date the validation could not find is `null` too: `validFrom` and `validTo` in a signature's
+`certificate` when the signature carries no signing certificate, a signature's `signatureTime`, and a
+timestamp's `productionTime`. Take such a date for unknown, never for a certificate that is still
+valid. The text report writes `Unknown` in its place.
+
 Each signature carries its signing-certificate `chain` — every entry with its parsed `details` and
 `trustedVia` trust sources — and its `revocations`; each signature and timestamp carries
-`euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`. A chain entry's
+`euLotlBacked` (mirroring the `EU LOTL` line) and its own certificate `chain`, and the report's
+`overallEuLotlBacked` is `true` when every signature's is.
+
+Each signature and timestamp also carries `policyUntrusted`, `true` when its trust anchor is a
+certificate of the [trust store](../configuration/trust) trusted only for the other role: a
+signature whose anchor was added with `--type TSA`, or a timestamp whose anchor was added with
+`--type CA`. Such a signature keeps the `indication` the validation gave it, and the summary counts
+it under that indication, but the `overallResult` is never `VALID` with it: a document whose
+signatures all passed is then `INDETERMINATE`. The summary's `policyUntrusted` counts these
+signatures, and the last of their `errors` gives the reason. A chain entry's
 `details` hold the text the full-certificate view shows, so a control character in a value the
 certificate holds appears there as a `\u` escape, as in the text report; every other string holds
 its value as it is. When the operation fails, `report` is null and `error` holds `message`,

@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
@@ -34,6 +35,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -456,6 +458,22 @@ class SignatureViewModelTest : FunSpec({
             json shouldContain "VALID"
             json shouldContain "\"signatures\""
             json shouldContain "Test Signer"
+        }
+    }
+
+    test("exportReport(TXT) writes its dates in the date format the user chose") {
+        runTest(testDispatcher) {
+            coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher)
+            vm.onDocumentChanged(samplePdfDoc("/path/to/file.pdf"))
+            vm.loadSignatures()
+            advanceUntilIdle()
+
+            val text = vm.exportReport(ReportExportFormat.TXT, DateFormat.ISO_8601).shouldNotBeNull()
+            text shouldContain "Validation time: 2026-03-27, "
+            text shouldNotContain "March"
+            vm.exportReport(ReportExportFormat.TXT).shouldNotBeNull() shouldContain "27 March 2026"
         }
     }
 

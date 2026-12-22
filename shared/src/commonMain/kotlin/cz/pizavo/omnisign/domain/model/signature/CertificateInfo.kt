@@ -9,8 +9,10 @@ import kotlin.time.Instant
  * @property subjectDN Distinguished name of the certificate subject.
  * @property issuerDN Distinguished name of the certificate issuer.
  * @property serialNumber Certificate serial number as a hex string.
- * @property validFrom Start of the certificate validity period.
- * @property validTo End of the certificate validity period.
+ * @property validFrom Start of the certificate validity period, or `null` when it is unknown, as it is
+ *   when the signature carries no signing certificate to read it from.
+ * @property validTo End of the certificate validity period, or `null` when it is unknown. Unknown does
+ *   not mean unlimited: a certificate whose dates are unknown must never be taken for a valid one.
  * @property keyUsages List of key usage extensions (e.g. "NON_REPUDIATION").
  * @property isQualified Whether the certificate is a qualified certificate under eIDAS.
  * @property publicKeyAlgorithm Algorithm of the public key (e.g. "RSA", "EC").
@@ -26,8 +28,8 @@ data class CertificateInfo(
     val subjectDN: String,
     val issuerDN: String,
     val serialNumber: String,
-    val validFrom: Instant,
-    val validTo: Instant,
+    val validFrom: Instant? = null,
+    val validTo: Instant? = null,
     val keyUsages: List<String> = emptyList(),
     val isQualified: Boolean = false,
     val publicKeyAlgorithm: String? = null,

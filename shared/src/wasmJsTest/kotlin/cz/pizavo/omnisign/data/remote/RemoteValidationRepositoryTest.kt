@@ -83,6 +83,32 @@ class RemoteValidationRepositoryTest : FunSpec({
 		result shouldBe report
 	}
 
+	test("reads the dates the server does not know, which it sends as null, as unknown") {
+		val undated = """{"signatureId":"sig-1","indication":"INDETERMINATE","signedBy":"Alice",""" +
+			""""signatureLevel":"PAdES-BASELINE-B","signatureTime":null,"certificate":{"subjectDN":"Alice",""" +
+			""""issuerDN":"Unknown","serialNumber":"Unknown","validFrom":null,"validTo":null},""" +
+			""""timestamps":[{"timestampId":"ts-1","type":"Signature timestamp","indication":"INDETERMINATE",""" +
+			""""productionTime":null}]}"""
+		val repository = RemoteValidationRepository(
+			mockApiClient {
+				respond(
+					content = """{"documentName":"undated.pdf","validationTime":"2026-03-01T00:00:00Z",""" +
+						""""overallResult":"INDETERMINATE","signatures":[$undated]}""",
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val signature = repository.validateDocument(
+			ValidationParameters(inputBytes = byteArrayOf(1), inputName = "undated.pdf"),
+		).shouldBeRight().signatures.single()
+
+		signature.signatureTime shouldBe null
+		signature.certificate.validFrom shouldBe null
+		signature.certificate.validTo shouldBe null
+		signature.timestamps.single().productionTime shouldBe null
+	}
+
 	test("omits the optional fields the caller did not set") {
 		var body = ""
 		val repository = RemoteValidationRepository(

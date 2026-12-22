@@ -83,6 +83,9 @@ for the signing certificate, a nested **Revocation check** section follows — s
 also has a nested **Signature timestamp** section (production time, qualification, and TSA), expanded
 by default.
 
+A date the validation could not find shows as **Unknown**. The validity window does so when the
+signature carries no signing certificate to read it from.
+
 A signature's header carries up to two emblems: the qualification [rosette](#trust-levels) first,
 then the [EU-LOTL emblem](#eu-lotl-membership). The two are independent — a signature can be on the
 EU LOTL without being qualified, and vice versa.
@@ -107,6 +110,11 @@ checks give rather than from any one check's status:
 - *"The signing certificate had an undetermined revocation status as of …"* otherwise: no accepted
   check says `GOOD`, or every accepted `GOOD` check was made before that time and either its next
   update had passed by then or it names none.
+
+When the best-signature-time itself is unknown, the conclusion is read against the certificate. Any
+revocation counts, whatever its date: *"The signing certificate was revoked, and the time of the
+signature is unknown."*, in red. Without one the status stays undetermined, because no `GOOD` check
+can be shown to cover a time nobody knows.
 
 The validation accepts a check when its signature verifies, its issuer is known and leads to a
 trusted certificate, it gives a known status, it covers the signing certificate, and the
@@ -213,9 +221,9 @@ goes on without such a list, so a signature whose trust rests on it can come out
 ## 4. Export a validation report
 
 Click the **download icon** <AppIcon name="download" label="Export report" /> in the panel header to open the export format menu.
-Each entry shows the format name, a description, and the file extension. Formats that
-require raw DSS report data are grayed out when the data is not available. Choosing a format asks
-where to save the report; if it cannot be written there, a notice says why.
+Each entry shows the format name and a description, both in the UI language, and the file extension.
+Formats that require raw DSS report data are grayed out when the data is not available. Choosing a
+format asks where to save the report; if it cannot be written there, a notice says why.
 
 ![Validation report export menu](/img/desktop/validation-export-menu.avif)
 
@@ -241,13 +249,20 @@ For `contract.pdf` the defaults are:
 | XML — Diagnostic Data        | `contract.diagnostic.xml` |
 | XML — ETSI Validation Report | `contract.etsi.xml`       |
 
-The Plain Text report renders each signature's embedded signature and archival timestamps inline,
-followed by a separate **Document Timestamps** block. Both the text and JSON reports record EU-LOTL
-membership: the text report as an `EU LOTL: Yes` line on every signature and timestamp that has it,
-the JSON report as `euLotlBacked`, `true` or `false`, on every one. In the Plain Text report, a line
-break or another control character in a value taken from the document or a certificate, such as the
-signer's name, is written as a `\u` escape too, so no value starts a line that reads like one of the
-report's own. After selecting a format, a save dialog lets you choose the output location.
+The Plain Text report renders each signature's signature timestamps inline, followed by a separate
+**Document Timestamps** block with the document and archival timestamps. Both the text and JSON
+reports record EU-LOTL membership: the text report as an `EU LOTL: Yes` line on every signature and
+timestamp that has it, the JSON report as `euLotlBacked`, `true` or `false`, on every one, and as
+`overallEuLotlBacked` for the whole document. The JSON report also marks with `policyUntrusted` a
+signature or timestamp whose trust anchor is a trusted certificate added for the other role only: a
+signature's anchor trusted for timestamps, or a timestamp's trusted as a CA. Its summary counts such
+signatures, which keep the document from being VALID. In the Plain Text report, a line break or another
+control character in a value taken from the document or a certificate, such as the signer's name,
+is written as a `\u` escape too, so no value starts a line that reads like one of the report's own.
+Its dates follow the **Date format** chosen in
+[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
+English, the language of the whole report; the JSON report writes ISO 8601 times. After selecting a
+format, a save dialog lets you choose the output location.
 
 ## Understanding results
 
@@ -267,13 +282,19 @@ the result badge:
   certificates); no rosette is shown.
 
 When a signature reaches the **Qualified (QSCD)** tier, the report also states it in words under the
-signature's **Qualification Information**: *"The private key resides in a QSCD at both issuance and
-signing time."* — the positive counterpart of the two *"…does not reside in a QSCD…"* warnings DSS
-raises when it does not.
+signature's **Qualification Information**: *"The private key resides in a QSCD at (best) signing
+time."* — the positive counterpart of the warning *"The private key does not reside in a QSCD at
+(best) signing time!"*, which never comes with this tier. The tier follows the QSCD status at that
+time alone, so a signature can still carry the warning *"The private key does not reside in a QSCD
+at issuance time!"*: the trusted list then says the key was not yet on a QSCD when the certificate
+was issued.
 
 :::info
 A signature can be cryptographically valid (PASSED) even when the certificate is not qualified.
-Qualification relates to eIDAS legal standing, not cryptographic strength.
+Qualification relates to eIDAS legal standing, not cryptographic strength. The other way round, a
+signature's rosette describes its certificate: a signature that failed validation, or whose
+validation was indeterminate, still shows the rosette of a qualified certificate. Only a signature
+that passed, whose **Qualification** reads *QESig*, is a qualified electronic signature.
 :::
 
 ### EU LOTL membership

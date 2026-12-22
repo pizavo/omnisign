@@ -375,6 +375,11 @@ internal object EnglishMessages {
 			"The signing certificate was not revoked as of %1\$s."
 		MessageKey.REVOCATION_CONCLUSION_UNDETERMINED ->
 			"The signing certificate had an undetermined revocation status as of %1\$s."
+		MessageKey.REVOCATION_CONCLUSION_REVOKED_TIME_UNKNOWN ->
+			"The signing certificate was revoked, and the time of the signature is unknown."
+		MessageKey.REVOCATION_CONCLUSION_UNDETERMINED_TIME_UNKNOWN ->
+			"The signing certificate had an undetermined revocation status, " +
+				"because the time of the signature is unknown."
 		MessageKey.TRUST_TIER_QUALIFIED ->
 			"Qualified"
 		MessageKey.TRUST_TIER_RECOGNIZED ->
@@ -382,7 +387,7 @@ internal object EnglishMessages {
 		MessageKey.TRUST_TIER_NOT_QUALIFIED ->
 			"Not qualified"
 		MessageKey.SIGNATURE_QSCD_RESIDENCE ->
-			"The private key resides in a QSCD at both issuance and signing time."
+			"The private key resides in a QSCD at (best) signing time."
 		MessageKey.WARNING_REVOCATION_NOT_FOUND ->
 			"Revocation data (CRL/OCSP) could not be retrieved for %1\$s. " +
 				"Long-term signature validity may be affected."
