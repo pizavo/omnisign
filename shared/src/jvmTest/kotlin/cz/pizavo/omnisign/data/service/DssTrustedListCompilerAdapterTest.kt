@@ -15,6 +15,8 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockk
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
@@ -26,7 +28,8 @@ import java.util.Date
 
 /**
  * Verifies that [DssTrustedListCompilerAdapter] returns a source DSS can load for the list it
- * wrote, and tells a draft the compiler rejects from a list it could not write.
+ * wrote, tells a draft the compiler rejects from a list it could not write, and returns a JVM error
+ * in the compiler rather than throwing it.
  */
 class DssTrustedListCompilerAdapterTest : FunSpec({
 
@@ -115,6 +118,18 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
 		compileFailureMentions(error) shouldBe 1
+	}
+
+	test("a JVM error in the compiler is an invalid configuration that names the list and the error") {
+		val compiler = mockk<TrustedListCompiler> {
+			every { compile(any()) } throws NoClassDefFoundError("javax/lang/model/SourceVersion")
+		}
+
+		val error = DssTrustedListCompilerAdapter(compiler).compile(draft("Corp", "corp.der")).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+		error.message shouldBe "Failed to compile trusted list 'Corp': " +
+			"java.lang.NoClassDefFoundError: javax/lang/model/SourceVersion"
 	}
 
 	test("a compiled list that cannot be written is a save failure") {

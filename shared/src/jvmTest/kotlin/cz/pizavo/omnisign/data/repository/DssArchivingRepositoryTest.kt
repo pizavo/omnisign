@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
@@ -357,9 +358,13 @@ class DssArchivingRepositoryTest : FunSpec({
 	 * A repository whose configuration is read by [config] and whose trust anchors are resolved by
 	 * [trustStore], the two suspending calls a cancellation of the calling coroutine is raised at.
 	 */
-	fun cancellableRepository(config: ConfigRepository, trustStore: TrustStore = FileTrustStore(tempdir().toPath())) =
+	fun cancellableRepository(
+		config: ConfigRepository,
+		trustStore: TrustStore = FileTrustStore(tempdir().toPath()),
+		factory: DssServiceFactory = dssServiceFactory,
+	) =
 		DssArchivingRepository(
-			config, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+			config, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
 			DocumentInputErrorDetector(), trustStore, mockk<RenewalCheckCache>(relaxed = true),
 			SignatureSpaceErrorDetector(), DssLogCapture(), TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 		)
@@ -407,6 +412,36 @@ class DssArchivingRepositoryTest : FunSpec({
 		shouldThrow<CancellationException> {
 			cancellableRepository(configRepository, cancelledTrustStore()).getDocumentTimestampInfo(pdf, resolved(null))
 		}
+	}
+
+	test("every operation returns a JVM error as its own failure, whose details name the error") {
+		val missingClass = NoClassDefFoundError("jdk/net/Sockets")
+		val factory = mockk<DssServiceFactory>(relaxed = true) {
+			every { buildPdfObjectFactory() } throws missingClass
+		}
+		val repository = cancellableRepository(configRepository, factory = factory)
+		val pdf = createPlainPdf("unlinked.pdf")
+		val config = resolved(null).copy(timestampServer = TimestampServerConfig(url = "http://tsa.invalid"))
+
+		val errors = listOf(
+			repository.extendDocument(
+				ArchivingParameters(
+					inputBytes = pdf.readBytes(),
+					inputName = pdf.name,
+					targetLevel = SignatureLevel.PADES_BASELINE_T,
+					resolvedConfig = config,
+				)
+			),
+			repository.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = config),
+			repository.getDocumentTimestampInfo(pdf.readBytes(), config),
+		).map { it.shouldBeLeft() }
+
+		val details = "java.lang.NoClassDefFoundError: jdk/net/Sockets"
+		errors shouldBe listOf(
+			ArchivingError.extensionFailed(details, missingClass),
+			ArchivingError.renewalCheckFailed(details, missingClass),
+			ArchivingError.timestampInspectFailed(details, missingClass),
+		)
 	}
 
 	val renewalThreshold = Instant.parse("2026-09-11T00:00:00Z")

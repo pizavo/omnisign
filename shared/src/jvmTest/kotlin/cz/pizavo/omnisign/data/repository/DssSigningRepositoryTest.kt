@@ -1217,4 +1217,40 @@ class DssSigningRepositoryTest : FunSpec({
 			repositoryOver(tokens).listCertificatesFromKeystore(tmpFile("cancelled-listing.p12").path, null)
 		}
 	}
+
+	test("every operation returns a JVM error as its own failure, whose details name the error") {
+		val missingClass = NoClassDefFoundError("jdk/net/Sockets")
+		val token = TokenInfo(id = "pkcs11-UNLINKED", name = "Card", type = TokenType.PKCS11, requiresPin = true)
+		val tokens = mockk<TokenService> {
+			coEvery { discoverTokens() } returns listOf(token).right() andThenThrows missingClass
+			coEvery { probeTokenPresent(token) } returns false
+			coEvery { loadCertificates(token, null) } throws missingClass
+			coEvery { requestPassword(any(), any()) } throws missingClass
+			coEvery { loadCertificatesSilent(any(), any()) } throws missingClass
+		}
+		val config = mockk<ConfigRepository> { coEvery { getCurrentConfig() } throws missingClass }
+		val repository = repositoryOver(tokens, config)
+		repository.listAvailableCertificates().shouldBeRight()
+		val pdf = tmpFile("unlinked.pdf")
+		val keystore = tmpFile("unlinked.p12").path
+
+		val errors = listOf(
+			repository.signDocument(
+				SigningParameters(inputBytes = pdf.readBytes(), inputName = pdf.name, addTimestamp = false)
+			),
+			repository.listAvailableCertificates(),
+			repository.unlockToken(token.id),
+			repository.loadCertificatesFromFile(keystore),
+			repository.listCertificatesFromKeystore(keystore, null),
+		).map { it.shouldBeLeft() }
+
+		val details = "java.lang.NoClassDefFoundError: jdk/net/Sockets"
+		errors shouldBe listOf(
+			SigningError.signingFailed(details, missingClass),
+			SigningError.listCertificatesFailed(details, missingClass),
+			SigningError.unlockTokenFailed(details, missingClass),
+			SigningError.loadCertificatesFromFileFailed(details, missingClass),
+			SigningError.listCertificatesFailed(details, missingClass),
+		)
+	}
 })

@@ -70,7 +70,7 @@ private val logger = KotlinLogging.logger {}
  *
  * A [CancellationException] is passed on rather than returned as an [ArchivingError]: cancelling
  * the coroutine an operation runs in, as stopping a renewal run or a request does, is no failure
- * of the document.
+ * of the document. A JVM [Error] is returned as an [ArchivingError] (see [loggedDetailsOf]).
  */
 class DssArchivingRepository(
 	private val configRepository: ConfigRepository,
@@ -207,6 +207,8 @@ class DssArchivingRepository(
 			} else {
 				ArchivingError.extensionFailed(details = e.message, cause = e).left()
 			}
+		} catch (e: Error) {
+			ArchivingError.extensionFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 	
@@ -294,6 +296,8 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			ArchivingError.renewalCheckFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			ArchivingError.renewalCheckFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 
@@ -763,6 +767,8 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			ArchivingError.timestampInspectFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			ArchivingError.timestampInspectFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 
