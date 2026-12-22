@@ -356,7 +356,7 @@ internal fun BasicFileAttributes.isWrittenInPlace(reparseTag: () -> Int?): Boole
  * Move [replacement] over [target], atomically where the file system supports that, and in one move that replaces
  * [target] otherwise.
  */
-private fun moveOver(replacement: Path, target: Path) {
+internal fun moveOver(replacement: Path, target: Path) {
 	try {
 		replacement.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 	} catch (_: AtomicMoveNotSupportedException) {

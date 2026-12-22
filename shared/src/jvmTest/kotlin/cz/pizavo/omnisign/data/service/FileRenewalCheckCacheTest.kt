@@ -1,14 +1,20 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.file.canMarkFiles
+import cz.pizavo.omnisign.data.file.isMarked
+import cz.pizavo.omnisign.data.file.mark
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.io.path.createFile
 import kotlin.io.path.div
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.writeText
 import kotlin.time.Instant
 
@@ -48,6 +54,23 @@ class FileRenewalCheckCacheTest : FunSpec({
 
 		cache.get(target.toString()).shouldBeNull()
 	}
+
+	test("each change puts a new file in place of the cache, which a kill cannot leave cut short")
+		.config(enabled = tempdir().toPath().canMarkFiles()) {
+			val dir = tempdir().toPath()
+			val cacheFile = dir / "cache.json"
+			val target = (dir / "doc.pdf").createFile()
+			val entry = RenewalCheckCacheEntry(1, 2, Instant.parse("2030-01-01T00:00:00Z"))
+			val cache = FileRenewalCheckCache(cacheFile)
+			cache.put(target.toString(), entry)
+			cacheFile.mark()
+
+			cache.put(target.toString(), entry.copy(sizeBytes = 3))
+
+			cacheFile.isMarked().shouldBeFalse()
+			FileRenewalCheckCache(cacheFile).get(target.toString()) shouldBe entry.copy(sizeBytes = 3)
+			dir.listDirectoryEntries() shouldContainExactlyInAnyOrder listOf(cacheFile, target)
+		}
 
 	test("an entry written before profiles were recorded loads as one that records none") {
 		val dir = tempdir().toPath()
