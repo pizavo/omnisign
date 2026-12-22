@@ -30,7 +30,8 @@ import kotlin.io.path.writeBytes
  * No test shows a toast or writes to the registry: each builds the process that
  * [WindowsNotificationService.notify] would start without starting it, or calls `notify` on a service that only
  * keeps that process and extracts its icon into a temporary directory, and on Windows runs either PowerShell's
- * parser on the script or [WindowsNotificationService.LOAD_TOAST_XML] alone.
+ * parser on the script or [WindowsNotificationService.LOAD_TOAST_XML] alone. The scenario and the button of a
+ * toast are in [WindowsToastTest], which starts no process at all.
  */
 class WindowsNotificationServiceTest : FunSpec({
 
@@ -99,18 +100,6 @@ class WindowsNotificationServiceTest : FunSpec({
 			"</binding></visual></toast>"
 	}
 
-	test("a critical toast takes the alarm scenario, and a low or normal one the default scenario") {
-		val scenarioOf = { urgency: NotificationUrgency ->
-			service.toastProcess(title, payload, urgency, null)
-				.environment()[WindowsNotificationService.TOAST_XML_VARIABLE].orEmpty()
-				.substringAfter("<toast scenario='").substringBefore("'")
-		}
-
-		scenarioOf(NotificationUrgency.CRITICAL) shouldBe "alarm"
-		scenarioOf(NotificationUrgency.NORMAL) shouldBe "default"
-		scenarioOf(NotificationUrgency.LOW) shouldBe "default"
-	}
-
 	test("the icon's path travels in the environment, which holds an empty one when there is no icon") {
 		service.toastProcess(title, payload, NotificationUrgency.NORMAL, iconPath)
 			.environment()[WindowsNotificationService.ICON_PATH_VARIABLE] shouldBe iconPath
@@ -135,7 +124,7 @@ class WindowsNotificationServiceTest : FunSpec({
 		val icon = directory.resolve("omnisign-toast-icon.png")
 		val xml = process.environment()[WindowsNotificationService.TOAST_XML_VARIABLE].orEmpty()
 		textsOf(xml) shouldContainExactly listOf(title, payload)
-		xml shouldContain "<toast scenario='alarm'>"
+		xml shouldContain "<toast scenario='reminder'>"
 		scriptOf(process) shouldBe WindowsNotificationService.SCRIPT
 		process.environment()[WindowsNotificationService.ICON_PATH_VARIABLE] shouldBe icon.absolutePathString()
 		val bundled = WindowsNotificationService::class.java.getResourceAsStream("/omnisign-toast-icon.png")
@@ -222,6 +211,7 @@ class WindowsNotificationServiceTest : FunSpec({
 				exitCode shouldBe 0
 				marker.exists() shouldBe false
 				textsOf(output) shouldContainExactly listOf(title, body)
+				Regex("arguments=['\"]dismiss['\"]").containsMatchIn(output) shouldBe true
 			}
 		}
 })

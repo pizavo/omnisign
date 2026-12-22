@@ -351,7 +351,8 @@ document that another program saves, moves or deletes while it is being renewed 
 program left it and reported as an error, and the next run checks it again, though a save that
 lands in the moment between that check and the write is still lost. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
-stay visible. (This is the same batch OmniSign runs when started with the `renew` argument.)
+stay visible; on Windows one that reports a problem stays on screen until you dismiss it. (This is
+the same batch OmniSign runs when started with the `renew` argument.)
 
 A save here stores the program the scheduler starts, and so does the
 [renewal job offer](signing.mdx#7-renewal-job-offer) when it sets the scheduler up. The CLI's
