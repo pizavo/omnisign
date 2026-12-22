@@ -3,9 +3,8 @@ package cz.pizavo.omnisign.commands.schedule
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.parameters.options.default
-import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import cz.pizavo.omnisign.cli.ScheduleInstallOptions
 import cz.pizavo.omnisign.cli.saveSchedulerRegistration
 import cz.pizavo.omnisign.cli.schedulerNotStoredWarning
 import cz.pizavo.omnisign.data.service.OsSchedulerService
@@ -20,7 +19,9 @@ import org.koin.core.component.inject
  *
  * The CLI executable path is resolved automatically from the current process.  When the
  * process was launched via `java -jar`, the path cannot be determined unambiguously and
- * `--cli-path` must be supplied explicitly.
+ * `--cli-path` must be supplied explicitly.  An option whose value would make a job that fails, such
+ * as an hour of 24 or a program that does not exist, is refused before anything is registered or
+ * stored, and a relative path is made absolute ([ScheduleInstallOptions]).
  *
  * Once the job is registered, the program, run time and log file it was registered with are stored
  * in the configuration the desktop app shares ([saveSchedulerRegistration]), as a save in the
@@ -41,31 +42,13 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 	private val selfExecutableResolver: SelfExecutableResolver by inject()
 	private val configRepository: ConfigRepository by inject()
 
-	private val cliPath by option(
-		"--cli-path",
-		help = "Absolute path to the omnisign binary. Auto-detected when omitted (may fail for java -jar invocations)."
-	)
-	
-	private val hour by option(
-		"--hour",
-		help = "Hour of day (0-23) at which the daily job runs. Default: 2"
-	).int().default(2)
-	
-	private val minute by option(
-		"--minute",
-		help = "Minute (0-59) at which the daily job runs. Default: 0"
-	).int().default(0)
-	
-	private val logFile by option(
-		"--log-file",
-		help = "Absolute path to an append-only log file for renewal run output."
-	)
-	
+	private val options by ScheduleInstallOptions()
+
 	override fun help(context: Context): String =
 		"Register the daily automatic re-timestamping job with the OS scheduler"
 	
 	override fun run(): Unit = runBlocking {
-		val resolvedCliPath = cliPath ?: selfExecutableResolver.resolve()
+		val resolvedCliPath = options.cliPath ?: selfExecutableResolver.resolve()
 		if (resolvedCliPath == null) {
 			echo(
 				"❌ Could not auto-detect the CLI executable path.\n" +
@@ -78,20 +61,25 @@ class ScheduleInstall : CliktCommand(name = "install"), KoinComponent {
 		try {
 			scheduler.install(
 				cliExecutablePath = resolvedCliPath,
-				runAtHour = hour,
-				runAtMinute = minute,
-				logFilePath = logFile,
+				runAtHour = options.hour,
+				runAtMinute = options.minute,
+				logFilePath = options.logFile,
 			)
 		} catch (e: Exception) {
 			echo(e.message ?: "Failed to install the renewal scheduler.", err = true)
 			throw ProgramResult(1)
 		}
-		val stored = configRepository.saveSchedulerRegistration(resolvedCliPath, hour, minute, logFile)
+		val stored = configRepository.saveSchedulerRegistration(
+			cliExecutablePath = resolvedCliPath,
+			runAtHour = options.hour,
+			runAtMinute = options.minute,
+			logFilePath = options.logFile,
+		)
 
 		echo("✅ Daily renewal job installed.")
 		echo("   Binary : $resolvedCliPath")
-		echo("   Time   : %02d:%02d".format(hour, minute))
-		logFile?.let { echo("   Log    : $it") }
+		echo("   Time   : %02d:%02d".format(options.hour, options.minute))
+		options.logFile?.let { echo("   Log    : $it") }
 		stored.onLeft { echo(schedulerNotStoredWarning(it), err = true) }
 		if (scheduler.needsLingering()) echo(LINGERING_WARNING, err = true)
 	}
