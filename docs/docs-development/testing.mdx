@@ -28,6 +28,11 @@ in `src/jvmTest` and `src/test` respectively, plus `src/commonTest` for the plat
 the coding conventions. [How the conventions are checked](conventions.mdx#how-the-conventions-are-checked)
 explains what it looks for and what to do when it fails.
 
+The suites of `shared`, `cli` and `composeApp` run on the JDK modules that the packaged apps bundle,
+not on the whole JDK, so code that needs another module fails in a spec as it would in the installed
+app. [The bundled Java runtime](building.mdx#the-bundled-java-runtime) tells where the modules are
+listed.
+
 ### The browser suites
 
 The two `wasmJsBrowserTest` tasks cover the web target, and they are the only suites that do not run

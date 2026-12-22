@@ -73,7 +73,7 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  *
  * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
  * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
- * of the operation.
+ * of the operation. A JVM [Error] is returned as a [SigningError] (see [loggedDetailsOf]).
  */
 class DssSigningRepository(
 	private val tokenService: TokenService,
@@ -295,6 +295,8 @@ class DssSigningRepository(
 			} else {
 				SigningError.signingFailed(details = e.message, cause = e).left()
 			}
+		} catch (e: Error) {
+			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 
@@ -366,6 +368,8 @@ class DssSigningRepository(
 			throw e
 		} catch (e: Exception) {
 			SigningError.listCertificatesFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			SigningError.listCertificatesFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 	
@@ -534,6 +538,8 @@ class DssSigningRepository(
 			throw e
 		} catch (e: Exception) {
 			SigningError.unlockTokenFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			SigningError.unlockTokenFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 	
@@ -551,6 +557,8 @@ class DssSigningRepository(
 			throw e
 		} catch (e: Exception) {
 			SigningError.loadCertificatesFromFileFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			SigningError.loadCertificatesFromFileFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 
@@ -567,6 +575,8 @@ class DssSigningRepository(
 			throw e
 		} catch (e: Exception) {
 			SigningError.listCertificatesFailed(details = e.message, cause = e).left()
+		} catch (e: Error) {
+			SigningError.listCertificatesFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
 

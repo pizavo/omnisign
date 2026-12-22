@@ -189,6 +189,18 @@ class DssValidationRepositoryTest : FunSpec({
 		).shouldBeLeft().shouldBeInstanceOf<ValidationError.ValidationFailed>()
 	}
 
+	test("validateDocument returns a JVM error as ValidationFailed, whose details name the error") {
+		val missingClass = NoClassDefFoundError("jdk/net/Sockets")
+		val factory = mockk<DssServiceFactory> {
+			every { buildValidationCertificateVerifier(any(), any(), any()) } throws missingClass
+		}
+
+		DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+			.validateDocument(ValidationParameters(inputBytes = ByteArray(0), inputName = "unlinked.pdf"))
+			.shouldBeLeft() shouldBe
+			ValidationError.validationFailed("java.lang.NoClassDefFoundError: jdk/net/Sockets", missingClass)
+	}
+
 	fun unsignedPdf(name: String): File = tmpFile(name).also { file ->
 		PDDocument().use { document ->
 			document.addPage(PDPage())

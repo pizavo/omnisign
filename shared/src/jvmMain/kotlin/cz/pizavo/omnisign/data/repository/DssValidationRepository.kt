@@ -154,8 +154,20 @@ class DssValidationRepository(
 	 * A custom validation policy that cannot be used, because no file is set for it or its file is
 	 * missing, unreadable or not a validation policy, gives a [ValidationError.InvalidPolicy] before
 	 * the document is read, instead of a report made under the default policy.
+	 *
+	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
-	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> {
+	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
+		try {
+			validate(parameters)
+		} catch (e: Error) {
+			ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+		}
+
+	/**
+	 * Do what [validateDocument] describes, except that a JVM [Error] is thrown.
+	 */
+	private suspend fun validate(parameters: ValidationParameters): OperationResult<ValidationReport> {
 		val policy = resolveValidationPolicy(parameters.resolvedConfig, parameters.customPolicyPath)
 			.getOrElse { return it.left() }
 		return Either.catch {

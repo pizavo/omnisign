@@ -600,6 +600,15 @@ val windowsUpgradeUuid = "8dd0e055-1fb3-4664-90a4-d39e502930f3"
 val macosInstallDir = "/Applications/omnisign-cli"
 
 /**
+ * Adds `extra["packagedRuntimeModules"]`, the JDK modules of the packaged Java runtime, limits the specs to them, and
+ * adds the `checkRuntimeModules` task, which finds a missing one; see `gradle/runtime-modules.gradle.kts`.
+ */
+apply(from = rootDir.resolve("gradle/runtime-modules.gradle.kts"))
+
+@Suppress("UNCHECKED_CAST")
+val packagedRuntimeModules = extra["packagedRuntimeModules"] as List<String>
+
+/**
  * Common jpackage arguments shared by every package type.
  *
  * `--vendor` matches the desktop app's, since every package format surfaces it as the publisher: the
@@ -613,7 +622,7 @@ val commonJpackageArgsList: List<String> = listOf(
 	"--description", "Multiplatform digital signature verification, signing and re-timestamping tool",
 	"--copyright", "Copyright (C) 2026 Pizavo",
 	"--main-class", "cz.pizavo.omnisign.CliKt",
-	"--add-modules", "java.logging,java.naming,java.desktop,java.management,java.smartcardio,java.sql,java.xml.crypto,jdk.crypto.cryptoki,jdk.unsupported",
+	"--add-modules", packagedRuntimeModules.joinToString(","),
 	"--java-options", "--enable-native-access=ALL-UNNAMED",
 	"--java-options", "--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
 )
@@ -623,14 +632,6 @@ val installerOnlyArgsList: List<String> = listOf(
 	"--license-file", installerLicenseFile.absolutePath,
 	"--about-url", "https://pizavo.github.io/omnisign/cli/",
 )
-
-/**
- * Arguments every Linux package type adds: the `jdk.security.auth` module, whose
- * `com.sun.security.auth.module.UnixSystem` dbus-java needs to log in to the session bus with the
- * user's id (D-Bus `EXTERNAL` authentication). Without it no Secret Service keyring is reachable,
- * and the CLI behaves as if none were running. The desktop app adds the same module on Linux.
- */
-val linuxJpackageArgsList: List<String> = listOf("--add-modules", "jdk.security.auth")
 
 
 /**
@@ -692,7 +693,6 @@ registerJPackageTask(
 	extraArgsList = listOf(
 		"--resource-dir", "$jpackageResourcesDir/win",
 		"--win-console",
-		"--add-modules", "jdk.crypto.mscapi",
 		"--java-options", "--add-modules=jdk.crypto.mscapi",
 	),
 	resourceDirPath = "$jpackageResourcesDir/win",
@@ -712,7 +712,6 @@ registerJPackageTask(
 		"--win-update-url", "https://github.com/pizavo/omnisign/releases",
 		"--install-dir", windowsInstallSubdir,
 		"--win-upgrade-uuid", windowsUpgradeUuid,
-		"--add-modules", "jdk.crypto.mscapi",
 		"--java-options", "--add-modules=jdk.crypto.mscapi",
 	),
 	resourceDirPath = "$jpackageResourcesDir/win",
@@ -724,7 +723,7 @@ registerJPackageTask(
 	description = "Packages the CLI as a Debian/Ubuntu .deb package with a /usr/bin/omnisign symlink.",
 	type = "deb",
 	destSubdir = "linux-deb",
-	extraArgsList = linuxJpackageArgsList + listOf(
+	extraArgsList = listOf(
 		"--linux-app-category", "utils",
 		"--linux-deb-maintainer", "pizavo@gmail.com",
 		"--linux-package-name", "omnisign-cli",
@@ -736,7 +735,7 @@ registerJPackageTask(
 	description = "Packages the CLI as a Red Hat/Fedora .rpm package with a /usr/bin/omnisign symlink.",
 	type = "rpm",
 	destSubdir = "linux-rpm",
-	extraArgsList = linuxJpackageArgsList + listOf(
+	extraArgsList = listOf(
 		"--resource-dir", "$jpackageResourcesDir/linux-rpm",
 		"--linux-app-category", "utils",
 		"--linux-rpm-license-type", "AGPL-3.0-or-later",
@@ -752,7 +751,7 @@ registerJPackageTask(
 		"Packages the CLI as a portable Linux app-image directory (for Arch and other non-DEB/RPM distributions).",
 	type = "app-image",
 	destSubdir = "linux-image",
-	extraArgsList = linuxJpackageArgsList,
+	extraArgsList = emptyList(),
 )
 
 registerJPackageTask(

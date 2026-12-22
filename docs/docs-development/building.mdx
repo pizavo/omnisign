@@ -193,6 +193,35 @@ which is what the Windows and macOS release jobs use.
 Deployment guidance for the two server-side artifacts lives with its audience:
 [Server → Deployment](/server/deployment) and [Web → Deployment](/web/deployment).
 
+### The bundled Java runtime
+
+The CLI and desktop packages bring a Java runtime of their own, so that nobody has to install Java. It
+holds only the JDK modules that `packagedRuntimeModules` in `gradle/runtime-modules.gradle.kts` lists,
+with those they require. A class from any other module is missing in the installed app: the code that
+needs it fails with a `NoClassDefFoundError`, although it works under `:cli:run` and `:composeApp:run`,
+which use the whole JDK. A library upgrade is enough to cause that. HttpClient 5.6 began to use
+`jdk.net`, which the packages then lacked, and no HTTP request worked in desktop 1.16.0 and CLI 1.22.0.
+
+The modules have to be named, because the apps run from the classpath, and nothing there tells the
+packaging tools which modules it needs. Without a list, jpackage leaves out the security providers for
+smart cards and the Windows certificate store, and Compose all but four modules. Bundling every module
+would work, but it would add about 30 MB to a CLI download and 170 MB to a desktop one, because the
+JetBrains Runtime includes a Chromium browser.
+
+After adding or upgrading a dependency, look for a missing module:
+
+```bash
+./gradlew :cli:checkRuntimeModules :composeApp:checkRuntimeModules
+```
+
+The task reads every class on the runtime classpath and names those that refer to a module the list
+lacks. Add that module to the list. `./gradlew build` and CI run the task too.
+
+A module whose classes are only ever loaded by name escapes the task. Security providers are loaded that
+way: `jdk.crypto.cryptoki` for PKCS#11 tokens and `jdk.crypto.mscapi` for the Windows certificate store.
+`PackagedRuntimeModulesTest` in `shared` fails when the list lacks such a module, because the specs
+[run on the same modules](testing.mdx#running-the-tests). Add a test there for any other one.
+
 ## The Wasm npm lockfile
 
 The web target has npm dependencies — currently just `mupdf` — and their lockfile is committed under

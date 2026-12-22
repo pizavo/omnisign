@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.service
 import arrow.core.flatMap
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.repository.loggedDetailsOf
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -19,6 +20,7 @@ import kotlin.io.path.writeText
  * calling code never needs to handle raw exceptions. A draft the compiler rejects is a
  * [ConfigurationError.InvalidConfiguration] carrying the compiler's own message, which already
  * names the list; only a compiled list that cannot be written is a [ConfigurationError.SaveFailed].
+ * A JVM [Error] in the compiler is a [ConfigurationError.InvalidConfiguration] too (see [loggedDetailsOf]).
  *
  * @param compiler The JAXB-backed trusted list compiler.
  */
@@ -33,6 +35,11 @@ class DssTrustedListCompilerAdapter(
 		} catch (e: Exception) {
 			ConfigurationError.InvalidConfiguration(
 				LocalizableText.Literal(e.message ?: "Failed to compile trusted list '${draft.name}'"),
+				cause = e,
+			).left()
+		} catch (e: Error) {
+			ConfigurationError.InvalidConfiguration(
+				LocalizableText.Literal("Failed to compile trusted list '${draft.name}': ${loggedDetailsOf(e)}"),
 				cause = e,
 			).left()
 		}

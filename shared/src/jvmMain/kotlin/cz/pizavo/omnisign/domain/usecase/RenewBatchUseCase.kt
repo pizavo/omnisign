@@ -193,11 +193,12 @@ private val logger = KotlinLogging.logger {}
  * failure breaker passes over.
  *
  * No single document can end the run. Expected failures are already values rather than throws, and
- * the per-document step adds a `Throwable` guard on top, because the blanket `catch (e: Exception)`
- * blocks in the DSS layer do not cover a JVM `Error`; DSS holds whole documents in memory, so an
- * oversized PDF can raise one. Unguarded, that would abort the remaining jobs and skip the run record,
- * leaving the scheduler looking healthy. Continuing after an `OutOfMemoryError` is only partly sound,
- * since the heap may stay degraded — the gain is that later failures are reported rather than silent.
+ * the per-document step adds a `Throwable` guard on top, for whatever is thrown outside the DSS
+ * layer, which returns even a JVM `Error` as a value. Whole documents are held in memory, so reading
+ * or writing an oversized PDF can raise one. Unguarded, that would abort the remaining jobs and skip
+ * the run record, leaving the scheduler looking healthy. Continuing after an `OutOfMemoryError` is
+ * only partly sound, since the heap may stay degraded — the gain is that later failures are reported
+ * rather than silent.
  * A [CancellationException] is re-thrown, since cancelling a run is not a document-level failure.
  *
  * This use case encapsulates the core batch logic shared by the CLI `renew`

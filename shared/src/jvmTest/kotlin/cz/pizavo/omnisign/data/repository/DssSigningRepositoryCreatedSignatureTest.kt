@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -28,6 +29,7 @@ import eu.europa.esig.dss.service.http.commons.TimestampDataLoader
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
+import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -37,6 +39,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -57,7 +60,8 @@ import java.security.cert.X509Certificate
  * report lists it, even when the document already carries a signature at a lower level. Also
  * verifies that [readCreatedSignature] parses with the PDF object factory it is given, what it gives
  * for a document without a signature or one it cannot parse, and what signing reports when the
- * signature cannot be read back.
+ * signature cannot be read back. A class that turns out to be missing while the timestamp is requested
+ * fails signing with an error that names the class, and is not blamed on the timestamp server.
  *
  * The committed end-to-end signer signs, opened from its PKCS#12 file, and the timestamps come from
  * a timestamp authority on the loopback interface, so nothing reaches the network.
@@ -84,8 +88,8 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 	)
 	val signerAlias = pkcs11CertAlias(signerCertificate, token)
 
-	/** A repository whose only token is the end-to-end signer's file and whose TSA is [tsa]. */
-	fun repository(): DssSigningRepository {
+	/** A repository whose only token is the end-to-end signer's file and which reaches [tsa] through [loader]. */
+	fun repository(loader: TimestampDataLoader = TimestampDataLoader()): DssSigningRepository {
 		val entry = CertificateEntry(
 			alias = signerAlias,
 			subjectDN = signerCertificate.subjectX500Principal.name,
@@ -119,7 +123,7 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 			CertificateVerifierResult(CommonCertificateVerifier())
 		}
 		every { dssServiceFactory.buildTspSource(any()) } answers {
-			OnlineTSPSource(firstArg<TimestampServerConfig>().url).apply { setDataLoader(TimestampDataLoader()) }
+			OnlineTSPSource(firstArg<TimestampServerConfig>().url).apply { setDataLoader(loader) }
 		}
 
 		return DssSigningRepository(
@@ -180,6 +184,17 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 		cosigned.signatureId shouldBe (ids - earlier.signatureId).single()
 		readCreatedSignature(cosigned.outputBytes, CommonCertificateVerifier(), PdfBoxNativeObjectFactory()) shouldBe
 			CreatedSignature(cosigned.signatureId, SignatureLevel.PADES_BASELINE_T)
+	}
+
+	test("a class missing while the timestamp is requested fails signing by its name, not as the server's fault") {
+		val loader = object : TimestampDataLoader() {
+			override fun post(url: String, content: ByteArray): ByteArray = throw NoClassDefFoundError("jdk/net/Sockets")
+		}
+
+		val error = repository(loader).sign(SignatureLevel.PADES_BASELINE_T).shouldBeLeft()
+
+		error.shouldBeInstanceOf<SigningError.SigningFailed>()
+		error.details shouldBe "java.lang.NoClassDefFoundError: jdk/net/Sockets"
 	}
 
 	test("signing reports the level and the identifier read back out of the document, not the level asked for") {

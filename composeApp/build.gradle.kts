@@ -327,6 +327,19 @@ val rpmLicenseType = "AGPL-3.0-or-later"
  */
 val windowsInstallDir = "Programs/OmniSign"
 
+/**
+ * Adds `extra["packagedRuntimeModules"]`, the JDK modules of the packaged Java runtime, limits the specs to them, and
+ * adds the `checkRuntimeModules` task, which finds a missing one; see `gradle/runtime-modules.gradle.kts`.
+ */
+apply(from = rootDir.resolve("gradle/runtime-modules.gradle.kts"))
+
+/**
+ * The modules that script lists. The package also keeps `java.net.http`, which it carried before it shared the list with
+ * the CLI, though nothing on its classpath refers to that module.
+ */
+@Suppress("UNCHECKED_CAST")
+val packagedRuntimeModules = extra["packagedRuntimeModules"] as List<String>
+
 compose.desktop {
 	application {
 		mainClass = "cz.pizavo.omnisign.MainKt"
@@ -340,27 +353,8 @@ compose.desktop {
 		}
 
 		nativeDistributions {
-			modules(
-				"java.instrument",
-				"java.management",
-				"java.naming",
-				"java.net.http",
-				"java.smartcardio",
-				"java.sql",
-				"java.xml",
-				"java.xml.crypto",
-				"jdk.crypto.cryptoki",
-				"jdk.unsupported",
-			)
-			
-			if (org.gradle.internal.os.OperatingSystem.current().isWindows) {
-				modules("jdk.crypto.mscapi")
-			}
+			modules(*packagedRuntimeModules.toTypedArray(), "java.net.http")
 
-			if (org.gradle.internal.os.OperatingSystem.current().isLinux) {
-				modules("jdk.security.auth")
-			}
-			
 			targetFormats(
 				TargetFormat.Msi,
 				TargetFormat.Exe,

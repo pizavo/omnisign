@@ -32,6 +32,11 @@ Exceptions remain appropriate for genuinely exceptional conditions: a bug, a bro
 third-party library throwing at us. When DSS throws, catch it at the repository boundary and map it
 into the domain's error vocabulary.
 
+Catch a JVM `Error` there too, such as the `NoClassDefFoundError` of a class that
+[the bundled Java runtime](building.mdx#the-bundled-java-runtime) lacks. Give it a `catch (e: Error)` of
+its own, which takes the details from `loggedDetailsOf(e)`. Thrown, it would end only the coroutine the
+operation runs in, and a dialog waiting for the result would wait forever.
+
 ## Dependency injection is Koin, exclusively
 
 Register every service, repository, use case, factory, and helper as a Koin definition. Common use
