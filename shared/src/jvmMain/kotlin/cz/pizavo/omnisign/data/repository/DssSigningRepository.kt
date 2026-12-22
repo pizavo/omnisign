@@ -496,11 +496,12 @@ class DssSigningRepository(
 				login()
 			} catch (e: Exception) {
 				if (!e.isPinRejection()) throw e
-				refuseStoredPin(token, slot, pin)
+				refuseStoredPin(token, slot, pin, e)
 				return@withLock null
 			}
-			if (refusalIn(result)?.isPinRejection() == true) {
-				refuseStoredPin(token, slot, pin)
+			val refusal = refusalIn(result)
+			if (refusal?.isPinRejection() == true) {
+				refuseStoredPin(token, slot, pin, refusal)
 				return@withLock null
 			}
 			refusedStoredPins.remove(slot)
@@ -512,13 +513,20 @@ class DssSigningRepository(
 	 * Remember that [slot] of [token] refused [pin], the PIN stored for [token], and say so in the
 	 * log, the only place an operator of a signing server learns that the stored PIN has stopped
 	 * working.
+	 *
+	 * Nobody is told of [refusal], the exception the login failed with, as the PIN is asked for instead.
+	 * A JVM [Error] the token then failed to close with, which [refusal] holds as a suppressed exception,
+	 * is therefore logged here, with its stack trace.
 	 */
-	private fun refuseStoredPin(token: TokenInfo, slot: StoredPinSlot, pin: String) {
+	private fun refuseStoredPin(token: TokenInfo, slot: StoredPinSlot, pin: String, refusal: Throwable) {
 		refusedStoredPins[slot] = Sensitive(pin)
 		logger.warn {
 			"Token '${token.name}'${slot.slotId?.let { " (slot $it)" } ?: ""} refused the PIN stored " +
 				"for it in the keychain under service '$TOKEN_CREDENTIAL_SERVICE', account '${token.id}'. " +
 				"OmniSign will not submit that PIN to it again until the stored PIN changes or OmniSign restarts."
+		}
+		refusal.suppressedExceptions.filterIsInstance<Error>().forEach { error ->
+			logger.warn(error) { "A JVM error stopped token '${token.name}' from closing; it may stay logged in" }
 		}
 	}
 
@@ -868,6 +876,10 @@ class DssSigningRepository(
 	 * refuses [password], or ends with a JVM [Error]. Each of these closes goes through
 	 * [closeTransient], so that a PKCS#11 token's session kept in the [sessionCache] is dropped with it.
 	 *
+	 * When the token fails to close as well after its keys could not be read, that failure is added to
+	 * the first as a suppressed exception. Thrown in its place, it would hide that the token refused
+	 * [password], and [loginWithStoredPin] would submit a stored PIN again with the next signature.
+	 *
 	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
 	 *   the token failed to open with.
 	 */
@@ -884,7 +896,7 @@ class DssSigningRepository(
 		val key = try {
 			selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
 		} catch (e: Throwable) {
-			closeTransient(dssToken, pkcs11TokenId)
+			runCatching { closeTransient(dssToken, pkcs11TokenId) }.exceptionOrNull()?.let(e::addSuppressed)
 			throw e
 		}
 		if (key == null) {
