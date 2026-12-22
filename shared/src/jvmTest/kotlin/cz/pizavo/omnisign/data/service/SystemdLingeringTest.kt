@@ -57,6 +57,6 @@ class SystemdLingeringTest : FunSpec({
 
 	test("Task Scheduler and launchd have no lingering to ask for") {
 		WindowsTaskSchedulerService().needsLingering().shouldBeFalse()
-		LaunchdSchedulerService().needsLingering().shouldBeFalse()
+		LaunchdSchedulerService(FakeCommands()).needsLingering().shouldBeFalse()
 	}
 })

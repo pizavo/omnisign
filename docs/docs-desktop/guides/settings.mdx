@@ -315,7 +315,9 @@ The scheduler uses **Task Scheduler** on Windows, **systemd user timers** on Lin
 **launchd** on macOS. A run missed while the computer was off or asleep is made up once, as soon
 as the computer is next available, rather than skipped until the next day. launchd makes up only
 a run missed while the Mac slept, so on macOS the renewal also runs each time you log in, which
-makes up one missed while the Mac was off, and each time a save installs the scheduler. On
+makes up one missed while the Mac was off, and once when a save sets the scheduler up or changes its
+executable path, run time or log file. Changing one of those stops a renewal that is in progress, and
+the one that starts at once takes its place; any other save leaves a renewal in progress alone. On
 Windows the renewal also starts while a laptop runs on battery, and a run goes on when you unplug
 it. (On Linux a systemd user instance is required; where none exists — containers, some WSL setups —
 OmniSign instead prints the command to schedule renewal with another tool.) The current
