@@ -140,9 +140,10 @@ once it has gone unused for five minutes, on card removal, when a fresh unlock r
 Koin stops, through the `onClose` of its definition in `jvmRepositoryModule` — never by a `use`
 block. Every app stops Koin as it ends: the server as it stops, the CLI however its command ends
 (`runWithoutExit` keeps Clikt from ending the process first), and the desktop app once its window
-has closed (`exitDesktopApp`, after `application(exitProcessOnExit = false)`). Closing the cache
-closes each token on a thread of its own, so that one that hangs leaves no other logged in, and waits
-for all of them five seconds at most. A signature borrows the session (`borrow`)
+has closed (`exitDesktopApp`, after `application(exitProcessOnExit = false)`). Every
+session is closed on a thread of its own (`startClosing`), so that a token that hangs leaves no
+other logged in, and closing the cache waits for all of these threads five seconds at most, also for
+those another call or an idle countdown has started. A signature borrows the session (`borrow`)
 and hands it back (`release`) in a `finally`, so that it is not closed while in use. One PIN-pad
 login therefore serves the signatures that follow it within that time. Closing any connection to a
 token logs it out for the whole process, so each close the cache learns of (`invalidate`, which a
@@ -150,8 +151,8 @@ connection opened for one signature or one listing reports once it has closed, `
 and the idle countdown) moves the token's `generation` on. An unlock reads the generation before
 it logs in and passes it to `put`, which closes rather than keeps a session whose token was
 logged out meanwhile. A session stored between such a close and its count is dropped with the count
-(`dropSessions`), so that none stays in the cache logged out.
-A session handed over once the cache is closed, as when the app quits during an unlock, is closed too.
+(`dropSessions`), so that none stays in the cache logged out. A session handed over once the cache
+is closed, as when the app quits during an unlock, is closed too.
 
 ## Wrap credentials in `Sensitive<T>`
 

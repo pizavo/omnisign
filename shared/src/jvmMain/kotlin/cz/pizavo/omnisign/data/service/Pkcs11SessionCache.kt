@@ -52,6 +52,9 @@ import kotlin.time.toJavaDuration
  * headless renewal ends. Closing it waits for the tokens to log out no longer than [closeTimeout],
  * so that a token that is slow to answer, or was unplugged, cannot hold the process up as it ends.
  *
+ * Every session is closed on a thread of its own ([startClosing]), so that a token that hangs leaves no
+ * other logged in. The call that dropped it still waits for that thread, and so does [close].
+ *
  * Closing any connection to a PKCS#11 token logs the token out for every session the process holds
  * with it, so a close that lands while a token is being unlocked, after its login and before its
  * session is stored, ends that login too. The cache therefore counts the logouts it learns of in
@@ -64,10 +67,11 @@ import kotlin.time.toJavaDuration
  * drops the session it finds as well ([dropSessions]). That may drop one that logged in only after the
  * close, which costs another PIN prompt, where one kept logged out would fail the next signature.
  *
- * Thread-safety: the sessions, their idle countdowns, the generations and whether the cache is closed
- * are guarded by [mutex], and a countdown is only ever stopped with it held, so a countdown that has
- * run out closes its session only while it is still the session's current one. [close] drains the
- * sessions under [mutex] too, as a countdown may run out meanwhile.
+ * Thread-safety: the sessions, their idle countdowns, the generations, the threads that close sessions and
+ * whether the cache is closed are guarded by [mutex], and a countdown is only ever stopped with it held, so
+ * a countdown that has run out closes its session only while it is still the session's current one. A
+ * session leaves the cache and gets its thread in one step under [mutex], so [close], which takes it too,
+ * either finds the session or the thread that closes it.
  *
  * @param idleTimeout How long a session may go unused before it is closed.
  * @param scope Where the countdowns that close idle sessions run.
@@ -86,6 +90,9 @@ class Pkcs11SessionCache(
 
 	/** Whether [close] has been called, after which [put] keeps no session. */
 	private var closed = false
+
+	/** The threads that close sessions, those that ended since the last one started included. */
+	private var closingThreads = emptyList<Thread>()
 
 	/**
 	 * The generation of [tokenId]'s login: how many times the cache has learnt that the token was
@@ -151,16 +158,16 @@ class Pkcs11SessionCache(
 	 * stored would never be closed.
 	 */
 	suspend fun put(tokenId: String, session: CachedSession, generation: Long? = null) {
-		val closing = withContext(NonCancellable) {
-			mutex.withLock {
+		withContext(NonCancellable) {
+			val closing = mutex.withLock {
 				val loggedOut = generation != null && generation != generationOf(tokenId)
-				if (closed || loggedOut) return@withLock session
+				if (closed || loggedOut) return@withLock startClosing(listOf(session))
 				val held = HeldSession(session)
 				restartCountdown(tokenId, held)
-				sessions.put(tokenId, held)?.also { it.stopCountdown() }?.session
+				startClosing(listOfNotNull(sessions.put(tokenId, held)?.also { it.stopCountdown() }?.session))
 			}
+			closing.forEach(Thread::join)
 		}
-		closing?.let { closeQuietly(it.token) }
 	}
 
 	/**
@@ -189,19 +196,19 @@ class Pkcs11SessionCache(
 	 * another count: an unlock that logged in before the close either finds the generation moved on when
 	 * it stores its session ([put]), or has stored it already, and that count takes it out.
 	 *
-	 * The sessions are closed without [mutex] held, as a token may be slow to log out. It completes even
-	 * when the calling coroutine is cancelled, as a logout left uncounted would let an unlock keep a
-	 * session that is no longer logged in.
+	 * It waits for the sessions to close without [mutex] held, as a token may be slow to log out. It
+	 * completes even when the calling coroutine is cancelled, as a logout left uncounted would let an unlock
+	 * keep a session that is no longer logged in.
 	 */
 	private suspend fun dropSessions(affected: (String) -> Boolean) {
 		withContext(NonCancellable) {
 			do {
-				val taken = mutex.withLock {
+				val closing = mutex.withLock {
 					logouts.keys.filter(affected).forEach(::countLogout)
-					take(affected)
+					startClosing(take(affected))
 				}
-				taken.forEach { closeQuietly(it.session.token) }
-			} while (taken.isNotEmpty())
+				closing.forEach(Thread::join)
+			} while (closing.isNotEmpty())
 		}
 	}
 
@@ -209,43 +216,54 @@ class Pkcs11SessionCache(
 	 * Close every held session, as [invalidateAll] does, waiting for any countdown that holds [mutex]
 	 * meanwhile. The JVM Koin module calls it when Koin stops.
 	 *
-	 * Each session's token is closed, which logs it out, on a thread of its own, so that one that hangs
-	 * leaves no other logged in. This waits for all of them together no longer than [closeTimeout], and
-	 * not at all when it is zero or less: a token that is slow to answer, or was unplugged, could
-	 * otherwise hold up the process that is ending. How many are not closed by then is logged, and
-	 * those are left to end with the process.
+	 * This waits for the tokens to log out, those another call or an idle countdown is closing already
+	 * included, for all of them together no longer than [closeTimeout], and not at all when it is zero or
+	 * less: a token that is slow to answer, or was unplugged, could otherwise hold up the process that is
+	 * ending. How many are not closed by then is logged, and those are left to end with the process.
 	 */
 	override fun close() {
-		val drained = runBlocking { drain() }
+		val closing = runBlocking { drain() }
 		val deadline = TimeSource.Monotonic.markNow() + closeTimeout
-		val closing = drained.map { held ->
-			thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(held.session.token) }
-		}
 		val left = closing.count { !it.join((-deadline.elapsedNow()).toJavaDuration()) }
 		if (left > 0) {
 			logger.warn {
-				"Logging out $left of ${drained.size} PKCS#11 token(s) took longer than $closeTimeout; " +
+				"Logging out $left of ${closing.size} PKCS#11 token(s) took longer than $closeTimeout; " +
 					"those not logged out yet are left to end with the process"
 			}
 		}
 	}
 
 	/**
-	 * Mark the cache closed, so that [put] keeps no session from now on, take every held session out of
-	 * it and stop its countdown, waiting for any countdown that holds [mutex] meanwhile, and return the
-	 * sessions taken, which the caller closes.
+	 * Mark the cache closed, so that [put] keeps no session from now on, start closing every held session,
+	 * waiting for any countdown that holds [mutex] meanwhile, and return the threads that close these and
+	 * the sessions dropped before them.
 	 */
-	private suspend fun drain(): List<HeldSession> = mutex.withLock {
+	private suspend fun drain(): List<Thread> = mutex.withLock {
 		closed = true
-		take { true }
+		startClosing(take { true })
+		closingThreads
 	}
 
 	/**
 	 * Take the sessions held for the tokens whose ids [affected] accepts out of the cache, stop their
-	 * countdowns, and return them, which the caller closes. Called with [mutex] held.
+	 * countdowns, and return them, which the caller closes ([startClosing]) before it releases [mutex].
+	 * Called with [mutex] held.
 	 */
-	private fun take(affected: (String) -> Boolean): List<HeldSession> =
-		sessions.keys.filter(affected).mapNotNull { sessions.remove(it) }.onEach { it.stopCountdown() }
+	private fun take(affected: (String) -> Boolean): List<CachedSession> =
+		sessions.keys.filter(affected).mapNotNull { sessions.remove(it) }.onEach { it.stopCountdown() }.map { it.session }
+
+	/**
+	 * Close the tokens of [dropped], sessions the cache no longer holds or never kept, which logs them out,
+	 * each on a thread of its own, and return these threads. The caller waits for them once it has released
+	 * [mutex], and [close] waits for those still running. Called with [mutex] held.
+	 */
+	private fun startClosing(dropped: List<CachedSession>): List<Thread> {
+		val started = dropped.map { session ->
+			thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(session.token) }
+		}
+		closingThreads = closingThreads.filter(Thread::isAlive) + started
+		return started
+	}
 
 	/**
 	 * Stop the idle countdown of [held], the session of [tokenId], and start a new one unless a
@@ -256,13 +274,13 @@ class Pkcs11SessionCache(
 		if (held.borrowers > 0) return
 		held.countdown = scope.launch {
 			delay(idleTimeout)
-			val idle = mutex.withLock {
+			val closing = mutex.withLock {
 				ensureActive()
-				sessions.remove(tokenId, held)
+				if (sessions.remove(tokenId, held)) startClosing(listOf(held.session)) else emptyList()
 			}
-			if (idle) {
+			if (closing.isNotEmpty()) {
 				logger.debug { "Closing the PKCS#11 session of '$tokenId', unused for $idleTimeout" }
-				closeQuietly(held.session.token)
+				closing.forEach(Thread::join)
 				dropSessions { it == tokenId }
 			}
 		}
