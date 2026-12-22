@@ -60,7 +60,8 @@ import kotlin.time.Duration.Companion.seconds
  * them at all; one that hangs leaves no other logged in, whatever drops them, and all share the one timeout; a
  * logout that has begun already, however its session was dropped, is waited for too, as a put waits for the
  * token of a session it replaces or does not keep, and so is one whose thread is only about to start; an
- * interrupt cuts no such wait short; and a token for which no thread can be started is logged out without one.
+ * interrupt neither cuts such a wait short nor starts its timeout again; and a token for which no thread can be
+ * started is logged out without one.
  * The held tokens are
  * relaxed MockK [AbstractSignatureTokenConnection]s so `close()` can be verified without real PKCS#11
  * hardware, and the idle countdowns run in virtual time.
@@ -643,6 +644,35 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 			warnings.single().formattedMessage shouldContain "took longer than 200ms"
 			cache.get("t1").shouldBeNull()
+		} finally {
+			answer.countDown()
+		}
+	}
+
+	test("close waits no longer than its timeout however often its thread is interrupted meanwhile") {
+		val begun = CountDownLatch(1)
+		val answer = CountDownLatch(1)
+		val token = mockk<AbstractSignatureTokenConnection> {
+			every { close() } answers {
+				begun.countDown()
+				answer.await()
+			}
+		}
+		val cache = Pkcs11SessionCache(closeTimeout = 300.milliseconds)
+		cache.put("t1", session(token))
+
+		try {
+			val warnings = warningsOf {
+				val closer = thread { cache.close() }
+				begun.await(5, TimeUnit.SECONDS) shouldBe true
+				repeat(500) {
+					closer.interrupt()
+					closer.join(10)
+				}
+				closer.isAlive shouldBe false
+			}
+
+			warnings.single().formattedMessage shouldContain "took longer than 300ms"
 		} finally {
 			answer.countDown()
 		}

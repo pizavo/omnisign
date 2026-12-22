@@ -54,7 +54,9 @@ import kotlin.time.toJavaDuration
  *
  * Every session is closed on a thread of its own ([startClosing]), so that a token that hangs leaves no
  * other logged in. The call that dropped it still waits for that thread, even when it is interrupted
- * ([awaitClosed]), and so does [close].
+ * ([awaitClosed]), and so does [close]. Only where the JVM can start no thread does that call log the
+ * token out itself, with [mutex] held, so that a slow token then holds up every other call, and [close]
+ * for longer than [closeTimeout].
  *
  * Closing any connection to a PKCS#11 token logs the token out for every session the process holds
  * with it, so a close that lands while a token is being unlocked, after its login and before its
@@ -220,7 +222,8 @@ class Pkcs11SessionCache(
 	 * This waits for the tokens to log out, those another call or an idle countdown is closing already
 	 * included, for all of them together no longer than [closeTimeout], and not at all when it is zero or
 	 * less: a token that is slow to answer, or was unplugged, could otherwise hold up the process that is
-	 * ending. How many are not closed by then is logged, and those are left to end with the process.
+	 * ending. How many are not closed by then is logged, and those are left to end with the process. A token
+	 * no thread could be started for ([startClosing]) is logged out before that wait, however long it takes.
 	 */
 	override fun close() {
 		val closing = runBlocking { drain() }
@@ -258,7 +261,8 @@ class Pkcs11SessionCache(
 	 * [mutex] ([awaitClosed]), and [close] waits for those still running. Called with [mutex] held.
 	 *
 	 * Where the JVM cannot start a thread, as when the system allows the process no more of them, the token
-	 * is closed before this returns, as nothing else would log it out any more.
+	 * is closed before this returns, as nothing else would log it out any more. [mutex] stays held for as
+	 * long as that takes.
 	 */
 	private fun startClosing(dropped: List<CachedSession>): List<Thread> {
 		val started = dropped.mapNotNull { session ->
