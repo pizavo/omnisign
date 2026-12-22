@@ -295,12 +295,18 @@ class DssTokenService(
 	 * The token's copy of the PIN is wiped once its keys are read, as the session signs with them
 	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once.
 	 *
+	 * The token's [Pkcs11SessionCache.generation] is read before it logs in, so that a session whose
+	 * token is logged out before it is stored, as when a signature closes a connection it opened to
+	 * the token meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are
+	 * returned all the same.
+	 *
 	 * @throws IllegalStateException when [password] is null.
 	 */
 	private suspend fun unlock(tokenInfo: TokenInfo, password: String?): Pkcs11SessionCache.CachedSession {
 		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
 		val protection = KeyStore.PasswordProtection(pin.toCharArray())
 		try {
+			val generation = sessionCache.generation(tokenInfo.id)
 			val token = openPkcs11Token(tokenInfo, protection)
 			val keys = try {
 				token.keys
@@ -308,7 +314,7 @@ class DssTokenService(
 				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
 			}
-			return Pkcs11SessionCache.CachedSession(token, keys).also { sessionCache.put(tokenInfo.id, it) }
+			return Pkcs11SessionCache.CachedSession(token, keys).also { sessionCache.put(tokenInfo.id, it, generation) }
 		} finally {
 			protection.destroy()
 		}
@@ -321,13 +327,24 @@ class DssTokenService(
 	 *
 	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
 	 * ([unlockedCertificates]) rather than opened again, as closing the connection opened for the
-	 * listing would log the token out, and the session kept for its signatures with it.
+	 * listing would log the token out, and the session kept for its signatures with it. A PKCS#11
+	 * token opened for the listing is counted as logged out once it has closed
+	 * ([Pkcs11SessionCache.invalidate]), however the listing ended, so that a session stored by an
+	 * unlock that ran meanwhile is not kept logged out.
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
 		password: String?,
-	): OperationResult<List<CertificateEntry>> =
-		unlockedCertificates(tokenInfo)?.right() ?: loadCertificatesInternal(tokenInfo, password)
+	): OperationResult<List<CertificateEntry>> {
+		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		return try {
+			loadCertificatesInternal(tokenInfo, password)
+		} finally {
+			if (tokenInfo.type == TokenType.PKCS11) {
+				sessionCache.invalidate(tokenInfo.id)
+			}
+		}
+	}
 
 	/**
 	 * Enumerate a PKCS#11 token's public certificate objects without `C_Login`, along with the

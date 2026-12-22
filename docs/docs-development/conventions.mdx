@@ -144,7 +144,14 @@ has closed (`exitDesktopApp`, after `application(exitProcessOnExit = false)`). C
 closes each token on a thread of its own, so that one that hangs leaves no other logged in, and waits
 for all of them five seconds at most. A signature borrows the session (`borrow`)
 and hands it back (`release`) in a `finally`, so that it is not closed while in use. One PIN-pad
-login therefore serves the signatures that follow it within that time.
+login therefore serves the signatures that follow it within that time. Closing any connection to a
+token logs it out for the whole process, so each close the cache learns of (`invalidate`, which a
+connection opened for one signature or one listing reports once it has closed, `invalidateAll`
+and the idle countdown) moves the token's `generation` on. An unlock reads the generation before
+it logs in and passes it to `put`, which closes rather than keeps a session whose token was
+logged out meanwhile. A session stored between such a close and its count is dropped with the count
+(`dropSessions`), so that none stays in the cache logged out.
+A session handed over once the cache is closed, as when the app quits during an unlock, is closed too.
 
 ## Wrap credentials in `Sensitive<T>`
 

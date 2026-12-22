@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import arrow.core.right
+import cz.pizavo.omnisign.data.service.DssTokenService
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
 import cz.pizavo.omnisign.data.trust.FileTrustStore
@@ -19,6 +20,7 @@ import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
+import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.ToBeSigned
@@ -39,6 +41,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.runBlocking
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.bouncycastle.asn1.x500.X500Name
@@ -62,10 +65,11 @@ import kotlin.time.Duration.Companion.days
  * does, is closed and dropped from the cache, so that the next signature opens the token again
  * instead of failing the same way. A session that holds no key for the chosen certificate gives way
  * to a connection opened to the token for that signature alone, and is dropped, PIN refused or not, as that connection
- * closes, which logs the token out, even when it fails to close, so that the next signature asks
- * for the PIN instead of signing with a session no longer logged in. That connection is opened with
- * the token's stored PIN or one the user enters, never with an empty PIN, which SunPKCS11 would send
- * to `C_Login` on a slot not logged in.
+ * closes, which logs the token out, even when it fails to close or the session was stored only meanwhile, so that
+ * the next signature asks for the PIN instead of signing with a session no longer logged in. That connection is
+ * opened with the token's stored PIN or one the user enters, never with an empty PIN, which SunPKCS11 would send
+ * to `C_Login` on a slot not logged in. An unlock of the token that such a signature ends while it
+ * logs in keeps no session either.
  *
  * The session holds the key of a PKCS#12 file, so that everything up to the token's signature runs
  * for real; the session's token is a MockK [AbstractSignatureTokenConnection] that signs through the
@@ -286,6 +290,67 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		sign(repository(sessionCache, tokenService, credentialStore)).shouldBeLeft()
 
 		verify(exactly = 1) { kept.close() }
+		sessionCache.get(card.id).shouldBeNull()
+	}
+
+	test("an unlock keeps no session when a signature closes a connection it opened to the token while it logs in") {
+		val sessionCache = Pkcs11SessionCache()
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(key)
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns opened
+			}.right()
+			coEvery { requestPin(card) } returns "1234"
+		}
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+		val repository = repository(sessionCache, tokenService, credentialStore)
+		val unlocked = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
+		val unlocking = DssTokenService(
+			mockk<PasswordCallback>(),
+			sessionCache = sessionCache,
+			openPkcs11Token = { _, _ ->
+				runBlocking { sign(repository).shouldBeRight() }
+				unlocked
+			},
+		)
+
+		unlocking.loadCertificates(card, "1234").shouldBeRight()
+
+		verify(exactly = 1) { opened.close() }
+		verify(exactly = 1) { unlocked.close() }
+		sessionCache.get(card.id).shouldBeNull()
+	}
+
+	test("a session stored while a connection opened to its token for one signature closes is dropped") {
+		val sessionCache = Pkcs11SessionCache()
+		val stored = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } returns listOf(key)
+			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
+				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
+			}
+			every { close() } answers {
+				val session = Pkcs11SessionCache.CachedSession(stored, listOf(key))
+				runBlocking { sessionCache.put(card.id, session, sessionCache.generation(card.id)) }
+			}
+		}
+		val tokenService = mockk<TokenService> {
+			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
+				every { getDssToken() } returns opened
+			}.right()
+			coEvery { requestPin(card) } returns "1234"
+		}
+		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
+
+		sign(repository(sessionCache, tokenService, credentialStore)).shouldBeRight()
+
+		verify(exactly = 1) { opened.close() }
+		verify(exactly = 1) { stored.close() }
 		sessionCache.get(card.id).shouldBeNull()
 	}
 

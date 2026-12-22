@@ -234,7 +234,8 @@ class DssTokenServiceUnlockTest : FunSpec({
 			if (lookups.incrementAndGet() == 3) secondLookedUp.complete(Unit)
 			null
 		}
-		coEvery { cache.put(any(), any()) } just Runs
+		coEvery { cache.generation(card.id) } returns 0L
+		coEvery { cache.put(any(), any(), any()) } just Runs
 		coEvery { cache.invalidate(any()) } just Runs
 		val service = DssTokenService(
 			mockk<PasswordCallback>(),

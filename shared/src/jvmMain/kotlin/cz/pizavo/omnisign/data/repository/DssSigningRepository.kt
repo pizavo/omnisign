@@ -908,7 +908,7 @@ class DssSigningRepository(
 		try {
 			connection.close()
 		} finally {
-			pkcs11TokenId?.let { withContext(NonCancellable) { sessionCache.invalidate(it) } }
+			pkcs11TokenId?.let { sessionCache.invalidate(it) }
 		}
 	}
 	
