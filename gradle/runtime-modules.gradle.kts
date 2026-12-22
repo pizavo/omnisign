@@ -22,7 +22,7 @@ import org.gradle.internal.os.OperatingSystem
  * The check cannot find three of them missing, because they are loaded by name only: `jdk.crypto.cryptoki`, the
  * security provider for PKCS#11 tokens, and on Windows `jdk.crypto.mscapi`, the one for the Windows certificate store,
  * and `jdk.accessibility`, the bridge to screen readers, without which AWT does not start for a user who has turned
- * that bridge on.
+ * that bridge on. `PackagedRuntimeModulesTest` in `shared` finds those.
  */
 val packagedRuntimeModules: List<String> = listOf(
 	"java.compiler",

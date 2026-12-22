@@ -219,7 +219,8 @@ lacks. Add that module to the list. `./gradlew build` and CI run the task too.
 
 A module whose classes are only ever loaded by name escapes the task. Security providers are loaded that
 way: `jdk.crypto.cryptoki` for PKCS#11 tokens and `jdk.crypto.mscapi` for the Windows certificate store.
-The specs help there, because they [run on the same modules](testing.mdx#running-the-tests).
+`PackagedRuntimeModulesTest` in `shared` fails when the list lacks such a module, because the specs
+[run on the same modules](testing.mdx#running-the-tests). Add a test there for any other one.
 
 ## The Wasm npm lockfile
 
