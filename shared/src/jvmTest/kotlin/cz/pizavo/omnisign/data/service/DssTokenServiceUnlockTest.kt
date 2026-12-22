@@ -23,7 +23,12 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
@@ -41,6 +46,7 @@ import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
@@ -48,7 +54,8 @@ import kotlin.time.Duration.Companion.days
  * Verifies how [DssTokenService] unlocks a PKCS#11 token: it reads the token's keys in one login with the PIN, holds
  * the logged-in session in the [Pkcs11SessionCache], lists the token again from that session without asking for a
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
- * is held for it, nor for one whose certificates a JVM error keeps from being listed. While a session is held, no
+ * is held for it, nor for one whose certificates a JVM error keeps from being listed. A token whose session cannot
+ * be stored is closed as well, as nothing would log it out any more. While a session is held, no
  * other connection to the token is opened, as closing one would log the token out for the held session too: a
  * listing without prompting reads the session, and a second unlock that arrives while the first one still logs in
  * waits for it and is served from its session. An unlock cancelled while it waits for that turn, or while it looks
@@ -293,6 +300,24 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val cache = Pkcs11SessionCache()
 
 		shouldThrow<NoClassDefFoundError> { service(token, cache, protections).loadCertificates(card, "1234") }
+
+		verify(exactly = 1) { token.close() }
+		cache.get(card.id).shouldBeNull()
+		protections.single().isDestroyed shouldBe true
+	}
+
+	test("a token whose session cannot be stored, as no thread can count its idle time, is closed and the error thrown on") {
+		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		val withoutThreads = object : CoroutineDispatcher() {
+			override fun dispatch(context: CoroutineContext, block: Runnable) =
+				throw OutOfMemoryError("unable to create native thread")
+		}
+		val cache = Pkcs11SessionCache(
+			scope = CoroutineScope(SupervisorJob() + withoutThreads + CoroutineExceptionHandler { _, _ -> })
+		)
+
+		shouldThrow<OutOfMemoryError> { service(token, cache, protections).loadCertificates(card, "1234") }
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()

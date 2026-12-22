@@ -298,7 +298,9 @@ class DssTokenService(
 	 * hold the logged-in session in the [sessionCache] under [TokenInfo.id].
 	 *
 	 * The token's copy of the PIN is wiped once its keys are read, as the session signs with them
-	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once.
+	 * without it. A token whose keys cannot be read, as when it refuses the PIN, is closed at once, and so
+	 * is one whose session the cache fails to store, as when the JVM can start no thread for the countdown
+	 * of its idle time: no one else would log it out any more.
 	 *
 	 * The token's [Pkcs11SessionCache.generation] is read before it logs in, so that a session whose
 	 * token is logged out before it is stored, as when a signature closes a connection it opened to
@@ -313,13 +315,13 @@ class DssTokenService(
 		try {
 			val generation = sessionCache.generation(tokenInfo.id)
 			val token = openPkcs11Token(tokenInfo, protection)
-			val keys = try {
-				token.keys
+			try {
+				return Pkcs11SessionCache.CachedSession(token, token.keys)
+					.also { sessionCache.put(tokenInfo.id, it, generation) }
 			} catch (e: Throwable) {
 				runCatching { token.close() }.exceptionOrNull()?.let(e::addSuppressed)
 				throw e
 			}
-			return Pkcs11SessionCache.CachedSession(token, keys).also { sessionCache.put(tokenInfo.id, it, generation) }
 		} finally {
 			protection.destroy()
 		}

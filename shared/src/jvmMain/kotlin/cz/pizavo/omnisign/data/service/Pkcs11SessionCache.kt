@@ -53,7 +53,8 @@ import kotlin.time.toJavaDuration
  * so that a token that is slow to answer, or was unplugged, cannot hold the process up as it ends.
  *
  * Every session is closed on a thread of its own ([startClosing]), so that a token that hangs leaves no
- * other logged in. The call that dropped it still waits for that thread, and so does [close].
+ * other logged in. The call that dropped it still waits for that thread, even when it is interrupted
+ * ([awaitClosed]), and so does [close].
  *
  * Closing any connection to a PKCS#11 token logs the token out for every session the process holds
  * with it, so a close that lands while a token is being unlocked, after its login and before its
@@ -166,7 +167,7 @@ class Pkcs11SessionCache(
 				restartCountdown(tokenId, held)
 				startClosing(listOfNotNull(sessions.put(tokenId, held)?.also { it.stopCountdown() }?.session))
 			}
-			closing.forEach(Thread::join)
+			awaitClosed(closing)
 		}
 	}
 
@@ -207,7 +208,7 @@ class Pkcs11SessionCache(
 					logouts.keys.filter(affected).forEach(::countLogout)
 					startClosing(take(affected))
 				}
-				closing.forEach(Thread::join)
+				awaitClosed(closing)
 			} while (closing.isNotEmpty())
 		}
 	}
@@ -223,8 +224,7 @@ class Pkcs11SessionCache(
 	 */
 	override fun close() {
 		val closing = runBlocking { drain() }
-		val deadline = TimeSource.Monotonic.markNow() + closeTimeout
-		val left = closing.count { !it.join((-deadline.elapsedNow()).toJavaDuration()) }
+		val left = awaitClosed(closing, closeTimeout)
 		if (left > 0) {
 			logger.warn {
 				"Logging out $left of ${closing.size} PKCS#11 token(s) took longer than $closeTimeout; " +
@@ -255,14 +255,48 @@ class Pkcs11SessionCache(
 	/**
 	 * Close the tokens of [dropped], sessions the cache no longer holds or never kept, which logs them out,
 	 * each on a thread of its own, and return these threads. The caller waits for them once it has released
-	 * [mutex], and [close] waits for those still running. Called with [mutex] held.
+	 * [mutex] ([awaitClosed]), and [close] waits for those still running. Called with [mutex] held.
+	 *
+	 * Where the JVM cannot start a thread, as when the system allows the process no more of them, the token
+	 * is closed before this returns, as nothing else would log it out any more.
 	 */
 	private fun startClosing(dropped: List<CachedSession>): List<Thread> {
-		val started = dropped.map { session ->
-			thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(session.token) }
+		val started = dropped.mapNotNull { session ->
+			try {
+				thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(session.token) }
+			} catch (e: Error) {
+				logger.warn(e) { "No thread could be started to log out a PKCS#11 token; logging it out without one" }
+				closeQuietly(session.token)
+				null
+			}
 		}
 		closingThreads = closingThreads.filter(Thread::isAlive) + started
 		return started
+	}
+
+	/**
+	 * Wait for [closing], threads that close sessions ([startClosing]), to end, for all of them together no
+	 * longer than [timeout], and return how many are left.
+	 *
+	 * An interrupt does not cut the wait short, as the logout would then go uncounted and an unlock could
+	 * keep a session that is no longer logged in ([dropSessions]). The calling thread is interrupted again
+	 * once the wait is over.
+	 */
+	private fun awaitClosed(closing: List<Thread>, timeout: Duration = Duration.INFINITE): Int {
+		val deadline = TimeSource.Monotonic.markNow() + timeout
+		val pending = ArrayDeque(closing)
+		var left = 0
+		var interrupted = false
+		while (pending.isNotEmpty()) {
+			try {
+				if (!pending.first().join((-deadline.elapsedNow()).toJavaDuration())) left++
+				pending.removeFirst()
+			} catch (_: InterruptedException) {
+				interrupted = true
+			}
+		}
+		if (interrupted) Thread.currentThread().interrupt()
+		return left
 	}
 
 	/**
@@ -276,11 +310,11 @@ class Pkcs11SessionCache(
 			delay(idleTimeout)
 			val closing = mutex.withLock {
 				ensureActive()
-				if (sessions.remove(tokenId, held)) startClosing(listOf(held.session)) else emptyList()
+				if (sessions.remove(tokenId, held)) startClosing(listOf(held.session)) else null
 			}
-			if (closing.isNotEmpty()) {
+			if (closing != null) {
 				logger.debug { "Closing the PKCS#11 session of '$tokenId', unused for $idleTimeout" }
-				closing.forEach(Thread::join)
+				awaitClosed(closing)
 				dropSessions { it == tokenId }
 			}
 		}

@@ -10,8 +10,11 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.mockk.MockKAnswerScope
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -56,7 +59,9 @@ import kotlin.time.Duration.Companion.seconds
  * closing them, so a countdown that runs out meanwhile closes none again; with a zero timeout it does not wait for
  * them at all; one that hangs leaves no other logged in, whatever drops them, and all share the one timeout; a
  * logout that has begun already, however its session was dropped, is waited for too, as a put waits for the
- * token of a session it replaces or does not keep. The held tokens are
+ * token of a session it replaces or does not keep, and so is one whose thread is only about to start; an
+ * interrupt cuts no such wait short; and a token for which no thread can be started is logged out without one.
+ * The held tokens are
  * relaxed MockK [AbstractSignatureTokenConnection]s so `close()` can be verified without real PKCS#11
  * hardware, and the idle countdowns run in virtual time.
  */
@@ -97,6 +102,21 @@ class Pkcs11SessionCacheTest : FunSpec({
 		}
 		return appender.list.filter { it.level == Level.WARN }
 	}
+
+	/** Run [action] while Kotlin's [thread] does what [start] answers instead of starting a thread. */
+	suspend fun withThreads(start: MockKAnswerScope<Thread, Thread>.() -> Thread, action: suspend () -> Unit) {
+		mockkStatic("kotlin.concurrent.ThreadsKt")
+		try {
+			every { thread(any(), any(), any(), any(), any(), any()) } answers { start() }
+			action()
+		} finally {
+			unmockkStatic("kotlin.concurrent.ThreadsKt")
+		}
+	}
+
+	/** Run [action] while no thread can be started, as when the system allows the process no more of them. */
+	suspend fun withoutThreads(action: suspend () -> Unit) =
+		withThreads({ throw OutOfMemoryError("unable to create native thread") }, action)
 
 	test("a session may go unused for five minutes by default") {
 		Pkcs11SessionCache.DEFAULT_IDLE_TIMEOUT shouldBe 5.minutes
@@ -247,6 +267,76 @@ class Pkcs11SessionCacheTest : FunSpec({
 		} finally {
 			answer.countDown()
 			invalidating.join()
+		}
+	}
+
+	test("every token is logged out when no thread can be started for it, and a warning says why") {
+		val tokens = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
+		val cache = Pkcs11SessionCache()
+		tokens.forEachIndexed { index, token -> cache.put("t$index", session(token)) }
+
+		val warnings = warningsOf { runBlocking { withoutThreads { cache.invalidateAll() } } }
+
+		tokens.forEach { token -> verify(exactly = 1) { token.close() } }
+		warnings.map { it.throwableProxy.message } shouldBe List(2) { "unable to create native thread" }
+	}
+
+	test("the logout of an idle session is counted when no thread can be started for it, too") {
+		runTest {
+			val cache = idleCache()
+			val late = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			val generation = cache.generation("t1")
+			cache.put("t1", session(mockk(relaxed = true)))
+
+			withoutThreads { pass(5.minutes) }
+			cache.put("t1", session(late), generation)
+
+			cache.get("t1").shouldBeNull()
+			verify(exactly = 1) { late.close() }
+		}
+	}
+
+	test("the threads that log tokens out do not keep the process alive") {
+		val daemon = AtomicBoolean()
+		val cache = Pkcs11SessionCache()
+		cache.put("t1", session(mockk { every { close() } answers { daemon.set(Thread.currentThread().isDaemon) } }))
+
+		cache.invalidate("t1")
+
+		daemon.get() shouldBe true
+	}
+
+	mapOf<String, suspend Pkcs11SessionCache.() -> Unit>(
+		"an invalidation" to { invalidate("t1") },
+		"a put in the place of its session" to { put("t1", session(mockk(relaxed = true))) },
+		"the closing of the cache" to { close() },
+	).forEach { (cause, drop) ->
+		test("$cause waits for the token to log out although its thread is interrupted, which it stays") {
+			val begun = CountDownLatch(1)
+			val loggedOut = AtomicBoolean()
+			val slow = mockk<AbstractSignatureTokenConnection> {
+				every { close() } answers {
+					begun.countDown()
+					Thread.sleep(300)
+					loggedOut.set(true)
+				}
+			}
+			val waited = AtomicBoolean()
+			val stillInterrupted = AtomicBoolean()
+			val cache = Pkcs11SessionCache()
+			cache.put("t1", session(slow))
+
+			val caller = thread {
+				runBlocking { cache.drop() }
+				waited.set(loggedOut.get())
+				stillInterrupted.set(Thread.currentThread().isInterrupted)
+			}
+			withContext(Dispatchers.IO) { begun.await(5, TimeUnit.SECONDS) } shouldBe true
+			caller.interrupt()
+			caller.join()
+
+			waited.get() shouldBe true
+			stillInterrupted.get() shouldBe true
 		}
 	}
 
@@ -500,6 +590,37 @@ class Pkcs11SessionCacheTest : FunSpec({
 	).forEach { (cause, drop) ->
 		test("close waits for a token that $cause is logging out already") {
 			Pkcs11SessionCache().shouldWaitForSessionDroppedBy(drop)
+		}
+	}
+
+	mapOf<String, suspend Pkcs11SessionCache.(Pkcs11SessionCache.CachedSession) -> Unit>(
+		"an invalidation" to { put("t1", it); invalidate("t1") },
+		"a session put in the place of its own" to { put("t1", it); put("t1", session(mockk(relaxed = true))) },
+		"a put that came after its logout" to { put("t1", it, generation = -1) },
+	).forEach { (cause, drop) ->
+		test("close waits for a token that $cause is about to log out") {
+			val aboutToStart = CountDownLatch(1)
+			val closed = CountDownLatch(1)
+			val loggedOut = AtomicBoolean()
+			val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { loggedOut.set(true) } }
+			val cache = Pkcs11SessionCache()
+
+			withThreads({
+				if (aboutToStart.count > 0) {
+					aboutToStart.countDown()
+					closed.await(500, TimeUnit.MILLISECONDS)
+				}
+				callOriginal()
+			}) {
+				val dropping = launch(Dispatchers.IO) { cache.drop(session(token)) }
+				withContext(Dispatchers.IO) { aboutToStart.await(5, TimeUnit.SECONDS) } shouldBe true
+				cache.close()
+				val loggedOutByThen = loggedOut.get()
+				closed.countDown()
+				dropping.join()
+
+				loggedOutByThen shouldBe true
+			}
 		}
 	}
 
