@@ -409,6 +409,12 @@ dependencies {
 }
 
 /**
+ * Limits the specs to the JDK modules of the Java runtime the CLI and desktop packages carry, and adds the
+ * `checkRuntimeModules` task, which finds a missing one; see `gradle/runtime-modules.gradle.kts`.
+ */
+apply(from = rootDir.resolve("gradle/runtime-modules.gradle.kts"))
+
+/**
  * Adds the `pitest` task, which mutation-tests the classes a change touches; see `gradle/pitest.gradle.kts`.
  */
 apply(from = rootDir.resolve("gradle/pitest.gradle.kts"))
