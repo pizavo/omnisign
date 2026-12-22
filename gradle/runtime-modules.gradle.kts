@@ -8,9 +8,14 @@ import org.gradle.internal.os.OperatingSystem
  * The JDK modules of the Java runtime that the CLI and desktop packages carry, for the system the build runs on, the
  * only one it can package for. Both build scripts read them from `extra["packagedRuntimeModules"]`.
  *
+ * They have to be named, because the apps run from the classpath, which does not tell the packaging tools what it
+ * needs. Without a list, jpackage leaves out the security providers for PKCS#11 tokens and the Windows certificate
+ * store, and Compose all but four modules. Every module of the JDK would do as well, but would add about 30 MB to a
+ * CLI download and 170 MB to a desktop one, since the JetBrains Runtime includes a Chromium browser.
+ *
  * Every module that a class on their runtime classpaths refers to is here, even one the app may never need: those
- * add about 2 MB to a runtime of 85 MB, while one that is missing breaks the installed app and nothing before it.
- * `checkRuntimeModules` finds a missing one. `jdk.net` opens every connection of `httpclient5`, and
+ * add about 2 MB to a runtime of more than 80 MB, while one that is missing breaks the installed app and nothing
+ * before it. `checkRuntimeModules` finds a missing one. `jdk.net` opens every connection of `httpclient5`, and
  * `jdk.security.auth` lets dbus-java log in to the session bus on Linux, without which no Secret Service keyring is
  * reachable.
  *

@@ -202,6 +202,12 @@ needs it fails with a `NoClassDefFoundError`, although it works under `:cli:run`
 which use the whole JDK. A library upgrade is enough to cause that. HttpClient 5.6 began to use
 `jdk.net`, which the packages then lacked, and no HTTP request worked in desktop 1.16.0 and CLI 1.22.0.
 
+The modules have to be named, because the apps run from the classpath, and nothing there tells the
+packaging tools which modules it needs. Without a list, jpackage leaves out the security providers for
+smart cards and the Windows certificate store, and Compose all but four modules. Bundling every module
+would work, but it would add about 30 MB to a CLI download and 170 MB to a desktop one, because the
+JetBrains Runtime includes a Chromium browser.
+
 After adding or upgrading a dependency, look for a missing module:
 
 ```bash
