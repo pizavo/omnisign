@@ -26,7 +26,9 @@ omnisign schedule install [options]
 A relative `--cli-path` or `--log-file` is read from the current directory and registered as an
 absolute path, as the scheduler starts the job in a directory of its own. A value that install
 refuses, such as `--hour 24` (midnight is `--hour 0`), ends the command with status 1 before anything
-is registered or stored, so a job that is already installed goes on as it was.
+is registered or stored, so a job that is already installed goes on as it was. So does one whose
+replacement the OS scheduler refuses: `schedule install` then says why, exits with status 1 and puts
+the installed job back, and where there was none, it leaves nothing behind.
 
 A run missed while the computer was off or asleep is made up once, as soon as the computer is next
 available, rather than skipped until the next day. launchd makes up only a run missed while the Mac
@@ -98,6 +100,11 @@ Last run: 13/08/2026 02:00 — completed with errors (checked 42, renewed 3, ski
 ⚠ 1 unsuccessful run(s) since the last success.
    - /archive/contract.pdf: renewal failed: the timestamp server could not be reached
 ```
+
+On Linux a job whose timer is turned off, say with `systemctl --user disable omnisign-renewal.timer`,
+or whose timer systemd cannot read, shows as not installed, since it never runs. Where systemd cannot
+be asked, as without a user session, the job shows as installed while its timer file is there.
+Running `schedule install` again turns it back on.
 
 Renewal runs in a separate process started by the OS scheduler, so this is where you find out what it
 did. Three lines are worth knowing:

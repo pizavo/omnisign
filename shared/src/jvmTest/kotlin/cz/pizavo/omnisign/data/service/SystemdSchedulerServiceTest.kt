@@ -24,7 +24,8 @@ import kotlin.io.path.writeText
 
 /**
  * Verifies the unit-file rendering, the log file checks, the escaping of the paths, the
- * no-systemd guidance, the systemd probe and the lingering query of [SystemdSchedulerService].
+ * no-systemd guidance, the systemd probe, the question whether the timer is on and the lingering query of
+ * [SystemdSchedulerService].
  *
  * The install, uninstall and probe tests give the service a stand-in for `systemctl` that records
  * its arguments and exits with a chosen code, the lingering tests one for `loginctl` that also
@@ -32,10 +33,13 @@ import kotlin.io.path.writeText
  * never reach a real systemd instance or touch the user's units, and they run on every platform.
  * The relative log file the refusal test passes lies under the build folder, so that a fault
  * letting it through, as a mutation test plants, leaves no file in the source tree.
+ *
+ * What an install that fails part way leaves behind, and how systemd's answers about the timer are read, is in
+ * [SystemdTimerTest], which starts no process.
  */
 class SystemdSchedulerServiceTest : FunSpec({
 
-	val service = SystemdSchedulerService()
+	val service = SystemdSchedulerService(ProcessBuilder::start)
 	val exe = "/opt/omnisign/bin/omnisign"
 
 	/** Whether the tests run on Windows. */
@@ -65,20 +69,20 @@ class SystemdSchedulerServiceTest : FunSpec({
 	}
 
 	/**
-	 * Write a stand-in for `loginctl` into [dir] that appends the arguments of each call to [calls],
-	 * one call a line, writes [answer] and exits with [exitCode]: a batch file on Windows, a shell
-	 * script elsewhere.
+	 * Write a stand-in for [program], `loginctl` or `systemctl`, into [dir] that appends the arguments of
+	 * each call to [calls], one call a line, writes [answer] and exits with [exitCode]: a batch file on
+	 * Windows, a shell script elsewhere.
 	 *
-	 * @return The command to run as `loginctl`.
+	 * @return The command to run as [program].
 	 */
-	fun fakeLoginctl(dir: Path, calls: Path, answer: String, exitCode: Int): String {
+	fun answering(program: String, dir: Path, calls: Path, answer: String, exitCode: Int): String {
 		dir.createDirectories()
 		return if (isWindows()) {
-			val script = dir / "loginctl.cmd"
+			val script = dir / "$program.cmd"
 			script.writeText("@echo %*>>\"$calls\"\r\n@echo $answer\r\n@exit /b $exitCode\r\n")
 			script.toString()
 		} else {
-			val script = dir / "loginctl"
+			val script = dir / program
 			script.writeText("#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$calls'\nprintf '%s\\n' '$answer'\nexit $exitCode\n")
 			script.setPosixFilePermissions(PosixFilePermissions.fromString("rwx------"))
 			script.toString()
@@ -94,7 +98,11 @@ class SystemdSchedulerServiceTest : FunSpec({
 	 * calls in `calls.txt` there and exits with [exitCode].
 	 */
 	fun serviceIn(home: Path, exitCode: Int = 0) =
-		SystemdSchedulerService(userHome = home, systemctl = fakeSystemctl(home / "bin", home / "calls.txt", exitCode))
+		SystemdSchedulerService(
+			ProcessBuilder::start,
+			userHome = home,
+			systemctl = fakeSystemctl(home / "bin", home / "calls.txt", exitCode),
+		)
 
 	/** The log file the service offers in its messages for a user whose home is [home]. */
 	fun suggestedLog(home: Path): String = (home / ".local" / "state" / "omnisign" / "renew.log").toString()
@@ -186,7 +194,12 @@ class SystemdSchedulerServiceTest : FunSpec({
 		serviceUnit shouldContain "StandardError=append:$logFile\n"
 		(unitDir / "omnisign-renewal.timer").readText() shouldContain "OnCalendar=*-*-* 03:30:00"
 		recorded(home / "calls.txt") shouldContainExactly
-			listOf("--user show-environment", "--user daemon-reload", "--user enable --now omnisign-renewal.timer")
+			listOf(
+				"--user show-environment",
+				"--user daemon-reload",
+				"--user enable omnisign-renewal.timer",
+				"--user start omnisign-renewal.timer",
+			)
 		systemd.isInstalled().shouldBeTrue()
 	}
 
@@ -355,11 +368,25 @@ class SystemdSchedulerServiceTest : FunSpec({
 		error.message shouldContain "0 2 * * * '/opt/jan'\\''s apps/omnisign' renew"
 	}
 
+	test("isInstalled asks systemctl about the timer, and is false when systemctl answers that systemd has none") {
+		val home = tempdir().toPath()
+		serviceIn(home).install(exe, 2, 0, null)
+		val calls = home / "asked.txt"
+		val systemctl = answering("systemctl", home / "answering", calls, "LoadState=not-found", 0)
+
+		SystemdSchedulerService(ProcessBuilder::start, userHome = home, systemctl = systemctl)
+			.isInstalled().shouldBeFalse()
+
+		recorded(calls) shouldContainExactly
+			listOf("--user show omnisign-renewal.timer --property=LoadState --property=UnitFileState")
+	}
+
 	test("isAvailable is true when systemctl --user show-environment succeeds") {
 		val dir = tempdir().toPath()
 		val calls = dir / "calls.txt"
 
-		SystemdSchedulerService(systemctl = fakeSystemctl(dir / "bin", calls, 0)).isAvailable().shouldBeTrue()
+		SystemdSchedulerService(ProcessBuilder::start, systemctl = fakeSystemctl(dir / "bin", calls, 0))
+			.isAvailable().shouldBeTrue()
 		recorded(calls) shouldContainExactly listOf("--user show-environment")
 	}
 
@@ -367,42 +394,47 @@ class SystemdSchedulerServiceTest : FunSpec({
 		val dir = tempdir().toPath()
 		val calls = dir / "calls.txt"
 
-		SystemdSchedulerService(systemctl = fakeSystemctl(dir / "bin", calls, 1)).isAvailable().shouldBeFalse()
+		SystemdSchedulerService(ProcessBuilder::start, systemctl = fakeSystemctl(dir / "bin", calls, 1))
+			.isAvailable().shouldBeFalse()
 		recorded(calls) shouldContainExactly listOf("--user show-environment")
 	}
 
 	test("isAvailable is false when systemctl cannot be started, as where systemd is not installed") {
 		val missing = tempdir().toPath() / "no-systemctl"
 
-		SystemdSchedulerService(systemctl = missing.toString()).isAvailable().shouldBeFalse()
+		SystemdSchedulerService(ProcessBuilder::start, systemctl = missing.toString()).isAvailable().shouldBeFalse()
 	}
 
 	test("needsLingering asks loginctl about the user it was given, and is true when lingering is off") {
 		val dir = tempdir().toPath()
 		val calls = dir / "calls.txt"
-		val loginctl = fakeLoginctl(dir / "bin", calls, "Linger=no", 0)
+		val loginctl = answering("loginctl", dir / "bin", calls, "Linger=no", 0)
 
-		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeTrue()
+		SystemdSchedulerService(ProcessBuilder::start, loginctl = loginctl, userName = "jan")
+			.needsLingering().shouldBeTrue()
 		recorded(calls) shouldContainExactly listOf("show-user jan --property=Linger")
 	}
 
 	test("needsLingering is false when loginctl answers that lingering is on") {
 		val dir = tempdir().toPath()
-		val loginctl = fakeLoginctl(dir / "bin", dir / "calls.txt", "Linger=yes", 0)
+		val loginctl = answering("loginctl", dir / "bin", dir / "calls.txt", "Linger=yes", 0)
 
-		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeFalse()
+		SystemdSchedulerService(ProcessBuilder::start, loginctl = loginctl, userName = "jan")
+			.needsLingering().shouldBeFalse()
 	}
 
 	test("needsLingering is false when loginctl fails, as for a user logind does not know") {
 		val dir = tempdir().toPath()
-		val loginctl = fakeLoginctl(dir / "bin", dir / "calls.txt", "Linger=no", 1)
+		val loginctl = answering("loginctl", dir / "bin", dir / "calls.txt", "Linger=no", 1)
 
-		SystemdSchedulerService(loginctl = loginctl, userName = "jan").needsLingering().shouldBeFalse()
+		SystemdSchedulerService(ProcessBuilder::start, loginctl = loginctl, userName = "jan")
+			.needsLingering().shouldBeFalse()
 	}
 
 	test("needsLingering is false where loginctl cannot be started, and install registers the timer there") {
 		val home = tempdir().toPath()
 		val systemd = SystemdSchedulerService(
+			ProcessBuilder::start,
 			userHome = home,
 			systemctl = fakeSystemctl(home / "bin", home / "calls.txt", 0),
 			loginctl = (home / "no-loginctl").toString(),
@@ -411,7 +443,7 @@ class SystemdSchedulerServiceTest : FunSpec({
 		systemd.needsLingering().shouldBeFalse()
 		systemd.install(exe, 2, 0, null)
 
+		recorded(home / "calls.txt").last() shouldBe "--user start omnisign-renewal.timer"
 		systemd.isInstalled().shouldBeTrue()
-		recorded(home / "calls.txt").last() shouldBe "--user enable --now omnisign-renewal.timer"
 	}
 })

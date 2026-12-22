@@ -319,10 +319,12 @@ makes up one missed while the Mac was off, and each time a save installs the sch
 Windows the renewal also starts while a laptop runs on battery, and a run goes on when you unplug
 it. (On Linux a systemd user instance is required; where none exists — containers, some WSL setups —
 OmniSign instead prints the command to schedule renewal with another tool.) The current
-installation status is shown as a read-only indicator. Every save installs the scheduler
-while renewal jobs exist and the executable path is known, so when it is not installed then, as
-after a save that could not set it up, Save is enabled as soon as the dialog opens, except on
-Linux without a systemd user instance, where no save could set it up.
+installation status is shown as a read-only indicator; on Linux a scheduler whose systemd timer is
+turned off, or cannot be read by systemd, shows as not installed, as it never runs. A save that could
+not set the scheduler up leaves one that is already installed as it was. Every save installs the
+scheduler while renewal jobs exist and the executable path is known, so when it is not installed
+then, as after a save that could not set it up, Save is enabled as soon as the dialog opens, except
+on Linux without a systemd user instance, where no save could set it up.
 
 On Linux the scheduler runs in your own systemd service manager, which stops when you log out
 unless lingering is enabled for your account. Without lingering, renewal does not run while you are

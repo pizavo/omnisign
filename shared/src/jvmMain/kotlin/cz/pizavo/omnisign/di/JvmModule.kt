@@ -167,7 +167,7 @@ val jvmRepositoryModule = module {
 		when {
 			os.contains("win") -> WindowsTaskSchedulerService()
 			os.contains("mac") -> LaunchdSchedulerService()
-			else -> SystemdSchedulerService()
+			else -> SystemdSchedulerService(startProcess = ProcessBuilder::start)
 		}
 	}
 	
