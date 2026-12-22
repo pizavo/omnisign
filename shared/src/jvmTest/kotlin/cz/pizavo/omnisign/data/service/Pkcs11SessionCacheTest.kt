@@ -44,10 +44,10 @@ import kotlin.time.Duration.Companion.seconds
  * counts it again from then, and a session a signature has borrowed is not closed before the
  * signature hands it back; no countdown runs on for a session the cache no longer holds, and
  * a session put while its caller is cancelled is stored all the same, as nothing else would close
- * its token; shutting down waits for the tokens to log out no longer than its timeout, logging the ones it
- * left, and takes the sessions from their countdowns before closing them, so a countdown that
- * runs out meanwhile closes none again; with a zero timeout it does not wait for them at all. The held tokens are
- * relaxed MockK [AbstractSignatureTokenConnection]s so
+ * its token; invalidating every session waits for a put that holds the lock; shutting down waits for the tokens to
+ * log out no longer than its timeout, logging the ones it left, and takes the sessions from their countdowns before
+ * closing them, so a countdown that runs out meanwhile closes none again; with a zero timeout it does not wait for
+ * them at all. The held tokens are relaxed MockK [AbstractSignatureTokenConnection]s so
  * `close()` can be verified without real PKCS#11 hardware, and the idle countdowns run in virtual
  * time.
  */
@@ -145,19 +145,27 @@ class Pkcs11SessionCacheTest : FunSpec({
 		verify { token.close() }
 	}
 
-	test("put stores a session even when its caller is cancelled while it waits for the lock") {
-		val holdingLock = CountDownLatch(1)
-		val releaseLock = CountDownLatch(1)
+	/**
+	 * A scope for the countdowns of a cache whose first dispatch counts [holdingLock] down and then blocks until
+	 * [releaseLock] is counted down. A put starts its session's countdown with the cache's lock held, so the cache's
+	 * first put holds the lock until then. Nothing dispatched to the scope ever runs.
+	 */
+	fun blockingFirstDispatch(holdingLock: CountDownLatch, releaseLock: CountDownLatch): CoroutineScope {
 		val firstDispatch = AtomicBoolean(true)
-		val blockingFirstDispatch = object : CoroutineDispatcher() {
+		return CoroutineScope(object : CoroutineDispatcher() {
 			override fun dispatch(context: CoroutineContext, block: Runnable) {
 				if (firstDispatch.compareAndSet(true, false)) {
 					holdingLock.countDown()
 					releaseLock.await()
 				}
 			}
-		}
-		val cache = Pkcs11SessionCache(scope = CoroutineScope(blockingFirstDispatch))
+		})
+	}
+
+	test("put stores a session even when its caller is cancelled while it waits for the lock") {
+		val holdingLock = CountDownLatch(1)
+		val releaseLock = CountDownLatch(1)
+		val cache = Pkcs11SessionCache(scope = blockingFirstDispatch(holdingLock, releaseLock))
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
 		val holder = thread { runBlocking { cache.put("t1", session(mockk(relaxed = true))) } }
 
@@ -170,6 +178,27 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 			cache.get("t2") shouldBe session(token)
 			verify(exactly = 0) { token.close() }
+		} finally {
+			releaseLock.countDown()
+			holder.join()
+		}
+	}
+
+	test("invalidateAll waits for a put that holds the lock, and closes the session it stores") {
+		val holdingLock = CountDownLatch(1)
+		val releaseLock = CountDownLatch(1)
+		val cache = Pkcs11SessionCache(scope = blockingFirstDispatch(holdingLock, releaseLock))
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val holder = thread { runBlocking { cache.put("t1", session(token)) } }
+
+		try {
+			withContext(Dispatchers.IO) { holdingLock.await(5, TimeUnit.SECONDS) } shouldBe true
+			val invalidating = launch(start = CoroutineStart.UNDISPATCHED) { cache.invalidateAll() }
+			releaseLock.countDown()
+			invalidating.join()
+
+			verify(exactly = 1) { token.close() }
+			cache.get("t1").shouldBeNull()
 		} finally {
 			releaseLock.countDown()
 			holder.join()
