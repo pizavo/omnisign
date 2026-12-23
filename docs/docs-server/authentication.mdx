@@ -5,7 +5,8 @@ sidebar_position: 4
 # Authentication & SSO
 
 When `auth.enabled` is `true`, every operational API route requires a valid **JWT Bearer token**;
-`/api/v1/health`, `/api/v1/capabilities`, and the `/auth/*` routes stay public — with one exception:
+`/api/v1/health`, `/api/v1/capabilities`, `/api/v1/credits`, and the `/auth/*` routes stay public —
+with one exception:
 `GET /auth/session` requires a valid Bearer JWT. When auth is enabled, `/api/v1/capabilities` still
 answers unauthenticated callers but returns `profiles: []` so internal profile names are not leaked.
 A header the server cannot use, such as an expired token or the `Basic` credentials of a proxy in
