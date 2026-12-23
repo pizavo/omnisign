@@ -25,7 +25,7 @@ import org.koin.test.verify.injectedParameters
  * [PasswordCallback] is declared as an extra type rather than a definition because it is the
  * documented platform boundary each entry point fills in itself (terminal prompt, Compose dialog, or
  * the server's non-interactive null), and `MutableStateFlow` because the PKCS#11 warm-up signal is
- * resolved with `getOrNull` and supplied only by the interactive front ends. [Boolean] joins the
+ * resolved with `getOrNull` and bound by an entry point only where it runs the warm-up. [Boolean] joins the
  * primitives Koin already whitelists (`String`, `Int`, `Long`, `Double`) because `AiaFetchPolicy`
  * takes its switch as a literal that each entry point sets, not as a value from the graph.
  * `Pkcs11DiagnosticsService` is given `ProcessBuilder::start` as a literal too, a function with no

@@ -256,9 +256,12 @@ first checks the merged graph, which is what the application actually starts fro
 :::
 
 `extraTypes` names the types deliberately left unbound: `PasswordCallback`, the platform boundary
-each entry point fills in itself, and `MutableStateFlow`, the PKCS#11 warm-up signal resolved with
-`getOrNull` and supplied only by the interactive front ends. Anything else appearing there deserves
-a second look.
+each entry point fills in itself, and `MutableStateFlow`, the flag that marks the PKCS#11 warm-up as
+done. It is resolved with `getOrNull`, and an entry point binds it only where it runs the warm-up: the
+desktop app except in its headless `renew` mode, the CLI for `sign` and `certificates`, and the server
+when it allows `SIGN`. Elsewhere the warm-up counts as done. The other types there, such as `File` and
+`Boolean`, are those of values the definitions pass on themselves rather than take from the graph.
+Anything else appearing there deserves a second look.
 
 ## PKCS#11 against SoftHSM2
 
