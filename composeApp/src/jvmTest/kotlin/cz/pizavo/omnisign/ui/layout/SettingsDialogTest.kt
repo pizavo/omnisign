@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -17,10 +19,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
+import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -28,8 +34,15 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.hint_password_stored
+import omnisign.composeapp.generated.resources.hint_password_stored_for_other_server
+import omnisign.composeapp.generated.resources.label_password
+import omnisign.composeapp.generated.resources.label_username
 import omnisign.composeapp.generated.resources.settings_backup_export_description
 import omnisign.composeapp.generated.resources.settings_backup_import_description
+import omnisign.composeapp.generated.resources.settings_proxy_bypass_label
+import omnisign.composeapp.generated.resources.settings_proxy_host_label
+import omnisign.composeapp.generated.resources.settings_proxy_port_label
 import omnisign.composeapp.generated.resources.settings_validation_refresh_tl_tooltip
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed_never
@@ -40,6 +53,7 @@ import omnisign.composeapp.generated.resources.settingscat_config_backup
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
 import omnisign.composeapp.generated.resources.settingscat_config_backup_server
+import omnisign.composeapp.generated.resources.settingscat_network
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -52,7 +66,7 @@ import kotlin.time.Instant
  * web app shows it, says that the server refreshes its trusted lists rather than that they were never
  * refreshed, and its Backup panel is named for, describes and offers the export alone. The app's own
  * configuration names the trusted lists the last refresh could not download below the time of that
- * refresh.
+ * refresh, and offers the proxy settings, which a configuration the server owns leaves out.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -277,4 +291,92 @@ class SettingsDialogTest : FunSpec({
 		}
 	}
 
+	test("the network settings are offered for a configuration of the app's own, not for one the server owns") {
+		val network = getString(Res.string.settingscat_network)
+
+		showSettings(SettingsCategory.SigningDefaults, readOnly = false) {
+			onNodeWithText(network).assertExists()
+		}
+		showSettings(SettingsCategory.SigningDefaults, readOnly = true) {
+			onAllNodesWithText(network).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	test("switching the proxy on shows its fields, and what is typed into them becomes the proxy being edited") {
+		val host = getString(Res.string.settings_proxy_host_label)
+		val port = getString(Res.string.settings_proxy_port_label)
+		val username = getString(Res.string.label_username)
+		val password = getString(Res.string.label_password)
+		val bypass = getString(Res.string.settings_proxy_bypass_label)
+		var edited = GlobalConfigEditState()
+
+		runComposeUiTest {
+			setContent {
+				CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+					LumoTheme {
+						var state by remember { mutableStateOf(edited) }
+						SettingsDialog(
+							state = state,
+							hasChanges = false,
+							onFieldChange = { transform ->
+								state = transform(state)
+								edited = state
+							},
+							onSave = {},
+							onDismiss = {},
+							initialCategory = SettingsCategory.Proxy,
+						)
+					}
+				}
+			}
+			waitForIdle()
+			onAllNodesWithText(host).fetchSemanticsNodes().shouldBeEmpty()
+
+			onNode(isToggleable()).performClick()
+			onNode(hasSetTextAction() and hasText(host)).performTextInput("proxy.example")
+			onNode(hasSetTextAction() and hasText(port)).performTextInput("31a28")
+			onNode(hasSetTextAction() and hasText(port)).performTextInput("312800")
+			onNode(hasSetTextAction() and hasText(port)).performTextInput("3128")
+			onNode(hasSetTextAction() and hasText(username)).performTextInput("alice")
+			onNode(hasSetTextAction() and hasText(password)).performTextInput("s3cret")
+			onNode(hasSetTextAction() and hasText(bypass)).performTextInput("localhost")
+			waitForIdle()
+		}
+
+		edited.proxy shouldBe ProxyEditState(
+			enabled = true,
+			host = "proxy.example",
+			port = "3128",
+			username = "alice",
+			password = Sensitive("s3cret"),
+			bypassHosts = "localhost",
+		)
+	}
+
+	test("the proxy password field says whether the stored password is kept or belongs to another proxy") {
+		val kept = getString(Res.string.hint_password_stored)
+		val other = getString(Res.string.hint_password_stored_for_other_server)
+		val stored = ProxyEditState.from(
+			HttpProxyConfig(
+				host = "proxy.example",
+				port = 3128,
+				username = "alice",
+				credentialKey = "alice@proxy.example:3128",
+			),
+			hasStoredPassword = true,
+		)
+
+		showSettings(SettingsCategory.Proxy, readOnly = false, state = GlobalConfigEditState(proxy = stored)) {
+			onNodeWithText(kept).assertExists()
+			onNodeWithText(other).assertDoesNotExist()
+		}
+		showSettings(
+			SettingsCategory.Proxy,
+			readOnly = false,
+			state = GlobalConfigEditState(proxy = stored.copy(port = "8080")),
+		) {
+			onNodeWithText(other).assertExists()
+			onNodeWithText(kept).assertDoesNotExist()
+		}
+	}
 })

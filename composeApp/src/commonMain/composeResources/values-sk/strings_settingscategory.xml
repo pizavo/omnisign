@@ -45,4 +45,8 @@
 	<string name="settingscat_language_region_desc">Vyberte jazyk aplikácie a spôsob zobrazenia dátumov.</string>
 	<string name="settingscat_language_region_settings">Jazyk a región</string>
 	<string name="settingscat_language_region_settings_desc">Vyberte predvoľbu regiónu na súčasné nastavenie jazyka a formátu dátumu, alebo si zvoľte každý zvlášť. Zmeny sa zobrazujú v náhľade naživo, prejavia sa pri uložení a pri zatvorení bez uloženia sa vrátia späť.</string>
+	<string name="settingscat_network">Sieť</string>
+	<string name="settingscat_network_desc">Nastavte, ako OmniSign pristupuje k online službám.</string>
+	<string name="settingscat_proxy">Proxy server</string>
+	<string name="settingscat_proxy_desc">Posielajte požiadavky na časové pečiatky, OCSP, CRL, dôveryhodné zoznamy a vydavateľov certifikátov cez HTTP proxy server, pre adresy http aj https. Kým tu nie je nastavený žiadny proxy server, OmniSign použije ten, ktorý uvádzajú nastavenia proxy operačného systému.</string>
 </resources>

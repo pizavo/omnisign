@@ -6,6 +6,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import io.kotest.core.spec.style.FunSpec
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.settings_error_proxy_bypass_invalid
+import omnisign.composeapp.generated.resources.settings_error_proxy_host_invalid
+import omnisign.composeapp.generated.resources.settings_error_proxy_password_needs_username
+import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_kept
+import omnisign.composeapp.generated.resources.settings_error_proxy_port_invalid
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
 
@@ -21,6 +26,26 @@ class SettingsErrorTest : FunSpec({
 			setContent { BasicText(SettingsError.SchedulerLogFileNotAbsolute.resolve()) }
 
 			onNodeWithText(message).assertExists()
+		}
+	}
+
+	test("each proxy field a save refuses reads as the message that says why, a bypass entry named in it") {
+		val messages = mapOf(
+			SettingsError.ProxyHostInvalid to getString(Res.string.settings_error_proxy_host_invalid),
+			SettingsError.ProxyPortInvalid to getString(Res.string.settings_error_proxy_port_invalid),
+			SettingsError.ProxyBypassInvalid("http://bad") to
+				getString(Res.string.settings_error_proxy_bypass_invalid, "http://bad"),
+			SettingsError.ProxyPasswordNeedsUsername to
+				getString(Res.string.settings_error_proxy_password_needs_username),
+			SettingsError.ProxyPasswordNotKept to getString(Res.string.settings_error_proxy_password_not_kept),
+		)
+
+		messages.forEach { (error, message) ->
+			runComposeUiTest {
+				setContent { BasicText(error.resolve()) }
+
+				onNodeWithText(message).assertExists()
+			}
 		}
 	}
 })

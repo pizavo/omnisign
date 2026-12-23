@@ -31,6 +31,24 @@ sealed interface SettingsError {
 	 */
 	data object TsaPasswordNotKept : SettingsError
 
+	/** The proxy host is not a host name or an IP address, as a scheme or a port in it makes it. */
+	data object ProxyHostInvalid : SettingsError
+
+	/** The proxy port is not a whole number from 1 to 65535. */
+	data object ProxyPortInvalid : SettingsError
+
+	/** The bypass entry [entry] is not a host name, `*.` and a domain, or `*`. */
+	data class ProxyBypassInvalid(val entry: String) : SettingsError
+
+	/** A proxy password was entered without the username the credential store keeps it under. */
+	data object ProxyPasswordNeedsUsername : SettingsError
+
+	/**
+	 * A proxy password was entered, but the credential store keeps passwords in memory only, so it
+	 * would be lost when the application exits while the configuration still pointed at it.
+	 */
+	data object ProxyPasswordNotKept : SettingsError
+
 	/** Refreshing a trusted list failed; [reason] is the underlying cause. */
 	data class RefreshFailed(val reason: String) : SettingsError
 
@@ -61,6 +79,12 @@ fun SettingsError.resolve(): String = when (this) {
 	SettingsError.StalenessThresholdInvalid -> stringResource(Res.string.settings_error_staleness_threshold_invalid)
 	SettingsError.TsaPasswordNeedsUsername -> stringResource(Res.string.settings_error_tsa_password_needs_username)
 	SettingsError.TsaPasswordNotKept -> stringResource(Res.string.settings_error_tsa_password_not_kept)
+	SettingsError.ProxyHostInvalid -> stringResource(Res.string.settings_error_proxy_host_invalid)
+	SettingsError.ProxyPortInvalid -> stringResource(Res.string.settings_error_proxy_port_invalid)
+	is SettingsError.ProxyBypassInvalid -> stringResource(Res.string.settings_error_proxy_bypass_invalid, entry)
+	SettingsError.ProxyPasswordNeedsUsername ->
+		stringResource(Res.string.settings_error_proxy_password_needs_username)
+	SettingsError.ProxyPasswordNotKept -> stringResource(Res.string.settings_error_proxy_password_not_kept)
 	is SettingsError.RefreshFailed -> stringResource(Res.string.settings_error_refresh_failed, reason)
 	is SettingsError.SchedulerInstallFailed -> stringResource(
 		Res.string.settings_error_scheduler_install_failed,

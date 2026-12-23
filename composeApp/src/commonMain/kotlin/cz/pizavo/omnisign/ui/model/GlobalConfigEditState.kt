@@ -45,6 +45,7 @@ import kotlinx.datetime.LocalDate
  * @property timestampHashAlgorithm The hash algorithm timestamp requests digest with.
  * @property ocspTimeout OCSP request timeout in milliseconds, stored as a string.
  * @property crlTimeout CRL request timeout in milliseconds, stored as a string.
+ * @property proxy The HTTP proxy of online requests, as its fields edit it.
  * @property validationPolicyType Validation policy source.
  * @property customPolicyPath Path to a custom validation policy file.
  * @property checkRevocation Whether to check certificate revocation status.
@@ -127,6 +128,7 @@ data class GlobalConfigEditState(
 	val timestampHashAlgorithm: HashAlgorithm = TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 	val ocspTimeout: String = DEFAULTS.ocsp.timeout.toString(),
 	val crlTimeout: String = DEFAULTS.crl.timeout.toString(),
+	val proxy: ProxyEditState = ProxyEditState(),
 	val validationPolicyType: ValidationPolicyType = ValidationPolicyType.DEFAULT_ETSI,
 	val customPolicyPath: String = "",
 	val checkRevocation: Boolean = true,
@@ -332,6 +334,7 @@ data class GlobalConfigEditState(
 	 * only while its warning is on, as the field is hidden otherwise. A TSA password entered without a
 	 * username counts too, while the timestamp server section is on: the credential store keeps the
 	 * password under a key that names the username, so a save would otherwise drop it without a word.
+	 * The proxy's fields come last ([ProxyEditState.fieldError]).
 	 */
 	val invalidFieldError: SettingsError?
 		get() = schedulerFieldError ?: when {
@@ -340,7 +343,7 @@ data class GlobalConfigEditState(
 			stalenessNotificationEnabled && !isStalenessThresholdDaysValid -> SettingsError.StalenessThresholdInvalid
 			timestampEnabled && timestampPassword.value.isNotEmpty() && timestampUsername.isBlank() ->
 				SettingsError.TsaPasswordNeedsUsername
-			else -> null
+			else -> proxy.fieldError
 		}
 
 	/**
@@ -363,6 +366,7 @@ data class GlobalConfigEditState(
 				timestampHashAlgorithm == other.timestampHashAlgorithm &&
 				ocspTimeout == other.ocspTimeout &&
 				crlTimeout == other.crlTimeout &&
+				proxy == other.proxy &&
 				validationPolicyType == other.validationPolicyType &&
 				customPolicyPath == other.customPolicyPath &&
 				checkRevocation == other.checkRevocation &&
@@ -405,6 +409,8 @@ data class GlobalConfigEditState(
 	 * the key loaded, so a key the CLI saved while the dialog was open cannot pair the form's username
 	 * with a password stored for another.
 	 *
+	 * The proxy is [ProxyEditState.saved], whose credential key comes from the form in the same way.
+	 *
 	 * The [timestampPassword] is intentionally **not** included in the returned config
 	 * because passwords are persisted separately through the OS credential store.
 	 */
@@ -427,6 +433,7 @@ data class GlobalConfigEditState(
 			timestampServer = savedTimestampServer,
 			ocsp = base.ocsp.copy(timeout = ocspTimeout.toIntOrNull() ?: DEFAULTS.ocsp.timeout),
 			crl = base.crl.copy(timeout = crlTimeout.toIntOrNull() ?: DEFAULTS.crl.timeout),
+			proxy = proxy.saved,
 			validation = base.validation.copy(
 				policyType = validationPolicyType,
 				customPolicyPath = customPolicyPath.ifBlank { null },
@@ -475,6 +482,7 @@ data class GlobalConfigEditState(
 		 *
 		 * @param config The source global configuration.
 		 * @param hasStoredPassword Whether a TSA password is already persisted in the credential store.
+		 * @param hasStoredProxyPassword Whether a proxy password is stored under the key of the config's proxy.
 		 * @param renewalJobs Current renewal jobs from [cz.pizavo.omnisign.domain.model.config.AppConfig.renewalJobs].
 		 * @param availableProfiles Profile names available for the renewal job profile dropdown.
 		 * @param activeProfile The currently active profile name, or `null` if none is active.
@@ -487,6 +495,7 @@ data class GlobalConfigEditState(
 		fun from(
 			config: GlobalConfig,
 			hasStoredPassword: Boolean = false,
+			hasStoredProxyPassword: Boolean = false,
 			renewalJobs: Map<String, RenewalJob> = emptyMap(),
 			availableProfiles: List<String> = emptyList(),
 			activeProfile: String? = null,
@@ -514,6 +523,7 @@ data class GlobalConfigEditState(
 					?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 				ocspTimeout = config.ocsp.timeout.toString(),
 				crlTimeout = config.crl.timeout.toString(),
+				proxy = ProxyEditState.from(config.proxy, hasStoredProxyPassword),
 				validationPolicyType = config.validation.policyType ?: ValidationPolicyType.DEFAULT_ETSI,
 				customPolicyPath = config.validation.customPolicyPath.orEmpty(),
 				checkRevocation = config.validation.checkRevocation ?: true,

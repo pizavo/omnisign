@@ -32,10 +32,12 @@ fully editable.
 | **Language & Region**                       | Fully editable                                              |
 | Tokens / PKCS#11 Libraries                  | Hidden                                                      |
 | Archiving (Renewal Jobs, Scheduler)         | Hidden                                                      |
+| Network → Proxy                             | Hidden                                                      |
 | Appearance                                  | Hidden (a Linux-desktop window setting)                     |
 
-Tokens and Archiving are gone because they describe the machine the app runs on: PKCS#11 middleware
-paths, an OS scheduler, filesystem glob patterns. A browser tab has none of those. Trusted lists are
+Tokens, Archiving and Network are gone because they describe the machine the app runs on: PKCS#11
+middleware paths, an OS scheduler, filesystem glob patterns, the proxy its online requests go
+through. A browser tab has none of those. Trusted lists are
 refreshed by the server on its own schedule, so where the desktop app tells when it last refreshed
 them, the dialog says that the server refreshes them, and the manual **Refresh now** control is absent.
 When the server reaches its TSA over plain `http://` with a username, the Timestamp Server category

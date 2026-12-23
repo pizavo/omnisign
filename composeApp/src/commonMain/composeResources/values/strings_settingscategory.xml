@@ -45,4 +45,8 @@
 	<string name="settingscat_language_region_desc">Choose the application language and how dates are displayed.</string>
 	<string name="settingscat_language_region_settings">Language &amp; Region</string>
 	<string name="settingscat_language_region_settings_desc">Pick a region preset to set the language and date format together, or choose each independently. Changes preview live, take effect when you save, and revert if you close without saving.</string>
+	<string name="settingscat_network">Network</string>
+	<string name="settingscat_network_desc">Configure how OmniSign reaches online services.</string>
+	<string name="settingscat_proxy">Proxy</string>
+	<string name="settingscat_proxy_desc">Send timestamp, OCSP, CRL, trusted list and certificate issuer requests through an HTTP proxy, for http and https addresses alike. While no proxy is set here, OmniSign uses the one the operating system's proxy settings name.</string>
 </resources>
