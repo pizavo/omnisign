@@ -26,6 +26,9 @@ import kotlin.io.path.writeText
  * and a secret reader that accepts every file and acts as it does on Linux, so the tests of a
  * secret kept in a file run on every operating system; the rules for such a file are tested with
  * the reader itself.
+ *
+ * The derivation can turn two provider names into one variable. Such providers are refused, so that
+ * neither is given the other's client secret.
  */
 class SecretResolverTest : FunSpec({
 
@@ -43,6 +46,16 @@ class SecretResolverTest : FunSpec({
     /** Resolve the secrets [config] needs from an environment that holds only [variables]. */
     fun resolve(config: ServerConfig, vararg variables: Pair<String, String>): ServerSecrets =
         ServerSecrets.resolveFromEnv(config, secretReader, mapOf(*variables)::get)
+
+    /** Authentication with one OIDC provider under each of [names], switched on unless [enabled] is `false`. */
+    fun providers(vararg names: String, enabled: Boolean = true) = ServerConfig(
+        auth = AuthConfig(
+            enabled = enabled,
+            providers = names.map { name ->
+                OidcProviderConfig(name = name, clientId = "client-id", allowedEmailDomains = listOf("example.org"))
+            },
+        ),
+    )
 
     /** Write [content] to a new file and return its path. */
     fun secretFile(content: String): String =
@@ -148,6 +161,45 @@ class SecretResolverTest : FunSpec({
 
         error.message shouldContain
             "OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET is required (OIDC provider 'google' is configured)"
+    }
+
+    test("gives each OIDC provider the client secret of its own variable") {
+        val secrets = resolve(
+            providers("google", "google-workspace"),
+            "OMNISIGN_JWT_SECRET" to "jwt-secret",
+            "OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET" to "first",
+            "OMNISIGN_OIDC_GOOGLE_WORKSPACE_CLIENT_SECRET" to "second",
+        )
+
+        secrets.oidcClientSecrets.mapValues { it.value.value } shouldBe
+            mapOf("google" to "first", "google-workspace" to "second")
+    }
+
+    test("refuses OIDC providers whose names derive the same variable, naming them and the variable") {
+        val error = shouldThrow<IllegalStateException> {
+            resolve(
+                providers("uni-a", "google", "uni_a"),
+                "OMNISIGN_JWT_SECRET" to "jwt-secret",
+                "OMNISIGN_OIDC_UNI_A_CLIENT_SECRET" to "client-secret",
+                "OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET" to "google-secret",
+            )
+        }
+
+        error.message shouldBe "The OIDC providers 'uni-a' and 'uni_a' would read their client secret from the " +
+            "same variable, OMNISIGN_OIDC_UNI_A_CLIENT_SECRET, which is named after the provider in upper case " +
+            "with _ for every character other than A-Z and 0-9. Rename one of them in server.yml, and change its " +
+            "redirect URI at the identity provider, which holds the name too."
+    }
+
+    test("refuses OIDC providers whose names differ only in case, and two of the same name") {
+        listOf("Google" to "google", "google" to "google").forEach { (first, second) ->
+            shouldThrow<IllegalStateException> { resolve(providers(first, second)) }.message shouldContain
+                "The OIDC providers '$first' and '$second' would read their client secret from the same variable"
+        }
+    }
+
+    test("accepts such providers while auth is disabled, as none of their secrets is read") {
+        resolve(providers("uni-a", "uni_a", enabled = false)).oidcClientSecrets.shouldBeEmpty()
     }
 
     test("refuses a required secret that is set nowhere, naming the variable and the file variable") {

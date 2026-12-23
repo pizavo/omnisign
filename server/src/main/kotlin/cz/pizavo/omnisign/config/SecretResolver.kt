@@ -71,7 +71,8 @@ data class ServerSecrets(
 		 * - `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` — required when
 		 *   `operations.signingKeystorePath` is set and SIGN is enabled.
 		 * - `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` — required for every configured OIDC
-		 *   provider, one per provider, when `auth.enabled: true`.
+		 *   provider, one per provider, when `auth.enabled: true`. Two providers whose names
+		 *   derive the same variable are refused, whatever it holds.
 		 * - `OMNISIGN_PROXY_PASSWORD` — required when `outboundProxy.username` is set, and
 		 *   refused when it is not, since the proxy would then never receive it.
 		 *
@@ -87,8 +88,9 @@ data class ServerSecrets(
 		 * @param environment Returns the value of a variable; the process environment by default.
 		 * @return Resolved [ServerSecrets] with every required secret populated.
 		 * @throws IllegalStateException when a required secret is set nowhere or is empty, or a
-		 *   secret is set in more than one place or kept in a file that is not a safe place for it, or
-		 *   the proxy password is set while `outboundProxy` names no username.
+		 *   secret is set in more than one place or kept in a file that is not a safe place for it, the
+		 *   proxy password is set while `outboundProxy` names no username, or two OIDC providers would
+		 *   read their client secret from the same variable.
 		 */
 		fun resolveFromEnv(
 			serverConfig: ServerConfig,
@@ -100,6 +102,7 @@ data class ServerSecrets(
 			val oidcProviders = serverConfig.auth?.takeIf { it.enabled }?.providers
 				?.filterIsInstance<OidcProviderConfig>()
 				?: emptyList()
+			refuseSharedClientSecretEnvVars(oidcProviders)
 
 			val found = mutableListOf<SecretSource>()
 
@@ -200,11 +203,32 @@ data class ServerSecrets(
  * `name: "google-workspace"` → `OMNISIGN_OIDC_GOOGLE_WORKSPACE_CLIENT_SECRET`;
  * `name: "eduid.cz"` → `OMNISIGN_OIDC_EDUID_CZ_CLIENT_SECRET`.
  *
- * The provider's name is already required to be unique across providers (it shapes
- * URL paths), so the derived env-var name is also unique.
+ * Different names can derive the same variable: `uni-a` and `uni_a` do, and so do `Google`
+ * and `google`. [ServerSecrets.resolveFromEnv] refuses such providers at startup
+ * ([refuseSharedClientSecretEnvVars]), so that none is given another's secret.
  *
  * @param providerName The provider's `name` field from `server.yml`.
  * @return The expected env var name carrying that provider's `client_secret`.
  */
 fun oidcClientSecretEnvVar(providerName: String): String =
 	"OMNISIGN_OIDC_${providerName.uppercase().replace(Regex("[^A-Z0-9]"), "_")}_CLIENT_SECRET"
+
+/**
+ * Refuse [providers] when two of them would read their client secret from the same variable, as
+ * [oidcClientSecretEnvVar] derives it from their names: each identity provider issues a secret of
+ * its own, so all but one of them would send a secret that is not theirs, and every login through
+ * them would fail at the token exchange.
+ *
+ * @param providers The OIDC providers whose client secrets are about to be read.
+ * @throws IllegalStateException naming the providers and the variable they share.
+ */
+private fun refuseSharedClientSecretEnvVars(providers: List<OidcProviderConfig>) {
+	providers.groupBy { oidcClientSecretEnvVar(it.name) }.forEach { (variable, sharing) ->
+		check(sharing.size == 1) {
+			"The OIDC providers ${sharing.joinToString(" and ") { "'${it.name}'" }} would read their client secret " +
+				"from the same variable, $variable, which is named after the provider in upper case with _ for every " +
+				"character other than A-Z and 0-9. Rename one of them in server.yml, and change its redirect URI at " +
+				"the identity provider, which holds the name too."
+		}
+	}
+}

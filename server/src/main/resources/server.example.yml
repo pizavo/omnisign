@@ -146,6 +146,7 @@ development: false
 #     # Per-provider client_secret env var: OMNISIGN_OIDC_<NAME>_CLIENT_SECRET, e.g.
 #     # name: "google"           → OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET
 #     # name: "google-workspace" → OMNISIGN_OIDC_GOOGLE_WORKSPACE_CLIENT_SECRET
+#     # Names that derive the same variable, such as "uni-a" and "uni_a", fail startup.
 #
 #     # ── Google ───────────────────────────────────────────────────────────────
 #     # client_secret env var: OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET
