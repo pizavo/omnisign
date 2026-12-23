@@ -10,7 +10,11 @@ enum class SignatureLevel {
     /** Basic Electronic Signature — no timestamp. */
     PADES_BASELINE_B,
 
-    /** Electronic Signature with Time — RFC 3161 document timestamp embedded. */
+    /**
+     * Electronic Signature with Time — adds an RFC 3161 timestamp. Signing at this level puts it into
+     * the CMS of the signature, as a signature timestamp. Extending a signature made at B-B adds a
+     * document timestamp instead, as a finished signature cannot take a signature timestamp.
+     */
     PADES_BASELINE_T,
 
     /** Electronic Signature with Long-Term Validation Material — includes CRL/OCSP data. */
