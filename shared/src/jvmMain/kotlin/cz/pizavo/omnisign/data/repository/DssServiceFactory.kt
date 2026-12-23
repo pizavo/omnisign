@@ -268,8 +268,8 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply { applyTimeout(this, config.crl.timeout) }
-		val ocspLoader = OCSPDataLoader().apply { applyTimeout(this, config.ocsp.timeout) }
+		val crlLoader = RevocationDataLoader(config.crl.timeout)
+		val ocspLoader = RevocationDataLoader(config.ocsp.timeout, RevocationDataLoader.OCSP_REQUEST)
 
 		val alert = alertFactory()
 		cv.apply {
@@ -342,8 +342,8 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply { applyTimeout(this, config.crl.timeout) }
-		val ocspLoader = OCSPDataLoader().apply { applyTimeout(this, config.ocsp.timeout) }
+		val crlLoader = RevocationDataLoader(config.crl.timeout)
+		val ocspLoader = RevocationDataLoader(config.ocsp.timeout, RevocationDataLoader.OCSP_REQUEST)
 
 		val alert = alertFactory()
 		cv.apply {
