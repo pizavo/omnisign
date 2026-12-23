@@ -48,6 +48,34 @@ server, and the rest of the task reference.
 If you would rather not build it yourself, every web release attaches the same directory as a
 `web-dist.zip` asset on the GitHub release.
 
+### The container image
+
+`composeApp/Dockerfile` packs the bundle into an image with nginx, configured as the sections below
+describe. No release publishes this image. Build the bundle as above, then the image, from the root of
+the repository:
+
+```bash
+docker build --pull -f composeApp/Dockerfile -t omnisign-web .
+
+docker run -d --name omnisign-web \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/web-config.json:/usr/share/nginx/html/web-config.json:ro" \
+  omnisign-web
+```
+
+The mounted [`web-config.json`](#connecting-to-a-server) names the server, so changing the server takes
+no new image. nginx runs as an unprivileged user, so the file has to be readable by everyone
+(`chmod 644 web-config.json`). Leave the option out when the server answers under the same address as
+the app. The example assumes a reverse proxy on the host that terminates TLS.
+
+`--pull` fetches the newest patch release of the nginx version the Dockerfile names, so build the image
+again from time to time to get nginx's security fixes.
+
+On a machine without IPv6, the container takes the IPv6 listener out of its configuration as it starts.
+On a read-only file system (`--read-only --tmpfs /tmp`) it cannot. If nginx then stops with
+`socket() [::]:8080 failed`, mount a copy of `composeApp/nginx.conf` without its `listen [::]:8080;`
+line over `/etc/nginx/conf.d/default.conf`.
+
 ### Caching
 
 Only the WebAssembly modules carry a hash of their content in their names, such as
@@ -99,6 +127,12 @@ To show the app in a frame of a site of yours, name that site after `frame-ances
 `'none'`, and leave `X-Frame-Options` out, since it cannot name a site. For the image, make the change
 in a copy of `composeApp/nginx-security-headers.conf` and mount the copy over
 `/etc/nginx/security-headers.conf`.
+
+A reverse proxy usually adds its own headers to these instead of replacing them, as nginx does with
+`add_header`. A browser obeys every `Content-Security-Policy` it receives, so a proxy that allows a
+frame changes nothing while the web server behind it refuses one. Set these headers in one place: with
+nginx as the proxy, `proxy_hide_header Content-Security-Policy;` and
+`proxy_hide_header X-Frame-Options;` drop those of the web server.
 
 If you extend the policy, a `script-src` has to allow at least `'self'`, `'wasm-unsafe-eval'` and the
 hash of the inline script in `index.html`, and a `connect-src` the origin of the API.

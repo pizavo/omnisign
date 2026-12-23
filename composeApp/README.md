@@ -99,6 +99,10 @@ can retarget a pre-built bundle at a different server by serving a `web-config.j
 it is read at startup and takes precedence over the compiled-in `SERVER_URL`, so no recompile is
 needed. Browser support requires WebAssembly GC: Chrome/Edge 119+, Firefox 120+, or Safari 18.2+.
 
+`composeApp/Dockerfile` packs the bundle into an nginx image. The comment at its top shows how to
+build the image and how to mount a `web-config.json` into it, and
+[the deployment guide](../docs/docs-web/deployment.mdx) how to run it.
+
 ## Native Distribution (Desktop)
 
 The Compose Desktop Gradle plugin packages the application into platform-native installers.
