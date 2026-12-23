@@ -22,6 +22,10 @@ actual object LocalAppLocale {
 	actual val current: String
 		@Composable get() = LocalLanguageTag.current
 
+	/**
+	 * Make [languageTag], or the locale the app started with when it is `null`, the JVM's default locale,
+	 * and return the value to provide for the scope.
+	 */
 	@Composable
 	actual infix fun provides(languageTag: String?): ProvidedValue<*> {
 		val locale = if (languageTag == null) systemDefault else Locale.forLanguageTag(languageTag)

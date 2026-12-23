@@ -137,6 +137,10 @@ class WindowsTaskSchedulerService(
 			cliExecutablePath to "renew"
 		}
 
+	/**
+	 * Run the command [args] to its end, and throw an [IllegalStateException] with its exit code and output when
+	 * it fails.
+	 */
 	private fun run(vararg args: String) {
 		val process = ProcessBuilder(*args).redirectErrorStream(true).start()
 		val output = process.inputStream.bufferedReader().readText()
@@ -146,6 +150,7 @@ class WindowsTaskSchedulerService(
 		}
 	}
 
+	/** Run the command [args] to its end, whatever its exit code. */
 	private fun runQuietly(vararg args: String) {
 		ProcessBuilder(*args).redirectErrorStream(true).start().waitFor()
 	}

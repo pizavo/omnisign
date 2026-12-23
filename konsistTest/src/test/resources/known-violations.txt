@@ -5,31 +5,6 @@
 # violation is gone. The rules are in konsistTest/src/test/kotlin/cz/pizavo/omnisign/konsist/ConventionRule.kt;
 # the exceptions marked as on purpose are the ones docs/docs-development/conventions.mdx accepts.
 
-# Functions without KDoc.
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/ConfigImport.kt ConfigImport.resolveFormat
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/profile/ProfileImport.kt ProfileImport.resolveFormat
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt LocalAppLocale.provides
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt absoluteGlobExample
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globNeedsFilePattern
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globTargetExists
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt isParseableGlob
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt LocalAppLocale.provides
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt browserLanguageTag
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt absoluteGlobExample
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globNeedsFilePattern
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globTargetExists
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt isParseableGlob
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt assignLocation
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt encodeUriComponentJs
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt originAndPath
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt replaceUrl
-function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.run
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.runQuietly
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPartyCreditsReader.kt ThirdPartyCreditsReader.load
-
 # Files with more than one top-level type.
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer

@@ -33,11 +33,9 @@ import org.koin.dsl.onClose
  * Its [Pkcs11SessionCache] is closed when Koin stops, which logs out every PKCS#11 token the
  * cache still holds unlocked.
  *
- * Note: PasswordCallback must be provided by the UI layer (Compose Desktop/CLI).
- * Register it in your application's Koin configuration:
- * ```
- * single<PasswordCallback> { ComposePasswordCallback() }
- * ```
+ * It binds no [PasswordCallback][cz.pizavo.omnisign.platform.PasswordCallback], through which its token
+ * service asks for a password or PIN: the CLI, the desktop app and the server each bind the one of their
+ * own that this interface lists.
  */
 val jvmRepositoryModule = module {
 	single { Pkcs11CrashBlacklist() }

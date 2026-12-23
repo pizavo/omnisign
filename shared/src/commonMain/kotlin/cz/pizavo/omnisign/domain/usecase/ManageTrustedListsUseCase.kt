@@ -268,6 +268,10 @@ class ManageTrustedListsUseCase(
 			ifRight = { draft -> removeServiceFromDraft(draft, tspName, serviceName) }
 		)
 	
+	/**
+	 * Save [draft] without the service [serviceName] of its provider [tspName]. Fails when the draft has no such
+	 * provider or the provider no such service.
+	 */
 	private suspend fun removeServiceFromDraft(
 		draft: CustomTrustedListDraft,
 		tspName: String,

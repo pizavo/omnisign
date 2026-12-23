@@ -12,12 +12,16 @@ actual fun isAbsoluteGlob(glob: String): Boolean {
 		Regex("^[A-Za-z]:[\\\\/].*").matches(root)
 }
 
+/** Always a POSIX path, as there is no file system here to take the form from. */
 actual fun absoluteGlobExample(): String = "/srv/docs/**/*.pdf"
 
+/** Always `true`: the browser cannot look for the target, so it does not warn that it is missing. */
 actual fun globTargetExists(glob: String): Boolean = true
 
+/** Always `false`: the browser cannot tell whether [glob] is an existing file, so it does not refuse it. */
 actual fun globNeedsFilePattern(glob: String): Boolean = false
 
+/** Always `true`: there is no file system here to parse [glob] with, so the check is left to the run. */
 actual fun isParseableGlob(glob: String): Boolean = true
 
 /**

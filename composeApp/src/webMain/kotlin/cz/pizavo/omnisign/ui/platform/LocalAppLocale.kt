@@ -31,6 +31,7 @@ private fun writeCustomLocale(tag: String): Unit =
 internal fun applyWebLocale(languageTag: String?): Unit =
 	writeCustomLocale(languageTag?.replace('_', '-') ?: "")
 
+/** The language the browser reports, or English when it reports none. */
 private fun browserLanguageTag(): String = window.navigator.language.ifBlank { "en" }
 
 private val LocalLanguageTag = staticCompositionLocalOf { browserLanguageTag() }
@@ -51,6 +52,10 @@ actual object LocalAppLocale {
 	actual val current: String
 		@Composable get() = LocalLanguageTag.current
 
+	/**
+	 * Force [languageTag], or follow the browser again when it is `null`, set the document's `lang` attribute
+	 * to the language that applies then, and return the value to provide for the scope.
+	 */
 	@Composable
 	actual infix fun provides(languageTag: String?): ProvidedValue<*> {
 		applyWebLocale(languageTag)

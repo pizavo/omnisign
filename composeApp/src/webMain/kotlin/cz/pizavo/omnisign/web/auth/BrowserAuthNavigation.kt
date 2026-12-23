@@ -94,6 +94,7 @@ fun navigateTo(url: String) {
  */
 fun encodeUriComponent(value: String): String = encodeUriComponentJs(value).toString()
 
+/** The JavaScript call behind [encodeUriComponent]. */
 private fun encodeUriComponentJs(value: String): JsString = js("encodeURIComponent(value)")
 
 /** The value of the query parameter [name] of the page's address, or `null` when absent or blank. */
@@ -103,9 +104,12 @@ private fun queryParameter(name: String): String? = readQueryParameter(name).toS
 private fun readQueryParameter(name: String): JsString =
     js("(new URLSearchParams(window.location.search).get(name) || '')")
 
+/** The origin and path of the page's address, without its query and hash. */
 private fun originAndPath(): JsString =
     js("(window.location.origin + window.location.pathname)")
 
+/** Put [url] into the address bar and the current history entry without loading it. */
 private fun replaceUrl(url: String): Unit = js("window.history.replaceState(null, '', url)")
 
+/** Load [url] in this tab, in place of the app, which stays in the tab's history. */
 private fun assignLocation(url: String): Unit = js("window.location.assign(url)")

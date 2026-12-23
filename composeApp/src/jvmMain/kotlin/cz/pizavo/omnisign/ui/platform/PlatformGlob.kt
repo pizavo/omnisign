@@ -13,12 +13,16 @@ import cz.pizavo.omnisign.data.util.isParseableGlob as sharedIsParseableGlob
  */
 actual fun isAbsoluteGlob(glob: String): Boolean = isAbsoluteGlobRoot(glob)
 
+/** A Windows or a POSIX path, depending on the operating system the app runs on. */
 actual fun absoluteGlobExample(): String = sharedAbsoluteGlobExample()
 
+/** Looks the target up in the file system; a malformed path counts as missing. */
 actual fun globTargetExists(glob: String): Boolean = globRootExists(glob)
 
+/** Looks a [glob] without a wildcard up in the file system, as only an existing file needs no pattern. */
 actual fun globNeedsFilePattern(glob: String): Boolean = sharedGlobNeedsFilePattern(glob)
 
+/** Has the file system's own matcher parse [glob], as a renewal run does. */
 actual fun isParseableGlob(glob: String): Boolean = sharedIsParseableGlob(glob)
 
 /**

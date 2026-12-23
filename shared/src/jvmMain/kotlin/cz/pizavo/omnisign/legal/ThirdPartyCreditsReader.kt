@@ -43,6 +43,10 @@ class ThirdPartyCreditsReader {
     fun read(surface: String): List<ThirdPartyComponent> =
         components.filter { surface in it.surfaces }
 
+    /**
+     * Read and parse [CREDITS_RESOURCE]. Logs a warning and returns an empty list when it is missing or cannot be
+     * parsed.
+     */
     private fun load(): List<ThirdPartyComponent> {
         val stream = javaClass.getResourceAsStream(CREDITS_RESOURCE)
         if (stream == null) {

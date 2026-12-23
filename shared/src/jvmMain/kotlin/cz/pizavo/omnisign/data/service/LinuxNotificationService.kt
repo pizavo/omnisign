@@ -31,6 +31,7 @@ class LinuxNotificationService : OsNotificationService {
 		}
 	}
 	
+	/** The name `notify-send` has for this urgency. */
 	private fun NotificationUrgency.toLinux() = when (this) {
 		NotificationUrgency.LOW -> "low"
 		NotificationUrgency.NORMAL -> "normal"

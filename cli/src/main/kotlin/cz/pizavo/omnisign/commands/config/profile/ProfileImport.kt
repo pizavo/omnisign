@@ -80,6 +80,10 @@ class ProfileImport : CliktCommand(name = "import"), KoinComponent {
 		warnIfTimestampPasswordInClear(listOf(configRepository.getCurrentConfig().profiles[savedName]?.timestampServer))
 	}
 
+	/**
+	 * The format to read [filePath] in: [explicit] when it is given, or else the one the file's extension names.
+	 * Prints an error and returns `null` when the extension names none.
+	 */
 	private fun resolveFormat(filePath: String, explicit: ConfigFormat?): ConfigFormat? {
 		if (explicit != null) return explicit
 		val extension = filePath.substringAfterLast('.', "")
