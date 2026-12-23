@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
@@ -18,7 +19,6 @@ import tools.jackson.databind.DatabindException
 import tools.jackson.databind.exc.MismatchedInputException
 import tools.jackson.databind.exc.UnrecognizedPropertyException
 import java.io.File
-import kotlin.io.path.createTempDirectory
 
 /**
  * Verifies [SigningConfigLoader] parsing, env-var substitution, profile-source folding
@@ -32,7 +32,8 @@ class SigningConfigLoaderTest : FunSpec({
 
 	val loader = SigningConfigLoader()
 
-	fun newDir(): File = createTempDirectory("signing-loader-test-").toFile()
+	/** A new empty directory for the files of a policy, deleted after the spec. */
+	fun newDir(): File = tempdir("signing-loader-test-")
 
 	fun File.put(name: String, content: String): File =
 		resolve(name).apply { parentFile.mkdirs(); writeText(content) }
