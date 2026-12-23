@@ -304,6 +304,26 @@ class ConfigSetTest : FunSpec({
 		result.stderr shouldContain "stored for https://tsa.example.com/tsr is not sent to https://other.example.com"
 	}
 
+	test("drops the key of another server's TSA password with a change of the timestamp server, and says so") {
+		val foreign = TimestampServerConfig(
+			url = "https://tsa.example.com/tsr",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://other.example.com/tsr",
+		)
+		val base = GlobalConfig(timestampServer = foreign)
+		val update = slot<GlobalConfig.() -> GlobalConfig>()
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = base)
+		coEvery { setGlobalConfig(capture(update)) } returns Unit.right()
+
+		listOf("https://tsa.example.com/other", "https://other.example.com/tsr").forEach { url ->
+			val result = Omnisign().test(listOf("config", "set", "--timestamp-url", url))
+
+			result.statusCode shouldBe 0
+			update.captured(base).timestampServer shouldBe foreign.copy(url = url, credentialKey = null)
+			result.stderr shouldContain "belonged to another server, so it no longer names it and none is sent to $url."
+		}
+	}
+
 	test("saves nothing, not even the other settings, when the keyring does not keep the TSA password") {
 		every { credentialStore.setPassword(any(), any(), any()) } returns
 			ConfigurationError.passwordStoreFailed("Error code 1312").left()

@@ -22,7 +22,7 @@ import io.mockk.verify
  * server URL is set, storing nothing. [warnIfTimestampPasswordLeftBehind] tells the user that a save stopped using
  * the password stored earlier only when one was stored and the saved configuration names no key for it because it
  * points at another server, or at a server for the first time, since a password stored for one server is never
- * sent to another.
+ * sent to another, or because the password it named belonged to another server all along.
  */
 class TimestampPasswordStorageTest : FunSpec({
 
@@ -85,6 +85,20 @@ class TimestampPasswordStorageTest : FunSpec({
 		text shouldContain "stored while no server URL was set is not sent to https://other.example.com."
 		text shouldNotContain "stored for "
 		text shouldNotContain "another server"
+	}
+
+	test("says that the configuration no longer names the password of another server, whatever server it is at now") {
+		val foreign = stored.copy(credentialKey = "tsa-user@https://other.example.com/tsr")
+
+		listOf(stored.copy(credentialKey = null), elsewhere).forEach { after ->
+			val text = warning(foreign, after)
+
+			text shouldContain "the configuration named belonged to another server"
+			text shouldContain "it no longer names it and none is sent to ${after.url}."
+			text shouldContain "--timestamp-password"
+			text shouldNotContain "stored for "
+		}
+		warning(foreign, foreign) shouldBe ""
 	}
 
 	test("says nothing when the saved configuration stays on the server, names a key or has no timestamp server") {

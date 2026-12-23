@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -56,7 +57,7 @@ class ProfileShow : CliktCommand(name = "show"), KoinComponent {
 				} else {
 					echo("  URL              : ${tsp.url}")
 					echo("  Username         : ${tsp.username ?: "(none)"}")
-					echo("  Auth             : ${if (tsp.credentialKey != null) "password stored in keychain" else "none"}")
+					echo("  Auth             : ${timestampAuth(tsp)}")
 					echo("  Timeout          : ${tsp.timeout} ms")
 					echo("  Hash algorithm   : ${tsp.hashAlgorithm}")
 				}
@@ -116,6 +117,16 @@ class ProfileShow : CliktCommand(name = "show"), KoinComponent {
 				}
 			}
 		)
+	}
+
+	/**
+	 * What the output says of the password of [server]: that one is stored, or that none is sent, because the
+	 * profile names none or names the one of another server ([TimestampServerConfig.ownCredentialKey]).
+	 */
+	private fun timestampAuth(server: TimestampServerConfig): String = when {
+		server.credentialKey == null -> "none"
+		server.ownCredentialKey() == null -> "none (the stored password the profile names belongs to another server)"
+		else -> "password stored in keychain"
 	}
 }
 

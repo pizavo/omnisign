@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -83,6 +84,10 @@ import kotlin.io.path.writeBytes
  * so an import that fails before then removes none, and one that cannot find, list or remove them fails
  * with the store's error and keeps them beside the restored ones. A full export lists the certificates
  * of a profile kept under another key than its name under both, so that importing it keeps them.
+ *
+ * A timestamp server password that an archive names by the username alone, as those of earlier versions do,
+ * is named for its server once imported, whichever kind of archive brings it, unless the configuration it is
+ * imported over names it that way for the same server.
  */
 class ConfigArchiveUseCaseTest : FunSpec({
 
@@ -179,6 +184,52 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
 		destStore.list(TrustScope.Profile("p1")).shouldBeRight().single().type shouldBe TrustedCertificateType.TSA
 		destStore.list(TrustScope.Global).shouldBeRight().shouldBeEmpty()
+	}
+
+	test("an archive that names a TSA password by the username alone is imported naming it for its server") {
+		val tsa = TimestampServerConfig(url = "https://tsa.example.com/tsr", username = "u", credentialKey = "u")
+		val source = archiveUseCase(
+			inMemoryRepo(
+				AppConfig(
+					global = GlobalConfig(timestampServer = tsa),
+					profiles = mapOf("p1" to ProfileConfig(name = "p1", timestampServer = tsa)),
+				)
+			),
+			newStore(),
+		)
+		val expected = tsa.copy(credentialKey = "u@https://tsa.example.com/tsr")
+		val appRepo = inMemoryRepo(AppConfig())
+		val globalRepo = inMemoryRepo(AppConfig())
+		val profileRepo = inMemoryRepo(AppConfig())
+
+		archiveUseCase(appRepo, newStore())
+			.importApp(source.exportApp(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		archiveUseCase(globalRepo, newStore())
+			.importGlobal(source.exportGlobal(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		archiveUseCase(profileRepo, newStore())
+			.importProfile(source.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+
+		appRepo.getCurrentConfig().global.timestampServer shouldBe expected
+		appRepo.getCurrentConfig().profiles.getValue("p1").timestampServer shouldBe expected
+		globalRepo.getCurrentConfig().global.timestampServer shouldBe expected
+		profileRepo.getCurrentConfig().profiles.getValue("p1").timestampServer shouldBe expected
+	}
+
+	test("an archive restored over a configuration that names a TSA password by the username alone keeps it so") {
+		val tsa = TimestampServerConfig(url = "https://tsa.example.com/tsr", username = "renamed", credentialKey = "u")
+		val config = AppConfig(
+			global = GlobalConfig(timestampServer = tsa),
+			profiles = mapOf("p1" to ProfileConfig(name = "p1", timestampServer = tsa)),
+		)
+		val repo = inMemoryRepo(config)
+		val archives = archiveUseCase(repo, newStore())
+
+		archives.importApp(archives.exportApp(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		repo.getCurrentConfig() shouldBe config
+		archives.importGlobal(archives.exportGlobal(ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		repo.getCurrentConfig() shouldBe config
+		archives.importProfile(archives.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
+		repo.getCurrentConfig() shouldBe config
 	}
 
 	test("app archive restores the global settings' trusted cert beside a profile's") {

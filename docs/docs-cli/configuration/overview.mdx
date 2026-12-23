@@ -26,7 +26,10 @@ Each password is stored for its username and server together, so two servers tha
 keep separate passwords. A later `config set` or `config profile edit` keeps using the stored
 password when it renames the user or changes the URL's path, but not when the URL points at another
 server, so that the password stored for one server is not sent to another: the command warns, and
-the new server needs `--timestamp-password`. A password, and every other TSA setting, is stored only
+the new server needs `--timestamp-password`. The same holds when a configuration you import or edit
+names the password of another server: OmniSign logs a warning and sends the request without a login,
+`config profile show` says so, and the next `config set` or `config profile edit` that changes a
+setting of the server no longer names it. A password, and every other TSA setting, is stored only
 with the server's URL, given in the same command or an earlier one, and a password with its username
 too; without them, the command saves nothing. Passwords that earlier versions stored under the username
 alone move to their new place the next time `sign`, `timestamp` or `renew` runs, or the desktop app
@@ -469,6 +472,13 @@ read before anything changes. One that is not Base64, does not decode to a certi
 certificate whose `fingerprint` its entry pins is refused with an error that gives its place in the
 list, and nothing changes. An entry with only a `path`, or with no certificate at all, stays in the
 configuration as it is.
+
+A configuration that uses a TSA password stored under the username alone, as earlier versions stored
+it, goes on using it only if your own configuration already does so with the same URL and username, as
+when you restore your own backup. Any other is imported to use the password stored for its username
+and server together, so that a file cannot have a password of yours sent to a server it names. Where
+there is none, a warning is logged and the request goes out without a login: give the password again
+with `--timestamp-password`.
 
 ## Related pages
 

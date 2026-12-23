@@ -350,6 +350,19 @@ class ProfileEditTest : FunSpec({
 		result.stderr shouldContain "stored for https://tsa.example.com is not sent to https://other.example.com"
 	}
 
+	test("drops the key of another server's TSA password with an edit of the timestamp server, and says so") {
+		val updated = slot<ProfileConfig>()
+		val foreign = existing.timestampServer?.copy(credentialKey = "tsa-user@https://other.example.com")
+		coEvery { manageProfile.get(existing.name) } returns existing.copy(timestampServer = foreign).right()
+		coEvery { manageProfile.upsert(capture(updated)) } returns Unit.right()
+
+		val result = Omnisign().test(listOf("config", "profile", "edit", "qualified", "--timestamp-timeout", "9000"))
+
+		result.statusCode shouldBe 0
+		updated.captured.timestampServer shouldBe foreign?.copy(credentialKey = null, timeout = 9000)
+		result.stderr shouldContain "belonged to another server, so it no longer names it and none is sent to"
+	}
+
 	test("refuses TSA options while the profile has no timestamp server URL, and saves nothing") {
 		val settings = listOf(
 			listOf("--timestamp-username", "tsa-user"),

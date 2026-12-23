@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.domain.usecase
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.serializer.JsonConfigSerializer
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
@@ -14,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -51,6 +53,8 @@ import java.security.KeyPairGenerator
 import java.util.Date
 import kotlin.io.encoding.Base64
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.time.Instant
 
 /**
@@ -71,6 +75,11 @@ import kotlin.time.Instant
  * and the configuration is saved without them, keeping the references with only a path or with nothing.
  * One that cannot be read, or that is not the certificate its reference pins, fails the import before
  * anything changes, and one the store does not take leaves the configuration unsaved.
+ *
+ * An import saves a timestamp server that names its password by the username alone, as earlier versions did, only
+ * where the stored configuration names that key with the same URL and username already, in its global settings or a
+ * profile: otherwise the key names the server too then, or none is left where no such key can be made. A key that names
+ * a server is saved as it is, and no key fails an import. A stored configuration that cannot be read fails it.
  */
 class ExportImportConfigUseCaseTest : FunSpec({
 	
@@ -171,6 +180,160 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		savedSlot.captured.profiles.shouldContainKey("renamed")
 	}
 	
+	mapOf(
+		"the key of an earlier version" to
+			(TimestampServerConfig("https://tsa.example.com/tsr", "u", "u") to "u@https://tsa.example.com/tsr"),
+		"an earlier version's key of another user, which nothing stored here names" to
+			(TimestampServerConfig("https://a.example/tsr", "u", "v@corp.example") to "u@https://a.example/tsr"),
+		"a key that names the server" to
+			(TimestampServerConfig("https://a.example/tsr", "u", "v@https://a.example") to "v@https://a.example"),
+		"a key that names another server" to
+			(TimestampServerConfig("https://a.example/tsr", "u", "u@https://b.example") to "u@https://b.example"),
+		"a key without a username" to (TimestampServerConfig("https://tsa.example.com/tsr", null, "u") to null),
+		"a key with a blank username" to (TimestampServerConfig("https://tsa.example.com/tsr", " ", "u") to null),
+		"a key that a URL without a scheme makes again" to
+			(TimestampServerConfig("corp.example", "u", "u@corp.example") to null),
+		"no key" to (TimestampServerConfig("https://tsa.example.com/tsr", "u") to null),
+	).forEach { (what, case) ->
+		val (server, expectedKey) = case
+
+		test("every import, given $what, saves no key that is the username alone") {
+			coEvery { configRepository.getCurrentConfig() } returns baseConfig
+			coEvery { configRepository.loadConfig() } returns baseConfig.right()
+			val saved = slot<AppConfig>()
+			coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+			val expected = server.copy(credentialKey = expectedKey)
+			val global = GlobalConfig(timestampServer = server)
+			val profile = ProfileConfig(name = "p1", timestampServer = server)
+			val app = AppConfig(global = global, profiles = mapOf("p1" to profile))
+
+			val globalText = jsonSerializer.serializeGlobal(global).shouldBeRight()
+			useCase.importGlobal(globalText, ConfigFormat.JSON).shouldBeRight()
+			saved.captured.global.timestampServer shouldBe expected
+
+			val profileText = jsonSerializer.serializeProfile(profile).shouldBeRight()
+			useCase.importProfile(profileText, ConfigFormat.JSON).shouldBeRight()
+			saved.captured.profiles.getValue("p1").timestampServer shouldBe expected
+
+			useCase.importApp(jsonSerializer.serializeApp(app).shouldBeRight(), ConfigFormat.JSON).shouldBeRight()
+			saved.captured.global.timestampServer shouldBe expected
+			saved.captured.profiles.getValue("p1").timestampServer shouldBe expected
+		}
+	}
+
+	/**
+	 * Import [server] over [stored] in each way there is, as the global settings, as a profile and as both in a
+	 * whole configuration, and return the credential key it is saved with in each place.
+	 */
+	suspend fun keysSavedOver(stored: AppConfig, server: TimestampServerConfig): List<String?> {
+		coEvery { configRepository.getCurrentConfig() } returns stored
+		coEvery { configRepository.loadConfig() } returns stored.right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		val global = GlobalConfig(timestampServer = server)
+		val profile = ProfileConfig(name = "new", timestampServer = server)
+		val app = AppConfig(global, mapOf("new" to profile))
+		val inGlobal = { saved.captured.global.timestampServer?.credentialKey }
+		val inProfile = { saved.captured.profiles.getValue("new").timestampServer?.credentialKey }
+
+		useCase.importGlobal(jsonSerializer.serializeGlobal(global).shouldBeRight(), ConfigFormat.JSON).shouldBeRight()
+		val globalKey = inGlobal()
+		useCase.importProfile(jsonSerializer.serializeProfile(profile).shouldBeRight(), ConfigFormat.JSON)
+			.shouldBeRight()
+		val profileKey = inProfile()
+		useCase.importApp(jsonSerializer.serializeApp(app).shouldBeRight(), ConfigFormat.JSON).shouldBeRight()
+		return listOf(globalKey, profileKey, inGlobal(), inProfile())
+	}
+
+	/** A configuration whose global settings name [server], and one in which only a profile does. */
+	fun configurationsNaming(server: TimestampServerConfig): List<AppConfig> = listOf(
+		AppConfig(global = GlobalConfig(timestampServer = server)),
+		AppConfig(
+			global = GlobalConfig(timestampServer = TimestampServerConfig("https://first.example.com", "w", "w")),
+			profiles = mapOf(
+				"none" to ProfileConfig(name = "none"),
+				"p2" to ProfileConfig(name = "p2", timestampServer = server),
+			),
+		),
+	)
+
+	test("every import keeps a key that is the username alone where the stored URL, username and key are the same") {
+		for (username in listOf("u", "renamed", null)) {
+			val stored = TimestampServerConfig("https://tsa.example.com/tsr", username, "u")
+
+			for (current in configurationsNaming(stored)) withClue("$current") {
+				keysSavedOver(current, stored.copy(timeout = 5000)) shouldBe List(4) { "u" }
+			}
+		}
+	}
+
+	test("every import replaces a key that is the username alone where the stored URL, username or key is another") {
+		val url = "https://tsa.example.com/tsr"
+		val others = mapOf(
+			"another host" to TimestampServerConfig("https://other.example.com/tsr", "u", "u"),
+			"another scheme" to TimestampServerConfig("http://tsa.example.com/tsr", "u", "u"),
+			"another port" to TimestampServerConfig("https://tsa.example.com:8443/tsr", "u", "u"),
+			"another path" to TimestampServerConfig("https://tsa.example.com/other", "u", "u"),
+			"the host in another case" to TimestampServerConfig("https://TSA.example.com/tsr", "u", "u"),
+			"the default port written out" to TimestampServerConfig("https://tsa.example.com:443/tsr", "u", "u"),
+			"another username" to TimestampServerConfig(url, "renamed", "u"),
+			"the username in another case" to TimestampServerConfig(url, "U", "u"),
+			"no username" to TimestampServerConfig(url, null, "u"),
+			"another key" to TimestampServerConfig(url, "u", "v"),
+			"the key in another case" to TimestampServerConfig(url, "u", "U"),
+			"the new key" to TimestampServerConfig(url, "u", "u@$url"),
+			"no key" to TimestampServerConfig(url, "u"),
+		)
+
+		for ((what, stored) in others) for (current in configurationsNaming(stored)) withClue("$what: $current") {
+			keysSavedOver(current, TimestampServerConfig(url, "u", "u")) shouldBe List(4) { "u@$url" }
+		}
+	}
+
+	test("importApp keeps a key that is the username alone only for the server the stored configuration names it for") {
+		val own = TimestampServerConfig("https://tsa.example.com/tsr", "u", "u")
+		val other = TimestampServerConfig("https://other.example.com/tsr", "u", "u")
+		coEvery { configRepository.loadConfig() } returns AppConfig(GlobalConfig(timestampServer = own)).right()
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		val imported = AppConfig(
+			global = GlobalConfig(timestampServer = other),
+			profiles = mapOf(
+				"other" to ProfileConfig(name = "other", timestampServer = other),
+				"own" to ProfileConfig(name = "own", timestampServer = own),
+			),
+		)
+
+		useCase.importApp(jsonSerializer.serializeApp(imported).shouldBeRight(), ConfigFormat.JSON).shouldBeRight()
+
+		saved.captured.global.timestampServer?.credentialKey shouldBe "u@https://other.example.com/tsr"
+		saved.captured.profiles.mapValues { it.value.timestampServer?.credentialKey } shouldBe
+			mapOf("other" to "u@https://other.example.com/tsr", "own" to "u")
+	}
+
+	test("no import saves a key that is the username alone when the configuration file cannot be read") {
+		val server = TimestampServerConfig("https://tsa.example.com/tsr", "u", "u")
+		val global = GlobalConfig(timestampServer = server)
+		val profile = ProfileConfig(name = "p", timestampServer = server)
+		val app = AppConfig(global, mapOf("p" to profile))
+		val file = tempdir().toPath().resolve("config.json")
+		val readBefore = FileConfigRepository(file)
+		readBefore.saveConfig(app).shouldBeRight()
+		file.writeText("{ not JSON")
+
+		for (repository in listOf(FileConfigRepository(file), readBefore)) {
+			val imports = ExportImportConfigUseCase(repository, registry, trustStore)
+			val globalText = jsonSerializer.serializeGlobal(global).shouldBeRight()
+			val profileText = jsonSerializer.serializeProfile(profile).shouldBeRight()
+
+			imports.importGlobal(globalText, ConfigFormat.JSON).shouldBeLeft()
+			imports.importProfile(profileText, ConfigFormat.JSON).shouldBeLeft()
+			imports.importApp(jsonSerializer.serializeApp(app).shouldBeRight(), ConfigFormat.JSON).shouldBeLeft()
+
+			file.readText() shouldBe "{ not JSON"
+		}
+	}
+
 	test("returns error when no serializer registered for format") {
 		val emptyRegistry = ConfigSerializerRegistry(emptyList())
 		val emptyUseCase = ExportImportConfigUseCase(configRepository, emptyRegistry, trustStore)

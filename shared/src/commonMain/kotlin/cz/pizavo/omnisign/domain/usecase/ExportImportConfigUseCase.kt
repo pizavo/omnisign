@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
 import cz.pizavo.omnisign.domain.model.config.invalidAlgorithmDateError
 import cz.pizavo.omnisign.domain.model.config.isProfileClearingWord
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
@@ -44,6 +45,11 @@ import kotlin.io.encoding.Base64
  * configuration that way, under the name `certificateBase64`, which the serializers read as
  * [TrustedCertificateRef.inline]. The desktop app and the CLI read trust from the store alone, so a
  * certificate left in the configuration would be saved there but trusted nowhere.
+ *
+ * A timestamp server that names its password by the username alone, as earlier versions did, is saved
+ * naming it by the key of its URL and username, unless the stored configuration names that password
+ * with the same URL and username already ([withServerInKey]), so that an imported file never decides
+ * where a password stored here under a username alone is sent or moved.
  *
  * @param configRepository Store of the configuration that is exported and imported.
  * @param serializerRegistry Serializers of the supported text formats.
@@ -94,6 +100,10 @@ class ExportImportConfigUseCase(
 	 * scopes no profile owns are dropped, and the configuration is saved without them once they are; a
 	 * failure to store one leaves the configuration as it was, with the certificates before it stored.
 	 *
+	 * A timestamp server password that the global settings or a profile name by the username alone is
+	 * named by the key of its server and username instead, unless the stored configuration names it with
+	 * the same URL and username already ([withServerInKey]).
+	 *
 	 * @param text Serialized configuration text.
 	 * @param format Format of the supplied text.
 	 * @return Unit on success or an error.
@@ -122,17 +132,18 @@ class ExportImportConfigUseCase(
 		config.global.invalidAlgorithmDateError()?.let { return it.left() }
 		config.profiles.values.firstNotNullOfOrNull { it.invalidAlgorithmDateError() }?.let { return it.left() }
 		val inline = inlineCertificates(config).getOrElse { return it.left() }
-		val stored = configRepository.loadConfig().getOrElse { return it.left() }.profiles.ownedProfileScopeNames()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
+		val stored = current.profiles.ownedProfileScopeNames()
 		val imported = config.profiles.ownedProfileScopeNames()
 		if (!stored.containsAll(imported)) {
 			trustStore.clearOrphanedProfileScopes(stored).getOrElse { return it.left() }
 		}
 		val moved = storeInline(inline).getOrElse { return it.left() }
-		val withoutInline = config.copy(
-			global = config.global.withoutInline(),
-			profiles = config.profiles.mapValues { (_, profile) -> profile.withoutInline() },
+		val saved = config.copy(
+			global = config.global.asImportedOver(current),
+			profiles = config.profiles.mapValues { (_, profile) -> profile.asImportedOver(current) },
 		)
-		configRepository.saveConfig(withoutInline).getOrElse { return it.left() }
+		configRepository.saveConfig(saved).getOrElse { return it.left() }
 		if (!imported.containsAll(stored)) {
 			trustStore.clearOrphanedProfileScopes(imported).getOrElse { return it.left() }
 		}
@@ -165,7 +176,10 @@ class ExportImportConfigUseCase(
 	 * The certificates the global section carries inline are moved into the global scope of the
 	 * [TrustStore], as [importApp] describes: each is read before anything is changed, all are stored
 	 * before the section is saved without them, and a failure to store one leaves the configuration as
-	 * it was.
+	 * it was. The timestamp server's password is named by the key of its server and username, unless the
+	 * stored configuration names it by the username alone with the same URL and username, as [importApp]
+	 * describes. [ConfigRepository.getCurrentConfig] gives that configuration, whose fallback decides
+	 * nothing: the section is not saved over a stored configuration that cannot be read.
 	 *
 	 * @param text Serialized global configuration text.
 	 * @param format Format of the supplied text.
@@ -196,7 +210,7 @@ class ExportImportConfigUseCase(
 			.getOrElse { return it.left() }
 		val moved = storeInline(inline).getOrElse { return it.left() }
 		val current = configRepository.getCurrentConfig()
-		return configRepository.saveConfig(current.copy(global = global.withoutInline())).map { moved }
+		return configRepository.saveConfig(current.copy(global = global.asImportedOver(current))).map { moved }
 	}
 	
 	/**
@@ -276,7 +290,9 @@ class ExportImportConfigUseCase(
 	 * The certificates the profile carries inline are moved into the scope of the name it is saved
 	 * under, as [importApp] describes: each is read before anything is changed, all are stored after
 	 * the scopes no profile owns are dropped and before the profile is saved without them, and a
-	 * failure to store one leaves the configuration as it was.
+	 * failure to store one leaves the configuration as it was. The password of the profile's timestamp
+	 * server is named by the key of its server and username, unless the stored configuration names it by
+	 * the username alone with the same URL and username, as [importApp] describes.
 	 *
 	 * @param profile The profile [readProfile] read.
 	 * @param overrideName Optional name to use instead of the profile's own.
@@ -317,7 +333,7 @@ class ExportImportConfigUseCase(
 		}
 		val moved = storeInline(inline).getOrElse { return it.left() }
 		val updated = current.copy(
-			profiles = current.profiles + (finalProfile.name to finalProfile.withoutInline())
+			profiles = current.profiles + (finalProfile.name to finalProfile.asImportedOver(current))
 		)
 		return configRepository.saveConfig(updated).map { finalProfile.name to moved }
 	}
@@ -401,11 +417,56 @@ class ExportImportConfigUseCase(
 			is TrustScope.Profile -> ConfigurationError.profileTrustedCertificateUnreadable(scope.name, details, cause)
 		}
 
-	/** These global settings without the trusted certificate references that carry a certificate inline. */
-	private fun GlobalConfig.withoutInline(): GlobalConfig = copy(validation = validation.withoutInline())
+	/**
+	 * These global settings as an import saves them over the stored configuration [current]: without the
+	 * trusted certificate references that carry a certificate inline, and with the timestamp server's
+	 * password named for its server ([withServerInKey]).
+	 */
+	private fun GlobalConfig.asImportedOver(current: AppConfig): GlobalConfig =
+		copy(validation = validation.withoutInline(), timestampServer = timestampServer?.withServerInKey(current))
 
-	/** This profile without the trusted certificate references that carry a certificate inline. */
-	private fun ProfileConfig.withoutInline(): ProfileConfig = copy(validation = validation?.withoutInline())
+	/** This profile as an import saves it over [current], as the global settings' [asImportedOver] describes. */
+	private fun ProfileConfig.asImportedOver(current: AppConfig): ProfileConfig =
+		copy(validation = validation?.withoutInline(), timestampServer = timestampServer?.withServerInKey(current))
+
+	/**
+	 * This timestamp server of an imported configuration, with a credential key of the username alone
+	 * ([TimestampServerConfig.isUsernameAlone]) replaced by the key of its URL and username, or by none
+	 * without a username or while the URL has no scheme, as the key would again name no server then.
+	 *
+	 * Such a key does not tell which server its password was stored for, so it would have the password an
+	 * earlier version stored here for the user's own server sent to the one the imported file names, or
+	 * the migration at the next start take the key from both. A key that names a server is kept, as it is
+	 * used for that server only ([TimestampServerConfig.ownCredentialKey]).
+	 *
+	 * A key of the username alone is kept as well where [current], the stored configuration the import
+	 * replaces, names it with the same URL and username ([usesPasswordOf]). The password may still be
+	 * stored under that key only, as before the migration has moved it, or for good once the username
+	 * changed, and a backup of this very configuration has to go on finding it.
+	 *
+	 * After an import, no timestamp server thus names a key of the username alone that the stored
+	 * configuration did not name in exactly the same way, so the migration at the next start moves no
+	 * password to a key that only the imported file gives. Being for the same server is not enough: the
+	 * migration moves the password to a key made of the URL and the username, so a file that chose either
+	 * could have it replace the password of another user, or stored under a key the credential store also
+	 * finds for the URL of another server, as that of Windows, which reads a character its code page lacks
+	 * as a question mark.
+	 */
+	private fun TimestampServerConfig.withServerInKey(current: AppConfig): TimestampServerConfig {
+		if (credentialKey?.let(TimestampServerConfig::isUsernameAlone) != true) return this
+		if (current.usesPasswordOf(this)) return this
+		val named = username?.takeIf { it.isNotBlank() }?.let { TimestampServerConfig.credentialKeyFor(url, it) }
+		return copy(credentialKey = named?.takeUnless(TimestampServerConfig::isUsernameAlone))
+	}
+
+	/**
+	 * Whether the global settings or a profile of this configuration name a timestamp server with the very
+	 * URL, username and credential key of [server].
+	 */
+	private fun AppConfig.usesPasswordOf(server: TimestampServerConfig): Boolean =
+		(profiles.values.map { it.timestampServer } + global.timestampServer).filterNotNull().any {
+			it.url == server.url && it.username == server.username && it.credentialKey == server.credentialKey
+		}
 
 	/**
 	 * These validation settings without the trusted certificate references that carry a certificate

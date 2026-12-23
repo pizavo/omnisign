@@ -500,7 +500,8 @@ Configuration is stored in a plain-text file in the user's home directory.
 TSA passwords are stored exclusively in the OS-native credential store (keychain) and are never written to disk.
 Each is stored for its username and server, so `--timestamp-url` is given with it or before it; pointing a
 configuration's URL at another server leaves it behind, with a warning, and the new server needs
-`--timestamp-password`.
+`--timestamp-password`. A configuration that names the password of another server, as an imported one may, gets
+none sent, with a warning in the log.
 Where there is no credential store (a container, a CI runner, a server without a desktop session), `config set`
 and `config profile create`/`edit` refuse `--timestamp-password`; pass the password on each run instead, with
 `--timestamp-password`, `OMNISIGN_TIMESTAMP_PASSWORD`, or a file named by `OMNISIGN_TIMESTAMP_PASSWORD_FILE`.

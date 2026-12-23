@@ -88,6 +88,8 @@ class DssServiceFactory(
 	
 	private val missingTsaPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+	private val foreignTsaPasswordKeys: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
+
 	private val missingProxyPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 	private val foreignProxyPasswordKeys: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
@@ -180,7 +182,8 @@ class DssServiceFactory(
 
 	/**
 	 * Build an [OnlineTSPSource] for [tsConfig], resolving the HTTP Basic password from
-	 * the injected [CredentialStore] when a credential key is configured on the server.
+	 * the injected [CredentialStore] when a credential key is configured on the server and belongs to it
+	 * ([TimestampServerConfig.ownCredentialKey]).
 	 *
 	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
 	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
@@ -188,8 +191,7 @@ class DssServiceFactory(
 	 * from the operation's configuration (see [configureProxy]).
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
-		val password = tsConfig.runtimePassword
-			?: tsConfig.credentialKey?.let { key -> storedTsaPassword(key) }
+		val password = tsConfig.runtimePassword ?: storedTsaPassword(tsConfig)
 		
 		val dataLoader = ProxyAuthDataLoader(
 			ProxyAuthDataLoader.TIMESTAMP_QUERY,
@@ -212,10 +214,22 @@ class DssServiceFactory(
 	}
 	
 	/**
-	 * Look up the TSA password saved under [key], warning the first time a key has none. The
-	 * request then goes out without credentials, and the TSA's refusal would come unexplained.
+	 * Look up the stored password of [tsConfig] under its own key, warning once for each key that has
+	 * none, and once for each server whose configuration names the key of another
+	 * ([TimestampServerConfig.ownCredentialKey]), which is never looked up. The request then goes out
+	 * without credentials, and the TSA's refusal would come unexplained.
 	 */
-	private fun storedTsaPassword(key: String): Sensitive<String>? {
+	private fun storedTsaPassword(tsConfig: TimestampServerConfig): Sensitive<String>? {
+		if (tsConfig.username == null || tsConfig.credentialKey == null) return null
+		val key = tsConfig.ownCredentialKey()
+		if (key == null) {
+			if (foreignTsaPasswordKeys.add(tsConfig.credentialKey to tsConfig.url)) logger.warn {
+				"The stored password the configuration names for the timestamp server ${tsConfig.url} belongs " +
+						"to another server, so it is not used and the request is sent without a login. Enter the " +
+						"password of '${tsConfig.username}' for this server again."
+			}
+			return null
+		}
 		val password = credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key)
 		if (password == null && missingTsaPasswordKeys.add(key)) {
 			val noKeyring = if (credentialStore.isPersistent) "" else

@@ -679,6 +679,40 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("startEdit says no TSA password is stored for a server that names another's, and saveEdit drops its key") {
+        runTest(testDispatcher) {
+            val tsa = TimestampServerConfig(
+                url = "https://tsa.example.com",
+                username = "user1",
+                credentialKey = "user1@https://other.example.com",
+            )
+            val config = AppConfig(profiles = mapOf("dev" to profile("dev").copy(timestampServer = tsa)))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+            val saved = slot<AppConfig>()
+            coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+            val credStore: CredentialStore = mockk()
+            io.mockk.every { credStore.isPersistent } returns true
+            io.mockk.every { credStore.getPassword(any(), any()) } returns Sensitive("secret")
+
+            val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = testDispatcher)
+            advanceUntilIdle()
+            vm.startEdit("dev")
+            advanceUntilIdle()
+
+            val editState = vm.state.value.editState.shouldNotBeNull()
+            editState.hasStoredPassword shouldBe false
+            editState.keepsStoredPassword shouldBe false
+            io.mockk.verify(exactly = 0) { credStore.getPassword(any(), any()) }
+
+            vm.updateEditState { it.copy(description = "edited") }
+            vm.saveEdit()
+            advanceUntilIdle()
+
+            saved.captured.profiles.getValue("dev").timestampServer shouldBe tsa.copy(credentialKey = null)
+        }
+    }
+
     test("saveEdit stores TSA password in credential store") {
         runTest(testDispatcher) {
             var currentConfig = AppConfig(

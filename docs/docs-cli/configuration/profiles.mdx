@@ -63,10 +63,12 @@ status 1. Rename it to activate it, or to clear the active profile again: export
 
 The TSA password goes to the OS credential store, never into the profile. It is stored for the
 profile's username and server, and an `edit` that points the URL at another server leaves it behind,
-with a warning. Where there is no credential store, `--timestamp-password` is refused, and where the
-store does not keep the password, the command saves no profile — see the [Overview](overview). A URL
-or username that leaves the profile with a plain `http://` server and a username is saved with a
-warning on stderr that the password crosses the network in clear text.
+with a warning. A profile you import or edit by hand that names the password of another server gets
+none sent, and `config profile show` says so. Where there is no credential store,
+`--timestamp-password` is refused, and where the store does not keep the password, the command saves
+no profile — see the [Overview](overview). A URL or username that leaves the profile with a plain
+`http://` server and a username is saved with a warning on stderr that the password crosses the
+network in clear text.
 
 A profile with TSA settings of its own uses them instead of the global timestamp server, all of them:
 none of the global server's settings carry over. So `create` and `edit` refuse a username, password,
@@ -146,6 +148,12 @@ A legacy plain profile file from a version that kept trusted certificates inside
 has them moved into the trust store as the trusted certificates of the profile, under the name it is
 imported with, and the profile is saved without them. One that cannot be read, or that is not the
 certificate its `fingerprint` pins, is refused, as `config import` refuses it, and nothing changes.
+
+A profile that uses a TSA password stored under the username alone, as earlier versions stored it,
+goes on using it only if your own configuration, in its global settings or a profile, already does so
+with the same URL and username. Any other is imported to use the password stored for its username and
+server together, as with `config import`. Where there is none, give it again with
+`config profile edit` and `--timestamp-password`.
 
 ## Examples
 

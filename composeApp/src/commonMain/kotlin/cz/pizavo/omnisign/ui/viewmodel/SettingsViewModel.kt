@@ -547,12 +547,13 @@ class SettingsViewModel(
     }
 
     /**
-     * Check whether a TSA password is already persisted for the given global config.
+     * Check whether a TSA password is stored under the credential key of [config]'s timestamp server,
+     * provided the key belongs to that server ([TimestampServerConfig.ownCredentialKey]).
      *
      * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
      */
     private fun hasStoredTsaPassword(config: GlobalConfig): Boolean {
-        val key = config.timestampServer?.credentialKey ?: return false
+        val key = config.timestampServer?.ownCredentialKey() ?: return false
         return credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key) != null
     }
 
