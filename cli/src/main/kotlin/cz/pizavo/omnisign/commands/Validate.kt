@@ -234,8 +234,9 @@ class Validate : CliktCommand(
 	/**
 	 * Print the validation report as plain text via [toPlainText] — the same rendering the desktop
 	 * `.txt` export uses, so the terminal and the export never drift and both carry the full
-	 * certificate chain and revocation evidence. [detailed] is forwarded to expand every certificate
-	 * into its full parsed dump, and every date is written in the format `config date-format` set.
+	 * certificate chain and revocation evidence. [detailed] is forwarded to name each signature and
+	 * timestamp by its DSS identifier and to expand every certificate into its full parsed dump, and
+	 * every date is written in the format `config date-format` set.
 	 *
 	 * Two CLI-only additions wrap that shared body: in [detailed] mode the resolved configuration that
 	 * was actually applied, and — for a [ValidationResult.VALID] signature whose timestamps report

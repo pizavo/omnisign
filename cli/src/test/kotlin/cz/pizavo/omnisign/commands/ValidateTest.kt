@@ -730,6 +730,27 @@ class ValidateTest : FunSpec({
 		detailed.output shouldContain "Custom Extension"
 	}
 
+	test("--detailed names each signature and timestamp by its DSS id, and the plain report names none") {
+		val input = tmpFile("ids.pdf")
+		val timestamp = TimestampValidationResult(
+			timestampId = "ts-1",
+			type = "Archive timestamp",
+			indication = ValidationIndication.TOTAL_PASSED,
+			productionTime = Instant.parse("2026-03-14T09:00:00Z"),
+		)
+		coEvery { validationRepository.validateDocument(any()) } returns
+			sampleReport.copy(timestamps = listOf(timestamp)).right()
+
+		/** The identifiers `validate` prints with the options [extra], in their order. */
+		fun printedIds(vararg extra: String): List<String> =
+			Omnisign().test(listOf("validate", "-f", input.absolutePath) + extra).stdout.lines()
+				.filter { it.trimStart().startsWith("ID:") }
+				.map { it.substringAfter("ID:").trim() }
+
+		printedIds("--detailed") shouldBe listOf("sig-1", "ts-1")
+		printedIds() shouldBe emptyList()
+	}
+
 	test("the report ends with one line break, whichever block comes last") {
 		val input = tmpFile("endings.pdf")
 		val reports = listOf(

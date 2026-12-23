@@ -17,7 +17,7 @@ omnisign validate -f <file> [options]
 | `-f, --file <path>`        | **(Required)** Path to the PDF file to validate                                                                                      |
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
 | `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
-| `-d, --detailed`           | Expand every certificate in a chain into its full parsed dump (all fields and extensions), and append a `── Configuration ──` block showing the policy the validation used, with the file of a custom policy, and the revocation, EU LOTL and trusted-list settings |
+| `-d, --detailed`           | Print the [DSS identifier](#dss-identifiers) of each signature and timestamp, expand every certificate in a chain into its full parsed dump (all fields and extensions), and append a `── Configuration ──` block showing the policy the validation used, with the file of a custom policy, and the revocation, EU LOTL and trusted-list settings |
 | `--report-out <path>`      | Write the raw DSS validation report to this file, which must be neither the PDF nor the policy file                                  |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
@@ -50,44 +50,67 @@ Dates are written in the format set with
 OmniSign — Validation Report
 ════════════════════════════════════════
 Document:        thesis-signed.pdf
-Validation time: Sun, 22 March 2026, 14:59:25 (+01:00)
+Validation time: Wed, 23 December 2026, 15:18:51 (+01:00)
 Overall result:  VALID
 
 ── Signature 1 of 1 ──
   Indication:     TOTAL_PASSED
   Signed by:      John Doe
   Level:          PAdES-BASELINE-LTA
-  Time:           Sat, 21 March 2026, 21:43:08 (+01:00)
-  Hash algorithm: SHA512
+  Time:           Wed, 23 December 2026, 15:18:47 (+01:00)
+  Hash algorithm: SHA256
   Encryption:     RSA
-  Errors:
-    • Unable to build a certificate chain up to a trusted list!
   Warnings:
-    • The signing certificate does not have an expected key-usage!
-  Information:
-    • The certificate is not qualified.
+    • The authority info access is not present!
+    • The certificate does not contain the authority key identifier certificate extension!
+  Qualification Errors:
+    • Unable to build a certificate chain up to a trusted list!
 
   Certificate:
-    Subject:      CN=John Doe, O=Example University, C=CZ
-    Issuer:       CN=CA RSA 1, O=Example CA, C=GR
-    Serial:       73660465370300728244807694835464941913
-    Valid from:   Fri, 12 September 2025
-    Valid to:     Sun, 12 September 2027
+    Subject:      C=CZ,O=Example University,CN=John Doe
+    Issuer:       C=CZ,O=Example CA,CN=Example Issuing CA
+    Serial:       14786830842100
+    Valid from:   Sat, 6 June 2026
+    Valid to:     Mon, 5 June 2028
+    Key usages:   DIGITAL_SIGNATURE, NON_REPUDIATION
     Public key:   RSA
-    SHA-256:      9F:86:D0:81:88:4C:7D:65
+    SHA-256:      7D:1E:06:4D:6F:C0:F4:CC:7E:2A:FF:D9:49:79:F5:5B:B8:AB:D7:53:8D:FB:F0:8E:28:B7:6F:4C:38:07:13:E6
   Certificate chain:
-    Certificate Authority: CA RSA 1
+    Certificate Authority: Example Issuing CA [trusted via Global trust store]
     Signing certificate: John Doe
+
+  Revocation:
+    The signing certificate was not revoked as of Wed, 23 December 2026, 15:18:47 (+01:00).
+
+    Status:      GOOD
+    Method:      CRL
+    Source:      Embedded in document, sealed by document timestamp
+    CRL issued:  Tue, 22 December 2026, 15:18:41 (+01:00)
+    Next CRL by: Fri, 22 January 2027, 15:18:41 (+01:00)
+
+  Timestamps (1):
+    1. Signature timestamp
+      Indication:      TOTAL_PASSED
+      Production time: Wed, 23 December 2026, 15:18:47 (+01:00)
+      TSA:             C=CZ,O=TSA Provider,CN=tsa.example.com
+      EU LOTL:         Yes
+      Certificate chain:
+        Certificate Authority: Example TSA CA [trusted via EU LOTL]
+        Timestamp certificate: tsa.example.com
+      Warnings:
+        • The certificate does not contain the authority key identifier certificate extension!
 
 ── Document Timestamps ──
   1. Document timestamp
     Indication:      TOTAL_PASSED
-    Production time: Sat, 21 March 2026, 21:43:09 (+01:00)
-    TSA:             CN=tsa.example.com, O=TSA Provider
+    Production time: Wed, 23 December 2026, 15:18:49 (+01:00)
+    TSA:             C=CZ,O=TSA Provider,CN=tsa.example.com
     EU LOTL:         Yes
     Certificate chain:
-      Root CA: TSA Root CA [trusted via EU LOTL]
+      Certificate Authority: Example TSA CA [trusted via EU LOTL]
       Timestamp certificate: tsa.example.com
+    Warnings:
+      • The certificate does not contain the authority key identifier certificate extension!
 
 ── Trusted List Warnings ──
   ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for certificates from these sources may be incomplete.
@@ -97,15 +120,16 @@ Overall result:  VALID
 
 ### Errors, warnings, and information
 
-Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections.
-These are individual constraint check results reported by the DSS validation engine
-(ETSI EN 319 102-1) and do not necessarily indicate a problem with the signature itself:
+Each signature and timestamp may contain `Errors`, `Warnings`, and `Information` sections, and a
+signature has three more for its eIDAS qualification, such as `Qualification Errors`. These are
+individual constraint check results reported by the DSS validation engine (ETSI EN 319 102-1) and do
+not necessarily indicate a problem with the signature itself:
 
 - **Errors** — Constraint checks that failed according to the active validation policy.
-  For example, *"Unable to build a certificate chain up to a trusted list!"* means the
-  signing certificate is not issued by any CA present in the EU LOTL or a registered
-  custom trusted list. This is expected for certificates outside the eIDAS trust framework.
-  The overall `VALID` result remains the authoritative verdict.
+  For example, the qualification error *"Unable to build a certificate chain up to a trusted
+  list!"* means the signing certificate is not issued by any CA present in the EU LOTL or a
+  registered custom trusted list. This is expected for certificates outside the eIDAS trust
+  framework. The overall `VALID` result remains the authoritative verdict.
 - **Warnings** — Non-critical findings. For example, *"The signing certificate does not
   have an expected key-usage!"* is reported when the certificate lacks a `nonRepudiation`
   key usage.
@@ -117,10 +141,11 @@ Under each signature's `Certificate:` block — and each timestamp — the `Cert
 lists the path the validator built, top-down: the trust anchor first, each intermediate CA below it,
 and the end-entity (the signing or timestamp certificate) last. A `[trusted via …]` marker names
 where a certificate is trusted — a trusted list such as the EU LOTL, the global trust store, or a
-profile's store. In the example above the timestamp's anchor is reached via the EU LOTL, while the
-signing certificate's chain reaches no trusted list (hence the error). Pass `--detailed` to expand
-every certificate into its complete parsed dump — every distinguished-name component and extension —
-the terminal equivalent of the desktop app's full-certificate view.
+profile's store. In the example above the timestamps' anchor is on the EU LOTL, while the signing
+certificate's is a certificate of the global trust store and on no trusted list, hence the
+qualification error. Pass `--detailed` to expand every certificate into its complete parsed dump —
+every distinguished-name component and extension — the terminal equivalent of the desktop app's
+full-certificate view.
 
 A value the report takes from the document or a certificate, such as the signer's name, a
 distinguished name, a policy notice or a message, is printed as it is, except that a line break, a
@@ -130,6 +155,22 @@ of the report's own, such as a `Trust tier:` line the signature does not have, o
 rewrite what it has already printed. With `--detailed`, a field whose value spans lines, such as the
 ASN.1 dump of an extension, a QC statement or an alternative name OmniSign does not decode, still
 prints each further line indented beneath it.
+
+### DSS identifiers
+
+With `--detailed`, the block of each signature and timestamp opens with the identifier DSS gives it.
+`S-` marks a signature and `T-` a timestamp:
+
+```
+── Signature 1 of 1 ──
+  ID:             S-D3E61455B25D374E87408F6BA9B9D12B7FCA10E74155A54506015D4C1A38891E
+  Indication:     TOTAL_PASSED
+  Signed by:      John Doe
+```
+
+The raw report that `--report-out` writes lists the same signature or timestamp under the same
+identifier, so that you can tell two signatures by one signer apart there. The JSON output always
+carries it, as `signatureId` and `timestampId`.
 
 ### Notices
 
@@ -157,10 +198,11 @@ rests on it can come out `INDETERMINATE`.
 
 A signature or timestamp whose trust anchor is on the **EU List of Trusted Lists** (the LOTL, or a
 national list that is a member of it) prints an `EU LOTL: Yes` line. The line is omitted when the
-trust anchor comes from a custom trusted list or is unknown. That is why the example signature
-above — whose chain does not reach a trusted list — has no such line, while its timestamps do (a
-common case: a non-eIDAS signing certificate combined with a qualified TSA). This reflects only trust-anchor
-membership and is independent of the qualification tier and the overall result.
+trust anchor comes from the trust store or a custom trusted list, or is unknown. That is why the
+example signature above — whose chain does not reach a trusted list — has no such line, while its
+timestamps do (a common case: a non-eIDAS signing certificate combined with a qualified TSA). This
+reflects only trust-anchor membership and is independent of the qualification tier and the overall
+result.
 
 ### INDETERMINATE timestamps in valid LTA signatures
 

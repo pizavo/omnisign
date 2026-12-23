@@ -223,7 +223,7 @@ omnisign validate -f <file> [options]
 | `-f, --file <path>`        | **(Required)** Path to the PDF file to validate                                                                                      |
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
 | `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
-| `-d, --detailed`           | Show detailed output including DSS IDs, key usages, timestamp IDs, and resolved configuration                                        |
+| `-d, --detailed`           | Also print the DSS ID of each signature and timestamp, every certificate's full parsed dump, and the resolved configuration          |
 | `--report-out <path>`      | Write the raw DSS validation report to this file, which must be neither the PDF nor the policy file                                  |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 

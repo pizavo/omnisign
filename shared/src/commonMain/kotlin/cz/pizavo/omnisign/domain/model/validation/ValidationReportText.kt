@@ -39,9 +39,11 @@ private const val UNKNOWN_DATE = "Unknown"
  * A date the validation could not find, such as the validity of a signing certificate the signature
  * does not carry, reads "Unknown".
  *
- * @param detailed When `true`, every certificate in a chain is followed by its full parsed dump —
- *   each [cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection] and field; when
- *   `false`, the chain is a one-line-per-certificate summary (role, common name, trust source).
+ * @param detailed When `true`, each signature and timestamp opens with the identifier DSS gives it,
+ *   under which the raw DSS reports list it too, and every certificate in a chain is followed by its
+ *   full parsed dump — each [cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection] and
+ *   field; when `false`, no identifier is written, and the chain is a one-line-per-certificate
+ *   summary (role, common name, trust source).
  * @param dateFormat Date style of every date and time the report shows, such as the format the user
  *   chose with the CLI's `config date-format` or in the app's settings. [DateFormat.SYSTEM] names
  *   the day and the month in English, the language of the rest of the report.
@@ -53,10 +55,12 @@ fun ValidationReport.toPlainText(
 	dateFormat: DateFormat = DateFormat.SYSTEM,
 ): String = buildString {
 	/**
-	 * Append the details of the timestamp [ts], each line indented by [pad]: its indication,
-	 * production time, qualification and TSA, its certificate chain, and its messages.
+	 * Append the details of the timestamp [ts], each line indented by [pad]: its identifier in a
+	 * detailed report, its indication, production time, qualification and TSA, its certificate
+	 * chain, and its messages.
 	 */
 	fun StringBuilder.appendTimestampDetails(ts: TimestampValidationResult, pad: String) {
+		if (detailed) appendLine("${pad}ID:              ${ts.timestampId.shown()}")
 		appendLine("${pad}Indication:      ${ts.indication}")
 		ts.subIndication?.let { appendLine("${pad}Sub-indication:  ${it.shown()}") }
 		appendLine("${pad}Production time: ${ts.productionTime.dateTimeOrUnknown(dateFormat)}")
@@ -108,6 +112,7 @@ fun ValidationReport.toPlainText(
 	} else {
 		signatures.forEachIndexed { index, sig ->
 			appendLine("── Signature ${index + 1} of ${signatures.size} ──")
+			if (detailed) appendLine("  ID:             ${sig.signatureId.shown()}")
 			appendLine("  Indication:     ${sig.indication}")
 			sig.subIndication?.let { appendLine("  Sub-indication: ${it.shown()}") }
 			appendLine("  Signed by:      ${sig.signedBy.shown()}")
