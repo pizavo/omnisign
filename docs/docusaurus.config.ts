@@ -319,7 +319,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} OmniSign. Built with Docusaurus.`,
+      copyright: 'Copyright © 2026 Pizavo. Built with Docusaurus.',
     },
     prism: {
       theme: prismThemes.github,
