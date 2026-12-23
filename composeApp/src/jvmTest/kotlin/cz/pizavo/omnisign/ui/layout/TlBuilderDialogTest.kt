@@ -13,17 +13,38 @@ import cz.pizavo.omnisign.ui.model.TlBuilderDialogState
 import cz.pizavo.omnisign.ui.model.TlValidationError
 import cz.pizavo.omnisign.ui.model.TspEditState
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.action_close
 import omnisign.composeapp.generated.resources.tlbuilder_back_to_form
+import omnisign.composeapp.generated.resources.tlbuilder_field_certificate_path
+import omnisign.composeapp.generated.resources.tlbuilder_field_country
+import omnisign.composeapp.generated.resources.tlbuilder_field_electronic_address
+import omnisign.composeapp.generated.resources.tlbuilder_field_info_url
+import omnisign.composeapp.generated.resources.tlbuilder_field_locality
+import omnisign.composeapp.generated.resources.tlbuilder_field_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_postal_code
+import omnisign.composeapp.generated.resources.tlbuilder_field_scheme_info_uri
+import omnisign.composeapp.generated.resources.tlbuilder_field_scheme_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_scheme_operator_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_service_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_state
+import omnisign.composeapp.generated.resources.tlbuilder_field_status
+import omnisign.composeapp.generated.resources.tlbuilder_field_street
+import omnisign.composeapp.generated.resources.tlbuilder_field_territory
+import omnisign.composeapp.generated.resources.tlbuilder_field_trade_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_tsp_name
+import omnisign.composeapp.generated.resources.tlbuilder_field_type_identifier
 import omnisign.composeapp.generated.resources.tlbuilder_register_after_compile
 import omnisign.composeapp.generated.resources.tlbuilder_validation_service_status
 import org.jetbrains.compose.resources.getString
+import java.util.Locale
 
 /**
  * UI tests for [TlBuilderDialog]: why Compile & Save refused the form shows in the footer beside the button, so it is
- * in view however far the form above is scrolled, and a failed compilation offers a way back to the form it kept.
+ * in view however far the form above is scrolled, and a failed compilation offers a way back to the form it kept. The
+ * labels call optional only the fields a form compiles without.
  */
 @OptIn(ExperimentalTestApi::class)
 class TlBuilderDialogTest : FunSpec({
@@ -102,6 +123,42 @@ class TlBuilderDialogTest : FunSpec({
 
 			onNodeWithText(closeLabel).assertIsDisplayed()
 			onNodeWithText(backLabel).assertDoesNotExist()
+		}
+	}
+
+	test("only the fields a form compiles without are labelled optional, in English, Czech and Slovak") {
+		val optionalMark = Regex("""\((optional|volitelné|nepovinné|voliteľné)\)""")
+		val required = listOf(
+			Res.string.tlbuilder_field_name,
+			Res.string.tlbuilder_field_territory,
+			Res.string.tlbuilder_field_scheme_operator_name,
+			Res.string.tlbuilder_field_scheme_name,
+			Res.string.tlbuilder_field_scheme_info_uri,
+			Res.string.tlbuilder_field_street,
+			Res.string.tlbuilder_field_locality,
+			Res.string.tlbuilder_field_country,
+			Res.string.tlbuilder_field_electronic_address,
+			Res.string.tlbuilder_field_tsp_name,
+			Res.string.tlbuilder_field_info_url,
+			Res.string.tlbuilder_field_service_name,
+			Res.string.tlbuilder_field_type_identifier,
+			Res.string.tlbuilder_field_status,
+			Res.string.tlbuilder_field_certificate_path,
+		)
+		val optional = listOf(
+			Res.string.tlbuilder_field_trade_name,
+			Res.string.tlbuilder_field_state,
+			Res.string.tlbuilder_field_postal_code,
+		)
+		val locale = Locale.getDefault()
+		try {
+			for (tag in listOf("en", "cs", "sk")) {
+				Locale.setDefault(Locale.forLanguageTag(tag))
+				required.map { getString(it) }.filter { optionalMark.containsMatchIn(it) }.shouldBeEmpty()
+				optional.map { getString(it) }.filterNot { optionalMark.containsMatchIn(it) }.shouldBeEmpty()
+			}
+		} finally {
+			Locale.setDefault(locale)
 		}
 	}
 })

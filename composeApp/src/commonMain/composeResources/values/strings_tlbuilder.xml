@@ -15,7 +15,7 @@
 	<string name="tlbuilder_field_tsp_name">TSP name</string>
 	<string name="tlbuilder_field_tsp_name_placeholder">Official name</string>
 	<string name="tlbuilder_field_trade_name">Trade name (optional)</string>
-	<string name="tlbuilder_field_info_url">Info URL (optional)</string>
+	<string name="tlbuilder_field_info_url">Info URL</string>
 	<string name="tlbuilder_field_info_url_placeholder">https://…</string>
 	<string name="tlbuilder_services">Services</string>
 	<string name="tlbuilder_add_service">Add Service</string>
