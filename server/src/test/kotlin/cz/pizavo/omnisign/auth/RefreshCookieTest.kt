@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.auth
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -24,7 +25,8 @@ import io.ktor.server.testing.*
 class RefreshCookieTest : FunSpec({
 
 	/**
-	 * Issue a request against a route that sets the cookie, and return the rendered `Set-Cookie`.
+	 * Issue a request against a route that sets the cookie, and return the rendered `Set-Cookie`, which
+	 * the response has to carry.
 	 *
 	 * @param secure The flag under test, passed through to [setRefreshCookie].
 	 * @param token The token to hand to the browser.
@@ -40,12 +42,12 @@ class RefreshCookieTest : FunSpec({
 					}
 				}
 			}
-			header = client.get("/set").headers[HttpHeaders.SetCookie].orEmpty()
+			header = client.get("/set").headers[HttpHeaders.SetCookie].shouldNotBeNull()
 		}
 		return header
 	}
 
-	/** The rendered `Set-Cookie` from a route that clears the cookie. */
+	/** The rendered `Set-Cookie` from a route that clears the cookie, which the response has to carry. */
 	suspend fun clearCookieHeader(secure: Boolean): String {
 		var header = ""
 		testApplication {
@@ -57,7 +59,7 @@ class RefreshCookieTest : FunSpec({
 					}
 				}
 			}
-			header = client.get("/clear").headers[HttpHeaders.SetCookie].orEmpty()
+			header = client.get("/clear").headers[HttpHeaders.SetCookie].shouldNotBeNull()
 		}
 		return header
 	}
@@ -67,7 +69,10 @@ class RefreshCookieTest : FunSpec({
 	}
 
 	test("omits Secure so the cookie is not dropped over plain-http local development") {
-		setCookieHeader(secure = false) shouldNotContain "Secure"
+		val header = setCookieHeader(secure = false)
+
+		header shouldContain "$REFRESH_TOKEN_COOKIE="
+		header shouldNotContain "Secure"
 	}
 
 	test("keeps the cookie out of reach of script") {
@@ -117,7 +122,11 @@ class RefreshCookieTest : FunSpec({
 	}
 
 	test("clearing an insecure cookie stays insecure so it still matches") {
-		clearCookieHeader(secure = false) shouldNotContain "Secure"
+		val cleared = clearCookieHeader(secure = false)
+
+		cleared shouldContain "$REFRESH_TOKEN_COOKIE="
+		cleared shouldContain "Max-Age=0"
+		cleared shouldNotContain "Secure"
 	}
 
 	test("reads the token back from the request") {
