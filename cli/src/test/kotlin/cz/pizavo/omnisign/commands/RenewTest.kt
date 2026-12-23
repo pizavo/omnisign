@@ -287,8 +287,10 @@ class RenewTest : FunSpec({
 			),
 		)
 
-		Omnisign().test(listOf("renew", "--dry-run"))
+		val result = Omnisign().test(listOf("renew", "--dry-run"))
 
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Renewed : 1 (dry-run)"
 		verify(exactly = 0) { notificationService.notify(any(), any(), any()) }
 	}
 
