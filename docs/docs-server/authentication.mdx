@@ -207,6 +207,13 @@ completes the login as for any other provider. A user who hides their address si
    the sign-in. A plain callback returns both as JSON.
    The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
    `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
+   A used refresh token that comes back is refused with `401 INVALID_REFRESH_TOKEN`. When that
+   happens more than ten seconds after its use, the token may have been stolen, so OmniSign also
+   removes every refresh token of that login and logs a warning naming the user and the provider,
+   and the user signs in again. Only a browser whose refresh cookie still holds the newest token of
+   the same login keeps its session, since its tabs share the cookie but each has its own copy of
+   the token. The same warning appears when the answer with a new token got lost and the client
+   later sends the used one again. `POST /auth/logout` removes every refresh token of the login, too.
 5. A browser app that passed `?returnTo=…&handoffChallenge=…` to `/auth/redirect/{provider}` instead
    gets a `302` back to `returnTo` carrying a single-use, PKCE-bound hand-off code valid for
    **30 seconds**, which it trades for tokens at `POST /auth/exchange`. `returnTo` must appear

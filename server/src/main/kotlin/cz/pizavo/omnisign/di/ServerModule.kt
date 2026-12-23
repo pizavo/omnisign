@@ -120,7 +120,7 @@ import java.nio.file.Path
  *   [restrictSessionsDbToOwner] has kept the file to the server's account. Each connection sets
  *   `PRAGMA busy_timeout` ([SQLITE_BUSY_TIMEOUT_MS]) so that when two session writes contend
  *   for the same row — two browser tabs firing `/auth/refresh` on the same cookie at once —
- *   the loser waits for the winner to commit and then reads an already-consumed row (a clean
+ *   the loser waits for the winner to commit and then finds the token used (a clean
  *   `401`), rather than failing immediately with `SQLITE_BUSY` (a `500`). Exposed runs SQLite
  *   at `SERIALIZABLE`, so without the timeout the contended write has no grace period at all.
  * - [RefreshTokenStore] (concrete [ExposedRefreshTokenStore]) for persisting refresh

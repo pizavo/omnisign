@@ -95,16 +95,22 @@ private val logger = KotlinLogging.logger {}
  * - `GET /auth/session` — returns [SessionResponse] for the caller identified by a valid
  *   JWT Bearer token, or `401 Unauthorized` when no valid token is present.
  *
- * - `POST /auth/refresh` — atomically consumes the refresh token (single-use rotation) and
- *   mints a fresh access-token + refresh-token pair preserving the original `auth_time`. The
+ * - `POST /auth/refresh` — atomically exchanges the refresh token for its successor (single-use
+ *   rotation) and mints a fresh access token, preserving the original `auth_time`. The
  *   token is taken from a [RefreshTokenRequest] body when present, otherwise from the
  *   [REFRESH_TOKEN_COOKIE] cookie: an API client has only the body, and a browser app that
  *   has just been reloaded has only the cookie, since its in-memory copy died with the page.
+ *   A used token that comes back ends its whole login, with the exceptions
+ *   [RefreshTokenStore.rotate] describes; the answer is the same either way. It leaves the cookie
+ *   alone: another tab may have refreshed in the same moment, and the browser would then drop the
+ *   cookie that tab has just been given. After a login that is over, the browser therefore keeps a
+ *   cookie that opens nothing, until the next sign-in replaces it or the browser is closed.
  *   Rejects with `401 INVALID_REFRESH_TOKEN` when the token is unknown / expired /
- *   already-consumed, which includes every token of a session older than
+ *   already used, which includes every token of a session older than
  *   [SessionConfig.maxSessionSeconds], `401 SESSION_EXPIRED` when such a session's token was
- *   issued to outlive it (see [respondWithTokens]), `400 MISSING_REFRESH_TOKEN` when neither
- *   channel carries one, `503 AUTH_NOT_CONFIGURED` when authentication is off.
+ *   issued to outlive it (see [respondWithTokens]), which also clears the cookie if the token came
+ *   from it, `400 MISSING_REFRESH_TOKEN` when neither channel carries one, `503 AUTH_NOT_CONFIGURED`
+ *   when authentication is off.
  *
  * `POST /auth/logout` is mounted by [logoutRoute] instead, so that the routing can count it against
  * another rate-limit zone.
@@ -360,7 +366,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             val bodyToken = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
                 ?.refreshToken?.takeIf { it.isNotBlank() }
-            val presentedToken = bodyToken ?: call.refreshCookie()
+            val cookieToken = call.refreshCookie()
+            val presentedToken = bodyToken ?: cookieToken
             if (presentedToken == null) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -373,11 +380,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val principal = refreshTokenStore.consume(presentedToken)
-            if (principal == null) {
-                if (bodyToken == null) {
-                    call.response.clearRefreshCookie(secureCookies)
-                }
+            val rotated = refreshTokenStore.rotate(presentedToken, cookieToken) { principal ->
+                config.session.refreshTokenTtl(principal).takeIf { it.isPositive() }
+            }
+            if (rotated == null) {
                 call.respond(
                     HttpStatusCode.Unauthorized,
                     ApiError(
@@ -388,9 +394,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val sessionAge = Clock.System.now().epochSeconds - principal.authTime.epochSeconds
-            if (sessionAge > config.session.maxSessionSeconds) {
-                call.response.clearRefreshCookie(secureCookies)
+            if (rotated.successor == null) {
+                if (bodyToken == null) {
+                    call.response.clearRefreshCookie(secureCookies)
+                }
                 call.respond(
                     HttpStatusCode.Unauthorized,
                     ApiError(
@@ -404,8 +411,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
             }
 
             respondWithTokens(
-                call, principal, jwtService, refreshTokenStore, config.session,
-                refreshCookie = true, secureCookies = secureCookies,
+                call, rotated.principal, jwtService, refreshTokenStore, config.session,
+                refreshCookie = true, secureCookies = secureCookies, successor = rotated.successor,
             )
         }
 
@@ -459,17 +466,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  * Mount `POST /auth/logout`, which [authRoutes] leaves out so that the routing can count it against
  * the `api` rate-limit zone rather than `auth`.
  *
- * Accepts a [RefreshTokenRequest] body, deletes that token from the store, and clears the refresh
- * cookie. Idempotent — always returns `204 No Content`. Takes the token from the body, not the
- * cookie: the cookie is scoped to `/auth/refresh`, so the browser does not send it here. A client
- * still holding its refresh token — an API client, or a browser tab that has not been reloaded since
- * its last issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded
- * since its last refresh has lost the in-memory token and can only clear its own cookie; that
- * session's refresh-token row then lingers until it expires or
- * [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds] elapses. Closing that gap is a client
- * concern (refresh first, then log out with the fresh token), not a server one — widening the
- * cookie's path to reach `/auth/logout` would hand the credential to more endpoints than need it,
- * which is the opposite of what the scope is for.
+ * Accepts a [RefreshTokenRequest] body, deletes every refresh token of that token's login from the
+ * store, and clears the refresh cookie. The token may be one that has been used, such as the copy a
+ * browser tab holds after another tab has refreshed. Idempotent — always returns `204 No Content`.
+ * Takes the token from the body, not the cookie: the cookie is scoped to `/auth/refresh`, so the
+ * browser does not send it here. A client still holding its refresh token — an API client, or a
+ * browser tab that has not been reloaded since its last issue/refresh — revokes server-side and
+ * clears its cookie in one call. A browser reloaded since its last refresh has lost the in-memory
+ * token and can only clear its own cookie; that login's refresh tokens then linger until they
+ * expire. Closing that gap is a client concern (refresh first, then log out with the fresh token),
+ * not a server one — widening the cookie's path to reach `/auth/logout` would hand the credential
+ * to more endpoints than need it, which is the opposite of what the scope is for.
  *
  * No JWT is required, so that a client whose access token has expired can still end its session.
  * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
@@ -485,7 +492,7 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
     post("/auth/logout") {
         val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
         if (request != null && request.refreshToken.isNotBlank()) {
-            refreshTokenStore.delete(request.refreshToken)
+            refreshTokenStore.deleteLogin(request.refreshToken)
         }
         call.response.clearRefreshCookie(secureCookies)
         call.respond(HttpStatusCode.NoContent)
@@ -627,8 +634,9 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
 }
 
 /**
- * Mint a fresh access + refresh token pair for [principal], set the refresh cookie when
- * [refreshCookie] asks for it, and write a [TokenResponse] JSON body to [call].
+ * Mint an access token for [principal], and the refresh token of a new login unless [successor]
+ * continues one, set the refresh cookie when [refreshCookie] asks for it, and write a
+ * [TokenResponse] JSON body to [call].
  *
  * The refresh token is persisted in [refreshTokenStore] for as long as [refreshTokenTtl] says,
  * so it never outlives the session; the access token is a signed JWT with TTL
@@ -636,9 +644,9 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * was lowered, or by a version that gave every token its full lifetime, may outlive its session,
  * so `/auth/refresh` still checks the session's age itself.
  * Every route that starts or continues a session funnels through here — the login callbacks,
- * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal returned by
- * [RefreshTokenStore.consume], whose `authTime` is the original SSO authentication instant
- * (preserved across rotation).
+ * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal and the successor
+ * returned by [RefreshTokenStore.rotate], the principal's `authTime` being the original SSO
+ * authentication instant (preserved across rotation).
  *
  * Wherever a browser app may be the caller, the refresh token goes out through **both**
  * channels, and that is load-bearing rather than belt-and-braces. The two channels serve
@@ -651,12 +659,14 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  *   returning user resume a session instead of bouncing through the identity provider again.
  *
  * Because refresh rotates the token, the two copies would diverge the moment only one of them
- * were updated: a browser that refreshed from memory would leave a consumed token in its cookie
+ * were updated: a browser that refreshed from memory would leave a used token in its cookie
  * and get logged out on its next reload, for no reason it could see. Writing both on every
  * issue keeps them the same value for the client that refreshed. A browser's tabs share the one
  * cookie but each keeps its own copy in memory, so a tab that resumes from the cookie spends the
  * copy held by the tab that refreshed last. That tab's web client then refreshes once more without
- * a body, so this route reads the cookie (see `WebAuthApi.refresh` in the web client).
+ * a body, so this route reads the cookie (see `WebAuthApi.refresh` in the web client). Its first
+ * try, with the used token, leaves the login alone because the cookie sent along with it holds the
+ * valid successor (see [RefreshTokenStore.rotate]).
  *
  * The callback's JSON answer is the exception and carries the body alone. No browser app reads
  * it, since the app logs in through the hand-off, and a session cookie set on an address a
@@ -666,6 +676,8 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  *   and `/auth/refresh`, which the app calls with script, and `false` for the callback's JSON
  *   answer.
  * @param secureCookies Whether the refresh cookie carries `Secure` — see [setRefreshCookie].
+ * @param successor The refresh token to hand out, when `/auth/refresh` has rotated one, or `null`
+ *   to start a new login with a new one.
  */
 private suspend fun respondWithTokens(
     call: RoutingCall,
@@ -675,9 +687,10 @@ private suspend fun respondWithTokens(
     sessionConfig: SessionConfig,
     refreshCookie: Boolean,
     secureCookies: Boolean,
+    successor: RefreshToken? = null,
 ) {
     val jwt = jwtService.issue(principal)
-    val refresh = refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
+    val refresh = successor ?: refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
     if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(

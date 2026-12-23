@@ -2357,7 +2357,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("POST /auth/refresh clears the cookie when the invalid token came from the cookie") {
+	test("POST /auth/refresh leaves the cookie alone when the invalid token came from it") {
 		withTempSessionsDb {
 			testApplication {
 				application { module(authTestConfig(authConfig), authTestSecrets()) }
@@ -2367,10 +2367,7 @@ class AuthRoutesTest : FunSpec({
 				response.status shouldBe HttpStatusCode.Unauthorized
 				val body = Json.parseToJsonElement(response.bodyAsText()).jsonObject
 				body["error"]?.jsonPrimitive?.content shouldBe "INVALID_REFRESH_TOKEN"
-				val setCookie = response.headers["Set-Cookie"]
-				setCookie.shouldNotBeNull()
-				setCookie shouldContain "omnisign_refresh="
-				setCookie shouldContain "Max-Age=0"
+				response.headers["Set-Cookie"].shouldBeNull()
 			}
 		}
 	}
@@ -2478,7 +2475,7 @@ class AuthRoutesTest : FunSpec({
 					Json.parseToJsonElement(response.bodyAsText()).jsonObject["error"]?.jsonPrimitive?.content shouldBe
 						"AUTH_NOT_CONFIGURED"
 				}
-				runBlocking { refreshStore.consume(refresh.token) }.shouldNotBeNull()
+				runBlocking { refreshStore.rotate(refresh.token) { 1.days } }.shouldNotBeNull()
 				runBlocking { handoffStore.consume(code, verifier) }.shouldNotBeNull()
 			}
 		}

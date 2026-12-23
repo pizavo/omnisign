@@ -1002,6 +1002,11 @@ paths:
         Single-use refresh-token rotation; mints a fresh access + refresh pair preserving the
         original authentication time. The token is read from the JSON body when present, otherwise
         from the refresh cookie.
+
+        Store the new refresh token before you use it, and never send a used one again: a used token
+        that comes back more than ten seconds after its use may have been stolen, so the server then
+        removes every refresh token of that login, unless the request's refresh cookie holds the newest
+        token of the same login. The answer is the same `401` in every case.
       operationId: refreshSession
       security: []
       requestBody:
@@ -1100,10 +1105,11 @@ paths:
       tags: [Authentication]
       summary: Log out
       description: >-
-        Revokes the presented refresh token server-side and clears the refresh cookie. Idempotent.
+        Revokes every refresh token of the login the presented one belongs to, even when that one has
+        been used, and clears the refresh cookie. Idempotent.
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
-        block it. Only a `204` means the token has been revoked and the cookie cleared: after a `429`,
-        any other answer, or none, both may still be valid, so a client should keep them and try again.
+        block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `429`,
+        any other answer, or none, they may still be valid, so a client should keep them and try again.
       operationId: logout
       security: []
       requestBody:

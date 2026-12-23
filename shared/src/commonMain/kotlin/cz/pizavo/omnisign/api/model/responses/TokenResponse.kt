@@ -11,8 +11,10 @@ import kotlinx.serialization.Serializable
  *   API requests.
  * - Store [refreshToken] in a secure location (HTTP-only cookie or `localStorage`) and
  *   POST it as the body of `/auth/refresh` shortly before [token] expires. Each refresh
- *   rotates the refresh token (the old one is invalidated atomically) so a stolen
- *   refresh token only works until the legitimate user next refreshes.
+ *   rotates the refresh token (the old one is invalidated atomically), so replace the stored
+ *   one with it: a used token sent again more than ten seconds later ends the login, because it
+ *   may have been stolen. A stolen refresh token thus only works until the legitimate user next
+ *   refreshes.
  *
  * @property token Signed JWT access token. Short-lived — the server's
  *   `auth.session.tokenExpirySeconds`, 5 minutes by default; use [refreshToken] to mint a

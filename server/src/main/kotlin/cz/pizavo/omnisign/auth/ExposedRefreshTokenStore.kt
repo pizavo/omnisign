@@ -3,8 +3,12 @@ package cz.pizavo.omnisign.auth
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
+import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.isNotNull
+import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
@@ -12,11 +16,13 @@ import org.jetbrains.exposed.v1.jdbc.deleteWhere
 import org.jetbrains.exposed.v1.jdbc.insert
 import org.jetbrains.exposed.v1.jdbc.selectAll
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
+import org.jetbrains.exposed.v1.jdbc.update
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -31,7 +37,7 @@ private val logger = KotlinLogging.logger {}
  * Token values are 256-bit cryptographically random byte strings, base64-url-encoded to a
  * 43-character ASCII opaque blob (so an attacker can't distinguish, recover, or iterate
  * tokens). The plaintext token is returned to the client exactly once, by [issue]; only its
- * SHA-256 digest is persisted. [consume] and [delete] hash the presented token and look the
+ * SHA-256 digest is persisted. [rotate] and [deleteLogin] hash the presented token and look the
  * digest up, which is an ordinary primary-key match — hashing costs the store nothing and
  * needs no secondary index or side channel.
  *
@@ -40,13 +46,19 @@ private val logger = KotlinLogging.logger {}
  * permissions on the database file, which [restrictSessionsDbToOwner] keeps to the server's
  * account, remain the first line of defence; this is the second.
  *
- * Single-use rotation is enforced on the DELETE's row count, not on the preceding SELECT.
- * [consume] returns the principal only when its own DELETE reports a row removed, so two
- * transactions that both read the same row still yield exactly one winner — the second's
- * DELETE matches nothing and it returns `null`. Relying on the SELECT instead would be
- * correct only under SQLite's whole-database write serialization; the DELETE-count check is
- * what keeps rotation single-use under a READ COMMITTED backend (Postgres/MySQL) too, where
- * both readers would otherwise see the row and mint two live successors from one token.
+ * Single-use rotation is enforced on the row count of the UPDATE that marks a token used, not on
+ * a SELECT. [rotate] issues a successor only when its own UPDATE reports a row changed, and that
+ * UPDATE matches only a token not used yet, so two transactions that present the same token still
+ * yield exactly one winner — the second's UPDATE matches nothing. Relying on a SELECT instead
+ * would be correct only under SQLite's whole-database write serialization; the UPDATE-count check
+ * is what keeps rotation single-use under a READ COMMITTED backend (Postgres/MySQL) too, where
+ * both readers would otherwise see an unused row and mint two live successors from one token.
+ *
+ * The used row stays for as long as its login has a valid token, so that a token presented again is
+ * recognised (see [RefreshTokenStore.rotate] for what follows from that). Marking a token used and storing
+ * its successor is one transaction, and SQLite runs one writing transaction at a time, so a login
+ * removed meanwhile, by its user's sign-out or because another of its tokens came back, cannot
+ * live on in a successor stored a moment later.
  *
  * No salt and no password-hashing KDF (bcrypt/argon2/PBKDF2), deliberately. Both exist to
  * make *guessing* a low-entropy secret expensive: a salt defeats precomputed tables over a
@@ -62,8 +74,12 @@ private val logger = KotlinLogging.logger {}
  *
  * @param database Connected Exposed [Database] handle. The store does not own the
  *   underlying connection pool or close it; lifecycle belongs to the caller (Koin).
+ * @param clock Tells when a token is issued, used and presented again; replaced in tests.
  */
-class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenStore {
+class ExposedRefreshTokenStore(
+    private val database: Database,
+    private val clock: Clock = Clock.System,
+) : RefreshTokenStore {
 
     /**
      * Schema for the `refresh_token_hashes` table.
@@ -76,7 +92,12 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
      *   Preserved across rotations so the JWT minted on refresh has the same `auth_time`
      *   claim as the original (see [AuthenticatedPrincipal.authTime]).
      * - `expires_at_epoch_seconds` — token expiry as epoch seconds; rows past this point
-     *   are pruned by [pruneExpired] and rejected by [consume].
+     *   are pruned by [pruneExpired] and rejected by [rotate]. A used token's is that of the
+     *   newest token of its login.
+     * - `login_id` — the same for every token of one login: the `token_hash` of its first
+     *   token. Empty only in a row [initSchema] has not completed yet.
+     * - `used_at_epoch_seconds` — when the token was exchanged for its successor, as epoch
+     *   seconds; `null` while it can still be used.
      */
     private object RefreshTokenHashes : Table("refresh_token_hashes") {
         val tokenHash = varchar("token_hash", TOKEN_HASH_HEX_LENGTH)
@@ -86,11 +107,14 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
         val providerName = varchar("provider_name", 64)
         val authTimeEpochSeconds = long("auth_time_epoch_seconds")
         val expiresAtEpochSeconds = long("expires_at_epoch_seconds")
+        val loginId = varchar("login_id", TOKEN_HASH_HEX_LENGTH).default("")
+        val usedAtEpochSeconds = long("used_at_epoch_seconds").nullable()
         override val primaryKey = PrimaryKey(tokenHash)
 
         init {
             index(false, userId)
             index(false, expiresAtEpochSeconds)
+            index(false, loginId)
         }
     }
 
@@ -98,7 +122,7 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
      * The pre-hashing `refresh_tokens` table, declared only so [initSchema] can drop it.
      *
      * Rows written by the plaintext-token era are unusable after the switch to hashed
-     * storage — [consume] looks up a digest, which no plaintext value can ever match — so
+     * storage — [rotate] looks up a digest, which no plaintext value can ever match — so
      * leaving the table in place would strand dead rows whose only remaining property is
      * that they are replayable bearer credentials sitting at rest. Dropping it is both the
      * migration and the point. Sessions are ephemeral (and capped by
@@ -110,10 +134,17 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
     private object LegacyPlaintextRefreshTokens : Table("refresh_tokens")
 
     /**
-     * Drop the superseded plaintext table and create `refresh_token_hashes` if it does not
-     * already exist.
+     * Drop the superseded plaintext table, create `refresh_token_hashes` if it does not already
+     * exist, and bring one written by server 2.1.0 or older up to date.
      *
-     * Idempotent; safe to call on every server start. Both statements are no-ops once a
+     * Those versions had no `login_id` and no `used_at_epoch_seconds`. The columns are added to
+     * the table in place, so the sessions in it live on. Those versions also deleted a token once
+     * it was used, so each login has a single row there, which becomes the first token of its
+     * login. Such a version can still open the table afterwards: it leaves both columns at their
+     * defaults in the rows it writes, which the next start of this one completes, but it takes a
+     * used token for a valid one.
+     *
+     * Idempotent; safe to call on every server start. Every statement is a no-op once a
      * deployment has started under this schema, and on a fresh install the drop never
      * matches anything.
      */
@@ -121,58 +152,59 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
         transaction(database) {
             SchemaUtils.drop(LegacyPlaintextRefreshTokens)
             SchemaUtils.create(RefreshTokenHashes)
+            SchemaUtils.addMissingColumnsStatements(RefreshTokenHashes, withLogs = false).forEach { exec(it) }
+            RefreshTokenHashes.update({ RefreshTokenHashes.loginId eq "" }) { it[loginId] = tokenHash }
         }
     }
 
     override suspend fun issue(principal: AuthenticatedPrincipal, ttl: Duration): RefreshToken =
         withContext(Dispatchers.IO) {
-            val token = generateTokenString()
-            val expiresAt = Clock.System.now() + ttl
-            transaction(database) {
-                RefreshTokenHashes.insert {
-                    it[tokenHash] = hashToken(token)
-                    it[userId] = principal.userId
-                    it[email] = principal.email
-                    it[displayName] = principal.displayName
-                    it[providerName] = principal.providerName
-                    it[authTimeEpochSeconds] = principal.authTime.epochSeconds
-                    it[expiresAtEpochSeconds] = expiresAt.epochSeconds
-                }
-            }
-            RefreshToken(token = token, expiresAt = expiresAt)
+            transaction(database) { insertToken(principal, clock.now() + ttl) }
         }
 
-    override suspend fun consume(token: String): AuthenticatedPrincipal? =
+    override suspend fun rotate(
+        token: String,
+        cookieToken: String?,
+        ttl: (AuthenticatedPrincipal) -> Duration?,
+    ): RotatedRefreshToken? =
         withContext(Dispatchers.IO) {
             val hash = hashToken(token)
             transaction(database) {
+                val now = clock.now()
+                val won = RefreshTokenHashes.update(
+                    { (RefreshTokenHashes.tokenHash eq hash) and RefreshTokenHashes.usedAtEpochSeconds.isNull() },
+                ) { it[usedAtEpochSeconds] = now.epochSeconds } > 0
                 val row = RefreshTokenHashes.selectAll()
                     .where { RefreshTokenHashes.tokenHash eq hash }
                     .singleOrNull()
-                    ?: return@transaction null
-                if (RefreshTokenHashes.deleteWhere { RefreshTokenHashes.tokenHash eq hash } == 0) {
-                    return@transaction null
-                }
-                val expiresAt = row[RefreshTokenHashes.expiresAtEpochSeconds]
-                if (expiresAt < Clock.System.now().epochSeconds) {
-                    null
-                } else {
-                    AuthenticatedPrincipal(
-                        userId = row[RefreshTokenHashes.userId],
-                        email = row[RefreshTokenHashes.email],
-                        displayName = row[RefreshTokenHashes.displayName],
-                        providerName = row[RefreshTokenHashes.providerName],
-                        authTime = Instant.fromEpochSeconds(row[RefreshTokenHashes.authTimeEpochSeconds]),
-                    )
+                when {
+                    row == null || row[RefreshTokenHashes.expiresAtEpochSeconds] < now.epochSeconds -> null
+                    won -> replaceToken(row, ttl)
+                    else -> {
+                        removeLoginOfReusedToken(row, cookieToken, now)
+                        null
+                    }
                 }
             }
         }
 
-    override suspend fun delete(token: String): Boolean =
+    /**
+     * Marks the token used before it looks up the login, so that SQLite takes its write lock first:
+     * a transaction that has read already can be refused that lock without a wait
+     * (`SQLITE_BUSY`) while another request refreshes.
+     */
+    override suspend fun deleteLogin(token: String): Boolean =
         withContext(Dispatchers.IO) {
             val hash = hashToken(token)
             transaction(database) {
-                RefreshTokenHashes.deleteWhere { RefreshTokenHashes.tokenHash eq hash } > 0
+                RefreshTokenHashes.update({ RefreshTokenHashes.tokenHash eq hash }) {
+                    it[usedAtEpochSeconds] = clock.now().epochSeconds
+                }
+                RefreshTokenHashes.selectAll()
+                    .where { RefreshTokenHashes.tokenHash eq hash }
+                    .singleOrNull()
+                    ?.let { deleteRowsOfLogin(it[RefreshTokenHashes.loginId]) > 0 }
+                    ?: false
             }
         }
 
@@ -185,7 +217,7 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
 
     override suspend fun pruneExpired(): Int =
         withContext(Dispatchers.IO) {
-            val now = Clock.System.now().epochSeconds
+            val now = clock.now().epochSeconds
             transaction(database) {
                 val pruned = RefreshTokenHashes.deleteWhere { expiresAtEpochSeconds less now }
                 if (pruned > 0) {
@@ -195,7 +227,117 @@ class ExposedRefreshTokenStore(private val database: Database) : RefreshTokenSto
             }
         }
 
+    /**
+     * Store a new token for [principal], valid until [expiresAt], within the caller's transaction.
+     *
+     * @param loginId The login the token continues, or `null` when it is the first of a new one.
+     * @return The token with its plaintext, which is not stored.
+     */
+    private fun insertToken(
+        principal: AuthenticatedPrincipal,
+        expiresAt: Instant,
+        loginId: String? = null,
+    ): RefreshToken {
+        val token = generateTokenString()
+        val hash = hashToken(token)
+        RefreshTokenHashes.insert {
+            it[tokenHash] = hash
+            it[userId] = principal.userId
+            it[email] = principal.email
+            it[displayName] = principal.displayName
+            it[providerName] = principal.providerName
+            it[authTimeEpochSeconds] = principal.authTime.epochSeconds
+            it[expiresAtEpochSeconds] = expiresAt.epochSeconds
+            it[RefreshTokenHashes.loginId] = loginId ?: hash
+        }
+        return RefreshToken(token = token, expiresAt = expiresAt)
+    }
+
+    /**
+     * Store the successor of the token in [row], which this transaction has just marked used, or
+     * remove its login when [ttl] says that the session is over.
+     *
+     * The used tokens of the login then expire with the successor. A lifetime shorter than the
+     * session would otherwise have them forgotten while the login goes on, and a thief who had
+     * refreshed first would no longer be noticed.
+     */
+    private fun replaceToken(row: ResultRow, ttl: (AuthenticatedPrincipal) -> Duration?): RotatedRefreshToken {
+        val principal = AuthenticatedPrincipal(
+            userId = row[RefreshTokenHashes.userId],
+            email = row[RefreshTokenHashes.email],
+            displayName = row[RefreshTokenHashes.displayName],
+            providerName = row[RefreshTokenHashes.providerName],
+            authTime = Instant.fromEpochSeconds(row[RefreshTokenHashes.authTimeEpochSeconds]),
+        )
+        val loginId = row[RefreshTokenHashes.loginId]
+        val successorTtl = ttl(principal)
+        if (successorTtl == null) {
+            deleteRowsOfLogin(loginId)
+            return RotatedRefreshToken(principal, successor = null)
+        }
+        val successor = insertToken(principal, clock.now() + successorTtl, loginId)
+        RefreshTokenHashes.update(
+            { (RefreshTokenHashes.loginId eq loginId) and RefreshTokenHashes.usedAtEpochSeconds.isNotNull() },
+        ) { it[expiresAtEpochSeconds] = successor.expiresAt.epochSeconds }
+        return RotatedRefreshToken(principal, successor)
+    }
+
+    /**
+     * Remove every token of the login whose used token in [row] has been presented again, unless it
+     * was used within [REUSE_GRACE] or [cookieToken] is the current token of the same login (see
+     * [RefreshTokenStore.rotate] for both exceptions).
+     */
+    private fun removeLoginOfReusedToken(row: ResultRow, cookieToken: String?, now: Instant) {
+        if (!row.isUsedForLong(now)) return
+        val loginId = row[RefreshTokenHashes.loginId]
+        if (cookieToken != null && isCurrentTokenOf(loginId, cookieToken, now)) return
+        deleteRowsOfLogin(loginId)
+        logger.warn {
+            "A refresh token of user '${row[RefreshTokenHashes.userId]}' (provider " +
+                "'${row[RefreshTokenHashes.providerName]}') was presented again after it had been used, so it " +
+                "may have been stolen. Every refresh token of that login has been removed; the user has to " +
+                "sign in again."
+        }
+    }
+
+    /**
+     * Whether [token] is the token of the login [loginId] that has not been used yet, or was until a
+     * moment ago: another tab of the browser may have used it while this request was on its way.
+     */
+    private fun isCurrentTokenOf(loginId: String, token: String, now: Instant): Boolean {
+        val hash = hashToken(token)
+        return RefreshTokenHashes.selectAll()
+            .where { (RefreshTokenHashes.tokenHash eq hash) and (RefreshTokenHashes.loginId eq loginId) }
+            .singleOrNull()
+            ?.let { !it.isUsedForLong(now) }
+            ?: false
+    }
+
+    /**
+     * Whether the token in this row was used longer ago than [REUSE_GRACE].
+     */
+    private fun ResultRow.isUsedForLong(now: Instant): Boolean {
+        val usedAt = this[RefreshTokenHashes.usedAtEpochSeconds] ?: return false
+        return now.epochSeconds - usedAt > REUSE_GRACE.inWholeSeconds
+    }
+
+    /**
+     * Delete every row of the login [loginId], used tokens included.
+     *
+     * @return The number of rows deleted.
+     */
+    private fun deleteRowsOfLogin(loginId: String): Int =
+        RefreshTokenHashes.deleteWhere { RefreshTokenHashes.loginId eq loginId }
+
     companion object {
+        /**
+         * How long after its use a token may come back without its login being removed.
+         *
+         * Two tabs of a browser may refresh with the same cookie at once, and the one that comes
+         * second is no thief. Ten seconds leave both requests time to reach the server.
+         */
+        private val REUSE_GRACE: Duration = 10.seconds
+
         /**
          * Length, in bytes, of the random portion of each generated refresh token.
          * 32 bytes = 256 bits, well above brute-force-feasibility for a bearer credential.

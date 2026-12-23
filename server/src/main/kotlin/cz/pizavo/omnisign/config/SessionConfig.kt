@@ -27,9 +27,12 @@ package cz.pizavo.omnisign.config
  *   `/auth/logout`. Rotated on every refresh.
  *
  * A stolen access token is usable only until natural expiry (≤ 5 minutes). A stolen
- * refresh token is invalidated the next time the legitimate user refreshes (rotation).
- * Logout deletes the refresh token from the store. Overall session lifetime is bounded
- * by [maxSessionSeconds], and so is every refresh token's.
+ * refresh token works at most until both the thief and the legitimate user have refreshed: the
+ * second of them presents a token that has been used, and unless that was only seconds ago, it
+ * removes every refresh token of the login, whoever used it first (see
+ * [cz.pizavo.omnisign.auth.RefreshTokenStore.rotate]).
+ * Logout deletes every refresh token of the login from the store. Overall session lifetime is
+ * bounded by [maxSessionSeconds], and so is every refresh token's.
  *
  * @property algorithm JWT signing algorithm. Defaults to [JwtAlgorithmType.HS512].
  * @property issuer JWT `iss` claim value.
