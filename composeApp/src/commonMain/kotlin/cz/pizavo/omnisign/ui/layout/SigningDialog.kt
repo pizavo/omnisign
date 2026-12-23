@@ -44,13 +44,19 @@ import org.jetbrains.compose.resources.stringResource
  *
  * The dialog adapts its content to the current [SigningDialogState]:
  * - [SigningDialogState.Loading]: certificate discovery spinner.
- * - [SigningDialogState.Ready]: signing form with certificate selector, algorithm options,
- *   metadata fields, and output path. Locked tokens show an unlock action; a button
- *   allows importing certificates from a PKCS#12 file.
+ * - [SigningDialogState.TimestampingUnavailable]: why the document cannot be signed, when the
+ *   configured level needs a timestamp and the server makes none, and what the user can do about it.
+ * - [SigningDialogState.Ready]: signing form with certificate selector, hash algorithm, timestamp
+ *   options, and metadata fields. Locked tokens show an unlock action; a button allows importing
+ *   certificates from a PKCS#12 file.
  * - [SigningDialogState.Signing]: progress indicator.
  * - [SigningDialogState.RevocationWarning]: revocation data warning with abort/continue options.
+ * - [SigningDialogState.AwaitingSave]: the progress indicator again, while the user chooses where to
+ *   save the signed document in the save dialog the caller opens.
  * - [SigningDialogState.Success]: summary of the created signature.
- * - [SigningDialogState.Error]: error message with a retry option.
+ * - [SigningDialogState.Error]: error message, with nothing left to do but close the dialog.
+ *
+ * It cannot be closed while it signs or waits for the save dialog.
  *
  * @param state Current signing dialog state from [cz.pizavo.omnisign.ui.viewmodel.SigningViewModel].
  * @param canTimestamp Whether the server permits timestamping. When `false` the signature /
@@ -856,6 +862,7 @@ private fun LockedTokensAccordion(
 }
 
 /**
+ * Row of one certificate in the certificate dropdown.
  *
  * Renders the certificate's common name in bold with an optional eIDAS rosette icon and,
  * for certificates held on a PKCS#11 hardware token, a USB device icon alongside it.
