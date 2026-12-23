@@ -54,7 +54,7 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 	}
 
 	test("every hash algorithm the policy has not expired is allowed without a warning") {
-		for (hash in HashAlgorithm.entries.filter { it.expirationDate.let { date -> date == null || date >= today } }) {
+		for (hash in HashAlgorithm.entries.filter { it.expirationDate.let { date -> date == null || date > today } }) {
 			val warnings = mutableListOf<String>()
 			guard.refusal(config(hash), warnings, today).shouldBeNull()
 			warnings.shouldBeEmpty()

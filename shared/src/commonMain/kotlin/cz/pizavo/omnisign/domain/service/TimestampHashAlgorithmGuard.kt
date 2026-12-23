@@ -22,8 +22,9 @@ class TimestampHashAlgorithmGuard(
 ) {
 
 	/**
-	 * Why the timestamp server of [config] cannot be asked for a timestamp on [today], or `null`
-	 * when it can or [config] names no timestamp server.
+	 * Why the timestamp server of [config] cannot be asked for a timestamp on [today], a day in UTC
+	 * as [AlgorithmExpirationChecker.check] counts them, or `null` when it can or [config] names no
+	 * timestamp server.
 	 *
 	 * An algorithm whose expiration date has passed under a WARN level is allowed, and a warning
 	 * saying so is added to [warnings].
@@ -31,7 +32,7 @@ class TimestampHashAlgorithmGuard(
 	fun refusal(
 		config: ResolvedConfig,
 		warnings: MutableList<String>,
-		today: LocalDate = Clock.System.todayIn(TimeZone.currentSystemDefault()),
+		today: LocalDate = Clock.System.todayIn(TimeZone.UTC),
 	): ConfigurationError.InvalidConfiguration? {
 		val hash = config.timestampServer?.hashAlgorithm ?: return null
 		if (hash in config.disabledHashAlgorithms) {

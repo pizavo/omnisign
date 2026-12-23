@@ -42,6 +42,11 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
+import kotlinx.datetime.todayIn
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.bouncycastle.asn1.x500.X500Name
@@ -358,6 +363,20 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 			.shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
 		error.message shouldContain "RIPEMD160"
 		error.details shouldBe "Change the hash algorithm, or lower the algorithm expiration level to WARN to override."
+	}
+
+	test("a hash is refused from the day in UTC on which it expires, and signs until the day before") {
+		fun expiring(date: LocalDate) = resolved(
+			constraints = AlgorithmConstraintsConfig(
+				expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+				expirationDateOverrides = mapOf("SHA256" to date.toString()),
+			),
+		)
+		val today = Clock.System.todayIn(TimeZone.UTC)
+
+		sign(repository(rsa), expiring(today)).shouldBeLeft().shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
+		signatureAlgorithmOf(sign(repository(rsa), expiring(today + DatePeriod(days = 1)))) shouldBe
+				SignatureAlgorithm.RSA_SHA256
 	}
 
 	test("a hash the configuration dates out under a WARN level signs, with a warning") {

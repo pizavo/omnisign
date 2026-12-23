@@ -20,15 +20,12 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.AlgorithmStatus
 import kotlinx.coroutines.runBlocking
-import kotlinx.datetime.LocalDate
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.time.Clock
 
-/** The hash algorithms the listing recommends, each while its expiration date has not passed. */
+/** The hash algorithms the listing recommends, each while it has not expired. */
 private val RECOMMENDED = listOf(
 	HashAlgorithm.SHA256,
 	HashAlgorithm.SHA384,
@@ -44,8 +41,9 @@ private val RECOMMENDED = listOf(
  * The expiration date shown is the one signing and validation hold an algorithm to: the date an
  * `--algo-expiry-override` of the global configuration or of the profile gives it, marked as an
  * override, or else the ETSI TS 119 312 date of the DSS default validation policy. The profile is
- * the one [profile] names, or the active one, as on `sign`. An algorithm whose date has passed is
- * marked expired and is not recommended. With `--json` the same listing is a [JsonHashAlgorithmList].
+ * the one [profile] names, or the active one, as on `sign`. An algorithm that has expired, as
+ * signing finds it from the start of its expiration date in UTC on, is marked expired and is not
+ * recommended. With `--json` the same listing is a [JsonHashAlgorithmList].
  *
  * The algorithm name printed here is the value accepted by `--hash-algorithm` on
  * `sign`, `timestamp`, `config set`, and `config profile create/edit`.
@@ -74,8 +72,7 @@ class AlgorithmsHashList : CliktCommand(name = "list"), KoinComponent {
 				failWith(error)
 			}
 			.validation.algorithmConstraints
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
-		val algorithms = HashAlgorithm.entries.map { it.listed(constraints, today) }
+		val algorithms = HashAlgorithm.entries.map { it.listed(constraints) }
 		val expired = algorithms.filter { it.expired }.map { it.name }
 		val recommended = RECOMMENDED.map { it.name }.filterNot { it in expired }
 		if (output.json) {
@@ -86,10 +83,11 @@ class AlgorithmsHashList : CliktCommand(name = "list"), KoinComponent {
 	}
 
 	/**
-	 * This algorithm as the listing shows it under [constraints] on [today]: with the expiration date
-	 * [expirationChecker] gives it, and whether that date is the bundled one or an override.
+	 * This algorithm as the listing shows it under [constraints]: with the expiration date
+	 * [expirationChecker] gives it, whether that date is the bundled one or an override, and whether
+	 * [expirationChecker] finds the algorithm expired, as signing would.
 	 */
-	private fun HashAlgorithm.listed(constraints: AlgorithmConstraintsConfig, today: LocalDate): JsonHashAlgorithm {
+	private fun HashAlgorithm.listed(constraints: AlgorithmConstraintsConfig): JsonHashAlgorithm {
 		val date = expirationChecker.effectiveExpirationDate(this, constraints)
 		return JsonHashAlgorithm(
 			name = name,
@@ -99,7 +97,7 @@ class AlgorithmsHashList : CliktCommand(name = "list"), KoinComponent {
 			expirationDateSource = date?.let {
 				if (it == expirationDate) JsonExpirationDateSource.BUNDLED else JsonExpirationDateSource.OVERRIDE
 			},
-			expired = date?.let { today > it } ?: false,
+			expired = expirationChecker.check(this, constraints) != AlgorithmStatus.VALID,
 		)
 	}
 

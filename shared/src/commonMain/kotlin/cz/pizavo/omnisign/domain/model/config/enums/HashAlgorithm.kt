@@ -71,7 +71,7 @@ enum class HashAlgorithm {
 		get() = this in setOf(SHA256, SHA384, SHA512)
 
 	/**
-	 * The date after which this algorithm is considered cryptographically expired per
+	 * The date on which this algorithm expires cryptographically, at 00:00 UTC, per
 	 * ETSI TS 119 312 as encoded in the DSS default ETSI validation policy.
 	 *
 	 * A `null` value means the algorithm has no defined expiration date and is

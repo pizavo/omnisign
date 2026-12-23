@@ -42,8 +42,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import java.io.File
 import java.security.PublicKey
@@ -1286,9 +1284,8 @@ class DssSigningRepository(
 		warnings: MutableList<String>,
 		remedy: String = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
 	): SigningError.ExpiredAlgorithm? {
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val constraints = config.validation.algorithmConstraints
-		return when (algorithmExpirationChecker.check(hash, constraints, today)) {
+		return when (algorithmExpirationChecker.check(hash, constraints)) {
 			AlgorithmStatus.EXPIRED_FAIL -> SigningError.expiredAlgorithm(
 				algorithm = hash.name,
 				expirationDate = algorithmExpirationChecker.effectiveExpirationDate(hash, constraints).toString(),
