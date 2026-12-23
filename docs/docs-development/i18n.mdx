@@ -159,8 +159,8 @@ notifications, emitted by a background process. Those use plain Java `ResourceBu
 
 - `renewal-notifications.properties`, `_cs`, `_sk`
 
-The label of the button that dismisses a Windows toast is in the same bundle: Windows shows it as part
-of the notification, so it has to be in the notification's language.
+The label of the button that dismisses a Windows toast and the subtitle of a critical macOS notification
+are in the same bundle: they are shown as part of the notification, so they have to be in its language.
 
 `RenewalNotifier` takes an injectable `localeProvider: () -> Locale = { Locale.getDefault() }`, which
 is what makes it testable.
