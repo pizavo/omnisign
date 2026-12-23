@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -114,6 +115,17 @@ data class GlobalConfig(
 	 * without re-parsing or re-verifying it.
 	 */
 	val trustedListRefreshIntervalHours: Long = 4,
+
+	/**
+	 * The HTTP proxy every online request goes through: those to the timestamp server, the OCSP
+	 * responders and CRLs, the trusted lists and the issuers of certificates. `null` leaves them to
+	 * the proxy the operating system's settings or the JVM's proxy properties name, or to none.
+	 *
+	 * Like [trustedListRefreshIntervalHours], it belongs to the machine rather than to a kind of
+	 * operation, so no profile or operation overrides it; [ResolvedConfig.resolve] carries it over
+	 * unchanged.
+	 */
+	val proxy: HttpProxyConfig? = null,
 )
 
 /**

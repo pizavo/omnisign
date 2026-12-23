@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.CommonsHttpClientResponseHandler
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.spi.client.http.DataLoader
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import eu.europa.esig.dss.spi.x509.aia.DefaultAIASource
@@ -42,10 +43,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Unless [allowPrivateAddresses] is set, a host is reached only on its public addresses (see
  *   [PublicAddressDnsResolver]), which holds for every redirect as well.
  *
- * A download goes through the proxy the other DSS loaders would take for its URL (see
- * [DssServiceFactory.applyProxy]). Unless [allowPrivateAddresses] is set, the target of a download
- * through a proxy must still have a public address, which [PublicTargetRoutePlanner] checks before
- * the request goes out.
+ * A download goes through [proxy], or without one through the proxy the other DSS loaders would
+ * take for its URL (see [DssServiceFactory.applyProxy]). Unless [allowPrivateAddresses] is set, the
+ * target of a download through a proxy must be written in its usual form and have public addresses
+ * only, which [PublicTargetRoutePlanner] checks before the request goes out.
  *
  * The loader only downloads: [post] is refused.
  *
@@ -57,15 +58,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   takes a few kilobytes.
  * @param resolver Resolves host names before [PublicAddressDnsResolver] filters them, the system's
  *   resolver unless a test needs one that never asks DNS.
+ * @param proxy The proxy the configuration sets, or `null` for the one the JVM's proxy selector
+ *   names.
  */
 class AiaDataLoader(
 	timeoutMillis: Int,
 	allowPrivateAddresses: Boolean,
 	maxResponseBytes: Int = MAX_RESPONSE_BYTES,
 	resolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
+	proxy: ProxyConfig? = null,
 ) : DataLoader {
 
-	private val http = BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver)
+	private val http = BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver, proxy)
 
 	/**
 	 * Download [url] within the limits described on the class.
@@ -122,6 +126,7 @@ class AiaDataLoader(
 		private val allowPrivateAddresses: Boolean,
 		private val maxResponseBytes: Int,
 		private val resolver: DnsResolver,
+		private val proxy: ProxyConfig?,
 	) : CommonsDataLoader() {
 
 		init {
@@ -129,17 +134,19 @@ class AiaDataLoader(
 			timeoutConnectionRequest = timeoutMillis
 			timeoutResponse = timeoutMillis
 			timeoutSocket = timeoutMillis
-			DssServiceFactory.applyProxy(this)
+			DssServiceFactory.applyProxy(this, proxy)
 		}
 
 		/**
 		 * The client builder [CommonsDataLoader] sets up for [url], with a [PublicTargetRoutePlanner] in
-		 * place of its route planner when private addresses are not allowed.
+		 * place of its route planner when private addresses are not allowed. The planner takes the
+		 * proxy [proxy] sets as DSS's own planner would ([ProxyConfigSelector]), and DSS has already
+		 * given the builder the proxy's credentials.
 		 */
 		override fun getHttpClientBuilder(url: String): HttpClientBuilder {
 			val builder = super.getHttpClientBuilder(url)
 			if (allowPrivateAddresses) return builder
-			return builder.setRoutePlanner(PublicTargetRoutePlanner(resolver = resolver))
+			return builder.setRoutePlanner(PublicTargetRoutePlanner(proxy?.let(::ProxyConfigSelector), resolver))
 		}
 
 		/**

@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
@@ -102,6 +103,28 @@ class ConfigShowTest : FunSpec({
 
 		output shouldContain "Timestamp server       : https://tsa.example.com"
 		output shouldContain "Timestamp hash alg.    : SHA512"
+	}
+
+	test("prints the proxy's address, username and bypassed hosts, or that none is set") {
+		val withProxy = show(
+			GlobalConfig(
+				proxy = HttpProxyConfig(
+					host = "fd00::1",
+					port = 3128,
+					username = "alice",
+					credentialKey = "alice@fd00::1:3128",
+					bypassHosts = listOf("*.corp.example", "ocsp.example"),
+				),
+			),
+		)
+		val withoutProxy = show(GlobalConfig(proxy = null))
+
+		withProxy shouldContain "Proxy                  : [fd00::1]:3128"
+		withProxy shouldContain "Proxy username         : alice"
+		withProxy shouldContain "Proxy bypassed for     : *.corp.example, ocsp.example"
+		withoutProxy shouldContain "Proxy                  : not set"
+		withoutProxy shouldNotContain "Proxy username"
+		withoutProxy shouldNotContain "Proxy bypassed for"
 	}
 
 	test("prints the hash algorithm the timestamp server is set to") {

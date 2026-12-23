@@ -49,6 +49,12 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 					"  Sign expired cert      : ${config.global.validation.allowExpiredCertificate ?: "default (false)"}"
 				)
 				echo("  TL refresh interval    : ${config.global.trustedListRefreshIntervalHours}h")
+				val proxy = config.global.proxy
+				echo("  Proxy                  : ${proxy?.hostAndPort() ?: "not set"}")
+				proxy?.username?.let { echo("  Proxy username         : $it") }
+				proxy?.bypassHosts?.takeIf { it.isNotEmpty() }?.let {
+					echo("  Proxy bypassed for     : ${it.joinToString()}")
+				}
 				val ac = config.global.validation.algorithmConstraints
 				echo("  Algo expiry level      : ${ac.expirationLevel?.toString()
 					?: "default (${AlgorithmConstraintsConfig.DEFAULT.expirationLevel})"}")

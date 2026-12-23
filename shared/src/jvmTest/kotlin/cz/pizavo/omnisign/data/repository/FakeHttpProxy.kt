@@ -20,10 +20,12 @@ import kotlin.io.encoding.Base64
  *
  * @property body What it answers each request it accepts with.
  * @property credentials The `user:password` it requires, or `null` to require none.
+ * @property location Where it redirects each request it accepts to, or `null` to answer with [body].
  */
 class FakeHttpProxy(
 	private val body: ByteArray = ByteArray(0),
 	private val credentials: String? = null,
+	private val location: String? = null,
 ) : AutoCloseable {
 
 	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
@@ -79,8 +81,9 @@ class FakeHttpProxy(
 			} else {
 				accepted += requestLine
 				authorization?.let { header -> authorizationHeaders += header }
+				val status = location?.let { target -> "302 Found\r\nLocation: $target" } ?: "200 OK"
 				output.write(
-					"HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".encodeToByteArray()
+					"HTTP/1.1 $status\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".encodeToByteArray()
 				)
 				output.write(body)
 			}

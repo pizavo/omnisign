@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.data.repository
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
@@ -21,6 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -170,6 +173,69 @@ class AiaDataLoaderTest : FunSpec({
 		}
 	}
 
+	test("where internal addresses are not allowed, the proxy is not asked for an address in an old spelling") {
+		throughProxy(issuer) { proxy ->
+			for (host in listOf("012.0.0.1", "0177.0.0.1")) {
+				val error = shouldThrow<DSSExternalResourceException> {
+					AiaDataLoader(
+						TIMEOUT_MILLIS,
+						allowPrivateAddresses = false,
+						resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+					).get("http://$host/issuer.cer")
+				}
+
+				error.message shouldContain "$host is not written in the usual form"
+			}
+			proxy.requests shouldBe emptyList()
+		}
+	}
+
+	test("where internal addresses are not allowed, the proxy is not asked for a redirect to an old spelling") {
+		FakeHttpProxy(location = "http://0177.0.0.1/issuer.cer").use { proxy ->
+			val proxied = AiaDataLoader(
+				TIMEOUT_MILLIS,
+				allowPrivateAddresses = false,
+				resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+				proxy = ProxyConfig().apply {
+					httpProperties = ProxyProperties().apply {
+						host = proxy.host
+						port = proxy.port
+					}
+				},
+			)
+
+			val error = shouldThrow<DSSExternalResourceException> { proxied.get("http://issuer.example/issuer.cer") }
+
+			error.message shouldContain "0177.0.0.1 is not written in the usual form"
+			proxy.requests shouldBe listOf("GET http://issuer.example/issuer.cer HTTP/1.1")
+		}
+	}
+
+	test("where internal addresses are not allowed, a public issuer goes through the configured proxy, not the JVM's") {
+		throughProxy(issuer) { jvmProxy ->
+			FakeHttpProxy(body = issuer, credentials = "aia-user:aia-secret").use { proxy ->
+				val configured = ProxyProperties().apply {
+					host = proxy.host
+					port = proxy.port
+					user = "aia-user"
+					setPassword("aia-secret".toCharArray())
+				}
+				val proxied = AiaDataLoader(
+					TIMEOUT_MILLIS,
+					allowPrivateAddresses = false,
+					maxResponseBytes = MAX_BYTES,
+					resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+					proxy = ProxyConfig().apply { httpProperties = configured },
+				)
+
+				proxied.get("http://issuer.example/issuer.cer") shouldBe issuer
+				proxy.requests shouldBe listOf("GET http://issuer.example/issuer.cer HTTP/1.1")
+				proxy.authorizations shouldBe listOf("Basic ${Base64.encode("aia-user:aia-secret".encodeToByteArray())}")
+				jvmProxy.requests shouldBe emptyList()
+			}
+		}
+	}
+
 	test("nothing can be posted") {
 		shouldThrow<UnsupportedOperationException> { loader().post("$base/issuer.cer", byteArrayOf(1)) }
 	}
@@ -255,8 +321,8 @@ class AiaDataLoaderTest : FunSpec({
 	}
 
 	/**
-	 * A [DnsResolver] that resolves [host] to [address] once and an IP literal to itself, and fails
-	 * for any other name, without asking DNS.
+	 * A [DnsResolver] that resolves [host] to [address] once and a loopback address to itself, and fails
+	 * for any other host, without asking DNS, so that no fault leads a spec beyond the loopback interface.
 	 *
 	 * A loader that judges a download's target before sending it through a proxy looks the target up
 	 * once. One that went on to connect to the target directly would look it up again, and fails
@@ -266,10 +332,10 @@ class AiaDataLoaderTest : FunSpec({
 
 		private val answered = AtomicBoolean()
 
-		/** [address] the first time [host] is asked for, or the address an IP literal names. */
+		/** [address] the first time [host] is asked for, or the loopback address [name] is. */
 		override fun resolve(name: String): Array<InetAddress> = when {
 			name == host && !answered.getAndSet(true) -> arrayOf(InetAddress.getByName(address))
-			name.isNotEmpty() && (name[0].isDigit() || ':' in name) -> arrayOf(InetAddress.getByName(name))
+			name == "127.0.0.1" -> arrayOf(InetAddress.ofLiteral(name))
 			else -> throw UnknownHostException(name)
 		}
 

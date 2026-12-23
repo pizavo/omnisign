@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.client.http.IgnoreDataLoader
 import eu.europa.esig.dss.spi.client.http.Protocol
@@ -183,6 +184,14 @@ class TrustedSourceRegistry(
 	 */
 	@Volatile
 	var cacheExpirationMillis: Long = DssServiceFactory.TL_CACHE_EXPIRATION_MS
+
+	/**
+	 * The proxy the configuration sets for the downloads of the lists, or `null` for the one the
+	 * JVM's proxy selector names. [DssServiceFactory.configureProxy] sets it, and a new value applies
+	 * from the next load or refresh of each source, as a new [cacheExpirationMillis] does.
+	 */
+	@Volatile
+	var proxyConfig: ProxyConfig? = null
 
 	private val entries = ConcurrentHashMap<TrustedSourceId, RetainedTl>()
 
@@ -668,7 +677,8 @@ class TrustedSourceRegistry(
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
 	 * (JetBrains Runtime on the desktop) still download; full path validation is
-	 * preserved. It goes through the proxy [DssServiceFactory.applyProxy] gives it.
+	 * preserved. It goes through [proxyConfig], or without one through the proxy the JVM names
+	 * ([DssServiceFactory.applyProxy]).
 	 *
 	 * Used for the retained job's cache-gated loader, and, with expiration forced
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
@@ -676,12 +686,13 @@ class TrustedSourceRegistry(
 	 */
 	private fun newOnlineLoader(entry: RetainedTl): FileCacheDataLoader {
 		val cacheDir = cacheDirectory().also { it.mkdirs() }
+		val proxy = proxyConfig
 		return FileCacheDataLoader().apply {
 			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
 				CommonsDataLoader().apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
-					DssServiceFactory.applyProxy(this)
+					DssServiceFactory.applyProxy(this, proxy)
 					DssServiceFactory.configureTlTransportTrust(this)
 				}
 			)

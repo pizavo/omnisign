@@ -6,21 +6,27 @@ import ch.qos.logback.classic.LoggerContext
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import com.sun.net.httpserver.HttpServer
+import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.HostConnection
 import eu.europa.esig.dss.service.http.commons.TimestampDataLoader
 import eu.europa.esig.dss.service.http.commons.UserCredentials
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import org.slf4j.LoggerFactory
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.encoding.Base64
 
 /**
  * Sends a timestamp request through DSS's data loader, with HTTP Basic credentials, to a local
  * server that asks for them, while the CLI's logging runs at the levels `--debug-extended` sets,
- * and checks that the credentials reach the server but not the log.
+ * and checks that the credentials reach the server but not the log. Does the same for the
+ * credentials of a proxy, which a local server standing in for one asks for; the request names a
+ * loopback port that nothing listens on, which only the proxy sees.
  */
 class ExtendedLoggingCredentialsTest : FunSpec({
 
@@ -63,6 +69,59 @@ class ExtendedLoggingCredentialsTest : FunSpec({
 			root.detachAppender(appender)
 			for ((logger, level) in levels) logger.level = level
 			server.stop(0)
+		}
+
+		received.get() shouldBe "Basic $encoded"
+		appender.list.any { it.loggerName.startsWith("org.apache.hc.client5") && it.level == Level.DEBUG } shouldBe true
+		appender.list.map { it.formattedMessage }
+			.filter { encoded in it || secret in it || "Authorization: Basic" in it }
+			.shouldBeEmpty()
+	}
+
+	test("--debug-extended never logs the credentials a proxy is sent") {
+		val secret = "proxy-secret"
+		val encoded = Base64.encode("proxy-user:$secret".encodeToByteArray())
+		val received = AtomicReference<String?>()
+		val proxy = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+		proxy.createContext("/") { exchange ->
+			val authorization = exchange.requestHeaders.getFirst("Proxy-Authorization")
+			if (authorization == null) {
+				exchange.responseHeaders.add("Proxy-Authenticate", "Basic realm=\"proxy\"")
+				exchange.sendResponseHeaders(407, -1)
+			} else {
+				received.set(authorization)
+				val body = byteArrayOf(0x30, 0x00)
+				exchange.sendResponseHeaders(200, body.size.toLong())
+				exchange.responseBody.use { it.write(body) }
+			}
+			exchange.close()
+		}
+		proxy.start()
+		val context = LoggerFactory.getILoggerFactory() as LoggerContext
+		val levels = context.loggerList.associateWith { it.level }
+		val root = context.getLogger(Logger.ROOT_LOGGER_NAME)
+		val appender = ListAppender<ILoggingEvent>().apply {
+			this.context = context
+			start()
+		}
+		root.addAppender(appender)
+		try {
+			applyLogLevels(context, verbose = false, debug = false, extended = true)
+			val loader = CommonsDataLoader().apply {
+				proxyConfig = ProxyConfig().apply {
+					httpProperties = ProxyProperties().apply {
+						host = "127.0.0.1"
+						port = proxy.address.port
+						user = "proxy-user"
+						setPassword(secret.toCharArray())
+					}
+				}
+			}
+			loader.get("http://127.0.0.1:${ServerSocket(0).use { it.localPort }}/ca.crl")
+		} finally {
+			root.detachAppender(appender)
+			for ((logger, level) in levels) logger.level = level
+			proxy.stop(0)
 		}
 
 		received.get() shouldBe "Basic $encoded"

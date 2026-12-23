@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
@@ -132,6 +134,22 @@ class PublicTargetRoutePlannerTest : FunSpec({
 
 		planned.proxyHost.shouldBeNull()
 		planned.targetHost.hostName shouldBe "unknown.example"
+	}
+
+	test("with the proxy the configuration sets, a target is judged and a host it is bypassed for goes directly") {
+		val configured = ProxyConfigSelector(
+			ProxyConfig().apply {
+				httpProperties = ProxyProperties().apply {
+					host = "proxy.example"
+					port = 3128
+					excludedHosts = listOf("*.corp.example")
+				}
+			},
+		)
+
+		route("http://issuer.example/ca.cer", configured).proxyHost.shouldNotBeNull().hostName shouldBe "proxy.example"
+		shouldThrow<UnknownHostException> { route("http://internal.example/ca.cer", configured) }
+		route("http://ca.corp.example/ca.cer", configured).proxyHost.shouldBeNull()
 	}
 
 	test("a proxy whose host cannot be resolved fails the download") {
