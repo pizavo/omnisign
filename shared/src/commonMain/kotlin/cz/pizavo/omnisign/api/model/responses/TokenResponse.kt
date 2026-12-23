@@ -3,17 +3,21 @@ package cz.pizavo.omnisign.api.model.responses
 import kotlinx.serialization.Serializable
 
 /**
- * Response body returned by `GET /auth/callback/{provider}` and `POST /auth/refresh` on
- * a successful login or refresh.
+ * Response body returned on a successful login by `GET /auth/callback/{provider}`, unless the login
+ * began with a `returnTo`, and by `POST /auth/exchange`, which redeems the hand-off code such a login
+ * ends with, as the web app does; and on a successful refresh by `POST /auth/refresh`.
  *
  * Clients should:
- * - Store [token] in memory and include it as `Authorization: Bearer <token>` on further
+ * - Keep [token] in memory and include it as `Authorization: Bearer <token>` on further
  *   API requests.
- * - Store [refreshToken] in a secure location (HTTP-only cookie or `localStorage`) and
- *   POST it as the body of `/auth/refresh` shortly before [token] expires. Each refresh
- *   rotates the refresh token (the old one is invalidated atomically), so replace the stored
- *   one with it: a used token sent again more than ten seconds later ends the login, because it
- *   may have been stolen. A stolen refresh token thus only works until the legitimate user next
+ * - Keep [refreshToken] in memory as well, or in a native client in the credential store of the
+ *   operating system, and POST it as the body of `/auth/refresh` shortly before [token] expires.
+ *   Never keep it in a browser's `localStorage`, where any script injected into the page can read
+ *   it: a page that was reloaded refreshes without a body instead, with the `HttpOnly` cookie that
+ *   `/auth/exchange` and `/auth/refresh` set, which no script can read.
+ * - Keep only the newest [refreshToken] and send each one once: every refresh answers with a new one
+ *   and uses up the old. A used token sent again more than ten seconds later ends the login, because
+ *   it may have been stolen. A stolen refresh token thus only works until the legitimate user next
  *   refreshes.
  *
  * @property token Signed JWT access token. Short-lived — the server's
@@ -33,4 +37,3 @@ data class TokenResponse(
     val expiresIn: Long,
     val user: SessionResponse,
 )
-

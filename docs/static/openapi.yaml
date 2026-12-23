@@ -1535,7 +1535,10 @@ components:
           description: Short-lived access JWT.
         refreshToken:
           type: string
-          description: Opaque, single-use refresh token.
+          description: >
+            Opaque, single-use refresh token. Keep it in memory, or in a native client in the
+            operating system's credential store, never in a browser's `localStorage`. A page that was
+            reloaded refreshes with the `HttpOnly` refresh cookie instead.
         expiresIn:
           type: integer
           format: int64
