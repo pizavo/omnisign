@@ -184,7 +184,8 @@ When the server's [`auth:` block](/server/authentication) is enabled, the web ap
 UI behind sign-in. At startup it reads the public `GET /api/v1/capabilities`, sees `authEnabled`, and
 shows a login screen listing the server's OIDC providers instead of the app — nothing operational
 renders until the user has a session. With authentication disabled the app loads straight into the UI,
-as it always has.
+as it always has. While the server does not answer that first request, the app cannot tell which of the
+two applies, so it shows neither: it says that the server is unavailable and offers to try again.
 
 ### How sign-in works
 
@@ -246,10 +247,12 @@ affordances for operations the server does not expose:
 `VALIDATE` is enabled by default; `SIGN` and `TIMESTAMP` are opt-in. See
 [Server → Operation gating](/server/security#operation-gating).
 
-If the capabilities request fails, the app **fails closed**: every flag stays denied, so the Sign and
-Timestamp buttons and the Signature panel are all hidden and the deployment looks empty rather than
-broken. Do not rely on button visibility as an access control either way; the server enforces the
-gating on every request.
+If the server does not answer the capabilities request with a usable answer, the app asks twice more, a
+second apart, and then shows a **Server unavailable** page with a **Try again** button instead of its
+UI. Once the app is open it reads the capabilities a second time, and there it **fails closed**: when
+only that request fails, the Sign and Timestamp buttons and the Signature panel are all hidden until
+the page is reloaded. Do not rely on button visibility as an access control either way; the server
+enforces the gating on every request.
 
 ## Branding
 

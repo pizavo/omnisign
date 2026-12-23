@@ -27,10 +27,9 @@ validation-only deployment shows no Sign or Timestamp button at all, and a sign-
 signing but only at PAdES BASELINE B-B, because the timestamp checkboxes are gone with it.
 
 :::note[If the server cannot be reached]
-The capabilities are fetched once when the app loads, and the check **fails closed**: if that fetch
-fails, the app assumes *no* operation is permitted and hides the Sign button, the Timestamp button,
-and the Signature panel alike. A missing button therefore means either the server disallows the
-operation or the server could not be reached at all. See
+The app opens only once the server has told it which operations it permits. Until then it shows that it
+is waiting, and when the server does not answer, a **Server unavailable** page with a **Try again**
+button. A missing button therefore means that the server disallows the operation. See
 [Troubleshooting](troubleshooting.mdx).
 :::
 

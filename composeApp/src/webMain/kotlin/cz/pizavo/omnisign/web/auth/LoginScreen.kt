@@ -1,15 +1,7 @@
 package cz.pizavo.omnisign.web.auth
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -17,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -26,7 +17,8 @@ import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
 import cz.pizavo.omnisign.lumo.components.Text
 import cz.pizavo.omnisign.lumo.components.progressindicators.CircularProgressIndicator
-import cz.pizavo.omnisign.ui.platform.loadUiPreferences
+import cz.pizavo.omnisign.web.GatePage
+import cz.pizavo.omnisign.web.GateTheme
 import kotlinx.coroutines.launch
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.login_failed
@@ -46,8 +38,8 @@ import org.jetbrains.compose.resources.stringResource
  * shows; if the server exposes no interactive provider, that is said plainly rather than leaving an
  * empty panel.
  *
- * Owns its own theme resolution (persisted preference, else the system setting) because it renders
- * outside [cz.pizavo.omnisign.App], which is where the in-app theme state normally lives.
+ * It provides [GateTheme] itself, because it renders outside [cz.pizavo.omnisign.App], which is where
+ * the in-app theme state normally lives.
  *
  * @param authApi Auth API used to list providers and, via [startLogin], to begin a login.
  * @param serverBaseUrl Base URL of the server (empty for same-origin), used to build the redirect.
@@ -63,68 +55,45 @@ fun LoginScreen(
     organizationName: String?,
     loginFailed: Boolean,
 ) {
-    val systemDark = isSystemInDarkTheme()
-    val preferences = remember { loadUiPreferences() }
-    val isDark = preferences.isDark ?: systemDark
-
-    LumoTheme(isDarkTheme = isDark) {
+    GateTheme {
         val scope = rememberCoroutineScope()
         var providers by remember { mutableStateOf<List<LoginOptionsResponse.ProviderInfo>?>(null) }
         LaunchedEffect(Unit) {
             providers = authApi.loginOptions().filter { it.type == OIDC_PROVIDER_TYPE }
         }
 
-        Box(
-            modifier = Modifier.fillMaxSize().background(LumoTheme.colors.background),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = LOGIN_CARD_MAX_WIDTH_DP.dp).padding(CARD_PADDING_DP.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(ITEM_SPACING_DP.dp),
-            ) {
+        GatePage(organizationName = organizationName, heading = stringResource(Res.string.login_heading)) {
+            Text(
+                text = stringResource(Res.string.login_prompt),
+                color = LumoTheme.colors.textSecondary,
+                style = LumoTheme.typography.body2,
+                textAlign = TextAlign.Center,
+            )
+            if (loginFailed) {
                 Text(
-                    text = organizationName ?: DEFAULT_BRAND,
-                    color = LumoTheme.colors.textSecondary,
-                    style = LumoTheme.typography.label1,
-                )
-                Text(
-                    text = stringResource(Res.string.login_heading),
-                    color = LumoTheme.colors.text,
-                    style = LumoTheme.typography.h2,
-                )
-                Text(
-                    text = stringResource(Res.string.login_prompt),
-                    color = LumoTheme.colors.textSecondary,
-                    style = LumoTheme.typography.body2,
+                    text = stringResource(Res.string.login_failed),
+                    color = LumoTheme.colors.error,
+                    style = LumoTheme.typography.body3,
                     textAlign = TextAlign.Center,
                 )
-                if (loginFailed) {
+            }
+
+            when (val current = providers) {
+                null -> CircularProgressIndicator(modifier = Modifier.size(SPINNER_SIZE_DP.dp))
+                else -> if (current.isEmpty()) {
                     Text(
-                        text = stringResource(Res.string.login_failed),
-                        color = LumoTheme.colors.error,
+                        text = stringResource(Res.string.login_no_providers),
+                        color = LumoTheme.colors.textSecondary,
                         style = LumoTheme.typography.body3,
                         textAlign = TextAlign.Center,
                     )
-                }
-
-                when (val current = providers) {
-                    null -> CircularProgressIndicator(modifier = Modifier.size(SPINNER_SIZE_DP.dp))
-                    else -> if (current.isEmpty()) {
-                        Text(
-                            text = stringResource(Res.string.login_no_providers),
-                            color = LumoTheme.colors.textSecondary,
-                            style = LumoTheme.typography.body3,
-                            textAlign = TextAlign.Center,
+                } else {
+                    current.forEach { provider ->
+                        Button(
+                            text = provider.displayName,
+                            onClick = { scope.launch { startLogin(serverBaseUrl, provider) } },
+                            modifier = Modifier.fillMaxWidth(),
                         )
-                    } else {
-                        current.forEach { provider ->
-                            Button(
-                                text = provider.displayName,
-                                onClick = { scope.launch { startLogin(serverBaseUrl, provider) } },
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
                     }
                 }
             }
@@ -135,10 +104,4 @@ fun LoginScreen(
 /** `type` value in [LoginOptionsResponse.ProviderInfo] for the OIDC providers this screen drives. */
 private const val OIDC_PROVIDER_TYPE = "oidc"
 
-/** Product name shown when the deployment set no [organizationName][LoginScreen] branding. */
-private const val DEFAULT_BRAND = "OmniSign"
-
-private const val LOGIN_CARD_MAX_WIDTH_DP = 360
-private const val CARD_PADDING_DP = 24
-private const val ITEM_SPACING_DP = 16
 private const val SPINNER_SIZE_DP = 32

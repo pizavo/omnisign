@@ -1,4 +1,7 @@
 <resources>
+	<string name="server_unreachable_heading">Server unavailable</string>
+	<string name="server_unreachable_text">The app could not reach its server, or the server did not answer as expected. Check your connection and try again. If this goes on, contact the operator.</string>
+	<string name="gate_retry">Try again</string>
 	<string name="login_heading">Sign in</string>
 	<string name="login_prompt">Choose how to sign in to continue.</string>
 	<string name="login_no_providers">This server has no interactive sign-in method configured. Contact the operator.</string>

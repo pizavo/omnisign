@@ -1,4 +1,7 @@
 <resources>
+	<string name="server_unreachable_heading">Server není dostupný</string>
+	<string name="server_unreachable_text">Aplikaci se nepodařilo spojit se serverem nebo server neodpověděl podle očekávání. Zkontrolujte připojení a zkuste to znovu. Pokud potíže přetrvávají, obraťte se na provozovatele.</string>
+	<string name="gate_retry">Zkusit znovu</string>
 	<string name="login_heading">Přihlášení</string>
 	<string name="login_prompt">Vyberte způsob přihlášení.</string>
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žádný způsob interaktivního přihlášení. Obraťte se na provozovatele.</string>

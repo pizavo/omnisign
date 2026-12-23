@@ -1,4 +1,7 @@
 <resources>
+	<string name="server_unreachable_heading">Server nie je dostupný</string>
+	<string name="server_unreachable_text">Aplikácii sa nepodarilo spojiť so serverom alebo server neodpovedal podľa očakávania. Skontrolujte pripojenie a skúste to znova. Ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
+	<string name="gate_retry">Skúsiť znova</string>
 	<string name="login_heading">Prihlásenie</string>
 	<string name="login_prompt">Vyberte spôsob prihlásenia.</string>
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žiadny spôsob interaktívneho prihlásenia. Obráťte sa na prevádzkovateľa.</string>

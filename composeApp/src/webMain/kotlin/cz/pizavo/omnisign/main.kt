@@ -4,25 +4,26 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.window.ComposeViewport
 import cz.pizavo.omnisign.data.remote.BrowserProfileSelectionStore
 import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.webDataModule
-import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.ui.branding.brandedTitle
 import cz.pizavo.omnisign.ui.platform.LocalStorageProfileSelectionStore
 import cz.pizavo.omnisign.ui.platform.MuPdfShim
 import cz.pizavo.omnisign.ui.platform.NewTabUriHandler
 import cz.pizavo.omnisign.ui.platform.applyWebLocale
 import cz.pizavo.omnisign.ui.platform.loadUiPreferences
+import cz.pizavo.omnisign.web.GateTheme
+import cz.pizavo.omnisign.web.ServerConnectionPage
+import cz.pizavo.omnisign.web.WebBoot
+import cz.pizavo.omnisign.web.WebBootState
 import cz.pizavo.omnisign.web.auth.LoginScreen
-import cz.pizavo.omnisign.web.auth.SessionOutcome
 import cz.pizavo.omnisign.web.auth.WebAuthApi
 import cz.pizavo.omnisign.web.auth.WebSessionState
-import cz.pizavo.omnisign.web.auth.establishSession
-import cz.pizavo.omnisign.web.auth.signInApi
 import cz.pizavo.omnisign.web.resolveWebRuntimeConfig
 import kotlinx.browser.document
 import kotlinx.browser.window
@@ -59,15 +60,17 @@ import org.koin.mp.KoinPlatform
  *  4. Seed the runtime UI-language override from the persisted preference (via [applyWebLocale] and
  *     the `index.html` navigator shim) so the first render already uses the chosen language rather
  *     than the browser locale.
- *  5. Gate on authentication. Read the server capabilities once; when it reports `authEnabled`,
- *     [cz.pizavo.omnisign.web.auth.establishSession] resolves a session — redeeming a hand-off code
- *     on return from the identity provider, or resuming from the refresh cookie — before anything
- *     renders. The sign-in requests carry the browser's cookies to a server on another origin only
- *     when the capabilities report that its CORS settings allow them
- *     ([cz.pizavo.omnisign.web.auth.signInApi]). With a session (or with auth
- *     disabled) the [App] mounts; otherwise the
- *     [cz.pizavo.omnisign.web.auth.LoginScreen] does. This is deliberately all-or-nothing: a server
- *     that requires auth shows nothing operational until the user is signed in. Once [App] mounts,
+ *  5. Gate on authentication through [WebBoot], which reads the server capabilities; when they report
+ *     `authEnabled`, [cz.pizavo.omnisign.web.auth.establishSession] resolves a session — redeeming a
+ *     hand-off code on return from the identity provider, or resuming from the refresh cookie. The
+ *     sign-in requests carry the browser's cookies to a server on another origin only when the
+ *     capabilities report that its CORS settings allow them
+ *     ([cz.pizavo.omnisign.web.auth.signInApi]). With a session (or with auth disabled) the [App]
+ *     mounts; otherwise the [cz.pizavo.omnisign.web.auth.LoginScreen] does. This is deliberately
+ *     all-or-nothing: a server that requires auth shows nothing operational until the user is signed
+ *     in. Until the server has answered with its capabilities, nobody knows whether it requires a
+ *     sign-in, so [ServerConnectionPage] shows neither: it waits, and after a few requests without an
+ *     answer it says that the server cannot be reached and offers to ask again. Once [App] mounts,
  *     [cz.pizavo.omnisign.ui.viewmodel.CapabilitiesViewModel] re-fetches capabilities to narrow the
  *     visible affordances (hiding Sign / Timestamp or the validation panel) to what the server
  *     allows and to pick up the now-authenticated profile list. Because the switch is reactive, both
@@ -82,6 +85,7 @@ fun main() {
     MuPdfShim.init()
     val webPlatformModule = module {
         single<BrowserProfileSelectionStore> { LocalStorageProfileSelectionStore() }
+        single { WebBoot(capabilities = get(), authApi = get(), sessionState = get()) }
     }
     CoroutineScope(Dispatchers.Default).launch {
         val runtimeConfig = resolveWebRuntimeConfig(BuildConfig.SERVER_URL)
@@ -98,30 +102,47 @@ fun main() {
         applyWebLocale(loadUiPreferences().languageTag)
 
         val koin = KoinPlatform.getKoin()
-        val capabilities = koin.get<CapabilitiesRepository>().get().getOrNull()
-        val webAuthApi = signInApi(capabilities) { koin.get<WebAuthApi>() }
         val sessionState = koin.get<WebSessionState>()
-        val session = if (webAuthApi != null) establishSession(webAuthApi) else SessionOutcome(authenticated = true)
-        sessionState.set(session.authenticated)
-        val onLogout: (suspend () -> Boolean)? = webAuthApi?.let { api ->
-            suspend { api.logout().also { confirmed -> if (confirmed) sessionState.set(false) } }
-        }
+        val boot = koin.get<WebBoot>()
+        launch { boot.connect() }
 
         ComposeViewport {
             val uriHandler = remember { NewTabUriHandler() }
+            val scope = rememberCoroutineScope()
             CompositionLocalProvider(LocalUriHandler provides uriHandler) {
                 val authenticated by sessionState.authenticated.collectAsState()
-                if (authenticated) {
-                    App(organizationName = runtimeConfig.organizationName, onLogout = onLogout)
-                } else {
-                    LoginScreen(
-                        authApi = koin.get(),
-                        serverBaseUrl = runtimeConfig.url,
-                        organizationName = runtimeConfig.organizationName,
-                        loginFailed = session.afterFailedExchange,
-                    )
+                val state by boot.state.collectAsState()
+                when (val current = state) {
+                    is WebBootState.Connected -> if (authenticated) {
+                        val onLogout = remember(current) { current.signInApi?.let { signOut(it, sessionState) } }
+                        App(organizationName = runtimeConfig.organizationName, onLogout = onLogout)
+                    } else {
+                        LoginScreen(
+                            authApi = koin.get(),
+                            serverBaseUrl = runtimeConfig.url,
+                            organizationName = runtimeConfig.organizationName,
+                            loginFailed = current.session.afterFailedExchange,
+                        )
+                    }
+
+                    WebBootState.Connecting, WebBootState.ServerUnreachable -> GateTheme {
+                        ServerConnectionPage(
+                            organizationName = runtimeConfig.organizationName,
+                            unreachable = current == WebBootState.ServerUnreachable,
+                            onRetry = { scope.launch { boot.connect() } },
+                        )
+                    }
                 }
             }
         }
     }
 }
+
+/**
+ * The sign-out the app offers: it ends the session through [api] and, once the server has confirmed that, makes
+ * [sessionState] show the login screen.
+ *
+ * @return The sign-out, which returns whether the server confirmed it.
+ */
+private fun signOut(api: WebAuthApi, sessionState: WebSessionState): suspend () -> Boolean =
+    { api.logout().also { confirmed -> if (confirmed) sessionState.set(false) } }

@@ -196,6 +196,11 @@ kotlin {
 			implementation(libs.compose.ui.test.junit4)
 			implementation(libs.roborazzi.compose.desktop)
 		}
+		webTest.dependencies {
+			implementation(libs.ktor.client.mock)
+			implementation(libs.ktor.client.content.negotiation)
+			implementation(libs.ktor.serialization.json)
+		}
 		jvmMain.dependencies {
 			implementation(compose.desktop.currentOs)
 			implementation(libs.kotlinx.coroutines.swing)

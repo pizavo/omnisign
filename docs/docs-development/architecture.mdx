@@ -121,7 +121,9 @@ with `getOrNull<…>()`; the web container has no such definitions, so there the
 leave the affordance out. The Trusted List builder's ViewModel is not built on the web at all, so the
 **Build Custom TL** button is not shown. Server-gated operations are hidden by a second,
 independent mechanism — `CapabilitiesViewModel` reads `GET /api/v1/capabilities` at startup and fails
-**closed**. See [Web → Features](/web/features) for what that looks like to a user.
+**closed**. Before that, `WebBoot` has read them too: the web app renders only once the server has said
+whether it requires a sign-in, and says that the server is unavailable while it has not. See
+[Web → Features](/web/features) for what that looks like to a user.
 :::
 
 ## The layers inside `shared`
