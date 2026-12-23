@@ -24,9 +24,12 @@ import omnisign.composeapp.generated.resources.label_log_file_optional
 import omnisign.composeapp.generated.resources.scheduler_log_file_placeholder_windows
 import omnisign.composeapp.generated.resources.scheduler_needs_lingering
 import omnisign.composeapp.generated.resources.scheduler_no_run_finished
+import omnisign.composeapp.generated.resources.scheduler_outcome_failed
 import omnisign.composeapp.generated.resources.scheduler_outcome_interrupted
+import omnisign.composeapp.generated.resources.scheduler_run_interrupted
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import java.util.Locale
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
@@ -135,6 +138,36 @@ class SchedulerSectionTest : FunSpec({
 			}
 			onNodeWithText(noRun).assertDoesNotExist()
 			onNodeWithText("— $interrupted (", substring = true).assertExists()
+		}
+	}
+
+	test("a run that could not start still leaves the killed one before it in sight") {
+		val failed = getString(Res.string.scheduler_outcome_failed)
+		val started = Instant.parse("2026-12-16T02:00:00Z")
+		val lockedOut = RenewalRunRecord(
+			lastRunAt = Instant.parse("2026-12-17T02:00:00Z"),
+			outcome = RenewalRunOutcome.FAILED,
+			failureReason = "disk full",
+			failuresSinceSuccess = 1,
+			runStartedAt = started,
+		)
+		runComposeUiTest {
+			var neverFinished = ""
+			setContent {
+				neverFinished = stringResource(Res.string.scheduler_run_interrupted, started.formattedDateTime())
+				Column {
+					SchedulerSection(
+						state = GlobalConfigEditState(
+							schedulerInstalled = true,
+							renewalRunRecord = lockedOut,
+							renewalRunInFlight = false,
+						),
+						onFieldChange = {},
+					)
+				}
+			}
+			onNodeWithText("— $failed (", substring = true).assertExists()
+			onNodeWithText(neverFinished).assertExists()
 		}
 	}
 

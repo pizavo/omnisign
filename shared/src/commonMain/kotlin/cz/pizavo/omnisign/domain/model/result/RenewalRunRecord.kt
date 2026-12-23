@@ -53,16 +53,17 @@ import kotlin.time.Instant
  *   every job resets it).
  * @property runStartedAt When the run currently in flight began, or `null` when no run is under way.
  *   Written before the batch starts and cleared by the record it writes when it finishes, so a value
- *   that survives means that run never finished. This is the only way an interrupted run can be
+ *   that survives means that run never finished. A run that could not take the lock carries it on, as
+ *   it belongs to another run. This is the only way an interrupted run can be
  *   noticed at all, since a killed process cannot report its own death and every other failure channel
  *   — this record, the OS notification, the job log — is produced only after the batch returns.
  *   Telling "still running" from "died" additionally needs
  *   [cz.pizavo.omnisign.domain.port.RenewalActivityProbe].
  * @property consecutiveInterruptions How many runs in a row have been killed before finishing, reset
- *   by any run that completes. Counted apart from [failuresSinceSuccess], which a completed run that
- *   merely failed also increments: a machine shutting down mid-batch every night is a different
- *   problem from a document that keeps erroring, and only the first is invisible to every other
- *   channel.
+ *   by any run that completes and left as it was by one that could not take the lock. Counted apart
+ *   from [failuresSinceSuccess], which a completed run that merely failed also increments: a machine
+ *   shutting down mid-batch every night is a different problem from a document that keeps erroring,
+ *   and only the first is invisible to every other channel.
  */
 @Serializable
 data class RenewalRunRecord(

@@ -398,8 +398,11 @@ class RenewBatchUseCase(
      * ([BatchRun.assessedPaths]) are carried into the new one beside those the run found, so a
      * document already reported is not announced again after a run that never looked at it.
      *
-     * Writing this record also clears [RenewalRunRecord.runStartedAt]. An interrupted run never
-     * reaches this point, so the marker [markRunStarted] set survives only when the run died.
+     * Writing this record also clears [RenewalRunRecord.runStartedAt] and
+     * [RenewalRunRecord.consecutiveInterruptions]. An interrupted run never reaches this point, so the
+     * marker [markRunStarted] set survives only when the run died. A run that could not take the lock
+     * carries both on instead: it never set a marker, so the one it finds belongs to another run, which
+     * was killed or may still be going, and only the next run that gets the lock can tell.
      *
      * When [emitStaleness] is `true` — a run that actually executed, as opposed to a lock or
      * configuration failure reported separately — and renewal has now gone
@@ -452,6 +455,7 @@ class RenewBatchUseCase(
                 else -> previousFailures + 1
             }
             val carriedTerminal = previous?.unrecoverablePaths.orEmpty().filterNot { it in run.assessedPaths }
+            val carriedMarker = previous.takeIf { result.lockError != null }
 
             val errorDetails = result.jobs.flatMap { job ->
                 job.files
@@ -485,8 +489,8 @@ class RenewBatchUseCase(
                     firstRunAt = firstRunAt,
                     failuresSinceSuccess = failuresSinceSuccess,
                     lastStaleNotifiedAt = nextNotifiedAt,
-                    runStartedAt = null,
-                    consecutiveInterruptions = 0,
+                    runStartedAt = carriedMarker?.runStartedAt,
+                    consecutiveInterruptions = carriedMarker?.consecutiveInterruptions ?: 0,
                 )
             )
             staleAlert

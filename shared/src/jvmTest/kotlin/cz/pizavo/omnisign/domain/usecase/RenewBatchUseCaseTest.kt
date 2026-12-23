@@ -2402,6 +2402,41 @@ class RenewBatchUseCaseTest : FunSpec({
         }
     }
 
+    test("a run that cannot take the lock leaves the marker and the streak of the runs before it") {
+        val started = Clock.System.now() - 1.days
+        every { runRecordStore.load() } returns RenewalRunRecord(
+            lastRunAt = started - 1.days,
+            outcome = RenewalRunOutcome.INTERRUPTED,
+            failuresSinceSuccess = 2,
+            runStartedAt = started,
+            consecutiveInterruptions = 2,
+        )
+        val saved = slot<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk full") }
+
+        RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, runRecordStore)()
+
+        saved.captured.outcome shouldBe RenewalRunOutcome.FAILED
+        saved.captured.failureReason shouldBe "disk full"
+        saved.captured.failuresSinceSuccess shouldBe 3
+        saved.captured.runStartedAt shouldBe started
+        saved.captured.consecutiveInterruptions shouldBe 2
+    }
+
+    test("a run whose configuration cannot be loaded clears the marker, as it held the lock") {
+        val store = FileRenewalRunRecordStore(File(subDir("config-clears"), "run.json").toPath())
+        coEvery { configRepository.loadConfig() } returns
+            ConfigurationError.loadFailed(details = "not JSON").left()
+
+        RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, store)()
+
+        val record = store.load().shouldNotBeNull()
+        record.outcome shouldBe RenewalRunOutcome.FAILED
+        record.runStartedAt.shouldBeNull()
+        record.consecutiveInterruptions shouldBe 0
+    }
+
     test("does not record a dry-run") {
         val dir = subDir("rec-dry")
         val file = File(dir, "dry.pdf").also { it.writeText("ORIGINAL") }
@@ -3830,6 +3865,44 @@ class RenewBatchUseCaseTest : FunSpec({
         verify(exactly = 1) {
             alertSink.runsKeepBeingInterrupted(RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD)
         }
+    }
+
+    test("a run killed before one that cannot take the lock is still recorded as interrupted, and alerts") {
+        val alertSink: RenewalAlertSink = mockk(relaxed = true)
+        val store = FileRenewalRunRecordStore(File(subDir("killed-then-locked-out"), "run.json").toPath())
+        val died = Clock.System.now() - 1.days
+        store.save(
+            RenewalRunRecord(
+                lastRunAt = died - 1.days,
+                outcome = RenewalRunOutcome.INTERRUPTED,
+                failuresSinceSuccess = RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD - 1,
+                runStartedAt = died,
+                consecutiveInterruptions = RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD - 1,
+            )
+        )
+        coEvery { configRepository.getCurrentConfig() } returns baseConfig
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk full") }
+
+        RenewBatchUseCase(checkRenewal, extend, configRepository, failingLock, store, alertSink)()
+
+        verify(exactly = 0) { alertSink.runsKeepBeingInterrupted(any()) }
+        val recorded = mutableListOf<RenewalRunRecord>()
+        val recordingStore: RenewalRunRecordStore = mockk {
+            every { load() } answers { store.load() }
+            every { save(capture(recorded)) } answers { store.save(firstArg()) }
+        }
+        RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, recordingStore, alertSink)()
+
+        val interrupted = recorded.first()
+        interrupted.outcome shouldBe RenewalRunOutcome.INTERRUPTED
+        interrupted.lastRunAt shouldBe died
+        interrupted.consecutiveInterruptions shouldBe RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD
+        interrupted.failuresSinceSuccess shouldBe RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD + 1
+        interrupted.failureReason.shouldNotBeNull() shouldContain "did not finish"
+        verify(exactly = 1) {
+            alertSink.runsKeepBeingInterrupted(RenewBatchUseCase.INTERRUPTION_ALERT_THRESHOLD)
+        }
+        store.load().shouldNotBeNull().runStartedAt.shouldBeNull()
     }
 
     test("a single interruption is not announced") {

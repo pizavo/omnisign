@@ -124,7 +124,9 @@ did. Three lines are worth knowing:
   could finish, which is what a restart landing on the scheduled time does. `none has finished yet`
   means the first run on this installation is still under way, or was killed before it finished.
 - **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
-  nothing is running, the run that set it was killed and the next run will record it as interrupted.
+  nothing is running, the run that set it was killed and the next run will record it as interrupted. A
+  run that could not start, as when the renewal lock file cannot be opened, leaves that to the one
+  after it.
 
 :::note[Why an interrupted run only shows up here and in the desktop app]
 A killed process writes no run record, fires no notification and logs nothing, so the run that
