@@ -10,14 +10,13 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  * formats (`.pem`, `.crt`). The two binary entries produce identical bytes (as do the two text
  * entries); they differ only in the file extension a consumer expects.
  *
- * @property label Short description of the encoding, shown in the export menu.
  * @property extension File extension (without a leading dot) for the saved file.
  */
-enum class CertificateExportFormat(val label: String, val extension: String, private val pem: Boolean) {
-    Cer(label = "DER binary", extension = "cer", pem = false),
-    Der(label = "DER binary", extension = "der", pem = false),
-    Pem(label = "PEM (Base64)", extension = "pem", pem = true),
-    Crt(label = "PEM (Base64)", extension = "crt", pem = true);
+enum class CertificateExportFormat(val extension: String, private val pem: Boolean) {
+    Cer(extension = "cer", pem = false),
+    Der(extension = "der", pem = false),
+    Pem(extension = "pem", pem = true),
+    Crt(extension = "crt", pem = true);
 
     /**
      * Encode [der] (the certificate's raw DER bytes) into this format's file bytes — the DER itself
