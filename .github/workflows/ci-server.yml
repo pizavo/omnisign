@@ -62,6 +62,29 @@ jobs:
             exit 1
           fi
 
+      # Developers keep a server.yml and a signing.yml beside the examples in the resources folder.
+      # Packaged, they would hand the configuration of the machine that built the JAR to its users.
+      - name: Check that the fat JAR leaves out a developer's configuration
+        if: steps.detect.outputs.relevant == 'true'
+        run: |
+          resources=server/src/main/resources
+          echo '# made up for this check' | tee "$resources/server.yml" > "$resources/signing.yml"
+          ./gradlew :server:buildFatJar
+          rm "$resources/server.yml" "$resources/signing.yml"
+          entries=$(unzip -Z1 server/build/libs/server-all.jar)
+          for name in server.yml signing.yml; do
+            if grep -qxF "$name" <<< "$entries"; then
+              echo "::error::server-all.jar contains $name."
+              exit 1
+            fi
+          done
+          for name in server.example.yml signing.example.yml; do
+            if ! grep -qxF "$name" <<< "$entries"; then
+              echo "::error::server-all.jar lacks $name."
+              exit 1
+            fi
+          done
+
       - name: Verify third-party notices
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew generateThirdPartyNotices -PnoticesCheck=true

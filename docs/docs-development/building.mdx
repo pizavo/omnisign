@@ -55,8 +55,8 @@ vendor-specific toolchain.
 Listens on `http://localhost:18080` unless a `server.yml` says otherwise. `:server:run` additionally
 passes `--config server/src/main/resources/server.yml` when that file exists — it is gitignored, so a
 fresh clone starts on the built-in defaults; copy `server.example.yml` next to it to customise a
-development run. Configuration resolution is described in
-[Server → Configuration](/server/configuration).
+development run. The build leaves that file, and a `signing.yml` beside it, out of the JAR.
+Configuration resolution is described in [Server → Configuration](/server/configuration).
 
 ### CLI
 

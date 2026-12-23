@@ -156,6 +156,17 @@ sourceSets.main {
 }
 
 /**
+ * Leaves a developer's own `server.yml` and `signing.yml` out of the resources, and so out of every JAR.
+ *
+ * Both lie beside their examples in the resources folder, ignored by git, where the `run` task finds
+ * `server.yml`. The server reads neither from the classpath, so packaging them would only hand the
+ * configuration of the machine that built the JAR, with its hosts and paths, to everyone who gets it.
+ */
+tasks.processResources {
+    exclude("server.yml", "signing.yml")
+}
+
+/**
  * Legal files bundled into the server fat JAR under `META-INF/legal/`.
  *
  * The server ships as a single merged archive inside a container image, which collapses

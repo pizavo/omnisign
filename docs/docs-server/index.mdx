@@ -48,9 +48,9 @@ cp server/src/main/resources/server.example.yml server/src/main/resources/server
 ./gradlew :server:run                 # use .\gradlew.bat on Windows
 ```
 
-`:server:run` passes `--config server/src/main/resources/server.yml` whenever that file exists. A
-packaged deployment instead uses `--config`, `OMNISIGN_SERVER_CONFIG`, or a `server.yml` in the
-working directory.
+`:server:run` passes `--config server/src/main/resources/server.yml` whenever that file exists. The
+build leaves that file, and a `signing.yml` beside it, out of the JAR. A packaged deployment instead
+uses `--config`, `OMNISIGN_SERVER_CONFIG`, or a `server.yml` in the working directory.
 
 With the defaults it binds to **`127.0.0.1:18080`** (loopback) and allows only the **VALIDATE**
 operation. See [Configuration](configuration) for the full file reference and
