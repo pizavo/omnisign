@@ -7,6 +7,15 @@
 	<string name="login_no_providers">This server has no interactive sign-in method configured. Contact the operator.</string>
 	<string name="login_providers_failed">The sign-in methods could not be loaded from the server. Try again in a moment.</string>
 	<string name="login_failed">Sign-in could not be completed. Please try again.</string>
+	<string name="login_refused_access_denied">The sign-in was cancelled, or your identity provider refused it. You can try again.</string>
+	<string name="login_refused_oauth_failed">The sign-in at the identity provider failed. Try again, and if this goes on, contact the operator.</string>
+	<string name="login_refused_id_token_missing">The identity provider sent no proof of who you are, which this server requires. Contact the operator.</string>
+	<string name="login_refused_id_token_invalid">The server could not verify the identity provider's proof of who you are. Try again, and if this goes on, contact the operator.</string>
+	<string name="login_refused_id_token_sub_mismatch">The identity provider told the server two different things about who you are, so the server did not sign you in. Contact the operator.</string>
+	<string name="login_refused_userinfo_failed">The server could not find out from the identity provider who you are. Try again, and if this goes on, contact the operator.</string>
+	<string name="login_refused_domain_not_allowed">This server does not accept accounts from the domain of your email address. Sign in with another account, or contact the operator.</string>
+	<string name="login_refused_email_not_verified">Your identity provider has not verified your email address, which this server requires. Verify it there and try again.</string>
+	<string name="login_refused_claims_not_satisfied">Your account does not meet this server's sign-in requirements. Sign in with another account, or contact the operator.</string>
 	<string name="logout_button">Sign out</string>
 	<string name="logout_in_progress">Signing out…</string>
 	<string name="logout_failed_title">Sign-out failed</string>

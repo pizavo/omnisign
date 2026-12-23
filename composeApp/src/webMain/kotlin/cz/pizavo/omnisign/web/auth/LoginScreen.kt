@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.web.GateTheme
 import kotlinx.coroutines.launch
@@ -28,8 +29,9 @@ import kotlinx.coroutines.launch
  * @param serverBaseUrl Base URL of the server (empty for same-origin), used to build the redirect.
  * @param organizationName Deploy-time branding label shown above the heading, or a plain product
  *   name when unset.
- * @param loginFailed Whether this load followed a hand-off code that could not be redeemed, in which
- *   case a short explanation is shown above the providers.
+ * @param loginFailed Whether this load returned from a sign-in that did not succeed, in which case a
+ *   short explanation is shown above the providers.
+ * @param refusal Why the server refused that sign-in, or `null` when the app does not know.
  */
 @Composable
 fun LoginScreen(
@@ -37,6 +39,7 @@ fun LoginScreen(
     serverBaseUrl: String,
     organizationName: String?,
     loginFailed: Boolean,
+    refusal: LoginRefusal?,
 ) {
     val scope = rememberCoroutineScope()
     var options by remember { mutableStateOf<OperationResult<List<LoginOptionsResponse.ProviderInfo>>?>(null) }
@@ -50,6 +53,7 @@ fun LoginScreen(
         LoginPage(
             organizationName = organizationName,
             loginFailed = loginFailed,
+            refusal = refusal,
             options = options,
             onLogin = { provider -> scope.launch { startLogin(serverBaseUrl, provider) } },
             onRetry = { attempt++ },

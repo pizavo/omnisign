@@ -7,6 +7,15 @@
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žádný způsob interaktivního přihlášení. Obraťte se na provozovatele.</string>
 	<string name="login_providers_failed">Způsoby přihlášení se nepodařilo načíst ze serveru. Zkuste to za chvíli znovu.</string>
 	<string name="login_failed">Přihlášení se nepodařilo dokončit. Zkuste to prosím znovu.</string>
+	<string name="login_refused_access_denied">Přihlášení bylo zrušeno nebo je poskytovatel identity odmítl. Můžete to zkusit znovu.</string>
+	<string name="login_refused_oauth_failed">Přihlášení u poskytovatele identity se nezdařilo. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
+	<string name="login_refused_id_token_missing">Poskytovatel identity neposlal doklad o vaší totožnosti, který tento server vyžaduje. Obraťte se na provozovatele.</string>
+	<string name="login_refused_id_token_invalid">Serveru se nepodařilo ověřit doklad poskytovatele identity o vaší totožnosti. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
+	<string name="login_refused_id_token_sub_mismatch">Poskytovatel identity sdělil serveru o vaší totožnosti dva různé údaje, proto vás server nepřihlásil. Obraťte se na provozovatele.</string>
+	<string name="login_refused_userinfo_failed">Serveru se nepodařilo od poskytovatele identity zjistit, kdo jste. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
+	<string name="login_refused_domain_not_allowed">Tento server nepřijímá účty z domény vaší e-mailové adresy. Přihlaste se jiným účtem, nebo se obraťte na provozovatele.</string>
+	<string name="login_refused_email_not_verified">Váš poskytovatel identity neověřil vaši e-mailovou adresu, což tento server vyžaduje. Ověřte ji u něj a zkuste to znovu.</string>
+	<string name="login_refused_claims_not_satisfied">Váš účet nesplňuje požadavky tohoto serveru na přihlášení. Přihlaste se jiným účtem, nebo se obraťte na provozovatele.</string>
 	<string name="logout_button">Odhlásit se</string>
 	<string name="logout_in_progress">Odhlašování…</string>
 	<string name="logout_failed_title">Odhlášení se nezdařilo</string>

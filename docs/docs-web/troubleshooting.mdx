@@ -30,6 +30,26 @@ configured, the server has answered, and only its operator can change that.
 If trying again does not help, the server is down, the address the app uses is wrong, or CORS is
 blocking the request, as [listed below](#remote-signing-failed--remote-validation-failed).
 
+## The sign-in screen says that my sign-in was refused
+
+The screen says why, as far as the server names a reason the app knows:
+
+- The sign-in was **cancelled** at the identity provider, or the provider refused it: try again.
+- The server does not accept the **domain** of your email address, or your account does not meet its
+  **requirements**: sign in with another account, or ask the operator to admit yours.
+- The identity provider has not **verified** your email address: verify it there first.
+- The identity provider **failed**, or the server could not establish from it who you are: the
+  server's log names the cause, so ask the operator if trying again does not help.
+
+*Sign-in could not be completed* means that the server let you in but the app could not finish the
+sign-in, for instance because the code it returned with had expired, or that the server gave a reason
+this version of the app does not know.
+
+If the browser ends on a page of the server instead, such as an HTTP 401 error, the sign-in did not
+return to the browser it started in, took longer than five minutes, or the browser blocks the server's
+cookies. The operator should then check the settings in
+[Deployment → How sign-in works](deployment.mdx#how-sign-in-works).
+
 ## The Sign or Timestamp button is missing
 
 The server does not permit that operation. Signing and timestamping are opt-in server-side and

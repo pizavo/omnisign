@@ -868,6 +868,13 @@ paths:
         cookie; a hit that began with `returnTo` is answered with a `302` back to that page carrying
         a single-use hand-off code (redeemed at `/auth/exchange`). Mounted, like `/auth/redirect`,
         only for the OIDC providers of an `auth` block with `enabled: true`.
+
+        A refused login that began with a `returnTo` in `auth.allowedRedirectUris` goes back there too,
+        with the query parameter `error` in place of the code: `ACCESS_DENIED` when the user cancelled
+        the login or the identity provider refused it, `OAUTH_FAILED`, `ID_TOKEN_MISSING`,
+        `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`, `DOMAIN_NOT_ALLOWED`,
+        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. Any other refused login gets the status below.
+        So does every callback whose `state` or cookie is refused, which is never sent back.
       operationId: oidcCallback
       security: []
       parameters:
@@ -880,7 +887,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '302':
-          description: Redirect back to `returnTo` with a hand-off code (browser flow).
+          description: Redirect back to `returnTo` with a hand-off `code`, or with an `error` code (browser flow).
         '400':
           description: The `returnTo` is not in `auth.allowedRedirectUris`.
           content:

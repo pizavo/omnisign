@@ -11,7 +11,7 @@ import kotlin.js.ExperimentalWasmJsInterop
 /**
  * Verifies the browser-side halves of the login round trip against real `sessionStorage` and a real
  * address bar: the PKCE verifier survives the redirect to the identity provider and is reclaimed
- * exactly once, and a spent hand-off code is taken back out of the URL.
+ * exactly once, and a spent hand-off code, or the server's refusal, is taken back out of the URL.
  *
  * Both properties are security-relevant. A verifier that outlived its login, or lingered in
  * `localStorage` where another tab could read it, would undermine the binding between the redirect
@@ -85,10 +85,29 @@ class BrowserAuthNavigationTest : FunSpec({
 	test("takes a spent hand-off code back out of the address bar") {
 		window.history.replaceState(null, "", window.location.pathname + "?code=spent")
 
-		clearHandoffCodeFromUrl()
+		clearLoginReturnFromUrl()
 
 		window.location.search shouldBe ""
 		handoffCodeFromUrl() shouldBe null
+	}
+
+	test("reads the refusal the server returned a sign-in with, and takes it back out of the address bar") {
+		window.history.replaceState(null, "", window.location.pathname + "?error=DOMAIN_NOT_ALLOWED")
+
+		loginRefusalFromUrl() shouldBe "DOMAIN_NOT_ALLOWED"
+		handoffCodeFromUrl() shouldBe null
+		clearLoginReturnFromUrl()
+
+		window.location.search shouldBe ""
+		loginRefusalFromUrl() shouldBe null
+	}
+
+	test("reports no refusal on an ordinary page load or when the parameter is empty") {
+		listOf("", "?error=", "?code=handoff-123").forEach { query ->
+			window.history.replaceState(null, "", window.location.pathname + query)
+
+			loginRefusalFromUrl() shouldBe null
+		}
 	}
 
 	test("returns to an origin and path carrying no query or hash") {

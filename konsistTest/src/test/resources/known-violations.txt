@@ -22,7 +22,6 @@ function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platfo
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt assignLocation
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt encodeUriComponentJs
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt originAndPath
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt readCodeParam
 function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt replaceUrl
 function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask

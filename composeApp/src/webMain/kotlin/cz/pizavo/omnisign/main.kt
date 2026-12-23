@@ -62,7 +62,8 @@ import org.koin.mp.KoinPlatform
  *     than the browser locale.
  *  5. Gate on authentication through [WebBoot], which reads the server capabilities; when they report
  *     `authEnabled`, [cz.pizavo.omnisign.web.auth.establishSession] resolves a session — redeeming a
- *     hand-off code on return from the identity provider, or resuming from the refresh cookie. The
+ *     hand-off code on return from the identity provider, or resuming from the refresh cookie. When
+ *     the browser returns with the server's refusal instead, the login screen says why. The
  *     sign-in requests carry the browser's cookies to a server on another origin only when the
  *     capabilities report that its CORS settings allow them
  *     ([cz.pizavo.omnisign.web.auth.signInApi]). With a session (or with auth disabled) the [App]
@@ -121,7 +122,8 @@ fun main() {
                             authApi = koin.get(),
                             serverBaseUrl = runtimeConfig.url,
                             organizationName = runtimeConfig.organizationName,
-                            loginFailed = current.session.afterFailedExchange,
+                            loginFailed = current.session.loginFailed,
+                            refusal = current.session.refusal,
                         )
                     }
 

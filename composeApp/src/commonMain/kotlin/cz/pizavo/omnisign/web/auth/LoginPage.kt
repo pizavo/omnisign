@@ -9,6 +9,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
@@ -22,6 +23,16 @@ import omnisign.composeapp.generated.resources.login_heading
 import omnisign.composeapp.generated.resources.login_no_providers
 import omnisign.composeapp.generated.resources.login_prompt
 import omnisign.composeapp.generated.resources.login_providers_failed
+import omnisign.composeapp.generated.resources.login_refused_access_denied
+import omnisign.composeapp.generated.resources.login_refused_claims_not_satisfied
+import omnisign.composeapp.generated.resources.login_refused_domain_not_allowed
+import omnisign.composeapp.generated.resources.login_refused_email_not_verified
+import omnisign.composeapp.generated.resources.login_refused_id_token_invalid
+import omnisign.composeapp.generated.resources.login_refused_id_token_missing
+import omnisign.composeapp.generated.resources.login_refused_id_token_sub_mismatch
+import omnisign.composeapp.generated.resources.login_refused_oauth_failed
+import omnisign.composeapp.generated.resources.login_refused_userinfo_failed
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -32,8 +43,10 @@ import org.jetbrains.compose.resources.stringResource
  * read is said to be missing for now, with a button to ask for it again.
  *
  * @param organizationName Deploy-time branding label shown at the top, or the plain product name when `null`.
- * @param loginFailed Whether this page load followed a sign-in that could not be completed, which is then said above
- *   the providers.
+ * @param loginFailed Whether this page load followed a sign-in that did not succeed, which is then said above the
+ *   providers.
+ * @param refusal Why the server refused that sign-in, which is then said in its place, or `null` when the app does
+ *   not know.
  * @param options The providers the server lists, the error with which reading them failed, or `null` while they are
  *   being read.
  * @param onLogin Starts a sign-in through the provider the user chose.
@@ -43,6 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 fun LoginPage(
     organizationName: String?,
     loginFailed: Boolean,
+    refusal: LoginRefusal?,
     options: OperationResult<List<LoginOptionsResponse.ProviderInfo>>?,
     onLogin: (LoginOptionsResponse.ProviderInfo) -> Unit,
     onRetry: () -> Unit,
@@ -52,7 +66,7 @@ fun LoginPage(
             LoginText(stringResource(Res.string.login_prompt), style = LumoTheme.typography.body2)
         }
         if (loginFailed) {
-            LoginText(stringResource(Res.string.login_failed), color = LumoTheme.colors.error)
+            LoginText(stringResource(loginFailure(refusal)), color = LumoTheme.colors.error)
         }
         options?.fold(
             ifLeft = {
@@ -78,6 +92,24 @@ fun LoginPage(
             },
         ) ?: CircularProgressIndicator(modifier = Modifier.size(SPINNER_SIZE_DP.dp))
     }
+}
+
+/**
+ * What the login screen says of a sign-in that did not succeed.
+ *
+ * @param refusal Why the server refused it, or `null` when the app does not know.
+ */
+private fun loginFailure(refusal: LoginRefusal?): StringResource = when (refusal) {
+    null -> Res.string.login_failed
+    LoginRefusal.ACCESS_DENIED -> Res.string.login_refused_access_denied
+    LoginRefusal.OAUTH_FAILED -> Res.string.login_refused_oauth_failed
+    LoginRefusal.ID_TOKEN_MISSING -> Res.string.login_refused_id_token_missing
+    LoginRefusal.ID_TOKEN_INVALID -> Res.string.login_refused_id_token_invalid
+    LoginRefusal.ID_TOKEN_SUB_MISMATCH -> Res.string.login_refused_id_token_sub_mismatch
+    LoginRefusal.USERINFO_FAILED -> Res.string.login_refused_userinfo_failed
+    LoginRefusal.DOMAIN_NOT_ALLOWED -> Res.string.login_refused_domain_not_allowed
+    LoginRefusal.EMAIL_NOT_VERIFIED -> Res.string.login_refused_email_not_verified
+    LoginRefusal.CLAIMS_NOT_SATISFIED -> Res.string.login_refused_claims_not_satisfied
 }
 
 /**

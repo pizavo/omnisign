@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.plugins
 
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.auth.LOGIN_FLOW_TTL
 import cz.pizavo.omnisign.auth.LoginRequest
@@ -7,10 +8,13 @@ import cz.pizavo.omnisign.auth.LoginRequestStore
 import cz.pizavo.omnisign.auth.OidcDiscoveryService
 import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
+import cz.pizavo.omnisign.auth.acceptLoginState
 import cz.pizavo.omnisign.auth.clearLoginFlowCookie
 import cz.pizavo.omnisign.auth.hasLoginFlowCookie
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
+import cz.pizavo.omnisign.auth.returnRefusedLogin
 import cz.pizavo.omnisign.auth.setLoginFlowCookie
+import cz.pizavo.omnisign.auth.takeLoginRequest
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.ServerSecrets
@@ -90,7 +94,7 @@ private val logger = KotlinLogging.logger {}
  *    - `authorizeUrlInterceptor` appends that challenge to the authorize URL as
  *      `code_challenge` + `code_challenge_method=S256`.
  *    - `verifyState` runs first on the callback leg. It hands the `state` to the nonce
- *      manager, then requires the login cookie and clears it (see `spendLoginFlowCookie`).
+ *      manager, then requires the login cookie and clears it (see `acceptsLoginState`).
  *      When it refuses, Ktor answers the callback `401` without exchanging the code.
  *    - `extraTokenParametersProvider` runs on the callback leg only after `verifyState` has
  *      accepted the `state`, and takes the verifier for the token-exchange POST. A forged or
@@ -104,6 +108,13 @@ private val logger = KotlinLogging.logger {}
  *
  *    The `state`, the login cookie, the verifier and the parked request all live for
  *    [LOGIN_FLOW_TTL].
+ *
+ *    A login that fails before the callback's handler runs, because the user cancels it at the
+ *    identity provider or the code exchange fails, ends in Ktor's `fallback`. There
+ *    `returnFailedLogin` sends a browser that started the login with a hand-off back to its app,
+ *    under the checks a hand-off is under; any other caller gets Ktor's own answer. A cancelled login
+ *    is over like a completed one: its cookie is cleared and, with PKCE, its verifier is taken, so
+ *    that its `state` completes no login afterwards, even for a client that kept the cookie.
  *
  *    A provider whose preset returns with `response_mode=form_post`
  *    ([SsoProviderPreset.formPostCallback], as Apple's) is asked for it on the authorize URL.
@@ -166,8 +177,7 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                         call.requestedLoginHandoff()?.let { loginRequestStore.put(state, it, LOGIN_FLOW_TTL) }
                     },
                     verifyState = { call, state ->
-                        state != null && oauthNonceManager.verifyNonce(state) &&
-                            call.spendLoginFlowCookie(state, provider.name, secureCookies)
+                        call.acceptsLoginState(state, oauthNonceManager, provider.name, secureCookies)
                     },
                     authorizeUrlInterceptor = { request ->
                         request.call.attributes.getOrNull(PKCE_CHALLENGE)?.let { challenge ->
@@ -192,6 +202,15 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     },
                 )
                 client = httpClient
+                fallback = { failure ->
+                    if (failure is OAuth2RedirectError) {
+                        val state = request.queryParameters["state"]
+                        if (acceptsLoginState(state, oauthNonceManager, provider.name, secureCookies)) {
+                            state?.let { pkceService.consume(it) }
+                        }
+                    }
+                    returnFailedLogin(failure, provider.name, loginRequestStore, config.allowedRedirectUris)
+                }
             }
 
             val pkceLabel = if (provider.pkce) " — PKCE enabled" else " — PKCE disabled"
@@ -199,6 +218,63 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
         }
     }
 }
+
+/**
+ * Check that the login with [state] is one this server issued within the login flow's lifetime and this browser
+ * started, spending its cookie, and note it as accepted (see [acceptLoginState]).
+ *
+ * @param state The `state` the callback returned, or `null` when it returned none.
+ * @param nonceManager Checks that this server issued the `state`.
+ * @param providerName The provider's configured name, for the log.
+ * @param secure Whether the cookie was set with `Secure` and so named with the `__Host-` prefix.
+ * @return `true` when both hold.
+ */
+private suspend fun ApplicationCall.acceptsLoginState(
+    state: String?,
+    nonceManager: NonceManager,
+    providerName: String,
+    secure: Boolean,
+): Boolean {
+    val accepted = state != null && nonceManager.verifyNonce(state) && spendLoginFlowCookie(state, providerName, secure)
+    if (accepted) acceptLoginState(state)
+    return accepted
+}
+
+/**
+ * Send the browser of a login that failed before the callback's handler ran back to the app that started it, saying
+ * whether the login was cancelled or failed (see [returnRefusedLogin]).
+ *
+ * The call is left unanswered, for Ktor to answer as it does without this, when the login was started without a
+ * hand-off, names a page `auth.allowedRedirectUris` lacks, or has not been accepted by [acceptsLoginState]. What
+ * the callback's query says beside the error's code is passed on neither to the app nor to the message logged here,
+ * since anyone can write such a query.
+ *
+ * @param failure What failed.
+ * @param providerName The provider's configured name, for the log.
+ * @param loginRequestStore Holds what the app asked for when it started the login.
+ * @param allowedRedirectUris The pages a login may return to.
+ */
+private suspend fun ApplicationCall.returnFailedLogin(
+    failure: AuthenticationFailedCause.Error,
+    providerName: String,
+    loginRequestStore: LoginRequestStore,
+    allowedRedirectUris: List<String>,
+) {
+    val refusal = if (failure is OAuth2RedirectError && failure.error in CANCELLED_LOGIN_ERRORS) {
+        LoginRefusal.ACCESS_DENIED
+    } else {
+        LoginRefusal.OAUTH_FAILED
+    }
+    if (returnRefusedLogin(takeLoginRequest(loginRequestStore), refusal, allowedRedirectUris)) {
+        logger.info { "A login through provider '$providerName' failed with ${refusal.name} before it was completed" }
+    }
+}
+
+/**
+ * The `error` values with which an identity provider says that the user cancelled the login or that it refused it:
+ * RFC 6749's, and the one Sign in with Apple sends instead.
+ */
+private val CANCELLED_LOGIN_ERRORS = setOf("access_denied", "user_cancelled_authorize")
 
 /**
  * Spend the cookie that ties the login with [state] to this browser, as `verifyState` does once the
