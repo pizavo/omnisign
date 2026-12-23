@@ -30,7 +30,7 @@ auth:
     issuer: omnisign
     audience: omnisign-api
     tokenExpirySeconds: 300          # default: 5 min; raise only for clients that cannot refresh
-    refreshTokenLifetimeSeconds: 2592000   # default: 30 days
+    refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
     maxSessionSeconds: 28800         # default: 8 h from the original SSO login
   providers:
     - type: oidc
@@ -203,7 +203,8 @@ completes the login as for any other provider. A user who hides their address si
    (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
    UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
-   `POST /auth/refresh`, bounded by `maxSessionSeconds`). A plain callback returns both as JSON.
+   `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
+   the sign-in. A plain callback returns both as JSON.
    The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
    `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
 5. A browser app that passed `?returnTo=…&handoffChallenge=…` to `/auth/redirect/{provider}` instead

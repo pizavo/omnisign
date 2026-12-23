@@ -8,9 +8,10 @@ import kotlin.time.Instant
  *
  * The refresh token is the long-lived half of the two-token OAuth2-style session model:
  * the JWT access token is short-lived (5 minutes by default) and fully self-contained,
- * while the refresh token is long-lived (30 days by default) and persisted here. Clients
- * never send the refresh token to API routes — only to `/auth/refresh` (to mint a fresh
- * access token + a rotated refresh token) and `/auth/logout` (to invalidate the session).
+ * while the refresh token lasts as long as the session at most (8 hours by default) and is
+ * persisted here. Clients never send the refresh token to API routes — only to
+ * `/auth/refresh` (to mint a fresh access token + a rotated refresh token) and
+ * `/auth/logout` (to invalidate the session).
  *
  * Two pluggability levels:
  *

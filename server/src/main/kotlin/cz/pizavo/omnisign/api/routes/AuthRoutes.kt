@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import cz.pizavo.omnisign.auth.*
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
@@ -99,10 +100,11 @@ private val logger = KotlinLogging.logger {}
  *   token is taken from a [RefreshTokenRequest] body when present, otherwise from the
  *   [REFRESH_TOKEN_COOKIE] cookie: an API client has only the body, and a browser app that
  *   has just been reloaded has only the cookie, since its in-memory copy died with the page.
- *   Rejects with `401 SESSION_EXPIRED` when the total session age exceeds
- *   [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds], `401 INVALID_REFRESH_TOKEN`
- *   when the token is unknown / expired / already-consumed, `400 MISSING_REFRESH_TOKEN` when
- *   neither channel carries one, `503 AUTH_NOT_CONFIGURED` when authentication is off.
+ *   Rejects with `401 INVALID_REFRESH_TOKEN` when the token is unknown / expired /
+ *   already-consumed, which includes every token of a session older than
+ *   [SessionConfig.maxSessionSeconds], `401 SESSION_EXPIRED` when such a session's token was
+ *   issued to outlive it (see [respondWithTokens]), `400 MISSING_REFRESH_TOKEN` when neither
+ *   channel carries one, `503 AUTH_NOT_CONFIGURED` when authentication is off.
  *
  * `POST /auth/logout` is mounted by [logoutRoute] instead, so that the routing can count it against
  * another rate-limit zone.
@@ -628,9 +630,11 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * Mint a fresh access + refresh token pair for [principal], set the refresh cookie when
  * [refreshCookie] asks for it, and write a [TokenResponse] JSON body to [call].
  *
- * The refresh token is persisted in [refreshTokenStore] with TTL
- * [cz.pizavo.omnisign.config.SessionConfig.refreshTokenLifetimeSeconds]; the access token
- * is a signed JWT with TTL [cz.pizavo.omnisign.config.SessionConfig.tokenExpirySeconds].
+ * The refresh token is persisted in [refreshTokenStore] for as long as [refreshTokenTtl] says,
+ * so it never outlives the session; the access token is a signed JWT with TTL
+ * [SessionConfig.tokenExpirySeconds]. A token issued before [SessionConfig.maxSessionSeconds]
+ * was lowered, or by a version that gave every token its full lifetime, may outlive its session,
+ * so `/auth/refresh` still checks the session's age itself.
  * Every route that starts or continues a session funnels through here — the login callbacks,
  * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal returned by
  * [RefreshTokenStore.consume], whose `authTime` is the original SSO authentication instant
@@ -668,12 +672,12 @@ private suspend fun respondWithTokens(
     principal: AuthenticatedPrincipal,
     jwtService: JwtSessionService,
     refreshTokenStore: RefreshTokenStore,
-    sessionConfig: cz.pizavo.omnisign.config.SessionConfig,
+    sessionConfig: SessionConfig,
     refreshCookie: Boolean,
     secureCookies: Boolean,
 ) {
     val jwt = jwtService.issue(principal)
-    val refresh = refreshTokenStore.issue(principal, sessionConfig.refreshTokenLifetimeSeconds.seconds)
+    val refresh = refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
     if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(
@@ -689,6 +693,19 @@ private suspend fun respondWithTokens(
         ),
     )
 }
+
+/**
+ * How long a refresh token issued to [principal] now is valid: [SessionConfig.refreshTokenLifetimeSeconds],
+ * or what is left of [SessionConfig.maxSessionSeconds] since the SSO login when that is less.
+ *
+ * A token that outlived its session could never be redeemed, and would only keep the user's e-mail
+ * address and name in the store.
+ *
+ * @param principal The signed-in user, whose `authTime` starts the session.
+ * @return The time to live, which is negative when the session is over already.
+ */
+private fun SessionConfig.refreshTokenTtl(principal: AuthenticatedPrincipal): Duration =
+    minOf(refreshTokenLifetimeSeconds.seconds, principal.authTime + maxSessionSeconds.seconds - Clock.System.now())
 
 /**
  * Append the hand-off [code] to [returnTo] as a query parameter, preserving anything already

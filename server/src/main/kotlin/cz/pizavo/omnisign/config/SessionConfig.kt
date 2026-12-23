@@ -21,14 +21,15 @@ package cz.pizavo.omnisign.config
  * The server issues two distinct tokens on every login and every refresh:
  * - A short-lived **JWT access token** ([tokenExpirySeconds], default 5 minutes) sent on
  *   every API call as `Authorization: Bearer <token>`. Self-contained, no DB lookup.
- * - A long-lived **opaque refresh token** ([refreshTokenLifetimeSeconds], default 30
- *   days) stored server-side in the [cz.pizavo.omnisign.auth.RefreshTokenStore]. Used
- *   only against `/auth/refresh` and `/auth/logout`. Rotated on every refresh.
+ * - A longer-lived **opaque refresh token** ([refreshTokenLifetimeSeconds], but never past
+ *   the end of the session) stored server-side in the
+ *   [cz.pizavo.omnisign.auth.RefreshTokenStore]. Used only against `/auth/refresh` and
+ *   `/auth/logout`. Rotated on every refresh.
  *
  * A stolen access token is usable only until natural expiry (≤ 5 minutes). A stolen
  * refresh token is invalidated the next time the legitimate user refreshes (rotation).
  * Logout deletes the refresh token from the store. Overall session lifetime is bounded
- * by [maxSessionSeconds] independent of refresh-token TTL.
+ * by [maxSessionSeconds], and so is every refresh token's.
  *
  * @property algorithm JWT signing algorithm. Defaults to [JwtAlgorithmType.HS512].
  * @property issuer JWT `iss` claim value.
@@ -38,16 +39,20 @@ package cz.pizavo.omnisign.config
  *   [cz.pizavo.omnisign.auth.RefreshTokenStore], this bounds the blast radius of a
  *   stolen access token to a few minutes. Operators with non-refreshing clients should
  *   raise this to something the client can live with (e.g., 3600).
- * @property refreshTokenLifetimeSeconds Refresh-token lifetime in seconds. Defaults to
- *   2 592 000 (30 days). Every successful `/auth/refresh` issues a fresh refresh token
- *   with a TTL of this length, so the absolute session lifetime is effectively
- *   `min(refreshTokenLifetimeSeconds × refresh-count, maxSessionSeconds)`.
+ * @property refreshTokenLifetimeSeconds Longest lifetime of a refresh token in seconds.
+ *   Defaults to 2 592 000 (30 days). Every login and every successful `/auth/refresh` issues
+ *   a refresh token valid for `min(refreshTokenLifetimeSeconds, what is left of
+ *   maxSessionSeconds)`, so neither the token nor the user's e-mail address and name stored
+ *   with it outlive the session. A value below [maxSessionSeconds] ends a session that is not
+ *   refreshed for that long; a value above it, like the default, changes nothing.
  * @property maxSessionSeconds Absolute upper bound, in seconds, on the time between the
  *   original SSO authentication and any `/auth/refresh` that successfully mints a new
  *   token. Defaults to 28 800 (8 hours) — a typical workday. The check compares the
  *   token's `auth_time` claim (set on the initial login and preserved across refreshes)
- *   against the current time; refresh requests beyond this window are rejected with
- *   `401 SESSION_EXPIRED` and the user must re-authenticate via the IdP. Bounds how
+ *   against the current time. The session's refresh tokens expire with this window, so a
+ *   refresh beyond it is rejected with `401 INVALID_REFRESH_TOKEN`, or with
+ *   `401 SESSION_EXPIRED` for a token issued before the window was shortened or by a version
+ *   that let tokens outlive it, and the user must re-authenticate via the IdP. Bounds how
  *   long a stolen access-token-plus-refresh-chain can keep working.
  */
 data class SessionConfig(

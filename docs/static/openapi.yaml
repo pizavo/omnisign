@@ -1024,7 +1024,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '401':
-          description: The refresh token is invalid, or the session exceeded its maximum lifetime.
+          description: |
+            The refresh token is invalid, or the session exceeded its maximum lifetime. A session's
+            refresh tokens expire with it, so `SESSION_EXPIRED` is answered only for a token issued
+            before the server's `auth.session.maxSessionSeconds` was lowered, or by server 2.1.0 or
+            older.
           content:
             application/json:
               schema:
