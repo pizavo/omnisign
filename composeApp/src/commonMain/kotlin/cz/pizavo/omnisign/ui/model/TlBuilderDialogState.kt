@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.model
 
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import kotlin.uuid.Uuid
 
 /**
  * UI state for the Trusted List builder dialog.
@@ -45,16 +46,25 @@ sealed interface TlBuilderDialogState {
 	) : TlBuilderDialogState {
 
 		/**
-		 * Whether this form is filled in as [other] is, whatever [error] either shows and whichever of the
-		 * providers' cards are open.
+		 * Whether this form is filled in as [other] is, whatever [error] either shows, whichever of the
+		 * providers' cards are open and whatever ids tell the providers and services apart.
 		 */
 		fun contentEquals(other: Editing): Boolean = content() == other.content()
 
 		/**
-		 * This form with [error] and the providers' [TspEditState.expanded] at one value, so that two forms
-		 * differ only in what the user filled in.
+		 * This form with [error], the providers' [TspEditState.expanded] and the ids at one value each, so
+		 * that two forms differ only in what the user filled in.
 		 */
-		private fun content(): Editing = copy(error = null, tsps = tsps.map { it.copy(expanded = true) })
+		private fun content(): Editing = copy(
+			error = null,
+			tsps = tsps.map { tsp ->
+				tsp.copy(
+					services = tsp.services.map { it.copy(id = Uuid.NIL) },
+					expanded = true,
+					id = Uuid.NIL,
+				)
+			},
+		)
 	}
 
 	/**

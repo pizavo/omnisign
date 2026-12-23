@@ -636,14 +636,9 @@ fun IslandLayout(
 						state = tlBuilderState,
 						onFieldChange = { transform -> tlBuilderViewModel?.updateState(transform) },
 						onAddTsp = { tlBuilderViewModel?.addTsp() },
-						onRemoveTsp = { index -> tlBuilderViewModel?.removeTsp(index) },
+						onRemoveTsp = { id -> tlBuilderViewModel?.removeTsp(id) },
 						onAddService = { tspIndex -> tlBuilderViewModel?.addService(tspIndex) },
-						onRemoveService = { tspIndex, svcIndex ->
-							tlBuilderViewModel?.removeService(
-								tspIndex,
-								svcIndex
-							)
-						},
+						onRemoveService = { id -> tlBuilderViewModel?.removeService(id) },
 						onCompile = {
 							(tlBuilderState as? TlBuilderDialogState.Editing)?.let { editing ->
 								tlBuilderViewModel?.compileToChosenFile {
