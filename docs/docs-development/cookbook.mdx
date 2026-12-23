@@ -34,13 +34,15 @@ even transitively — must live in `jvmMain` and be registered in `jvmRepository
 
 ## A new repository method
 
-The interface lives in `commonMain`; **every** implementation must satisfy it. For
-`SigningRepository`, `ValidationRepository`, `ArchivingRepository`, `ConfigRepository`, and
-`TrustStore` that means two implementations, one per platform. `CapabilitiesRepository` is the
-exception — it exists only on the web target.
+The interface lives in `commonMain`; **every** implementation must satisfy it. `SigningRepository`,
+`ValidationRepository`, `ArchivingRepository`, and `TrustStore` have one per platform.
+`ConfigRepository` has another beside those two, the server's `ReadOnlyConfigRepository`.
+`CapabilitiesRepository` and `ServerCreditsRepository` are implemented on the web target only.
+[Design patterns](patterns.mdx#repository) has the whole table.
 
 1. Add the method to the interface in `shared/src/commonMain/.../domain/repository/`.
-2. Implement it in the JVM class (`DssSigningRepository` and friends).
+2. Implement it in the JVM class (`DssSigningRepository` and friends), and for `ConfigRepository` also
+in `ReadOnlyConfigRepository`, in `server/src/main/.../config/`.
 3. Implement it in the Wasm class (`RemoteSigningRepository` and friends).
 
 If the browser cannot support the operation, **do not throw**. Return a `Left` carrying an error that
@@ -53,7 +55,7 @@ override suspend fun unlockToken(tokenId: String): OperationResult<List<Availabl
     ).left()
 ```
 
-This is what keeps the two implementations substitutable. See
+This is what keeps the implementations substitutable. See
 [Design patterns → Liskov substitution](patterns.mdx#liskov-substitution).
 
 Adding a method also breaks any hand-written test fake, which is one reason

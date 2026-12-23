@@ -76,11 +76,11 @@ direction: it maps DSS's own `SignatureQualification` down to the domain's `Sign
 `composeApp` produces the desktop app and the browser client from the same Compose source, using three
 source sets and Kotlin's `expect`/`actual` mechanism.
 
-| Source set   | Contents                                                                                                                                                    |
-|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `commonMain` | `App.kt`, the Lumo design system, the Island shell and dialogs, the MVVM ViewModels, and `expect` declarations for anything platform-bound                  |
-| `jvmMain`    | Desktop `actual`s — a PDFBox renderer, the dialog-backed `ComposePasswordCallback`, the JBR custom title bar, AWT file export, window and theme persistence |
-| `webMain`    | Browser `actual`s — a **MuPDF WebAssembly** renderer, browser file export, `localStorage` theme persistence                                                 |
+| Source set   | Contents                                                                                                                                                                              |
+|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `commonMain` | `App.kt`, the Lumo design system, the Island shell and dialogs, the MVVM ViewModels, and `expect` declarations for anything platform-bound                                            |
+| `jvmMain`    | Desktop `actual`s — a PDFBox renderer, the dialog-backed `ComposePasswordCallback`, the JBR custom title bar, file export through FileKit's save dialog, window and theme persistence |
+| `webMain`    | Browser `actual`s — a **MuPDF WebAssembly** renderer, browser file export, `localStorage` theme persistence                                                                           |
 
 The renderer split is worth calling out: the desktop draws pages with **Apache PDFBox**, while the
 browser uses **MuPDF compiled to WebAssembly**, wrapped in a small JavaScript shim and drawn through
@@ -99,10 +99,12 @@ viewer: it is a full client that performs every operation over HTTP against an
 server reports `authEnabled`, and it renders PDFs with MuPDF compiled to WebAssembly.
 
 That is what `shared/src/wasmJsMain` is for. It supplies HTTP-backed implementations of the very same
-repository interfaces the desktop satisfies with DSS, plus one port:
+repository interfaces the desktop satisfies with DSS, of two more that only the client of a server
+needs, and of one port:
 
 - `RemoteSigningRepository`, `RemoteValidationRepository`, `RemoteArchivingRepository`
-- `RemoteConfigRepository`, `RemoteCapabilitiesRepository`, `RemoteTrustStore` (a read-only `TrustStore`)
+- `RemoteConfigRepository`, `RemoteTrustStore` (a read-only `TrustStore`)
+- `RemoteCapabilitiesRepository`, `RemoteServerCreditsRepository`, which have no counterpart on the JVM
 - `RemoteConfigArchive`, which realises the `ConfigArchivePort` rather than a repository
 
 They are wired in `WebDataModule.kt`, which builds **two** Ktor `HttpClient`s. The repositories all

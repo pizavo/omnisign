@@ -119,7 +119,7 @@
       "id": "sso",
       "abbreviation": "Single Sign-On",
       "caseSensitive": true,
-      "definition": "Authenticating once against a central identity provider and reusing that session elsewhere. The OmniSign server supports it through OIDC, or by trusting headers injected by an authenticating proxy."
+      "definition": "Authenticating once against a central identity provider and reusing that session elsewhere. The OmniSign server supports it through OpenID Connect (OIDC)."
     },
     {
       "term": "OIDC",

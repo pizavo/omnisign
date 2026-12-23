@@ -93,8 +93,9 @@ hierarchies are the deliberate exception — the branches belong with the parent
 One further exception is settled practice: a `KSerializer` living beside the type it serializes
 (`Sensitive.kt`). Serialization DTOs are no exception: each has a file of its own, even where several
 make up one wire shape, as the classes of the CLI's `--json` output in `cli/json/` and those of the
-validation report in `domain/model/validation/json/` do.
-`composeApp/src/jvmMain/.../WindowStateStore.kt` is a genuine violation, not an exception.
+validation report in `domain/model/validation/json/` do. The few files that broke this rule before it
+was checked are violations, not exceptions.
+[The list of known violations](#how-the-conventions-are-checked) names them.
 
 ## KDoc on everything, comments on nothing
 

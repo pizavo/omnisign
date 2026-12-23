@@ -20,16 +20,22 @@ break without it. A pattern that cannot be described that way does not belong on
 **Problem.** The domain needs to sign a document. The desktop signs locally with DSS; the browser
 cannot load DSS at all and must ask a server over HTTP.
 
-`SigningRepository`, `ValidationRepository`, `ArchivingRepository`, and `ConfigRepository` are four of
-the six interfaces in `shared/commonMain/domain/repository/` (`TrustStore` and `CapabilitiesRepository`
-are the other two). Each has two implementations:
+The interfaces live in `shared/commonMain/domain/repository/`, and each platform implements them in
+its own way:
 
 | Interface | JVM | Wasm |
 | --- | --- | --- |
 | `SigningRepository` | `DssSigningRepository` | `RemoteSigningRepository` |
 | `ValidationRepository` | `DssValidationRepository` | `RemoteValidationRepository` |
 | `ArchivingRepository` | `DssArchivingRepository` | `RemoteArchivingRepository` |
-| `ConfigRepository` | `FileConfigRepository` | `RemoteConfigRepository` |
+| `ConfigRepository` | `FileConfigRepository`; on the server, `ReadOnlyConfigRepository` | `RemoteConfigRepository` |
+| `TrustStore` | `FileTrustStore` | `RemoteTrustStore` |
+| `CapabilitiesRepository` | — | `RemoteCapabilitiesRepository` |
+| `ServerCreditsRepository` | — | `RemoteServerCreditsRepository` |
+
+The server's `ReadOnlyConfigRepository` serves the configuration read from `signing.yml` and refuses
+to save one. The last two interfaces describe the server a client talks to, so only the web target
+implements them.
 
 **What it bought.** The ViewModels above them are *the same code on both platforms*. Not "similar" —
 identical. `SigningViewModel` does not know whether its `SigningRepository` is calling DSS in-process
@@ -41,11 +47,11 @@ on the domain, not the reverse.
 
 ### Ports and Adapters
 
-The `domain/port/` package is named after the pattern and holds eight declarations: seven interfaces —
-`SchedulerPort`, `ConfigArchivePort`, `TrustedListCompilerPort`, `TrustedListRefreshPort`,
-`ConfigSerializer`, `RenewalCheckCache`, `RenewalRunRecordStore` — plus one concrete class,
-`ConfigSerializerRegistry`, which is the dispatcher over the `ConfigSerializer` port rather than a
-port itself.
+The `domain/port/` package is named after the pattern. It holds the interfaces `SchedulerPort`,
+`ConfigArchivePort`, `TrustedListCompilerPort`, `TrustedListRefreshPort`, `ConfigSerializer`,
+`RenewalCheckCache`, `RenewalRunRecordStore`, `RenewalActivityProbe`, and `RenewalAlertSink`, plus one
+concrete class, `ConfigSerializerRegistry`, which is the dispatcher over the `ConfigSerializer` port
+rather than a port itself.
 
 **Problem.** Scheduling a renewal job means `schtasks` on Windows, `systemd` timers on Linux, and
 `launchd` on macOS. None of that may appear in the domain.
@@ -242,9 +248,11 @@ the interface usable.
 
 ### Interface segregation
 
-`domain/port/` is seven small interfaces (plus the `ConfigSerializerRegistry` dispatcher) rather than
-one `PlatformPort`. `RenewalCheckCache` and `RenewalRunRecordStore` are separate even though a single
-class implements both, because the use cases that need one rarely need the other.
+`domain/port/` is a set of small interfaces (plus the `ConfigSerializerRegistry` dispatcher) rather than
+one `PlatformPort`. `RenewalCheckCache` and `RenewalRunRecordStore` both keep the state of renewals in
+a file, but they are separate ports with an implementation each (`FileRenewalCheckCache`,
+`FileRenewalRunRecordStore`), because nothing needs both: the first serves `DssArchivingRepository`
+alone, the second the batch renewal and whatever shows its last run.
 
 Compare `SigningRepository`, which carries five methods — `signDocument` plus four that exist to
 enumerate or unlock client-side key material (`listAvailableCertificates`, `unlockToken`,

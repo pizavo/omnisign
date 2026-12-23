@@ -44,7 +44,7 @@ Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executabl
 
 | Source set | What it covers |
 | --- | --- |
-| `shared/src/wasmJsTest` | The seven `Remote*` classes, `ServerErrorMapping`, `WebAuthApi`, the `AuthRefreshPlugin`, the auth and session state holders, and the web Koin graph |
+| `shared/src/wasmJsTest` | The `Remote*` classes, `ServerErrorMapping`, `WebAuthApi`, `signInApi`, the `AuthRefreshPlugin`, the auth and session state holders, and the web Koin graph |
 | `composeApp/src/webTest` | The browser `actual` implementations — PKCE generation, OAuth callback navigation, and the `localStorage`-backed profile and preference stores |
 
 :::warning[The two modules use different directory names]
@@ -87,26 +87,33 @@ matchers unwrap it:
 
 ```kotlin
 class SignDocumentUseCaseTest : FunSpec({
-    test("returns a signing error when the token is locked") {
-        val repository = mockk<SigningRepository>()
-        coEvery { repository.sign(any()) } returns SigningError.TokenLocked.left()
+    val signingRepository: SigningRepository = mockk()
+    val useCase = SignDocumentUseCase(signingRepository)
+    val params = SigningParameters(inputBytes = ByteArray(0), inputName = "input.pdf")
 
-        val result = SignDocumentUseCase(repository).invoke(parameters)
+    test("propagates token access error from repository") {
+        coEvery { signingRepository.signDocument(params) } returns SigningError.TokenAccessError(
+            text = LocalizableText.Literal("PKCS#11 unavailable"),
+            details = "libpkcs11.so not found",
+        ).left()
 
-        result.shouldBeLeft() shouldBe SigningError.TokenLocked
+        val error = useCase(params).shouldBeLeft()
+            .shouldBeInstanceOf<SigningError.TokenAccessError>()
+        error.details shouldBe "libpkcs11.so not found"
     }
 })
 ```
 
 `shouldBeLeft()` and `shouldBeRight()` both assert *and* return the wrapped value, so you can chain
-straight into an assertion on it.
+straight into an assertion on it. The sample is a shortened copy of
+`shared/src/jvmTest/.../domain/usecase/SignDocumentUseCaseTest.kt`.
 
 ## Prefer MockK over hand-written fakes
 
 Use a `mockk(relaxed = true)` rather than writing a class that implements the interface. Hand-written
-fakes break every time the interface grows a method, and the repository interfaces here are
-implemented by both a DSS-backed class and a `Remote*` HTTP class — so an interface change already has
-two real implementations to update without adding a third that exists only for tests.
+fakes break every time the interface grows a method, and most repository interfaces here are
+implemented by both a JVM class and a `Remote*` HTTP class — so an interface change already has at
+least two real implementations to update without adding one that exists only for tests.
 
 The browser suites are the exception, and not by choice: MockK is a JVM-only library, so nothing in
 `wasmJsTest` or `webTest` can use it. Those specs stub with a hand-written class — see
@@ -249,9 +256,12 @@ first checks the merged graph, which is what the application actually starts fro
 :::
 
 `extraTypes` names the types deliberately left unbound: `PasswordCallback`, the platform boundary
-each entry point fills in itself, and `MutableStateFlow`, the PKCS#11 warm-up signal resolved with
-`getOrNull` and supplied only by the interactive front ends. Anything else appearing there deserves
-a second look.
+each entry point fills in itself, and `MutableStateFlow`, the flag that marks the PKCS#11 warm-up as
+done. It is resolved with `getOrNull`, and an entry point binds it only where it runs the warm-up: the
+desktop app except in its headless `renew` mode, the CLI for `sign` and `certificates`, and the server
+when it allows `SIGN`. Elsewhere the warm-up counts as done. The other types there, such as `File` and
+`Boolean`, are those of values the definitions pass on themselves rather than take from the graph.
+Anything else appearing there deserves a second look.
 
 ## PKCS#11 against SoftHSM2
 
