@@ -14,13 +14,20 @@ import kotlin.io.path.div
 import kotlin.io.path.exists
 import kotlin.io.path.getAttribute
 import kotlin.io.path.isReadable
+import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readLines
+import kotlin.io.path.readSymbolicLink
 import kotlin.io.path.writeText
 
 /**
  * Verifies [FileRenewalLock]'s single-host mutual-exclusion semantics, and that an attempt made while the lock is
  * held through the same instance leaves the lock file alone, since closing a second channel on it would drop the
  * lock on Linux and macOS.
+ *
+ * Within one JVM, Java itself refuses a second lock on a file. The operating system refuses it only when another
+ * process holds the lock, as the scheduled renewal of the CLI and the desktop app do to each other, so a JVM running
+ * `RenewalLockHolder.kt` holds it in two of the tests. They run on Linux and macOS only: a child JVM of a spec can open
+ * a console window on Windows.
  */
 class FileRenewalLockTest : FunSpec({
 
@@ -30,6 +37,32 @@ class FileRenewalLockTest : FunSpec({
 	fun isLocked(file: Path): Boolean {
 		val inode = file.getAttribute("unix:ino").toString()
 		return lockTable.readLines().any { line -> line.split(' ').any { it.endsWith(":$inode") } }
+	}
+
+	val openFiles = Path("/proc/self/fd")
+
+	/** Whether Linux lists [file] among the files this process has open. */
+	fun isOpenHere(file: Path): Boolean =
+		openFiles.listDirectoryEntries().any { entry ->
+			runCatching { entry.readSymbolicLink() }.getOrNull() == file.toRealPath()
+		}
+
+	/** Run [block] while another JVM holds the lock on [lockFile], and wait until that JVM has exited. */
+	fun whileAnotherProcessHolds(lockFile: Path, block: () -> Unit) {
+		val holder = ProcessBuilder(
+			(Path(System.getProperty("java.home")) / "bin" / "java").toString(),
+			"-cp",
+			System.getProperty("java.class.path"),
+			"cz.pizavo.omnisign.data.service.RenewalLockHolderKt",
+			lockFile.toString(),
+		).redirectErrorStream(true).start()
+		try {
+			holder.inputReader().lineSequence().contains(RENEWAL_LOCK_HELD).shouldBeTrue()
+			block()
+		} finally {
+			holder.outputStream.close()
+			holder.waitFor()
+		}
 	}
 
 	test("grants the lock, refuses a second concurrent acquirer, and re-grants after release") {
@@ -100,6 +133,31 @@ class FileRenewalLockTest : FunSpec({
 			isLocked(lockFile).shouldBeTrue()
 			held.close()
 			isLocked(lockFile).shouldBeFalse()
+		}
+
+	test("refuses the lock while another process holds it, and grants it once that process has exited")
+		.config(enabledIf = { !System.getProperty("os.name").startsWith("Windows") }) {
+			val lockFile = tempdir().toPath() / "renewal.lock"
+			val lock = FileRenewalLock(lockFile)
+
+			whileAnotherProcessHolds(lockFile) { lock.tryAcquire().shouldBeNull() }
+
+			lock.tryAcquire().shouldNotBeNull().close()
+		}
+
+	test("an attempt another process's lock refuses leaves the lock file closed, as Linux lists it")
+		.config(enabledIf = { openFiles.isReadable() }) {
+			val lockFile = tempdir().toPath() / "renewal.lock"
+			val lock = FileRenewalLock(lockFile)
+
+			whileAnotherProcessHolds(lockFile) {
+				lock.tryAcquire().shouldBeNull()
+				isOpenHere(lockFile).shouldBeFalse()
+			}
+
+			val held = lock.tryAcquire().shouldNotBeNull()
+			isOpenHere(lockFile).shouldBeTrue()
+			held.close()
 		}
 
 	test("grants the lock again once another holder of it has let it go") {
