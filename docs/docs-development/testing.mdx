@@ -44,7 +44,7 @@ Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executabl
 
 | Source set | What it covers |
 | --- | --- |
-| `shared/src/wasmJsTest` | The seven `Remote*` classes, `ServerErrorMapping`, `WebAuthApi`, the `AuthRefreshPlugin`, the auth and session state holders, and the web Koin graph |
+| `shared/src/wasmJsTest` | The `Remote*` classes, `ServerErrorMapping`, `WebAuthApi`, `signInApi`, the `AuthRefreshPlugin`, the auth and session state holders, and the web Koin graph |
 | `composeApp/src/webTest` | The browser `actual` implementations — PKCE generation, OAuth callback navigation, and the `localStorage`-backed profile and preference stores |
 
 :::warning[The two modules use different directory names]
@@ -104,9 +104,9 @@ straight into an assertion on it.
 ## Prefer MockK over hand-written fakes
 
 Use a `mockk(relaxed = true)` rather than writing a class that implements the interface. Hand-written
-fakes break every time the interface grows a method, and the repository interfaces here are
-implemented by both a DSS-backed class and a `Remote*` HTTP class — so an interface change already has
-two real implementations to update without adding a third that exists only for tests.
+fakes break every time the interface grows a method, and most repository interfaces here are
+implemented by both a JVM class and a `Remote*` HTTP class — so an interface change already has at
+least two real implementations to update without adding one that exists only for tests.
 
 The browser suites are the exception, and not by choice: MockK is a JVM-only library, so nothing in
 `wasmJsTest` or `webTest` can use it. Those specs stub with a hand-written class — see

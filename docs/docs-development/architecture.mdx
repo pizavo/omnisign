@@ -99,10 +99,12 @@ viewer: it is a full client that performs every operation over HTTP against an
 server reports `authEnabled`, and it renders PDFs with MuPDF compiled to WebAssembly.
 
 That is what `shared/src/wasmJsMain` is for. It supplies HTTP-backed implementations of the very same
-repository interfaces the desktop satisfies with DSS, plus one port:
+repository interfaces the desktop satisfies with DSS, of two more that only the client of a server
+needs, and of one port:
 
 - `RemoteSigningRepository`, `RemoteValidationRepository`, `RemoteArchivingRepository`
-- `RemoteConfigRepository`, `RemoteCapabilitiesRepository`, `RemoteTrustStore` (a read-only `TrustStore`)
+- `RemoteConfigRepository`, `RemoteTrustStore` (a read-only `TrustStore`)
+- `RemoteCapabilitiesRepository`, `RemoteServerCreditsRepository`, which have no counterpart on the JVM
 - `RemoteConfigArchive`, which realises the `ConfigArchivePort` rather than a repository
 
 They are wired in `WebDataModule.kt`, which builds **two** Ktor `HttpClient`s. The repositories all
