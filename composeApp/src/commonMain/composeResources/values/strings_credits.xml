@@ -1,12 +1,14 @@
 <resources>
 	<string name="credits_title">Credits</string>
 	<string name="credits_intro">OmniSign is built on the open-source components below. Each is used under its own licence, separately from OmniSign's own. The full text of every licence named here is installed with the application.</string>
+	<string name="credits_intro_web">OmniSign is built on the open-source components below. Each is used under its own licence, separately from OmniSign's own. The full licence texts of the components your browser loaded are served with this page; those of the server's components come with the server's source code.</string>
 	<string name="credits_license_file">Full text: licenses/%1$s</string>
 	<plurals name="credits_artifact_count">
 		<item quantity="one">%1$s module</item>
 		<item quantity="other">%1$s modules</item>
 	</plurals>
 	<string name="credits_licenses_location">Licence texts are installed in the licenses folder next to the application.</string>
+	<string name="credits_licenses_location_web">Licence texts are in the licenses folder next to this page; those of the server's components are in the server's source code.</string>
 	<string name="credits_full_notices">Full third-party notices</string>
 	<string name="credits_loading">Loading credits…</string>
 	<string name="credits_unavailable">The credits list could not be loaded.</string>

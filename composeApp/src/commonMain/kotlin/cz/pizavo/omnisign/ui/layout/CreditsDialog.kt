@@ -51,9 +51,12 @@ private const val CreditsResourcePath = "files/third-party-credits.json"
 /** Lenient reader, so a future field added by the generator cannot break the dialog. */
 private val CreditsJson = Json { ignoreUnknownKeys = true }
 
-/** Surface tag identifying the package this build ships in, used to filter and count the credits. */
-private val currentSurface: String
-    get() = if (isWebPlatform()) "web" else "desktop"
+/**
+ * Surface tag of the package the app comes in, used to filter and count the credits.
+ *
+ * @param servedToBrowser Whether that is the web app rather than the desktop app.
+ */
+private fun appSurface(servedToBrowser: Boolean): String = if (servedToBrowser) "web" else "desktop"
 
 /** Surface tag of the server's package, used to count the artifacts of the components a server credits. */
 private const val ServerSurface = "server"
@@ -82,14 +85,18 @@ private const val ServerSurface = "server"
  * weak-copyleft licences OmniSign depends on: the GNU LGPL v2.1 requires a program that displays
  * copyright notices — which the Help panel does — to name the library, show its copyright among
  * them, and point the user at the licence text. Each entry therefore shows the component's
- * copyright and the file holding the licence's full text, all of which are installed alongside the
- * application. The server section additionally carries that deployment's offer of source, which the
- * GNU AGPL extends to whoever interacts with it over a network.
+ * copyright and the file holding the licence's full text. The intro and the footer say where those
+ * files are: installed alongside the desktop application, or served beside the web app's page, with
+ * those of the server's components in the server's source. The server section additionally carries
+ * that deployment's offer of source, which the GNU AGPL extends to whoever interacts with it over a
+ * network.
  *
  * @param onDismiss Invoked to close the dialog.
+ * @param servedToBrowser Whether the app was served to a browser, as the web app is, rather than
+ *   installed: it decides whose components the dialog lists and where it says the licence texts are.
  */
 @Composable
-fun CreditsDialog(onDismiss: () -> Unit) {
+fun CreditsDialog(onDismiss: () -> Unit, servedToBrowser: Boolean = isWebPlatform()) {
     var components by remember { mutableStateOf<List<ThirdPartyComponent>?>(null) }
     val creditsViewModel = viewModel(viewModelStoreOwner = rememberViewModelStoreOwner()) {
         CreditsViewModel(KoinPlatform.getKoinOrNull()?.getOrNull<ServerCreditsRepository>())
@@ -100,7 +107,7 @@ fun CreditsDialog(onDismiss: () -> Unit) {
         components = runCatching {
             CreditsJson.decodeFromString<List<ThirdPartyComponent>>(
                 Res.readBytes(CreditsResourcePath).decodeToString(),
-            ).filter { currentSurface in it.surfaces }
+            ).filter { appSurface(servedToBrowser) in it.surfaces }
         }.getOrElse { emptyList() }
     }
 
@@ -120,6 +127,7 @@ fun CreditsDialog(onDismiss: () -> Unit) {
                     components = loaded,
                     serverCredits = serverCredits,
                     modifier = Modifier.weight(1f),
+                    servedToBrowser = servedToBrowser,
                 )
             }
 
@@ -130,7 +138,10 @@ fun CreditsDialog(onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = stringResource(Res.string.credits_licenses_location),
+                    text = stringResource(
+                        if (servedToBrowser) Res.string.credits_licenses_location_web
+                        else Res.string.credits_licenses_location,
+                    ),
                     style = LumoTheme.typography.body3,
                     color = LumoTheme.colors.textSecondary,
                     modifier = Modifier.weight(1f),
@@ -200,12 +211,15 @@ private fun CreditsMessage(text: String) {
  * @param components Every bundled component, in the order the generator emitted them.
  * @param serverCredits State of the connected server's credits.
  * @param modifier Modifier applied to the scrolling container.
+ * @param servedToBrowser Whether the app was served to a browser rather than installed, as
+ *   [CreditsDialog] takes it.
  */
 @Composable
 internal fun CreditsList(
     components: List<ThirdPartyComponent>,
     serverCredits: ServerCreditsState,
     modifier: Modifier = Modifier,
+    servedToBrowser: Boolean = isWebPlatform(),
 ) {
     VerticalScrollableColumn(
         modifier = modifier.fillMaxWidth(),
@@ -213,7 +227,9 @@ internal fun CreditsList(
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 16.dp),
     ) {
         Text(
-            text = stringResource(Res.string.credits_intro),
+            text = stringResource(
+                if (servedToBrowser) Res.string.credits_intro_web else Res.string.credits_intro,
+            ),
             style = LumoTheme.typography.body3,
             color = LumoTheme.colors.textSecondary,
             modifier = Modifier.padding(bottom = 6.dp),
@@ -225,7 +241,7 @@ internal fun CreditsList(
                 note = stringResource(Res.string.credits_section_bundled_note),
             )
         }
-        CreditsLicenseGroups(components, currentSurface)
+        CreditsLicenseGroups(components, appSurface(servedToBrowser))
 
         if (serverCredits != ServerCreditsState.NotApplicable) {
             CreditsSectionHeader(
