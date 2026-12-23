@@ -19,6 +19,7 @@
 	<string name="signing_signature_level_label">Úroveň podpisu</string>
 	<string name="signing_revocation_warning_body">Dokument bol podpísaný, ale informácie o zrušení (CRL/OCSP) sa nepodarilo vložiť. Bez týchto údajov nemusí byť podpis vhodný na dlhodobé overovanie platnosti.</string>
 	<string name="signing_unlock">Odomknúť</string>
+	<string name="signing_locked_token_on_server">Server nemá k tomuto tokenu platný PIN, takže jeho certifikáty nemožno vypísať. PIN môže nastaviť správca servera.</string>
 	<string name="signing_cert_qualified_qscd">Kvalifikovaný (QSCD)</string>
 	<string name="signing_cert_qualified">Kvalifikovaný</string>
 	<string name="signing_cert_on_pkcs11_token">Na hardvérovom tokene PKCS#11</string>
@@ -29,6 +30,8 @@
 	<string name="signing_no_tokens_detected">Nezistili sa žiadne tokeny.</string>
 	<string name="signing_no_tokens_hint_smartcard">Vložte čipovú kartu na načítanie jej certifikátov alebo použite tlačidlo importu na načítanie súboru PKCS#12.</string>
 	<string name="signing_no_tokens_hint_library">Ak váš token PKCS#11 nie je rozpoznaný automaticky, pridajte cestu k jeho knižnici v časti Globálne nastavenia → Knižnice PKCS#11.</string>
+	<string name="signing_no_server_certificates">Server neponúka žiadny podpisový certifikát.</string>
+	<string name="signing_no_server_certificates_hint">Požiadajte správcu servera, aby nejaký pridal.</string>
 	<string name="signing_show_diagnostic_info">Zobraziť diagnostické informácie</string>
 	<string name="signing_timestamping_unavailable">Časové pečiatkovanie nie je dostupné</string>
 	<string name="signing_timestamping_select_profile">Vyberte profil, ktorý nevyžaduje časovú pečiatku, alebo požiadajte správcu servera o povolenie operácie časového pečiatkovania.</string>
