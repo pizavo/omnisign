@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    jpackage's own os-condition.wxf with one line added, the CustomActionRef.
+    main.wxs refers to this fragment, and the added line refers to the one in
+    overrides.wxi, beside this file, which WiX would leave out of the installer
+    otherwise. The condition is jpackage's: it stops the installation on a
+    version of Windows older than the launcher needs.
+    WindowsInstallerDowngradeTest fails when a new JDK changes the rest of
+    jpackage's file; change this one to match.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <Condition Message="!(loc.OsConditionMessage)">
+      <![CDATA[Installed OR (VersionNT >= $(var.JpExecutableOSVersion))]]>
+    </Condition>
+    <ComponentGroup Id="FragmentOsCondition" />
+    <CustomActionRef Id="OmniSignRefuseDowngrade" />
+  </Fragment>
+</Wix>

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The desktop app's rules for installing over another version, for jpackage.
+    jpackage's own main.wxs stays in use: it includes this file, which changes
+    only what an MSI, and the EXE that wraps one, does when the app is
+    installed already:
+      1. Every build gets a product code of its own. jpackage derives one from
+         the vendor, the name and the version, so two builds of the same
+         version, a pre-release and its final release among them, were the same
+         product to Windows Installer, which refused the second one with error
+         1638. In WiX, "*" stands for a new code.
+      2. The same version is replaced. The two UpgradeVersion entries of
+         main.wxs cover the older versions and the newer ones and leave out
+         the version itself as long as JpAllowDowngrades is defined, so the
+         entry below covers it. Without that entry the two builds would be
+         installed side by side in one folder.
+      3. An older version is refused. jpackage defines JpAllowDowngrades for
+         every application, so an older installer removed a newer app as an
+         upgrade removes an older one. Undefining the variable would refuse
+         the downgrade, but main.wxs then counts the same version as one too.
+         The action below stops the installation instead, when main.wxs finds
+         a newer version and before anything is removed. The message is
+         jpackage's own.
+    WiX links a fragment only when something refers to it, which os-condition.wxf,
+    beside this file, does. Both are written for WiX 3, as jpackage's templates
+    are; jpackage converts them for WiX 4 and newer.
+    WindowsInstallerDowngradeTest applies both files to the main.wxs of the JDK.
+-->
+<Include xmlns="http://schemas.microsoft.com/wix/2006/wi">
+
+  <?undef JpProductCode ?>
+  <?define JpProductCode="*" ?>
+
+  <Fragment>
+    <Upgrade Id="$(var.JpProductUpgradeCode)">
+      <UpgradeVersion
+        OnlyDetect="no"
+        Property="OMNISIGN_SAME_VERSION_FOUND"
+        Minimum="$(var.JpAppVersion)"
+        IncludeMinimum="yes"
+        Maximum="$(var.JpAppVersion)"
+        IncludeMaximum="yes"
+        MigrateFeatures="yes" />
+    </Upgrade>
+
+    <CustomAction Id="OmniSignRefuseDowngrade" Error="!(loc.DowngradeErrorMessage)" />
+
+    <InstallExecuteSequence>
+      <Custom Action="OmniSignRefuseDowngrade" After="JpFindRelatedProducts">JP_DOWNGRADABLE_FOUND</Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+
+</Include>

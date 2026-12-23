@@ -272,11 +272,11 @@ val desktopJvmArgs: List<String> = buildList {
 }
 
 /**
- * Package metadata shared by the Compose DSL and the hand-rolled Linux installer tasks.
+ * Package metadata shared by the Compose DSL and the hand-rolled installer tasks.
  *
- * The DEB and RPM are built by [LinuxInstallerTask] rather than by the Compose plugin (see its
+ * The MSI, EXE, DEB and RPM are built by [InstallerTask] rather than by the Compose plugin (see its
  * KDoc), so every value both of them need is declared once here. Letting the two copies drift
- * would ship a DEB whose description or vendor disagrees with the MSI built from the same commit.
+ * would ship a DEB whose description or vendor disagrees with the DMG built from the same commit.
  */
 val appDescription = "Digital signature verification, signing and re-timestamping"
 
@@ -321,9 +321,9 @@ val rpmLicenseType = "AGPL-3.0-or-later"
  * The installers offer no folder chooser, so the app always goes here. jpackage's chooser installs the app straight
  * into the folder the user picks, without a folder of the app's own inside it, and the installer deletes its install
  * folder with everything in it when the app is uninstalled, as an upgrade does to the previous version first. A user
- * who picked a folder that held other files, Documents say, lost them all. Compose's `dirChooser` is `true` unless the
- * `windows` block below sets it to `false`, so leaving the setting out brings the chooser back;
- * `WindowsInstallerFolderChooserTest` fails when it does.
+ * who picked a folder that held other files, Documents say, lost them all. jpackage adds the chooser only when it is
+ * given `--win-dir-chooser`, so [windowsJpackageArgs] must not hold that option; `WindowsInstallerOptionsTest` fails
+ * when it does.
  *
  * Deliberately not jpackage's default, the package name. That would install the app into `%LOCALAPPDATA%\OmniSign`,
  * which on a case-insensitive file system is `%LOCALAPPDATA%\omnisign`, the folder that holds the app's logs and the
@@ -335,11 +335,20 @@ val rpmLicenseType = "AGPL-3.0-or-later"
  * starting the program in the old folder. When the configuration names that program, the app sets the job up again
  * for its new place as it starts (`RenewalSchedulerRepair`).
  *
- * The separator is a forward slash, which jpackage reads as a Windows path all the same. It takes its options from an
- * argument file, in which a backslash escapes the character after it, so `Programs\OmniSign` installed the app into
- * `%LOCALAPPDATA%\ProgramsOmniSign`.
+ * The separator is a forward slash, which jpackage reads as a Windows path all the same.
  */
 val windowsInstallDir = "Programs/OmniSign"
+
+/** Icon of the launcher on Windows, and of the EXE installer, which jpackage would give its own icon otherwise. */
+val windowsIconFile: File = rootProject.file("assets/icons/omnisign-logo.ico")
+
+/**
+ * Upgrade code of the Windows installers, by which Windows Installer knows two versions for the same app.
+ *
+ * Every published version carries it, so an installer with another code would install the app beside the version
+ * that is there instead of replacing it. The CLI has a code of its own.
+ */
+val windowsUpgradeUuid = "e479b089-886d-4bb1-94dd-b73837d17c2c"
 
 /**
  * Adds `extra["packagedRuntimeModules"]`, the JDK modules of the packaged Java runtime, limits the specs to them, and
@@ -370,9 +379,6 @@ compose.desktop {
 			modules(*packagedRuntimeModules.toTypedArray(), "java.net.http")
 
 			targetFormats(
-				TargetFormat.Msi,
-				TargetFormat.Exe,
-
 				TargetFormat.Dmg,
 				TargetFormat.Pkg,
 
@@ -388,14 +394,7 @@ compose.desktop {
 			appResourcesRootDir.set(layout.buildDirectory.dir("appResources"))
 
 			windows {
-				iconFile.set(rootProject.file("assets/icons/omnisign-logo.ico"))
-				shortcut = true
-				menu = true
-				menuGroup = "OmniSign"
-				dirChooser = false
-				perUserInstall = true
-				installationPath = windowsInstallDir
-				upgradeUuid = "e479b089-886d-4bb1-94dd-b73837d17c2c"
+				iconFile.set(windowsIconFile)
 			}
 
 			linux {
@@ -419,31 +418,23 @@ compose.desktop {
 
 /**
  * Injects additional jpackage metadata arguments into every Compose Desktop packaging task.
- * The Compose Gradle plugin does not expose DSL properties for about-url or the Windows
- * help/update URLs, so the underlying [AbstractJPackageTask.freeArgs] list is used to pass them
- * to jpackage. Tasks that produce app-images (AppImage and Distributable) are excluded because
- * jpackage rejects installer-only options such as `--about-url` when `--type app-image` is used.
- * The Linux installers are not configured here at all — they are built by [LinuxInstallerTask],
- * which owns its whole argument list.
- *
- * The PDF association goes the same way, to the Windows installers alone. On macOS, Compose builds
- * the DMG and the PKG from an app image whose `Info.plist` it writes itself, declaring only the
- * document types of its own `fileAssociation` DSL, so the `macOS` block declares the association
- * there, from [pdfAssociation].
+ * The Compose Gradle plugin does not expose a DSL property for about-url, so the underlying
+ * [AbstractJPackageTask.freeArgs] list is used to pass it to jpackage. Tasks that produce
+ * app-images (AppImage and Distributable) are excluded because jpackage rejects installer-only
+ * options such as `--about-url` when `--type app-image` is used, which leaves the macOS packages.
+ * The Windows and Linux installers are not configured here at all — they are built by
+ * [InstallerTask], which owns its whole argument list.
  *
  * On Windows every jpackage task additionally has [AbstractJPackageTask.packageDescription]
  * rewritten to the package name. jpackage stamps `--description` into the launcher
  * executable's `FileDescription` version-resource field, and Windows reads `FileDescription`
  * as the friendly application name — it is the label the shell shows in its "Open with" menu,
  * and the one Task Manager and the file's Details tab display — so the long package
- * description would stand in for the product name there. No task can be left out: each one
- * builds, and therefore stamps, its own app-image instead of reusing the distributable. The
- * remaining Windows readers of `--description` follow the same value, which reads correctly
- * for all of them: WiX `ARPCOMMENTS`, the MSI package description, and the self-extracting
- * installer's own `Installer of ...` description. Rewriting the task property is what makes
- * this work — appending `--description` to [AbstractJPackageTask.freeArgs] cannot, because
+ * description would stand in for the product name there. Rewriting the task property is what
+ * makes this work — appending `--description` to [AbstractJPackageTask.freeArgs] cannot, because
  * free args are emitted ahead of the plugin's own arguments and jpackage resolves a repeated
- * option to its last occurrence. Linux and macOS keep the long description.
+ * option to its last occurrence. [windowsJpackageArgs] gives the installers the same value. Linux
+ * and macOS keep the long description.
  */
 afterEvaluate {
 	tasks.withType<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>().configureEach {
@@ -454,34 +445,35 @@ afterEvaluate {
 		if (name.contains("AppImage", ignoreCase = true) || name.contains("Distributable", ignoreCase = true)) return@configureEach
 
 		freeArgs.addAll("--about-url", appAboutUrl)
-		if (name.contains("Msi", ignoreCase = true) || name.contains("Exe", ignoreCase = true)) {
-			freeArgs.addAll(
-				"--file-associations", pdfAssociationFile.absolutePath,
-				"--win-help-url", appAboutUrl,
-				"--win-update-url", "https://github.com/pizavo/omnisign/releases",
-			)
-		}
 	}
 }
 
 /**
- * Packages the app-image `createDistributable` produces into a Linux DEB or RPM.
+ * Packages the app-image `createDistributable` produces into a Windows MSI or EXE or a Linux DEB or RPM.
  *
- * The Compose plugin's own DEB and RPM bundlers cannot build these, which is why
- * `TargetFormat.Deb` and `TargetFormat.Rpm` are absent from `targetFormats` above — dropping the
- * two formats also frees the `packageDeb` and `packageRpm` task names, which the tasks registered
- * below take over. jpackage needs
- * `--resource-dir packaging/linux` to pick up the desktop-entry and packaging-script overrides —
+ * The Compose plugin's own tasks cannot build these, which is why `TargetFormat.Msi`, `Exe`, `Deb`
+ * and `Rpm` are absent from `targetFormats` above — dropping the four formats also frees the names
+ * of their tasks, which the tasks registered below take over. jpackage needs `--resource-dir` to
+ * pick up the files that override its own.
+ *
+ * On Windows those are in `packaging/windows` and decide what an installer does where the app is
+ * installed already: `overrides.wxi` gives every build a product code of its own, replaces the same
+ * version and refuses to replace a newer one, and `os-condition.wxf` links those rules into the
+ * installer.
+ *
+ * On Linux, `packaging/linux` holds the desktop-entry and packaging-script overrides —
  * `OmniSign.desktop` supplies `Exec=APPLICATION_LAUNCHER %f` (without a field code the shell
  * cannot hand a PDF to the launcher at all; `%f` rather than `%U`, because GIO expands `%U` to
  * `file://` URIs and `OsDocumentOpenController.fromArgs` accepts only a path),
  * `StartupWMClass=OmniSign` to match the WM_CLASS `main.kt` forces, `StartupNotify=true`, and
  * `Categories` / `MimeType` lists closed with the `;` the Desktop Entry Specification requires and
  * jpackage's own placeholders leave off; `omnisign.spec` and `postinst` / `prerm` install the
- * AppStream metainfo and the hicolor icon. The plugin emits its own `--resource-dir` pointing at
+ * AppStream metainfo and the hicolor icon.
+ *
+ * The plugin emits its own `--resource-dir` pointing at
  * `build/compose/tmp/resources`, and it emits it *after* [AbstractJPackageTask.freeArgs]; since
  * jpackage resolves a repeated option to its last occurrence, anything passed through `freeArgs`
- * is discarded. That directory is only ever populated on macOS, so on Linux the plugin hands
+ * is discarded. That directory is only ever populated on macOS, so elsewhere the plugin hands
  * jpackage an empty override directory and wins. Nothing in the plugin's API can reorder the two:
  * `makeArgs` always emits `freeArgs` first, and `run` clears the directory and execs jpackage
  * inside a single `@TaskAction`, so no `doFirst` can stage files into it.
@@ -494,7 +486,7 @@ afterEvaluate {
  * `Depends` across the `time_t` transition ([widenTimeT64Dependencies]) and gives the RPM the
  * shared-library requirements jpackage never looked up ([sharedLibraryRequirements]).
  */
-abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecOperations) : DefaultTask() {
+abstract class InstallerTask @Inject constructor(private val execOps: ExecOperations) : DefaultTask() {
 
 	/** Path to the jpackage binary of the JDK the Compose plugin builds the app-image with. */
 	@get:Input
@@ -504,7 +496,7 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 	@get:InputDirectory
 	abstract val appImageRootDir: DirectoryProperty
 
-	/** jpackage `--type` value: `deb` or `rpm`. */
+	/** jpackage `--type` value: `msi`, `exe`, `deb` or `rpm`. */
 	@get:Input
 	abstract val packageType: Property<String>
 
@@ -515,8 +507,8 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 	/**
 	 * Directory holding the jpackage resource overrides.
 	 *
-	 * Declared as an input so Gradle reruns the task whenever the desktop entry, the RPM spec or
-	 * either maintainer script changes.
+	 * Declared as an input so Gradle reruns the task whenever one of them changes, the WiX overrides
+	 * on Windows, say, or the desktop entry on Linux.
 	 */
 	@get:InputDirectory
 	abstract val resourceDir: DirectoryProperty
@@ -529,7 +521,24 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 	@get:InputFile
 	abstract val fileAssociations: RegularFileProperty
 
-	/** Arguments shared by both Linux package types. */
+	/** Icon of the installer file itself. Only the EXE has one. */
+	@get:InputFile
+	@get:Optional
+	abstract val iconFile: RegularFileProperty
+
+	/**
+	 * The WiX toolset the Compose plugin downloads on Windows, or the one `WIX_PATH` names, for a
+	 * machine that has no WiX of its own.
+	 *
+	 * jpackage finds WiX on the `PATH`, so [pack] adds this folder to it, as the plugin's own tasks
+	 * do. An installed WiX 4 or newer still wins, because jpackage prefers it to the WiX 3 that is
+	 * downloaded.
+	 */
+	@get:InputDirectory
+	@get:Optional
+	abstract val wixToolsetDir: DirectoryProperty
+
+	/** Arguments shared by both package types of an operating system. */
 	@get:Input
 	abstract val commonArgs: ListProperty<String>
 
@@ -558,8 +567,14 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 			logger.lifecycle("Requiring ${libraryRequirements.size} shared libraries: ${libraryRequirements.joinToString()}")
 			listOf("--linux-package-deps", libraryRequirements.joinToString(", "))
 		}
+		val iconArgs = iconFile.orNull?.let { listOf("--icon", it.asFile.absolutePath) }.orEmpty()
 		execOps.exec {
 			executable(jpackageBin.get())
+			wixToolsetDir.orNull?.let { wix ->
+				val pathVariable = environment.keys.firstOrNull { it.equals("PATH", ignoreCase = true) } ?: "PATH"
+				val folders = listOfNotNull(wix.asFile.absolutePath, environment[pathVariable])
+				environment(pathVariable, folders.joinToString(File.pathSeparator))
+			}
 			args(
 				listOf(
 					"--type", packageType.get(),
@@ -569,7 +584,7 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 					"--license-file", licenseFile.get().asFile.absolutePath,
 					"--file-associations", fileAssociations.get().asFile.absolutePath,
 					"--resource-dir", resourceDir.get().asFile.absolutePath,
-				) + commonArgs.get() + extraArgs.get() + requirementArgs
+				) + iconArgs + commonArgs.get() + extraArgs.get() + requirementArgs
 			)
 		}
 		if (packageType.get() == "deb") {
@@ -687,6 +702,33 @@ abstract class LinuxInstallerTask @Inject constructor(private val execOps: ExecO
 	private data class DynamicLinkage(val needed: List<String>, val soname: String?)
 }
 
+/**
+ * jpackage arguments the MSI and the EXE share; the EXE holds an MSI that jpackage builds with the same options.
+ *
+ * What belongs to the app itself, its launcher, Java options and Java runtime among it, is in the app-image already.
+ * These options say how it is installed: for the current user alone, into [windowsInstallDir] without a folder
+ * chooser, replacing the version that is there ([windowsUpgradeUuid]), with a desktop shortcut and an entry in the
+ * Start menu's OmniSign group. `WindowsInstallerOptionsTest` checks them.
+ *
+ * `--description` is the package name, as it is for the launcher, rather than [appDescription]. Windows shows it as
+ * the installed app's comments, as the MSI's description and in the EXE's own `Installer of ...`.
+ */
+val windowsJpackageArgs: List<String> = listOf(
+	"--app-version", project.version.toString().toNativeDistributionVersion(),
+	"--description", "OmniSign",
+	"--vendor", appVendor,
+	"--copyright", appCopyright,
+	"--about-url", appAboutUrl,
+	"--install-dir", windowsInstallDir,
+	"--win-per-user-install",
+	"--win-shortcut",
+	"--win-menu",
+	"--win-menu-group", "OmniSign",
+	"--win-upgrade-uuid", windowsUpgradeUuid,
+	"--win-help-url", appAboutUrl,
+	"--win-update-url", "https://github.com/pizavo/omnisign/releases",
+)
+
 /** jpackage arguments both Linux package types share. */
 val linuxCommonJpackageArgs: List<String> = listOf(
 	"--app-version", project.version.toString().toNativeDistributionVersion(),
@@ -701,30 +743,32 @@ val linuxCommonJpackageArgs: List<String> = listOf(
 )
 
 /**
- * Registers the two Linux installer tasks and joins them to the plugin's per-OS aggregate.
+ * Registers the Windows and Linux installer tasks and joins those of the current system to the
+ * plugin's per-OS aggregate.
  *
  * Deferred to [Project.afterEvaluate] because the Compose plugin creates `createDistributable` in
- * an `afterEvaluate` block of its own, and both tasks derive their app-image directory and their
+ * an `afterEvaluate` block of its own, and the tasks derive their app-image directory and their
  * jpackage binary from it — the latter so the installers are built with the same JDK (the JBR the
  * `application` block selects) that produced the image.
  *
- * They take the `packageDeb` / `packageRpm` names the dropped target formats left free, so that
- * they read as part of the same family as `packageMsi`, `packageExe`, `packageDmg` and
- * `packagePkg` instead of introducing a second naming scheme for one platform — and so that the
- * name cannot be confused with `:cli`'s unrelated `jpackageDeb` / `jpackageRpm`. Restoring either
- * target format then fails the build on a duplicate task name instead of silently shadowing these.
+ * They take the `packageMsi`, `packageExe`, `packageDeb` and `packageRpm` names the dropped target
+ * formats left free, so that they read as part of the same family as `packageDmg` and `packagePkg`
+ * instead of introducing a second naming scheme — and so that a name cannot be confused with
+ * `:cli`'s unrelated `jpackageWinMsi`, `jpackageDeb` and `jpackageRpm`. Restoring one of those target
+ * formats then fails the build on a duplicate task name instead of silently shadowing its task.
  *
- * `packageDistributionForCurrentOS` is wired from `targetFormats` alone, so on Linux it now stops
- * at the app-image; the [dependsOn] below carries it through to the installers again. Its release
- * counterpart is deliberately left alone, as it packages the minified `createReleaseDistributable`
- * image these tasks do not build from.
+ * `packageDistributionForCurrentOS` is wired from `targetFormats` alone, so on Windows and Linux it
+ * stops at the app-image; the [dependsOn] below carries it through to the installers again. It also
+ * runs the plugin's `packageAppImage`, which writes the same directory as `createDistributable`, so
+ * the installers run after that task. Its release counterpart is deliberately left alone, as it
+ * packages the minified `createReleaseDistributable` image these tasks do not build from.
  *
  * `xdg-utils` is deliberately left out of `--linux-package-deps`, even though the generated
  * maintainer scripts call `xdg-desktop-menu` and `xdg-mime`. Because these tasks request desktop
  * integration, jpackage already derives that dependency for both formats on its own; listing it
  * again names `xdg-utils` twice in the DEB's `Depends` field and adds nothing to the RPM's
- * `Requires`. The option carries the RPM's shared-library requirements alone. Both tasks are
- * disabled off Linux, where jpackage cannot build a DEB or RPM at all, mirroring how the Compose
+ * `Requires`. The option carries the RPM's shared-library requirements alone. Each task is disabled
+ * off its own system, where jpackage cannot build its package at all, mirroring how the Compose
  * plugin gates its own packaging tasks.
  *
  * The RPM build logs `Warning: app-image dir not generated by jpackage.` even for an image
@@ -735,44 +779,66 @@ val linuxCommonJpackageArgs: List<String> = listOf(
 afterEvaluate {
 	val createDistributableTask =
 		tasks.named<org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask>("createDistributable")
+	val currentOs = org.gradle.internal.os.OperatingSystem.current()
 
-	fun registerLinuxInstallerTask(name: String, description: String, type: String, extraArgsList: List<String>) {
-		tasks.register<LinuxInstallerTask>(name) {
+	fun registerInstallerTask(type: String, description: String, onItsOs: Boolean, configure: InstallerTask.() -> Unit) {
+		val installerTask = tasks.register<InstallerTask>("package${type.replaceFirstChar(Char::uppercase)}") {
 			this.group = "distribution"
 			this.description = description
-			enabled = org.gradle.internal.os.OperatingSystem.current().isLinux
+			enabled = onItsOs
 			dependsOn(createDistributableTask, ":generateInstallerLicense")
+			mustRunAfter("packageAppImage")
 			jpackageBin.set(createDistributableTask.flatMap { it.javaHome }.map { "$it/bin/jpackage" })
 			appImageRootDir.set(createDistributableTask.flatMap { it.destinationDir })
 			packageType.set(type)
 			destDir.set(layout.buildDirectory.dir("compose/binaries/main/$type"))
-			resourceDir.set(layout.projectDirectory.dir("packaging/linux"))
 			licenseFile.set(rootProject.layout.buildDirectory.file("legal/installer-license-desktop.md"))
-			fileAssociations.set(layout.projectDirectory.file("file-associations/pdf.properties"))
+			fileAssociations.set(pdfAssociationFile)
+			configure()
+		}
+		if (onItsOs) {
+			tasks.named("packageDistributionForCurrentOS") { dependsOn(installerTask) }
+		}
+	}
+
+	fun registerWindowsInstallerTask(type: String, description: String) {
+		registerInstallerTask(type, description, currentOs.isWindows) {
+			resourceDir.set(layout.projectDirectory.dir("packaging/windows"))
+			iconFile.set(windowsIconFile)
+			wixToolsetDir.set(createDistributableTask.flatMap { it.wixToolsetDir })
+			commonArgs.set(windowsJpackageArgs)
+		}
+	}
+
+	fun registerLinuxInstallerTask(type: String, description: String, extraArgsList: List<String>) {
+		registerInstallerTask(type, description, currentOs.isLinux) {
+			resourceDir.set(layout.projectDirectory.dir("packaging/linux"))
 			commonArgs.set(linuxCommonJpackageArgs)
 			extraArgs.set(extraArgsList)
 		}
 	}
 
+	registerWindowsInstallerTask(
+		type = "msi",
+		description = "Packages the desktop app as a Windows .msi from the app-image.",
+	)
+
+	registerWindowsInstallerTask(
+		type = "exe",
+		description = "Packages the desktop app as a Windows .exe installer from the app-image.",
+	)
+
 	registerLinuxInstallerTask(
-		name = "packageDeb",
-		description = "Packages the desktop app as a Debian/Ubuntu .deb from the app-image.",
 		type = "deb",
+		description = "Packages the desktop app as a Debian/Ubuntu .deb from the app-image.",
 		extraArgsList = listOf("--linux-deb-maintainer", debMaintainer),
 	)
 
 	registerLinuxInstallerTask(
-		name = "packageRpm",
-		description = "Packages the desktop app as a Red Hat/Fedora .rpm from the app-image.",
 		type = "rpm",
+		description = "Packages the desktop app as a Red Hat/Fedora .rpm from the app-image.",
 		extraArgsList = listOf("--linux-rpm-license-type", rpmLicenseType),
 	)
-
-	if (org.gradle.internal.os.OperatingSystem.current().isLinux) {
-		tasks.named("packageDistributionForCurrentOS") {
-			dependsOn("packageDeb", "packageRpm")
-		}
-	}
 }
 
 /**
@@ -1109,16 +1175,15 @@ tasks.named<Test>("jvmTest") {
 }
 
 /**
- * Passes the Windows installers' `dirChooser` setting to the tests, so that `WindowsInstallerFolderChooserTest` can
- * check that they offer no folder chooser; see [windowsInstallDir]. It is read from Compose's own settings rather than
- * repeated here, so the test sees the value that decides whether Compose hands jpackage `--win-dir-chooser`, on every
- * operating system.
+ * Passes what decides how the Windows installers behave to the tests: the options jpackage is given
+ * ([windowsJpackageArgs]), separated by `|`, for `WindowsInstallerOptionsTest`, which checks them on every operating
+ * system, and the folder of the WiX files that override jpackage's own for `WindowsInstallerDowngradeTest`.
  */
 tasks.named<Test>("jvmTest") {
-	systemProperty(
-		"omnisign.test.windowsDirChooser",
-		compose.desktop.application.nativeDistributions.windows.dirChooser,
-	)
+	val overrides = layout.projectDirectory.dir("packaging/windows")
+	inputs.dir(overrides).withPropertyName("windowsInstallerOverrides").withPathSensitivity(PathSensitivity.RELATIVE)
+	systemProperty("omnisign.test.windowsJpackageArgs", windowsJpackageArgs.joinToString("|"))
+	systemProperty("omnisign.test.windowsInstallerOverrides", overrides.asFile.absolutePath)
 }
 
 /**

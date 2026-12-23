@@ -407,7 +407,7 @@ abstract class JPackageTask @Inject constructor(private val execOps: ExecOperati
 	 *
 	 * The archive is unpacked and rebuilt with `dpkg-deb`, which jpackage itself needs to build a DEB,
 	 * so it is always on the host; file contents and modes are carried over unchanged. The desktop
-	 * app's `LinuxInstallerTask` applies the same `Depends` rewrite to its own DEB.
+	 * app's `InstallerTask` applies the same `Depends` rewrite to its own DEB.
 	 */
 	private fun amendDeb(deb: File) {
 		val root = temporaryDir.resolve("deb-root").apply { deleteRecursively() }
@@ -447,7 +447,7 @@ abstract class JPackageTask @Inject constructor(private val execOps: ExecOperati
 	 * with `dlopen`, such as the PC/SC library behind `java.smartcardio`, have no such entry, so
 	 * neither this scan nor jpackage's own lookup can see them.
 	 *
-	 * The desktop app's `LinuxInstallerTask` declares its own RPM's requirements the same way.
+	 * The desktop app's `InstallerTask` declares its own RPM's requirements the same way.
 	 */
 	private fun sharedLibraryRequirements(image: File): List<String> {
 		val objects = image.walkTopDown().filter(File::isFile)
