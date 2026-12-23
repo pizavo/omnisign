@@ -42,6 +42,7 @@ import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgor
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 import eu.europa.esig.dss.enumerations.TimestampQualification
 import eu.europa.esig.dss.i18n.MessageTag
+import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.TimestampBinary
 import eu.europa.esig.dss.model.x509.CertificateToken
@@ -81,6 +82,8 @@ import io.mockk.every
 import io.mockk.mockk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
@@ -91,6 +94,7 @@ import org.bouncycastle.tsp.TimeStampRequestGenerator
 import org.bouncycastle.tsp.TimeStampTokenGenerator
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -112,8 +116,9 @@ import kotlin.io.path.writeText
  *    location (not the system temp directory) and the online-loader expiration must be
  *    strictly positive so DSS can reuse cached responses between validation calls.
  *
- * It also checks the result for a document that cannot be validated and for one without
- * signatures, and that a signed document's report reads in the language it is asked for, or in
+ * It also checks the result for a document without signatures, that one which is not a PDF, or is a
+ * PDF that cannot be read, fails with [ValidationError.InvalidDocument] while a fault of the machine
+ * does not, and that a signed document's report reads in the language it is asked for, or in
  * English for a language without a translation, even on a machine whose default locale is Czech.
  * A signed document's report also names the signing certificate's SHA-256 fingerprint.
  *
@@ -150,6 +155,7 @@ class DssValidationRepositoryTest : FunSpec({
 		DssServiceFactory(mockk(relaxed = true)),
 		FileTrustStore(tempdir().toPath()),
 		DssWarningSanitizer(),
+		DocumentInputErrorDetector(),
 	)
 	val tmpDir = tempdir()
 
@@ -224,15 +230,85 @@ class DssValidationRepositoryTest : FunSpec({
 
 	// ── validateDocument error handling ──────────────────────────────────────
 
-	test("validateDocument returns ValidationFailed when the input bytes are not a valid PDF") {
-		val notAPdf = tmpFile("not-a-pdf.pdf").also { it.writeText("this is not a PDF") }
+	fun repositoryOver(factory: DssServiceFactory) = DssValidationRepository(
+		factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer(), DocumentInputErrorDetector(),
+	)
+
+	fun unsignedPdf(name: String): File = tmpFile(name).also { file ->
+		PDDocument().use { document ->
+			document.addPage(PDPage())
+			document.save(file)
+		}
+	}
+
+	/** An unsigned PDF, encrypted so that [userPassword] opens it for reading, or anyone when it is blank. */
+	fun encryptedPdf(name: String, userPassword: String): File = tmpFile(name).also { file ->
+		PDDocument().use { document ->
+			document.addPage(PDPage())
+			document.protect(StandardProtectionPolicy("owner", userPassword, AccessPermission()))
+			document.save(file)
+		}
+	}
+
+	test("validateDocument returns InvalidDocument, with DSS's reason, for a document that is not a PDF") {
+		mapOf(
+			"text.pdf" to "this is not a PDF".encodeToByteArray(),
+			"empty.pdf" to ByteArray(0),
+			"word.pdf" to byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(64),
+			"page.pdf" to "<!DOCTYPE html><html><body>404 Not Found<br></body></html>".encodeToByteArray(),
+			"keystore.pdf" to DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")
+				.shouldNotBeNull().readBytes(),
+			"late-header.pdf" to "junk\n".encodeToByteArray() + unsignedPdf("late-header-source.pdf").readBytes(),
+		).forEach { (name, bytes) ->
+			withClue(name) {
+				val error = repository.validateDocument(ValidationParameters(inputBytes = bytes, inputName = name))
+					.shouldBeLeft().shouldBeInstanceOf<ValidationError.InvalidDocument>()
+
+				error.text shouldBe LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT)
+				error.details shouldBe error.cause.shouldNotBeNull().message
+				error.details.shouldNotBeNull().shouldNotBeBlank()
+			}
+		}
+	}
+
+	test("validateDocument returns InvalidDocument for a PDF that is damaged or needs a password") {
+		val sound = unsignedPdf("sound.pdf").readBytes()
+		mapOf(
+			"header.pdf" to "%PDF-1.7\n".encodeToByteArray(),
+			"truncated.pdf" to sound.copyOf(sound.size / 3),
+			"locked.pdf" to encryptedPdf("locked.pdf", userPassword = "secret").readBytes(),
+		).forEach { (name, bytes) ->
+			withClue(name) {
+				repository.validateDocument(ValidationParameters(inputBytes = bytes, inputName = name))
+					.shouldBeLeft().shouldBeInstanceOf<ValidationError.InvalidDocument>()
+			}
+		}
+	}
+
+	test("validateDocument validates an encrypted PDF that opens without a password") {
+		val restricted = encryptedPdf("restricted.pdf", userPassword = "")
 
 		repository.validateDocument(
-			ValidationParameters(
-				inputBytes = notAPdf.readBytes(),
-				inputName = notAPdf.name,
-			)
-		).shouldBeLeft().shouldBeInstanceOf<ValidationError.ValidationFailed>()
+			ValidationParameters(inputBytes = restricted.readBytes(), inputName = restricted.name)
+		).shouldBeRight().overallResult shouldBe ValidationResult.NO_SIGNATURES
+	}
+
+	test("validateDocument returns ValidationFailed for a sound PDF when the machine is at fault") {
+		val sound = unsignedPdf("sound-on-a-faulty-machine.pdf").readBytes()
+		listOf(
+			DSSException("Unable to read the PDF", IOException("No space left on device")),
+			UnsupportedOperationException("Document format not recognized/handled"),
+			IllegalStateException("no PDF object factory"),
+		).forEach { fault ->
+			val factory = mockk<DssServiceFactory>(relaxed = true) {
+				every { buildPdfObjectFactory() } throws fault
+				every { buildValidationCertificateVerifier(any(), any(), any()) } returns
+					CertificateVerifierResult(CommonCertificateVerifier(true))
+			}
+
+			repositoryOver(factory).validateDocument(ValidationParameters(inputBytes = sound, inputName = "sound.pdf"))
+				.shouldBeLeft() shouldBe ValidationError.validationFailed(fault.message, fault)
+		}
 	}
 
 	test("validateDocument returns a JVM error as ValidationFailed, whose details name the error") {
@@ -241,17 +317,10 @@ class DssValidationRepositoryTest : FunSpec({
 			every { buildValidationCertificateVerifier(any(), any(), any()) } throws missingClass
 		}
 
-		DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+		repositoryOver(factory)
 			.validateDocument(ValidationParameters(inputBytes = ByteArray(0), inputName = "unlinked.pdf"))
 			.shouldBeLeft() shouldBe
 			ValidationError.validationFailed("java.lang.NoClassDefFoundError: jdk/net/Sockets", missingClass)
-	}
-
-	fun unsignedPdf(name: String): File = tmpFile(name).also { file ->
-		PDDocument().use { document ->
-			document.addPage(PDPage())
-			document.save(file)
-		}
 	}
 
 	test("validateDocument reports NO_SIGNATURES, not VALID, for a PDF without signatures") {
@@ -348,6 +417,7 @@ class DssValidationRepositoryTest : FunSpec({
 		},
 		FileTrustStore(tempdir().toPath()),
 		DssWarningSanitizer(),
+		DocumentInputErrorDetector(),
 	)
 
 	test("on a Czech machine a report asked for in English or German reads in English, and one asked for in Czech in Czech") {
@@ -601,7 +671,7 @@ class DssValidationRepositoryTest : FunSpec({
 			}
 			CertificateVerifierResult(verifier)
 		}
-		return DssValidationRepository(factory, store, DssWarningSanitizer())
+		return DssValidationRepository(factory, store, DssWarningSanitizer(), DocumentInputErrorDetector())
 	}
 
 	/**
@@ -616,7 +686,7 @@ class DssValidationRepositoryTest : FunSpec({
 			statuses.forEach(alert::alert)
 			CertificateVerifierResult(offlineVerifier())
 		}
-		return DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+		return repositoryOver(factory)
 	}
 
 	/** DSS's status [message] about the objects of [details], each given with what DSS says of it. */

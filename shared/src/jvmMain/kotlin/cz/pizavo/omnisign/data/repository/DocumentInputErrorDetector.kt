@@ -2,11 +2,14 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
+import eu.europa.esig.dss.spi.exception.IllegalInputException
+import org.apache.pdfbox.Loader
+import java.io.IOException
 
 /**
- * Classifies input-document failures that arise during a PAdES operation (signing or extension):
- * an encrypted / password-protected PDF, a PDF locked against further signatures, or input that is
- * not a PDF at all.
+ * Classifies input-document failures that arise during a PAdES operation (signing, extension or
+ * validation): an encrypted / password-protected PDF, a PDF locked against further signatures, or
+ * input that is not a PDF at all or a PDF nothing can read.
  *
  * [isEncrypted] and [isLocked] walk the full cause chain and key off exception types, DSS's own and
  * the [SignatureRestrictionException] that [SignatureRestrictionChecker] raises, so they are
@@ -18,7 +21,8 @@ import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
  * PDF", "no signature to extend", a malformed byte range, …), so classifying that type as
  * "malformed" is deliberately avoided: it cannot tell a corrupt file apart from a valid one the
  * operation simply cannot be applied to. Such residual failures surface as the operation's generic
- * error instead.
+ * error instead. [isUnreadable], for validation, therefore never goes by an exception alone: it also
+ * looks at the document, which has to bear out that it is the one at fault.
  */
 class DocumentInputErrorDetector {
 
@@ -53,13 +57,49 @@ class DocumentInputErrorDetector {
 	 * reject (and surfaces as the operation's generic failure).
 	 */
 	fun looksLikePdf(bytes: ByteArray): Boolean {
-		val header = "%PDF-".toByteArray(Charsets.US_ASCII)
+		val header = PDF_HEADER.toByteArray(Charsets.US_ASCII)
 		if (bytes.size < header.size) return false
 		val lastStart = minOf(bytes.size - header.size, PDF_HEADER_SEARCH_LIMIT)
 		return (0..lastStart).any { start -> header.indices.all { bytes[start + it] == header[it] } }
 	}
 
+	/**
+	 * Whether [exception], with which the validation of the document [bytes] ended, is the document's
+	 * own fault: it is not a PDF, or it is a PDF that cannot be read, being damaged or needing a
+	 * password.
+	 *
+	 * DSS throws `UnsupportedOperationException` for a document whose first bytes none of its
+	 * validators knows, which takes in an empty one, and `IllegalInputException` for one that starts
+	 * as an XML or a CMS document does but is none. It throws the same types for other reasons, such as
+	 * a validator missing from the class path, so they count only when the document does not start with
+	 * the `%PDF-` header by which DSS knows a PDF.
+	 *
+	 * For a PDF that PDFBox cannot parse, DSS throws a `DSSException` caused by PDFBox's
+	 * `IOException`, which is also what a disk without room for DSS's temporary files gives. Such a
+	 * failure counts only when PDFBox cannot open [bytes] in memory either.
+	 *
+	 * Everything else, and so every fault of OmniSign or of the machine it runs on, is not the
+	 * document's.
+	 */
+	fun isUnreadable(exception: Throwable, bytes: ByteArray): Boolean = when {
+		isEncrypted(exception) -> true
+		startsWithPdfHeader(bytes) ->
+			generateSequence(exception) { it.cause }.any { it is IOException } && !opensInMemory(bytes)
+		else -> exception is UnsupportedOperationException || exception is IllegalInputException
+	}
+
+	/** Whether [bytes] start with `%PDF-`, as DSS wants a PDF to, unlike [looksLikePdf]. */
+	private fun startsWithPdfHeader(bytes: ByteArray): Boolean =
+		bytes.decodeToString(0, minOf(bytes.size, PDF_HEADER.length)) == PDF_HEADER
+
+	/** Whether PDFBox can parse the PDF [bytes] without a file to work in, so that only they can fail it. */
+	private fun opensInMemory(bytes: ByteArray): Boolean =
+		runCatching { Loader.loadPDF(bytes).close() }.exceptionOrNull() !is IOException
+
 	companion object {
+		/** The header every PDF starts with. */
+		private const val PDF_HEADER = "%PDF-"
+
 		/** The PDF specification allows the `%PDF-` header anywhere within the first 1 KB of the file. */
 		private const val PDF_HEADER_SEARCH_LIMIT = 1024
 	}

@@ -201,6 +201,26 @@ class RemoteValidationRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("reads a document the server could not read as the error a local validation reports for it") {
+		val repository = RemoteValidationRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"INVALID_DOCUMENT","message":"unreadable","details":"DSS: not recognized"}""",
+					status = HttpStatusCode.BadRequest,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.validateDocument(
+			ValidationParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ValidationError.InvalidDocument>()
+		error.text shouldBe LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT)
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote message for an unclassified failure") {
 		val repository = RemoteValidationRepository(
 			mockApiClient {

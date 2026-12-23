@@ -347,6 +347,19 @@ class ValidateTest : FunSpec({
 		result.statusCode shouldBe 0
 	}
 	
+	test("a document that is not a PDF exits with status 1 and says what is wrong with it") {
+		val input = tmpFile("letter.pdf")
+		coEvery { validationRepository.validateDocument(any()) } returns
+				ValidationError.invalidDocument(details = "Document format not recognized/handled").left()
+
+		val result = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Validation Error: The file could not be read: it is not a valid PDF, it is " +
+				"damaged, or it needs a password to open"
+		result.stderr shouldContain "Document format not recognized/handled"
+	}
+
 	test("validate --json outputs JSON error with exit code 1") {
 		val input = tmpFile("bad2.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns ValidationError.ValidationFailed(

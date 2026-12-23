@@ -380,7 +380,8 @@ paths:
                 $ref: '#/components/schemas/ValidationReport'
         '400':
           description: >
-            Missing file, an invalid `formats`/algorithm name, more than one file part
+            Missing file, a document that is not a PDF, is too damaged to read, or needs a password to
+            open (`INVALID_DOCUMENT`), an invalid `formats`/algorithm name, more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
