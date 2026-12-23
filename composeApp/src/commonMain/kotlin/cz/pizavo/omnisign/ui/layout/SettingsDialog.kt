@@ -38,6 +38,7 @@ import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
+import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.RegionChoice
 import cz.pizavo.omnisign.ui.model.RegionPreset
 import cz.pizavo.omnisign.ui.model.SettingsCategory
@@ -72,6 +73,9 @@ private const val Pkcs11ListScrollThreshold = 5
  */
 private const val MaxTimeoutDigits = 9
 
+/** The most digits the proxy port field takes, those of the highest port, 65535. */
+private const val MaxPortDigits = 5
+
 /**
  * Full-screen modal dialog for editing the global application configuration.
  *
@@ -102,7 +106,7 @@ private const val MaxTimeoutDigits = 9
  *   bound, including the web, where the export downloads the server's configuration and the import
  *   is hidden.
  * @param readOnly When `true`, the server-owned settings render view-only: their inputs are disabled
- *   and host-only categories (PKCS#11 libraries, scheduler, renewal jobs) are removed from the
+ *   and host-only categories (PKCS#11 libraries, scheduler, renewal jobs, proxy) are removed from the
  *   navigation. The **Language & Region** panel stays editable regardless — language, region preset,
  *   and date format are client-owned runtime UI preferences, not server config — and the Save button
  *   is hidden only while there are no pending changes, so those preferences remain savable. The
@@ -161,7 +165,7 @@ fun SettingsDialog(
 		SettingsCategory.groups.filter { group ->
 			when (group) {
 				SettingsCategory.Appearance -> state.showNativeTitleBarOption
-				SettingsCategory.Archiving, SettingsCategory.Tokens -> !readOnly
+				SettingsCategory.Archiving, SettingsCategory.Tokens, SettingsCategory.Network -> !readOnly
 				else -> true
 			}
 		}
@@ -502,6 +506,9 @@ private fun SettingsContentPanel(
 			SettingsCategory.TimestampServer -> TimestampSection(state = state, onFieldChange = onFieldChange)
 			
 			SettingsCategory.OcspCrl -> OcspCrlSection(state = state, onFieldChange = onFieldChange)
+
+			SettingsCategory.Network,
+			SettingsCategory.Proxy -> ProxySection(state = state.proxy, onFieldChange = onFieldChange)
 			SettingsCategory.Validation,
 			SettingsCategory.ValidationPolicy -> ValidationPolicySection(
 				state = state,
@@ -1006,6 +1013,97 @@ private fun OcspCrlSection(
 		keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
 		modifier = Modifier.fillMaxWidth(),
 	)
+}
+
+/**
+ * The HTTP proxy of online requests: a switch that turns it on, and its host, port, username,
+ * password and the hosts reached directly. With the switch off, online requests follow the
+ * operating system's proxy settings.
+ *
+ * @param state The proxy fields of the edit state.
+ * @param onFieldChange Called with a transform to update a single field in the edit state.
+ */
+@Composable
+private fun ProxySection(
+	state: ProxyEditState,
+	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
+) {
+	val onProxyChange = { change: (ProxyEditState) -> ProxyEditState ->
+		onFieldChange { it.copy(proxy = change(it.proxy)) }
+	}
+
+	Row(
+		modifier = Modifier.fillMaxWidth(),
+		verticalAlignment = Alignment.CenterVertically,
+		horizontalArrangement = Arrangement.SpaceBetween,
+	) {
+		Text(text = stringResource(Res.string.settings_proxy_enable_label), style = LumoTheme.typography.label1)
+		Switch(
+			checked = state.enabled,
+			onCheckedChange = { value -> onProxyChange { it.copy(enabled = value) } },
+		)
+	}
+
+	if (state.enabled) {
+		Spacer(modifier = Modifier.height(12.dp))
+
+		UnderlinedTextField(
+			value = state.host,
+			onValueChange = { value -> onProxyChange { it.copy(host = value) } },
+			label = { Text(text = stringResource(Res.string.settings_proxy_host_label)) },
+			placeholder = { Text(text = "proxy.example.com") },
+			singleLine = true,
+			modifier = Modifier.fillMaxWidth(),
+		)
+
+		Spacer(modifier = Modifier.height(8.dp))
+
+		UnderlinedTextField(
+			value = state.port,
+			onValueChange = { value ->
+				if (value.all { c -> c.isDigit() } && value.length <= MaxPortDigits) {
+					onProxyChange { it.copy(port = value) }
+				}
+			},
+			label = { Text(text = stringResource(Res.string.settings_proxy_port_label)) },
+			placeholder = { Text(text = "3128") },
+			singleLine = true,
+			keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+			modifier = Modifier.fillMaxWidth(),
+		)
+
+		Spacer(modifier = Modifier.height(8.dp))
+
+		UnderlinedTextField(
+			value = state.username,
+			onValueChange = { value -> onProxyChange { it.copy(username = value) } },
+			label = { Text(text = stringResource(Res.string.label_username)) },
+			placeholder = { Text(text = stringResource(Res.string.label_optional)) },
+			singleLine = true,
+			modifier = Modifier.fillMaxWidth(),
+		)
+
+		Spacer(modifier = Modifier.height(8.dp))
+
+		SettingsPasswordField(
+			value = state.password.value,
+			onValueChange = { value -> onProxyChange { it.copy(password = Sensitive(value)) } },
+			keepsStoredPassword = state.keepsStoredPassword,
+			leavesStoredPasswordBehind = state.leavesStoredPasswordBehind,
+		)
+
+		Spacer(modifier = Modifier.height(8.dp))
+
+		UnderlinedTextField(
+			value = state.bypassHosts,
+			onValueChange = { value -> onProxyChange { it.copy(bypassHosts = value) } },
+			label = { Text(text = stringResource(Res.string.settings_proxy_bypass_label)) },
+			placeholder = { Text(text = "localhost, *.intra.example.com") },
+			supportingText = { Text(text = stringResource(Res.string.settings_proxy_bypass_hint)) },
+			singleLine = true,
+			modifier = Modifier.fillMaxWidth(),
+		)
+	}
 }
 
 /**

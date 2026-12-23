@@ -18,8 +18,15 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 class CliVerbosityTest : FunSpec({
 
-    /** HttpClient's loggers that write every request header, HTTP Basic credentials included, at DEBUG. */
-    val headerLoggers = listOf("org.apache.hc.client5.http.headers", "org.apache.hc.client5.http.wire")
+    /**
+     * HttpClient's loggers that write credentials at DEBUG: every request header, HTTP Basic credentials
+     * included, and the Kerberos token of a proxy's `Negotiate` challenge.
+     */
+    val headerLoggers = listOf(
+        "org.apache.hc.client5.http.headers",
+        "org.apache.hc.client5.http.wire",
+        "org.apache.hc.client5.http.impl.auth.GGSSchemeBase",
+    )
 
     /** Return the loggers the CLI's `logback.xml` gives a level, the root logger among them, mapped to that level. */
     fun configuredLevels(): Map<String, Level> {

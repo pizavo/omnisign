@@ -7,6 +7,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -25,6 +26,7 @@ import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
+import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsError
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
 import cz.pizavo.omnisign.ui.platform.ReadOutcome
@@ -242,6 +244,7 @@ class SettingsViewModel(
                 },
                 ifRight = { appConfig ->
                     val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(appConfig.global) }
+                    val hasStoredProxy = withContext(ioDispatcher) { hasStoredProxyPassword(appConfig.global) }
                     val installed = withContext(ioDispatcher) {
                         try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
                     }
@@ -257,6 +260,7 @@ class SettingsViewModel(
                     val editState = GlobalConfigEditState.from(
                         config = appConfig.global,
                         hasStoredPassword = hasStored,
+                        hasStoredProxyPassword = hasStoredProxy,
                         renewalJobs = appConfig.renewalJobs,
                         availableProfiles = appConfig.profiles.keys.sorted(),
                         activeProfile = appConfig.activeProfile,
@@ -364,19 +368,20 @@ class SettingsViewModel(
      * Nothing happens while a save is already running, nor before [load] has read the configuration,
      * so that the blank form shown until then is never written. A field whose value is out of its
      * range, as [GlobalConfigEditState.invalidFieldError] names it, becomes the error and nothing is
-     * saved, and so does a TSA password to store when the [credentialStore] keeps passwords in memory
-     * only, as the configuration would then name a password that is gone once the application closes.
+     * saved, and so does a TSA or proxy password to store when the [credentialStore] keeps passwords in
+     * memory only, as the configuration would then name a password that is gone once the application
+     * closes.
      *
-     * Otherwise a newly entered TSA password is stored in the OS credential store first, which can
-     * wait for the keyring to be unlocked. The configuration is then read again, so that what the CLI
-     * or another instance of the application saved while the dialog was open, that wait included, is
-     * kept: the [GlobalConfigEditState] is applied to the global configuration as it is saved through
-     * [SetGlobalConfigUseCase], keeping what the dialog does not show, and the renewal jobs and
-     * scheduler settings are saved after it. A password the store does not keep becomes the error and
-     * nothing is saved, so the configuration never names a password that is not there; a failed read,
-     * or a failed write of either part, becomes the error too, and the scheduler is then left as it
-     * was. A password stored before such a failure stays in the form, and the next save stores it
-     * again.
+     * Otherwise a newly entered TSA password, and then a proxy password, is stored in the OS
+     * credential store first, which can wait for the keyring to be unlocked. The configuration is
+     * then read again, so that what the CLI or another instance of the application saved while the
+     * dialog was open, that wait included, is kept: the [GlobalConfigEditState] is applied to the
+     * global configuration as it is saved through [SetGlobalConfigUseCase], keeping what the dialog
+     * does not show, and the renewal jobs and scheduler settings are saved after it. A password the
+     * store does not keep becomes the error and nothing is saved, so the configuration never names a
+     * password that is not there; a failed read, or a failed write of either part, becomes the error
+     * too, and the scheduler is then left as it was. A password stored before such a failure stays in
+     * the form, and the next save stores it again.
      *
      * When [load] runs again while the save runs, as when the dialog is opened again or an archive is
      * imported, the save still writes everything, the OS scheduler job and the staged certificate
@@ -395,6 +400,9 @@ class SettingsViewModel(
             ?: SettingsError.TsaPasswordNotKept.takeIf {
                 current.storesTimestampPassword && credentialStore?.isPersistent == false
             }
+            ?: SettingsError.ProxyPasswordNotKept.takeIf {
+                current.proxy.storesPassword && credentialStore?.isPersistent == false
+            }
         refusal?.let { error ->
             _state.update { it.copy(error = error) }
             return
@@ -402,7 +410,9 @@ class SettingsViewModel(
         _state.update { it.copy(saving = true, error = null) }
         val session = loadJob
         saveJob = viewModelScope.launch {
-            withContext(ioDispatcher) { storeTsaPasswordIfNeeded(current) }
+            withContext(ioDispatcher) {
+                storeTsaPasswordIfNeeded(current).flatMap { storeProxyPasswordIfNeeded(current.proxy) }
+            }
                 .flatMap { getConfigUseCase() }
                 .flatMap { setGlobalConfigUseCase { current.appliedTo(this, today()) } }
                 .flatMap { saveAppLevelConfig(current) }
@@ -423,9 +433,10 @@ class SettingsViewModel(
      * make [saved] the new baseline, with a TSA password the credential store now keeps cleared from
      * it and from the form, unless the form's password was changed meanwhile. Both take the timestamp
      * server the save wrote as [GlobalConfigEditState.loadedTimestampServer], and whether the store
-     * holds a password under its key as [GlobalConfigEditState.hasStoredPassword]. Edits made while the
-     * save ran stay in the form, unsaved, and keep the dialog open, so they are neither lost nor
-     * taken for saved. A scheduler job that could not be registered is marked as
+     * holds a password under its key as [GlobalConfigEditState.hasStoredPassword], and the proxy
+     * fields take the proxy and its password the same way ([ProxyEditState.savedAs]). Edits made
+     * while the save ran stay in the form, unsaved, and keep the dialog open, so they are neither
+     * lost nor taken for saved. A scheduler job that could not be registered is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
      * job at all, as on Linux without a systemd user instance. Whether the job, once registered,
@@ -473,6 +484,7 @@ class SettingsViewModel(
         val passwordKept = credentialStore != null && saved.storesTimestampPassword
         val passwordStored = if (saved.storesTimestampPassword) passwordKept else saved.keepsStoredPassword
         val savedServer = saved.savedTimestampServer
+        val proxyPasswordKept = credentialStore != null && saved.proxy.storesPassword
         val baseline = saved.copy(
             saving = false,
             error = schedulerError,
@@ -480,6 +492,7 @@ class SettingsViewModel(
             schedulerNeedsLingering = needsLingering,
             hasStoredPassword = passwordStored,
             loadedTimestampServer = savedServer,
+            proxy = saved.proxy.savedAs(saved.proxy, proxyPasswordKept),
             trustedCertificates = newBaseline,
             pendingTrustedCertAdds = emptyList(),
             pendingTrustedCertRemovals = emptySet(),
@@ -494,6 +507,7 @@ class SettingsViewModel(
                 schedulerNeedsLingering = needsLingering,
                 hasStoredPassword = passwordStored,
                 loadedTimestampServer = savedServer,
+                proxy = live.proxy.savedAs(saved.proxy, proxyPasswordKept),
                 trustedCertificates = newBaseline,
                 pendingTrustedCertAdds = live.pendingTrustedCertAdds - saved.pendingTrustedCertAdds.toSet(),
                 pendingTrustedCertRemovals = live.pendingTrustedCertRemovals - saved.pendingTrustedCertRemovals,
@@ -540,6 +554,36 @@ class SettingsViewModel(
     private fun hasStoredTsaPassword(config: GlobalConfig): Boolean {
         val key = config.timestampServer?.credentialKey ?: return false
         return credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key) != null
+    }
+
+    /**
+     * Check whether a proxy password is stored under the credential key of [config]'s proxy, provided the
+     * key belongs to that proxy and its username ([HttpProxyConfig.ownCredentialKey]).
+     *
+     * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
+     */
+    private fun hasStoredProxyPassword(config: GlobalConfig): Boolean {
+        val key = config.proxy?.ownCredentialKey() ?: return false
+        return credentialStore?.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key) != null
+    }
+
+    /**
+     * Persist the proxy password from [proxy] into the OS credential store under
+     * [ProxyEditState.newPasswordKey], which names the username, host and port, when the save stores
+     * one, as [ProxyEditState.storesPassword] tells.
+     *
+     * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
+     *
+     * @return `Unit` when there was nothing to store or the store kept the password, otherwise the
+     *   store's error.
+     */
+    private fun storeProxyPasswordIfNeeded(proxy: ProxyEditState): OperationResult<Unit> {
+        if (!proxy.storesPassword) return Unit.right()
+        return credentialStore?.setPassword(
+            HttpProxyConfig.CREDENTIAL_SERVICE,
+            proxy.newPasswordKey,
+            proxy.password.value,
+        ) ?: Unit.right()
     }
 
     /**

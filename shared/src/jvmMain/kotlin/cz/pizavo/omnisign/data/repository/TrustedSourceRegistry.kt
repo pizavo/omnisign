@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.client.http.IgnoreDataLoader
 import eu.europa.esig.dss.spi.client.http.Protocol
@@ -69,12 +70,15 @@ private val logger = KotlinLogging.logger {}
  * @param euLotlLists Points a job of the EU LOTL's source at the lists it loads: the EU LOTL,
  *   verified against the bundled Official Journal certificates, and the lists it points to
  *   ([pointAtEuLotl]), unless a test needs lists of its own.
+ * @property proxyLoginGuard Withholds a login the proxy has refused, from the lists' downloads and, as
+ *   [DssServiceFactory] takes it from here, from every other loader.
  */
 class TrustedSourceRegistry(
 	private val signal: TrustedListRefreshSignal = TrustedListRefreshSignal(),
 	private val cacheDirectory: () -> File = { DssServiceFactory.tlCacheDir() },
 	private val fetchTimeoutMillis: Int = DssServiceFactory.TL_FETCH_TIMEOUT_MS,
 	private val euLotlLists: (TLValidationJob) -> Unit = ::pointAtEuLotl,
+	internal val proxyLoginGuard: ProxyLoginGuard = ProxyLoginGuard(),
 ) {
 
 	/**
@@ -183,6 +187,14 @@ class TrustedSourceRegistry(
 	 */
 	@Volatile
 	var cacheExpirationMillis: Long = DssServiceFactory.TL_CACHE_EXPIRATION_MS
+
+	/**
+	 * The proxy the configuration sets for the downloads of the lists, or `null` for the one the
+	 * JVM's proxy selector names. [DssServiceFactory.configureProxy] sets it, and a new value applies
+	 * from the next load or refresh of each source, as a new [cacheExpirationMillis] does.
+	 */
+	@Volatile
+	var proxyConfig: ProxyConfig? = null
 
 	private val entries = ConcurrentHashMap<TrustedSourceId, RetainedTl>()
 
@@ -664,11 +676,12 @@ class TrustedSourceRegistry(
 	 * Reading a local file costs next to nothing, and the copy still stands in, through the
 	 * offline loader, when the file cannot be read.
 	 *
-	 * The underlying [CommonsDataLoader] is given the augmented TL-transport trust
+	 * The underlying [ProxyAuthDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
 	 * (JetBrains Runtime on the desktop) still download; full path validation is
-	 * preserved.
+	 * preserved. It goes through [proxyConfig], or without one through the proxy the JVM names
+	 * ([DssServiceFactory.applyProxy]).
 	 *
 	 * Used for the retained job's cache-gated loader, and, with expiration forced
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
@@ -676,11 +689,13 @@ class TrustedSourceRegistry(
 	 */
 	private fun newOnlineLoader(entry: RetainedTl): FileCacheDataLoader {
 		val cacheDir = cacheDirectory().also { it.mkdirs() }
+		val proxy = proxyConfig
 		return FileCacheDataLoader().apply {
 			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
-				CommonsDataLoader().apply {
+				ProxyAuthDataLoader(loginGuard = proxyLoginGuard).apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
+					DssServiceFactory.applyProxy(this, proxy)
 					DssServiceFactory.configureTlTransportTrust(this)
 				}
 			)

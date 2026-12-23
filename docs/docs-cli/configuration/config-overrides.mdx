@@ -76,6 +76,9 @@ processes of the same user can still read it — on Linux through `/proc/<pid>/e
 Explicit command-line options always take precedence over environment variables. A secret from the
 environment is used exactly as it is set, so `-` prompts only on the command line.
 
+`https_proxy`, `http_proxy` and `no_proxy`, which other programs read as well, name the
+[network proxy](overview#proxy-environment-variables) of the online requests.
+
 ### Secrets in files
 
 On Linux and macOS, a secret can be kept in a file instead: set the variable's name followed by

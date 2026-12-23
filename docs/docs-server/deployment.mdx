@@ -270,6 +270,72 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omnisign-server
 ```
 
+## Outbound proxy {/* #outbound-proxy */}
+
+The server goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
+Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
+carry. On a network that lets these requests out only through an HTTP proxy, name the proxy in the
+[`outboundProxy`](configuration#outboundproxy) block of `server.yml`:
+
+```yaml
+outboundProxy:
+  host: proxy.example.org
+  port: 3128
+  username: omnisign          # only for a proxy that asks for one
+  bypassHosts: ["*.intra.example.org"]
+```
+
+Every online request then goes through it, `http://` and `https://` URLs alike: an `https://`
+request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
+through it, so the proxy relays the request without reading it. The password of a proxy that asks for
+a username comes from `OMNISIGN_PROXY_PASSWORD` (see [Secrets](configuration#secrets)), never from
+`server.yml`. The connection to the proxy itself is plain HTTP, so the password crosses the network
+between the server and the proxy as the proxy's authentication scheme sends it, in clear text for
+`Basic`.
+
+Without an `outboundProxy` block, the server follows the proxy that Java system properties name: in
+`JAVA_OPTS` for the launcher of `installDist`, in the same assignment as `-Duser.home`, and in
+`JAVA_TOOL_OPTIONS` for the Docker image and `java -jar`. These suit a network where `https://` URLs
+need a proxy other than `http://` ones:
+
+```ini
+Environment="JAVA_OPTS=-Duser.home=/var/lib/omnisign \
+  -Dhttp.proxyHost=proxy.example.org -Dhttp.proxyPort=3128 \
+  -Dhttps.proxyHost=proxy.example.org -Dhttps.proxyPort=3128"
+```
+
+```bash
+docker run … \
+  -e JAVA_TOOL_OPTIONS="-Dhttp.proxyHost=proxy.example.org -Dhttp.proxyPort=3128 \
+    -Dhttps.proxyHost=proxy.example.org -Dhttps.proxyPort=3128" \
+  omnisign-server
+```
+
+`http.proxyHost` and `http.proxyPort` name the proxy of `http://` URLs, as most OCSP responders,
+CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `https://` URLs, as most
+timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
+both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
+addresses are. The server does not read the `http_proxy` and `https_proxy` environment variables.
+A proxy named this way gets no username or password, so one that asks for them refuses the requests
+unless it takes a Kerberos login (`Negotiate`); name such a proxy in `outboundProxy`.
+
+A proxy that signs the server in with Kerberos (`Negotiate`) gets the tickets of the account the
+server runs under, from the ticket cache file `KRB5CCNAME` names or `/tmp/krb5cc_` followed by the
+account's number, which a timer can keep fresh from a keytab with `kinit -k -t`. The server's Java
+reads only a cache kept in a file, not one in KCM or the kernel keyring. Under the unit above,
+`PrivateTmp=true` gives the service a `/tmp` of its own, so keep the cache elsewhere, such as in
+`/var/lib/omnisign`, and name it in `KRB5CCNAME`. In the Docker image, mount
+the cache and `/etc/krb5.conf` into the container and set `KRB5CCNAME` to the cache's path there. A
+proxy that takes `NTLM` gets the `username`, written `DOMAIN\user` or `user@domain`, and
+`OMNISIGN_PROXY_PASSWORD`.
+
+While [`aia.allowPrivateAddresses`](configuration#aia) is off, the server looks up the host of an
+issuer download itself before it asks the proxy for it, and refuses a host that has an internal
+address, even beside a public one, or is written in an unusual way, such as `http://012.0.0.1/`. The
+proxy itself may have an internal address. The proxy looks the host up again, perhaps with another
+DNS server, so block internal addresses in the proxy's own rules as well. See
+[Security → Issuer downloads](security#aia).
+
 ## Reverse proxy
 
 The recommended production topology terminates TLS at a reverse proxy and runs OmniSign on loopback.

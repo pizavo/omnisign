@@ -202,6 +202,33 @@ class SecretResolverTest : FunSpec({
         secrets.tlsPrivateKeyPassword?.value shouldBe "key-password"
     }
 
+    test("requires the proxy password while the outbound proxy names a username, from its file as well") {
+        val proxied = ServerConfig(
+            outboundProxy = OutboundProxyConfig(host = "proxy.example", port = 3128, username = "alice"),
+        )
+
+        resolve(proxied, "OMNISIGN_PROXY_PASSWORD" to "s3cret").outboundProxyPassword?.value shouldBe "s3cret"
+        resolve(proxied, "OMNISIGN_PROXY_PASSWORD_FILE" to secretFile("from-file\n"))
+            .outboundProxyPassword?.value shouldBe "from-file"
+        shouldThrow<IllegalStateException> { resolve(proxied) }.message shouldBe
+            "OMNISIGN_PROXY_PASSWORD is required (outboundProxy.username is set) but is not set. Set it before " +
+            "starting the server, or set OMNISIGN_PROXY_PASSWORD_FILE to the path of a file that holds it."
+    }
+
+    test("reads no proxy password without a proxy username, and refuses one that is set") {
+        val anonymous = ServerConfig(outboundProxy = OutboundProxyConfig(host = "proxy.example", port = 3128))
+        val blankUsername = ServerConfig(outboundProxy = anonymous.outboundProxy?.copy(username = " "))
+
+        resolve(anonymous).outboundProxyPassword.shouldBeNull()
+        resolve(blankUsername).outboundProxyPassword.shouldBeNull()
+        listOf(ServerConfig(), anonymous, blankUsername).forEach { config ->
+            shouldThrow<IllegalStateException> { resolve(config, "OMNISIGN_PROXY_PASSWORD" to "s3cret") }
+                .message shouldBe "OMNISIGN_PROXY_PASSWORD is set, but outboundProxy.username is not, so the " +
+                "proxy would never receive the password. Set outboundProxy.username in server.yml, or unset " +
+                "OMNISIGN_PROXY_PASSWORD."
+        }
+    }
+
     test("refuses an optional secret set in two places as well") {
         val error = shouldThrow<IllegalStateException> {
             resolve(

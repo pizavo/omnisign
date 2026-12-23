@@ -174,7 +174,9 @@ those of the trusted lists, and starts over for the next certificate, and a serv
 connection unanswered costs about 21 seconds each time on Windows. The loader stops connecting after
 5 seconds, however long the timeout is, and from then on skips a server that accepted no connection.
 Each operation gets new loaders, so the next one asks that server again. The loader also applies the
-timeouts to `ldap` and `ftp` URLs, for which `CommonsDataLoader` sets none.
+timeouts to `ldap` and `ftp` URLs, for which `CommonsDataLoader` sets none. A request that takes a
+proxy connects only to the proxy, so there the limit and the skipping hold for the proxy; a server the
+proxy reports as unreachable is asked for again.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size

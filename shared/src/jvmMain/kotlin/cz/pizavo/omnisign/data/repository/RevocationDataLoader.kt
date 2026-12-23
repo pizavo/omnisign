@@ -1,6 +1,5 @@
 package cz.pizavo.omnisign.data.repository
 
-import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import org.apache.hc.client5.http.ConnectTimeoutException
 import org.apache.hc.client5.http.impl.ChainElement
@@ -29,14 +28,21 @@ import java.util.concurrent.ConcurrentHashMap
  * - holds `ldap` and `ftp` URLs to the timeouts too. DSS sets none for them, so a server that
  *   accepted the connection and never answered would hold up the operation for good.
  *
+ * A request that goes through a proxy connects to the proxy alone, so there the first two hold for the
+ * proxy. How long the proxy tries a server that is gone is up to the proxy, within the timeout, and a
+ * server it could not reach is asked for again, as its answer does not tell one that is gone from one
+ * that was slow. LDAP goes past the proxy, and FTP through the one the JVM's proxy selector names.
+ *
  * @param timeoutMillis Limit, in milliseconds, on each wait for an answer and, where it is shorter
  *   than [MAX_CONNECT_TIMEOUT_MILLIS], on connecting.
  * @param contentType The content type of the body the loader posts, or `null` when it only downloads.
+ * @param loginGuard Withholds a login the proxy has refused, shared with the other loaders of the program.
  */
 class RevocationDataLoader(
 	timeoutMillis: Int,
 	contentType: String? = null,
-) : CommonsDataLoader(contentType) {
+	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
+) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard) {
 
 	private val unreachableServers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -46,15 +52,18 @@ class RevocationDataLoader(
 	}
 
 	/**
-	 * The client builder [CommonsDataLoader] sets up, with a check for [unreachableServers] just
-	 * before the client connects, where it also covers a server that another one redirects to.
+	 * The client builder [ProxyAuthDataLoader] sets up, with a check for [unreachableServers] just
+	 * before the client connects, where it also covers a server that another one redirects to. The
+	 * server that counts is the one the client connects to: the proxy, where the request takes one.
 	 */
 	override fun getHttpClientBuilder(url: String): HttpClientBuilder =
 		super.getHttpClientBuilder(url).addExecInterceptorBefore(
 			ChainElement.CONNECT.name,
 			"unreachable-servers",
 		) { request, scope, chain ->
-			askUnlessUnreachable(scope.route.getHopTarget(0).toURI(), { it is ConnectTimeoutException }) {
+			val route = scope.route
+			val server = route.proxyHost?.let { "The proxy ${it.toURI()}" } ?: route.targetHost.toURI()
+			askUnlessUnreachable(server, { it is ConnectTimeoutException }) {
 				chain.proceed(request, scope)
 			}
 		}
@@ -65,7 +74,7 @@ class RevocationDataLoader(
 			super.ldapGet(urlString)
 		}
 
-	/** The LDAP environment [CommonsDataLoader] sets up, with this loader's timeouts. */
+	/** The LDAP environment [ProxyAuthDataLoader] sets up, with this loader's timeouts. */
 	override fun initLdapContextEnvironment(): Hashtable<String, String> =
 		super.initLdapContextEnvironment().apply {
 			put("com.sun.jndi.ldap.connect.timeout", timeoutConnection.toString())
@@ -73,7 +82,7 @@ class RevocationDataLoader(
 		}
 
 	/**
-	 * Download [urlString] over FTP, or read it when it is a `file` URL, which [CommonsDataLoader]
+	 * Download [urlString] over FTP, or read it when it is a `file` URL, which [ProxyAuthDataLoader]
 	 * passes on to this method, within this loader's timeouts.
 	 *
 	 * @throws DSSExternalResourceException When the download fails or takes too long.
@@ -116,9 +125,6 @@ class RevocationDataLoader(
 	}
 
 	companion object {
-		/** The content type of an OCSP request, as DSS's own OCSP loader sends it. */
-		const val OCSP_REQUEST = "application/ocsp-request"
-
 		/**
 		 * The longest wait for a server to accept a connection on one of its addresses. A server that is
 		 * there does so in a fraction of it, and the rest leaves time for a lost packet to be sent again.

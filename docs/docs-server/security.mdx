@@ -121,9 +121,21 @@ carrier-grade NAT, link-local and other non-public addresses, which include the 
 endpoint `169.254.169.254` and Azure's host endpoint `168.63.129.16`. An IPv6 address that carries an
 IPv4 one, such as `::ffff:10.0.0.1` or the 6to4 address `2002:a00:1::`, is judged by the IPv4
 address. The check applies to the address the server actually connects to, so it also covers
-redirects and host names that resolve to an internal address. If an internal CA publishes
-its issuer certificates on an internal address and your documents don't embed them, allow internal
-addresses in `server.yml`:
+redirects and host names that resolve to an internal address.
+
+A download through an [outbound proxy](deployment#outbound-proxy) connects to the proxy alone, so
+the server looks the host up itself before it asks the proxy, and refuses it when:
+
+- any of its addresses is a non-public one, even beside public ones, as the proxy may take that one;
+- it is a number in any form but four plain decimal parts, such as `012.0.0.1`, `0x7f.1`, `127.1` or
+  `2130706433`, as a proxy may read it as another address than the server does.
+
+The proxy then looks the name up again, later and perhaps with another DNS server, so it can still
+reach an internal address the server did not see. There the proxy's own rules are the last guard:
+let it refuse internal addresses, too.
+
+If an internal CA publishes its issuer certificates on an internal address and your documents don't
+embed them, allow internal addresses in `server.yml`:
 
 ```yaml
 aia:

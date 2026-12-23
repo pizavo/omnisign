@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
@@ -587,6 +588,40 @@ class GlobalConfigEditStateTest : FunSpec({
 				SettingsError.SchedulerTimeInvalid
 		valid.copy(schedulerLogFile = " $absolute ").invalidFieldError.shouldBeNull()
 		valid.copy(schedulerLogFile = "  ").invalidFieldError.shouldBeNull()
+	}
+
+	test("from shows the configured proxy and whether its password is stored") {
+		val proxy = HttpProxyConfig(host = "proxy.example", port = 3128, username = "alice", credentialKey = "key")
+
+		val state = GlobalConfigEditState.from(GlobalConfig(proxy = proxy), hasStoredProxyPassword = true)
+
+		state.proxy shouldBe ProxyEditState.from(proxy, hasStoredPassword = true)
+	}
+
+	test("appliedTo writes the proxy the form names, and none once its section is off") {
+		val base = GlobalConfig(proxy = HttpProxyConfig(host = "old.example", port = 8080))
+		val form = GlobalConfigEditState.from(base)
+		val moved = form.copy(proxy = form.proxy.copy(host = "proxy.example", port = "3128"))
+
+		form.appliedTo(base, today).proxy shouldBe base.proxy
+		moved.appliedTo(base, today).proxy shouldBe HttpProxyConfig(host = "proxy.example", port = 3128)
+		moved.copy(proxy = moved.proxy.copy(enabled = false)).appliedTo(base, today).proxy.shouldBeNull()
+	}
+
+	test("invalidFieldError names a proxy field it cannot save after every other field") {
+		val badProxy = GlobalConfigEditState(proxy = ProxyEditState(enabled = true, host = "proxy.example", port = "0"))
+
+		badProxy.invalidFieldError shouldBe SettingsError.ProxyPortInvalid
+		badProxy.copy(pkcs11ProbeTimeout = "0").invalidFieldError shouldBe SettingsError.Pkcs11ProbeTimeoutInvalid
+		badProxy.copy(timestampEnabled = true, timestampPassword = Sensitive("secret")).invalidFieldError shouldBe
+				SettingsError.TsaPasswordNeedsUsername
+	}
+
+	test("contentEquals detects a change of the proxy") {
+		val state = GlobalConfigEditState()
+
+		state.contentEquals(state.copy(proxy = ProxyEditState(enabled = true))) shouldBe false
+		state.contentEquals(state.copy(proxy = ProxyEditState())) shouldBe true
 	}
 })
 

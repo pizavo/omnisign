@@ -4,11 +4,13 @@ import cz.pizavo.omnisign.data.repository.DssServiceFactory
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.hours
@@ -37,6 +39,9 @@ class TrustedListRefreshScheduler(
 	private val factory: DssServiceFactory,
 	private val configRepository: ConfigRepository,
 ) {
+
+	/** The proxy setting [prime] last made current, which the checks [run] makes compare against. */
+	private val appliedProxy = AtomicReference<HttpProxyConfig?>(null)
 
 	/**
 	 * Warm every distinct trusted source once (offline-first), then online-refresh
@@ -153,8 +158,14 @@ class TrustedListRefreshScheduler(
 	 * never expires, and a wrapped tiny one would refresh back to back. An interval too long to count
 	 * in milliseconds therefore leaves the lists without a scheduled refresh, as it asks.
 	 *
+	 * It also makes the configured proxy the proxy of the downloads ([DssServiceFactory.configureProxy]).
+	 * The start and [refreshNow] do so each time, which reads a stored proxy password again; the
+	 * checks [run] makes while it waits only when the proxy setting changed, so as not to read the
+	 * credential store every few minutes.
+	 *
 	 * @param announce Whether to log what is warmed at INFO, as the start and [refreshNow] do; the
-	 *   checks [run] makes while it waits log it at DEBUG, so as not to fill the log.
+	 *   checks [run] makes while it waits log it at DEBUG, so as not to fill the log, and apply the
+	 *   proxy only when it changed.
 	 * @return the resolved refresh interval in milliseconds.
 	 */
 	private suspend fun prime(announce: Boolean = true): Long {
@@ -162,6 +173,11 @@ class TrustedListRefreshScheduler(
 		val intervalHours = appConfig.global.trustedListRefreshIntervalHours.coerceAtLeast(MIN_INTERVAL_HOURS)
 		val intervalMillis = intervalHours.hours.inWholeMilliseconds
 		factory.configureTrustedListRefreshInterval(intervalMillis)
+		val proxy = appConfig.global.proxy
+		if (announce || proxy != appliedProxy.get()) {
+			factory.configureProxy(proxy)
+			appliedProxy.set(proxy)
+		}
 
 		val (useEuLotl, customTls) = collectDistinctSources(appConfig)
 		val warming = "Warming trusted lists (EU LOTL=$useEuLotl, ${customTls.size} custom), " +

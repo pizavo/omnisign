@@ -178,7 +178,8 @@ class DataLoaderTimeoutTest : FunSpec({
 		/**
 		 * A certificate that sends DSS to [baseUrl] for its revocation data: to a CRL at `ca.crl` under it
 		 * in its CRL distribution points, and to an OCSP responder at `ocsp` under it in its Authority
-		 * Information Access extension. It names `CN=Test` as its issuer, as [selfSignedCertificate] is.
+		 * Information Access extension, which also names its issuer's certificate at `issuer.cer` under
+		 * it. It names `CN=Test` as its issuer, as [selfSignedCertificate] is.
 		 */
 		fun certificateWithRevocationAt(baseUrl: String): CertificateToken {
 			val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
@@ -206,7 +207,16 @@ class DataLoaderTimeoutTest : FunSpec({
 				Extension.authorityInfoAccess,
 				false,
 				AuthorityInformationAccess(
-					AccessDescription(AccessDescription.id_ad_ocsp, GeneralName(GeneralName.uniformResourceIdentifier, "$baseUrl/ocsp")),
+					arrayOf(
+						AccessDescription(
+							AccessDescription.id_ad_ocsp,
+							GeneralName(GeneralName.uniformResourceIdentifier, "$baseUrl/ocsp"),
+						),
+						AccessDescription(
+							AccessDescription.id_ad_caIssuers,
+							GeneralName(GeneralName.uniformResourceIdentifier, "$baseUrl/issuer.cer"),
+						),
+					),
 				),
 			)
 			val signer = JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.private)

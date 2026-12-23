@@ -91,6 +91,9 @@ set, and a request that would timestamp is refused when it is in `disabledHashAl
 server's or one the request adds, or when the validation policy has expired it while
 `algorithmConstraints.expirationLevel` is `FAIL`; under `WARN` the response carries a warning.
 
+`global` takes no `proxy`, and startup fails on one: the proxy of the server's online requests is
+the [`outboundProxy`](configuration#outboundproxy) block of `server.yml`.
+
 Keep `trustedListRefreshIntervalHours` at or below **6**. The ETSI validation policy treats a
 trusted list as fresh only for 6 hours after its last successful synchronization, so a longer
 interval leaves every qualified validation reporting *"the trusted list is not considered as

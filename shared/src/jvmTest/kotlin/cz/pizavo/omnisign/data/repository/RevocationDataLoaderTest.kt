@@ -8,6 +8,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.nondeterministic.eventually
@@ -32,8 +34,9 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Verifies that [RevocationDataLoader] does not let a server that is gone hold up an operation: how
  * long it waits for a connection, that it asks a server that accepted none only once, that it goes on
- * asking every other server, and that LDAP and FTP downloads end at the timeout too. The last tests
- * send requests through the sources of the verifiers [DssServiceFactory] builds.
+ * asking every other server, that behind a proxy all this holds for the proxy, and that LDAP and FTP
+ * downloads end at the timeout too. The last tests send requests through the sources of the verifiers
+ * [DssServiceFactory] builds.
  *
  * Two kinds of server stand for one that is gone: a port nothing listens on, which refuses a
  * connection, and [withFullServer], which leaves it unanswered on most systems. A skipped request is
@@ -45,6 +48,7 @@ class RevocationDataLoaderTest : FunSpec({
 	val crl = byteArrayOf(1, 2, 3)
 	val ocspContentTypes = CopyOnWriteArrayList<String>()
 	val redirects = CopyOnWriteArrayList<String>()
+	val askedAsProxy = CopyOnWriteArrayList<String>()
 	val server = HttpServer.create(InetSocketAddress(LOOPBACK, 0), 0).apply {
 		createContext("/ca.crl") { exchange ->
 			exchange.sendResponseHeaders(200, crl.size.toLong())
@@ -60,6 +64,11 @@ class RevocationDataLoaderTest : FunSpec({
 			redirects += port
 			exchange.responseHeaders.add("Location", "http://$LOOPBACK:$port/ca.crl")
 			exchange.sendResponseHeaders(302, -1)
+			exchange.close()
+		}
+		createContext("/gone/") { exchange ->
+			askedAsProxy += "${exchange.requestURI}"
+			exchange.sendResponseHeaders(504, -1)
 			exchange.close()
 		}
 		start()
@@ -153,6 +162,28 @@ class RevocationDataLoaderTest : FunSpec({
 		redirects shouldContainExactly listOf("$port", "$port")
 	}
 
+	test("a proxy that accepted no connection is not asked again for any server, and others are reached without it") {
+		val proxyPort = unusedPort()
+		val loader = RevocationDataLoader(TIMEOUT_MILLIS).behindProxy(proxyPort, bypassed = listOf(LOOPBACK))
+		failureOf { loader.get("http://first.omnisign.invalid/ca.crl") } shouldNotContain SKIPPED
+
+		SilentServer(proxyPort).use { back ->
+			failureOf { loader.get("http://second.omnisign.invalid/ca.crl") } shouldContain
+				"The proxy http://$LOOPBACK:$proxyPort is skipped, as it $SKIPPED"
+			back.accepted shouldBe 0
+		}
+		loader.get("$base/ca.crl") shouldBe crl
+	}
+
+	test("a server the proxy got no answer from in time is asked for again") {
+		val gone = "http://revocation.omnisign.invalid/gone/ca.crl"
+		val loader = RevocationDataLoader(TIMEOUT_MILLIS).behindProxy(server.address.port)
+
+		repeat(2) { failureOf { loader.get(gone) } shouldNotContain SKIPPED }
+
+		askedAsProxy shouldContainExactly listOf(gone, gone)
+	}
+
 	test("an LDAP server that accepted no connection is not asked for another entry either") {
 		val ldap = "ldap://$LOOPBACK:${unusedPort()}"
 		val loader = RevocationDataLoader(TIMEOUT_MILLIS)
@@ -230,6 +261,16 @@ class RevocationDataLoaderTest : FunSpec({
 			"an OCSP request" to { port -> post("http://$LOOPBACK:$port/ocsp", byteArrayOf(1)) },
 			"a CRL download over LDAP" to { port -> get("ldap://$LOOPBACK:$port/cn=Test CA?certificateRevocationList;binary") },
 		)
+
+		/** Have this loader send its requests through the proxy at [port], except those to [bypassed]. */
+		private fun RevocationDataLoader.behindProxy(port: Int, bypassed: List<String> = emptyList()) = apply {
+			val properties = ProxyProperties().apply {
+				host = LOOPBACK
+				this.port = port
+				excludedHosts = bypassed
+			}
+			DssServiceFactory.applyProxy(this, ProxyConfig().apply { httpProperties = properties })
+		}
 
 		/** A port nothing listens on. */
 		private fun unusedPort(): Int = ServerSocket(0).use { it.localPort }

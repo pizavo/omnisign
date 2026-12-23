@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.commands.config
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -11,6 +12,7 @@ import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
@@ -58,6 +60,9 @@ import kotlin.time.Clock
  * constraints or only their date overrides, which `--remove-algo-expiry-override` removes one at a time. A
  * clear flag given with an option that sets what it removes stops the command with nothing saved
  * ([refuseClearWithSetting]).
+ *
+ * The `--proxy-*` options ([ProxyOptions]) set the HTTP proxy of the online requests, its password
+ * stored in the keychain as the timestamp server's is.
  */
 class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -209,6 +214,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		help = "Hours a downloaded trusted list (EU LOTL/custom) is kept before the background refresh re-fetches it (minimum 1)"
 	).int()
 
+	private val proxy by ProxyOptions()
+
 	override fun help(context: Context): String =
 		"Set global configuration defaults"
 	
@@ -223,7 +230,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				&& disableHashAlgorithm.isEmpty() && enableHashAlgorithm.isEmpty()
 				&& disableEncryptionAlgorithm.isEmpty() && enableEncryptionAlgorithm.isEmpty()
 				&& !clearEncryptionAlgorithm && !clearTimestamp && !clearAlgoConstraints && !clearAlgoExpiryOverrides
-				&& removeAlgoExpiryOverride.isEmpty()
+				&& removeAlgoExpiryOverride.isEmpty() && !proxy.given
 		) {
 			echo("No options provided. Run 'config set --help' for available options.")
 			return@runBlocking
@@ -231,11 +238,13 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		refuseClearWithSetting()
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		val stored = configRepository.getCurrentConfig().global
+		proxy.check(this@ConfigSet, stored.proxy, credentialStore)
 		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
 			stored.validation.customPolicyPath
 		}
 		val storedTimestampServer = stored.timestampServer
 		val updatedTimestampServer = buildTimestampConfig(storedTimestampServer)
+		val updatedProxy = proxy.updated(this@ConfigSet, stored.proxy, credentialStore, passwordCallback)
 
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val result = setGlobalConfig {
@@ -254,6 +263,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 					?: pkcs11ProbeTimeoutSeconds,
 				trustedListRefreshIntervalHours = trustedListRefreshInterval?.toLong()?.coerceAtLeast(1)
 					?: trustedListRefreshIntervalHours,
+				proxy = updatedProxy,
 				validation = validation.copy(
 					policyType = selectedPolicy ?: validation.policyType,
 					customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
@@ -268,6 +278,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			ifRight = {
 				echo("✅ Global configuration updated.")
 				warnIfTimestampPasswordLeftBehind(storedTimestampServer, updatedTimestampServer)
+				proxy.warnIfPasswordLeftBehind(this@ConfigSet, stored.proxy, updatedProxy)
 				if (timestampUrl != null || timestampUsername != null) {
 					warnIfTimestampPasswordInClear(updatedTimestampServer?.url, updatedTimestampServer?.username)
 				}
@@ -300,7 +311,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				setsOverride,
 			),
 			"--clear-algo-expiry-overrides".takeIf { clearAlgoExpiryOverrides } to listOfNotNull(setsOverride),
-		)
+		) + proxy.clashes()
 		clashes.forEach { (flag, settings) ->
 			if (flag != null && settings.isNotEmpty()) {
 				refuse("$flag removes what ${settings.joinToString(" and ")} would set")

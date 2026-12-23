@@ -2,20 +2,28 @@ package cz.pizavo.omnisign.data.repository
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.apache.hc.client5.http.DnsResolver
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ProxySelector
+import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -135,6 +143,99 @@ class AiaDataLoaderTest : FunSpec({
 		error.message shouldContain "took longer than $DRIP_TIMEOUT_MILLIS ms"
 	}
 
+	test("where internal addresses are not allowed, a public issuer is downloaded through a proxy on an internal one") {
+		throughProxy(issuer) { proxy ->
+			val proxied = AiaDataLoader(
+				TIMEOUT_MILLIS,
+				allowPrivateAddresses = false,
+				maxResponseBytes = MAX_BYTES,
+				resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+			)
+
+			proxied.get("http://issuer.example/issuer.cer") shouldBe issuer
+			proxy.requests shouldBe listOf("GET http://issuer.example/issuer.cer HTTP/1.1")
+		}
+	}
+
+	test("where internal addresses are not allowed, the proxy is not asked for an issuer that has one") {
+		throughProxy(issuer) { proxy ->
+			val proxied = AiaDataLoader(
+				TIMEOUT_MILLIS,
+				allowPrivateAddresses = false,
+				maxResponseBytes = MAX_BYTES,
+				resolver = OneLookupResolver("intranet.example", "127.0.0.2"),
+			)
+
+			val error = shouldThrow<DSSExternalResourceException> { proxied.get("http://intranet.example/issuer.cer") }
+
+			error.message shouldContain "internal address"
+			proxy.requests shouldBe emptyList()
+		}
+	}
+
+	test("where internal addresses are not allowed, the proxy is not asked for an address in an old spelling") {
+		throughProxy(issuer) { proxy ->
+			for (host in listOf("012.0.0.1", "0177.0.0.1")) {
+				val error = shouldThrow<DSSExternalResourceException> {
+					AiaDataLoader(
+						TIMEOUT_MILLIS,
+						allowPrivateAddresses = false,
+						resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+					).get("http://$host/issuer.cer")
+				}
+
+				error.message shouldContain "$host is not written in the usual form"
+			}
+			proxy.requests shouldBe emptyList()
+		}
+	}
+
+	test("where internal addresses are not allowed, the proxy is not asked for a redirect to an old spelling") {
+		FakeHttpProxy(location = "http://0177.0.0.1/issuer.cer").use { proxy ->
+			val proxied = AiaDataLoader(
+				TIMEOUT_MILLIS,
+				allowPrivateAddresses = false,
+				resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+				proxy = ProxyConfig().apply {
+					httpProperties = ProxyProperties().apply {
+						host = proxy.host
+						port = proxy.port
+					}
+				},
+			)
+
+			val error = shouldThrow<DSSExternalResourceException> { proxied.get("http://issuer.example/issuer.cer") }
+
+			error.message shouldContain "0177.0.0.1 is not written in the usual form"
+			proxy.requests shouldBe listOf("GET http://issuer.example/issuer.cer HTTP/1.1")
+		}
+	}
+
+	test("where internal addresses are not allowed, a public issuer goes through the configured proxy, not the JVM's") {
+		throughProxy(issuer) { jvmProxy ->
+			FakeHttpProxy(body = issuer, credentials = "aia-user:aia-secret").use { proxy ->
+				val configured = ProxyProperties().apply {
+					host = proxy.host
+					port = proxy.port
+					user = "aia-user"
+					setPassword("aia-secret".toCharArray())
+				}
+				val proxied = AiaDataLoader(
+					TIMEOUT_MILLIS,
+					allowPrivateAddresses = false,
+					maxResponseBytes = MAX_BYTES,
+					resolver = OneLookupResolver("issuer.example", "8.8.8.8"),
+					proxy = ProxyConfig().apply { httpProperties = configured },
+				)
+
+				proxied.get("http://issuer.example/issuer.cer") shouldBe issuer
+				proxy.requests shouldBe listOf("GET http://issuer.example/issuer.cer HTTP/1.1")
+				proxy.authorizations shouldBe listOf("Basic ${Base64.encode("aia-user:aia-secret".encodeToByteArray())}")
+				jvmProxy.requests shouldBe emptyList()
+			}
+		}
+	}
+
 	test("nothing can be posted") {
 		shouldThrow<UnsupportedOperationException> { loader().post("$base/issuer.cer", byteArrayOf(1)) }
 	}
@@ -200,5 +301,45 @@ class AiaDataLoaderTest : FunSpec({
 			} catch (e: ExecutionException) {
 				throw e.cause ?: e
 			}
+
+		/**
+		 * Run [block] with a [FakeHttpProxy] that answers with [body] as the JVM's proxy for every
+		 * URL, as the operating system's settings or the proxy properties would name it, and restore
+		 * the JVM's own proxy selector after it.
+		 */
+		private fun throughProxy(body: ByteArray, block: (FakeHttpProxy) -> Unit) {
+			val previous = ProxySelector.getDefault()
+			FakeHttpProxy(body = body).use { proxy ->
+				try {
+					ProxySelector.setDefault(PublicTargetRoutePlannerTest.SingleProxy(proxy.host, proxy.port))
+					block(proxy)
+				} finally {
+					ProxySelector.setDefault(previous)
+				}
+			}
+		}
+	}
+
+	/**
+	 * A [DnsResolver] that resolves [host] to [address] once and a loopback address to itself, and fails
+	 * for any other host, without asking DNS, so that no fault leads a spec beyond the loopback interface.
+	 *
+	 * A loader that judges a download's target before sending it through a proxy looks the target up
+	 * once. One that went on to connect to the target directly would look it up again, and fails
+	 * then, rather than connecting to the public address it was given.
+	 */
+	private class OneLookupResolver(private val host: String, private val address: String) : DnsResolver {
+
+		private val answered = AtomicBoolean()
+
+		/** [address] the first time [host] is asked for, or the loopback address [name] is. */
+		override fun resolve(name: String): Array<InetAddress> = when {
+			name == host && !answered.getAndSet(true) -> arrayOf(InetAddress.getByName(address))
+			name == "127.0.0.1" -> arrayOf(InetAddress.ofLiteral(name))
+			else -> throw UnknownHostException(name)
+		}
+
+		/** [name] itself. */
+		override fun resolveCanonicalHostname(name: String): String = name
 	}
 }

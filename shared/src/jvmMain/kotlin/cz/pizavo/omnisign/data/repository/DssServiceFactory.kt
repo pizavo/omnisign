@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
@@ -26,6 +27,8 @@ import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.crl.OnlineCRLSource
 import eu.europa.esig.dss.service.http.commons.*
+import eu.europa.esig.dss.service.http.proxy.ProxyConfig
+import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.service.ocsp.OnlineOCSPSource
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.client.http.Protocol
@@ -65,6 +68,11 @@ private val logger = KotlinLogging.logger {}
  * Every verifier it builds downloads missing issuer certificates through the same restricted AIA
  * source (see [buildAiaSource]), whose reach [aiaFetchPolicy] sets.
  *
+ * Every data loader it builds, and every one [TrustedSourceRegistry] builds, sends its requests
+ * through the proxy the configuration sets (see [configureProxy]), or else through the one the
+ * JVM's proxy selector names (see [applyProxy]). They share [TrustedSourceRegistry.proxyLoginGuard],
+ * so a login the proxy has refused to one of them is withheld from all.
+ *
  * Managed by Koin so that [credentialStore] is injected once and the registry is
  * shared across all callers.
  *
@@ -78,20 +86,116 @@ class DssServiceFactory(
 ) {
 	
 	private val missingTsaPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
-	
+
+	private val missingProxyPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+	private val foreignProxyPasswordKeys: MutableSet<Pair<String, String>> = ConcurrentHashMap.newKeySet()
+
+	/**
+	 * The proxy every loader built from now on sends its requests through, as [configureProxy] last
+	 * set it from the configuration, or `null` for the proxy the JVM's proxy selector names.
+	 */
+	@Volatile
+	private var currentProxy: ProxyConfig? = null
+
+	/**
+	 * Make [proxy] the proxy of the online requests from now on: those of every loader built here,
+	 * and the downloads of the trusted lists, which [TrustedSourceRegistry] also makes in the
+	 * background. `null` hands them back to the proxy the JVM's proxy selector names (see
+	 * [applyProxy]). Each verifier built for a configuration calls it with that configuration's
+	 * proxy, and the refresh scheduler with the one it reads.
+	 *
+	 * The proxy's password is its [HttpProxyConfig.runtimePassword], or the one the credential store
+	 * keeps under the proxy's own key ([HttpProxyConfig.ownCredentialKey]), read on each call, so that a
+	 * password saved again under the same key is used from the next operation on. Without one, the
+	 * requests go to the proxy without credentials, and a warning says so once for each key.
+	 *
+	 * @return The DSS proxy settings of [proxy], or `null` when it is `null`.
+	 */
+	fun configureProxy(proxy: HttpProxyConfig?): ProxyConfig? {
+		val settings = proxy?.let { dssProxyConfig(it) }
+		currentProxy = settings
+		trustedSources.proxyConfig = settings
+		return settings
+	}
+
+	/**
+	 * The proxy of the loaders of a verifier built for [config]: the one [config] sets, which
+	 * [configureProxy] makes current, or, without a configuration, the current one as it stands.
+	 */
+	private fun proxyFor(config: ResolvedConfig?): ProxyConfig? =
+		if (config == null) currentProxy else configureProxy(config.proxy)
+
+	/**
+	 * The DSS proxy settings of [proxy], the same for `http` and `https` URLs, with its
+	 * credentials when it has a username and a password.
+	 */
+	private fun dssProxyConfig(proxy: HttpProxyConfig): ProxyConfig {
+		val username = proxy.username
+		val password = proxy.runtimePassword?.value ?: storedProxyPassword(proxy)
+		val properties = ProxyProperties().apply {
+			host = proxy.host
+			port = proxy.port
+			excludedHosts = proxy.bypassHosts
+			if (username != null && password != null) {
+				user = username
+				setPassword(password.toCharArray())
+			}
+		}
+		return ProxyConfig().apply {
+			httpProperties = properties
+			httpsProperties = properties
+		}
+	}
+
+	/**
+	 * Look up the stored password of [proxy] under its own key, warning once for each key that has
+	 * none, and once for each proxy whose configuration names the key of another host, port or
+	 * username ([HttpProxyConfig.ownCredentialKey]), which is never looked up. The requests then go to
+	 * the proxy without credentials, and a proxy that asks for them refuses them.
+	 */
+	private fun storedProxyPassword(proxy: HttpProxyConfig): String? {
+		if (proxy.username == null || proxy.credentialKey == null) return null
+		val key = proxy.ownCredentialKey()
+		if (key == null) {
+			if (foreignProxyPasswordKeys.add(proxy.credentialKey to proxy.hostAndPort())) logger.warn {
+				"The stored password the configuration names for the proxy ${proxy.hostAndPort()} belongs to " +
+						"another proxy or username, so it is not used and requests go to the proxy without a " +
+						"login. Enter the password of '${proxy.username}' for this proxy again."
+			}
+			return null
+		}
+		val password = credentialStore.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key)
+		if (password == null && missingProxyPasswordKeys.add(key)) {
+			val noKeyring = if (credentialStore.isPersistent) "" else
+				" No keyring service was found, so a password saved in an earlier session cannot be read."
+			logger.warn {
+				"No proxy password is saved for '$key' in the credential store, so requests go to the " +
+						"proxy without one.$noKeyring"
+			}
+		}
+		return password
+	}
+
 	/**
 	 * Build an [OnlineTSPSource] for [tsConfig], resolving the HTTP Basic password from
 	 * the injected [CredentialStore] when a credential key is configured on the server.
 	 *
 	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
 	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
+	 * It goes through the current proxy, which the verifier the same operation builds first has set
+	 * from the operation's configuration (see [configureProxy]).
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword?.value
 			?: tsConfig.credentialKey?.let { key -> storedTsaPassword(key) }
 		
-		val dataLoader = TimestampDataLoader().apply {
+		val dataLoader = ProxyAuthDataLoader(
+			ProxyAuthDataLoader.TIMESTAMP_QUERY,
+			loginGuard = trustedSources.proxyLoginGuard,
+		).apply {
 			applyTimeout(this, tsConfig.timeout)
+			applyProxy(this, currentProxy)
 			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
 				val uri = java.net.URI.create(tsConfig.url)
@@ -252,7 +356,8 @@ class DssServiceFactory(
 			cv.alertOnExpiredCertificate = null
 		}
 		
-		cv.aiaSource = buildAiaSource(aiaTimeout(config))
+		val proxy = proxyFor(config)
+		cv.aiaSource = buildAiaSource(aiaTimeout(config), proxy)
 		val tlWarnings = composeTrust(cv, config, directAnchors)
 
 		if (config == null || config.validation.checkRevocation == false) {
@@ -268,8 +373,13 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = RevocationDataLoader(config.crl.timeout)
-		val ocspLoader = RevocationDataLoader(config.ocsp.timeout, RevocationDataLoader.OCSP_REQUEST)
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
+		val ocspLoader = RevocationDataLoader(
+			config.ocsp.timeout,
+			ProxyAuthDataLoader.OCSP_REQUEST,
+			trustedSources.proxyLoginGuard,
+		)
+		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
 		val alert = alertFactory()
 		cv.apply {
@@ -329,7 +439,8 @@ class DssServiceFactory(
 	): CertificateVerifierResult {
 		val cv = CommonCertificateVerifier()
 		cv.silenceAlertsCoveredByTheReport()
-		cv.aiaSource = buildAiaSource(aiaTimeout(config))
+		val proxy = proxyFor(config)
+		cv.aiaSource = buildAiaSource(aiaTimeout(config), proxy)
 		val tlWarnings = composeTrust(cv, config, directAnchors)
 
 		if (config == null || config.validation.checkRevocation == false) {
@@ -342,8 +453,13 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = RevocationDataLoader(config.crl.timeout)
-		val ocspLoader = RevocationDataLoader(config.ocsp.timeout, RevocationDataLoader.OCSP_REQUEST)
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
+		val ocspLoader = RevocationDataLoader(
+			config.ocsp.timeout,
+			ProxyAuthDataLoader.OCSP_REQUEST,
+			trustedSources.proxyLoginGuard,
+		)
+		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
 		val alert = alertFactory()
 		cv.apply {
@@ -425,7 +541,7 @@ class DssServiceFactory(
 			silenceAlertsCoveredByTheReport()
 			alertOnUncoveredPOE = null
 			alertOnNoRevocationAfterBestSignatureTime = null
-			aiaSource = buildAiaSource(aiaTimeout(config))
+			aiaSource = buildAiaSource(aiaTimeout(config), proxyFor(config))
 		}
 		if (config == null) {
 			return CertificateVerifierResult(cv)
@@ -464,7 +580,7 @@ class DssServiceFactory(
 	/**
 	 * Build the AIA source every verifier here carries: DSS's [DefaultAIASource], accepting only
 	 * `http` and `https` URLs, over an [AiaDataLoader] that downloads within [timeoutMillis] and a
-	 * size cap, and reaches internal addresses only when [aiaFetchPolicy] allows it.
+	 * size cap, and reaches internal addresses only when [aiaFetchPolicy] allows it, through [proxy].
 	 *
 	 * It replaces the source the no-argument [CommonCertificateVerifier] constructor installs, which
 	 * also follows `file`, `ftp` and `ldap` URLs and waits on a server without any time limit. The
@@ -472,8 +588,15 @@ class DssServiceFactory(
 	 * follows them before it knows whether a chain is trusted. Restricting [DefaultAIASource] to
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
-	private fun buildAiaSource(timeoutMillis: Int): DefaultAIASource =
-		DefaultAIASource(AiaDataLoader(timeoutMillis, aiaFetchPolicy.allowPrivateAddresses)).apply {
+	private fun buildAiaSource(timeoutMillis: Int, proxy: ProxyConfig?): DefaultAIASource =
+		DefaultAIASource(
+			AiaDataLoader(
+				timeoutMillis,
+				aiaFetchPolicy.allowPrivateAddresses,
+				proxy = proxy,
+				loginGuard = trustedSources.proxyLoginGuard,
+			)
+		).apply {
 			setAcceptedProtocols(listOf(Protocol.HTTP, Protocol.HTTPS))
 		}
 
@@ -791,6 +914,29 @@ class DssServiceFactory(
 			loader.timeoutSocket = timeoutMillis
 		}
 		
+		/**
+		 * Have [loader] send each request through [proxy], the proxy the configuration sets, with its
+		 * credentials and bypassed for the hosts it excludes. Without one, the request goes through
+		 * the proxy the JVM's default proxy selector names for its URL, as Apache HttpClient's
+		 * `useSystemProperties` does: the one the JVM's `http.proxyHost` and `https.proxyHost`
+		 * properties set, bypassed for the hosts `http.nonProxyHosts` lists, or, with
+		 * `java.net.useSystemProxies` set, the one the operating system's settings name (see
+		 * [cz.pizavo.omnisign.data.util.followSystemProxySettings]). The CLI puts a selector of its
+		 * own in its place where the proxy environment variables apply.
+		 *
+		 * DSS leaves a loader connecting directly, whatever the JVM is told, unless it is asked.
+		 * Every loader built here and by [TrustedSourceRegistry] is: those of the timestamp server,
+		 * the OCSP and CRL requests, the trusted lists and, through [AiaDataLoader], the issuer
+		 * downloads. Each is a [ProxyAuthDataLoader], which answers a proxy's `Negotiate`, `NTLM`,
+		 * `Digest` or `Basic` challenge. The proxies of a selector that is a [ProxyLoginSource], as the
+		 * CLI's is, get the usernames and passwords it knows. Those of any other get none, so only
+		 * `Negotiate` is answered there, with the operating system's Kerberos login.
+		 */
+		internal fun applyProxy(loader: CommonsDataLoader, proxy: ProxyConfig?) {
+			loader.isUseSystemProperties = true
+			loader.proxyConfig = proxy
+		}
+
 		/**
 		 * Build [tlTransportTrustStore]: load every platform trust anchor under a
 		 * distinct alias, add each bundled root from [TL_TRANSPORT_ROOT_RESOURCES] the

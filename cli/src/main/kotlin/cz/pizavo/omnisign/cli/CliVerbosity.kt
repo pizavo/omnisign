@@ -15,7 +15,9 @@ import ch.qos.logback.classic.LoggerContext
  * suppressed. HttpClient's `org.apache.hc.client5.http.headers` and
  * `org.apache.hc.client5.http.wire` loggers, pinned to INFO there, are left out
  * too: at DEBUG they write every request header, a timestamp server's
- * `Authorization: Basic` credentials included, to stderr and to `--log-file`.
+ * `Authorization: Basic` credentials included, to stderr and to `--log-file`. So
+ * is `org.apache.hc.client5.http.impl.auth.GGSSchemeBase`, which writes the
+ * Kerberos token of a proxy's `Negotiate` challenge.
  */
 internal val CliExtendedLoggers: List<String> = listOf("eu.europa.esig", "org.apache", "org.apache.pdfbox.pdfparser")
 
