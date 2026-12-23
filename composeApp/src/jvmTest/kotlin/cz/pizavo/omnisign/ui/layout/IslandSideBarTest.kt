@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.layout
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -11,6 +12,7 @@ import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -34,7 +36,7 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * UI tests for [IslandSideBar]: the tooltip that names a sidebar icon shows beside it and points at it with a caret
- * on the edge that faces it, in the left sidebar and in the right one.
+ * on the edge that faces it, in the left sidebar and in the right one, and a side without panels has no strip.
  */
 @OptIn(ExperimentalTestApi::class)
 class IslandSideBarTest : FunSpec({
@@ -108,6 +110,26 @@ class IslandSideBarTest : FunSpec({
 				scene.isWhite(bubbleRight + 2f, icon.center.y) shouldBe true
 				scene.isWhite(bubbleRight + 2f, icon.center.y - 6f) shouldBe false
 			}
+		}
+	}
+
+	test("a side without panels takes no width, and one with a panel takes the width of the strip") {
+		runComposeUiTest {
+			setContent {
+				LumoTheme(isDarkTheme = false) {
+					Row(Modifier.size(400.dp, 300.dp)) {
+						Box(Modifier.testTag("empty side")) {
+							IslandSideBar(panels = emptyList(), activePanel = null, onPanelToggle = {})
+						}
+						Box(Modifier.testTag("side of one")) {
+							IslandSideBar(panels = listOf(SidePanel.Profiles), activePanel = null, onPanelToggle = {})
+						}
+					}
+				}
+			}
+
+			onNodeWithTag("empty side").assertWidthIsEqualTo(0.dp)
+			onNodeWithTag("side of one").assertWidthIsEqualTo(SideBarWidth)
 		}
 	}
 })
