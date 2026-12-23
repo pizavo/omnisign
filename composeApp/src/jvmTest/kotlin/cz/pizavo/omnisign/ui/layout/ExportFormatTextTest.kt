@@ -63,14 +63,14 @@ class ExportFormatTextTest : FunSpec({
 				"Čitelný souhrn s podrobnostmi o podpisech, časovými razítky a varováními."),
 			ReportExportFormat.JSON to ("JSON" to
 				"Strojově čitelný JSON s podpisy, certifikáty, časovými razítky a souhrnem."),
-			ReportExportFormat.XML_DETAILED to ("XML — podrobný protokol" to
+			ReportExportFormat.XML_DETAILED to ("XML – podrobný protokol" to
 				"Podrobný protokol podle ETSI EN 319 102-1 s výsledky jednotlivých kontrol stavebních bloků."),
-			ReportExportFormat.XML_SIMPLE to ("XML — jednoduchý protokol" to
-				"Jednoduchý protokol DSS — stručný souhrn každého podpisu v XML."),
-			ReportExportFormat.XML_DIAGNOSTIC to ("XML — diagnostická data" to
+			ReportExportFormat.XML_SIMPLE to ("XML – jednoduchý protokol" to
+				"Jednoduchý protokol DSS – stručný souhrn každého podpisu v XML."),
+			ReportExportFormat.XML_DIAGNOSTIC to ("XML – diagnostická data" to
 				"Úplné nízkoúrovňové kryptografické důkazy (certifikáty, data o zneplatnění, časová razítka)."),
-			ReportExportFormat.XML_ETSI to ("XML — protokol ETSI o ověření platnosti" to
-				"ETSI TS 119 102-2 SVR — standardizovaný interoperabilní protokol o ověření platnosti."),
+			ReportExportFormat.XML_ETSI to ("XML – protokol ETSI o ověření platnosti" to
+				"ETSI TS 119 102-2 SVR – standardizovaný interoperabilní protokol o ověření platnosti."),
 		)
 	}
 
@@ -80,14 +80,14 @@ class ExportFormatTextTest : FunSpec({
 				"Čitateľný súhrn s podrobnosťami o podpisoch, časovými pečiatkami a upozorneniami."),
 			ReportExportFormat.JSON to ("JSON" to
 				"Strojovo čitateľný JSON s podpismi, certifikátmi, časovými pečiatkami a súhrnom."),
-			ReportExportFormat.XML_DETAILED to ("XML — podrobná správa" to
+			ReportExportFormat.XML_DETAILED to ("XML – podrobná správa" to
 				"Podrobná správa podľa ETSI EN 319 102-1 s výsledkami jednotlivých kontrol stavebných blokov."),
-			ReportExportFormat.XML_SIMPLE to ("XML — jednoduchá správa" to
-				"Jednoduchá správa DSS — stručný súhrn každého podpisu v XML."),
-			ReportExportFormat.XML_DIAGNOSTIC to ("XML — diagnostické údaje" to
+			ReportExportFormat.XML_SIMPLE to ("XML – jednoduchá správa" to
+				"Jednoduchá správa DSS – stručný súhrn každého podpisu v XML."),
+			ReportExportFormat.XML_DIAGNOSTIC to ("XML – diagnostické údaje" to
 				"Úplné nízkoúrovňové kryptografické dôkazy (certifikáty, údaje o zrušení, časové pečiatky)."),
-			ReportExportFormat.XML_ETSI to ("XML — validačná správa ETSI" to
-				"ETSI TS 119 102-2 SVR — štandardizovaná interoperabilná validačná správa."),
+			ReportExportFormat.XML_ETSI to ("XML – validačná správa ETSI" to
+				"ETSI TS 119 102-2 SVR – štandardizovaná interoperabilná validačná správa."),
 		)
 	}
 })
