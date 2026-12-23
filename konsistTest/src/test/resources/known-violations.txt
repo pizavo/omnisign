@@ -47,7 +47,6 @@ several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/config/Signing
 several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock,OidcDiscoveryServiceTest
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/CustomTrustedListDraft.kt CustomTrustedListDraft,TrustServiceDraft,TrustServiceProviderDraft
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/service/AlgorithmExpirationChecker.kt AlgorithmExpirationChecker,AlgorithmStatus
-several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/DssWarningSanitizer.kt DssWarningSanitizer,SanitizedWarnings
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/OsNotificationService.kt NotificationUrgency,OsNotificationService
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer
