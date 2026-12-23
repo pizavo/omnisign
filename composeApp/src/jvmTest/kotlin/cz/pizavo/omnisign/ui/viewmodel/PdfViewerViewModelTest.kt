@@ -86,6 +86,20 @@ class PdfViewerViewModelTest : FunSpec({
         vm.state.value.currentPage shouldBe 0
     }
 
+    test("a document without pages stays at page 0 wherever it is navigated") {
+        val vm = PdfViewerViewModel()
+        vm.onDocumentLoaded(PdfDocumentInfo(name = "empty.pdf", data = byteArrayOf(0), pageCount = 0))
+
+        vm.goToPage(2)
+        vm.state.value.currentPage shouldBe 0
+
+        vm.nextPage()
+        vm.state.value.currentPage shouldBe 0
+
+        vm.previousPage()
+        vm.state.value.currentPage shouldBe 0
+    }
+
     test("goToPage is no-op when no document is loaded") {
         val vm = PdfViewerViewModel()
         vm.goToPage(5)

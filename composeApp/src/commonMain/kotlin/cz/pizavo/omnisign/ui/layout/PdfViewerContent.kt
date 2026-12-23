@@ -78,7 +78,8 @@ internal fun shownPageWidthPx(zoomLevel: Float, density: Density): Int =
  *
  * The page is rendered at the width it fills on the screen ([shownPageWidthPx]),
  * so its bitmap follows what is shown, not the page's size on paper. A page that
- * cannot be rendered shows a message in its place.
+ * cannot be rendered shows a message in its place, and so does a document without
+ * pages, of which nothing is rendered and whose page buttons are disabled.
  *
  * @param state Current [PdfViewerState] from the view model.
  * @param onPreviousPage Callback to navigate to the previous page.
@@ -106,11 +107,13 @@ fun PdfViewerContent(
     }
 
     Column(modifier = modifier.fillMaxSize()) {
-        val page = rememberPdfPageBitmap(
-            pdfData = document.data,
-            pageIndex = state.currentPage,
-            widthPx = shownPageWidthPx(state.zoomLevel, LocalDensity.current),
-        )
+        val page = if (document.pageCount > 0) {
+            rememberPdfPageBitmap(
+                pdfData = document.data,
+                pageIndex = state.currentPage,
+                widthPx = shownPageWidthPx(state.zoomLevel, LocalDensity.current),
+            )
+        } else null
 
         if (page is PdfPageBitmap.Rendered) {
             val verticalScrollState = rememberScrollState()
@@ -148,10 +151,10 @@ fun PdfViewerContent(
             ) {
                 Text(
                     text = stringResource(
-                        if (page == PdfPageBitmap.Failed) {
-                            Res.string.pdfviewer_page_render_failed
-                        } else {
-                            Res.string.pdfviewer_rendering_page
+                        when (page) {
+                            null -> Res.string.pdfviewer_document_without_pages
+                            PdfPageBitmap.Failed -> Res.string.pdfviewer_page_render_failed
+                            else -> Res.string.pdfviewer_rendering_page
                         },
                     ),
                     style = LumoTheme.typography.body1,
@@ -225,6 +228,7 @@ private fun NoDocumentPlaceholder() {
  *
  * The controls are measured first and always keep their full width; the file name
  * takes the space they leave and is cut short with an ellipsis when it does not fit.
+ * A document without pages shows `0 / 0` between its disabled page buttons.
  *
  * @param currentPage Zero-based current page index.
  * @param pageCount Total number of pages.
@@ -313,7 +317,7 @@ private fun PdfNavigationBar(
             Text(
                 text = stringResource(
                     Res.string.pdfviewer_page_indicator,
-                    currentPage + 1,
+                    minOf(currentPage + 1, pageCount),
                     pageCount,
                 ),
                 style = LumoTheme.typography.body2,

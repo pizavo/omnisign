@@ -41,11 +41,14 @@ class PdfViewerViewModel : ViewModel() {
         }
     }
 
-    /** Navigates to the given zero-based [page], clamped to valid bounds. */
+    /**
+     * Navigates to the given zero-based [page], clamped to valid bounds. A document without pages has
+     * none, and stays at 0.
+     */
     fun goToPage(page: Int) {
         _state.update { current ->
             val doc = current.document ?: return@update current
-            current.copy(currentPage = page.coerceIn(0, doc.pageCount - 1))
+            current.copy(currentPage = page.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)))
         }
     }
 
