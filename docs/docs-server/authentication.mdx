@@ -55,7 +55,10 @@ loopback hosts) and are matched **exactly** — not by prefix or host. See
 Each OIDC provider needs `type: oidc`, a unique `name`, a `clientId`, either a `preset` or an explicit
 `discoveryUrl`, and a **required** `allowedEmailDomains`, plus a client secret in
 `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` (where `<NAME>` is the provider `name`, uppercased,
-non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET`).
+non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET`). Two providers
+whose names come out the same there, such as `uni-a` and `uni_a`, or `Google` and `google`, would
+share one secret, so the server refuses to start and names them both. Rename one of them, and change
+its redirect URI at the identity provider, since that holds the name too.
 
 | Preset          | `tenantId`                        | Notes                                              |
 |-----------------|-----------------------------------|----------------------------------------------------|

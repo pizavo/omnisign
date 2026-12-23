@@ -77,6 +77,13 @@ fun substituteEnvVars(text: String, resolve: (String) -> String? = System::geten
 	}
 
 /**
+ * Whether [text] holds anything but white space besides the `${NAME}` placeholders that
+ * [substituteEnvVars] would replace. One it leaves as it is, such as a name in lower case, counts as
+ * such text.
+ */
+internal fun holdsLiteralText(text: String): Boolean = ENV_VAR_PATTERN.replace(text, "").isNotBlank()
+
+/**
  * Recursively expand `${NAME}` placeholders in every string **value** of the parsed JSON/YAML
  * tree [node], leaving object keys, numbers, and booleans untouched.
  *

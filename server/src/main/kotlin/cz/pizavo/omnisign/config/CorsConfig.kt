@@ -36,11 +36,14 @@ package cz.pizavo.omnisign.config
  *     when the API is intentionally public, or for local development where the dev
  *     server's port shifts. With `http://` or `https://` in front of it, it is the same
  *     entry and allows any origin, with either scheme.
- *   - Bare host (`"example.com"`) — accept any scheme/port for that host.
- *   - Host:port (`"example.com:18443"`).
- *   - Full URL with scheme (`"https://example.com:18443"`). [allowedHosts] trims each
- *     entry and strips an `http://` or `https://` prefix, whatever its case, so all three
- *     forms are interchangeable.
+ *   - Bare host (`"example.com"`) — accept that host on the default port of each permitted
+ *     scheme: `https` alone with a `tls:` block or in reverse-proxy mode, `https` and `http`
+ *     otherwise. A front-end on any other port needs an entry that names the port.
+ *   - Host:port (`"example.com:18443"`) — accept that host on that port, under the same
+ *     schemes.
+ *   - Either of them with a scheme (`"https://example.com:18443"`). [allowedHosts] trims each
+ *     entry and strips an `http://` or `https://` prefix, whatever its case, so this is the
+ *     same entry as without it: the prefix does not limit the scheme.
  *
  *   Empty list and missing `cors:` block are both rejected at server startup
  *   ([validateCorsConfig]).

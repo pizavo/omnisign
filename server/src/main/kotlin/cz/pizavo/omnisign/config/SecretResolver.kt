@@ -31,7 +31,9 @@ private val logger = KotlinLogging.logger {}
  *   — required when `auth.enabled: true`, otherwise `null`. Sourced from
  *   `OMNISIGN_JWT_SECRET`.
  * @property tlsKeystorePassword Password protecting the TLS keystore — required when
- *   `tls:` is configured, otherwise `null`. Sourced from `OMNISIGN_TLS_KEYSTORE_PASSWORD`.
+ *   `tls:` is configured and the server terminates TLS itself, otherwise `null`: behind a
+ *   reverse proxy (`proxy.enabled: true`) the server never opens the keystore. Sourced from
+ *   `OMNISIGN_TLS_KEYSTORE_PASSWORD`.
  * @property tlsPrivateKeyPassword Password for the TLS private-key entry — falls back to
  *   [tlsKeystorePassword] when its dedicated env var is not set, matching the previous
  *   `TlsConfig.privateKeyPassword = keystorePassword` default. Sourced from
@@ -65,13 +67,16 @@ data class ServerSecrets(
 		 *
 		 * Rules:
 		 * - `OMNISIGN_JWT_SECRET` — required when `auth.enabled: true`.
-		 * - `OMNISIGN_TLS_KEYSTORE_PASSWORD` — required when `tls:` is configured.
+		 * - `OMNISIGN_TLS_KEYSTORE_PASSWORD` — required when `tls:` is configured, unless
+		 *   `proxy.enabled: true` leaves the block's keystore unused.
 		 * - `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD` — optional; falls back to the keystore
-		 *   password when absent (matching the previous YAML-side default).
+		 *   password when absent (matching the previous YAML-side default). Like that password,
+		 *   not read behind a proxy.
 		 * - `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` — required when
 		 *   `operations.signingKeystorePath` is set and SIGN is enabled.
 		 * - `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` — required for every configured OIDC
-		 *   provider, one per provider, when `auth.enabled: true`.
+		 *   provider, one per provider, when `auth.enabled: true`. Two providers whose names
+		 *   derive the same variable are refused, whatever it holds.
 		 * - `OMNISIGN_PROXY_PASSWORD` — required when `outboundProxy.username` is set, and
 		 *   refused when it is not, since the proxy would then never receive it.
 		 *
@@ -87,8 +92,9 @@ data class ServerSecrets(
 		 * @param environment Returns the value of a variable; the process environment by default.
 		 * @return Resolved [ServerSecrets] with every required secret populated.
 		 * @throws IllegalStateException when a required secret is set nowhere or is empty, or a
-		 *   secret is set in more than one place or kept in a file that is not a safe place for it, or
-		 *   the proxy password is set while `outboundProxy` names no username.
+		 *   secret is set in more than one place or kept in a file that is not a safe place for it, the
+		 *   proxy password is set while `outboundProxy` names no username, or two OIDC providers would
+		 *   read their client secret from the same variable.
 		 */
 		fun resolveFromEnv(
 			serverConfig: ServerConfig,
@@ -96,10 +102,11 @@ data class ServerSecrets(
 			environment: (String) -> String? = System::getenv,
 		): ServerSecrets {
 			val authEnabled = serverConfig.auth?.enabled == true
-			val tlsConfigured = serverConfig.tls != null
+			val terminatesTls = serverConfig.tls != null && serverConfig.proxy?.enabled != true
 			val oidcProviders = serverConfig.auth?.takeIf { it.enabled }?.providers
 				?.filterIsInstance<OidcProviderConfig>()
 				?: emptyList()
+			refuseSharedClientSecretEnvVars(oidcProviders)
 
 			val found = mutableListOf<SecretSource>()
 
@@ -127,11 +134,11 @@ data class ServerSecrets(
 
 			val jwtSecret = if (authEnabled) required(JWT_SECRET_ENV, "auth.enabled is true") else null
 
-			val tlsKeystorePassword = if (tlsConfigured) {
+			val tlsKeystorePassword = if (terminatesTls) {
 				required(TLS_KEYSTORE_PASSWORD_ENV, "tls: block is configured")
 			} else null
 
-			val tlsPrivateKeyPassword = if (tlsConfigured) {
+			val tlsPrivateKeyPassword = if (terminatesTls) {
 				optional(TLS_PRIVATE_KEY_PASSWORD_ENV) ?: tlsKeystorePassword
 			} else null
 
@@ -200,11 +207,32 @@ data class ServerSecrets(
  * `name: "google-workspace"` → `OMNISIGN_OIDC_GOOGLE_WORKSPACE_CLIENT_SECRET`;
  * `name: "eduid.cz"` → `OMNISIGN_OIDC_EDUID_CZ_CLIENT_SECRET`.
  *
- * The provider's name is already required to be unique across providers (it shapes
- * URL paths), so the derived env-var name is also unique.
+ * Different names can derive the same variable: `uni-a` and `uni_a` do, and so do `Google`
+ * and `google`. [ServerSecrets.resolveFromEnv] refuses such providers at startup
+ * ([refuseSharedClientSecretEnvVars]), so that none is given another's secret.
  *
  * @param providerName The provider's `name` field from `server.yml`.
  * @return The expected env var name carrying that provider's `client_secret`.
  */
 fun oidcClientSecretEnvVar(providerName: String): String =
 	"OMNISIGN_OIDC_${providerName.uppercase().replace(Regex("[^A-Z0-9]"), "_")}_CLIENT_SECRET"
+
+/**
+ * Refuse [providers] when two of them would read their client secret from the same variable, as
+ * [oidcClientSecretEnvVar] derives it from their names: each identity provider issues a secret of
+ * its own, so all but one of them would send a secret that is not theirs, and every login through
+ * them would fail at the token exchange.
+ *
+ * @param providers The OIDC providers whose client secrets are about to be read.
+ * @throws IllegalStateException naming the providers and the variable they share.
+ */
+private fun refuseSharedClientSecretEnvVars(providers: List<OidcProviderConfig>) {
+	providers.groupBy { oidcClientSecretEnvVar(it.name) }.forEach { (variable, sharing) ->
+		check(sharing.size == 1) {
+			"The OIDC providers ${sharing.joinToString(" and ") { "'${it.name}'" }} would read their client secret " +
+				"from the same variable, $variable, which is named after the provider in upper case with _ for every " +
+				"character other than A-Z and 0-9. Rename one of them in server.yml, and change its redirect URI at " +
+				"the identity provider, which holds the name too."
+		}
+	}
+}

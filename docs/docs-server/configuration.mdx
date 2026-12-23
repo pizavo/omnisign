@@ -54,14 +54,17 @@ variable to use instead, because a YAML file ends up in backups, logs, images, a
 Each secret `<NAME>` in the table below is read from the environment variable `<NAME>`, from the file
 that `<NAME>_FILE` names, or from the systemd credential `<NAME>` (see
 [Secrets in files](#secrets-in-files)). The one exception is `auth.oauthStateSecret`, which is a real
-YAML field that must carry a `${VAR}` reference rather than a literal.
+YAML field that should carry a `${VAR}` reference rather than a literal. A key written out there works
+too, but the server warns at every start, without repeating the key, that it stands in the file in
+clear text. When you move it out, set a newly generated key in the variable, since the old one stays
+in the backups of the file.
 
 | Environment variable                | Purpose                                                            |
 |-------------------------------------|--------------------------------------------------------------------|
 | `OMNISIGN_JWT_SECRET`               | HMAC signing secret for session JWTs (required when auth enabled; ≥64 bytes) |
 | `OMNISIGN_OAUTH_NONCE_SECRET`       | HMAC key with which the server signs the OAuth2 `state` parameter, so that the login callback accepts only a `state` this server issued. Required whenever OIDC providers are configured; ≥64 bytes. Referenced *from* YAML as `auth.oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"` |
-| `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET`| Per-OIDC-provider `client_secret` (`<NAME>` = provider `name`, uppercased, non-alphanumerics → `_`) |
-| `OMNISIGN_TLS_KEYSTORE_PASSWORD`    | TLS keystore password (required when `tls:` is set)                |
+| `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET`| Per-OIDC-provider `client_secret` (`<NAME>` = provider `name`, uppercased, non-alphanumerics → `_`; two providers must not [come out the same](authentication#oidc-providers)) |
+| `OMNISIGN_TLS_KEYSTORE_PASSWORD`    | TLS keystore password (required when `tls:` is set, except behind a [proxy](#tls)) |
 | `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD` | TLS private-key password (optional; falls back to the keystore password) |
 | `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`| File signing-keystore password (required when `operations.signingKeystorePath` is set with `SIGN` enabled) |
 | `OMNISIGN_PROXY_PASSWORD`           | Password of the [outbound proxy](#outboundproxy) (required when `outboundProxy.username` is set; startup fails when it is set without that username) |
@@ -216,8 +219,9 @@ no effect there: the proxy decides which versions clients may use. See
 [Security → TLS & HSTS](security#tls--hsts).
 
 When `proxy.enabled: true` the TLS **connector** is not created and the HTTPS-redirect plugin is
-skipped, but the block is not fully ignored: `tls.hsts` still emits `Strict-Transport-Security`, and
-`OMNISIGN_TLS_KEYSTORE_PASSWORD` is still **required** at startup merely because `tls:` is present. In
+skipped, so the server needs neither the keystore nor its two passwords, reads none of them, and logs
+at startup that the block is unused. Two of its keys still count there: `tls.hsts` still emits
+`Strict-Transport-Security`, and an `enabledProtocols` the server does not accept still stops it. In
 proxy mode, remove the `tls:` block rather than leaving it in place.
 
 ```yaml
@@ -237,8 +241,10 @@ tls:
 **Required.** `allowedOrigins` must be a non-empty list or `["*"]` — a missing block and an empty
 list are both rejected so "didn't configure", "allow all", and "deny all" can't collapse into one
 silent state. Entries may be bare host, `host:port`, or a full URL; the server trims each entry and
-drops an `http://` or `https://` prefix in any case, so `"https://*"` is the same entry as `"*"`. See
-[Security → CORS](security#cors).
+drops an `http://` or `https://` prefix in any case, so `"https://*"` is the same entry as `"*"`. An
+entry without a port allows only the default ones: 443 and, on a server with neither `tls:` nor
+`proxy.enabled: true`, 80. A frontend on another port needs an entry that names it, such as
+`"app.example.org:8443"`. See [Security → CORS](security#cors).
 
 ```yaml
 cors:

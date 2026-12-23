@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.isLoopbackHost
 import cz.pizavo.omnisign.config.timestampPasswordInClearWarnings
 import cz.pizavo.omnisign.config.unsatisfiableSigningTargets
+import cz.pizavo.omnisign.config.unusedTlsBlockNotice
 import cz.pizavo.omnisign.config.validateAuthConfig
 import cz.pizavo.omnisign.config.validateCorsConfig
 import cz.pizavo.omnisign.config.validateOperationsConfig
@@ -278,6 +279,8 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 					authConfig.providers.joinToString { it.name }
 		}
 	}
+
+	unusedTlsBlockNotice(serverConfig)?.let { notice -> logger.info { notice } }
 
 	logger.info { "Allowed operations: ${serverConfig.operations.allowed.joinToString { it.name }}" }
 

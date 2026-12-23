@@ -10,9 +10,12 @@ algorithms, signature level, OCSP/CRL timeouts, the TSA, the validation policy, 
 and named profiles. It is loaded **read-only** at startup; point [`server.yml`](configuration)'s
 `signingConfigFile` at it.
 
-A fully-commented template ships as **`signing.example.yml`** (in `server/src/main/resources/`).
+A fully-commented template ships as **`signing.example.yml`** (in `server/src/main/resources/`). Its
+two inline profiles, `fast` and `archival`, are samples that every client could select: rename, change
+or delete them before you deploy.
 
-- **YAML** is the primary format; a path ending in `.json` is parsed as JSON.
+- **YAML** is the primary format; a path ending in `.json` is parsed as JSON. A byte order mark at the
+  start of either, which some Windows tools write, is ignored.
 - **`${VAR}` substitution** — any value may reference an environment variable, expanded at load, so
   secrets live in the environment, not the file (the TSA password works this way). A referenced-but-
   unset variable fails startup. A name that starts with `OMNISIGN_` can also be set in a file, such
@@ -73,7 +76,9 @@ global:
     #   expirationDateOverrides: { SHA512: "2035-01-01", "RSA:1900": "2030-12-31" }
 
   # customPkcs11Libraries:              # only when the server signs with a PKCS#11 token
-  #   - { name: "vendor-token", path: "/usr/lib/vendor-pkcs11.so" }
+  #   - name: "vendor-token"
+  #     path: "/usr/lib/vendor-pkcs11.so"
+  #     protectedAuthenticationPath: false   # true when the PIN is entered on the reader's own keypad
   pkcs11ProbeTimeoutSeconds: 30
   trustedListRefreshIntervalHours: 4
 ```

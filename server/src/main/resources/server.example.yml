@@ -76,6 +76,7 @@ development: false
 #                                                with non-alphanumerics → `_`)
 #   OMNISIGN_OAUTH_NONCE_SECRET               — OAuth2 `state` signing key; the one secret that
 #                                                YAML references, in auth.oauthStateSecret below
+#                                                (written out there, the key loads with a warning)
 # On Linux and macOS, any secret — these, the TLS and signing keystore passwords below,
 # and an OMNISIGN_ name referenced as ${...} — may instead be kept in a file: set the
 # variable's name followed by _FILE to its path (OMNISIGN_JWT_SECRET_FILE=/run/secrets/jwt),
@@ -146,6 +147,7 @@ development: false
 #     # Per-provider client_secret env var: OMNISIGN_OIDC_<NAME>_CLIENT_SECRET, e.g.
 #     # name: "google"           → OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET
 #     # name: "google-workspace" → OMNISIGN_OIDC_GOOGLE_WORKSPACE_CLIENT_SECRET
+#     # Names that derive the same variable, such as "uni-a" and "uni_a", fail startup.
 #
 #     # ── Google ───────────────────────────────────────────────────────────────
 #     # client_secret env var: OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET
@@ -365,7 +367,8 @@ operations:
 # tokens, OIDC callback parameters, and refresh tokens to any on-path observer.
 #
 # Passwords are env-var ONLY (YAML attempts to set them fail startup with a targeted
-# error). Required when `tls:` is configured:
+# error). Required when `tls:` is configured, but not read with `proxy.enabled: true`, which
+# leaves the block unused:
 #   OMNISIGN_TLS_KEYSTORE_PASSWORD       — keystore password (required)
 #   OMNISIGN_TLS_PRIVATE_KEY_PASSWORD    — private-key password (optional; falls back to
 #                                          OMNISIGN_TLS_KEYSTORE_PASSWORD when unset)
@@ -400,7 +403,8 @@ operations:
 #
 # Entries may be bare host ("example.com"), host:port ("example.com:18443"), or full URL
 # ("https://example.com:18443") — each entry is trimmed and its http(s):// prefix, in any
-# case, is stripped, so "https://*" is the same entry as "*".
+# case, is stripped, so "https://*" is the same entry as "*". An entry without a port allows
+# only the default ones: 443 and, on a server with neither TLS nor proxy mode, 80.
 #
 # The defaults below cover the three common Compose / Wasm / JS local dev-server ports
 # so the local dev workflow works out of the box. Replace them with your production

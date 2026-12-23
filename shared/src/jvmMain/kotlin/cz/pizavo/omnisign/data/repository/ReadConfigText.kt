@@ -8,6 +8,7 @@ import kotlin.io.path.readText
  * editors, Windows PowerShell 5.1 and older Notepad among them, write at the start of a UTF-8 file.
  *
  * A JSON decoder refuses the mark, so every reader of the configuration file goes through here: a
- * reader that kept the mark would find no configuration in a file the others read and save.
+ * reader that kept the mark would find no configuration in a file the others read and save. The
+ * server reads `signing.yml`, or its JSON equivalent, and the profile files it names here too.
  */
-internal fun Path.readConfigText(): String = readText().removePrefix("\uFEFF")
+fun Path.readConfigText(): String = readText().removePrefix("\uFEFF")
