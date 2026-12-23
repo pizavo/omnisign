@@ -46,7 +46,7 @@ import org.koin.mp.KoinPlatform
  *  1. Touch [MuPdfShim.init] so the MuPDF WebAssembly module's top-level await
  *     resolves before any later sync `getPdfPageCount` / `rememberPdfPageBitmap`
  *     call from the file picker.
- *  2. Resolve the server base URL via [resolveServerBaseUrl], which reads an
+ *  2. Resolve the server base URL via [resolveWebRuntimeConfig], which reads an
  *     optional deploy-time `web-config.json` served next to the bundle and falls
  *     back to the build-time [BuildConfig.SERVER_URL] (empty by default, meaning
  *     "same origin"). The lookup is asynchronous, so the rest of the boot runs in
