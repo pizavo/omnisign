@@ -82,20 +82,21 @@ on your machine or on a shared server.
 | **Desktop** | [`composeApp`](composeApp/README.md) | Compose Multiplatform  | Graphical app for Linux, Windows, and macOS with PDF preview, signing, validation, and a settings UI.                    |
 | **Web**     | [`composeApp`](composeApp/README.md) | Compose for Web (Wasm) | Browser client for a deployed server — view, validate, sign, and timestamp with nothing to install; the server signs with its own certificate. |
 | **Server**  | [`server`](server/README.md)         | Ktor (Kotlin/JVM)      | HTTP API for institutional deployments — sign, validate, and archive from any client.                                    |
-| **CLI**     | [`cli`](cli/README.md)               | Kotlin/JVM             | Full-featured command line for scripting and power users. Ships as a fat JAR and native installers (MSI, DEB, RPM, PKG). |
+| **CLI**     | [`cli`](cli/README.md)               | Kotlin/JVM             | Full-featured command line for scripting and power users. Ships as a fat JAR and native installers (MSI, DEB, RPM, PKG, DMG). |
 
 ## Getting Started
 
 ### Desktop app
 
 The simplest way to use OmniSign. Download the installer for your operating system from the
-[**Releases**](https://github.com/pizavo/omnisign/releases) page and run it:
+[**Releases**](https://github.com/pizavo/omnisign/releases) page and run it, or unpack the portable
+archive, which installs nothing:
 
-| OS      | Installer                   |
-|---------|-----------------------------|
-| Windows | `.msi` or `.exe`            |
-| macOS   | `.dmg` or `.pkg`            |
-| Linux   | `.deb`, `.rpm`, or AppImage |
+| OS      | Installer        | Portable archive |
+|---------|------------------|------------------|
+| Windows | `.msi` or `.exe` | `.zip`           |
+| macOS   | `.dmg`           | `.tar.gz`        |
+| Linux   | `.deb` or `.rpm` | `.tar.gz`        |
 
 Then follow the [Desktop guide](https://pizavo.github.io/omnisign/desktop/) to sign, validate, and
 archive your documents.
@@ -117,8 +118,9 @@ Requires WebAssembly GC — Chrome/Edge 119+, Firefox 120+, or Safari 18.2+. See
 
 ### Command line
 
-The CLI ships as native installers (MSI, DEB, RPM, PKG) and a cross-platform fat JAR — ideal for
-scripting and automation with machine-readable JSON output. See the
+The CLI ships as native installers (MSI for Windows, DEB and RPM for Linux, PKG and DMG for macOS),
+portable archives for Windows and Linux, and a cross-platform fat JAR — ideal for scripting and
+automation with machine-readable JSON output. See the
 [CLI guide](https://pizavo.github.io/omnisign/cli/) and [`cli/README.md`](cli/README.md).
 
 ### Self-hosted server

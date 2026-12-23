@@ -127,7 +127,7 @@ Requires **JDK 25+**. All JVM tasks need `--enable-native-access=ALL-UNNAMED` (a
 ```powershell
 .\gradlew.bat :cli:shadowJar                          # CLI fat JAR → cli/build/libs/omnisign-*.jar
 .\gradlew.bat :cli:run --args="--help"                 # Run CLI directly
-.\gradlew.bat :cli:jpackage                            # Native installer for current OS (MSI/DEB/RPM/DMG)
+.\gradlew.bat :cli:jpackage                            # Native installer for current OS (MSI/DEB/RPM/DMG/PKG)
 .\gradlew.bat :composeApp:run                          # Desktop app (requires JBR 25)
 .\gradlew.bat :server:run                              # Ktor server
 .\gradlew.bat :composeApp:wasmJsBrowserDevelopmentRun  # Web (Wasm)

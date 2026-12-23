@@ -114,11 +114,15 @@ The Compose Desktop Gradle plugin packages the application into platform-native 
 
 ### Supported formats
 
-| OS      | Formats              |
-|---------|----------------------|
-| Windows | MSI, EXE             |
-| macOS   | DMG, PKG             |
-| Linux   | DEB, RPM, AppImage   |
+| OS      | Installers | In a release                      |
+|---------|------------|-----------------------------------|
+| Windows | MSI, EXE   | MSI, EXE and a portable `.zip`    |
+| macOS   | DMG, PKG   | DMG and a portable `.tar.gz`      |
+| Linux   | DEB, RPM   | DEB, RPM and a portable `.tar.gz` |
+
+On every OS the build also produces the app-image, a directory that holds the application with its
+Java runtime and runs without being installed. The portable archives of a release hold it. It is
+not a Linux `.AppImage` file.
 
 Individual formats can be built with dedicated tasks:
 
@@ -126,6 +130,7 @@ Individual formats can be built with dedicated tasks:
 .\gradlew.bat :composeApp:packageMsi
 .\gradlew.bat :composeApp:packageExe
 ./gradlew :composeApp:packageDmg
+./gradlew :composeApp:packagePkg
 ./gradlew :composeApp:packageDeb
 ./gradlew :composeApp:packageRpm
 ./gradlew :composeApp:packageAppImage
