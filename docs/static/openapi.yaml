@@ -419,8 +419,17 @@ paths:
       tags: [Timestamping]
       summary: Extend a signed PDF to a higher PAdES level
       description: |
-        Adds a document timestamp, extending the signature to `targetLevel`. Requires **TIMESTAMP**.
-        The TSA is always the server's configured one — clients cannot supply TSA credentials.
+        Extends the signatures of a PDF to `targetLevel`. Requires **TIMESTAMP**. What is added
+        depends on the target:
+
+        - `PADES_BASELINE_T` adds a document timestamp.
+        - `PADES_BASELINE_LT` embeds the revocation data. It adds a document timestamp first only
+          when a signature has no timestamp yet, as one made at `PADES_BASELINE_B` has none.
+        - `PADES_BASELINE_LTA` does what `PADES_BASELINE_LT` does and then adds an archival document
+          timestamp, on a document that already has one too, which renews it.
+
+        The TSA is always the server's configured one — clients cannot supply TSA credentials. Every
+        target needs it, `PADES_BASELINE_LT` included.
       operationId: timestampDocument
       requestBody:
         required: true
