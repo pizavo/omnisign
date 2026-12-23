@@ -15,6 +15,7 @@ import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.plugins.*
 import io.ktor.server.plugins.statuspages.*
+import io.ktor.server.request.*
 import io.ktor.server.response.*
 
 private val logger = KotlinLogging.logger {}
@@ -34,6 +35,14 @@ internal const val SERVER_KEYSTORE_MISSING =
 	"The server's signing keystore does not exist. The server's log says which file it is."
 
 /**
+ * The message a request is answered with whose URL holds a `%` that begins no escape, in place of
+ * Ktor's, whose words differ between the engines and may quote the URL: at `/auth/callback` the query
+ * holds an authorization code and a `state`.
+ */
+internal const val MALFORMED_URL =
+	"The URL of the request is not encoded correctly: each % in it has to be followed by two hexadecimal digits"
+
+/**
  * Install Ktor [StatusPages] plugin that maps domain [OperationError] subtypes and
  * common exceptions to structured JSON error responses with appropriate HTTP status codes.
  *
@@ -49,7 +58,9 @@ internal const val SERVER_KEYSTORE_MISSING =
  * handlers of their own, the catch-all [Throwable] handler would answer them with 500, for
  * instance a request to an upload route whose body is not `multipart/form-data`. A route that
  * finds a field of the request wrong answers it itself or throws [BadRequestException]: any other
- * exception, an [IllegalArgumentException] included, counts as a fault of the server.
+ * exception, an [IllegalArgumentException] included, counts as a fault of the server. So does a bare
+ * [URLDecodeException], which comes from text the server decodes itself, such as an identity
+ * provider's answer: Ktor wraps the one about the request's URL in a [BadRequestException].
  *
  * @param development When `true`, an answer with a 5xx status carries the reason of the fault in
  *   its `details` field, easing local debugging: the exception's message, or the details of the
@@ -153,11 +164,15 @@ fun Application.configureStatusPages(development: Boolean = false) {
 
 /**
  * Answer a request that Ktor rejected with [cause] with [status] and an [ApiError] carrying
- * [errorCode] and the cause's message, which Ktor itself would send as the response body.
+ * [errorCode] and the cause's message, which Ktor itself would send as the response body, or
+ * [MALFORMED_URL] when [status] is `400` and the request's URL cannot be decoded. That is read off the
+ * URL, since Ktor's exceptions about it have no type in common. The log gets one line with the same words.
  */
 private suspend fun ApplicationCall.respondRequestError(status: HttpStatusCode, errorCode: String, cause: Throwable) {
-	logger.warn { "$errorCode: ${cause.message}" }
-	respond(status, ApiError(error = errorCode, message = cause.message ?: status.description))
+	val malformedUrl = status == HttpStatusCode.BadRequest && runCatching { request.uri.decodeURLPart() }.isFailure
+	val message = if (malformedUrl) MALFORMED_URL else cause.message ?: status.description
+	logger.warn { "$errorCode: $message" }
+	respond(status, ApiError(error = errorCode, message = message))
 }
 
 /**

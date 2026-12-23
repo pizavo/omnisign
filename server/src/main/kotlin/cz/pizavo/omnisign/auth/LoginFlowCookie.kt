@@ -138,6 +138,7 @@ fun ApplicationResponse.clearLoginFlowCookie(state: String, secure: Boolean) {
  * @param secure The same value passed to [setLoginFlowCookie].
  * @return `false` when the cookie is absent or blank, a blank one being how a cleared cookie looks
  *   to a browser that has not yet dropped it.
+ * @throws io.ktor.server.plugins.BadRequestException when its value is not URL-encoded correctly.
  */
 fun ApplicationRequest.hasLoginFlowCookie(state: String, secure: Boolean): Boolean =
-    !cookies[loginFlowCookieName(state, secure)].isNullOrBlank()
+    !decodedCookie(loginFlowCookieName(state, secure)).isNullOrBlank()

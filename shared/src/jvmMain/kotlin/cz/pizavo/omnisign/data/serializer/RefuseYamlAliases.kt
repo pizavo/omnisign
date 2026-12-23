@@ -14,9 +14,13 @@ import tools.jackson.dataformat.yaml.YAMLParser
  * marks its value harmlessly and reads as before, and so does a document this mapper reads in another
  * format.
  *
+ * The message says where the alias stands and repeats neither it nor the key before it: a password that
+ * starts with `*` is an alias too when it is written without quotes, and what the parser takes for a key
+ * can be a part of a password, such as `b` in `{password: a,b: *c}`.
+ *
  * @param text The document to check.
  * @param source What [text] was read from, named at the start of the message.
- * @throws IllegalArgumentException naming the first alias, with its line and column.
+ * @throws YamlAliasException with the line and the column of the first alias.
  */
 fun ObjectMapper.refuseYamlAliases(text: String, source: String) {
 	createParser(text).use { parser ->
@@ -24,10 +28,10 @@ fun ObjectMapper.refuseYamlAliases(text: String, source: String) {
 		while (parser.nextToken() != null) {
 			if (parser.isCurrentAlias) {
 				val at = parser.currentTokenLocation()
-				throw IllegalArgumentException(
-					"$source uses the YAML alias *${parser.string} at line ${at.lineNr}, column ${at.columnNr}. " +
+				throw YamlAliasException(
+					"$source uses a YAML alias at line ${at.lineNr}, column ${at.columnNr}. " +
 						"Aliases, merge keys (<<: *name) among them, are not supported: write the value out " +
-						"wherever it is needed.",
+						"wherever it is needed. A value that is meant to start with * needs quotes around it.",
 				)
 			}
 		}

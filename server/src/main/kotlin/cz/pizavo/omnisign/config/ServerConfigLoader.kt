@@ -2,7 +2,6 @@ package cz.pizavo.omnisign.config
 
 import cz.pizavo.omnisign.data.serializer.SensitiveJacksonSerializer
 import cz.pizavo.omnisign.data.serializer.configYamlMapperBuilder
-import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.github.oshai.kotlinlogging.KotlinLogging
 import tools.jackson.databind.DeserializationFeature
@@ -47,8 +46,8 @@ private val logger = KotlinLogging.logger {}
  *
  * **Strict unknown-key parsing.** Jackson is configured with
  * [DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES] enabled so any YAML key that does
- * not map to a property on the corresponding model class causes startup to fail with
- * `UnrecognizedPropertyException` naming the offending key. The motivation is purely
+ * not map to a property on the corresponding model class causes startup to fail with an
+ * error saying where the key stands and which ones its block accepts. The motivation is purely
  * security: a silent ignore turns typos in security-critical keys into invisibly
  * disabled defenses — `auth: { enable: true }` (missing the trailing `d`) would parse
  * as "auth block present but `enabled` defaults to false" and leave every route open;
@@ -57,11 +56,15 @@ private val logger = KotlinLogging.logger {}
  * fail-open behavior.
  *
  * **No repeated keys.** [DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY] is enabled as well,
- * so a key given twice in one mapping fails the load, naming the key, where Jackson would
+ * so a key given twice in one mapping fails the load, naming both places, where Jackson would
  * otherwise keep the later value. YAML 1.2 forbids such a key, and keeping the later value is
  * fail-open in the same way as a typo: a second `auth:` block further down, meant to add
  * `allowedRedirectUris`, would replace the first block whole, and with it `enabled: true`. Every
  * load reads the document into a tree first, which is where the feature applies.
+ *
+ * **No value in an error.** A load that fails throws out of `main` into the server's log, so its
+ * message names the file and the place, and never a value, which may be a secret or have been read from
+ * one through a placeholder, nor an unknown key, which may be a part of one. [ConfigDocument] words it.
  *
  * @param env Returns the value a `${NAME}` placeholder stands for, or `null` when it is set nowhere.
  * @param processEnvironment Returns the value of a variable, from which `OMNISIGN_SERVER_CONFIG` is
@@ -102,8 +105,7 @@ class ServerConfigLoader(
 	 *
 	 * @param path Optional explicit path to the YAML file.
 	 * @return Parsed [ServerConfig], or a default instance when no config file is found.
-	 * @throws IllegalArgumentException when the file found holds no configuration, or a YAML alias,
-	 *   as [bind] tells.
+	 * @throws IllegalArgumentException when the file found cannot be used, as [bind] tells.
 	 */
 	fun load(path: String? = null): ServerConfig {
 		val file = resolveFile(path)
@@ -157,7 +159,7 @@ class ServerConfigLoader(
 	 *
 	 * @param yaml YAML content to parse.
 	 * @return Parsed [ServerConfig].
-	 * @throws IllegalArgumentException when [yaml] holds no configuration, as [bind] tells.
+	 * @throws IllegalArgumentException when [yaml] cannot be used, as [bind] tells.
 	 */
 	fun loadFromString(yaml: String): ServerConfig = bind(yaml, "The YAML document")
 
@@ -168,18 +170,18 @@ class ServerConfigLoader(
 	 * @param source What [yaml] was read from, named at the start of the message that refuses it.
 	 * @throws IllegalArgumentException when the document holds no configuration: it is empty, or
 	 *   holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no object at all;
-	 *   and when it holds a YAML alias, which [refuseYamlAliases] refuses.
+	 *   and when [ConfigDocument] cannot parse or bind it.
 	 */
 	private fun bind(yaml: String, source: String): ServerConfig {
-		mapper.refuseYamlAliases(yaml, source)
-		val tree = mapper.readTree(yaml)
+		val document = ConfigDocument(mapper, yaml, source)
+		val tree = document.readTree()
 		require(tree != null && !tree.isNull && !tree.isMissingNode) {
 			"$source holds no configuration: it is empty, or holds only comments, `---`, `~` or " +
 				"`null`. Write the server's configuration in it; server.example.yml shows one."
 		}
 		warnOfLiteralStateSecret(tree, source)
 		substituteTreeValues(tree, env)
-		return mapper.treeToValue(tree, ServerConfig::class.java)
+		return document.bind(tree, ServerConfig::class.java)
 	}
 
 	/**

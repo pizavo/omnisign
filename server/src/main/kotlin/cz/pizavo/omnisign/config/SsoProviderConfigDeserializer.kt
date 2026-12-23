@@ -23,20 +23,19 @@ class SsoProviderConfigDeserializer : ValueDeserializer<SsoProviderConfig>() {
      * Deserialize a JSON/YAML node into the appropriate [SsoProviderConfig] subtype
      * based on the `type` discriminator field.
      *
-     * @throws IllegalArgumentException when the `type` value is unknown or missing.
+     * @throws ConfigLoadException when the `type` value is unknown or missing. The message leaves the
+     *   value out, as every message about a value of the file does.
      */
     override fun deserialize(parser: JsonParser, context: DeserializationContext): SsoProviderConfig {
         val node: JsonNode = context.readTree(parser)
         val type = node.get("type")?.asString("")
-            ?: throw IllegalArgumentException("SSO provider config is missing the required 'type' field")
+            ?: throw ConfigLoadException("SSO provider config is missing the required 'type' field")
 
         val withoutType: JsonNode = (node as? ObjectNode)?.also { it.remove("type") } ?: node
 
         return when (type.lowercase()) {
             "oidc" -> context.readTreeAsValue(withoutType, OidcProviderConfig::class.java)
-            else -> throw IllegalArgumentException(
-                "Unknown SSO provider type '$type'. Supported values: oidc",
-            )
+            else -> throw ConfigLoadException("Unknown SSO provider type. Supported values: oidc")
         }
     }
 }

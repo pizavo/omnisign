@@ -29,7 +29,8 @@ or delete them before you deploy.
 - **Values must say what they mean**, under the [same rules as `server.yml`](configuration#resolution-order):
   a boolean key takes only `true` or `false`, a null for a number or boolean fails startup, and so do
   a second document in the file and an alias (`*name`), such as one that would share a
-  `timestampServer` block between profiles.
+  `timestampServer` block between profiles. The message names the file and the line, but repeats
+  neither the value nor an unknown key, since either can be part of a secret.
 
 ## `global`
 
@@ -87,6 +88,11 @@ A `timestampServer` with a `username` sends its password with every timestamp re
 authentication. Over a plain `http://` URL that password crosses the network in clear text, so the
 server logs a warning at startup for each such TSA, the global one and each profile's own, and then
 uses it all the same. Give the TSA's `https://` URL where it has one.
+
+Write the `password` as a `${VAR}` reference. One written out in this file or a profile file works too,
+but the server warns of each at every start, naming the file and the profile but not the password.
+When you move it out, change the password at the TSA as well, since the old one stays in the backups
+of the file.
 
 `timestampServer.hashAlgorithm` is the hash algorithm of the timestamp request, `SHA512` when left
 out. It is apart from the signature's: the TSA is sent only a hash of what it timestamps. A TSA that

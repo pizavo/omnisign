@@ -110,9 +110,10 @@ fun ApplicationResponse.clearRefreshCookie(secure: Boolean) {
  *
  * @return The token, or `null` when the cookie is absent or empty — the latter being how a
  *   cleared cookie looks to a browser that has not yet dropped it.
+ * @throws io.ktor.server.plugins.BadRequestException when its value is not URL-encoded correctly.
  */
 fun ApplicationRequest.refreshCookie(): String? =
-    cookies[REFRESH_TOKEN_COOKIE]?.takeIf { it.isNotBlank() }
+    decodedCookie(REFRESH_TOKEN_COOKIE)?.takeIf { it.isNotBlank() }
 
 /**
  * Convenience accessor for [refreshCookie] from a call.

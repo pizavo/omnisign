@@ -179,6 +179,9 @@ you have set is kept as it is, so add that repository to it if the server should
   its name, so the form fields and the headers of all parts may take at most 1 MiB together; more
   is answered with `413` and `FORM_FIELDS_TOO_LARGE`. A body that is not well-formed multipart, or
   that has a part header line longer than 8 KiB, is answered with `400` and `MALFORMED_MULTIPART`.
+- A request with a malformed `%` in its URL or in its refresh cookie is answered with `400` and
+  `BAD_REQUEST`. Neither the answer nor the log line about it repeats the URL or the cookie, since
+  they can hold an authorization code or a refresh token.
 - Validation, signing and timestamping run off the threads that answer requests, on at most as
   many documents at once as the server has processors. A document whose revocation or timestamp
   servers answer slowly can delay only the documents queued behind it, not the health check,

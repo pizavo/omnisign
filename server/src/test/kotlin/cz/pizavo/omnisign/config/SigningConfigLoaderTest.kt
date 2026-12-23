@@ -16,8 +16,6 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.exc.MismatchedInputException
-import tools.jackson.databind.exc.UnrecognizedPropertyException
 import java.io.File
 
 /**
@@ -139,15 +137,15 @@ global:
   defaultHashAlgorithm: SHA256
 bogusKey: true
 """)
-		val ex = shouldThrow<UnrecognizedPropertyException> { loader.load(file.absolutePath) }
-		ex.propertyName shouldBe "bogusKey"
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "holds an unknown key at line 4, column 1."
 	}
 
 	test("load rejects an excluded AppConfig field (activeProfile)") {
 		val dir = newDir()
 		val file = dir.put("signing.yml", "activeProfile: fast\n")
-		val ex = shouldThrow<UnrecognizedPropertyException> { loader.load(file.absolutePath) }
-		ex.propertyName shouldBe "activeProfile"
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "holds an unknown key at line 1, column 1."
 	}
 
 	test("load throws when the configured signing file is missing") {
@@ -308,7 +306,7 @@ profiles:
 		val message = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }.message
 
 		message.shouldNotBeNull()
-		message shouldContain "signingConfigFile '${file.absolutePath}' uses the YAML alias *tsa at line 8, column 24."
+		message shouldContain "signingConfigFile '${file.absolutePath}' uses a YAML alias at line 8, column 24."
 	}
 
 	test("load refuses a YAML alias in a profile file, naming that file") {
@@ -323,7 +321,7 @@ profiles:
 
 		message.shouldNotBeNull()
 		message shouldStartWith "Profile file '"
-		message shouldContain "archival.yml' uses the YAML alias *name at line 2, column 14."
+		message shouldContain "archival.yml' uses a YAML alias at line 2, column 14."
 	}
 
 	test("load reads a tilde TSA password as no password rather than the password ~") {
@@ -356,7 +354,7 @@ global:
   timestampServer:
     url: ~
 """)
-		shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
+		shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
 	}
 
 	test("load refuses a null timeout instead of reading it as zero") {
@@ -365,7 +363,7 @@ global:
   ocsp:
     timeout: ~
 """)
-		shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
+		shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
 	}
 
 	test("load refuses a null among the disabled algorithms") {
@@ -373,7 +371,7 @@ global:
 global:
   disabledHashAlgorithms: [SHA256, ~]
 """)
-		shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
+		shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
 	}
 
 	test("load refuses a second YAML document instead of ignoring it") {
@@ -382,12 +380,12 @@ global: {}
 ---
 profiles: {}
 """)
-		shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
+		shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
 	}
 
 	test("load refuses content after a JSON document instead of ignoring it") {
 		val file = newDir().put("signing.json", "{}{}")
-		shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
+		shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
 	}
 
 	test("load refuses a block given twice instead of letting the second replace the first") {
@@ -397,14 +395,16 @@ global:
 global:
   defaultHashAlgorithm: SHA512
 """)
-		val ex = shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
-		ex.message.shouldNotBeNull() shouldContain "\"global\""
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "a key twice in one block, at line 2, column 1 and at " +
+			"line 4, column 1."
 	}
 
 	test("load refuses a key given twice in a JSON signing file") {
 		val file = newDir().put("signing.json", """{"global": {"defaultHashAlgorithm": "SHA256", "defaultHashAlgorithm": "SHA512"}}""")
-		val ex = shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
-		ex.message.shouldNotBeNull() shouldContain "\"defaultHashAlgorithm\""
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "a key twice in one block, at line 1, column 13 and at " +
+			"line 1, column 47."
 	}
 
 	test("load refuses a key given twice in a profile file found in a directory") {
@@ -415,8 +415,8 @@ profiles:
   directories:
     - p
 """)
-		val ex = shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
-		ex.message.shouldNotBeNull() shouldContain "\"hashAlgorithm\""
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "a key twice in one block, at line "
 	}
 
 	test("load refuses a global algorithm date that is not in the form YYYY-MM-DD, naming the field") {
@@ -489,8 +489,8 @@ profiles:
   files:
     - p/a.json
 """)
-		val ex = shouldThrow<MismatchedInputException> { loader.load(file.absolutePath) }
-		ex.message.shouldNotBeNull() shouldContain "\"hashAlgorithm\""
+		val ex = shouldThrow<ConfigLoadException> { loader.load(file.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "a key twice in one block, at line "
 	}
 
 	test("neither mapper writes a TSA password back out") {
