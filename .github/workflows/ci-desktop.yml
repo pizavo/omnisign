@@ -197,8 +197,8 @@ jobs:
             Invoke-Installer msiexec @('/i', "`"$msi`"") "install-$version" $expected
           }
           function Get-ProductCode($version) {
-            $apps = @(Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* |
-              Where-Object DisplayName -eq OmniSign)
+            $keys = 'HKCU:', 'HKLM:' | ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+            $apps = @(Get-ItemProperty $keys -ErrorAction Ignore | Where-Object DisplayName -eq OmniSign)
             if ($apps.Count -ne 1 -or $apps[0].DisplayVersion -ne $version) {
               throw "expected only OmniSign $version to be installed, found '$($apps.DisplayVersion -join ', ')'"
             }
