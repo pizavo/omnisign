@@ -411,11 +411,7 @@ class TimestampViewModel(
 					ifRight = { result ->
 						val isRefresh = targetLevel == SignatureLevel.PADES_BASELINE_LT &&
 							documentAlreadyContainsLtData
-						holdExtension(
-							result = result,
-							addToRenewalJob = ready.addToRenewalJob,
-							isArchival = ready.timestampType == TimestampType.ARCHIVAL_TIMESTAMP,
-						)
+						holdExtension(result = result, addToRenewalJob = ready.addToRenewalJob)
 						_state.value = when {
 							result.revocationDataMissing -> TimestampDialogState.RevocationWarning(
 								warnings = result.annotatedWarnings,
@@ -488,7 +484,7 @@ class TimestampViewModel(
 						)
 					},
 					ifRight = { result ->
-						holdAndAwaitSave(result = result, addToRenewalJob = addToRenewalJob, isArchival = false)
+						holdAndAwaitSave(result = result, addToRenewalJob = addToRenewalJob)
 					},
 				)
 			}
@@ -500,13 +496,11 @@ class TimestampViewModel(
 	 * [TimestampDialogState.AwaitingSave] so the UI can prompt for a save location. Used by the paths
 	 * that produce output the user should save without further questions.
 	 *
-	 * @param addToRenewalJob Whether the user opted the output into a renewal job.
-	 * @param isArchival Whether this is an archival (B-LTA) extension, which the B-T fallback is not.
-	 *   It does not gate the renewal offer: a B-T output still owes its B-LT step, so the fallback
-	 *   passes on the choice the user made on the form.
+	 * @param addToRenewalJob Whether the user opted the output into a renewal job. The B-T fallback
+	 *   passes on the choice the user made on the form, since a B-T output still owes its B-LT step.
 	 */
-	private fun holdAndAwaitSave(result: ArchivingResult, addToRenewalJob: Boolean, isArchival: Boolean) {
-		holdExtension(result, addToRenewalJob, isArchival)
+	private fun holdAndAwaitSave(result: ArchivingResult, addToRenewalJob: Boolean) {
+		holdExtension(result, addToRenewalJob)
 		_state.value = awaitingSaveState()
 	}
 
@@ -515,15 +509,13 @@ class TimestampViewModel(
 	 * next, so a caller can interpose a confirmation step before the save prompt.
 	 *
 	 * @param addToRenewalJob Whether the user opted the output into a renewal job.
-	 * @param isArchival Whether this is an archival (B-LTA) extension.
 	 */
-	private fun holdExtension(result: ArchivingResult, addToRenewalJob: Boolean, isArchival: Boolean) {
+	private fun holdExtension(result: ArchivingResult, addToRenewalJob: Boolean) {
 		pendingExtension = PendingExtension(
 			outputBytes = result.outputBytes,
 			newLevel = result.newSignatureLevel,
 			annotatedWarnings = result.annotatedWarnings,
 			addToRenewalJob = addToRenewalJob,
-			isArchival = isArchival,
 			pageCount = dialogDocument?.pageCount ?: 1,
 		)
 	}
@@ -705,9 +697,6 @@ class TimestampViewModel(
 	 * the steps and discarded on [abortAfterRevocationWarning] or a [SaveOutcome.Cancelled] save, so
 	 * a cancelled flow writes nothing.
 	 *
-	 * @property isArchival Whether the extension is archival (B-LTA). Kept for the offer's wording,
-	 *   not to gate it: an output that stops short of B-LTA still owes a step, on a deadline that
-	 *   cannot be recovered once missed, so it needs watching at least as much as a sealed one.
 	 * @property pageCount Source-document page count, reused for the web [extendedDocument] reload.
 	 */
 	private class PendingExtension(
@@ -715,7 +704,6 @@ class TimestampViewModel(
 		val newLevel: String,
 		val annotatedWarnings: List<AnnotatedWarning>,
 		val addToRenewalJob: Boolean,
-		val isArchival: Boolean,
 		val pageCount: Int,
 	)
 
