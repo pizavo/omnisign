@@ -16,7 +16,12 @@
 	<string name="scheduler_no_jobs_hint">Nie sú nakonfigurované žiadne úlohy obnovy – plánovač sa pri uložení odinštaluje.</string>
 	<string name="scheduler_no_auto_detect_hint">Cestu k spustiteľnému súboru sa nepodarilo zistiť automaticky. Zadajte ju manuálne, aby bolo možné nainštalovať plánovač.</string>
 	<string name="scheduler_last_success">Posledné úspešné spustenie: %1$s</string>
+	<string name="scheduler_last_success_never">zatiaľ žiadne</string>
 	<string name="scheduler_last_run">Posledné spustenie: %1$s – %2$s (skontrolované %3$s, obnovené %4$s, chyby %5$s)</string>
+	<string name="scheduler_outcome_success">úspešné</string>
+	<string name="scheduler_outcome_completed_with_errors">dokončené s chybami</string>
+	<string name="scheduler_outcome_failed">neúspešné</string>
+	<string name="scheduler_outcome_interrupted">prerušené</string>
 	<string name="scheduler_no_run_finished">Posledné spustenie: zatiaľ žiadne neskončilo</string>
 	<string name="scheduler_run_in_progress">Obnova prebieha od %1$s.</string>
 	<string name="scheduler_run_interrupted">Spustenie z %1$s nikdy neskončilo – bolo prerušené, najskôr reštartom alebo vypnutím.</string>

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.layout
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,8 +13,9 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
-import cz.pizavo.omnisign.domain.model.result.label
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
+import cz.pizavo.omnisign.ui.platform.formattedDateTime
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
@@ -22,8 +24,10 @@ import omnisign.composeapp.generated.resources.label_log_file_optional
 import omnisign.composeapp.generated.resources.scheduler_log_file_placeholder_windows
 import omnisign.composeapp.generated.resources.scheduler_needs_lingering
 import omnisign.composeapp.generated.resources.scheduler_no_run_finished
+import omnisign.composeapp.generated.resources.scheduler_outcome_interrupted
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
 import org.jetbrains.compose.resources.getString
+import java.util.Locale
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
 import kotlin.time.Instant
@@ -31,8 +35,8 @@ import kotlin.time.Instant
 /**
  * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
  * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
- * the user is logged out is called out; and the marker the first run saves before any run has finished never shows
- * as an interrupted last run.
+ * the user is logged out is called out; the marker the first run saves before any run has finished never shows
+ * as an interrupted last run; and the last run's outcome and a missing last success read in the language of the UI.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -78,6 +82,7 @@ class SchedulerSectionTest : FunSpec({
 
 	test("the marker the first run saves before any run has finished reads as no run yet, not as an interrupted one") {
 		val noRun = getString(Res.string.scheduler_no_run_finished)
+		val interrupted = getString(Res.string.scheduler_outcome_interrupted)
 		val started = Instant.parse("2026-12-17T02:00:00Z")
 		val marker = RenewalRunRecord(
 			lastRunAt = started,
@@ -99,12 +104,13 @@ class SchedulerSectionTest : FunSpec({
 				}
 			}
 			onNodeWithText(noRun).assertExists()
-			onNodeWithText(RenewalRunOutcome.INTERRUPTED.label, substring = true).assertDoesNotExist()
+			onNodeWithText(interrupted, substring = true).assertDoesNotExist()
 		}
 	}
 
 	test("a run the next run found killed reads as the last run, interrupted") {
 		val noRun = getString(Res.string.scheduler_no_run_finished)
+		val interrupted = getString(Res.string.scheduler_outcome_interrupted)
 		val started = Instant.parse("2026-12-16T02:00:00Z")
 		val dead = RenewalRunRecord(
 			lastRunAt = started,
@@ -128,8 +134,93 @@ class SchedulerSectionTest : FunSpec({
 				}
 			}
 			onNodeWithText(noRun).assertDoesNotExist()
-			onNodeWithText("— ${RenewalRunOutcome.INTERRUPTED.label} (", substring = true).assertExists()
+			onNodeWithText("— $interrupted (", substring = true).assertExists()
 		}
+	}
+
+	/**
+	 * Show the section under the UI language [tag] with each of [sentences]' outcomes as the last run's, one that
+	 * has had no success before it, and check that the status reads as the sentence given for the outcome, called
+	 * with the run's date as the UI writes it, and that it says [neverSucceeded]. The JVM's default locale, which
+	 * the desktop's [LocalAppLocale] sets, is restored afterwards.
+	 */
+	fun checkStatusIn(tag: String, neverSucceeded: String, sentences: Map<RenewalRunOutcome, (String) -> String>) {
+		val finished = Instant.parse("2026-12-17T02:00:00Z")
+		val locale = Locale.getDefault()
+		try {
+			sentences.forEach { (outcome, sentence) ->
+				var date = ""
+				runComposeUiTest {
+					setContent {
+						CompositionLocalProvider(LocalAppLocale provides tag) {
+							date = finished.formattedDateTime()
+							Column {
+								SchedulerSection(
+									state = GlobalConfigEditState(
+										schedulerInstalled = true,
+										renewalRunRecord = RenewalRunRecord(
+											lastRunAt = finished,
+											outcome = outcome,
+											checked = 5,
+											renewed = 1,
+											errors = 1,
+											consecutiveInterruptions = 1,
+										),
+									),
+									onFieldChange = {},
+								)
+							}
+						}
+					}
+					onNodeWithText(sentence(date)).assertExists()
+					onNodeWithText(neverSucceeded).assertExists()
+				}
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+	}
+
+	test("the last run's outcome and a missing last success read in the language of the UI") {
+		checkStatusIn(
+			"en",
+			"Last successful run: never",
+			mapOf(
+				RenewalRunOutcome.SUCCESS to { "Last run: $it — success (checked 5, renewed 1, errors 1)" },
+				RenewalRunOutcome.COMPLETED_WITH_ERRORS to
+						{ "Last run: $it — completed with errors (checked 5, renewed 1, errors 1)" },
+				RenewalRunOutcome.FAILED to { "Last run: $it — failed (checked 5, renewed 1, errors 1)" },
+				RenewalRunOutcome.INTERRUPTED to { "Last run: $it — interrupted (checked 5, renewed 1, errors 1)" },
+			),
+		)
+		checkStatusIn(
+			"cs",
+			"Poslední úspěšné spuštění: zatím žádné",
+			mapOf(
+				RenewalRunOutcome.SUCCESS to
+						{ "Poslední spuštění: $it – úspěšné (zkontrolováno 5, obnoveno 1, chyby 1)" },
+				RenewalRunOutcome.COMPLETED_WITH_ERRORS to
+						{ "Poslední spuštění: $it – dokončené s chybami (zkontrolováno 5, obnoveno 1, chyby 1)" },
+				RenewalRunOutcome.FAILED to
+						{ "Poslední spuštění: $it – neúspěšné (zkontrolováno 5, obnoveno 1, chyby 1)" },
+				RenewalRunOutcome.INTERRUPTED to
+						{ "Poslední spuštění: $it – přerušené (zkontrolováno 5, obnoveno 1, chyby 1)" },
+			),
+		)
+		checkStatusIn(
+			"sk",
+			"Posledné úspešné spustenie: zatiaľ žiadne",
+			mapOf(
+				RenewalRunOutcome.SUCCESS to
+						{ "Posledné spustenie: $it – úspešné (skontrolované 5, obnovené 1, chyby 1)" },
+				RenewalRunOutcome.COMPLETED_WITH_ERRORS to
+						{ "Posledné spustenie: $it – dokončené s chybami (skontrolované 5, obnovené 1, chyby 1)" },
+				RenewalRunOutcome.FAILED to
+						{ "Posledné spustenie: $it – neúspešné (skontrolované 5, obnovené 1, chyby 1)" },
+				RenewalRunOutcome.INTERRUPTED to
+						{ "Posledné spustenie: $it – prerušené (skontrolované 5, obnovené 1, chyby 1)" },
+			),
+		)
 	}
 
 	test("the log file's example is a path the field accepts, the one for Windows written with backslashes") {

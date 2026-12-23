@@ -9,7 +9,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import cz.pizavo.omnisign.domain.model.result.label
+import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
@@ -94,7 +94,8 @@ fun SchedulerSection(
 			Text(
 				text = stringResource(
 					Res.string.scheduler_last_success,
-					record.lastSuccessAt?.formattedDateTime() ?: "never",
+					record.lastSuccessAt?.formattedDateTime()
+						?: stringResource(Res.string.scheduler_last_success_never),
 				),
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.textSecondary,
@@ -105,7 +106,7 @@ fun SchedulerSection(
 					stringResource(
 						Res.string.scheduler_last_run,
 						record.lastRunAt.formattedDateTime(),
-						record.outcome.label,
+						renewalRunOutcomeText(record.outcome),
 						record.checked,
 						record.renewed,
 						record.errors,
@@ -381,6 +382,20 @@ fun SchedulerSection(
 		)
 	}
 }
+
+/**
+ * How the sentence on the last renewal run words [outcome] in the UI language: the string stands inside
+ * `scheduler_last_run`, so its translations agree with that sentence.
+ */
+@Composable
+internal fun renewalRunOutcomeText(outcome: RenewalRunOutcome): String = stringResource(
+	when (outcome) {
+		RenewalRunOutcome.SUCCESS -> Res.string.scheduler_outcome_success
+		RenewalRunOutcome.COMPLETED_WITH_ERRORS -> Res.string.scheduler_outcome_completed_with_errors
+		RenewalRunOutcome.FAILED -> Res.string.scheduler_outcome_failed
+		RenewalRunOutcome.INTERRUPTED -> Res.string.scheduler_outcome_interrupted
+	}
+)
 
 /**
  * The example shown in the empty scheduler log file field, a path the field accepts on this platform:
