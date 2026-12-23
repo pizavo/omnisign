@@ -415,6 +415,12 @@ enum class MessageKey {
 	/** No TL builder draft with the requested name exists (arg: name). */
 	CONFIG_DRAFT_NOT_FOUND,
 
+	/** A draft could not be compiled into a trusted list (args: list name, what stopped it). */
+	CONFIG_TRUSTED_LIST_COMPILE_FAILED,
+
+	/** A compiled trusted list could not be written (args: list name, file path, what stopped it). */
+	CONFIG_TRUSTED_LIST_WRITE_FAILED,
+
 	/** No renewal job with the requested name exists (arg: name). */
 	CONFIG_RENEWAL_JOB_NOT_FOUND,
 

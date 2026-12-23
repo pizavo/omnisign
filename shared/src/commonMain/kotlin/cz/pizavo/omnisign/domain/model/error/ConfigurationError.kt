@@ -347,6 +347,20 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun draftNotFound(name: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_DRAFT_NOT_FOUND, name))
 
+		/** The draft of the trusted list [name] could not be compiled, for the [reason] the failure gives. */
+		fun trustedListCompileFailed(name: String, reason: String, cause: Throwable? = null): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(MessageKey.CONFIG_TRUSTED_LIST_COMPILE_FAILED, name, reason),
+				cause = cause,
+			)
+
+		/** The compiled trusted list [name] could not be written to [path], for the [reason] the failure gives. */
+		fun trustedListWriteFailed(name: String, path: String, reason: String, cause: Throwable? = null): SaveFailed =
+			SaveFailed(
+				LocalizableText.of(MessageKey.CONFIG_TRUSTED_LIST_WRITE_FAILED, name, path, reason),
+				cause = cause,
+			)
+
 		/** No renewal job named [name] exists. */
 		fun renewalJobNotFound(name: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_RENEWAL_JOB_NOT_FOUND, name))

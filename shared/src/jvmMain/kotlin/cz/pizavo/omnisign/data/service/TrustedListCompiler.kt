@@ -131,6 +131,9 @@ class TrustedListCompiler {
     /**
      * Compile [draft], and return the XML with [draft] as it says ([withStatusStarts]). Every certificate
      * file is read once, so that the list holds the certificate of the very service it states a start for.
+     *
+     * @throws IllegalStateException when the draft is incomplete ([requireCompilable]).
+     * @throws TrustedListCompilationException when a complete draft cannot be compiled.
      */
     private fun compileDated(draft: CustomTrustedListDraft): Pair<String, CustomTrustedListDraft> {
         requireCompilable(draft)
@@ -142,7 +145,7 @@ class TrustedListCompiler {
             val dated = draft.withStatusStarts(Clock.System.now()) { identityOf(certificates.getValue(it)) }
             TrustedListFacade.newFacade().marshall(buildTrustStatusList(dated, certificates)) to dated
         } catch (e: Exception) {
-            throw IllegalStateException("Failed to compile trusted list '${draft.name}': ${e.message}", e)
+            throw TrustedListCompilationException(draft.name, e)
         }
     }
 

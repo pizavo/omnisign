@@ -141,6 +141,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.CONFIG_TSP_NOT_FOUND to Res.string.err_config_tsp_not_found,
 	MessageKey.CONFIG_SERVICE_NOT_FOUND to Res.string.err_config_service_not_found,
 	MessageKey.CONFIG_DRAFT_NOT_FOUND to Res.string.err_config_draft_not_found,
+	MessageKey.CONFIG_TRUSTED_LIST_COMPILE_FAILED to Res.string.err_config_trusted_list_compile_failed,
+	MessageKey.CONFIG_TRUSTED_LIST_WRITE_FAILED to Res.string.err_config_trusted_list_write_failed,
 	MessageKey.CONFIG_RENEWAL_JOB_NOT_FOUND to Res.string.err_config_renewal_job_not_found,
 	MessageKey.CONFIG_RENEWAL_JOB_NAME_BLANK to Res.string.err_config_renewal_job_name_blank,
 	MessageKey.CONFIG_RENEWAL_JOB_BUFFER_DAYS_INVALID to Res.string.err_config_renewal_job_buffer_days_invalid,

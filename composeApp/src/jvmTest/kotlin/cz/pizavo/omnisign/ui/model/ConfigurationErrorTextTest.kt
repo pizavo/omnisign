@@ -14,9 +14,10 @@ import io.kotest.matchers.shouldBe
 import java.util.Locale
 
 /**
- * Verifies that the desktop and web apps word the errors about an algorithm the configuration disables, and about a
- * signature level that needs a timestamp, in Czech and Slovak, with the names of the configuration layers in the form
- * the sentence needs, and in English as the CLI and the server do.
+ * Verifies that the desktop and web apps word the errors about an algorithm the configuration disables, about a
+ * signature level that needs a timestamp, and about a trusted list that could not be compiled or written, in Czech and
+ * Slovak, with the names of the configuration layers in the form the sentence needs, and in English as the CLI and the
+ * server do.
  */
 @OptIn(ExperimentalTestApi::class)
 class ConfigurationErrorTextTest : FunSpec({
@@ -34,6 +35,8 @@ class ConfigurationErrorTextTest : FunSpec({
 		SigningError.levelNeedsTimestamp("PADES_BASELINE_LT").text,
 		selectedInProfile,
 		selectedInOperation,
+		ConfigurationError.trustedListCompileFailed("Corp", "absent.der").text,
+		ConfigurationError.trustedListWriteFailed("Corp", "/srv/corp.xml", "Read-only file system").text,
 	)
 
 	/** Do [block] and restore the JVM's default locale, which the desktop's [LocalAppLocale] sets, afterwards. */
@@ -71,6 +74,8 @@ class ConfigurationErrorTextTest : FunSpec({
 				"Hašovací algoritmus SHA384 je vybrán v profilu, ale zakázán v globálním nastavení a v profilu",
 				"Šifrovací algoritmus ECDSA je vybrán v nastavení této operace, ale zakázán v globálním nastavení " +
 					"a v profilu a v nastavení této operace",
+				"Důvěryhodný seznam 'Corp' se nepodařilo sestavit: absent.der",
+				"Důvěryhodný seznam 'Corp' se nepodařilo zapsat do souboru /srv/corp.xml: Read-only file system",
 			)
 		}
 	}
@@ -86,6 +91,8 @@ class ConfigurationErrorTextTest : FunSpec({
 				"Hašovací algoritmus SHA384 je vybraný v profile, ale zakázaný v globálnych nastaveniach a v profile",
 				"Šifrovací algoritmus ECDSA je vybraný v nastaveniach tejto operácie, ale zakázaný v globálnych " +
 					"nastaveniach a v profile a v nastaveniach tejto operácie",
+				"Dôveryhodný zoznam 'Corp' sa nepodarilo zostaviť: absent.der",
+				"Dôveryhodný zoznam 'Corp' sa nepodarilo zapísať do súboru /srv/corp.xml: Read-only file system",
 			)
 		}
 	}

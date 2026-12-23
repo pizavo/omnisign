@@ -315,6 +315,10 @@ internal object EnglishMessages {
 			"No service named '%1\$s' in TSP '%2\$s'"
 		MessageKey.CONFIG_DRAFT_NOT_FOUND ->
 			"No TL draft named '%1\$s' found"
+		MessageKey.CONFIG_TRUSTED_LIST_COMPILE_FAILED ->
+			"Failed to compile trusted list '%1\$s': %2\$s"
+		MessageKey.CONFIG_TRUSTED_LIST_WRITE_FAILED ->
+			"Failed to write trusted list '%1\$s' to %2\$s: %3\$s"
 		MessageKey.CONFIG_RENEWAL_JOB_NOT_FOUND ->
 			"Renewal job '%1\$s' does not exist"
 		MessageKey.CONFIG_RENEWAL_JOB_NAME_BLANK ->

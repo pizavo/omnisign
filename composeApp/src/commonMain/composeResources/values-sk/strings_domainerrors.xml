@@ -128,6 +128,8 @@
 	<string name="err_config_tsp_not_found">Žiadny TSP s názvom '%1$s' v koncepte '%2$s'</string>
 	<string name="err_config_service_not_found">Žiadna služba s názvom '%1$s' v TSP '%2$s'</string>
 	<string name="err_config_draft_not_found">Nenašiel sa žiadny koncept TL s názvom '%1$s'</string>
+	<string name="err_config_trusted_list_compile_failed">Dôveryhodný zoznam '%1$s' sa nepodarilo zostaviť: %2$s</string>
+	<string name="err_config_trusted_list_write_failed">Dôveryhodný zoznam '%1$s' sa nepodarilo zapísať do súboru %2$s: %3$s</string>
 	<string name="err_config_renewal_job_not_found">Úloha obnovy '%1$s' neexistuje</string>
 	<string name="err_config_renewal_job_name_blank">Úloha obnovy potrebuje názov</string>
 	<string name="err_config_renewal_job_buffer_days_invalid">Úloha obnovy '%1$s' potrebuje aspoň 1 deň rezervy, nie %2$s</string>
