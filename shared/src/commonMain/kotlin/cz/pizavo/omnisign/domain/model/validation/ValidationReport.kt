@@ -14,9 +14,12 @@ import kotlin.time.Instant
  * @property signatures Per-signature validation results.
  * @property timestamps Document-level timestamp validation results not associated with a specific signature.
  * @property notices What limits the report as a whole, shown at its top: that the trust store could not be
- *   read, so that the trusted certificates it holds were not used. Each is an OmniSign-authored
- *   [LocalizableText.Keyed].
- * @property tlWarnings User-readable notices about trusted list loading issues encountered during validation.
+ *   read, so that the trusted certificates it holds were not used, and what DSS warns of without naming a
+ *   signature or timestamp of the document or a certificate of one, such as revocation data it could not
+ *   retrieve for another certificate. Each is an OmniSign-authored [LocalizableText.Keyed], or DSS's own
+ *   text as a [LocalizableText.Literal] where OmniSign has none for it.
+ * @property tlWarnings User-readable notices about trusted list loading issues encountered during validation,
+ *   and about nothing else.
  * @property rawReports Pre-marshaled DSS report XML strings keyed by [RawReportFormat].
  *   Populated on every platform for the formats the caller requested via
  *   [cz.pizavo.omnisign.domain.model.parameters.ValidationParameters.rawReportFormats]:
@@ -34,14 +37,12 @@ data class ValidationReport(
     val signatures: List<SignatureValidationResult>,
     val timestamps: List<TimestampValidationResult> = emptyList(),
     /**
-     * User-readable notices about trusted list loading issues encountered during validation, plus
-     * any revocation-coverage warnings DSS raised without naming a signature or timestamp of the
-     * document. A non-empty list means one or more member-state trusted lists could not be refreshed
-     * (which may affect qualification assessment but does not by itself invalidate a signature), the
-     * EU LOTL could not be downloaded and that left a signature or timestamp INDETERMINATE for want
-     * of a trust anchor, or a revocation-coverage gap could not be attributed to a specific chain.
-     * Each entry is a [LocalizableText] — OmniSign-authored notices as [LocalizableText.Keyed],
-     * propagated text as [LocalizableText.Literal].
+     * User-readable notices about trusted list loading issues encountered during validation. A
+     * non-empty list means one or more trusted lists could not be used or refreshed (which may affect
+     * qualification assessment but does not by itself invalidate a signature), or the EU LOTL could
+     * not be downloaded and that left a signature or timestamp INDETERMINATE for want of a trust
+     * anchor. Each entry is a [LocalizableText] — OmniSign-authored notices as
+     * [LocalizableText.Keyed], propagated text as [LocalizableText.Literal].
      */
     val tlWarnings: List<LocalizableText> = emptyList(),
     val rawReports: Map<RawReportFormat, String> = emptyMap(),

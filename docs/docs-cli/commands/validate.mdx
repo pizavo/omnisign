@@ -174,10 +174,12 @@ carries it, as `signatureId` and `timestampId`.
 
 ### Notices
 
-When the [trust store](../configuration/trust) could not be read, a line starting with `⚠` right
-below the report's header says so: the validation went on without the certificates the store holds, so
-a signature or timestamp that relies on one of them is not trusted. Repair the store, and validate the
-document again.
+Lines starting with `⚠` right below the report's header say what limits the report as a whole. When
+the [trust store](../configuration/trust) could not be read, one says so: the validation went on
+without the certificates the store holds, so a signature or timestamp that relies on one of them is
+not trusted. Repair the store, and validate the document again. A warning that concerns no signature
+or timestamp of the document, such as one about revocation data missing for a certificate outside
+their chains, is printed there too.
 
 ### Trusted list notices
 

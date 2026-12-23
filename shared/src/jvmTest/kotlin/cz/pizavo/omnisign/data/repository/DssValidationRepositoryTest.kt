@@ -139,7 +139,7 @@ import kotlin.io.path.writeText
  * it is and whatever policy the document is validated under.
  *
  * A verifier's warning about certificates or timestamps of the document counts and dates, on each signature and
- * timestamp, one inside a signature included, that one's own alone, and at document level what belongs to none.
+ * timestamp, one inside a signature included, that one's own alone, and in the notices what belongs to none.
  *
  * A certificate the trust store anchors names each scope of the store that holds it. A trust store that
  * cannot be read, or gives only a part of what it holds, vouches for nothing, and the report says so once,
@@ -667,18 +667,23 @@ class DssValidationRepositoryTest : FunSpec({
 	}
 
 	/**
-	 * A repository whose verifier has no trust anchor and raises [statuses] through the alert the repository
-	 * collects its warnings with, as DSS raises them while it gathers the validation data.
+	 * A repository over [store] whose verifier has no trust anchor, comes with [tlWarnings] and raises
+	 * [statuses] through the alert the repository collects its warnings with, as DSS raises them while it
+	 * gathers the validation data.
 	 */
-	fun alertingRepository(vararg statuses: ObjectStatus): DssValidationRepository {
+	fun alertingRepository(
+		vararg statuses: ObjectStatus,
+		tlWarnings: List<LocalizableText> = emptyList(),
+		store: TrustStore = FileTrustStore(tempdir().toPath()),
+	): DssValidationRepository {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
 			val alert = thirdArg<() -> StatusAlert>()()
 			statuses.forEach(alert::alert)
-			CertificateVerifierResult(offlineVerifier())
+			CertificateVerifierResult(offlineVerifier(), tlWarnings)
 		}
-		return repositoryOver(factory)
+		return DssValidationRepository(factory, store, DssWarningSanitizer(), DocumentInputErrorDetector())
 	}
 
 	/** DSS's status [message] about the objects of [details], each given with what DSS says of it. */
@@ -762,6 +767,7 @@ class DssValidationRepositoryTest : FunSpec({
 			listOf(staleUntil("1 certificate", "2026-07-16"))
 		signature.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
 			listOf(staleUntil("1 certificate", "2026-07-23"))
+		report.notices.shouldBeEmpty()
 		report.tlWarnings.shouldBeEmpty()
 	}
 
@@ -784,7 +790,8 @@ class DssValidationRepositoryTest : FunSpec({
 			listOf(staleUntil("2 certificates", "2026-07-20"))
 		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
 			listOf(staleUntil("2 certificates", "2026-07-23"))
-		report.tlWarnings shouldBe listOf(staleUntil("1 certificate", "2026-08-01"))
+		report.notices shouldBe listOf(staleUntil("1 certificate", "2026-08-01"))
+		report.tlWarnings.shouldBeEmpty()
 	}
 
 	test("a warning naming a timestamp goes to that timestamp, and one naming nothing to the document") {
@@ -802,7 +809,33 @@ class DssValidationRepositoryTest : FunSpec({
 		report.signatures.single().warnings.filterIsInstance<LocalizableText.Keyed>().shouldBeEmpty()
 		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
 			listOf(LocalizableText.of(MessageKey.WARNING_TIMESTAMP_BROKEN, "1 timestamp"))
-		report.tlWarnings shouldBe listOf(LocalizableText.Literal("Something DSS says of the document as a whole."))
+		report.notices shouldBe listOf(LocalizableText.Literal("Something DSS says of the document as a whole."))
+		report.tlWarnings.shouldBeEmpty()
+	}
+
+	test("the trusted list warnings hold those of trusted lists alone, and the notices every other of the document") {
+		val damagedStore = tempdir().toPath().also { it.resolve("contents.cbor").writeText("damaged") }
+		val refreshFailed = LocalizableText.Literal("Could not refresh 1 trusted list (eidas.gov.ie).")
+		val config = policyConfig(ValidationPolicyType.DEFAULT_ETSI, null)
+
+		val report = alertingRepository(
+			statusOf("Revocation data is missing for one or more POE(s).", "C-FEED0001" to due("2026-08-01")),
+			tlWarnings = listOf(refreshFailed),
+			store = FileTrustStore(damagedStore),
+		).validateDocument(
+			ValidationParameters(
+				inputBytes = signedPdf(),
+				inputName = "signed.pdf",
+				resolvedConfig = config.copy(validation = config.validation.copy(useEuLotl = true)),
+			),
+		).shouldBeRight()
+
+		report.tlWarnings shouldBe
+			listOf(LocalizableText.of(MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE), refreshFailed)
+		report.notices shouldBe listOf(
+			LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE),
+			staleUntil("1 certificate", "2026-08-01"),
+		)
 	}
 
 	test("the validity of a signing certificate the signature does not carry is unknown, not a made-up date") {
