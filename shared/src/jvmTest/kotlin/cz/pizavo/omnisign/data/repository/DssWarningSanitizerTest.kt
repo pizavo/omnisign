@@ -15,7 +15,8 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 
 /**
  * Verifies the [DssWarningSanitizer] correctly classifies, groups, and summarizes
- * raw DSS warning messages into user-friendly output.
+ * raw DSS warning messages into user-friendly output, and that a summary asked for with
+ * `concerns` counts, names and dates the objects it accepts alone.
  */
 class DssWarningSanitizerTest : FunSpec({
 
@@ -146,6 +147,60 @@ class DssWarningSanitizerTest : FunSpec({
 		val result = sanitizer.sanitize(raw)
 		result.summaries[0] shouldContain "guarantees newer revocation data by 2026-07-23T02:36:55Z"
 		result.summaries[0] shouldNotContain "2026-07-16T02:36:55Z"
+	}
+
+	test("a summary asked for some of the objects counts, names and dates those alone") {
+		val raw = listOf(
+			"Revocation data is missing for one or more POE(s). " +
+					"[C-660A98F1: $staleDetail; C-AB12CD34: $laterStaleDetail; C-CCCC3333: $undatedStaleDetail]"
+		)
+		fun summaryFor(vararg ids: String) =
+			sanitizer.sanitize(raw, concerns = { it in ids }).annotatedSummaries.single()
+
+		val dated = summaryFor("C-660A98F1", "C-CCCC3333")
+		dated.summary shouldBe LocalizableText.of(
+			MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME, "2 certificates", "2026-07-16T02:36:55Z",
+		)
+		dated.affectedIds shouldContainExactly listOf("C-660A98F1", "C-CCCC3333")
+		summaryFor("C-AB12CD34").summary shouldBe LocalizableText.of(
+			MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME, "1 certificate", "2026-07-23T02:36:55Z",
+		)
+		summaryFor("C-CCCC3333").summary shouldBe
+			LocalizableText.of(MessageKey.WARNING_REVOCATION_POE_STALE_GENERIC, "1 certificate")
+	}
+
+	test("a category none of whose objects concern the caller is not reported, nor are messages naming none") {
+		val raw = listOf(
+			"Revocation data is missing for one or more POE(s). [C-660A98F1: $staleDetail]",
+			"No timestamp token has been retrieved",
+			"something unexpected",
+		)
+
+		val elsewhere = sanitizer.sanitize(raw, concerns = { it == "C-AB12CD34" })
+		val nameless = sanitizer.sanitize(raw, concerns = { it == null })
+
+		elsewhere.annotatedSummaries.shouldBeEmpty()
+		elsewhere.categories.shouldBeEmpty()
+		elsewhere.raw shouldBe raw
+		nameless.categories shouldBe setOf(WarningCategory.TSP_FAILURE)
+		nameless.annotatedSummaries.map { it.summary } shouldContainExactly listOf(
+			LocalizableText.of(MessageKey.WARNING_TSP_FAILURE),
+			LocalizableText.Literal("something unexpected"),
+		)
+	}
+
+	test("a certificate two messages date is due at the later time, whichever message comes first") {
+		val messages = listOf(
+			"Revocation data is missing for one or more POE(s). [C-660A98F1: $staleDetail]",
+			"Revocation data is missing for one or more POE(s). [C-660A98F1: $laterStaleDetail]",
+			"Revocation data is missing for one or more POE(s). [C-660A98F1: $undatedStaleDetail]",
+		)
+
+		for (raw in listOf(messages, messages.reversed())) {
+			sanitizer.sanitize(raw).annotatedSummaries.single().summary shouldBe LocalizableText.of(
+				MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME, "1 certificate", "2026-07-23T02:36:55Z",
+			)
+		}
 	}
 
 	test("the stale POE summary falls back to generic advice when DSS reports no due time") {

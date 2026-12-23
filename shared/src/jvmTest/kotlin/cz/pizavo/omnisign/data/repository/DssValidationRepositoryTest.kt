@@ -27,12 +27,15 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.alert.StatusAlert
+import eu.europa.esig.dss.alert.status.ObjectStatus
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.TimestampBinary
+import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
@@ -118,6 +121,9 @@ import java.util.Properties
  *
  * A signature made with a disabled hash or encryption algorithm says so in a warning, whichever algorithm
  * it is and whatever policy the document is validated under.
+ *
+ * A verifier's warning about certificates or timestamps of the document counts and dates, on each signature and
+ * timestamp, one inside a signature included, that one's own alone, and at document level what belongs to none.
  *
  * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
@@ -269,19 +275,25 @@ class DssValidationRepositoryTest : FunSpec({
 	// ── Report language ──────────────────────────────────────────────────────
 
 	/** A PDF signed with the committed test signer's RSA key, padded as [encryption] says. */
-	fun signedPdf(encryption: DssEncryptionAlgorithm = DssEncryptionAlgorithm.RSA): ByteArray {
+	fun signedPdf(
+		encryption: DssEncryptionAlgorithm = DssEncryptionAlgorithm.RSA,
+		timestamps: TSPSource? = null,
+	): ByteArray {
 		val p12 = DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")?.readBytes()
 			?: error("Missing test fixture /e2e/signer.test.p12")
 		return Pkcs12SignatureToken(p12, KeyStore.PasswordProtection("test1234".toCharArray())).use { token ->
 			val key = token.keys.first()
 			val parameters = PAdESSignatureParameters().apply {
-				signatureLevel = DssSignatureLevel.PAdES_BASELINE_B
+				signatureLevel =
+					if (timestamps == null) DssSignatureLevel.PAdES_BASELINE_B else DssSignatureLevel.PAdES_BASELINE_T
+				contentSize = 2 * contentSize
 				signingCertificate = key.certificate
 				certificateChain = key.certificateChain.toList()
 				encryptionAlgorithm = encryption
 			}
 			val service = PAdESService(CommonCertificateVerifier(true)).apply {
 				setPdfObjFactory(PdfBoxNativeObjectFactory())
+				timestamps?.let(::setTspSource)
 			}
 			val document = InMemoryDocument(unsignedPdf("to-sign.pdf").readBytes())
 			val signature = token.sign(service.getDataToSign(document, parameters), parameters.signatureAlgorithm, key)
@@ -535,14 +547,13 @@ class DssValidationRepositoryTest : FunSpec({
 		TimestampBinary(generator.generate(request, BigInteger.ONE, Date()).encoded)
 	}
 
-	/** An unsigned PDF with a document timestamp from [offlineTsp] over it. */
-	fun timestampedPdf(): ByteArray {
+	/** [pdf], unsigned unless given, with a document timestamp from [offlineTsp] over it. */
+	fun timestampedPdf(pdf: ByteArray = unsignedPdf("to-timestamp.pdf").readBytes()): ByteArray {
 		val service = PAdESService(CommonCertificateVerifier(true)).apply {
 			setPdfObjFactory(PdfBoxNativeObjectFactory())
 			setTspSource(offlineTsp)
 		}
-		val document = InMemoryDocument(unsignedPdf("to-timestamp.pdf").readBytes())
-		return service.timestamp(document, PAdESTimestampParameters()).openStream().use { it.readBytes() }
+		return service.timestamp(InMemoryDocument(pdf), PAdESTimestampParameters()).openStream().use { it.readBytes() }
 	}
 
 	/** [pdf] with the version digit of its `%PDF-1.x` header changed, a byte every signature and timestamp covers. */
@@ -574,6 +585,27 @@ class DssValidationRepositoryTest : FunSpec({
 			CertificateVerifierResult(verifier)
 		}
 		return DssValidationRepository(factory, store, DssWarningSanitizer())
+	}
+
+	/**
+	 * A repository whose verifier has no trust anchor and raises [statuses] through the alert the repository
+	 * collects its warnings with, as DSS raises them while it gathers the validation data.
+	 */
+	fun alertingRepository(vararg statuses: ObjectStatus): DssValidationRepository {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
+		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
+			val alert = thirdArg<() -> StatusAlert>()()
+			statuses.forEach(alert::alert)
+			CertificateVerifierResult(offlineVerifier())
+		}
+		return DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+	}
+
+	/** DSS's status [message] about the objects of [details], each given with what DSS says of it. */
+	fun statusOf(message: String, vararg details: Pair<String, String>): ObjectStatus = ObjectStatus().apply {
+		setMessage(message)
+		details.forEach { (id, detail) -> addRelatedObjectIdentifierAndErrorMessage(id, detail) }
 	}
 
 	/** Validate [pdf] with [repository] and return the report. */
@@ -619,6 +651,79 @@ class DssValidationRepositoryTest : FunSpec({
 			ValidationIndication.TOTAL_FAILED
 		reportOf(storeRepository(storeWith()), timestamped).timestamps.single().indication shouldBe
 			ValidationIndication.INDETERMINATE
+	}
+
+	/** The DSS identifier of the certificate the key store fixture [name] signs with. */
+	fun dssIdOfSignerIn(name: String): String = fixtureKeyStore(name).let { store ->
+		CertificateToken(store.getCertificate(store.aliases().nextElement()) as X509Certificate).dssIdAsString
+	}
+
+	/** What DSS says of a certificate whose newer revocation data is due on [date]. */
+	fun due(date: String) = "No revocation data found after the best signature time [2026-07-09T09:21:41Z]! " +
+		"The nextUpdate available after : [${date}T00:00:00Z]"
+
+	/** The report's warning that newer revocation data for [count] is due on [date]. */
+	fun staleUntil(count: String, date: String) =
+		LocalizableText.of(MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME, count, "${date}T00:00:00Z")
+
+	test("a warning naming certificates of a signature and of the timestamp inside it tells each of its own alone") {
+		val report = reportOf(
+			alertingRepository(
+				statusOf(
+					"Revocation data is missing for one or more POE(s).",
+					dssIdOfSignerIn("signer.test.p12") to due("2026-07-16"),
+					dssIdOfSignerIn("tsa.test.p12") to due("2026-07-23"),
+				),
+			),
+			signedPdf(timestamps = offlineTsp),
+		)
+
+		val signature = report.signatures.single()
+		signature.warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("1 certificate", "2026-07-16"))
+		signature.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("1 certificate", "2026-07-23"))
+		report.tlWarnings.shouldBeEmpty()
+	}
+
+	test("a warning naming certificates of a signature, of a timestamp and of neither tells each of its own alone") {
+		val pdf = timestampedPdf(signedPdf())
+		val report = reportOf(
+			alertingRepository(
+				statusOf(
+					"Revocation data is missing for one or more POE(s).",
+					CertificateToken(caCert).dssIdAsString to due("2026-07-20"),
+					dssIdOfSignerIn("signer.test.p12") to due("2026-07-16"),
+					dssIdOfSignerIn("tsa.test.p12") to due("2026-07-23"),
+					"C-FEED0001" to due("2026-08-01"),
+				),
+			),
+			pdf,
+		)
+
+		report.signatures.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("2 certificates", "2026-07-20"))
+		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("2 certificates", "2026-07-23"))
+		report.tlWarnings shouldBe listOf(staleUntil("1 certificate", "2026-08-01"))
+	}
+
+	test("a warning naming a timestamp goes to that timestamp, and one naming nothing to the document") {
+		val pdf = timestampedPdf(signedPdf())
+		val timestampId = reportOf(offlineRepository, pdf).timestamps.single().timestampId
+
+		val report = reportOf(
+			alertingRepository(
+				statusOf("Broken timestamp(s) detected.", timestampId to "Signature is not intact!"),
+				statusOf("Something DSS says of the document as a whole."),
+			),
+			pdf,
+		)
+
+		report.signatures.single().warnings.filterIsInstance<LocalizableText.Keyed>().shouldBeEmpty()
+		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(LocalizableText.of(MessageKey.WARNING_TIMESTAMP_BROKEN, "1 timestamp"))
+		report.tlWarnings shouldBe listOf(LocalizableText.Literal("Something DSS says of the document as a whole."))
 	}
 
 	test("the validity of a signing certificate the signature does not carry is unknown, not a made-up date") {

@@ -18,7 +18,6 @@ import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
-import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -198,9 +197,10 @@ class DssValidationRepository(
 
 			val reports = validator.validateDocument(policy)
 
-			val verifierWarnings = warningSanitizer
-				.sanitize(statusAlert.drain(), certificateNamesById(reports))
-				.annotatedSummaries
+			val verifierMessages = statusAlert.drain()
+			val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
+				warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
+			}
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
 
@@ -226,7 +226,7 @@ class DssValidationRepository(
 			val annotatedSignatures = report.signatures.map { sig ->
 				annotateRevocationCoverage(
 					annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
-					verifierWarnings,
+					summariesConcerning,
 					reports,
 				)
 			}
@@ -241,11 +241,11 @@ class DssValidationRepository(
 			report.copy(
 				signatures = annotatedSignatures,
 				timestamps = report.timestamps.map {
-					annotateRevocationCoverage(it, verifierWarnings, reports)
+					annotateRevocationCoverage(it, summariesConcerning, reports)
 				},
 				tlWarnings = euLotlWarning +
 					tlWarnings +
-					unattributableSummaries(verifierWarnings, reports),
+					unattributableSummaries(summariesConcerning, reports),
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
 			)
 		}.mapLeft { exception ->
@@ -763,17 +763,22 @@ class DssValidationRepository(
 	 * DSS raises these against the validation context as a whole while naming the certificates they
 	 * concern, so a document carrying several signatures would otherwise see one signature's gap
 	 * repeated on all of them. Each warning is placed where it belongs: one naming the signing chain
-	 * goes to the signature, one naming a timestamp's own chain goes to that timestamp.
+	 * goes to the signature, one naming a timestamp's own chain goes to that timestamp. Where one
+	 * names certificates of several of them, each is told of its own alone: how many of its
+	 * certificates are concerned, and the time by which newer revocation data is due for those.
 	 *
 	 * The indication is deliberately left untouched. Revocation data issued before the time it has
 	 * to cover does not make a signature invalid — the ETSI process reaches PASSED without it, since
 	 * DSS's default policy sets revocation freshness to `IGNORE` — but it does leave the signature
 	 * resting on evidence that could not have recorded a revocation happening after that evidence
 	 * was issued. That is a warning, not a failure.
+	 *
+	 * @param summariesConcerning The summaries of the verifier's warnings about the objects whose DSS
+	 *   identifiers the predicate accepts, those alone (see [DssWarningSanitizer.sanitize]).
 	 */
 	private fun annotateRevocationCoverage(
 		sig: SignatureValidationResult,
-		warnings: List<AnnotatedWarning>,
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
 		reports: Reports,
 	): SignatureValidationResult {
 		val chainIds = reports.diagnosticData.getSignatureById(sig.signatureId)
@@ -782,8 +787,8 @@ class DssValidationRepository(
 			?.toSet()
 			?: emptySet()
 		return sig.copy(
-			warnings = sig.warnings + summariesNaming(warnings, chainIds),
-			timestamps = sig.timestamps.map { annotateRevocationCoverage(it, warnings, reports) },
+			warnings = sig.warnings + summariesConcerning { it in chainIds },
+			timestamps = sig.timestamps.map { annotateRevocationCoverage(it, summariesConcerning, reports) },
 		)
 	}
 
@@ -791,37 +796,33 @@ class DssValidationRepository(
 	 * Attach the revocation-coverage warnings naming [timestamp] itself or a certificate of its
 	 * chain — the proof-of-existence gap DSS reports when a timestamp's TSA chain has no revocation
 	 * data issued after the timestamp it has to cover.
+	 *
+	 * @param summariesConcerning As in the overload for a signature.
 	 */
 	private fun annotateRevocationCoverage(
 		timestamp: TimestampValidationResult,
-		warnings: List<AnnotatedWarning>,
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
 		reports: Reports,
 	): TimestampValidationResult {
 		val ownedIds = reports.diagnosticData.getTimestampList()
 			.find { it.id == timestamp.timestampId }
 			?.let { tsw -> tsw.certificateChain.map { it.id }.toSet() + tsw.id }
 			?: emptySet()
-		return timestamp.copy(warnings = timestamp.warnings + summariesNaming(warnings, ownedIds))
+		return timestamp.copy(warnings = timestamp.warnings + summariesConcerning { it in ownedIds })
 	}
 
 	/**
-	 * The summaries of the [warnings] naming at least one of [ownedIds].
+	 * The summaries of what [annotateRevocationCoverage] cannot place on a signature or a timestamp of
+	 * the document: a warning DSS raised without naming its objects at all, and, of one that names
+	 * some, the objects that belong to no chain. Reported at document level so that a warning is
+	 * never silently dropped.
 	 */
-	private fun summariesNaming(warnings: List<AnnotatedWarning>, ownedIds: Set<String>): List<LocalizableText> =
-		if (ownedIds.isEmpty()) emptyList()
-		else warnings.filter { warning -> warning.affectedIds.any { it in ownedIds } }.map { it.summary }
-
-	/**
-	 * The summaries of the [warnings] naming no signature and no timestamp of the document, which
-	 * [annotateRevocationCoverage] therefore cannot place: one DSS raised without naming its objects
-	 * at all, or one naming an object belonging to no chain. Reported at document level so that a
-	 * warning is never silently dropped.
-	 */
-	private fun unattributableSummaries(warnings: List<AnnotatedWarning>, reports: Reports): List<LocalizableText> {
+	private fun unattributableSummaries(
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
+		reports: Reports,
+	): List<LocalizableText> {
 		val attributable = attributableDssIds(reports)
-		return warnings
-			.filter { warning -> warning.affectedIds.none { it in attributable } }
-			.map { it.summary }
+		return summariesConcerning { it !in attributable }
 	}
 
 	/**
@@ -839,22 +840,6 @@ class DssValidationRepository(
 			timestamp.certificateChain.forEach { ids += it.id }
 		}
 		return ids
-	}
-
-	/**
-	 * Map every certificate DSS saw in a signing or a timestamp chain to its readable distinguished
-	 * name, so that [DssWarningSanitizer] can name the certificates a warning is about rather than
-	 * only counting them.
-	 */
-	private fun certificateNamesById(reports: Reports): Map<String, String> {
-		val diagnosticData = reports.diagnosticData
-		val signatureChains = reports.simpleReport.signatureIdList
-			.mapNotNull { diagnosticData.getSignatureById(it) }
-			.flatMap { it.certificateChain }
-		val timestampChains = diagnosticData.getTimestampList().flatMap { it.certificateChain }
-		return (signatureChains + timestampChains)
-			.mapNotNull { cert -> cert.getCertificateDN()?.let { cert.id to readableDistinguishedName(it) } }
-			.toMap()
 	}
 
 	/**
