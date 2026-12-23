@@ -7,12 +7,12 @@
 	<string name="exportreport_format_txt_description">Čitateľný súhrn s podrobnosťami o podpisoch, časovými pečiatkami a upozorneniami.</string>
 	<string name="exportreport_format_json">JSON</string>
 	<string name="exportreport_format_json_description">Strojovo čitateľný JSON s podpismi, certifikátmi, časovými pečiatkami a súhrnom.</string>
-	<string name="exportreport_format_xml_detailed">XML — podrobná správa</string>
+	<string name="exportreport_format_xml_detailed">XML – podrobná správa</string>
 	<string name="exportreport_format_xml_detailed_description">Podrobná správa podľa ETSI EN 319 102-1 s výsledkami jednotlivých kontrol stavebných blokov.</string>
-	<string name="exportreport_format_xml_simple">XML — jednoduchá správa</string>
-	<string name="exportreport_format_xml_simple_description">Jednoduchá správa DSS — stručný súhrn každého podpisu v XML.</string>
-	<string name="exportreport_format_xml_diagnostic">XML — diagnostické údaje</string>
+	<string name="exportreport_format_xml_simple">XML – jednoduchá správa</string>
+	<string name="exportreport_format_xml_simple_description">Jednoduchá správa DSS – stručný súhrn každého podpisu v XML.</string>
+	<string name="exportreport_format_xml_diagnostic">XML – diagnostické údaje</string>
 	<string name="exportreport_format_xml_diagnostic_description">Úplné nízkoúrovňové kryptografické dôkazy (certifikáty, údaje o zrušení, časové pečiatky).</string>
-	<string name="exportreport_format_xml_etsi">XML — validačná správa ETSI</string>
-	<string name="exportreport_format_xml_etsi_description">ETSI TS 119 102-2 SVR — štandardizovaná interoperabilná validačná správa.</string>
+	<string name="exportreport_format_xml_etsi">XML – validačná správa ETSI</string>
+	<string name="exportreport_format_xml_etsi_description">ETSI TS 119 102-2 SVR – štandardizovaná interoperabilná validačná správa.</string>
 </resources>

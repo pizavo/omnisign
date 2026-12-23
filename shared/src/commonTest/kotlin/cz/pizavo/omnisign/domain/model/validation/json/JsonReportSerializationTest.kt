@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.validation.RevocationInfo
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
@@ -110,6 +111,44 @@ class JsonReportSerializationTest : FunSpec({
         dto.timestamps.size shouldBe 1
         dto.tlWarnings shouldBe listOf("TL refresh failed")
         dto.notices shouldBe listOf("Trust store unreadable")
+    }
+
+    test("toJsonReport writes every message as the caller renders it, and changes nothing else") {
+        /** Two messages of OmniSign's own, one of them with an argument. */
+        val own = listOf(
+            LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, "SHA1"),
+            LocalizableText.of(MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE),
+        )
+        val shown = own.map { "<${it.english()}>" }
+        val signature = sampleReport.signatures.single()
+        val report = sampleReport.copy(
+            signatures = listOf(
+                signature.copy(
+                    errors = own,
+                    warnings = own,
+                    timestamps = signature.timestamps.map { it.copy(errors = own, warnings = own) },
+                ),
+            ),
+            timestamps = sampleReport.timestamps.map { it.copy(errors = own, warnings = own) },
+            tlWarnings = own,
+            notices = own,
+        )
+
+        val english = report.toJsonReport()
+        val englishSignature = english.signatures.single()
+        report.toJsonReport { "<${it.english()}>" } shouldBe english.copy(
+            signatures = listOf(
+                englishSignature.copy(
+                    errors = shown,
+                    warnings = shown,
+                    timestamps = englishSignature.timestamps.map { it.copy(errors = shown, warnings = shown) },
+                ),
+            ),
+            timestamps = english.timestamps.map { it.copy(errors = shown, warnings = shown) },
+            tlWarnings = shown,
+            notices = shown,
+        )
+        english.notices shouldBe own.map { it.english() }
     }
 
     test("toJsonReport maps signature fields") {

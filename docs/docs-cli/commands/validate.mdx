@@ -262,7 +262,8 @@ them identically. Every key of the envelope and of the report is always there: a
 it is `[]`, a flag that is off is `false`, and a value that does not apply is `null`.
 
 The `tlWarnings` hold the [trusted list notices](#trusted-list-notices), and the `notices` what
-concerns the [whole report](#notices), each as an English sentence.
+concerns the [whole report](#notices), each as an English sentence. A report exported from the desktop
+or web app has OmniSign's messages in the language of the app instead.
 
 A date the validation could not find is `null` too: `validFrom` and `validTo` in a signature's
 `certificate` when the signature carries no signing certificate, a signature's `signatureTime`, and a

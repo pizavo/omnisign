@@ -71,7 +71,8 @@ data class CertificateChainLink(
  * chain anchors: the leaf is the signing or timestamp certificate, the topmost is a root (when
  * self-signed) or a non-self-signed certificate authority, and anything between is an intermediate
  * CA. Shared by every surface so the labels never drift: the certificate-details dialog resolves it
- * to the active locale, while the plain-text report and the CLI render its English.
+ * to the active locale, and the plain-text report writes it in the report's own language, English in
+ * the CLI.
  *
  * @param isLeaf Whether this is the end-entity certificate (index 0 of the chain).
  * @param isTop Whether this is the topmost certificate (the last entry).

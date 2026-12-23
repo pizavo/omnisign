@@ -53,4 +53,26 @@
 	<string name="validation_encryption_disabled">Encryption algorithm %1$s is disabled in your configuration</string>
 	<string name="validation_eu_lotl_unavailable">The EU list of trusted lists (LOTL) could not be downloaded, so a signature or timestamp could not be checked against EU trust. Reconnect and refresh the trusted lists, then re-validate.</string>
 	<string name="validation_trust_store_unreadable">The trust store could not be read, so this report was made without the trusted certificates it holds. A signature or timestamp that relies on one of them counts as not trusted here.</string>
+	<string name="report_title">OmniSign — Validation Report</string>
+	<string name="report_label_overall_result">Overall result</string>
+	<string name="report_label_trust_tier">Trust tier</string>
+	<string name="report_result_no_signatures">NO_SIGNATURES</string>
+	<string name="report_section_signature">Signature %1$s of %2$s</string>
+	<string name="report_indication_total_passed">TOTAL_PASSED</string>
+	<string name="report_indication_total_failed">TOTAL_FAILED</string>
+	<string name="report_yes">Yes</string>
+	<string name="report_section_certificate_chain">Certificate chain</string>
+	<string name="report_trusted_via">trusted via %1$s</string>
+	<string name="report_section_revocation">Revocation</string>
+	<string name="report_section_timestamps">Timestamps (%1$s)</string>
+	<string name="report_section_document_timestamps">Document Timestamps</string>
+	<string name="report_key_usage_digital_signature">DIGITAL_SIGNATURE</string>
+	<string name="report_key_usage_non_repudiation">NON_REPUDIATION</string>
+	<string name="report_key_usage_key_encipherment">KEY_ENCIPHERMENT</string>
+	<string name="report_key_usage_data_encipherment">DATA_ENCIPHERMENT</string>
+	<string name="report_key_usage_key_agreement">KEY_AGREEMENT</string>
+	<string name="report_key_usage_key_cert_sign">KEY_CERT_SIGN</string>
+	<string name="report_key_usage_crl_sign">CRL_SIGN</string>
+	<string name="report_key_usage_encipher_only">ENCIPHER_ONLY</string>
+	<string name="report_key_usage_decipher_only">DECIPHER_ONLY</string>
 </resources>

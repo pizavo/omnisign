@@ -270,9 +270,14 @@ signatures, which keep the document from being VALID. In the Plain Text report, 
 control character in a value taken from the document or a certificate, such as the signer's name,
 is written as a `\u` escape too, so no value starts a line that reads like one of the report's own.
 Its dates follow the **Date format** chosen in
-[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
-English, the language of the whole report; the JSON report writes ISO 8601 times. After selecting a
-format, a save dialog lets you choose the output location.
+[Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
+After selecting a format, a save dialog lets you choose the output location.
+
+The Plain Text report is in the language of the app: its headings and labels, OmniSign's messages, and
+the names of days and months. The JSON report has OmniSign's messages in that language too, while its
+keys and codes, such as `TOTAL_PASSED`, are the same in every language, so a script can read a report
+exported in any of them. The validator's own messages stay in the language the app had when it
+validated the document, so validate again after changing the language.
 
 ## Understanding results
 
