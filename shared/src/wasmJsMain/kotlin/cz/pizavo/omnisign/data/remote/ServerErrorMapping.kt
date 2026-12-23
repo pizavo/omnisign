@@ -1,7 +1,5 @@
 package cz.pizavo.omnisign.data.remote
 
-import arrow.core.Either
-import arrow.core.left
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -77,13 +75,3 @@ fun serverErrorText(code: String?, profileName: String? = null, maxFileSize: Lon
  */
 suspend fun CapabilitiesRepository.uploadLimitFor(code: String?): Long? =
     if (code in UPLOAD_TOO_LARGE_CODES) get().getOrNull()?.maxFileSize else null
-
-/**
- * Like `Either.mapLeft`, but [transform] may suspend — needed because turning a failed request into a
- * domain error reads the HTTP response body (a suspend call). The right value passes through untouched.
- */
-suspend fun <A, B, C> Either<A, C>.mapLeftSuspend(transform: suspend (A) -> B): Either<B, C> =
-    when (this) {
-        is Either.Left -> transform(value).left()
-        is Either.Right -> this
-    }

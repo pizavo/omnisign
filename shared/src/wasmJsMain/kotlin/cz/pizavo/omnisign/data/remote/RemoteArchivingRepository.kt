@@ -97,7 +97,7 @@ class RemoteArchivingRepository(
                 },
                 revocationNotRefreshed = meta.revocationNotRefreshed,
             )
-        }.mapLeftSuspend { exception ->
+        }.mapLeft { exception ->
             requestError(exception, parameters.profileName, ::extensionError)
         }
 
@@ -135,7 +135,7 @@ class RemoteArchivingRepository(
                     resolvedConfig?.profileName?.let { append("profile", it) }
                 },
             ).body<DocumentTimestampInfo>()
-        }.mapLeftSuspend { exception ->
+        }.mapLeft { exception ->
             requestError(exception, resolvedConfig?.profileName) { _, cause ->
                 ArchivingError.remoteInspectFailed(cause = cause)
             }
