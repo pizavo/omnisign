@@ -23,7 +23,6 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.*
-import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.ui.branding.LocalOrganizationName
 import cz.pizavo.omnisign.ui.branding.LocalServerOrganizationName
@@ -830,7 +829,7 @@ fun IslandLayout(
 									onDebugLoggingChange = { debugLoggingOn = it },
 								)
 
-								else -> PanelPlaceholderContent(panel = activeRightPanel)
+								null, SidePanel.Signature -> {}
 							}
 						}
 						
@@ -859,27 +858,6 @@ fun IslandLayout(
 				suppressWhenDialogOpen = true,
 			)
 		}
-	}
-}
-
-/**
- * Temporary placeholder content rendered inside an [IslandSidePanel].
- *
- * Displays a short description of the panel's purpose. Will be replaced by
- * dedicated per-panel composables (e.g. `SignPanel`, `ValidatePanel`) in the future.
- *
- * @param panel The currently active [SidePanel], or `null` if the panel is collapsing.
- */
-@Composable
-private fun PanelPlaceholderContent(panel: SidePanel?) {
-	when (panel) {
-		SidePanel.Profiles -> Text(
-			text = stringResource(Res.string.islandlayout_profiles_placeholder),
-			style = LumoTheme.typography.body2,
-			color = LumoTheme.colors.textSecondary,
-		)
-		
-		else -> {}
 	}
 }
 
