@@ -238,8 +238,10 @@ tls:
 **Required.** `allowedOrigins` must be a non-empty list or `["*"]` — a missing block and an empty
 list are both rejected so "didn't configure", "allow all", and "deny all" can't collapse into one
 silent state. Entries may be bare host, `host:port`, or a full URL; the server trims each entry and
-drops an `http://` or `https://` prefix in any case, so `"https://*"` is the same entry as `"*"`. See
-[Security → CORS](security#cors).
+drops an `http://` or `https://` prefix in any case, so `"https://*"` is the same entry as `"*"`. An
+entry without a port allows only the default ones: 443 and, on a server with neither `tls:` nor
+`proxy.enabled: true`, 80. A frontend on another port needs an entry that names it, such as
+`"app.example.org:8443"`. See [Security → CORS](security#cors).
 
 ```yaml
 cors:

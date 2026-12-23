@@ -402,7 +402,8 @@ operations:
 #
 # Entries may be bare host ("example.com"), host:port ("example.com:18443"), or full URL
 # ("https://example.com:18443") — each entry is trimmed and its http(s):// prefix, in any
-# case, is stripped, so "https://*" is the same entry as "*".
+# case, is stripped, so "https://*" is the same entry as "*". An entry without a port allows
+# only the default ones: 443 and, on a server with neither TLS nor proxy mode, 80.
 #
 # The defaults below cover the three common Compose / Wasm / JS local dev-server ports
 # so the local dev workflow works out of the box. Replace them with your production
