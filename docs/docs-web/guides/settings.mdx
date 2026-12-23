@@ -99,5 +99,6 @@ No IndexedDB is used, and there are no cookies or `sessionStorage` entries unles
 sign-in: in that case the [SSO login](../deployment.mdx#authentication) writes a short-lived verifier to
 `sessionStorage` during the redirect, and the server sets two `HttpOnly` cookies, which scripts cannot
 read: one that marks a sign-in under way and lasts five minutes at most, and a refresh cookie scoped
-to `/auth/refresh`. The open document, the current page, and the zoom level
-live in memory only and are gone when you reload the tab.
+to `/auth/refresh`. [Signing out](../features.mdx#signing-out) deletes the refresh cookie and leaves the
+three keys above. The open document, the current page, and the zoom level live in memory only and are
+gone when you reload the tab or sign out.

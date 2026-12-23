@@ -40,12 +40,31 @@ button. A missing button therefore means that the server disallows the operation
 | <AppIcon name="folder" color="folder" label="Open file" /> Open file                          | Left     | Opens the browser's file picker, filtered to PDF files.             |
 | <AppIcon name="sign" label="Sign" /> Sign                                                     | Center   | Opens the signing dialog. Enabled once a PDF is loaded.             |
 | <AppIcon name="stamp" label="Timestamp" /> Timestamp                                          | Center   | Opens the timestamp / extension dialog. Enabled once a PDF is loaded. |
+| <AppIcon name="logout" label="Sign out" /> Sign out                                           | Right    | Ends your session. Shown only when the server requires a sign-in; see [Signing out](#signing-out). |
 | <AppIcon name="settings" label="Settings" /> Settings                                         | Right    | Opens the settings dialog (read-only, except Language & Region).     |
 | <AppIcon name="moon" label="Dark theme" /> / <AppIcon name="sun" label="Light theme" /> Theme | Right    | Toggles between dark and light theme.                               |
 
 The OmniSign mark sits at the far left. There are no window controls — the browser supplies the
 window frame — and the browser tab is titled after your deployment's
 [organization branding](deployment.mdx#branding), falling back to *OmniSign*.
+
+### Signing out
+
+**Sign out** has the server end your session and delete the cookie with which this browser could resume
+it. The app then returns to the sign-in screen, and the document you had open is closed. When the server
+does not confirm this, the app says **Sign-out failed** and you are still signed in: choose
+**Try again**.
+
+On a computer you share with others, mind what signing out leaves behind:
+
+- **Other tabs** with the app keep their access for up to five minutes by default, and return to the
+  sign-in screen only when they need the server after that. Until then they go on showing the document
+  they have open, so close them.
+- **Your identity provider** still knows you, so the next sign-in in this browser may not ask for a
+  password. Sign out there as well.
+- **Your preferences** and the name of the selected profile stay
+  [in the browser](guides/settings.mdx#whats-stored-in-your-browser). They hold no documents and give
+  no access to the server.
 
 ## Side panels
 
