@@ -447,7 +447,7 @@ class DssValidationRepository(
 		val qualification = try {
 			detailedReport.getTimestampQualification(id)
 				?.takeIf { it != TimestampQualification.NA }
-				?.name?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.uppercase() }
+				?.readable
 		} catch (_: Exception) {
 			null
 		}

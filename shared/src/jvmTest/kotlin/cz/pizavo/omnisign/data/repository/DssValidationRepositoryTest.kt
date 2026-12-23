@@ -29,9 +29,12 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.alert.StatusAlert
 import eu.europa.esig.dss.alert.status.ObjectStatus
+import eu.europa.esig.dss.detailedreport.jaxb.XmlTimestamp
+import eu.europa.esig.dss.detailedreport.jaxb.XmlValidationTimestampQualification
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
+import eu.europa.esig.dss.enumerations.TimestampQualification
 import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.TimestampBinary
@@ -124,6 +127,8 @@ import java.util.Properties
  *
  * A verifier's warning about certificates or timestamps of the document counts and dates, on each signature and
  * timestamp, one inside a signature included, that one's own alone, and at document level what belongs to none.
+ *
+ * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell.
  *
  * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
@@ -749,6 +754,23 @@ class DssValidationRepositoryTest : FunSpec({
 		trustSourcesOf = { emptyList() },
 		trustedByList = { false },
 	)
+
+	test("a timestamp's qualification is the name DSS gives it, and none when DSS could not tell") {
+		val reports = dssReports(timestampedPdf())
+		val inDetailedReport = reports.detailedReportJaxb.signatureOrTimestampOrEvidenceRecord
+			.filterIsInstance<XmlTimestamp>().single()
+
+		fun shownFor(qualification: TimestampQualification?): String? {
+			inDetailedReport.validationTimestampQualification =
+				XmlValidationTimestampQualification().apply { timestampQualification = qualification }
+			return converted(reports).timestamps.single().qualification
+		}
+
+		shownFor(TimestampQualification.QTSA) shouldBe "QTSA"
+		shownFor(TimestampQualification.TSA) shouldBe "TSA"
+		shownFor(TimestampQualification.NA).shouldBeNull()
+		shownFor(null).shouldBeNull()
+	}
 
 	/** The lines [DssValidationRepository] logs while [action] runs. */
 	fun logged(action: () -> Unit): List<String> {

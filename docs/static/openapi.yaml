@@ -1704,6 +1704,9 @@ components:
           description: When the timestamp was produced; `null` when it is unknown.
         qualification:
           type: [string, 'null']
+          description: >
+            Whether the timestamp is a qualified one, by DSS's short name: `QTSA` when it is, `TSA` when
+            it is not, and `null` when DSS could not tell.
         tsaSubjectDN:
           type: [string, 'null']
         euLotlBacked:
