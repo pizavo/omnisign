@@ -43,6 +43,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldNotStartWith
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import tools.jackson.databind.DatabindException
 import kotlin.io.path.createTempFile
@@ -516,13 +517,21 @@ class ConfigSerializerTest : FunSpec({
 		}
 	}
 
-	test("YAML refuses an alias, which it would read as its anchor's name, naming the alias and where it stands") {
+	test("YAML refuses an alias, which it would read as its anchor's name, saying where it stands but not the alias") {
 		val error = YamlConfigSerializer()
 			.deserializeApp("schedulerConfig:\n  runAtHour: &hour 3\nactiveProfile: *hour\n")
 			.shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
-		error.details.shouldNotBeNull() shouldContain "The document uses the YAML alias *hour at line 3, column 16."
+		error.details shouldBe "The document uses a YAML alias at line 3, column 16. Aliases, merge " +
+			"keys (<<: *name) among them, are not supported: write the value out wherever it is needed. A value " +
+			"that is meant to start with * needs quotes around it."
+	}
+
+	test("YAML refuses a document that is an alias, which stands in no key") {
+		val error = YamlConfigSerializer().deserializeApp("*hour").shouldBeLeft()
+
+		error.details.shouldNotBeNull() shouldStartWith "The document uses a YAML alias at line 1, column 1. Aliases, "
 	}
 
 	test("YAML reads an anchor that no alias refers to as the value it marks") {

@@ -3,7 +3,6 @@ package cz.pizavo.omnisign.config
 import cz.pizavo.omnisign.data.repository.readConfigText
 import cz.pizavo.omnisign.data.serializer.SensitiveJacksonSerializer
 import cz.pizavo.omnisign.data.serializer.configYamlMapperBuilder
-import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -71,7 +70,9 @@ private val logger = KotlinLogging.logger {}
  * directory, a duplicate profile name, an unset environment variable referenced by a value, a
  * `credentialKey`, an explicitly-configured `PADES_BASELINE_T` signature level, or an algorithm
  * date that is not in the form `YYYY-MM-DD` all throw, so a misconfiguration stops the server at
- * startup instead of surfacing on the first request.
+ * startup instead of surfacing on the first request. The error lands in the server's log, so one
+ * about a document that cannot be parsed or bound names the file and the place, and never a value or an
+ * unknown key ([ConfigDocument]).
  *
  * @param env Environment-variable resolver, injectable for testing. Defaults to
  *   [placeholderResolver] over the process environment.
@@ -90,10 +91,8 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 *   or a global `proxy` is present, or an algorithm date is not in the form `YYYY-MM-DD`. [IllegalStateException]
 	 *   if a value references an unset environment variable. [IllegalArgumentException] too if the
 	 *   file, or a profile file it names, holds no configuration: it is empty, or holds only
-	 *   comments, a `---` marker, `~` or `null`, or when either holds a YAML alias, which
-	 *   [refuseYamlAliases] refuses. Jackson throws on a malformed
-	 *   document, an unknown key, or a key given twice in one mapping of the document or of a
-	 *   profile file.
+	 *   comments, a `---` marker, `~` or `null`, or when [ConfigDocument] cannot parse or bind either,
+	 *   as with a YAML alias, an unknown key, or a key given twice in one mapping.
 	 */
 	fun load(path: String?): AppConfig {
 		if (path == null) {
@@ -124,20 +123,18 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 * values (so YAML comments, already discarded by the parser, are never substituted); the
 	 * tree is then bound to [type] under the strict mapper.
 	 *
-	 * @param source How the message that refuses a YAML alias in [file] names it.
+	 * @param source How the messages about [file] name it.
 	 * @param emptyMessage The message that refuses a document holding no configuration.
 	 * @throws IllegalArgumentException with [emptyMessage] when the document holds no configuration:
 	 *   it is empty, or holds only comments, a `---` marker, `~` or `null`, which Jackson binds to no
-	 *   object at all; and when it holds a YAML alias, which [refuseYamlAliases] refuses.
+	 *   object at all; and when [ConfigDocument] cannot parse or bind it.
 	 */
 	private fun <T> parse(file: File, type: Class<T>, source: String, emptyMessage: () -> String): T {
-		val mapper = mapperFor(file)
-		val text = file.toPath().readConfigText()
-		mapper.refuseYamlAliases(text, source)
-		val tree = mapper.readTree(text)
+		val document = ConfigDocument(mapperFor(file), file.toPath().readConfigText(), source)
+		val tree = document.readTree()
 		require(tree != null && !tree.isNull && !tree.isMissingNode, emptyMessage)
 		substituteTreeValues(tree, env)
-		return mapper.treeToValue(tree, type)
+		return document.bind(tree, type)
 	}
 
 	/**

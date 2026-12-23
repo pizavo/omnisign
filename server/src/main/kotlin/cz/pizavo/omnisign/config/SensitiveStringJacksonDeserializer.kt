@@ -24,8 +24,16 @@ import tools.jackson.databind.ValueDeserializer
  * The opacity guarantee from [Sensitive.toString] is unaffected — the deserializer only
  * decides how a string token becomes a wrapper instance; what `toString` returns is the
  * wrapper's own concern, and it always returns `***`.
+ *
+ * A mapping or a list is refused, and not read as no secret: a password that starts with `{` and is
+ * written without quotes is a mapping to YAML, and what it holds would be taken for the next keys of
+ * the block and named in the error.
  */
 class SensitiveStringJacksonDeserializer : ValueDeserializer<Sensitive<String>>() {
-    override fun deserialize(parser: JsonParser, context: DeserializationContext): Sensitive<String> =
-        parser.valueAsString.sensitive()
+    override fun deserialize(parser: JsonParser, context: DeserializationContext): Sensitive<String> {
+        if (!parser.currentToken().isScalarValue) {
+            context.reportInputMismatch<Unit>(Sensitive::class.java, "A secret is text, not a mapping or a list")
+        }
+        return parser.valueAsString.sensitive()
+    }
 }

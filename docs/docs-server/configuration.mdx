@@ -30,22 +30,27 @@ Four parsing rules protect you from silent misconfiguration:
   it on the built-in defaults. So does such a `signing.yml` or profile file.
 - **Unknown and repeated keys fail startup.** A typo like `auth: { enable: true }` (missing `d`) or
   `tls: { keystorePat: … }` would otherwise silently disable a defense; instead the server refuses
-  to start and names the offending key. So does a key given twice in one block: a second `auth:`
-  further down, meant to add `allowedRedirectUris`, would otherwise replace the first one whole,
-  `enabled: true` and the providers with it.
+  to start and says where the unknown key stands and which keys its block accepts. A key given twice
+  in one block stops it too: a second `auth:` further down, meant to add `allowedRedirectUris`, would
+  otherwise replace the first one whole, `enabled: true` and the providers with it.
 - **Values must say what they mean.** The file is read as YAML 1.2, so `true` and `false` are the
   booleans, and `yes`, `no`, `on`, or `off` on a boolean key fails startup. `~` and an empty value mean
   null, which a number or boolean key refuses rather than reading as `0` or `false`: a blank `port:`
   cannot bind a random port. A second document after `---` also fails startup rather than being
   ignored, and so does an alias (`*name`), in a merge key (`<<: *name`) too: the parser would read
   the anchor's name in place of the value the anchor marks, so write the value out wherever it is
-  needed.
+  needed. A value that is meant to start with `*`, `&`, `!`, `%` or `@` needs quotes around it.
 - **`${VAR}` substitution** — any string *value* may reference an environment variable as `${NAME}`
   (`[A-Z_][A-Z0-9_]*`), expanded at load. Keys and comments are never substituted; a referenced-but-
   unset variable fails startup. Use this for non-secret values like an external URL — and for
   `auth.oauthStateSecret`, the one secret the schema expects as a `${VAR}` reference rather than a
   direct environment read. A name that starts with `OMNISIGN_` can also be set in a file, like the
   secrets below (see [Secrets in files](#secrets-in-files)).
+
+When a file cannot be read, the message in the log names the file, the line and the column, and says
+what belongs there. When a value does not fit, it also names the key. It never repeats the value, an
+unknown key or the text of a syntax error: with a space or a quote missing, any of them can be a
+secret, or part of one. So look at the named line in the file itself.
 
 ## Secrets {/* #secrets */}
 

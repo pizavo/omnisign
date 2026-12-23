@@ -29,7 +29,8 @@ or delete them before you deploy.
 - **Values must say what they mean**, under the [same rules as `server.yml`](configuration#resolution-order):
   a boolean key takes only `true` or `false`, a null for a number or boolean fails startup, and so do
   a second document in the file and an alias (`*name`), such as one that would share a
-  `timestampServer` block between profiles.
+  `timestampServer` block between profiles. The message names the file and the line, but repeats
+  neither the value nor an unknown key, since either can be part of a secret.
 
 ## `global`
 

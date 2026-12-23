@@ -13,8 +13,6 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import tools.jackson.databind.DatabindException
-import tools.jackson.databind.exc.MismatchedInputException
-import tools.jackson.databind.exc.UnrecognizedPropertyException
 import java.io.File
 
 /**
@@ -142,10 +140,11 @@ class ServerConfigLoaderTest : FunSpec({
 		for ((block, field) in cases) {
 			val yaml = if (":" in block) "$block\n  $field: not-a-secret" else "$block:\n  $field: not-a-secret"
 
-			val ex = shouldThrow<UnrecognizedPropertyException> { loader.loadFromString(yaml) }
+			val message = shouldThrow<ConfigLoadException> { loader.loadFromString(yaml) }.message.shouldNotBeNull()
 
-			ex.propertyName shouldBe field
-			ex.message.shouldNotBeNull() shouldNotContain "environment variable"
+			message shouldContain
+				Regex("holds an unknown key at line \\d+, column 3, in ${block.substringBefore(':')}\\.")
+			message shouldNotContain "environment variable"
 		}
 	}
 
@@ -199,7 +198,7 @@ class ServerConfigLoaderTest : FunSpec({
 		}
 
 		val message = ex.message.shouldNotBeNull()
-		message shouldContain "password"
+		message shouldContain "holds an unknown key at line 3, column 3, in listen."
 		message shouldNotContain "OMNISIGN_PROXY_PASSWORD"
 	}
 
@@ -250,10 +249,11 @@ class ServerConfigLoaderTest : FunSpec({
 		tmpFile.deleteOnExit()
 		tmpFile.writeText(yaml)
 
-		val ex = shouldThrow<UnrecognizedPropertyException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.load(tmpFile.absolutePath)
 		}
-		ex.propertyName shouldBe "unknownField"
+		ex.message.shouldNotBeNull() shouldContain "${tmpFile.absolutePath} holds an unknown key at " +
+			"line 2, column 1. The keys accepted there are "
 	}
 
 	test("load fails fast on a typo of a security-critical key (auth.enable vs auth.enabled)") {
@@ -266,12 +266,11 @@ class ServerConfigLoaderTest : FunSpec({
 		tmpFile.deleteOnExit()
 		tmpFile.writeText(yaml)
 
-		val ex = shouldThrow<UnrecognizedPropertyException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.load(tmpFile.absolutePath)
 		}
-		ex.propertyName shouldBe "enable"
-		ex.message.shouldNotBeNull()
-		ex.message!! shouldContain "enabled"
+		ex.message.shouldNotBeNull() shouldContain "holds an unknown key at line 2, column 3, in auth. The keys " +
+			"accepted there are allowedRedirectUris, enabled, oauthStateSecret, providers, session."
 	}
 
 	test("load returns Kotlin defaults when called with no path and no CWD server.yml exists") {
@@ -501,26 +500,26 @@ class ServerConfigLoaderTest : FunSpec({
 
 	test("load refuses a null port instead of binding a random one") {
 		for (value in listOf("~", "null", "")) {
-			shouldThrow<MismatchedInputException> { loader.loadFromString("listen:\n  port: $value") }
+			shouldThrow<ConfigLoadException> { loader.loadFromString("listen:\n  port: $value") }
 		}
 	}
 
 	test("load refuses a null for a boolean instead of reading it as false") {
-		shouldThrow<MismatchedInputException> { loader.loadFromString("development: ~") }
+		shouldThrow<ConfigLoadException> { loader.loadFromString("development: ~") }
 	}
 
 	test("load refuses the YAML 1.1 words for a boolean") {
 		for (word in listOf("yes", "no", "on", "off")) {
-			shouldThrow<MismatchedInputException> { loader.loadFromString("development: $word") }
+			shouldThrow<ConfigLoadException> { loader.loadFromString("development: $word") }
 		}
 	}
 
 	test("load refuses a null among the allowed operations") {
-		shouldThrow<MismatchedInputException> { loader.loadFromString("operations:\n  allowed: [SIGN, ~]") }
+		shouldThrow<ConfigLoadException> { loader.loadFromString("operations:\n  allowed: [SIGN, ~]") }
 	}
 
 	test("load refuses a second YAML document instead of ignoring it") {
-		shouldThrow<MismatchedInputException> { loader.loadFromString("development: true\n---\ndevelopment: false") }
+		shouldThrow<ConfigLoadException> { loader.loadFromString("development: true\n---\ndevelopment: false") }
 	}
 
 	test("load refuses a block given twice instead of letting the second replace the first") {
@@ -536,34 +535,39 @@ class ServerConfigLoaderTest : FunSpec({
 		tmpFile.deleteOnExit()
 		tmpFile.writeText(yaml)
 
-		val ex = shouldThrow<MismatchedInputException> { loader.load(tmpFile.absolutePath) }
-		ex.message.shouldNotBeNull() shouldContain "\"auth\""
+		val ex = shouldThrow<ConfigLoadException> { loader.load(tmpFile.absolutePath) }
+		ex.message.shouldNotBeNull() shouldContain "holds a key twice in one block, at line 1, column 1 and at line " +
+			"4, column 1."
 	}
 
 	test("loadFromString refuses a key given twice inside a block") {
-		val ex = shouldThrow<MismatchedInputException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.loadFromString("listen:\n  port: 18080\n  port: 8443")
 		}
-		ex.message.shouldNotBeNull() shouldContain "\"port\""
+		ex.message.shouldNotBeNull() shouldContain "holds a key twice in one block, at line 2, column 3 and at " +
+			"line 3, column 3."
 	}
 
 	test("loadFromString refuses a key given twice inside an item of a list") {
-		val ex = shouldThrow<MismatchedInputException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.loadFromString("auth:\n  providers:\n    - type: oidc\n      name: g\n      name: h")
 		}
-		ex.message.shouldNotBeNull() shouldContain "\"name\""
+		ex.message.shouldNotBeNull() shouldContain "holds a key twice in one block, at line 4, column 7 and at " +
+			"line 5, column 7."
 	}
 
 	test("load names the supported SSO provider types for an unknown type") {
-		val ex = shouldThrow<DatabindException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.loadFromString("auth:\n  providers:\n    - type: saml\n      name: g")
 		}
-		ex.message.shouldNotBeNull() shouldContain "Unknown SSO provider type 'saml'. Supported values: oidc"
+		ex.message.shouldNotBeNull() shouldContain "auth.providers[0] at line 3, column 7: Unknown SSO provider type. " +
+			"Supported values: oidc"
+		ex.message.shouldNotBeNull() shouldNotContain "saml"
 	}
 
 	test("load names the supported SSO provider types when the type is not a scalar") {
 		for (type in listOf("{a: 1}", "[a]", "~")) {
-			val ex = shouldThrow<DatabindException> {
+			val ex = shouldThrow<ConfigLoadException> {
 				loader.loadFromString("auth:\n  providers:\n    - type: $type\n      name: g")
 			}
 			ex.message.shouldNotBeNull() shouldContain "Supported values: oidc"
@@ -571,7 +575,7 @@ class ServerConfigLoaderTest : FunSpec({
 	}
 
 	test("load reports a provider without a type") {
-		val ex = shouldThrow<DatabindException> {
+		val ex = shouldThrow<ConfigLoadException> {
 			loader.loadFromString("auth:\n  providers:\n    - name: g")
 		}
 		ex.message.shouldNotBeNull() shouldContain "missing the required 'type' field"
@@ -587,7 +591,7 @@ class ServerConfigLoaderTest : FunSpec({
 	}
 
 	test("load fails fast on a typo in the aia block") {
-		shouldThrow<UnrecognizedPropertyException> {
+		shouldThrow<ConfigLoadException> {
 			loader.loadFromString("aia:\n  allowPrivateAddress: true")
 		}
 	}
@@ -609,7 +613,7 @@ class ServerConfigLoaderTest : FunSpec({
 
 		message.shouldNotBeNull()
 		message shouldContain
-			"The server configuration file ${file.absolutePath} uses the YAML alias *bind at line 5, column 13."
+			"The server configuration file ${file.absolutePath} uses a YAML alias at line 5, column 13."
 	}
 
 	test("load reads a file that starts with a byte order mark, which the YAML parser skips") {

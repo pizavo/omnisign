@@ -12,16 +12,17 @@ import tools.jackson.databind.deser.DeserializationProblemHandler
  *
  * Without this handler, the secret-removal would still be enforced (Jackson's
  * `FAIL_ON_UNKNOWN_PROPERTIES = true` rejects unknown fields per [ServerConfigLoader]),
- * but the error would read `Unrecognized property "keystorePassword"` — accurate but
+ * but the error would only say that `tls` holds an unknown key — accurate but
  * unhelpful. This handler intercepts the names an operator would give such a secret and
  * substitutes an operator-actionable message pointing at the env var. A name that belongs to
  * one block is intercepted there only, so that the message names the variable of that block's
  * secret: `keystorePassword` is the TLS keystore's under `tls:` and the signing keystore's
  * under `operations:`.
  *
- * It throws for such a name, and returns `false` for every other unknown property. That tells
- * Jackson the property was not handled, so the load fails with the error quoted above. It never
- * returns `true`, with which Jackson would take the property as handled and go on.
+ * It throws a [ConfigLoadException] for such a name, whose message [ConfigDocument] passes on, and
+ * returns `false` for every other unknown property. That tells Jackson the property was not handled,
+ * so the load fails as it does for any unknown key. It never returns `true`, with which Jackson would
+ * take the property as handled and go on.
  *
  * The set of intercepted names overlaps deliberately with `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET`
  * derivation: `clientSecret` appears in every OIDC provider entry, so a YAML attempt to
@@ -42,13 +43,13 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
         when (propertyName) {
             "keystorePassword", "signingKeystorePassword" -> {
                 if (parentLooksLike(beanOrClass, "OperationsConfig")) {
-                    throw IllegalArgumentException(
+                    throw ConfigLoadException(
                         "operations.$propertyName cannot be set in YAML. Set the " +
                             "${ServerSecrets.SIGNING_KEYSTORE_PASSWORD_ENV} environment variable instead.",
                     )
                 }
                 if (propertyName == "keystorePassword" && parentLooksLike(beanOrClass, "TlsConfig")) {
-                    throw IllegalArgumentException(
+                    throw ConfigLoadException(
                         "tls.keystorePassword cannot be set in YAML. Set the " +
                             "${ServerSecrets.TLS_KEYSTORE_PASSWORD_ENV} environment variable instead.",
                     )
@@ -56,7 +57,7 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
             }
             "privateKeyPassword" -> {
                 if (parentLooksLike(beanOrClass, "TlsConfig")) {
-                    throw IllegalArgumentException(
+                    throw ConfigLoadException(
                         "tls.privateKeyPassword cannot be set in YAML. Set the " +
                             "${ServerSecrets.TLS_PRIVATE_KEY_PASSWORD_ENV} environment variable instead " +
                             "(or omit it to fall back to the keystore password).",
@@ -65,7 +66,7 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
             }
             "secret" -> {
                 if (parentLooksLike(beanOrClass, "SessionConfig")) {
-                    throw IllegalArgumentException(
+                    throw ConfigLoadException(
                         "auth.session.secret cannot be set in YAML. Set the " +
                             "${ServerSecrets.JWT_SECRET_ENV} environment variable instead.",
                     )
@@ -73,13 +74,13 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
             }
             "password" -> {
                 if (parentLooksLike(beanOrClass, "OutboundProxyConfig")) {
-                    throw IllegalArgumentException(
+                    throw ConfigLoadException(
                         "outboundProxy.password cannot be set in YAML. Set the " +
                             "${ServerSecrets.PROXY_PASSWORD_ENV} environment variable instead.",
                     )
                 }
             }
-            "clientSecret" -> throw IllegalArgumentException(
+            "clientSecret" -> throw ConfigLoadException(
                 "OIDC provider clientSecret cannot be set in YAML. Set the per-provider " +
                     "OMNISIGN_OIDC_<NAME>_CLIENT_SECRET environment variable instead — " +
                     "the <NAME> portion is the provider's `name` field uppercased with " +
