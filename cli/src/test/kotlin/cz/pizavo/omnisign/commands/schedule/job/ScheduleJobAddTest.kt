@@ -12,6 +12,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainInOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -26,7 +27,8 @@ import org.koin.dsl.module
  * Behavioral tests for the [ScheduleJobAdd] command: a relative glob is absolutized before the job
  * is persisted, and a glob whose root cannot be made absolute, or whose pattern cannot be parsed, is
  * rejected without saving anything. A rejected glob and a job that cannot be saved both end the
- * command with status 1, so a script never takes a job that was not stored for one that will run.
+ * command with status 1, so a script never takes a job that was not stored for one that will run. A job
+ * that was saved is printed with the backups it keeps and what it does with documents below B-LT.
  */
 class ScheduleJobAddTest : FunSpec({
 
@@ -68,6 +70,21 @@ class ScheduleJobAddTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "❌ Renewal globs must be valid glob patterns"
 		coVerify(exactly = 0) { manageJobs.upsert(any()) }
+	}
+
+	test("prints the backups the saved job keeps and whether it promotes documents below B-LT") {
+		val saved = mutableListOf<RenewalJob>()
+		coEvery { manageJobs.upsert(capture(saved)) } returns Unit.right()
+
+		val promoting = Omnisign().test(listOf("schedule", "job", "add", "nightly", "-g", "*.pdf"))
+		val maintaining = Omnisign()
+			.test(listOf("schedule", "job", "add", "upkeep", "-g", "*.pdf", "-B", "0", "--no-promote"))
+
+		saved.map { it.backupRetention to it.promoteBelowLt } shouldBe listOf(3 to true, 0 to false)
+		promoting.stdout.lines() shouldContainInOrder
+			listOf("   Backups      : 3", "   Below B-LT   : promoted to B-LTA", "   Notify       : true")
+		maintaining.stdout.lines() shouldContainInOrder
+			listOf("   Backups      : 0", "   Below B-LT   : skipped (--no-promote)", "   Notify       : true")
 	}
 
 	test("reports a job it could not save and exits non-zero") {

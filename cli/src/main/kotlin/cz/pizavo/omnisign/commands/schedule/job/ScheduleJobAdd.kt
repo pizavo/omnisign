@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import cz.pizavo.omnisign.cli.belowLtText
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.data.util.absoluteGlobExample
 import cz.pizavo.omnisign.data.util.absolutizeGlob
@@ -105,6 +106,7 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 				echo("   Globs        : ${resolvedGlobs.joinToString()}")
 				echo("   Buffer days  : $bufferDays")
 				echo("   Backups      : $backups")
+				echo("   Below B-LT   : ${job.belowLtText()}")
 				echo("   Notify       : ${!noNotify}")
 				profile?.let { p -> echo("   Profile      : $p") }
 				logFile?.let { l -> echo("   Log file     : $l") }

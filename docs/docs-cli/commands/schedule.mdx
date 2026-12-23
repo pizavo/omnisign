@@ -157,7 +157,8 @@ with which settings (TSA profile, buffer window, notification behavior).
 A `schedule job` subcommand that fails says why on stderr and exits with status 1, whether `add`
 rejects a glob or another option, no job has the given name, or the configuration could not be
 saved. A provisioning script can therefore stop instead of installing the scheduler for a job that
-was never stored. `add` stores the name without the whitespace around it and rejects a blank one.
+was never stored. `add` stores the name without the whitespace around it and rejects a blank one. It
+then prints the job's settings, as `list` does for every job.
 
 ### `schedule job add` options
 
@@ -191,6 +192,32 @@ The desktop app writes the paths it adds to a job, from its file and folder pick
 job offer, the same way. A run takes an entry it cannot parse as a pattern as the file it names,
 where that file exists, as earlier versions of the desktop app could store a path such as
 `/srv/Faktura [2024-01].pdf` as it was.
+
+### `schedule job list`
+
+Prints every setting of each job. `backups` is the number of copies it keeps of each renewed file, and
+`below B-LT` says what it does with a document that carries no long-term validation material: bring it
+up to B-LTA, or skip it, as a job added with `--no-promote` does. A profile and a log file are shown for
+a job that has them.
+
+```
+Configured renewal jobs:
+
+  maintenance
+    glob        : /srv/contracts/*.pdf
+    buffer days : 90
+    backups     : 0
+    below B-LT  : skipped (--no-promote)
+    notify      : false
+
+  thesis-archive
+    glob        : /home/user/docs/**/*.pdf
+    buffer days : 60
+    backups     : 3
+    below B-LT  : promoted to B-LTA
+    notify      : true
+    profile     : university
+```
 
 ### Examples
 
