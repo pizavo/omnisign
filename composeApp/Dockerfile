@@ -31,11 +31,17 @@ COPY composeApp/nginx.conf /etc/nginx/conf.d/default.conf
 # media types.
 COPY composeApp/nginx-security-headers.conf /etc/nginx/security-headers.conf
 
+# Takes the IPv6 listener out of the server block where the container has no IPv6. The base
+# image's entrypoint runs the scripts of this directory in the order of their numbers; this
+# one comes after those of the base image that write the server block.
+COPY --chmod=755 composeApp/nginx-ipv6-listener.sh /docker-entrypoint.d/40-ipv6-listener.sh
+
 # The pre-built Wasm distribution: index.html, composeApp.js, hashed *.wasm,
 # composeResources/, mupdf-shim.js, styles.css, omnisign-logo.png.
 COPY composeApp/build/dist/wasmJs/productionExecutable/ /usr/share/nginx/html/
 
 EXPOSE 8080
 
+# By address, since wget tries only the first one of localhost, which can be the IPv6 one.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-  CMD wget -qO- http://localhost:8080/healthz || exit 1
+  CMD wget -qO- http://127.0.0.1:8080/healthz || exit 1
