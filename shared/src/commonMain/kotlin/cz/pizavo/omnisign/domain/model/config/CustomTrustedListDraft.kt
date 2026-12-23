@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
  * In-progress trusted list definition built interactively through the CLI builder.
  *
  * A draft collects [TrustServiceProviderDraft] entries and is eventually compiled
- * into a standards-conformant ETSI TS 119612 XML document by the platform-specific
- * `TrustedListCompiler`.
+ * into ETSI TS 119612 XML by the platform-specific `TrustedListCompiler`, valid against the
+ * standard's schema but without the signature the standard requires.
  */
 @Serializable
 data class CustomTrustedListDraft(

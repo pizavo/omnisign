@@ -28,13 +28,6 @@ function-without-kdoc server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscove
 function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildSchemeInformation
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildService
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildTrustStatusList
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildTsp
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.buildTspList
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.internationalNames
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/TrustedListCompiler.kt TrustedListCompiler.multiLangUriList
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.run
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.runQuietly
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPartyCreditsReader.kt ThirdPartyCreditsReader.load

@@ -31,11 +31,13 @@ import java.util.GregorianCalendar
 import javax.xml.datatype.DatatypeFactory
 
 /**
- * Compiles a [CustomTrustedListDraft] into a standards-conformant ETSI TS 119612 XML document
- * using the JAXB object model from `specs-trusted-list`.
+ * Compiles a [CustomTrustedListDraft] into ETSI TS 119612 XML using the JAXB object model from
+ * `specs-trusted-list`.
  *
- * The resulting XML is unsigned — it is intended for use with DSS [eu.europa.esig.dss.tsl.source.TLSource] instances
- * whose signature verification is either disabled or handled separately.
+ * The XML is valid against the schema of ETSI TS 119612 but unsigned, and the standard requires a
+ * trusted list to be signed (clause 5.7), so it is not a list to publish as it is. It is intended for
+ * use with DSS [eu.europa.esig.dss.tsl.source.TLSource] instances whose signature verification is
+ * either disabled or handled separately, as when the list is signed after it was compiled.
  */
 class TrustedListCompiler {
 
@@ -118,6 +120,10 @@ class TrustedListCompiler {
         outputFile.writeText(compile(draft))
     }
 
+    /**
+     * Build the root element of the list from [draft]: its tag, the scheme information and, unless
+     * the draft names no provider, the provider list.
+     */
     private fun buildTrustStatusList(draft: CustomTrustedListDraft): TrustStatusListType {
         val tsl = TrustStatusListType()
         tsl.setTSLTag(TSL_TAG_URI)
@@ -128,6 +134,11 @@ class TrustedListCompiler {
         return tsl
     }
 
+    /**
+     * Build the part of the list that describes the list itself and its operator (ETSI TS 119612
+     * clause 5.3). The list is issued at the moment it is compiled, always under sequence number 1,
+     * and announces its next update for a year later.
+     */
     private fun buildSchemeInformation(draft: CustomTrustedListDraft): TSLSchemeInformationType {
         val now = GregorianCalendar()
         val nextYear = GregorianCalendar().apply { add(GregorianCalendar.YEAR, 1) }
@@ -149,12 +160,17 @@ class TrustedListCompiler {
         return info
     }
 
+    /** Build the list of the trust service providers of [draft] (ETSI TS 119612 clause 5.3.18). */
     private fun buildTspList(draft: CustomTrustedListDraft): TrustServiceProviderListType {
         val list = TrustServiceProviderListType()
         draft.trustServiceProviders.forEach { list.getTrustServiceProvider().add(buildTsp(it)) }
         return list
     }
 
+    /**
+     * Build the entry of one provider, [tsp]: who it is and where it is reached (ETSI TS 119612
+     * clause 5.4), then its services.
+     */
     private fun buildTsp(tsp: TrustServiceProviderDraft): TSPType {
         val info = TSPInformationType()
         info.setTSPName(internationalNames(tsp.name))
@@ -171,6 +187,10 @@ class TrustedListCompiler {
         return tspt
     }
 
+    /**
+     * Build the entry of one trust service, [service] (ETSI TS 119612 clause 5.5): its type, name,
+     * certificate and current status, which starts at the moment the list is compiled.
+     */
     private fun buildService(service: TrustServiceDraft): TSPServiceType {
         val now = xmlCalendarFactory.newXMLGregorianCalendar(GregorianCalendar())
         val svcInfo = TSPServiceInformationType()
@@ -203,8 +223,9 @@ class TrustedListCompiler {
     }
 
     /**
-     * Build the scheme operator's [AddressType] — one postal address plus one electronic address,
-     * the minimum the schema accepts (ETSI TS 119612 clause 5.3.5).
+     * Build the [AddressType] of the scheme operator (ETSI TS 119612 clause 5.3.5) or of a trust
+     * service provider (clause 5.4.3) — one postal address plus one electronic address, the minimum
+     * the schema accepts for either.
      */
     private fun buildAddress(address: TrustedListAddress): AddressType {
         val postal = PostalAddressType()
@@ -232,6 +253,7 @@ class TrustedListCompiler {
         return result
     }
 
+    /** Wrap [value] as the one English entry of a name the schema allows in several languages. */
     private fun internationalNames(value: String): InternationalNamesType {
         val entry = MultiLangNormStringType()
         entry.setLang(DEFAULT_LANG)
@@ -241,6 +263,7 @@ class TrustedListCompiler {
         return names
     }
 
+    /** Wrap [uri] as the one English entry of a URI list the schema allows in several languages. */
     private fun multiLangUriList(uri: String): NonEmptyMultiLangURIListType {
         val entry = NonEmptyMultiLangURIType()
         entry.setLang(DEFAULT_LANG)

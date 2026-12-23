@@ -132,7 +132,7 @@ such a list, if there is one, and name it among their
 
 ## `config tl build` — Build custom trusted lists
 
-The TL builder lets you create your own ETSI TS 119612-compliant Trusted List XML,
+The TL builder lets you create your own Trusted List XML in the format of ETSI TS 119612,
 useful for organisations that need to trust internal CAs.
 
 | Subcommand                                                         | Description                                                |
@@ -150,10 +150,10 @@ useful for organisations that need to trust internal CAs.
 Both `create` and `compile` accept `-p, --profile <name>` to register the compiled list into a
 profile's validation config instead of the global config.
 
-The compiled list is not signed, so `create` and `compile` register it without a signing
-certificate, and it is used whatever it says. Both say so after registering it, and how to have it
-verified: sign the file with an enveloped XAdES signature and register the signed file under the
-same name with `config tl add --signing-cert`.
+The compiled list is not signed, although the standard requires a signature (clause 5.7), so
+`create` and `compile` register it without a signing certificate, and it is used whatever it says.
+Both say so after registering it, and how to have it verified: sign the file with an enveloped XAdES
+signature and register the signed file under the same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
 command that loads the list reads the new version from that file.
