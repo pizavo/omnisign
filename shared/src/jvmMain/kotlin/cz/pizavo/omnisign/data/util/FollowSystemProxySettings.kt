@@ -16,7 +16,8 @@ package cz.pizavo.omnisign.data.util
  *
  * The selector reads the property once, when it is first loaded, so the desktop app calls this at
  * its start, before anything opens a network connection. The CLI and the server do not: their
- * operators set the JVM's proxy properties, or this one, in `JAVA_TOOL_OPTIONS`.
+ * operators set the JVM's proxy properties, or this one, in `JAVA_TOOL_OPTIONS`, and the CLI follows
+ * the `https_proxy`, `http_proxy` and `no_proxy` environment variables where none of them is set.
  */
 fun followSystemProxySettings() {
 	if (System.getProperty(USE_SYSTEM_PROXIES_PROPERTY) == null) {

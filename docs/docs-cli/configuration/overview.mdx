@@ -274,10 +274,11 @@ omnisign config set --proxy-host proxy.example.com --proxy-port 3128 \
 Every online request then goes through it, `http://` and `https://` URLs alike: an `https://`
 request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
 through it, so the proxy relays the request without reading it. One proxy serves both because
-nearly every proxy does; where `https://` URLs need a proxy of their own, use the Java properties
-below instead. The proxy is a global setting, which every profile uses, and `config show` lists
-it. Only the options given change it, as with the other settings of `config set`; the host and the
-port are needed, in the same command or an earlier one, and `--clear-proxy` removes the proxy.
+nearly every proxy does; where `https://` URLs need a proxy of their own, use the environment
+variables or the Java properties below instead. The proxy is a global setting, which every profile
+uses, and `config show` lists it. Only the options given change it, as with the other settings of
+`config set`; the host and the port are needed, in the same command or an earlier one, and
+`--clear-proxy` removes the proxy.
 
 `--proxy-username` and `--proxy-password` give the username and password a proxy asks for. The
 password is stored in the OS credential store, as a timestamp server's is, for the username, host
@@ -297,9 +298,51 @@ every host. An IPv6 address is not supported there, so a request to one always g
 proxy. Each `--proxy-bypass` list replaces the stored one, and `--clear-proxy-bypass` removes it. No
 host is reached directly unless the list names it, not even `localhost`.
 
-Without a proxy set this way, OmniSign follows the Java system properties that name a proxy. Give
-them in the `JAVA_TOOL_OPTIONS` environment variable, which both the installed command and the JAR
-read:
+Without a proxy set this way, OmniSign takes one from the Java system properties below or, where
+those name none, from the environment variables. `config show` says which of the three the proxy
+comes from, and never prints its password.
+
+### Proxy environment variables
+
+OmniSign follows the variables that curl, git and pip read:
+
+```bash
+export https_proxy=http://jdoe:s%40cret@proxy.example.com:3128
+export http_proxy=http://jdoe:s%40cret@proxy.example.com:3128
+export no_proxy=localhost,intra.example.com,10.0.0.0/8
+```
+
+```powershell
+$env:https_proxy = "http://jdoe:s%40cret@proxy.example.com:3128"
+$env:http_proxy = "http://jdoe:s%40cret@proxy.example.com:3128"
+$env:no_proxy = "localhost,intra.example.com,10.0.0.0/8"
+```
+
+- `https_proxy` names the proxy of `https://` URLs, as most timestamp servers and trusted lists have,
+  and `http_proxy` that of `http://` URLs, as most OCSP responders, CRLs and issuers have, so set
+  both. The upper-case names work as well; where both spellings are set, the lower-case one is used.
+- The value is `http://host:port`, with `username:password@` before the host for a proxy that asks
+  for a login. Without a port, it is 80. Percent-encode a character that has a meaning of its own in
+  a URL: `%40` for `@`, `%23` for `#`, `%5C` for the backslash in `DOMAIN\user`. Only an `http://`
+  proxy can be used. OmniSign warns about any other, such as a `socks5://` or an `https://` one, and
+  goes on without that variable.
+- `no_proxy` lists the hosts reached directly, separated by commas. A name stands for that host and
+  every name in its domain, with a leading dot or without, and `*` stands for every host. An IP
+  address, IPv6 included, or a range such as `10.0.0.0/8` matches a URL that gives an address, but
+  not one that gives a name, which is not looked up. With a `:port`, a name or an address applies to
+  that port only; write an IPv6 address in brackets then. An entry OmniSign cannot read is left out
+  with a warning.
+
+Other programs you run can read a password in such a variable, so prefer `config set`, which keeps
+it in the credential store. A scheduled `renew` runs outside your shell and does not see the
+variables you set there, so set the proxy of [scheduled renewal](../commands/schedule) with
+`config set`, too. In a CGI script OmniSign ignores `HTTP_PROXY`, because whoever sends the request
+can set it.
+
+### Java system properties
+
+Give the Java system properties that name a proxy in the `JAVA_TOOL_OPTIONS` environment variable,
+which both the installed command and the JAR read:
 
 ```bash
 export JAVA_TOOL_OPTIONS="-Dhttp.proxyHost=proxy.example.com -Dhttp.proxyPort=3128 \
@@ -311,17 +354,17 @@ $env:JAVA_TOOL_OPTIONS = "-Dhttp.proxyHost=proxy.example.com -Dhttp.proxyPort=31
   "-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=3128"
 ```
 
-`http.proxyHost` and `http.proxyPort` name the proxy of `http://` URLs, as most OCSP responders,
-CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `https://` URLs, as most
-timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
+`http.proxyHost` and `http.proxyPort` name the proxy of `http://` URLs, and `https.proxyHost` and
+`https.proxyPort` that of `https://` URLs. `http.nonProxyHosts` lists the hosts reached directly, for
 both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
 addresses are. `-Djava.net.useSystemProxies=true` instead follows the proxy settings of the
-operating system, as the desktop app does, where the properties above are not set.
+operating system, as the desktop app does, where the properties above are not set. With this property
+on, or a proxy host in one of the others, OmniSign ignores the proxy environment variables.
 
-The JVM prints a line that begins `Picked up JAVA_TOOL_OPTIONS` on stderr each time it starts. The
-CLI does not read the `http_proxy` and `https_proxy` environment variables. A proxy named by these
-properties gets no username or password, so one that asks for them refuses the requests unless it
-takes a Kerberos login (`Negotiate`): set such a proxy with `config set`.
+The JVM prints a line that begins `Picked up JAVA_TOOL_OPTIONS` on stderr each time it starts. A
+proxy named by these properties gets no username or password, so one that asks for them refuses the
+requests unless it takes a Kerberos login (`Negotiate`): name such a proxy with `config set` or in
+the environment variables.
 
 ### Proxy sign-in
 
@@ -340,6 +383,11 @@ when the proxy refuses that login, the request fails.
   `user@domain`, and `--proxy-password`. OmniSign cannot sign in to such a proxy with the Windows
   account alone.
 - `Digest` and `Basic` take the username as written and the password.
+
+The username and password in a proxy environment variable serve `NTLM`, `Digest` and `Basic` just as
+well. A username there without a password, as in `http://jdoe@proxy.example.com:3128`, is sent with an
+empty one, and in `Basic` only: in the other two, an empty password would be a failed logon, and
+enough of those lock a Windows account.
 
 Apache HttpClient, through which OmniSign goes online, has marked its `NTLM` and `Negotiate` support
 as deprecated since version 5.3 and no longer turns it on by itself. OmniSign turns it on; a later

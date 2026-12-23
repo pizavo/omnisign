@@ -4,6 +4,8 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.cli.ProxyFallback
+import cz.pizavo.omnisign.cli.followProxyEnvironment
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
@@ -40,18 +42,20 @@ import org.koin.dsl.module
  * falls back to, and a profile's unset validation policy reads as inherited. Collapsing the two would
  * let a user believe they had configured something they had not — and this command is where they
  * would go to check. For the same reason, the policy file of the custom validation policy is printed
- * wherever one is set, and only there.
+ * wherever one is set, and only there. The proxy names its source, as the environment may set it too.
  */
 class ConfigShowTest : FunSpec({
 
 	val getConfig: GetConfigUseCase = mockk()
 	val trustStore: TrustStore = mockk()
+	var proxyFallback: ProxyFallback = ProxyFallback.None
 
 	extension(
 		KoinExtension(
 			module {
 				single { getConfig }
 				single { trustStore }
+				factory<ProxyFallback> { proxyFallback }
 			},
 			mode = KoinLifecycleMode.Test,
 		),
@@ -59,6 +63,7 @@ class ConfigShowTest : FunSpec({
 
 	beforeTest {
 		clearMocks(getConfig, trustStore)
+		proxyFallback = ProxyFallback.None
 		coEvery { trustStore.list(any()) } returns emptyList<TrustedCertificate>().right()
 	}
 
@@ -125,6 +130,55 @@ class ConfigShowTest : FunSpec({
 		withoutProxy shouldContain "Proxy                  : not set"
 		withoutProxy shouldNotContain "Proxy username"
 		withoutProxy shouldNotContain "Proxy bypassed for"
+	}
+
+	test("says where the proxy comes from: config set, the Java properties or the environment") {
+		val environment = mapOf(
+			"http_proxy" to "http://alice:s3cret@proxy.example:3128",
+			"NO_PROXY" to ".corp.example,10.0.0.0/8",
+		)
+		proxyFallback = followProxyEnvironment(environment, property = { null }, install = {}, warn = {})
+		val fromEnvironment = show(GlobalConfig(proxy = null))
+		val fromConfiguration = show(GlobalConfig(proxy = HttpProxyConfig(host = "own.example", port = 3128)))
+		proxyFallback = ProxyFallback.JvmProperties
+		val fromProperties = show(GlobalConfig(proxy = null))
+
+		fromEnvironment shouldContain "Proxy                  : from the environment variables"
+		fromEnvironment shouldContain "Proxy for http URLs    : alice@proxy.example:3128 (from http_proxy)"
+		fromEnvironment shouldContain "Proxy for https URLs   : none"
+		fromEnvironment shouldContain "Proxy bypassed for     : .corp.example, 10.0.0.0/8 (from NO_PROXY)"
+		fromEnvironment shouldNotContain "s3cret"
+		fromConfiguration shouldContain "Proxy                  : own.example:3128 (set with config set)"
+		fromConfiguration shouldNotContain "proxy.example"
+		fromConfiguration shouldNotContain "Proxy bypassed for"
+		fromProperties shouldContain "Proxy                  : from the Java system properties"
+		fromProperties shouldNotContain "Proxy for http"
+	}
+
+	test("says that no proxy is set when the environment names none the CLI can use") {
+		proxyFallback = followProxyEnvironment(
+			environment = mapOf("https_proxy" to "socks5://proxy.example:1080", "no_proxy" to "corp.example"),
+			property = { null },
+			install = {},
+			warn = {},
+		)
+
+		val output = show(GlobalConfig(proxy = null))
+
+		output shouldContain "Proxy                  : not set"
+		output shouldNotContain "Proxy for http"
+		output shouldNotContain "Proxy bypassed for"
+	}
+
+	test("lists no hosts reached without the proxy when the environment names none") {
+		val environment = mapOf("https_proxy" to "http://proxy.example:3128")
+		proxyFallback = followProxyEnvironment(environment, property = { null }, install = {}, warn = {})
+
+		val output = show(GlobalConfig(proxy = null))
+
+		output shouldContain "Proxy for http URLs    : none"
+		output shouldContain "Proxy for https URLs   : proxy.example:3128 (from https_proxy)"
+		output shouldNotContain "Proxy bypassed for"
 	}
 
 	test("prints the hash algorithm the timestamp server is set to") {

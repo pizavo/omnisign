@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.commands.config
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import arrow.core.getOrElse
+import cz.pizavo.omnisign.cli.EnvironmentProxySettings
+import cz.pizavo.omnisign.cli.ProxyFallback
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.fileExistsAt
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
@@ -18,11 +20,15 @@ import org.koin.core.component.inject
 /**
  * CLI subcommand that prints the current configuration in a human-readable format, the policy file of
  * the custom validation policy included wherever the global configuration or a profile sets one.
+ *
+ * It says where the online requests find their proxy: in the configuration or, where that sets none, in the
+ * [ProxyFallback], and it lists the proxies the environment variables name, without their passwords.
  */
 class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 	private val getConfig: GetConfigUseCase by inject()
 	private val trustStore: TrustStore by inject()
-	
+	private val proxyFallback: ProxyFallback by inject()
+
 	override fun help(context: Context): String =
 		"Show the current application configuration"
 	
@@ -50,11 +56,13 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 				)
 				echo("  TL refresh interval    : ${config.global.trustedListRefreshIntervalHours}h")
 				val proxy = config.global.proxy
-				echo("  Proxy                  : ${proxy?.hostAndPort() ?: "not set"}")
+				val configuredProxy = proxy?.let { "${it.hostAndPort()} (set with config set)" }
+				echo("  Proxy                  : ${configuredProxy ?: proxyFallbackText()}")
 				proxy?.username?.let { echo("  Proxy username         : $it") }
 				proxy?.bypassHosts?.takeIf { it.isNotEmpty() }?.let {
 					echo("  Proxy bypassed for     : ${it.joinToString()}")
 				}
+				if (proxy == null) echoEnvironmentProxies()
 				val ac = config.global.validation.algorithmConstraints
 				echo("  Algo expiry level      : ${ac.expirationLevel?.toString()
 					?: "default (${AlgorithmConstraintsConfig.DEFAULT.expirationLevel})"}")
@@ -142,5 +150,27 @@ class ConfigShow : CliktCommand(name = "show"), KoinComponent {
 			}
 		)
 	}
-}
 
+	/** Where the online requests find their proxy when the configuration sets none, or that nothing names one. */
+	private fun proxyFallbackText(): String = when (proxyFallback) {
+		ProxyFallback.JvmProperties -> "from the Java system properties"
+		is ProxyFallback.Environment -> environmentProxies()?.let { "from the environment variables" } ?: "not set"
+		ProxyFallback.None -> "not set"
+	}
+
+	/** The proxies the environment variables name when they apply, or `null` when they name none the CLI can use. */
+	private fun environmentProxies(): EnvironmentProxySettings? =
+		(proxyFallback as? ProxyFallback.Environment)?.selector?.settings
+			?.takeIf { it.http != null || it.https != null }
+
+	/** Print the proxies the environment variables name, when they apply, without their passwords. */
+	private fun echoEnvironmentProxies() {
+		val settings = environmentProxies() ?: return
+		echo("  Proxy for http URLs    : ${settings.http?.describe() ?: "none"}")
+		echo("  Proxy for https URLs   : ${settings.https?.describe() ?: "none"}")
+		if (settings.bypass.isNotEmpty()) {
+			val entries = settings.bypass.joinToString { (entry, _) -> entry }
+			echo("  Proxy bypassed for     : $entries (from ${settings.bypassVariable})")
+		}
+	}
+}

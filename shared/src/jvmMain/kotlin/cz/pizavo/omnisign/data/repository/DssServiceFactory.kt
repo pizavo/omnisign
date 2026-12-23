@@ -912,14 +912,16 @@ class DssServiceFactory(
 		 * `useSystemProperties` does: the one the JVM's `http.proxyHost` and `https.proxyHost`
 		 * properties set, bypassed for the hosts `http.nonProxyHosts` lists, or, with
 		 * `java.net.useSystemProxies` set, the one the operating system's settings name (see
-		 * [cz.pizavo.omnisign.data.util.followSystemProxySettings]).
+		 * [cz.pizavo.omnisign.data.util.followSystemProxySettings]). The CLI puts a selector of its
+		 * own in its place where the proxy environment variables apply.
 		 *
 		 * DSS leaves a loader connecting directly, whatever the JVM is told, unless it is asked.
 		 * Every loader built here and by [TrustedSourceRegistry] is: those of the timestamp server,
 		 * the OCSP and CRL requests, the trusted lists and, through [AiaDataLoader], the issuer
 		 * downloads. Each is a [ProxyAuthDataLoader], which answers a proxy's `Negotiate`, `NTLM`,
-		 * `Digest` or `Basic` challenge. The selector's proxies get no username or password, so one
-		 * the selector names answers only `Negotiate`, with the operating system's Kerberos login.
+		 * `Digest` or `Basic` challenge. The proxies of a selector that is a [ProxyLoginSource], as the
+		 * CLI's is, get the usernames and passwords it knows. Those of any other get none, so only
+		 * `Negotiate` is answered there, with the operating system's Kerberos login.
 		 */
 		internal fun applyProxy(loader: CommonsDataLoader, proxy: ProxyConfig?) {
 			loader.isUseSystemProperties = true

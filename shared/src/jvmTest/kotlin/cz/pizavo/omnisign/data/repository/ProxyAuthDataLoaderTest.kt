@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.util.NATIVE_GSS_PROPERTY
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import eu.europa.esig.dss.service.http.commons.HostConnection
 import eu.europa.esig.dss.service.http.commons.UserCredentials
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
@@ -20,7 +21,13 @@ import io.kotest.matchers.types.shouldBeSameInstanceAs
 import org.apache.hc.client5.http.ssl.NoopHostnameVerifier
 import org.apache.hc.client5.http.ssl.TrustAllStrategy
 import org.ietf.jgss.GSSException
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.ServerSocket
+import java.net.SocketAddress
+import java.net.URI
 import javax.security.auth.Subject
 import javax.security.auth.x500.X500Principal
 
@@ -36,7 +43,8 @@ import javax.security.auth.x500.X500Principal
  * the password and answers each request it lets through itself, and the target is a port there that
  * nothing listens on, so nothing leaves the machine. A server is a [FakeChallengingServer] there.
  * The GSS-API ([FakeGssManager]) and the ticket cache are fakes ([ProxyKerberos]): no spec uses the
- * machine's real Windows or Kerberos login.
+ * machine's real Windows or Kerberos login. Where no proxy is configured, the selector the loader
+ * asks is a fake as well, so that the JVM's default selector is never changed.
  */
 class ProxyAuthDataLoaderTest : FunSpec({
 
@@ -82,7 +90,7 @@ class ProxyAuthDataLoaderTest : FunSpec({
 	 * configuration sets, logging in to it as alice, and that trusts the certificate of its tunnel.
 	 */
 	fun serverLoader(server: FakeChallengingServer, kerberos: ProxyKerberos, throughProxy: Boolean) =
-		ProxyAuthDataLoader(kerberos = kerberos).apply {
+		ProxyAuthDataLoader(kerberos = kerberos, proxySelector = { ProxySelector.of(null) }).apply {
 			DssServiceFactory.applyTimeout(this, TIMEOUT_MS)
 			setTrustStrategy(TrustAllStrategy.INSTANCE)
 			setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
@@ -127,6 +135,20 @@ class ProxyAuthDataLoaderTest : FunSpec({
 
 			proxy.schemesUsed shouldContainExactly listOf("NTLM", "NTLM")
 		}
+	}
+
+	test("without a configured proxy, the proxy the selector names gets the login the selector knows") {
+		FakeAuthProxy(listOf("Basic realm=\"proxy\""), basicCredentials = "alice:$PASSWORD", body = BODY)
+			.use { proxy ->
+				val login = ProxyLogin(proxy.host, proxy.port, "alice", Sensitive(PASSWORD))
+				val loader = ProxyAuthDataLoader(kerberos = noKerberos, proxySelector = { selectorOf(proxy, login) })
+				DssServiceFactory.applyTimeout(loader, TIMEOUT_MS)
+
+				loader.get("$target/ca.crl") shouldBe BODY
+
+				proxy.schemesUsed shouldContainExactly listOf("Basic")
+				proxy.requests shouldContainExactly listOf("GET $target/ca.crl HTTP/1.1")
+			}
 	}
 
 	test("a proxy that offers only Basic gets the username as written") {
@@ -198,6 +220,26 @@ class ProxyAuthDataLoaderTest : FunSpec({
 			loader(proxy, kerberos = systemKerberos(FakeGssManager(TOKEN))).get("$target/ca.crl") shouldBe BODY
 
 			proxy.schemesUsed shouldContainExactly listOf("Negotiate")
+		}
+	}
+
+	test("a login without a password is sent in Basic alone, never as a failed NTLM or Digest logon") {
+		mapOf(
+			listOf("Negotiate", "NTLM", DIGEST_OFFER, "Basic realm=\"proxy\"") to listOf("Basic"),
+			listOf("NTLM", DIGEST_OFFER) to emptyList(),
+		).forEach { (offers, answered) ->
+			withClue(offers) {
+				FakeAuthProxy(offers, basicCredentials = "alice:", body = BODY).use { proxy ->
+					val login = ProxyLogin(proxy.host, proxy.port, "alice", Sensitive(""))
+					val loader = ProxyAuthDataLoader(kerberos = noKerberos, proxySelector = { selectorOf(proxy, login) })
+					DssServiceFactory.applyTimeout(loader, TIMEOUT_MS)
+
+					val answer = runCatching { loader.get("$target/ca.crl") }
+
+					proxy.schemesUsed shouldContainExactly answered
+					answer.isSuccess shouldBe answered.isNotEmpty()
+				}
+			}
 		}
 	}
 
@@ -327,11 +369,11 @@ class ProxyAuthDataLoaderTest : FunSpec({
 	}
 
 	test("the configured proxy's login comes from DSS's settings, and only with a username and a password") {
-		/** The logins a loader with [settings] hands its client. */
-		fun loginsOf(settings: ProxyConfig?): List<ProxyLogin> {
+		/** The logins a loader with [settings] hands its client when the JVM's selector is [selector]. */
+		fun loginsOf(settings: ProxyConfig?, selector: ProxySelector? = null): List<ProxyLogin> {
 			val probe = object : ProxyAuthDataLoader(kerberos = noKerberos) {
 				/** The logins the loader hands its client, which [proxyLogins] keeps to subclasses. */
-				fun logins() = proxyLogins()
+				fun logins() = proxyLogins(selector)
 			}
 			probe.proxyConfig = settings
 			return probe.logins()
@@ -349,6 +391,20 @@ class ProxyAuthDataLoaderTest : FunSpec({
 		loginsOf(settings("", PASSWORD)).shouldBeEmpty()
 		loginsOf(settings(null, null)).shouldBeEmpty()
 		loginsOf(null).shouldBeEmpty()
+
+		val selected = ProxyLogin("env-proxy.example", 8080, "bob", Sensitive(PASSWORD))
+		val knowing = object : ProxySelector(), ProxyLoginSource {
+			override fun select(uri: URI): List<Proxy> = listOf(Proxy.NO_PROXY)
+			override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+			override fun proxyLogins(): List<ProxyLogin> = listOf(selected)
+		}
+		loginsOf(null, knowing) shouldContainExactly listOf(selected)
+		loginsOf(null, ProxySelector.of(null)).shouldBeEmpty()
+		loginsOf(settings("CORP\\alice", PASSWORD), knowing).single().username shouldBe "CORP\\alice"
+	}
+
+	test("by default the loader asks the JVM's default selector") {
+		ProxyAuthDataLoader().proxySelector().shouldNotBeNull() shouldBeSameInstanceAs ProxySelector.getDefault()
 	}
 
 	test("by default Negotiate uses the JDK's GSS-API, the operating system's own only where the JVM is told to") {
@@ -387,5 +443,15 @@ class ProxyAuthDataLoaderTest : FunSpec({
 
 		/** The login the timestamp server takes. */
 		private const val TSA_LOGIN = "tsa-user:tsa-secret"
+
+		/** A selector that names [proxy] for every URL and knows its [login], as one built from a proxy URL does. */
+		private fun selectorOf(proxy: FakeAuthProxy, login: ProxyLogin) = object : ProxySelector(), ProxyLoginSource {
+			override fun select(uri: URI): List<Proxy> =
+				listOf(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(proxy.host, proxy.port)))
+
+			override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
+
+			override fun proxyLogins(): List<ProxyLogin> = listOf(login)
+		}
 	}
 }
