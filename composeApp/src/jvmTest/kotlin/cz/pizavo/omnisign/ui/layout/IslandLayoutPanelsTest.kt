@@ -38,6 +38,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.profiles_edit_profile
 import omnisign.composeapp.generated.resources.sidepanel_profiles_cd
 import omnisign.composeapp.generated.resources.sidepanel_trustedcerts_cd
 import omnisign.composeapp.generated.resources.trustedcertspanel_view_only_hint
@@ -50,7 +51,8 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * UI tests for the tool panels of [IslandLayout]: a panel opens at its top when the user switches to it from another
- * one on the same side that was scrolled down.
+ * one on the same side that was scrolled down, and the Profiles panel is titled as an edit of the profile while it shows
+ * the form of one, which the desktop app lets the user change.
  *
  * Koin holds only what the Profiles and the Trusted Certificates panels need, over a mocked configuration and trust
  * store, so every other Koin-backed view model is absent and nothing reaches a token, a keychain or a server, and the
@@ -71,6 +73,7 @@ class IslandLayoutPanelsTest : FunSpec({
 		val now = Clock.System.now()
 		val trustStore = mockk<TrustStore>()
 		every { trustStore.readOnly } returns true
+		coEvery { trustStore.list(ofType<TrustScope.Profile>()) } returns emptyList<TrustedCertificate>().right()
 		coEvery { trustStore.list(TrustScope.Global) } returns subjects.map { subject ->
 			TrustedCertificate(
 				fingerprint = "sha256-$subject",
@@ -146,6 +149,24 @@ class IslandLayoutPanelsTest : FunSpec({
 
 				onNodeWithText(certificatesHint).assertIsDisplayed()
 				onNodeWithText("CN=Authority 40").assertIsNotDisplayed()
+			}
+		} finally {
+			stopKoin()
+		}
+	}
+
+	test("the Profiles panel is titled as an edit while it shows the form of a profile") {
+		val profilesIcon = getString(Res.string.sidepanel_profiles_cd)
+		val editButton = getString(Res.string.profiles_edit_profile)
+		startPanelsKoin(profiles = listOf("Thesis"), subjects = emptyList())
+		try {
+			runComposeUiTest {
+				showShell()
+				onNodeWithContentDescription(profilesIcon).performClick()
+				waitForText("Thesis")
+				onNodeWithContentDescription(editButton).performClick()
+
+				waitForText("Edit Profile")
 			}
 		} finally {
 			stopKoin()

@@ -781,7 +781,8 @@ fun IslandLayout(
 						
 						val isEditingProfile = activeRightPanel == SidePanel.Profiles &&
 								profileState.mode is ProfilePanelMode.Editing
-						val rightPanelTitle = if (isEditingProfile) stringResource(Res.string.islandlayout_edit_profile)
+						val profilesReadOnly = isWebPlatform()
+						val rightPanelTitle = if (isEditingProfile) profileFormTitle(readOnly = profilesReadOnly)
 						else activeRightPanel?.label() ?: ""
 						
 						IslandSidePanel(
@@ -805,7 +806,7 @@ fun IslandLayout(
 							when (activeRightPanel) {
 								SidePanel.Profiles -> ProfilesPanel(
 									state = profileState,
-									readOnly = isWebPlatform(),
+									readOnly = profilesReadOnly,
 									onToggleActive = { profileViewModel?.toggleActive(it) },
 									onEdit = { profileViewModel?.startEdit(it) },
 									onDelete = { profileViewModel?.delete(it) },
