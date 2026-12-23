@@ -2196,12 +2196,14 @@ components:
         Validation settings. `policyType`, `checkRevocation` and `useEuLotl` are left out while
         unset: a profile's unset setting inherits the global one, and an unset global one means
         `DEFAULT_ETSI`, `true` and `true`. A resolved configuration always carries all three.
+        A file on the server is named without its directory.
       required: [customTrustedLists, trustedCertificates, algorithmConstraints]
       properties:
         policyType:
           $ref: '#/components/schemas/ValidationPolicyType'
         customPolicyPath:
           type: [string, 'null']
+          description: File name of the server's custom validation policy.
         checkRevocation:
           type: boolean
         useEuLotl:
@@ -2229,8 +2231,10 @@ components:
           type: string
         source:
           type: string
+          description: URL the list is downloaded from, or the file name of a list the server reads from a file.
         signingCertPath:
           type: [string, 'null']
+          description: File name of the certificate the list's signature is verified against.
 
     TrustedCertificateRef:
       type: object
@@ -2238,6 +2242,7 @@ components:
       properties:
         path:
           type: [string, 'null']
+          description: File name of the certificate.
         inline:
           type: [string, 'null']
           description: Base64-encoded DER.
