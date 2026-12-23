@@ -17,8 +17,10 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.job.DownloadInfoRecord
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.model.tsl.LOTLInfo
@@ -28,6 +30,7 @@ import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.validation.job.sync.SynchronizationStrategy
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -40,6 +43,7 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x509.AccessDescription
 import org.bouncycastle.asn1.x509.AuthorityInformationAccess
@@ -49,6 +53,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.*
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.io.path.Path
 import kotlin.time.Clock
@@ -58,6 +63,9 @@ import kotlin.time.toJavaInstant
 /**
  * Verifies [DssServiceFactory] builds TSP sources, certificate verifiers,
  * and PDF object factories with expected configuration wiring.
+ *
+ * The timestamp source tests send a request to an HTTP server on the loopback interface, which asks for
+ * a login and records the one it gets.
  *
  * The AIA tests ask each verifier's AIA source for the issuer of a certificate that points to a file
  * or to an HTTP server on the loopback interface, which stands in for any internal address.
@@ -105,35 +113,63 @@ class DssServiceFactoryTest : FunSpec({
 	
 	// ── buildTspSource ────────────────────────────────────────────────────────
 	
-	test("buildTspSource creates a source pointing to the configured URL") {
-		val tsp = factory.buildTspSource(TimestampServerConfig(url = "http://tsa.example.com"))
-		tsp.shouldNotBeNull()
+	val tsaLogins = CopyOnWriteArrayList<String?>()
+	val loginTsa = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+		createContext("/tsa") { exchange ->
+			tsaLogins += exchange.requestHeaders.getFirst("Authorization")
+			exchange.responseHeaders.add("WWW-Authenticate", "Basic realm=\"TSA\"")
+			exchange.sendResponseHeaders(401, -1)
+			exchange.close()
+		}
+		start()
+	}
+	val loginTsaUrl = "http://127.0.0.1:${loginTsa.address.port}/tsa"
+	afterSpec { loginTsa.stop(0) }
+	
+	/**
+	 * The logins that the timestamp source of [config] sends to [loginTsa], which asks each request for one and refuses
+	 * every login. The first request carries none, and one that has a login is sent again with it.
+	 */
+	fun loginsSentBy(config: TimestampServerConfig, store: CredentialStore): List<String?> {
+		tsaLogins.clear()
+		shouldThrow<DSSException> {
+			DssServiceFactory(store).buildTspSource(config).getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32))
+		}
+		return tsaLogins.toList()
 	}
 	
-	test("buildTspSource resolves runtime password over credential store") {
-		every { credentialStore.getPassword(any(), any()) } returns "stored"
+	/** The `Authorization` header that sends the timestamp server the username `user` and [password]. */
+	fun basicLogin(password: String) = "Basic " + Base64.getEncoder().encodeToString("user:$password".toByteArray())
+	
+	test("buildTspSource creates a source that asks the configured URL, without a login when it has none") {
+		val store: CredentialStore = mockk()
 		
-		val tsp = factory.buildTspSource(
-			TimestampServerConfig(
-				url = "http://tsa.example.com",
-				username = "user",
-				runtimePassword = cz.pizavo.omnisign.domain.model.value.Sensitive("runtime"),
-			)
-		)
-		tsp.shouldNotBeNull()
+		loginsSentBy(TimestampServerConfig(url = loginTsaUrl), store) shouldBe listOf(null)
+		
+		verify(exactly = 0) { store.getPassword(any(), any()) }
 	}
 	
-	test("buildTspSource falls back to credential store when no runtime password") {
-		every { credentialStore.getPassword("omnisign-tsa", "mykey") } returns "stored-pw"
-		
-		val tsp = factory.buildTspSource(
-			TimestampServerConfig(
-				url = "http://tsa.example.com",
-				username = "user",
-				credentialKey = "mykey",
-			)
+	test("buildTspSource sends the runtime password and leaves the one in the credential store alone") {
+		val store: CredentialStore = mockk { every { getPassword(any(), any()) } returns "stored" }
+		val config = TimestampServerConfig(
+			url = loginTsaUrl,
+			username = "user",
+			credentialKey = "mykey",
+			runtimePassword = Sensitive("runtime"),
 		)
-		tsp.shouldNotBeNull()
+		
+		loginsSentBy(config, store) shouldBe listOf(null, basicLogin("runtime"))
+		
+		verify(exactly = 0) { store.getPassword(any(), any()) }
+	}
+	
+	test("buildTspSource sends the password saved under the credential key when there is no runtime password") {
+		val store: CredentialStore = mockk { every { getPassword("omnisign-tsa", "mykey") } returns "stored-pw" }
+		val config = TimestampServerConfig(url = loginTsaUrl, username = "user", credentialKey = "mykey")
+		
+		loginsSentBy(config, store) shouldBe listOf(null, basicLogin("stored-pw"))
+		
+		verify(exactly = 1) { store.getPassword("omnisign-tsa", "mykey") }
 	}
 	
 	test("buildTspSource warns once per key when the saved TSA password cannot be found") {
