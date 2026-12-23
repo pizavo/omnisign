@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.validation.RevocationInfo
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
@@ -39,7 +40,7 @@ import kotlin.time.Instant
  * while a failure stays a failure; how it shows a configuration that cannot be used, as a configuration error; and
  * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; that a date
  * the validation could not find reads as unknown in English, Czech and Slovak; and that the overall results agree in
- * gender in Czech and Slovak.
+ * gender in Czech and Slovak. A notice about the whole report shows in the UI language, above everything but the badge.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -125,6 +126,38 @@ class SignaturePanelTest : FunSpec({
 		for (indication in ValidationIndication.entries) {
 			shownIndication(signature.copy(indication = indication)) shouldBe indication
 			shownIndication(timestamp.copy(indication = indication)) shouldBe indication
+		}
+	}
+
+	test("a notice about the whole report shows between the badge and the document, in the UI language") {
+		val notice = LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE)
+		val beginnings = mapOf(
+			"en" to "The trust store could not be read, ",
+			"cs" to "Úložiště důvěryhodných certifikátů nelze přečíst, ",
+			"sk" to "Úložisko dôvery nemožno prečítať, ",
+		)
+		val badges = mapOf("en" to "VALID", "cs" to "PLATNÝ", "sk" to "PLATNÝ")
+		val locale = Locale.getDefault()
+		try {
+			for ((tag, beginning) in beginnings) {
+				runComposeUiTest {
+					setContent {
+						CompositionLocalProvider(LocalAppLocale provides tag) {
+							SignaturePanel(
+								SignaturePanelState.Loaded(report.copy(notices = listOf(notice))),
+								onLoadSignatures = {},
+							)
+						}
+					}
+					val shown = onNodeWithText(beginning, substring = true).fetchSemanticsNode().boundsInRoot
+					val badge = onNodeWithText(badges.getValue(tag)).fetchSemanticsNode().boundsInRoot
+					val document = onNodeWithText("contract.pdf", substring = true).fetchSemanticsNode().boundsInRoot
+
+					(badge.bottom <= shown.top && shown.bottom <= document.top) shouldBe true
+				}
+			}
+		} finally {
+			Locale.setDefault(locale)
 		}
 	}
 

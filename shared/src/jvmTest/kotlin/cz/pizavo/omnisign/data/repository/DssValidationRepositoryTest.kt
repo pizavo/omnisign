@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.left
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -16,16 +17,21 @@ import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.alert.StatusAlert
 import eu.europa.esig.dss.alert.status.ObjectStatus
@@ -56,6 +62,7 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.inspectors.forAll
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -92,6 +99,7 @@ import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.Locale
 import java.util.Properties
+import kotlin.io.path.writeText
 
 /**
  * Verifies the critical invariants of [DssServiceFactory] and [DssValidationRepository]
@@ -127,6 +135,10 @@ import java.util.Properties
  *
  * A verifier's warning about certificates or timestamps of the document counts and dates, on each signature and
  * timestamp, one inside a signature included, that one's own alone, and at document level what belongs to none.
+ *
+ * A certificate the trust store anchors names each scope of the store that holds it. A trust store that
+ * cannot be read, or gives only a part of what it holds, vouches for nothing, and the report says so once,
+ * in its notices.
  *
  * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell.
  *
@@ -578,7 +590,7 @@ class DssValidationRepositoryTest : FunSpec({
 	 * factory builds them, and reads the test CA's revocation list offline, so that the revocation status of
 	 * a chain the store anchors is settled.
 	 */
-	fun storeRepository(store: FileTrustStore): DssValidationRepository {
+	fun storeRepository(store: TrustStore): DssValidationRepository {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
@@ -773,7 +785,7 @@ class DssValidationRepositoryTest : FunSpec({
 	}
 
 	/** The lines [DssValidationRepository] logs while [action] runs. */
-	fun logged(action: () -> Unit): List<String> {
+	suspend fun logged(action: suspend () -> Unit): List<String> {
 		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.data.repository.DssValidationRepository") as Logger
 		val appender = ListAppender<ILoggingEvent>().also {
 			it.start()
@@ -786,6 +798,72 @@ class DssValidationRepositoryTest : FunSpec({
 			appender.stop()
 		}
 		return appender.list.map { it.formattedMessage }
+	}
+
+	/** Validate a signed document with [store] as the trust store, under the profile `corp`. */
+	suspend fun corpReport(store: TrustStore): ValidationReport = storeRepository(store).validateDocument(
+		ValidationParameters(
+			inputBytes = signedPdf(),
+			inputName = "signed.pdf",
+			resolvedConfig = policyConfig(ValidationPolicyType.DEFAULT_ETSI, null).copy(profileName = "corp"),
+		)
+	).shouldBeRight()
+
+	test("a certificate of the trust store names each scope that holds it as the source of its trust") {
+		suspend fun sourcesWith(vararg scopes: TrustScope): List<CertificateTrustSource> {
+			val store = FileTrustStore(tempdir().toPath())
+			scopes.forEach { store.add(it, caCert.encoded, TrustedCertificateType.CA).shouldBeRight() }
+			return corpReport(store).signatures.single().certificate.chain.flatMap { it.trustedVia }
+		}
+
+		val corp = TrustScope.Profile("corp")
+		sourcesWith(TrustScope.Global) shouldBe listOf(CertificateTrustSource.GlobalStore)
+		sourcesWith(corp) shouldBe listOf(CertificateTrustSource.ProfileStore("corp"))
+		sourcesWith(TrustScope.Global, corp) shouldBe
+			listOf(CertificateTrustSource.GlobalStore, CertificateTrustSource.ProfileStore("corp"))
+	}
+
+	test("a trust store that cannot be read is named once in the notices, and vouches for nothing") {
+		val directory = tempdir().toPath()
+		FileTrustStore(directory).add(TrustScope.Global, caCert.encoded, TrustedCertificateType.CA).shouldBeRight()
+
+		val readable = corpReport(FileTrustStore(directory))
+		directory.resolve("contents.cbor").writeText("damaged")
+		lateinit var unreadable: ValidationReport
+		val log = logged { unreadable = corpReport(FileTrustStore(directory)) }
+
+		readable.notices.shouldBeEmpty()
+		readable.signatures.single().indication shouldBe ValidationIndication.TOTAL_PASSED
+		unreadable.notices shouldBe listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+		unreadable.tlWarnings.shouldBeEmpty()
+		unreadable.overallResult shouldBe ValidationResult.INDETERMINATE
+		unreadable.signatures.single().certificate.chain.flatMap { it.trustedVia }.shouldBeEmpty()
+		log.single { it.startsWith("Validating without the trust store: ") } shouldContain "contents.cbor"
+	}
+
+	test("a trust store that gives only a part of what it holds vouches for nothing either") {
+		val whole = storeWith(caCert to TrustedCertificateType.CA)
+		val failure = TrustStoreError.storageFailed(details = "locked").left()
+		val partial = listOf<TrustStore>(
+			object : TrustStore by whole {
+				override suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> = failure
+			},
+			object : TrustStore by whole {
+				override suspend fun list(scope: TrustScope): OperationResult<List<TrustedCertificate>> =
+					if (scope == TrustScope.Global) failure else whole.list(scope)
+			},
+			object : TrustStore by whole {
+				override suspend fun list(scope: TrustScope): OperationResult<List<TrustedCertificate>> =
+					if (scope == TrustScope.Global) whole.list(scope) else failure
+			},
+		)
+
+		corpReport(whole).overallResult shouldBe ValidationResult.VALID
+		partial.map { corpReport(it) }.forAll { report ->
+			report.notices shouldBe listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+			report.overallResult shouldBe ValidationResult.INDETERMINATE
+			report.signatures.single().certificate.chain.flatMap { it.trustedVia }.shouldBeEmpty()
+		}
 	}
 
 	test("a raw report DSS cannot write is left out and logged, and each of the others asked for is DSS's own") {

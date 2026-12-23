@@ -372,6 +372,7 @@ class ValidateTest : FunSpec({
 		output["error"] shouldBe JsonNull
 		val report = output.getValue("report").jsonObject
 		report["tlWarnings"] shouldBe JsonArray(emptyList())
+		report["notices"] shouldBe JsonArray(emptyList())
 		report["timestamps"] shouldBe JsonArray(emptyList())
 		report["overallTrustTier"] shouldBe JsonNull
 		report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)

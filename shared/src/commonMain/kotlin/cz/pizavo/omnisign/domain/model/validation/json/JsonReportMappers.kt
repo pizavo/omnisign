@@ -37,6 +37,7 @@ fun ValidationReport.toJsonReport(): JsonValidationReport {
             policyUntrusted = signatures.count { it.policyUntrusted },
         ),
         tlWarnings = tlWarnings.map { it.english() },
+        notices = notices.map { it.english() },
     )
 }
 

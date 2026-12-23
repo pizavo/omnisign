@@ -131,6 +131,13 @@ rewrite what it has already printed. With `--detailed`, a field whose value span
 ASN.1 dump of an extension, a QC statement or an alternative name OmniSign does not decode, still
 prints each further line indented beneath it.
 
+### Notices
+
+When the [trust store](../configuration/trust) could not be read, a line starting with `⚠` right
+below the report's header says so: the validation went on without the certificates the store holds, so
+a signature or timestamp that relies on one of them is not trusted. Repair the store, and validate the
+document again.
+
 ### Trusted list notices
 
 If one or more EU member-state trusted lists cannot be reached at validation time (e.g., due to
@@ -188,7 +195,8 @@ unless the validation could not run).
     "signatures": [ "…" ],
     "timestamps": [ "…" ],
     "summary": { "total": 1, "passed": 1, "failed": 0, "indeterminate": 0, "policyUntrusted": 0 },
-    "tlWarnings": []
+    "tlWarnings": [],
+    "notices": []
   },
   "rawReportPath": null,
   "error": null
@@ -198,6 +206,9 @@ unless the validation could not run).
 The `report` is the same shape the desktop and web clients produce, so a pipeline can consume any of
 them identically. Every key of the envelope and of the report is always there: a list with nothing in
 it is `[]`, a flag that is off is `false`, and a value that does not apply is `null`.
+
+The `tlWarnings` hold the [trusted list notices](#trusted-list-notices), and the `notices` what
+concerns the [whole report](#notices), each as an English sentence.
 
 A date the validation could not find is `null` too: `validFrom` and `validTo` in a signature's
 `certificate` when the signature carries no signing certificate, a signature's `signatureTime`, and a

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
@@ -27,6 +28,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.validation.*
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
@@ -111,6 +113,10 @@ internal fun euLotlUnavailableWarranted(
  * against is a store anchor trusted only for the other role, and no trusted list trusts that
  * anchor at the validation time (see [managedAnchorType] and [isDowngradedByPolicy]).
  *
+ * A trust store that cannot be read never stops the validation: it goes on without any of the store's
+ * certificates, and so without the roles the store limits them to, and the report says so in
+ * [ValidationReport.notices].
+ *
  * Revocation data that predates the time it has to cover is reported as a warning without changing
  * the indication, because it does not make the signature invalid — it makes it under-evidenced (see
  * [annotateRevocationCoverage]).
@@ -122,6 +128,20 @@ class DssValidationRepository(
 ) : ValidationRepository {
 	
 	private val adeSPolicy = AdESPolicy()
+	
+	/**
+	 * What the trust store gives one validation, read in one go.
+	 *
+	 * @property anchors The directly trusted certificates of the active scope.
+	 * @property globalFingerprints The fingerprints of the certificates in the global scope.
+	 * @property profileFingerprints The fingerprints of the certificates in the active profile's scope,
+	 *   or none without a profile.
+	 */
+	private class StoredTrust(
+		val anchors: List<ResolvedTrustAnchor> = emptyList(),
+		val globalFingerprints: Set<String> = emptySet(),
+		val profileFingerprints: Set<String> = emptySet(),
+	)
 	
 	/**
 	 * Runs DSS's [CompleteValidationContextExecutor], which evaluates the verifier alerts that
@@ -177,10 +197,12 @@ class DssValidationRepository(
 			val document = InMemoryDocument(parameters.inputBytes, parameters.inputName)
 
 			val statusAlert = CollectingStatusAlert()
-			val directAnchors = trustStore.resolve(TrustScope.of(parameters.resolvedConfig?.profileName))
-				.getOrElse { emptyList() }
+			val profileName = parameters.resolvedConfig?.profileName
+			val readTrust = readStoredTrust(profileName)
+				.onLeft { logger.warn { "Validating without the trust store: ${it.message} (${it.details})" } }
+			val storedTrust = readTrust.getOrElse { StoredTrust() }
 			val (cv, tlWarnings) = dssServiceFactory.buildValidationCertificateVerifier(
-				parameters.resolvedConfig, directAnchors
+				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			val validator = SignedDocumentValidator.fromDocument(document)
 				.apply {
@@ -204,14 +226,8 @@ class DssValidationRepository(
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
 
-			val profileName = parameters.resolvedConfig?.profileName
-			val globalTrustedFingerprints = trustStore.list(TrustScope.Global)
-				.getOrElse { emptyList() }.map { it.fingerprint }.toSet()
-			val profileTrustedFingerprints = profileName
-				?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { emptyList() }.map { it.fingerprint }.toSet() }
-				?: emptySet()
 			val trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource> = { cert ->
-				trustSourcesFor(cert, globalTrustedFingerprints, profileTrustedFingerprints, profileName)
+				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
 			val validationTime = reports.diagnosticData.validationDate
 			val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
@@ -221,7 +237,7 @@ class DssValidationRepository(
 			}
 
 			val report = convertReports(
-				reports, parameters.inputName, anchorTypeByDssId(directAnchors), trustSourcesOf, trustedByList,
+				reports, parameters.inputName, anchorTypeByDssId(storedTrust.anchors), trustSourcesOf, trustedByList,
 			)
 			val annotatedSignatures = report.signatures.map { sig ->
 				annotateRevocationCoverage(
@@ -247,6 +263,11 @@ class DssValidationRepository(
 					tlWarnings +
 					unattributableSummaries(summariesConcerning, reports),
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
+				notices = if (readTrust.isLeft()) {
+					listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+				} else {
+					emptyList()
+				},
 			)
 		}.mapLeft { exception ->
 			ValidationError.validationFailed(
@@ -256,6 +277,24 @@ class DssValidationRepository(
 		}
 	}
 	
+	/**
+	 * Read what the trust store holds for the global scope and for [profileName]'s, or return the first
+	 * error. When any of these reads fails, the store counts as unreadable as a whole, so that a report never
+	 * rests on some of its certificates while it says that none was used. A single certificate whose file is
+	 * missing or damaged is no such error: the store logs it, leaves it out and gives the others.
+	 */
+	private suspend fun readStoredTrust(profileName: String?): OperationResult<StoredTrust> {
+		val anchors = trustStore.resolve(TrustScope.of(profileName)).getOrElse { return it.left() }
+		val global = trustStore.list(TrustScope.Global).getOrElse { return it.left() }
+		val profile = profileName
+			?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { return it.left() } }
+			.orEmpty()
+		return StoredTrust(anchors, global.fingerprints(), profile.fingerprints()).right()
+	}
+
+	/** The fingerprints of these certificates. */
+	private fun List<TrustedCertificate>.fingerprints(): Set<String> = map { it.fingerprint }.toSet()
+
 	/**
 	 * The [ValidationPolicy] to validate under: the file at [customPolicyPath] when one is given,
 	 * otherwise the file [config] names when its policy type is [ValidationPolicyType.CUSTOM_FILE],

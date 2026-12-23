@@ -604,4 +604,7 @@ enum class MessageKey {
 
 	/** Validation: the EU LOTL could not be downloaded, leaving a signature or timestamp unverifiable against EU trust. */
 	VALIDATION_EU_LOTL_UNAVAILABLE,
+
+	/** Report notice that the trust store could not be read, so its certificates were not used. No arguments. */
+	VALIDATION_TRUST_STORE_UNREADABLE,
 }

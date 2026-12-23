@@ -463,5 +463,8 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE ->
 			"The EU list of trusted lists (LOTL) could not be downloaded, so a signature or timestamp " +
 				"could not be checked against EU trust. Reconnect and refresh the trusted lists, then re-validate."
+		MessageKey.VALIDATION_TRUST_STORE_UNREADABLE ->
+			"The trust store could not be read, so this report was made without the trusted certificates it " +
+				"holds. A signature or timestamp that relies on one of them counts as not trusted here."
 	}
 }

@@ -13,6 +13,9 @@ import kotlin.time.Instant
  * @property overallResult Aggregated validation outcome.
  * @property signatures Per-signature validation results.
  * @property timestamps Document-level timestamp validation results not associated with a specific signature.
+ * @property notices What limits the report as a whole, shown at its top: that the trust store could not be
+ *   read, so that the trusted certificates it holds were not used. Each is an OmniSign-authored
+ *   [LocalizableText.Keyed].
  * @property tlWarnings User-readable notices about trusted list loading issues encountered during validation.
  * @property rawReports Pre-marshaled DSS report XML strings keyed by [RawReportFormat].
  *   Populated on JVM after validation only for the formats the caller requested via
@@ -40,6 +43,7 @@ data class ValidationReport(
      */
     val tlWarnings: List<LocalizableText> = emptyList(),
     val rawReports: Map<RawReportFormat, String> = emptyMap(),
+    val notices: List<LocalizableText> = emptyList(),
 ) {
     /**
      * Highest [SignatureTrustTier] among all signatures that passed validation.
