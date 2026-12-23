@@ -16,8 +16,9 @@ import java.io.File
 import java.io.IOException
 
 /**
- * Tests for [openPdf]: a loaded document is shown, a file that cannot be loaded is named, and an open cancelled
- * while it loads does neither, even when its load runs to the end, and does not return to its caller.
+ * Tests for [openPdf]: a loaded document is shown, a file that cannot be loaded is named, an open cancelled while it
+ * loads does neither, even when its load runs to the end, and does not return to its caller, and one that a newer open
+ * overtook does neither as well, but returns.
  */
 class OpenPdfTest : FunSpec({
 
@@ -28,7 +29,9 @@ class OpenPdfTest : FunSpec({
 		val shown = mutableListOf<PdfDocumentInfo>()
 		val failed = mutableListOf<PlatformFile>()
 
-		runTest { openPdf(file, load = { document }, show = { shown += it }, reportFailure = { failed += it }) }
+		runTest {
+			openPdf(file, DocumentLoadOrder(), load = { document }, show = { shown += it }, reportFailure = { failed += it })
+		}
 
 		shown shouldBe listOf(document)
 		failed.shouldBeEmpty()
@@ -41,6 +44,7 @@ class OpenPdfTest : FunSpec({
 		runTest {
 			openPdf(
 				file,
+				DocumentLoadOrder(),
 				load = { throw IOException("unreadable") },
 				show = { shown += it },
 				reportFailure = { failed += it },
@@ -58,7 +62,13 @@ class OpenPdfTest : FunSpec({
 
 		runTest {
 			val open = launch {
-				openPdf(file, load = { awaitCancellation() }, show = { shown += it }, reportFailure = { failed += it })
+				openPdf(
+					file,
+					DocumentLoadOrder(),
+					load = { awaitCancellation() },
+					show = { shown += it },
+					reportFailure = { failed += it },
+				)
 				returned = true
 			}
 			runCurrent()
@@ -80,6 +90,7 @@ class OpenPdfTest : FunSpec({
 			val open = launch {
 				openPdf(
 					file,
+					DocumentLoadOrder(),
 					load = {
 						withContext(NonCancellable) { read.await() }
 						document
@@ -96,5 +107,43 @@ class OpenPdfTest : FunSpec({
 
 		shown.shouldBeEmpty()
 		failed.shouldBeEmpty()
+	}
+
+	mapOf(
+		"loads its document" to { document },
+		"cannot load its document" to { throw IOException("unreadable") },
+	).forEach { (kind, end) ->
+		test("an open that $kind after a newer one began leaves the newer document in place and says nothing") {
+			val order = DocumentLoadOrder()
+			val newer = PdfDocumentInfo(name = "newer.pdf", data = byteArrayOf(2), pageCount = 1)
+			val shown = mutableListOf<PdfDocumentInfo>()
+			val failed = mutableListOf<PlatformFile>()
+			val read = CompletableDeferred<Unit>()
+			var returned = false
+
+			runTest {
+				val older = launch {
+					openPdf(
+						file,
+						order,
+						load = {
+							read.await()
+							end()
+						},
+						show = { shown += it },
+						reportFailure = { failed += it },
+					)
+					returned = true
+				}
+				runCurrent()
+				openPdf(file, order, load = { newer }, show = { shown += it }, reportFailure = { failed += it })
+				read.complete(Unit)
+				older.join()
+			}
+
+			shown shouldBe listOf(newer)
+			failed.shouldBeEmpty()
+			returned shouldBe true
+		}
 	}
 })

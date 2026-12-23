@@ -324,20 +324,27 @@ fun IslandLayout(
 	}).collectAsState()
 	
 	val documentOpenController = remember { KoinPlatform.getKoinOrNull()?.getOrNull<DocumentOpenController>() }
+	val documentLoadOrder = remember { DocumentLoadOrder() }
+
+	/**
+	 * Shows [document] in the viewer and hands it to the Signature panel and the Timestamp dialog.
+	 */
+	fun showDocument(document: PdfDocumentInfo) {
+		pdfViewModel.onDocumentLoaded(document)
+		signatureViewModel?.onDocumentChanged(document)
+		timestampViewModel?.onDocumentChanged(document)
+	}
 
 	/**
 	 * Opens [platformFile] in the viewer and the panels, or names it in a toast when it cannot be read; an open
-	 * cancelled meanwhile does neither.
+	 * cancelled meanwhile, or overtaken by a newer load, does neither.
 	 */
 	suspend fun openDocument(platformFile: PlatformFile) {
 		openPdf(
 			file = platformFile,
+			order = documentLoadOrder,
 			load = { loadPdfFromPlatformFile(it) },
-			show = { document ->
-				pdfViewModel.onDocumentLoaded(document)
-				signatureViewModel?.onDocumentChanged(document)
-				timestampViewModel?.onDocumentChanged(document)
-			},
+			show = { showDocument(it) },
 			reportFailure = {
 				toastService.show(
 					ToastMessage(
@@ -360,11 +367,17 @@ fun IslandLayout(
 	/**
 	 * Reloads [outputFile], the document a signing or timestamp dialog produced, into the viewer and the panels,
 	 * falling back to [producedDocument], as one of the [producedDocumentLoads] that a document the operating system
-	 * asks to open meanwhile waits for.
+	 * asks to open meanwhile waits for. A document the user picks meanwhile is shown instead.
 	 */
 	fun reloadProducedDocument(outputFile: String, producedDocument: PdfDocumentInfo?) =
 		producedDocumentLoads.load {
-			reloadDocument(outputFile, producedDocument, pdfViewModel, signatureViewModel, timestampViewModel)
+			reloadPdf(
+				filePath = outputFile,
+				fallbackDoc = producedDocument,
+				order = documentLoadOrder,
+				load = { loadPdfFromPath(it) },
+				show = { showDocument(it) },
+			)
 		}
 
 	OpenRequestedDocuments(
@@ -860,32 +873,3 @@ fun IslandLayout(
 		}
 	}
 }
-
-/**
- * Reload a just-produced document into the viewer and the signature / timestamp panels.
- *
- * Prefers reading the written file at [filePath] (desktop); when that yields `null` — the web target,
- * which has no filesystem path, or a desktop file that cannot be read or parsed, as when another
- * program holds it locked for a moment after the save — it falls back to [fallbackDoc], the in-memory
- * bytes the ViewModel rebuilt after the save. Does nothing if neither source is available.
- *
- * @param filePath Destination the document was written to (a bare file name on web).
- * @param fallbackDoc In-memory document to use when [filePath] cannot be read; `null` to skip.
- * @param pdfViewModel Viewer ViewModel to update with the new document.
- * @param signatureViewModel Signature panel ViewModel to re-validate the new document.
- * @param timestampViewModel Timestamp ViewModel to refresh cached timestamp info.
- */
-private suspend fun reloadDocument(
-	filePath: String,
-	fallbackDoc: PdfDocumentInfo?,
-	pdfViewModel: PdfViewerViewModel,
-	signatureViewModel: SignatureViewModel?,
-	timestampViewModel: TimestampViewModel?,
-) {
-	val doc = loadPdfFromPath(filePath) ?: fallbackDoc ?: return
-	pdfViewModel.onDocumentLoaded(doc)
-	signatureViewModel?.onDocumentChanged(doc)
-	timestampViewModel?.onDocumentChanged(doc)
-}
-
-
