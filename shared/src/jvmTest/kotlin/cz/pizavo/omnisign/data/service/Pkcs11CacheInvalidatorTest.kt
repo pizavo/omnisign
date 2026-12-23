@@ -27,7 +27,9 @@ import java.io.File
  * through the [PcscMonitorService.events] flow so the assertions stay deterministic
  * and don't depend on shared-flow buffering.  The launched rediscovery coroutine is
  * advanced via the injected [TestScope]'s scheduler so we can assert
- * [Pkcs11Discoverer.discoverTokens] was called with the expected arguments.
+ * [Pkcs11Discoverer.discoverTokens] was called with the expected arguments.  Until a test
+ * advances the scheduler, the launched coroutine has not begun, so a test that does not can tell
+ * that handling an event only launches the rediscovery and does not wait for it.
  */
 class Pkcs11CacheInvalidatorTest : FunSpec({
 
@@ -56,6 +58,11 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 	 * [Pkcs11CandidateCollector] mocks and a [ConfigRepository] mock returning [config].
 	 * The caller advances the injected [TestScope] with `runCurrent()` to drive the
 	 * proactive rediscovery coroutine to completion.
+	 *
+	 * The invalidator runs in `backgroundScope`, which `runTest` cancels at its end, so the
+	 * coroutine that collects the events forever does not fail the test with
+	 * `UncompletedCoroutinesError`.  The rediscovery coroutines it launches run on the test's own
+	 * dispatcher, which is why `runCurrent()` drives them.
 	 */
 	fun TestScope.newFixture(
 		candidateCacheIsCardDependent: Boolean = false,
@@ -75,11 +82,6 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 
 		val sessionCache = Pkcs11SessionCache(scope = backgroundScope)
 
-		// `backgroundScope` is auto-cancelled at the end of `runTest`, so the
-		// indefinitely-suspending `events.collect` collector coroutine doesn't trip
-		// `UncompletedCoroutinesError`.  The launched rediscovery coroutines run on
-		// the same dispatcher as the test, so `testScheduler.runCurrent()` still
-		// drives them to completion within the test block.
 		val invalidator = Pkcs11CacheInvalidator(
 			monitor = monitor,
 			discoverer = discoverer,
@@ -187,9 +189,6 @@ class Pkcs11CacheInvalidatorTest : FunSpec({
 
 			invalidator.handleEvent(PcscEvent.CardInserted(PcscReader("Reader", true, null)))
 
-			// Without runCurrent(), the launched coroutine has not progressed past its
-			// first suspension point, so discoverTokens has not been called yet —
-			// confirming the launch is fire-and-forget rather than blocking handleEvent.
 			coVerify(exactly = 0) { discoverer.discoverTokens(any(), any()) }
 		}
 	}

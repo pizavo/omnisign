@@ -111,8 +111,6 @@ class DssServiceFactoryTest : FunSpec({
 		validation = ValidationConfig(checkRevocation = checkRevocation, useEuLotl = false),
 	)
 	
-	// ── buildTspSource ────────────────────────────────────────────────────────
-	
 	val tsaLogins = CopyOnWriteArrayList<String?>()
 	val loginTsa = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/tsa") { exchange ->
@@ -222,8 +220,6 @@ class DssServiceFactoryTest : FunSpec({
 		}
 	}
 	
-	// ── buildSigningCertificateVerifier ───────────────────────────────────────
-	
 	test("signing verifier with null config returns lenient verifier with suppressed alerts") {
 		val result = factory.buildSigningCertificateVerifier(null)
 		result.verifier.alertOnMissingRevocationData shouldBe null
@@ -292,8 +288,6 @@ class DssServiceFactoryTest : FunSpec({
 		result.verifier.alertOnNotYetValidCertificate shouldBe null
 	}
 
-	// ── buildExtendCertificateVerifier ────────────────────────────────────────
-
 	test("extend verifier reports missing revocation data, unlike the signing verifier") {
 		val statusAlert = CollectingStatusAlert()
 		val result = factory.buildExtendCertificateVerifier(minimalConfig(checkRevocation = true)) { statusAlert }
@@ -336,8 +330,6 @@ class DssServiceFactoryTest : FunSpec({
 		factory.buildExtendCertificateVerifier(minimalConfig()).verifier.alertOnExpiredCertificate shouldNotBe null
 	}
 
-	// ── buildValidationCertificateVerifier ────────────────────────────────────
-	
 	test("validation verifier with null config returns suppressed alerts and empty warnings") {
 		val result = factory.buildValidationCertificateVerifier(null)
 		result.verifier.alertOnMissingRevocationData shouldBe null
@@ -377,13 +369,9 @@ class DssServiceFactoryTest : FunSpec({
 		result.verifier.alertOnRevokedCertificate shouldBe null
 	}
 	
-	// ── buildPdfObjectFactory ────────────────────────────────────────────────
-	
 	test("buildPdfObjectFactory returns a non-null PdfBox factory") {
 		factory.buildPdfObjectFactory().shouldNotBeNull()
 	}
-	
-	// ── companion utilities ──────────────────────────────────────────────────
 	
 	test("the trusted-list cache is under an absolute LOCALAPPDATA on Windows, and the home directory otherwise") {
 		val home = tempdir().absolutePath
@@ -438,8 +426,6 @@ class DssServiceFactoryTest : FunSpec({
 		result.verifier.trustedCertSources.shouldNotBeNull()
 		result.verifier.trustedCertSources.numberOfCertificates shouldBe 1
 	}
-
-	// ── trust anchors without revocation checking ────────────────────────────
 
 	/** A directly-trusted certificate, as the trust store resolves one. */
 	fun directAnchor() = ResolvedTrustAnchor(
@@ -503,8 +489,6 @@ class DssServiceFactoryTest : FunSpec({
 			}
 		}
 	}
-
-	// ── AIA downloads ────────────────────────────────────────────────────────
 
 	val issuerDer = generateSelfSignedCert().encoded
 	val issuerRequests = AtomicInteger()

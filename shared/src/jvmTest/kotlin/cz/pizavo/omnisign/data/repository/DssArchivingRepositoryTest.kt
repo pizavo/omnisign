@@ -456,8 +456,12 @@ class DssArchivingRepositoryTest : FunSpec({
 	}
 
 	val renewalThreshold = Instant.parse("2026-09-11T00:00:00Z")
-	val agingCert = Instant.parse("2026-09-01T00:00:00Z") // expires before the threshold → inside the window
-	val freshCert = Instant.parse("2027-09-01T00:00:00Z") // expires well after the threshold → safe
+
+	/** The expiry of a certificate that is due for renewal: before [renewalThreshold]. */
+	val agingCert = Instant.parse("2026-09-01T00:00:00Z")
+
+	/** The expiry of a certificate that is not: well after [renewalThreshold]. */
+	val freshCert = Instant.parse("2027-09-01T00:00:00Z")
 
 	/**
 	 * Build a DSS [TimestampWrapper] over a hand-assembled [XmlTimestamp] for renewal-decision tests:

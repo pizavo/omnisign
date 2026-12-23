@@ -14,7 +14,7 @@ import io.kotest.matchers.shouldBe
  */
 class Pkcs11TokenInfoDeduplicatorTest : FunSpec({
 
-	// The PKCS#11 NUL padding character, expressed without a unicode-escape source literal.
+	/** The NUL character PKCS#11 pads its fields with, written without a Unicode escape. */
 	val nul = Char(0)
 
 	fun id(label: String, serial: String, path: String) =

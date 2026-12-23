@@ -12,12 +12,12 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class CountingExecutorServiceTest : FunSpec({
 
-	// Local class whose simple name matches the DSS member-state task the counter looks for.
+	/** A task with the simple name of the DSS task for a member state's list, by which the counter knows one. */
 	class TLAnalysis(private val body: () -> Unit = {}) : Runnable {
 		override fun run() = body()
 	}
 
-	// Any other analysis task — must be ignored by the counter but still executed.
+	/** Any other analysis task, which the counter has to run without counting it. */
 	class LOTLAnalysis(private val body: () -> Unit = {}) : Runnable {
 		override fun run() = body()
 	}
