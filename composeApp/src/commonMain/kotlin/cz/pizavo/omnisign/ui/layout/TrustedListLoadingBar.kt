@@ -21,7 +21,7 @@ import org.jetbrains.compose.resources.stringResource
  * scheduled yet (e.g. the EU LOTL is still being fetched) — and switches to a **determinate**
  * "loaded of total" bar once the lists are scheduled.
  *
- * @param progress Current member-state load progress.
+ * @param progress Current load progress of the trusted lists.
  * @param modifier Optional [Modifier] for the wrapping column.
  */
 @Composable

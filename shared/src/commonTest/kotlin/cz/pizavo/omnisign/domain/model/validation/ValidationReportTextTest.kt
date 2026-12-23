@@ -19,7 +19,8 @@ import kotlin.time.Instant
 /**
  * Verifies that [toPlainText] renders both per-signature and document-level timestamps, each list
  * numbered from one, and that a blank line separates the notice of a document without signatures
- * from the section after it. A
+ * from the section after it. Only the detailed report names each signature and timestamp by the
+ * identifier the raw DSS reports list it under. A
  * line break, a terminal's escape sequence or another control character in any value the report
  * takes from the document, its certificates or the validator shows as a `\u` escape on the value's
  * own line, while a certificate detail that spans lines keeps each line under its field.
@@ -100,6 +101,26 @@ class ValidationReportTextTest : FunSpec({
 		lines shouldContain "    2. Content timestamp"
 		lines shouldContain "  1. Archive timestamp"
 		lines shouldContain "  2. Document timestamp"
+	}
+
+	test("opens each signature and timestamp with its DSS identifier in the detailed report only") {
+		val signature = report.signatures.single()
+		val identified = report.copy(
+			signatures = listOf(signature, signature.copy(signatureId = "sig-2", timestamps = emptyList())),
+		)
+
+		val lines = identified.toPlainText(detailed = true).lines()
+
+		/** The line of the detailed report right after [heading]. */
+		fun after(heading: String) = lines[lines.indexOf(heading) + 1]
+
+		assertSoftly {
+			after("── Signature 1 of 2 ──") shouldBe "  ID:             sig-1"
+			after("    1. Signature timestamp") shouldBe "      ID:              ts-Signature timestamp"
+			after("── Signature 2 of 2 ──") shouldBe "  ID:             sig-2"
+			after("  1. Archive timestamp") shouldBe "    ID:              ts-Archive timestamp"
+			identified.toPlainText().lines().filter { it.trimStart().startsWith("ID:") } shouldBe emptyList()
+		}
 	}
 
 	test("renders EU LOTL for a LOTL-backed timestamp") {
@@ -362,7 +383,7 @@ class ValidationReportTextTest : FunSpec({
 			der = byteArrayOf(1),
 		)
 		val forgedTimestamp = TimestampValidationResult(
-			timestampId = "ts",
+			timestampId = forge,
 			type = forge,
 			indication = ValidationIndication.TOTAL_PASSED,
 			subIndication = forge,
@@ -375,7 +396,7 @@ class ValidationReportTextTest : FunSpec({
 			chain = listOf(link),
 		)
 		val forgedSignature = SignatureValidationResult(
-			signatureId = "sig",
+			signatureId = forge,
 			indication = ValidationIndication.TOTAL_PASSED,
 			subIndication = forge,
 			errors = listOf(LocalizableText.Literal(forge)),

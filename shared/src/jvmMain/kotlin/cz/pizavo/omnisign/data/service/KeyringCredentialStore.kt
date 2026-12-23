@@ -7,6 +7,8 @@ import com.github.javakeyring.Keyring
 import com.github.javakeyring.PasswordAccessException
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.concurrent.atomic.AtomicBoolean
@@ -30,6 +32,9 @@ private val logger = KotlinLogging.logger {}
  * A keychain that refuses to store a password makes [setPassword] return a
  * [ConfigurationError.SaveFailed]; a failed read is treated as a missing entry, and a failed delete
  * is logged as a warning.
+ *
+ * A password is unwrapped only for java-keyring, whose methods take and return bare text, and the
+ * keychain holds that text as it is.
  *
  * Falling back to memory is logged at INFO when the store is built, and the first password kept
  * in memory logs a warning. A process that only reads passwords, or never touches the store at
@@ -55,7 +60,7 @@ class KeyringCredentialStore : CredentialStore {
             null
         }
 
-    private val memoryFallback = mutableMapOf<String, String>()
+    private val memoryFallback = mutableMapOf<String, Sensitive<String>>()
 
     private val memoryUseWarned = AtomicBoolean(false)
 
@@ -82,10 +87,10 @@ class KeyringCredentialStore : CredentialStore {
      */
     override val isPersistent: Boolean get() = keyring != null || secretServiceFallback != null
 
-    override fun setPassword(service: String, account: String, password: String): OperationResult<Unit> =
+    override fun setPassword(service: String, account: String, password: Sensitive<String>): OperationResult<Unit> =
         when {
             keyring != null -> try {
-                keyring.setPassword(service, account, password).right()
+                keyring.setPassword(service, account, password.value).right()
             } catch (e: PasswordAccessException) {
                 ConfigurationError.passwordStoreFailed(e.message, e).left()
             }
@@ -97,10 +102,10 @@ class KeyringCredentialStore : CredentialStore {
             }
         }
 
-    override fun getPassword(service: String, account: String): String? {
+    override fun getPassword(service: String, account: String): Sensitive<String>? {
         return when {
             keyring != null -> try {
-                keyring.getPassword(service, account)
+                keyring.getPassword(service, account)?.sensitive()
             } catch (_: PasswordAccessException) {
                 null
             }

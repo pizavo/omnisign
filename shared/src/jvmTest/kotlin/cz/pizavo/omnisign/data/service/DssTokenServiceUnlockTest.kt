@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -113,7 +114,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 		}
 		val cache = Pkcs11SessionCache()
 
-		service(token, cache, protections).loadCertificates(card, "1234").shouldBeRight()
+		service(token, cache, protections).loadCertificates(card, "1234".sensitive()).shouldBeRight()
 
 		pinsAtRead shouldBe listOf("1234")
 		protections.single().isDestroyed shouldBe true
@@ -126,8 +127,8 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
 		val service = service(token, Pkcs11SessionCache(), protections)
 
-		service.loadCertificates(card, "1234").shouldBeRight()
-		service.loadCertificates(card, "1234").shouldBeRight()
+		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
+		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 
 		protections.size shouldBe 1
 		verify(exactly = 1) { token.keys }
@@ -137,10 +138,12 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val protections = mutableListOf<KeyStore.PasswordProtection>()
 		val key = keyOf("Card Holder")
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
-		val passwordCallback = mockk<PasswordCallback> { every { requestPassword(any(), any()) } returns "0000" }
+		val passwordCallback = mockk<PasswordCallback> {
+			every { requestPassword(any(), any()) } returns "0000".sensitive()
+		}
 		val service = service(token, Pkcs11SessionCache(), protections, passwordCallback)
 
-		service.loadCertificates(card, "1234").shouldBeRight()
+		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 		val listed = service.loadCertificates(card, null).shouldBeRight()
 
 		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
@@ -155,8 +158,8 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val cache = Pkcs11SessionCache()
 		val service = service(token, cache, protections)
 
-		service.loadCertificates(card, "1234").shouldBeRight()
-		val listed = service.loadCertificatesSilent(card, "1234").shouldBeRight()
+		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
+		val listed = service.loadCertificatesSilent(card, "1234".sensitive()).shouldBeRight()
 
 		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
 		protections.size shouldBe 1
@@ -189,9 +192,9 @@ class DssTokenServiceUnlockTest : FunSpec({
 		)
 
 		val listings = try {
-			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234".sensitive()) }
 			withContext(Dispatchers.IO) { firstLoggingIn.await(5, TimeUnit.SECONDS) } shouldBe true
-			val secondUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			val secondUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234".sensitive()) }
 			withContext(Dispatchers.IO) { secondOpened.await(1, TimeUnit.SECONDS) } shouldBe false
 			firstMayFinish.countDown()
 			listOf(firstUnlock, secondUnlock).awaitAll()
@@ -222,7 +225,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val service = service(mockk(), cache, mutableListOf())
 		var outcome: OperationResult<List<CertificateEntry>>? = null
 
-		val unlocking = launch { outcome = service.loadCertificates(card, "1234") }
+		val unlocking = launch { outcome = service.loadCertificates(card, "1234".sensitive()) }
 		looking.await()
 		unlocking.cancelAndJoin()
 
@@ -258,9 +261,9 @@ class DssTokenServiceUnlockTest : FunSpec({
 		var outcome: OperationResult<List<CertificateEntry>>? = null
 
 		try {
-			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234") }
+			val firstUnlock = async(Dispatchers.IO) { service.loadCertificates(card, "1234".sensitive()) }
 			withContext(Dispatchers.IO) { firstLoggingIn.await(5, TimeUnit.SECONDS) } shouldBe true
-			val waiting = launch(Dispatchers.IO) { outcome = service.loadCertificates(card, "1234") }
+			val waiting = launch(Dispatchers.IO) { outcome = service.loadCertificates(card, "1234".sensitive()) }
 			secondLookedUp.await()
 			waiting.cancelAndJoin()
 
@@ -281,7 +284,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 		}
 		val cache = Pkcs11SessionCache()
 
-		service(token, cache, protections).loadCertificates(card, "0000").shouldBeLeft().details shouldBe
+		service(token, cache, protections).loadCertificates(card, "0000".sensitive()).shouldBeLeft().details shouldBe
 			"Bad password for PKCS11"
 
 		verify(exactly = 1) { token.close() }
@@ -299,7 +302,9 @@ class DssTokenServiceUnlockTest : FunSpec({
 		}
 		val cache = Pkcs11SessionCache()
 
-		shouldThrow<NoClassDefFoundError> { service(token, cache, protections).loadCertificates(card, "1234") }
+		shouldThrow<NoClassDefFoundError> {
+			service(token, cache, protections).loadCertificates(card, "1234".sensitive())
+		}
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()
@@ -317,7 +322,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 			scope = CoroutineScope(SupervisorJob() + withoutThreads + CoroutineExceptionHandler { _, _ -> })
 		)
 
-		shouldThrow<OutOfMemoryError> { service(token, cache, protections).loadCertificates(card, "1234") }
+		shouldThrow<OutOfMemoryError> { service(token, cache, protections).loadCertificates(card, "1234".sensitive()) }
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()
@@ -331,7 +336,8 @@ class DssTokenServiceUnlockTest : FunSpec({
 			every { close() } throws IllegalStateException("The provider could not be removed")
 		}
 
-		val error = service(token, Pkcs11SessionCache(), protections).loadCertificates(card, "0000").shouldBeLeft()
+		val error = service(token, Pkcs11SessionCache(), protections)
+			.loadCertificates(card, "0000".sensitive()).shouldBeLeft()
 
 		error.details shouldBe "Bad password for PKCS11"
 		error.cause?.suppressed?.map { it.message } shouldBe listOf("The provider could not be removed")

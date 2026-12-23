@@ -14,6 +14,8 @@ import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.toJavaLocalDateTime
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -22,7 +24,6 @@ import kotlinx.serialization.json.longOrNull
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.time.LocalDateTime
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -379,7 +380,7 @@ class ConfigArchiveUseCase(
 		val buffer = ByteArrayOutputStream()
 		ZipOutputStream(buffer).use { zip ->
 			for ((name, bytes) in files) {
-				zip.putNextEntry(ZipEntry(name).apply { timeLocal = FIXED_ENTRY_TIME })
+				zip.putNextEntry(ZipEntry(name).apply { timeLocal = FIXED_ENTRY_TIME.toJavaLocalDateTime() })
 				zip.write(bytes)
 				zip.closeEntry()
 			}
@@ -444,7 +445,7 @@ class ConfigArchiveUseCase(
 		 * date and time, which carry no time zone, so that the bytes do not depend on the machine's
 		 * time zone.
 		 */
-		private val FIXED_ENTRY_TIME: LocalDateTime = LocalDateTime.of(2000, 1, 1, 0, 0)
+		private val FIXED_ENTRY_TIME = LocalDateTime(2000, 1, 1, 0, 0)
 
 		/** How many mebibytes an archive may unpack to before an import refuses it. */
 		private const val MAX_UNPACKED_MIB = 64

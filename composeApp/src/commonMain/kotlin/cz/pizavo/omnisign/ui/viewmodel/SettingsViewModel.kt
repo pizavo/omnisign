@@ -582,7 +582,7 @@ class SettingsViewModel(
         return credentialStore?.setPassword(
             HttpProxyConfig.CREDENTIAL_SERVICE,
             proxy.newPasswordKey,
-            proxy.password.value,
+            proxy.password,
         ) ?: Unit.right()
     }
 
@@ -601,7 +601,7 @@ class SettingsViewModel(
         return credentialStore?.setPassword(
             TimestampServerConfig.CREDENTIAL_SERVICE,
             editState.newPasswordKey,
-            editState.timestampPassword.value,
+            editState.timestampPassword,
         ) ?: Unit.right()
     }
 

@@ -116,7 +116,7 @@ be asked, as without a user session, the job shows as installed while its timer 
 Running `schedule install` again turns it back on.
 
 Renewal runs in a separate process started by the OS scheduler, so this is where you find out what it
-did. Three lines are worth knowing:
+did. Four lines are worth knowing:
 
 - **Last successful run** — when a run of every job last completed cleanly: the clock the staleness
   warning measures against. A run of one job among several ([`renew --job`](renew#options)) shows as
@@ -128,10 +128,13 @@ did. Three lines are worth knowing:
 - **Last run** — its outcome and counts. `interrupted` means the run began and was killed before it
   could finish, which is what a restart landing on the scheduled time does. `none has finished yet`
   means the first run on this installation is still under way, or was killed before it finished.
-- **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
-  nothing is running, the run that set it was killed and the next run will record it as interrupted. A
-  run that could not start, as when the renewal lock file cannot be opened, leaves that to the one
-  after it.
+- **A renewal run has been in progress since …** — a run is executing right now. The line appears only
+  while a run holds the renewal lock, which the operating system releases when the run ends, also when
+  it is killed.
+- **⚠ The renewal run started … never finished — it was interrupted.** — a run began at that time and
+  was killed before it could report anything. The next run records it as interrupted and counts it as
+  unsuccessful, and the line is gone. A run that could not start, as when the renewal lock file cannot
+  be opened, leaves that to the one after it.
 
 :::note[Why an interrupted run only shows up here and in the desktop app]
 A killed process writes no run record, fires no notification and logs nothing, so the run that
@@ -154,17 +157,18 @@ with which settings (TSA profile, buffer window, notification behavior).
 A `schedule job` subcommand that fails says why on stderr and exits with status 1, whether `add`
 rejects a glob or another option, no job has the given name, or the configuration could not be
 saved. A provisioning script can therefore stop instead of installing the scheduler for a job that
-was never stored. `add` stores the name without the whitespace around it and rejects a blank one.
+was never stored. `add` stores the name without the whitespace around it and rejects a blank one. It
+then prints the job's settings, as `list` does for every job.
 
 ### `schedule job add` options
 
 | Option                  | Description                                                                                                                                                                                                                                                                                                                                                      |
 |-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch. Must be an absolute path, and must be a pattern the platform can parse — an unclosed `[` or `{` is rejected here rather than at 2 a.m. A `[` or `{` in a name is a wildcard too; see [Brackets and wildcards in names](#brackets-and-wildcards-in-names). A `**` segment matches zero or more directories, so `/docs/**/*.pdf` also takes the PDFs directly in `/docs`. Letter case counts, except on Windows. On macOS, whose usual volumes ignore it, it counts only from the first name with a wildcard on: the folders before that name, and a path with no wildcard, are looked up by the file system. A run reports a pattern whose folder does not exist or cannot be read, and a listed file that is no longer there, as an error (see [When a folder cannot be reached](renew#when-a-folder-cannot-be-reached)). |
+| `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch. A relative one, such as `./*.pdf`, is read from the current directory and stored as an absolute one, as the scheduler runs the job in a directory of its own. It must be a pattern the platform can parse — an unclosed `[` or `{` is rejected here rather than at 2 a.m. A `[` or `{` in a name is a wildcard too; see [Brackets and wildcards in names](#brackets-and-wildcards-in-names). A `**` segment matches zero or more directories, so `/docs/**/*.pdf` also takes the PDFs directly in `/docs`. Letter case counts, except on Windows. On macOS, whose usual volumes ignore it, it counts only from the first name with a wildcard on: the folders before that name, and a path with no wildcard, are looked up by the file system. A run reports a pattern whose folder does not exist or cannot be read, and a listed file that is no longer there, as an error (see [When a folder cannot be reached](renew#when-a-folder-cannot-be-reached)). |
 | `-b, --buffer-days <n>` | Days before timestamp certificate expiry at which re-timestamping is triggered. Applies to B-LTA documents, the only case with something to wait for. At least `1`: with `0`, a document would be renewed only once that certificate had expired, too late to extend its archive. Default: `90`                                                                                                                                                                                              |
 | `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file, `0` or more. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written, and keeps that copy when a failed write may have changed the file (see [How a renewed file is written](renew#how-a-renewed-file-is-written)). Default: `3`                  |
 | `--profile <name>`      | Named configuration profile to use for TSA, revocation and trust settings. Its trusted certificates also decide which level each document is judged at. Without it, the job uses the profile active when it runs. A profile that does not exist is rejected, and a run reports a job whose profile no longer exists as a configuration error and renews none of its files, rather than renewing them under the global settings                                                                                                                                                                                                           |
-| `--log-file <path>`     | Absolute path to an append-only log file for this job's renewal output                                                                                                                                                                                                                                                                                           |
+| `--log-file <path>`     | Path to an append-only log file for this job's renewal output. A relative one is read from the current directory and stored as an absolute path, and a directory is rejected                                                                                                                                                                                                                                                                                           |
 | `--no-notify`           | Disable OS desktop notifications for this job                                                                                                                                                                                                                                                                                                                    |
 | `--no-promote`          | Only maintain documents already at B-LT or above; do not bring up B-B / B-T ones. See [the deadlines](renew#what-needs-renewal-means) before using it — the chance to add validation data expires with the signing certificate                                                                                                                                   |
 
@@ -188,6 +192,32 @@ The desktop app writes the paths it adds to a job, from its file and folder pick
 job offer, the same way. A run takes an entry it cannot parse as a pattern as the file it names,
 where that file exists, as earlier versions of the desktop app could store a path such as
 `/srv/Faktura [2024-01].pdf` as it was.
+
+### `schedule job list`
+
+Prints every setting of each job. `backups` is the number of copies it keeps of each renewed file, and
+`below B-LT` says what it does with a document that carries no long-term validation material: bring it
+up to B-LTA, or skip it, as a job added with `--no-promote` does. A profile and a log file are shown for
+a job that has them.
+
+```
+Configured renewal jobs:
+
+  maintenance
+    glob        : /srv/contracts/*.pdf
+    buffer days : 90
+    backups     : 0
+    below B-LT  : skipped (--no-promote)
+    notify      : false
+
+  thesis-archive
+    glob        : /home/user/docs/**/*.pdf
+    buffer days : 60
+    backups     : 3
+    below B-LT  : promoted to B-LTA
+    notify      : true
+    profile     : university
+```
 
 ### Examples
 

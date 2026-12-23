@@ -31,6 +31,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
@@ -39,6 +40,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -57,6 +59,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
+import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -730,6 +733,27 @@ class ValidateTest : FunSpec({
 		detailed.output shouldContain "Custom Extension"
 	}
 
+	test("--detailed names each signature and timestamp by its DSS id, and the plain report names none") {
+		val input = tmpFile("ids.pdf")
+		val timestamp = TimestampValidationResult(
+			timestampId = "ts-1",
+			type = "Archive timestamp",
+			indication = ValidationIndication.TOTAL_PASSED,
+			productionTime = Instant.parse("2026-03-14T09:00:00Z"),
+		)
+		coEvery { validationRepository.validateDocument(any()) } returns
+			sampleReport.copy(timestamps = listOf(timestamp)).right()
+
+		/** The identifiers `validate` prints with the options [extra], in their order. */
+		fun printedIds(vararg extra: String): List<String> =
+			Omnisign().test(listOf("validate", "-f", input.absolutePath) + extra).stdout.lines()
+				.filter { it.trimStart().startsWith("ID:") }
+				.map { it.substringAfter("ID:").trim() }
+
+		printedIds("--detailed") shouldBe listOf("sig-1", "ts-1")
+		printedIds() shouldBe emptyList()
+	}
+
 	test("the report ends with one line break, whichever block comes last") {
 		val input = tmpFile("endings.pdf")
 		val reports = listOf(
@@ -950,5 +974,20 @@ class ValidateTest : FunSpec({
 
 		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
 		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
+	}
+
+	test("a document that is gone when it is read ends the command with its path and why") {
+		val input = tmpFile("gone.pdf")
+		coEvery { configRepository.getCurrentConfig() } answers {
+			input.delete()
+			defaultConfig
+		}
+
+		val failure = shouldThrow<IOException> {
+			Omnisign().test(listOf("validate", "-f", input.absolutePath))
+		}
+
+		failure.message.orEmpty() shouldStartWith input.absolutePath
+		failure.message.orEmpty().removePrefix(input.absolutePath) shouldContain "file"
 	}
 })

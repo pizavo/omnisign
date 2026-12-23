@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.auth
 import arrow.core.left
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 
 /**
@@ -27,7 +28,7 @@ class EmptyCredentialStore : CredentialStore {
 	 * @param password Ignored.
 	 * @return Always a [ConfigurationError.SaveFailed], because the password was not stored.
 	 */
-	override fun setPassword(service: String, account: String, password: String): OperationResult<Unit> =
+	override fun setPassword(service: String, account: String, password: Sensitive<String>): OperationResult<Unit> =
 		ConfigurationError.passwordStoreFailed("This server keeps no passwords").left()
 
 	/**
@@ -37,7 +38,7 @@ class EmptyCredentialStore : CredentialStore {
 	 * @param account Ignored.
 	 * @return Always `null`.
 	 */
-	override fun getPassword(service: String, account: String): String? = null
+	override fun getPassword(service: String, account: String): Sensitive<String>? = null
 
 	/**
 	 * Does nothing; there is no entry to remove.

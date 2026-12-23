@@ -2,12 +2,15 @@ package cz.pizavo.omnisign.data.service
 
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
-import java.util.Base64
+import kotlin.io.encoding.Base64
 
 /**
  * Field count of a worker `CERT` line: `CERT`, slot, CKA_ID hex, label b64, DER b64.
  */
 private const val CERT_LINE_FIELDS = 5
+
+/** Reads the Base64 of a `CERT` line with or without its trailing padding. */
+private val CERT_LINE_BASE64 = Base64.Default.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)
 
 /**
  * Parse the `CERT\t<slot>\t<ckaIdHex>\t<labelBase64>\t<derBase64>` lines emitted by a
@@ -25,14 +28,14 @@ internal fun parseProbeNoLoginCerts(stdout: String): List<Pkcs11NoLoginParsedCer
 		.mapNotNull { line ->
 			val parts = line.split('\t')
 			if (parts.size != CERT_LINE_FIELDS) return@mapNotNull null
-			val der = runCatching { Base64.getDecoder().decode(parts[4]) }.getOrNull() ?: return@mapNotNull null
+			val der = runCatching { CERT_LINE_BASE64.decode(parts[4]) }.getOrNull() ?: return@mapNotNull null
 			val cert = runCatching {
 				factory.generateCertificate(der.inputStream()) as X509Certificate
 			}.getOrNull() ?: return@mapNotNull null
 			Pkcs11NoLoginParsedCert(
 				certificate = cert,
 				ckaIdHex = parts[2],
-				label = runCatching { String(Base64.getDecoder().decode(parts[3]), Charsets.UTF_8) }
+				label = runCatching { String(CERT_LINE_BASE64.decode(parts[3]), Charsets.UTF_8) }
 					.getOrDefault(""),
 				slotId = parts[1].toLongOrNull() ?: 0L,
 			)

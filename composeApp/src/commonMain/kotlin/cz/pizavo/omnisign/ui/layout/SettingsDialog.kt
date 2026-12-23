@@ -34,6 +34,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
@@ -941,8 +942,8 @@ private fun TimestampSection(
 		Spacer(modifier = Modifier.height(8.dp))
 
 		SettingsPasswordField(
-			value = state.timestampPassword.value,
-			onValueChange = { value -> onFieldChange { it.copy(timestampPassword = Sensitive(value)) } },
+			value = state.timestampPassword,
+			onValueChange = { value -> onFieldChange { it.copy(timestampPassword = value) } },
 			keepsStoredPassword = state.keepsStoredPassword,
 			leavesStoredPasswordBehind = state.leavesStoredPasswordBehind,
 		)
@@ -1087,8 +1088,8 @@ private fun ProxySection(
 		Spacer(modifier = Modifier.height(8.dp))
 
 		SettingsPasswordField(
-			value = state.password.value,
-			onValueChange = { value -> onProxyChange { it.copy(password = Sensitive(value)) } },
+			value = state.password,
+			onValueChange = { value -> onProxyChange { it.copy(password = value) } },
 			keepsStoredPassword = state.keepsStoredPassword,
 			leavesStoredPasswordBehind = state.leavesStoredPasswordBehind,
 		)
@@ -1757,24 +1758,24 @@ private fun Pkcs11AddRow(onAdd: (name: String, path: String, protectedPinPad: Bo
  * value will replace the stored password on save. When [leavesStoredPasswordBehind]
  * is true and the field is empty, a hint says the stored password is for another server.
  *
- * @param value The current password text.
- * @param onValueChange Called when the password text changes.
+ * @param value The current password; only the text field reads its text.
+ * @param onValueChange Called with the new password when its text changes.
  * @param keepsStoredPassword Whether a save without a new password keeps using the stored one.
  * @param leavesStoredPasswordBehind Whether the stored password is for another server than the
  *   one the form names, so a save without a new password sends none.
  */
 @Composable
 private fun SettingsPasswordField(
-	value: String,
-	onValueChange: (String) -> Unit,
+	value: Sensitive<String>,
+	onValueChange: (Sensitive<String>) -> Unit,
 	keepsStoredPassword: Boolean,
 	leavesStoredPasswordBehind: Boolean,
 ) {
 	var visible by remember { mutableStateOf(false) }
 
 	UnderlinedTextField(
-		value = value,
-		onValueChange = onValueChange,
+		value = value.value,
+		onValueChange = { onValueChange(it.sensitive()) },
 		label = { Text(text = stringResource(Res.string.label_password)) },
 		placeholder = {
 			Text(
@@ -1783,7 +1784,7 @@ private fun SettingsPasswordField(
 			)
 		},
 		supportingText = when {
-			value.isNotEmpty() -> null
+			value.value.isNotEmpty() -> null
 			keepsStoredPassword -> {
 				{ Text(text = stringResource(Res.string.hint_password_stored)) }
 			}

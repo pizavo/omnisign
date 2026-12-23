@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -160,7 +161,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 	test("reads a password from an unlocked item without asking the provider to unlock anything") {
 		val provider = Provider()
 
-		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
 
 		verify(exactly = 0) { provider.client.unlock(any()) }
 	}
@@ -168,7 +169,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 	test("reads a password whose item the provider keeps locked once the user confirms the unlock prompt") {
 		val provider = Provider(itemLocked = true)
 
-		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
 
 		verifyOrder {
 			provider.client.unlock(listOf(item))
@@ -228,7 +229,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 			DBusResult.Success(DBusPair(listOf(item), noObject))
 		}
 
-		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
 
 		verify(exactly = 0) { provider.client.completePrompt(any(), any()) }
 	}
@@ -236,7 +237,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 	test("unlocks a locked default collection once the user confirms the prompt, and reads the password") {
 		val provider = Provider(collectionLocked = true)
 
-		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+		provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
 
 		verifyOrder {
 			provider.client.unlock(listOf(collection))
@@ -304,8 +305,8 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 			DBusResult.Success(DBusPair(item, noObject))
 		val store = provider.store()
 
-		store.getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
-		store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeRight()
+		store.getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
+		store.setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeRight()
 
 		provider.handedSecrets.single().secretValue.toList() shouldBe listOf<Byte>(0, 0, 0)
 		provider.encryptedSecrets.single().secretValue.toList() shouldBe listOf<Byte>(0, 0, 0)
@@ -318,8 +319,8 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 			DBusResult.Success(DBusPair(item, noObject))
 		val store = provider.store()
 
-		store.getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
-		store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeRight()
+		store.getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
+		store.setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeRight()
 
 		provider.closedSessions shouldBe listOf(sessionPath, sessionPath)
 		verifyOrder {
@@ -345,7 +346,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		val store = provider.store()
 
 		val readEvents = eventsLoggedDuring { store.getPassword("omnisign-tsa", "alice").shouldBeNull() }
-		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 
 		val refusal = "The Secret Service provider refused to open an encrypted session"
 		storeError.shouldBeInstanceOf<ConfigurationError.SaveFailed>().details shouldBe refusal
@@ -361,7 +362,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		every { provider.client.closeSession(sessionPath) } throws DBusCallException("bus gone", null)
 
 		val warnings = warningsIn(eventsLoggedDuring {
-			provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret"
+			provider.store().getPassword("omnisign-tsa", "alice") shouldBe "s3cret".sensitive()
 		})
 
 		warnings.single() shouldBe "Failed to close the Secret Service session ${sessionPath.path}"
@@ -375,7 +376,7 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		val store = provider.store()
 
 		val readEvents = eventsLoggedDuring { store.getPassword("omnisign-tsa", "alice").shouldBeNull() }
-		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		val storeError = store.setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 
 		provider.closedSessions shouldBe listOf(sessionPath, sessionPath)
 		readEvents.single { it.level == Level.WARN }.throwableProxy.message shouldBe "bus gone"
@@ -428,10 +429,30 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 			DBusResult.Success(DBusPair(item, noObject))
 		val store = provider.store()
 
-		store.setPassword("omnisign-tsa", "alice", "s3cret").shouldBeRight()
+		store.setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeRight()
 
 		store.isAvailable.shouldBeTrue()
 		store.isPersistent.shouldBeTrue()
+	}
+
+	test("stores and reads a password's exact text, an empty one and one with letters outside ASCII among them") {
+		for (password in listOf("s3cret", "", " padded ", "Řeřicha €")) {
+			val provider = Provider()
+			val encrypted = mutableListOf<String>()
+			every { provider.session.encrypt(any<CharSequence>()) } answers {
+				encrypted += firstArg<CharSequence>().toString()
+				Secret(sessionPath, byteArrayOf(1, 2, 3))
+			}
+			every { provider.session.decrypt(any()) } answers { password.toCharArray() }
+			every { provider.client.createItem(collection, "omnisign-tsa/alice", attributes, any(), true) } returns
+				DBusResult.Success(DBusPair(item, noObject))
+			val store = provider.store()
+
+			store.setPassword("omnisign-tsa", "alice", password.sensitive()).shouldBeRight()
+
+			encrypted shouldBe listOf(password)
+			store.getPassword("omnisign-tsa", "alice")?.value shouldBe password
+		}
 	}
 
 	test("stores a password whose item a prompt creates only when the user confirms it") {
@@ -445,8 +466,8 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		every { confirming.client.completePrompt(createPrompt, 2.minutes) } returns listOf(item.path)
 		every { dismissing.client.completePrompt(createPrompt, 2.minutes) } returns null
 
-		confirming.store().setPassword("omnisign-tsa", "alice", "s3cret").shouldBeRight()
-		dismissing.store().setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		confirming.store().setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeRight()
+		dismissing.store().setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 			.details shouldBe "The Secret Service provider did not create the item holding the password"
 	}
@@ -460,12 +481,12 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		val absent = Provider()
 		every { absent.client.isAvailable() } returns false
 
-		refusing.store().setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		refusing.store().setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>().details shouldBe "refused"
-		withoutCollection.store().setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		withoutCollection.store().setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 			.details shouldContain "default Secret Service collection"
-		absent.store().setPassword("omnisign-tsa", "alice", "s3cret").shouldBeLeft()
+		absent.store().setPassword("omnisign-tsa", "alice", "s3cret".sensitive()).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 			.details shouldContain "No Secret Service provider"
 	}

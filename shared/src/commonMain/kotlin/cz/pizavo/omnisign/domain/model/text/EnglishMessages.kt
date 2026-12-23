@@ -474,5 +474,121 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TRUST_STORE_UNREADABLE ->
 			"The trust store could not be read, so this report was made without the trusted certificates it " +
 				"holds. A signature or timestamp that relies on one of them counts as not trusted here."
+		MessageKey.REPORT_TITLE ->
+			"OmniSign — Validation Report"
+		MessageKey.REPORT_LABEL_DOCUMENT ->
+			"Document"
+		MessageKey.REPORT_LABEL_VALIDATION_TIME ->
+			"Validation time"
+		MessageKey.REPORT_LABEL_OVERALL_RESULT ->
+			"Overall result"
+		MessageKey.REPORT_LABEL_TRUST_TIER ->
+			"Trust tier"
+		MessageKey.REPORT_RESULT_VALID ->
+			"VALID"
+		MessageKey.REPORT_RESULT_INVALID ->
+			"INVALID"
+		MessageKey.REPORT_RESULT_INDETERMINATE ->
+			"INDETERMINATE"
+		MessageKey.REPORT_RESULT_NO_SIGNATURES ->
+			"NO_SIGNATURES"
+		MessageKey.REPORT_NO_SIGNATURES_FOUND ->
+			"No signatures found in the document."
+		MessageKey.REPORT_SECTION_SIGNATURE ->
+			"Signature %1\$s of %2\$s"
+		MessageKey.REPORT_LABEL_INDICATION ->
+			"Indication"
+		MessageKey.REPORT_INDICATION_TOTAL_PASSED ->
+			"TOTAL_PASSED"
+		MessageKey.REPORT_INDICATION_TOTAL_FAILED ->
+			"TOTAL_FAILED"
+		MessageKey.REPORT_INDICATION_INDETERMINATE ->
+			"INDETERMINATE"
+		MessageKey.REPORT_LABEL_SUB_INDICATION ->
+			"Sub-indication"
+		MessageKey.REPORT_LABEL_SIGNED_BY ->
+			"Signed by"
+		MessageKey.REPORT_LABEL_LEVEL ->
+			"Level"
+		MessageKey.REPORT_LABEL_TIME ->
+			"Time"
+		MessageKey.REPORT_LABEL_QUALIFICATION ->
+			"Qualification"
+		MessageKey.REPORT_LABEL_HASH_ALGORITHM ->
+			"Hash algorithm"
+		MessageKey.REPORT_LABEL_ENCRYPTION ->
+			"Encryption"
+		MessageKey.REPORT_LABEL_PRODUCTION_TIME ->
+			"Production time"
+		MessageKey.REPORT_YES ->
+			"Yes"
+		MessageKey.REPORT_DATE_UNKNOWN ->
+			"Unknown"
+		MessageKey.REPORT_SECTION_ERRORS ->
+			"Errors"
+		MessageKey.REPORT_SECTION_WARNINGS ->
+			"Warnings"
+		MessageKey.REPORT_SECTION_INFORMATION ->
+			"Information"
+		MessageKey.REPORT_SECTION_QUALIFICATION_ERRORS ->
+			"Qualification Errors"
+		MessageKey.REPORT_SECTION_QUALIFICATION_WARNINGS ->
+			"Qualification Warnings"
+		MessageKey.REPORT_SECTION_QUALIFICATION_INFORMATION ->
+			"Qualification Information"
+		MessageKey.REPORT_SECTION_CERTIFICATE ->
+			"Certificate"
+		MessageKey.REPORT_LABEL_SUBJECT ->
+			"Subject"
+		MessageKey.REPORT_LABEL_ISSUER ->
+			"Issuer"
+		MessageKey.REPORT_LABEL_SERIAL ->
+			"Serial"
+		MessageKey.REPORT_LABEL_VALID_FROM ->
+			"Valid from"
+		MessageKey.REPORT_LABEL_VALID_TO ->
+			"Valid to"
+		MessageKey.REPORT_LABEL_KEY_USAGES ->
+			"Key usages"
+		MessageKey.REPORT_LABEL_PUBLIC_KEY ->
+			"Public key"
+		MessageKey.REPORT_SECTION_CERTIFICATE_CHAIN ->
+			"Certificate chain"
+		MessageKey.REPORT_TRUSTED_VIA ->
+			"trusted via %1\$s"
+		MessageKey.REPORT_SECTION_REVOCATION ->
+			"Revocation"
+		MessageKey.REPORT_SECTION_TIMESTAMPS ->
+			"Timestamps (%1\$s)"
+		MessageKey.REPORT_SECTION_DOCUMENT_TIMESTAMPS ->
+			"Document Timestamps"
+		MessageKey.REPORT_SECTION_TRUSTED_LIST_WARNINGS ->
+			"Trusted List Warnings"
+		MessageKey.REPORT_TIMESTAMP_SIGNATURE ->
+			"Signature timestamp"
+		MessageKey.REPORT_TIMESTAMP_ARCHIVE ->
+			"Archive timestamp"
+		MessageKey.REPORT_TIMESTAMP_DOCUMENT ->
+			"Document timestamp"
+		MessageKey.REPORT_TIMESTAMP_CONTENT ->
+			"Content timestamp"
+		MessageKey.REPORT_KEY_USAGE_DIGITAL_SIGNATURE ->
+			"DIGITAL_SIGNATURE"
+		MessageKey.REPORT_KEY_USAGE_NON_REPUDIATION ->
+			"NON_REPUDIATION"
+		MessageKey.REPORT_KEY_USAGE_KEY_ENCIPHERMENT ->
+			"KEY_ENCIPHERMENT"
+		MessageKey.REPORT_KEY_USAGE_DATA_ENCIPHERMENT ->
+			"DATA_ENCIPHERMENT"
+		MessageKey.REPORT_KEY_USAGE_KEY_AGREEMENT ->
+			"KEY_AGREEMENT"
+		MessageKey.REPORT_KEY_USAGE_KEY_CERT_SIGN ->
+			"KEY_CERT_SIGN"
+		MessageKey.REPORT_KEY_USAGE_CRL_SIGN ->
+			"CRL_SIGN"
+		MessageKey.REPORT_KEY_USAGE_ENCIPHER_ONLY ->
+			"ENCIPHER_ONLY"
+		MessageKey.REPORT_KEY_USAGE_DECIPHER_ONLY ->
+			"DECIPHER_ONLY"
 	}
 }

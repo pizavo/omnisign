@@ -25,9 +25,9 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
-import java.util.Base64
 import java.util.Date
 import kotlin.concurrent.thread
+import kotlin.io.encoding.Base64
 
 /**
  * Unit tests for [IdTokenVerifier].
@@ -70,8 +70,8 @@ class IdTokenVerifierTest : FunSpec({
      */
     fun rsaJwk(kid: String, key: RSAPublicKey, issuer: Any? = null, hasIssuer: Boolean = issuer != null): Jwk {
         /** The unsigned bytes of [value] in unpadded Base64url, as a JWKS writes a key's numbers. */
-        fun base64Url(value: BigInteger): String = Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
+        fun base64Url(value: BigInteger): String = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .encode(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
         val values = mutableMapOf<String, Any?>(
             "kid" to kid,
             "kty" to "RSA",

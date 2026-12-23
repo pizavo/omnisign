@@ -576,6 +576,9 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		exports[1] shouldBe exports[0]
 		exports[2] shouldBe exports[0]
+		ZipInputStream(ByteArrayInputStream(exports[0])).use { zip ->
+			generateSequence { zip.nextEntry }.map { it.timeLocal.toString() }.toSet() shouldBe setOf("2000-01-01T00:00")
+		}
 	}
 
 	/** The fingerprints and trust roles of the certificates [scope] of [store] trusts, in the order it lists them. */

@@ -5,7 +5,9 @@ import com.github.ajalt.clikt.core.ProgramResult
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
-import java.io.File
+import java.nio.file.InvalidPathException
+import java.nio.file.Path
+import kotlin.io.path.Path
 
 /**
  * Compile [draft] into [outputFile] with [compiler], and keep in the stored draft, through [manageTl],
@@ -17,12 +19,11 @@ import java.io.File
  */
 internal suspend fun CliktCommand.compileDraft(
 	draft: CustomTrustedListDraft,
-	outputFile: File,
+	outputFile: Path,
 	compiler: TrustedListCompiler,
 	manageTl: ManageTrustedListsUseCase,
 ) {
-	val dated = runCatching { compiler.compileTo(draft, outputFile) }
-		.getOrElse { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) }
+	val dated = runCatching { compiler.compileTo(draft, outputFile.toFile()) }.getOrElse { failCompilation(it) }
 	if (dated == draft) return
 	manageTl.upsertDraft(dated).onLeft {
 		echo(
@@ -32,4 +33,23 @@ internal suspend fun CliktCommand.compileDraft(
 			err = true,
 		)
 	}
+}
+
+/**
+ * The path of the list to compile that [text] names, a file name made from the draft's or the user's answer. A text
+ * that is no path on this system ends the command as a draft that cannot be compiled does.
+ */
+internal fun CliktCommand.compiledListPath(text: String): Path =
+	try {
+		Path(text)
+	} catch (e: InvalidPathException) {
+		failCompilation(e)
+	}
+
+/**
+ * Say that the list could not be compiled because of [failure], and end the command with status 1.
+ */
+private fun CliktCommand.failCompilation(failure: Throwable): Nothing {
+	echo("❌ Compilation failed: ${failure.message}", err = true)
+	throw ProgramResult(1)
 }

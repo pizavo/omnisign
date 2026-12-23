@@ -6,16 +6,21 @@ import cz.pizavo.omnisign.BuildConfig
 import cz.pizavo.omnisign.data.repository.appConfigDirectory
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.format.DateTimeFormat
+import kotlinx.datetime.format.char
+import kotlinx.datetime.toLocalDateTime
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.nio.file.Path
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Properties
 import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.inputStream
 import kotlin.io.path.outputStream
+import kotlin.time.Clock
 
 private val logger = KotlinLogging.logger {}
 
@@ -23,6 +28,15 @@ private const val APP_LOGGER = "cz.pizavo.omnisign"
 private const val PROPS_FILE = "support.properties"
 private const val KEY_DEBUG = "debug"
 private const val KEY_EXTENDED = "extended"
+
+/** Formats the local date and time in the name suggested for a support archive, such as `20261211-093000`. */
+private val ARCHIVE_STAMP: DateTimeFormat<LocalDateTime> = LocalDateTime.Format {
+    date(LocalDate.Formats.ISO_BASIC)
+    char('-')
+    hour()
+    minute()
+    second()
+}
 
 /**
  * Third-party logger names lowered to DEBUG when extended logging is on, mapped
@@ -183,11 +197,14 @@ internal suspend fun exportSupportLogArchive(
     header: () -> String,
     choose: suspend (suggestedName: String) -> String?,
 ): SaveOutcome {
-    val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+    val stamp = ARCHIVE_STAMP.format(localNow())
     return saveToChosenPath(choose = { choose("omnisign-logs-$stamp") }, context = Dispatchers.IO) {
         supportLogArchive(dir, header())
     }
 }
+
+/** The date and time now in the time zone of this machine. */
+private fun localNow(): LocalDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
 /**
  * Builds the human-readable environment header embedded in the archive so a
@@ -195,7 +212,7 @@ internal suspend fun exportSupportLogArchive(
  */
 private fun diagnosticsHeader(): String = buildString {
     appendLine("OmniSign support diagnostics")
-    appendLine("Generated: " + LocalDateTime.now())
+    appendLine("Generated: " + localNow())
     appendLine("App version: " + BuildConfig.VERSION)
     appendLine("OS: " + System.getProperty("os.name") + " " + System.getProperty("os.version") + " (" + System.getProperty("os.arch") + ")")
     appendLine("Java: " + System.getProperty("java.version") + " (" + System.getProperty("java.vendor") + ")")

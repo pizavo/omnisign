@@ -47,8 +47,8 @@ enum class SignatureTrustTier {
 
 /**
  * Localizable display label for this tier — `Qualified` / `Recognized` / `Not qualified`. The
- * certificate-details panel resolves it to the active locale; the plain-text report renders its
- * [LocalizableText.english].
+ * signature panel resolves it to the active locale; the plain-text report writes it in the report's
+ * own language.
  */
 fun SignatureTrustTier.label(): LocalizableText = when (this) {
 	SignatureTrustTier.QUALIFIED_QSCD -> LocalizableText.of(MessageKey.TRUST_TIER_QUALIFIED)

@@ -36,7 +36,7 @@ sealed interface CertificateTrustSource {
  * keyed generic "Trusted list" when the list is unnamed), or a keyed global-trust-store /
  * profile-store label. Shared by every surface that names a certificate's
  * trust origin so the wording never drifts: the certificate-details dialog resolves it to the active
- * locale, while the plain-text report and the CLI render its [LocalizableText.english].
+ * locale, and the plain-text report writes it in the report's own language, English in the CLI.
  */
 fun CertificateTrustSource.displayLabel(): LocalizableText = when (this) {
     is CertificateTrustSource.TrustedList -> name?.let { LocalizableText.Literal(it) } ?: LocalizableText.of(MessageKey.TRUST_SOURCE_TRUSTED_LIST)

@@ -66,8 +66,8 @@ import java.security.MessageDigest
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.sql.DriverManager
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -280,7 +280,8 @@ private fun <R> withJwksServer(keyIssuer: String? = null, block: (jwksUri: Strin
     val publicKey = testSigningKeys.public as RSAPublicKey
     /** The unsigned bytes of [value] in unpadded Base64url, as a JWKS writes a key's numbers. */
     fun base64Url(value: BigInteger): String =
-        Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
+        Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+            .encode(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
     val issuerMember = if (keyIssuer == null) "" else ",\"issuer\":\"$keyIssuer\""
     val jwks = """{"keys":[{"kty":"RSA","kid":"$TEST_SIGNING_KID","use":"sig","alg":"RS256",""" +
         """"n":"${base64Url(publicKey.modulus)}","e":"${base64Url(publicKey.publicExponent)}"$issuerMember}]}"""
@@ -641,7 +642,7 @@ class AuthRoutesTest : FunSpec({
 				)
 				val storedVerifier = verifierStore.consume(state)
 				storedVerifier.shouldNotBeNull()
-				val expectedChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+				val expectedChallenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 					MessageDigest.getInstance("SHA-256")
 						.digest(storedVerifier.toByteArray(Charsets.US_ASCII)),
 				)
@@ -704,7 +705,7 @@ class AuthRoutesTest : FunSpec({
 
 				val verifier = tokenRequests.single()["code_verifier"]
 				verifier.shouldNotBeNull()
-				val expectedChallenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+				val expectedChallenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 					MessageDigest.getInstance("SHA-256")
 						.digest(verifier.toByteArray(Charsets.US_ASCII)),
 				)
@@ -1900,7 +1901,7 @@ class AuthRoutesTest : FunSpec({
 						)
 					}
 					val verifier = "handoff-verifier-string-kept-by-the-client"
-					val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+					val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 						MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
 					)
 					val noRedirect = browser()
@@ -2288,7 +2289,7 @@ class AuthRoutesTest : FunSpec({
 				}
 
 				val verifier = "handoff-verifier-string-kept-by-the-client"
-				val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+				val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 					MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
 				)
 				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
@@ -2483,7 +2484,7 @@ class AuthRoutesTest : FunSpec({
 				)
 				val refresh = runBlocking { refreshStore.issue(principal, 1.days) }
 				val verifier = "handoff-verifier-string-kept-by-the-client"
-				val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+				val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 					MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
 				)
 				val code = runBlocking { handoffStore.issue(principal, challenge, 30.seconds) }

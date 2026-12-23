@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.platform
 
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+
 /**
  * Callback interface for requesting password/PIN from user.
  *
@@ -25,8 +27,10 @@ interface PasswordCallback {
      *
      * @param prompt Message to display to the user
      * @param title Dialog title (optional, mainly for GUI implementations)
-     * @return Password entered by user, or null if cancelled or if there is nobody to ask
+     * @return Password entered by user, exactly as entered, or null if cancelled or if there is
+     *   nobody to ask. It is unwrapped only for the library that opens the token, the keystore or
+     *   the connection with it.
      */
-    fun requestPassword(prompt: String, title: String = "Password Required"): String?
+    fun requestPassword(prompt: String, title: String = "Password Required"): Sensitive<String>?
 }
 

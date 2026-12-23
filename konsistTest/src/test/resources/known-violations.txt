@@ -1,48 +1,13 @@
-# Convention violations that konsistTest accepts: code that keeps breaking a rule on purpose, and code that
-# predates the rule. Each line names the rule, the file relative to the repository root, and what in the file
-# breaks the rule. konsistTest fails on a violation that is not listed here and on a listed line that no longer
-# occurs, so the list only shrinks: fix new code instead of adding it here, and delete a line once its
-# violation is gone. The rules are in konsistTest/src/test/kotlin/cz/pizavo/omnisign/konsist/ConventionRule.kt;
-# the exceptions marked as on purpose are the ones docs/docs-development/conventions.mdx accepts.
-
-# Functions without KDoc.
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/ConfigImport.kt ConfigImport.resolveFormat
-function-without-kdoc cli/src/main/kotlin/cz/pizavo/omnisign/commands/config/profile/ProfileImport.kt ProfileImport.resolveFormat
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt LocalAppLocale.provides
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt absoluteGlobExample
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globNeedsFilePattern
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globTargetExists
-function-without-kdoc composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt isParseableGlob
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt LocalAppLocale.provides
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/LocalAppLocale.kt browserLanguageTag
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt absoluteGlobExample
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globNeedsFilePattern
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt globTargetExists
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/ui/platform/PlatformGlob.kt isParseableGlob
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt assignLocation
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt encodeUriComponentJs
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt originAndPath
-function-without-kdoc composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/BrowserAuthNavigation.kt replaceUrl
-function-without-kdoc shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/usecase/ManageTrustedListsUseCase.kt ManageTrustedListsUseCase.removeServiceFromDraft
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/CountingExecutorService.kt CountingExecutorService.isListAnalysisTask
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/LinuxNotificationService.kt LinuxNotificationService.toLinux
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.run
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/WindowsTaskSchedulerService.kt WindowsTaskSchedulerService.runQuietly
-function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPartyCreditsReader.kt ThirdPartyCreditsReader.load
+# Convention violations that konsistTest accepts: code that keeps breaking a rule on purpose. Each line names
+# the rule, the file relative to the repository root, and what in the file breaks the rule. konsistTest fails on
+# a violation that is not listed here and on a listed line that no longer occurs, so the list only shrinks: fix
+# new code instead of adding it here, and delete a line once its violation is gone. The rules are in
+# konsistTest/src/test/kotlin/cz/pizavo/omnisign/konsist/ConventionRule.kt; the exceptions are the ones
+# docs/docs-development/conventions.mdx accepts.
 
 # Files with more than one top-level type.
-# Predate the rule.
-several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
-several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/config/SigningConfigLoader.kt SigningConfigLoader,TimestampServerConfigMixin
-several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock,OidcDiscoveryServiceTest
-several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/OsNotificationService.kt NotificationUrgency,OsNotificationService
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer
-
-# Files not named after their only top-level type.
-file-not-named-after-type composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/WebPkce.kt PkceHandoff
-file-not-named-after-type server/src/main/kotlin/cz/pizavo/omnisign/config/SecretResolver.kt ServerSecrets
-file-not-named-after-type shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/EtsiConstants.kt EtsiUriHint
 
 # Objects outside the allowed cases.
 # On purpose: a stateless formatter and a message table, with no collaborators to inject.
@@ -60,16 +25,3 @@ object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedLoginRe
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedPkceVerifierStore.kt ExposedPkceVerifierStore.PkceVerifiers
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefreshTokenStore.kt ExposedRefreshTokenStore.LegacyPlaintextRefreshTokens
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefreshTokenStore.kt ExposedRefreshTokenStore.RefreshTokenHashes
-
-# Java APIs that have a Kotlin counterpart.
-java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.LocalDateTime
-java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.format.DateTimeFormatter
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/DocumentOperationCallThreadTest.kt java.time.Duration
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/MultipartLimitsTest.kt java.time.Duration
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/plugins/RequestBodyLimitTest.kt java.time.Duration
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepository.kt java.nio.file.Files
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/trust/FileTrustStore.kt java.nio.file.Files
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/ConfigArchiveUseCase.kt java.time.LocalDateTime
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepositoryTest.kt java.nio.file.Files
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/util/GlobPathsTest.kt java.nio.file.Paths
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/domain/usecase/MigrateTrustedCertificatesUseCaseTest.kt java.nio.file.Files

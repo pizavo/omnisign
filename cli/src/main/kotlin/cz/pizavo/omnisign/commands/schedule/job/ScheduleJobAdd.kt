@@ -9,7 +9,10 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.belowLtText
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.data.util.absoluteGlobExample
 import cz.pizavo.omnisign.data.util.absolutizeGlob
 import cz.pizavo.omnisign.data.util.isAbsoluteGlobRoot
@@ -23,6 +26,9 @@ import org.koin.core.component.inject
 
 /**
  * Add or replace a RenewalJob in the configuration.
+ *
+ * A relative glob or log file is stored as the absolute one it names in the directory the command runs in
+ * ([absolutizeGlob], [toStoredPath]), since the OS scheduler runs the job in a directory of its own.
  */
 class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 	private val manageJobs: ManageRenewalJobsUseCase by inject()
@@ -51,8 +57,9 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 	)
 	private val logFile by option(
 		"--log-file",
-		help = "Absolute path to an append-only log file for this job's renewal output."
-	)
+		help = "Path to an append-only log file for this job's renewal output; a relative one is read from the " +
+				"current directory and stored as an absolute one."
+	).path(canBeDir = false)
 	private val noNotify by option(
 		"--no-notify",
 		help = "Disable OS desktop notifications for this job. Recommended for headless server deployments."
@@ -88,12 +95,13 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 		globs.zip(resolvedGlobs)
 			.filter { (original, resolved) -> original != resolved }
 			.forEach { (original, resolved) -> echo("Resolved relative glob '$original' to '$resolved'") }
+		val storedLogFile = logFile?.toStoredPath()
 		val job = RenewalJob(
 			name = name,
 			globs = resolvedGlobs,
 			renewalBufferDays = bufferDays,
 			profile = profile,
-			logFile = logFile,
+			logFile = storedLogFile,
 			notify = !noNotify,
 			backupRetention = backups,
 			promoteBelowLt = !noPromote,
@@ -105,9 +113,10 @@ class ScheduleJobAdd : CliktCommand(name = "add"), KoinComponent {
 				echo("   Globs        : ${resolvedGlobs.joinToString()}")
 				echo("   Buffer days  : $bufferDays")
 				echo("   Backups      : $backups")
+				echo("   Below B-LT   : ${job.belowLtText()}")
 				echo("   Notify       : ${!noNotify}")
 				profile?.let { p -> echo("   Profile      : $p") }
-				logFile?.let { l -> echo("   Log file     : $l") }
+				storedLogFile?.let { l -> echo("   Log file     : $l") }
 			}
 		)
 	}

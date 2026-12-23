@@ -55,7 +55,8 @@ When the trust store could not be read, a warning right below the badge says so:
 certificates were not used, so a signature or timestamp that relies on one of them is not trusted.
 Repair the store, as [When the store cannot be
 read](trusted-certificates.mdx#when-the-store-cannot-be-read) explains, and validate the document
-again.
+again. A warning that concerns no signature or timestamp of the document, such as one about revocation
+data missing for a certificate outside their chains, is shown there too.
 
 :::tip[Selecting and copying]
 The whole report is selectable — drag to highlight any part and press `Ctrl/Cmd+C`, or
@@ -269,9 +270,14 @@ signatures, which keep the document from being VALID. In the Plain Text report, 
 control character in a value taken from the document or a certificate, such as the signer's name,
 is written as a `\u` escape too, so no value starts a line that reads like one of the report's own.
 Its dates follow the **Date format** chosen in
-[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
-English, the language of the whole report; the JSON report writes ISO 8601 times. After selecting a
-format, a save dialog lets you choose the output location.
+[Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
+After selecting a format, a save dialog lets you choose the output location.
+
+The Plain Text report is in the language of the app: its headings and labels, OmniSign's messages, and
+the names of days and months. The JSON report has OmniSign's messages in that language too, while its
+keys and codes, such as `TOTAL_PASSED`, are the same in every language, so a script can read a report
+exported in any of them. The validator's own messages stay in the language the app had when it
+validated the document, so validate again after changing the language.
 
 ## Understanding results
 
@@ -283,14 +289,14 @@ format, a save dialog lets you choose the output location.
 ### Trust levels
 
 Each signature's trust tier is shown with a rosette icon, and an overall rosette appears next to
-the result badge:
+the result badge. A rosette's tooltip and the signature's **Trust** line name the tier:
 
-- <AppIcon name="rosette_check" color="qualifiedQscd" label="Qualified (QSCD) rosette"></AppIcon> **Qualified (QSCD)** — a qualified certificate whose private key is held on a Qualified Signature/Seal Creation Device — the strongest eIDAS tier.
-- <AppIcon name="rosette" color="qualified" label="Qualified rosette"></AppIcon> **Qualified** — the certificate meets eIDAS qualified requirements (issued under the EU trust framework), but QSCD status was not confirmed.
-- **Not Qualified** — the certificate is not in the EU trust framework (common for institutional
-  certificates); no rosette is shown.
+- <AppIcon name="rosette_check" color="qualifiedQscd" label="Qualified rosette"></AppIcon> **Qualified** — a qualified certificate whose private key is held on a Qualified Signature/Seal Creation Device (QSCD) — the strongest eIDAS tier.
+- <AppIcon name="rosette" color="qualified" label="Recognized rosette"></AppIcon> **Recognized** — the certificate meets eIDAS qualified requirements (issued under the EU trust framework), but QSCD status was not confirmed.
+- **Not qualified** — the certificate is not in the EU trust framework (common for institutional
+  certificates); no rosette and no **Trust** line is shown.
 
-When a signature reaches the **Qualified (QSCD)** tier, the report also states it in words under the
+When a signature reaches the **Qualified** tier, the report also states it in words under the
 signature's **Qualification Information**: *"The private key resides in a QSCD at (best) signing
 time."* — the positive counterpart of the warning *"The private key does not reside in a QSCD at
 (best) signing time!"*, which never comes with this tier. The tier follows the QSCD status at that

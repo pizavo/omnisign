@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
+import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.SERVICE_TYPE_HINTS
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
@@ -23,7 +24,9 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -151,6 +154,47 @@ class TrustedListBuildTest : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Failed to register: No profile named 'ghost' found"
+	}
+
+	test("compile writes <draft-name>.xml in the current directory without --out, and names its absolute path") {
+		val written = slot<File>()
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), capture(written)) } returnsArgument 0
+
+		val result = Omnisign().test(listOf("config", "tl", "build", "compile", "internal"))
+
+		written.captured.path shouldBe "internal.xml"
+		result.stdout shouldContain "Trusted list written to: ${File("internal.xml").absolutePath}"
+	}
+
+	test("compile reports a draft whose name makes no file name as one that does not compile") {
+		coEvery { manageTl.getDraft(any()) } returns draft.right()
+		every { compiler.compileTo(any(), any()) } answers {
+			secondArg<File>().toPath()
+			firstArg()
+		}
+
+		val result = Omnisign().test(listOf("config", "tl", "build", "compile", "bad${Char(0)}name", "--register"))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldStartWith "❌ Compilation failed: "
+		result.stdout shouldBe ""
+		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
+	}
+
+	test("compile --register stores the list's address with one slash after file:, percent-encoded") {
+		val registered = slot<CustomTrustedListConfig>()
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } returnsArgument 0
+		coEvery { manageTl.addTrustedList(capture(registered), null) } returns Unit.right()
+		val output = File(tmpDir, "my list.xml")
+
+		Omnisign().test(
+			listOf("config", "tl", "build", "compile", "internal", "--out", output.absolutePath, "--register"),
+		).statusCode shouldBe 0
+
+		registered.captured shouldBe CustomTrustedListConfig("internal", output.toURI().toString())
+		registered.captured.source shouldMatch Regex("file:/[^/].*/my%20list[.]xml")
 	}
 
 	/** The lines that say a registered list is unsigned and how to have it verified in [profile]. */
@@ -447,6 +491,7 @@ class TrustedListBuildTest : FunSpec({
 		result.stdout shouldNotContain "File not found or not readable"
 		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
 		written.captured.absolutePath shouldBe output.absolutePath
+		result.stdout shouldContain "To register later: config tl add --name internal --source ${output.absolutePath}"
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
 
@@ -490,6 +535,54 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 0
 		result.stdout.lines() shouldContainAll unsignedAdvice("archive")
 		result.stdout shouldNotContain "No signing certificate"
+	}
+
+	test("create asks again for a certificate whose path names no file, or is no path at all") {
+		val savedTsp = slot<TrustServiceProviderDraft>()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
+		val absent = File(tmpDir, "absent.pem").absolutePath
+		val certificateAnswers = listOf(absent, "bad${Char(0)}name.pem", tmpDir.absolutePath, certificate.absolutePath)
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers.dropLast(1) + listOf("y", "Timestamping", "1", "1") +
+				certificateAnswers + listOf("n", "n", "n")).joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "File not found or not readable: $absent"
+		Regex.fromLiteral("File not found or not readable").findAll(result.stdout).count() shouldBe 3
+		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
+	}
+
+	test("create registers the list by the address compile gives it, and reports an output path that is none") {
+		val registered = slot<CustomTrustedListConfig>()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
+		val absent = ConfigurationError.draftNotFound("internal").left()
+		coEvery { manageTl.getDraft("internal") } returnsMany listOf(absent, draft.right(), absent, draft.right())
+		every { compiler.compileTo(any(), any()) } answers {
+			secondArg<File>().toPath()
+			firstArg()
+		}
+		coEvery { manageTl.addTrustedList(capture(registered), null) } returns Unit.right()
+		val output = File(tmpDir, "wizard list.xml")
+
+		/** Run the wizard on complete answers, the last of which name [path] as the output file and register it. */
+		fun createInto(path: String) = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = (schemeAnswers + providerAnswers + listOf("n", "y", path, "y")).joinToString("\n", postfix = "\n"),
+		)
+
+		val result = createInto(output.absolutePath)
+		val refused = createInto("bad${Char(0)}name.xml")
+
+		result.stdout shouldContain "Trusted list written to: ${output.absolutePath}"
+		registered.captured shouldBe CustomTrustedListConfig("internal", output.toURI().toString())
+		refused.statusCode shouldBe 1
+		refused.stderr shouldStartWith "❌ Compilation failed: "
+		coVerify(exactly = 1) { manageTl.addTrustedList(any(), any()) }
 	}
 
 	test("create stops when the input ends before the scheme is saved, and saves nothing") {

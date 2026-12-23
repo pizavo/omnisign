@@ -4,6 +4,8 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.freedesktop.dbus.DBusPath
@@ -60,7 +62,7 @@ class FreedesktopSecretServiceStore internal constructor(
     /** Passwords are kept by the Secret Service provider, so they persist whenever it is [isAvailable]. */
     override val isPersistent: Boolean get() = isAvailable
 
-    override fun setPassword(service: String, account: String, password: String): OperationResult<Unit> {
+    override fun setPassword(service: String, account: String, password: Sensitive<String>): OperationResult<Unit> {
         if (!isAvailable) {
             return ConfigurationError.passwordStoreFailed("No Secret Service provider is reachable on the session bus")
                 .left()
@@ -72,7 +74,7 @@ class FreedesktopSecretServiceStore internal constructor(
                     ?: return@withEncryptedSession ConfigurationError.passwordStoreFailed(
                         "The default Secret Service collection is missing, or locked and was not unlocked"
                     ).left()
-                val secret = session.encrypt(password)
+                val secret = session.encrypt(password.value)
                 val result = try {
                     client.createItem(
                         defaultCollection, "$service/$account", credentialAttributes(service, account), secret, true,
@@ -105,7 +107,7 @@ class FreedesktopSecretServiceStore internal constructor(
         }
     }
 
-    override fun getPassword(service: String, account: String): String? {
+    override fun getPassword(service: String, account: String): Sensitive<String>? {
         if (!isAvailable) return null
 
         return try {
@@ -114,7 +116,7 @@ class FreedesktopSecretServiceStore internal constructor(
 
                 val secret = client.getSecret(itemPath, session.session) ?: return@withEncryptedSession null
                 val chars = session.decrypt(secret)
-                val result = String(chars)
+                val result = String(chars).sensitive()
                 secret.clear()
                 result
             }

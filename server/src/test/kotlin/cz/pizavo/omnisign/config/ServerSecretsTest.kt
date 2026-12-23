@@ -30,7 +30,7 @@ import kotlin.io.path.writeText
  * The derivation can turn two provider names into one variable. Such providers are refused, so that
  * neither is given the other's client secret.
  */
-class SecretResolverTest : FunSpec({
+class ServerSecretsTest : FunSpec({
 
     val directory = tempdir().toPath()
     val secretReader = EnvironmentSecretReader(

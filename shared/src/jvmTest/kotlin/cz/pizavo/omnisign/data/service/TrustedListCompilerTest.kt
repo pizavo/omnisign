@@ -26,8 +26,8 @@ import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -79,7 +79,7 @@ class TrustedListCompilerTest : FunSpec({
 
 	/** Write [certificate] to a PEM file and return its absolute path. */
 	fun pemPath(fileName: String, certificate: X509Certificate): String {
-		val base64 = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(certificate.encoded)
+		val base64 = Base64.encode(certificate.encoded).chunked(64).joinToString("\n")
 		val pem = "-----BEGIN CERTIFICATE-----\n$base64\n-----END CERTIFICATE-----\n"
 		return File(tmpDir, fileName).also { it.writeText(pem) }.absolutePath
 	}

@@ -39,6 +39,7 @@ class CountingExecutorService(
 		onProgress(0, 0)
 	}
 
+	/** Whether [task] is DSS's analysis of a single trusted list, which only the name of its class tells. */
 	private fun isListAnalysisTask(task: Runnable): Boolean =
 		task::class.java.simpleName == LIST_ANALYSIS_TASK
 

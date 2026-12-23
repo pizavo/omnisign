@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.alert.LogOnStatusAlert
 import eu.europa.esig.dss.alert.StatusAlert
@@ -132,14 +133,14 @@ class DssServiceFactory(
 	 */
 	private fun dssProxyConfig(proxy: HttpProxyConfig): ProxyConfig {
 		val username = proxy.username
-		val password = proxy.runtimePassword?.value ?: storedProxyPassword(proxy)
+		val password = proxy.runtimePassword ?: storedProxyPassword(proxy)
 		val properties = ProxyProperties().apply {
 			host = proxy.host
 			port = proxy.port
 			excludedHosts = proxy.bypassHosts
 			if (username != null && password != null) {
 				user = username
-				setPassword(password.toCharArray())
+				setPassword(password.value.toCharArray())
 			}
 		}
 		return ProxyConfig().apply {
@@ -154,7 +155,7 @@ class DssServiceFactory(
 	 * username ([HttpProxyConfig.ownCredentialKey]), which is never looked up. The requests then go to
 	 * the proxy without credentials, and a proxy that asks for them refuses them.
 	 */
-	private fun storedProxyPassword(proxy: HttpProxyConfig): String? {
+	private fun storedProxyPassword(proxy: HttpProxyConfig): Sensitive<String>? {
 		if (proxy.username == null || proxy.credentialKey == null) return null
 		val key = proxy.ownCredentialKey()
 		if (key == null) {
@@ -187,7 +188,7 @@ class DssServiceFactory(
 	 * from the operation's configuration (see [configureProxy]).
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
-		val password = tsConfig.runtimePassword?.value
+		val password = tsConfig.runtimePassword
 			?: tsConfig.credentialKey?.let { key -> storedTsaPassword(key) }
 		
 		val dataLoader = ProxyAuthDataLoader(
@@ -202,7 +203,7 @@ class DssServiceFactory(
 				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
 				addAuthentication(
 					HostConnection(uri.host, port),
-					UserCredentials(tsConfig.username, password.toCharArray())
+					UserCredentials(tsConfig.username, password.value.toCharArray())
 				)
 			}
 		}
@@ -214,7 +215,7 @@ class DssServiceFactory(
 	 * Look up the TSA password saved under [key], warning the first time a key has none. The
 	 * request then goes out without credentials, and the TSA's refusal would come unexplained.
 	 */
-	private fun storedTsaPassword(key: String): String? {
+	private fun storedTsaPassword(key: String): Sensitive<String>? {
 		val password = credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key)
 		if (password == null && missingTsaPasswordKeys.add(key)) {
 			val noKeyring = if (credentialStore.isPersistent) "" else

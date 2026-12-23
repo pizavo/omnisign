@@ -119,7 +119,9 @@ internal fun euLotlUnavailableWarranted(
  *
  * Revocation data that predates the time it has to cover is reported as a warning without changing
  * the indication, because it does not make the signature invalid — it makes it under-evidenced (see
- * [annotateRevocationCoverage]).
+ * [annotateRevocationCoverage]). A warning that concerns no signature or timestamp of the document goes
+ * to [ValidationReport.notices] too, and [ValidationReport.tlWarnings] holds what concerns trusted lists
+ * alone.
  */
 class DssValidationRepository(
 	private val dssServiceFactory: DssServiceFactory,
@@ -258,20 +260,19 @@ class DssValidationRepository(
 					euLotlTrustLoaded = dssServiceFactory.isEuLotlTrustLoaded(),
 				)
 			) listOf(LocalizableText.Keyed(MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE)) else emptyList()
+			val trustStoreNotice = if (readTrust.isLeft()) {
+				listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+			} else {
+				emptyList()
+			}
 			report.copy(
 				signatures = annotatedSignatures,
 				timestamps = report.timestamps.map {
 					annotateRevocationCoverage(it, summariesConcerning, reports)
 				},
-				tlWarnings = euLotlWarning +
-					tlWarnings +
-					unattributableSummaries(summariesConcerning, reports),
+				tlWarnings = euLotlWarning + tlWarnings,
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
-				notices = if (readTrust.isLeft()) {
-					listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
-				} else {
-					emptyList()
-				},
+				notices = trustStoreNotice + unattributableSummaries(summariesConcerning, reports),
 			)
 		}.mapLeft { exception ->
 			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
@@ -858,8 +859,8 @@ class DssValidationRepository(
 	/**
 	 * The summaries of what [annotateRevocationCoverage] cannot place on a signature or a timestamp of
 	 * the document: a warning DSS raised without naming its objects at all, and, of one that names
-	 * some, the objects that belong to no chain. Reported at document level so that a warning is
-	 * never silently dropped.
+	 * some, the objects that belong to no chain. Reported in [ValidationReport.notices] so that a
+	 * warning is never silently dropped.
 	 */
 	private fun unattributableSummaries(
 		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,

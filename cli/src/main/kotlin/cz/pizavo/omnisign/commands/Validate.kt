@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.readDocument
 import cz.pizavo.omnisign.cli.writeFailureOf
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
@@ -123,7 +124,7 @@ class Validate : CliktCommand(
 		refuseReportOver(mapOf(CONFIGURED_POLICY to configuredPolicyFile(resolvedConfig)))
 
 		val parameters = ValidationParameters(
-			inputBytes = file.toFile().readBytes(),
+			inputBytes = file.readDocument(),
 			inputName = file.fileName.toString(),
 			customPolicyPath = policy?.toAbsolutePath()?.toString(),
 			resolvedConfig = resolvedConfig,
@@ -234,8 +235,9 @@ class Validate : CliktCommand(
 	/**
 	 * Print the validation report as plain text via [toPlainText] — the same rendering the desktop
 	 * `.txt` export uses, so the terminal and the export never drift and both carry the full
-	 * certificate chain and revocation evidence. [detailed] is forwarded to expand every certificate
-	 * into its full parsed dump, and every date is written in the format `config date-format` set.
+	 * certificate chain and revocation evidence. [detailed] is forwarded to name each signature and
+	 * timestamp by its DSS identifier and to expand every certificate into its full parsed dump, and
+	 * every date is written in the format `config date-format` set.
 	 *
 	 * Two CLI-only additions wrap that shared body: in [detailed] mode the resolved configuration that
 	 * was actually applied, and — for a [ValidationResult.VALID] signature whose timestamps report

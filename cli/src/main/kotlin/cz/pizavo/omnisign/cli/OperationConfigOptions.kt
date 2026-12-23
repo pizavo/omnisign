@@ -65,7 +65,7 @@ class OperationConfigOptions : OptionGroup(
 		help = "Timestamp server HTTP Basic password override (in-memory only, not persisted). " +
 				"Use '-' to prompt with hidden input. Also read from $TIMESTAMP_PASSWORD_ENVVAR, " +
 				"or from the file ${TIMESTAMP_PASSWORD_ENVVAR}${SecretSource.FILE_SUFFIX} names."
-	).commandLineOnly()
+	).asSensitive().commandLineOnly()
 	
 	/** Override the timestamp server request timeout (milliseconds) for this operation. */
 	val timestampTimeout by option(

@@ -22,13 +22,14 @@ import kotlinx.coroutines.future.await
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import java.net.URI
-import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import java.net.http.HttpClient as JdkHttpClient
 import java.net.http.HttpRequest as JdkHttpRequest
 import java.net.http.HttpResponse as JdkHttpResponse
+import kotlin.time.toJavaDuration
 
 /**
  * Verifies that a document operation does not hold the engine's call thread while it runs.
@@ -77,7 +78,7 @@ class DocumentOperationCallThreadTest : FunSpec({
 				validating.await(TIMEOUT_SECONDS, TimeUnit.SECONDS) shouldBe true
 
 				val health = JdkHttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/v1/health"))
-					.timeout(Duration.ofSeconds(HEALTH_TIMEOUT_SECONDS))
+					.timeout(HEALTH_TIMEOUT_SECONDS.seconds.toJavaDuration())
 					.build()
 				client.send(health, JdkHttpResponse.BodyHandlers.ofString()).statusCode() shouldBe HttpStatusCode.OK.value
 
@@ -111,7 +112,7 @@ class DocumentOperationCallThreadTest : FunSpec({
 				append("--$BOUNDARY--\r\n")
 			}
 			return JdkHttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/v1/validate"))
-				.timeout(Duration.ofSeconds(TIMEOUT_SECONDS))
+				.timeout(TIMEOUT_SECONDS.seconds.toJavaDuration())
 				.header(HttpHeaders.ContentType, "multipart/form-data; boundary=$BOUNDARY")
 				.POST(JdkHttpRequest.BodyPublishers.ofString(body))
 				.build()

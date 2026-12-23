@@ -721,13 +721,18 @@ fun IslandLayout(
 								{
 									if (signatureState is SignaturePanelState.Loaded) {
 										val reportDateFormat = LocalAppDateFormat.current
+										val reportLanguage = LocalAppLocale.current
 										ExportReportMenu(
 											availableFormats = signatureViewModel?.availableExportFormats()
 												?: emptyList(),
 											onFormatSelected = { format ->
-												val text = signatureViewModel?.exportReport(format, reportDateFormat)
-													?: return@ExportReportMenu
+												if (signatureViewModel == null) return@ExportReportMenu
 												scope.launch {
+													val text = renderInAppLanguage { render ->
+														signatureViewModel.exportReport(
+															format, reportDateFormat, reportLanguage, render,
+														)
+													} ?: return@launch
 													val outcome = exportTextToFile(
 														text = text,
 														suggestedName = signatureViewModel.suggestedReportFileName(format)

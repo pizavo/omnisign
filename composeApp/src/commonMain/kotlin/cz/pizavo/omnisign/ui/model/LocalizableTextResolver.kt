@@ -7,11 +7,13 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Compose Resource for each translated [MessageKey]; absent keys fall back to bundled English. */
-private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
+internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.ARCHIVING_TARGET_LEVEL_NOT_HIGHER to Res.string.err_archiving_target_level_not_higher,
 	MessageKey.ARCHIVING_TSA_REQUIRED to Res.string.err_archiving_tsa_required,
 	MessageKey.ARCHIVING_PDF_ENCRYPTED to Res.string.err_archiving_pdf_encrypted,
@@ -203,6 +205,64 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.VALIDATION_ENCRYPTION_DISABLED to Res.string.validation_encryption_disabled,
 	MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE to Res.string.validation_eu_lotl_unavailable,
 	MessageKey.VALIDATION_TRUST_STORE_UNREADABLE to Res.string.validation_trust_store_unreadable,
+	MessageKey.REPORT_TITLE to Res.string.report_title,
+	MessageKey.REPORT_LABEL_DOCUMENT to Res.string.signature_label_document,
+	MessageKey.REPORT_LABEL_VALIDATION_TIME to Res.string.signature_label_validation_time,
+	MessageKey.REPORT_LABEL_OVERALL_RESULT to Res.string.report_label_overall_result,
+	MessageKey.REPORT_LABEL_TRUST_TIER to Res.string.report_label_trust_tier,
+	MessageKey.REPORT_RESULT_VALID to Res.string.signature_result_valid,
+	MessageKey.REPORT_RESULT_INVALID to Res.string.signature_result_invalid,
+	MessageKey.REPORT_RESULT_INDETERMINATE to Res.string.signature_result_indeterminate,
+	MessageKey.REPORT_RESULT_NO_SIGNATURES to Res.string.report_result_no_signatures,
+	MessageKey.REPORT_NO_SIGNATURES_FOUND to Res.string.signature_no_signatures,
+	MessageKey.REPORT_SECTION_SIGNATURE to Res.string.report_section_signature,
+	MessageKey.REPORT_LABEL_INDICATION to Res.string.signature_label_indication,
+	MessageKey.REPORT_INDICATION_TOTAL_PASSED to Res.string.report_indication_total_passed,
+	MessageKey.REPORT_INDICATION_TOTAL_FAILED to Res.string.report_indication_total_failed,
+	MessageKey.REPORT_INDICATION_INDETERMINATE to Res.string.validation_indication_indeterminate,
+	MessageKey.REPORT_LABEL_SUB_INDICATION to Res.string.signature_label_sub_indication,
+	MessageKey.REPORT_LABEL_SIGNED_BY to Res.string.signature_label_signed_by,
+	MessageKey.REPORT_LABEL_LEVEL to Res.string.signature_label_level,
+	MessageKey.REPORT_LABEL_TIME to Res.string.signature_label_time,
+	MessageKey.REPORT_LABEL_QUALIFICATION to Res.string.signature_label_qualification,
+	MessageKey.REPORT_LABEL_HASH_ALGORITHM to Res.string.label_hash_algorithm,
+	MessageKey.REPORT_LABEL_ENCRYPTION to Res.string.signature_label_encryption,
+	MessageKey.REPORT_LABEL_PRODUCTION_TIME to Res.string.signature_label_production_time,
+	MessageKey.REPORT_YES to Res.string.report_yes,
+	MessageKey.REPORT_DATE_UNKNOWN to Res.string.signature_date_unknown,
+	MessageKey.REPORT_SECTION_ERRORS to Res.string.signature_label_errors,
+	MessageKey.REPORT_SECTION_WARNINGS to Res.string.signature_label_warnings,
+	MessageKey.REPORT_SECTION_INFORMATION to Res.string.signature_label_information,
+	MessageKey.REPORT_SECTION_QUALIFICATION_ERRORS to Res.string.signature_label_qualification_errors,
+	MessageKey.REPORT_SECTION_QUALIFICATION_WARNINGS to Res.string.signature_label_qualification_warnings,
+	MessageKey.REPORT_SECTION_QUALIFICATION_INFORMATION to Res.string.signature_label_qualification_information,
+	MessageKey.REPORT_SECTION_CERTIFICATE to Res.string.signature_section_certificate,
+	MessageKey.REPORT_LABEL_SUBJECT to Res.string.signature_label_subject,
+	MessageKey.REPORT_LABEL_ISSUER to Res.string.signature_label_issuer,
+	MessageKey.REPORT_LABEL_SERIAL to Res.string.signature_label_serial,
+	MessageKey.REPORT_LABEL_VALID_FROM to Res.string.signature_label_valid_from,
+	MessageKey.REPORT_LABEL_VALID_TO to Res.string.signature_label_valid_to,
+	MessageKey.REPORT_LABEL_KEY_USAGES to Res.string.signature_label_key_usages,
+	MessageKey.REPORT_LABEL_PUBLIC_KEY to Res.string.signature_label_public_key,
+	MessageKey.REPORT_SECTION_CERTIFICATE_CHAIN to Res.string.report_section_certificate_chain,
+	MessageKey.REPORT_TRUSTED_VIA to Res.string.report_trusted_via,
+	MessageKey.REPORT_SECTION_REVOCATION to Res.string.report_section_revocation,
+	MessageKey.REPORT_SECTION_TIMESTAMPS to Res.string.report_section_timestamps,
+	MessageKey.REPORT_SECTION_DOCUMENT_TIMESTAMPS to Res.string.report_section_document_timestamps,
+	MessageKey.REPORT_SECTION_TRUSTED_LIST_WARNINGS to Res.string.signature_trusted_list_warnings,
+	MessageKey.REPORT_TIMESTAMP_SIGNATURE to Res.string.validation_ts_signature,
+	MessageKey.REPORT_TIMESTAMP_ARCHIVE to Res.string.validation_ts_archive,
+	MessageKey.REPORT_TIMESTAMP_DOCUMENT to Res.string.validation_ts_document,
+	MessageKey.REPORT_TIMESTAMP_CONTENT to Res.string.validation_ts_content,
+	MessageKey.REPORT_KEY_USAGE_DIGITAL_SIGNATURE to Res.string.report_key_usage_digital_signature,
+	MessageKey.REPORT_KEY_USAGE_NON_REPUDIATION to Res.string.report_key_usage_non_repudiation,
+	MessageKey.REPORT_KEY_USAGE_KEY_ENCIPHERMENT to Res.string.report_key_usage_key_encipherment,
+	MessageKey.REPORT_KEY_USAGE_DATA_ENCIPHERMENT to Res.string.report_key_usage_data_encipherment,
+	MessageKey.REPORT_KEY_USAGE_KEY_AGREEMENT to Res.string.report_key_usage_key_agreement,
+	MessageKey.REPORT_KEY_USAGE_KEY_CERT_SIGN to Res.string.report_key_usage_key_cert_sign,
+	MessageKey.REPORT_KEY_USAGE_CRL_SIGN to Res.string.report_key_usage_crl_sign,
+	MessageKey.REPORT_KEY_USAGE_ENCIPHER_ONLY to Res.string.report_key_usage_encipher_only,
+	MessageKey.REPORT_KEY_USAGE_DECIPHER_ONLY to Res.string.report_key_usage_decipher_only,
 )
 
 /**
@@ -249,11 +309,57 @@ fun LocalizableText.localized(): String = when (this) {
 			res == null -> english()
 			plural == null -> stringResource(res, *args.toTypedArray())
 			else -> {
-				val count = args.firstOrNull()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 1
+				val count = affectedCount()
 				val phrase = pluralStringResource(plural, count, count)
 				stringResource(res, phrase, *args.drop(1).toTypedArray())
 			}
 		}
+	}
+}
+
+/**
+ * Resolve this text to the active locale outside the composition, to the same words as [localized] does in it.
+ */
+private suspend fun LocalizableText.resolve(): String = when (this) {
+	is LocalizableText.Literal -> value
+	is LocalizableText.Keyed -> {
+		val res = MESSAGE_RES[key]
+		val plural = WARNING_COUNT_PLURAL[key]
+		when {
+			res == null -> english()
+			plural == null -> getString(res, *args.toTypedArray())
+			else -> {
+				val count = affectedCount()
+				val phrase = getPluralString(plural, count, count)
+				getString(res, phrase, *args.drop(1).toTypedArray())
+			}
+		}
+	}
+}
+
+/**
+ * The count at the start of the English phrase that a sanitized warning carries as its first argument, such as
+ * the 2 of "2 certificates", or 1 when there is none.
+ */
+private fun LocalizableText.Keyed.affectedCount(): Int =
+	args.firstOrNull()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 1
+
+/**
+ * Return what [render] makes with a function that gives a text in the language the app shows at this moment, for a
+ * document written outside the composition, such as an exported report.
+ *
+ * Compose resolves a string outside the composition only from a coroutine, while [render] is an ordinary function.
+ * It is therefore called until every text it asks for is resolved: the first call, whose result is dropped, tells
+ * which texts these are, and the second is given them in the app's language. A text whose argument is itself a
+ * rendered text, such as the trust source a certificate is trusted via, takes one call more.
+ */
+suspend fun <T> renderInAppLanguage(render: ((LocalizableText) -> String) -> T): T {
+	val resolved = mutableMapOf<LocalizableText, String>()
+	while (true) {
+		val missing = mutableSetOf<LocalizableText>()
+		val result = render { text -> resolved[text] ?: text.english().also { missing += text } }
+		if (missing.isEmpty()) return result
+		missing.forEach { resolved[it] = it.resolve() }
 	}
 }
 

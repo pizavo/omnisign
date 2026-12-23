@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection
 import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.RevocationInfo
 import cz.pizavo.omnisign.domain.model.validation.SignatureTrustTier
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
@@ -15,8 +16,14 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 /**
  * Convert a domain [ValidationReport] to a [JsonValidationReport] DTO
  * suitable for JSON serialization.
+ *
+ * @param render Gives the text of a message of OmniSign's own, by default its English, as the CLI's
+ *   `--json` prints it. The desktop and web apps pass one that gives the language of the app. No key
+ *   of the JSON depends on it, and no value a program compares, such as an indication, either.
  */
-fun ValidationReport.toJsonReport(): JsonValidationReport {
+fun ValidationReport.toJsonReport(
+    render: (LocalizableText) -> String = LocalizableText::english,
+): JsonValidationReport {
     val passed = signatures.count { it.indication == ValidationIndication.TOTAL_PASSED }
     val failed = signatures.count { it.indication == ValidationIndication.TOTAL_FAILED }
     val indeterminate = signatures.count { it.indication == ValidationIndication.INDETERMINATE }
@@ -27,8 +34,8 @@ fun ValidationReport.toJsonReport(): JsonValidationReport {
         overallResult = overallResult.name,
         overallTrustTier = overallTrustTier.takeIf { it != SignatureTrustTier.NOT_QUALIFIED }?.name,
         overallEuLotlBacked = overallEuLotlBacked,
-        signatures = signatures.map { it.toJsonReport() },
-        timestamps = timestamps.map { it.toJsonReport() },
+        signatures = signatures.map { it.toJsonReport(render) },
+        timestamps = timestamps.map { it.toJsonReport(render) },
         summary = JsonValidationSummary(
             total = signatures.size,
             passed = passed,
@@ -36,15 +43,19 @@ fun ValidationReport.toJsonReport(): JsonValidationReport {
             indeterminate = indeterminate,
             policyUntrusted = signatures.count { it.policyUntrusted },
         ),
-        tlWarnings = tlWarnings.map { it.english() },
-        notices = notices.map { it.english() },
+        tlWarnings = tlWarnings.map(render),
+        notices = notices.map(render),
     )
 }
 
 /**
  * Convert a domain [SignatureValidationResult] to a [JsonSignatureReport] DTO.
+ *
+ * @param render Gives the text of an error or a warning.
  */
-fun SignatureValidationResult.toJsonReport(): JsonSignatureReport =
+fun SignatureValidationResult.toJsonReport(
+    render: (LocalizableText) -> String,
+): JsonSignatureReport =
     JsonSignatureReport(
         signatureId = signatureId,
         indication = indication.name,
@@ -60,13 +71,13 @@ fun SignatureValidationResult.toJsonReport(): JsonSignatureReport =
         encryptionAlgorithm = encryptionAlgorithm,
         certificate = certificate.toJsonReport(),
         revocations = revocations.map { it.toJsonReport() },
-        errors = errors.map { it.english() },
-        warnings = warnings.map { it.english() },
+        errors = errors.map(render),
+        warnings = warnings.map(render),
         infos = infos,
         qualificationErrors = qualificationErrors,
         qualificationWarnings = qualificationWarnings,
         qualificationInfos = qualificationInfos,
-        timestamps = timestamps.map { it.toJsonReport() },
+        timestamps = timestamps.map { it.toJsonReport(render) },
     )
 
 /**
@@ -149,8 +160,12 @@ fun RevocationInfo.toJsonReport(): JsonRevocationReport =
 
 /**
  * Convert a domain [TimestampValidationResult] to a [JsonTimestampReport] DTO.
+ *
+ * @param render Gives the text of an error or a warning.
  */
-fun TimestampValidationResult.toJsonReport(): JsonTimestampReport =
+fun TimestampValidationResult.toJsonReport(
+    render: (LocalizableText) -> String,
+): JsonTimestampReport =
     JsonTimestampReport(
         timestampId = timestampId,
         type = type,
@@ -161,8 +176,8 @@ fun TimestampValidationResult.toJsonReport(): JsonTimestampReport =
         tsaSubjectDN = tsaSubjectDN,
         euLotlBacked = euLotlBacked,
         policyUntrusted = policyUntrusted,
-        errors = errors.map { it.english() },
-        warnings = warnings.map { it.english() },
+        errors = errors.map(render),
+        warnings = warnings.map(render),
         infos = infos,
         chain = chain.map { it.toJsonReport() },
     )

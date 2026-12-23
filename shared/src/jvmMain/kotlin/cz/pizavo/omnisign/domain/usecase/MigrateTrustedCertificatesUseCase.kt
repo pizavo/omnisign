@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.nio.file.Path
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import kotlin.io.path.exists
 
 private val logger = KotlinLogging.logger {}
@@ -67,7 +67,7 @@ class MigrateTrustedCertificatesUseCase(
 		var migrated = 0
 		for ((scope, certs) in inlineByScope) {
 			for (cert in certs) {
-				val der = runCatching { Base64.getDecoder().decode(cert.base64) }.getOrElse {
+				val der = runCatching { INLINE_BASE64.decode(cert.base64) }.getOrElse {
 					logger.warn(it) { "Skipping legacy trusted certificate '${cert.name}' in $scope: invalid Base64" }
 					continue
 				}
@@ -165,5 +165,8 @@ class MigrateTrustedCertificatesUseCase(
 		 * Provenance recorded in the trust-store index for certificates moved from inline config.
 		 */
 		private const val MIGRATION_SOURCE = "inline"
+
+		/** The decoder of the inline certificates, which reads their Base64 with or without its padding. */
+		private val INLINE_BASE64 = Base64.Default.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)
 	}
 }

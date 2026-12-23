@@ -128,7 +128,7 @@ fun LocalizableText.localized(): String = when (this) {
             res == null -> english()
             plural == null -> stringResource(res, *args.toTypedArray())
             else -> {
-                val count = args.firstOrNull()?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 1
+                val count = affectedCount()
                 val phrase = pluralStringResource(plural, count, count)
                 stringResource(res, phrase, *args.drop(1).toTypedArray())
             }
@@ -145,6 +145,13 @@ of the English count phrase the sanitizer baked into the first argument and re-r
 locale-correct plural, so a Czech sentence reads "2 certifikáty" rather than "2 certificates", wherever
 the warning is shown. `localizedMessages()` resolves a list of texts the same way.
 
+An exported report is written outside the composition, by `toPlainText()` and `toJsonReport()` in
+`shared`, which take a function `(LocalizableText) -> String` for every text of OmniSign's own. By
+default it is `english()`, and so the CLI prints English. The apps get theirs from
+`renderInAppLanguage()`, which asks the report for its texts, resolves them with the suspending
+`getString`, and has the report written with them. A heading or label of the text report is therefore
+a `MessageKey` too, most of them named `REPORT_*`, and its English must stay as the CLI prints it.
+
 ## Headless JVM surfaces: `ResourceBundle`
 
 Some text is produced where there is no composition at all — most notably OS-native renewal
@@ -152,8 +159,8 @@ notifications, emitted by a background process. Those use plain Java `ResourceBu
 
 - `renewal-notifications.properties`, `_cs`, `_sk`
 
-The label of the button that dismisses a Windows toast is in the same bundle: Windows shows it as part
-of the notification, so it has to be in the notification's language.
+The label of the button that dismisses a Windows toast and the subtitle of a critical macOS notification
+are in the same bundle: they are shown as part of the notification, so they have to be in its language.
 
 `RenewalNotifier` takes an injectable `localeProvider: () -> Locale = { Locale.getDefault() }`, which
 is what makes it testable.
@@ -258,17 +265,19 @@ is in every plural of `values-cs` but in `values-sk` only in `strings_warningrow
 Follow the CLDR plural rules for the language you are adding. Supplying too few categories does not
 fail the build.
 
-:::danger[Nothing guards the XML catalogs]
+:::danger[Nothing guards most of the XML catalogs]
 Compose Resources **silently falls back to the base `values/` string** when a key is missing from a
 localized catalog. A dropped key, or a `%1$s` placeholder you forgot to carry over, does not fail the
 compile and does not fail any test — the user just sees English in the middle of a Czech sentence.
 
-Only the `.properties` bundles are protected. `DssMessagesCzechCoverageTest`,
+Only the strings of the domain messages and the `.properties` bundles are protected.
+`MessageKeyTextTest` asserts that each `MessageKey` has a string, with a text in every language and the
+placeholders of its English template. `DssMessagesCzechCoverageTest`,
 `DssMessagesSlovakCoverageTest`, `RenewalNotificationsCzechCoverageTest`, and
 `RenewalNotificationsSlovakCoverageTest` assert full key coverage and will fail loudly; the DSS pair
 additionally checks placeholders.
 
-For the XML catalogs, diff the key sets and the placeholder counts per file yourself before you commit.
+For the other strings, diff the key sets and the placeholder counts per file yourself before you commit.
 :::
 
 ### Optionally, a region preset

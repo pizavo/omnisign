@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -92,7 +93,7 @@ class SoftHsmPkcs11Test : FunSpec({
 
 	val passwordCallback = mockk<PasswordCallback> {
 		every { requestPassword(any(), any()) } answers {
-			pins.entries.firstOrNull { firstArg<String>().endsWith(it.key) }?.value
+			pins.entries.firstOrNull { firstArg<String>().endsWith(it.key) }?.value?.sensitive()
 		}
 	}
 	val probeCache = Pkcs11ProbeCache()
@@ -196,14 +197,15 @@ class SoftHsmPkcs11Test : FunSpec({
 	test("a wrong PIN is refused, and the right one opens the token afterwards").config(enabledIf = { softHsm != null }) {
 		val token = tokens.getValue("omnisign-c")
 
-		tokenService.loadCertificatesSilent(token, "9999").shouldBeLeft()
-		tokenService.loadCertificatesSilent(token, pins.getValue("omnisign-c")).shouldBeRight().shouldBeEmpty()
+		tokenService.loadCertificatesSilent(token, "9999".sensitive()).shouldBeLeft()
+		tokenService.loadCertificatesSilent(token, pins.getValue("omnisign-c").sensitive())
+			.shouldBeRight().shouldBeEmpty()
 	}
 
 	test("logging in lists the certificate under the alias the no-login listing gave it").config(enabledIf = { softHsm != null }) {
 		val token = tokens.getValue("omnisign-a")
 
-		tokenService.loadCertificates(token, pins.getValue("omnisign-a")).shouldBeRight()
+		tokenService.loadCertificates(token, pins.getValue("omnisign-a").sensitive()).shouldBeRight()
 			.map { it.alias } shouldBe listOf(pkcs11CertAlias(leaf.certificate, token))
 	}
 
@@ -223,7 +225,7 @@ class SoftHsmPkcs11Test : FunSpec({
 	test("a token unlocked beforehand signs from the session it holds, with its PIN wiped and none asked for")
 		.config(enabledIf = { softHsm != null }) {
 			val token = tokens.getValue("omnisign-a")
-			tokenService.loadCertificates(token, pins.getValue("omnisign-a")).shouldBeRight()
+			tokenService.loadCertificates(token, pins.getValue("omnisign-a").sensitive()).shouldBeRight()
 			sessionCache.get(token.id).shouldNotBeNull()
 			clearMocks(passwordCallback, answers = false)
 

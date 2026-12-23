@@ -46,7 +46,8 @@ list warnings.
 
 When the server could not read its trust store, a warning right below the badge says so: a signature or
 timestamp that relies on a certificate in that store is then not trusted. Only the server's
-administrator can correct that.
+administrator can correct that. A warning that concerns no signature or timestamp of the document is
+shown there too.
 
 Everything you need to interpret it is in the desktop guide, and applies verbatim here:
 
@@ -96,5 +97,9 @@ of which download through the browser:
 The four XML variants come straight from the validation engine, and the web client asks the server for
 all of them up front — so they are available as soon as validation succeeds, without a second request.
 The Plain Text report writes its dates in the **Date format** chosen in
-[Settings → Language & Region](settings.mdx#language--region), with the day and the month named in
-English, the language of the whole report; the JSON report writes ISO 8601 times.
+[Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
+
+The Plain Text report is in the language of the app: its headings and labels, OmniSign's messages, and
+the names of days and months. The JSON report has OmniSign's messages in that language too, while its
+keys and codes, such as `TOTAL_PASSED`, are the same in every language. The validator's own messages
+stay in the language the app had when it validated the document.

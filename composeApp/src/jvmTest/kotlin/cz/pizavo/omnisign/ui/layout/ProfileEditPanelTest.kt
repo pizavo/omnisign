@@ -13,6 +13,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProfileEditState
@@ -21,6 +22,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.label_password
 import omnisign.composeapp.generated.resources.profileedit_trusted_certs_title
 import omnisign.composeapp.generated.resources.profileedit_trusted_lists_title
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
@@ -116,6 +118,33 @@ class ProfileEditPanelTest : FunSpec({
 
 		staged.pendingTrustedCertRemovals.shouldBeEmpty()
 		staged.pendingTrustedCertAdds shouldBe listOf(other)
+	}
+
+	test("what is typed into the profile's password field becomes the password edited, exactly as typed") {
+		val password = getString(Res.string.label_password)
+		var edited = ProfileEditState(profileName = "work", timestampEnabled = true)
+
+		runComposeUiTest {
+			setContent {
+				LumoTheme {
+					var state by remember { mutableStateOf(edited) }
+					Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+						ProfileEditPanel(
+							state = state,
+							onFieldChange = { transform ->
+								state = transform(state)
+								edited = state
+							},
+							onSave = {},
+						)
+					}
+				}
+			}
+			onNode(hasSetTextAction() and hasText(password)).performScrollTo().performTextInput(" Řeřicha € ")
+			waitForIdle()
+		}
+
+		edited.timestampPassword shouldBe Sensitive(" Řeřicha € ")
 	}
 
 	test("the profile's timestamp server warns that a plain http server with a username gets the password in clear") {

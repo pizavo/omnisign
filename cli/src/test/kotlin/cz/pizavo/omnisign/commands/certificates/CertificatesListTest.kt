@@ -393,7 +393,7 @@ class CertificatesListTest : FunSpec({
 			SigningError.TokenAccessError(text = LocalizableText.Literal("Keystore password incorrect")).left()
 		coEvery { signingRepository.listCertificatesFromKeystore(any(), "typed".sensitive()) } returns
 			listOf(cert("typed-key")).right()
-		every { passwordCallback.requestPassword(any(), any()) } returns "typed"
+		every { passwordCallback.requestPassword(any(), any()) } returns "typed".sensitive()
 
 		val result = Omnisign().test(listOf("certificates", "list", "--keystore", keystore.absolutePath))
 

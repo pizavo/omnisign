@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
 import cz.pizavo.omnisign.domain.port.TrustedListRefreshPort
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.validation.ReportExportFormat
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.toPlainText
@@ -153,14 +154,25 @@ class SignatureViewModel(
      *
      * @param dateFormat Date style of the plain-text report, the format the user chose in the
      *   app's settings. The JSON report writes ISO 8601 times and the XML reports DSS's own.
+     * @param language BCP 47 tag of the language the app shows, in which the plain-text report names
+     *   the days and months, or `null` for English.
+     * @param render Gives the headings, labels and messages of the plain-text and JSON reports in that
+     *   language, as [cz.pizavo.omnisign.ui.model.renderInAppLanguage] hands it over; by default in
+     *   English. The XML reports are DSS's own, in the language the document was validated in.
      */
-    fun exportReport(format: ReportExportFormat, dateFormat: DateFormat = DateFormat.SYSTEM): String? {
+    fun exportReport(
+        format: ReportExportFormat,
+        dateFormat: DateFormat = DateFormat.SYSTEM,
+        language: String? = null,
+        render: (LocalizableText) -> String = LocalizableText::english,
+    ): String? {
         val loaded = _state.value as? SignaturePanelState.Loaded ?: return null
         val report = loaded.report
 
         return when (format) {
-            ReportExportFormat.TXT -> report.toPlainText(dateFormat = dateFormat)
-            ReportExportFormat.JSON -> report.toJsonReport().toJsonString()
+            ReportExportFormat.TXT ->
+                report.toPlainText(dateFormat = dateFormat, language = language, render = render)
+            ReportExportFormat.JSON -> report.toJsonReport(render).toJsonString()
             else -> {
                 val rawKey = format.rawReportFormat ?: return null
                 report.rawReports[rawKey]
@@ -245,12 +257,4 @@ class SignatureViewModel(
             _state.update { outcome }
         }
     }
-
-    /**
-     * Serialize the current [ValidationReport] to a human-readable text representation
-     * suitable for saving to a file. Returns `null` when no report is available.
-     */
-    fun exportReportText(): String? = exportReport(ReportExportFormat.TXT)
 }
-
-

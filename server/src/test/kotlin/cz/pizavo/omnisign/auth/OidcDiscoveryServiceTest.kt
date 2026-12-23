@@ -30,8 +30,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
-import kotlin.time.Clock
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -306,16 +304,3 @@ class OidcDiscoveryServiceTest : FunSpec({
         }
     }
 })
-
-/**
- * Test-only fixed-time [Clock]. Tests advance the clock manually with [advance] to
- * exercise time-dependent code paths without sleeping.
- */
-private class FixedClock(private var current: Instant) : Clock {
-    override fun now(): Instant = current
-
-    /** Move the clock forward by [duration]. */
-    fun advance(duration: Duration) {
-        current += duration
-    }
-}

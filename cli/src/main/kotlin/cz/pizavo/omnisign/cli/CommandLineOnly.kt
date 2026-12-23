@@ -1,7 +1,7 @@
 package cz.pizavo.omnisign.cli
 
+import com.github.ajalt.clikt.parameters.options.NullableOption
 import com.github.ajalt.clikt.parameters.options.OptionWithValues
-import com.github.ajalt.clikt.parameters.options.RawOption
 
 /**
  * Take this option's value from the command line only, and drop a value Clikt read from a
@@ -13,7 +13,7 @@ import com.github.ajalt.clikt.parameters.options.RawOption
  *
  * @return The option, whose value is `null` unless it was given on the command line.
  */
-fun RawOption.commandLineOnly(): OptionWithValues<String?, String?, String> {
+fun <T : Any> NullableOption<T, T>.commandLineOnly(): OptionWithValues<T?, T?, T> {
 	val transformEachCall = transformEach
 	return copy(
 		transformValue = transformValue,

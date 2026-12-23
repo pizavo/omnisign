@@ -186,8 +186,7 @@ fun List<RevocationInfo>.revocationConclusion(
  * how a caller says which style to use. They default to [DateFormat.SYSTEM] in English. Every
  * caller passes the style the user chose, or these rows are the only dates beside them ignoring it:
  * the signature panel the date format and language of `LocalAppDateFormat` and `LocalAppLocale`,
- * and the plain-text report the date format its own caller hands it, in English, the language of
- * the rest of that report.
+ * and the plain-text report those its own caller hands it.
  *
  * @param dateFormat Date style for every time row.
  * @param language BCP 47 tag of the UI language every time row is shown in, or `null` for English.

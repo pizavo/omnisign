@@ -23,7 +23,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.io.File
+import kotlin.io.path.absolute
 
 /**
  * Interactive wizard that builds an entire [CustomTrustedListDraft] in a single session.
@@ -228,14 +228,14 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 			?.let { pathFromAnswer(it) }
 			?.ifBlank { null }
 			?: defaultOut
-		val outputFile = File(outPath)
+		val outputFile = compiledListPath(outPath)
 		
 		compileDraft(draft, outputFile, compiler, manageTl)
-		t.println("\n✅ Trusted list written to: ${outputFile.absolutePath}")
+		t.println("\n✅ Trusted list written to: ${outputFile.absolute()}")
 		
 		if (t.confirm("Register this file as a custom trusted list source?", default = true)) {
 			val scope = profile?.let { "profile '$it'" } ?: "global config"
-			manageTl.addTrustedList(CustomTrustedListConfig(name, outputFile.toURI().toString()), profile).fold(
+			manageTl.addTrustedList(CustomTrustedListConfig(name, outputFile.toFile().toURI().toString()), profile).fold(
 				ifLeft = { failWith(it, "Failed to register") },
 				ifRight = {
 					t.println("✅ Registered as trusted list '$name' in $scope.")
@@ -243,7 +243,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 				}
 			)
 		} else {
-			t.println("   To register later: config tl add --name $name --source ${outputFile.absolutePath}")
+			t.println("   To register later: config tl add --name $name --source ${outputFile.absolute()}")
 		}
 	}
 }

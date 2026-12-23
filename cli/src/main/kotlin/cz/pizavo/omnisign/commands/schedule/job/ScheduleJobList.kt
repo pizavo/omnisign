@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.commands.schedule.job
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import cz.pizavo.omnisign.cli.belowLtText
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.domain.usecase.ManageRenewalJobsUseCase
 import kotlinx.coroutines.runBlocking
@@ -9,7 +10,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 /**
- * List all configured RenewalJobs.
+ * List all configured RenewalJobs with every setting of each.
  */
 class ScheduleJobList : CliktCommand(name = "list"), KoinComponent {
 	private val manageJobs: ManageRenewalJobsUseCase by inject()
@@ -29,6 +30,8 @@ class ScheduleJobList : CliktCommand(name = "list"), KoinComponent {
 					echo("  ${job.name}")
 					job.globs.forEach { echo("    glob        : $it") }
 					echo("    buffer days : ${job.renewalBufferDays}")
+					echo("    backups     : ${job.backupRetention}")
+					echo("    below B-LT  : ${job.belowLtText()}")
 					echo("    notify      : ${job.notify}")
 					job.profile?.let { echo("    profile     : $it") }
 					job.logFile?.let { echo("    log file    : $it") }

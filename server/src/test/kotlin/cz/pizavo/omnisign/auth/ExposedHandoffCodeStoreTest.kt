@@ -10,7 +10,7 @@ import org.jetbrains.exposed.v1.jdbc.Database
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -56,8 +56,8 @@ class ExposedHandoffCodeStoreTest : FunSpec({
      */
     fun verifierAndChallenge(): Pair<String, String> {
         val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-        val verifier = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-        val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        val verifier = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(bytes)
+        val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
         )
         return verifier to challenge

@@ -223,7 +223,7 @@ omnisign validate -f <file> [options]
 | `-f, --file <path>`        | **(Required)** Path to the PDF file to validate                                                                                      |
 | `-p, --policy <path>`      | Path to a custom ETSI validation policy XML file                                                                                     |
 | `--profile <name>`         | Use a named configuration profile for this operation; one that does not exist is refused                                             |
-| `-d, --detailed`           | Show detailed output including DSS IDs, key usages, timestamp IDs, and resolved configuration                                        |
+| `-d, --detailed`           | Also print the DSS ID of each signature and timestamp, every certificate's full parsed dump, and the resolved configuration          |
 | `--report-out <path>`      | Write the raw DSS validation report to this file, which must be neither the PDF nor the policy file                                  |
 | `--report-format <format>` | Format of the report written by `--report-out` (`XML_DETAILED`, `XML_SIMPLE`, `XML_DIAGNOSTIC`, `XML_ETSI`). Default: `XML_DETAILED` |
 
@@ -959,11 +959,11 @@ with which settings (TSA profile, buffer window, notification behavior).
 
 | Option                  | Description                                                                                              |
 |-------------------------|----------------------------------------------------------------------------------------------------------|
-| `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch                                      |
+| `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch. A relative one is read from the current directory and stored as an absolute one |
 | `-b, --buffer-days <n>` | Days before timestamp certificate expiry at which re-timestamping is triggered. Default: `90`            |
 | `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written. Default: `3` |
 | `--profile <name>`      | Named configuration profile to use for TSA and revocation settings                                       |
-| `--log-file <path>`     | Absolute path to an append-only log file for this job's renewal output                                   |
+| `--log-file <path>`     | Path to an append-only log file for this job's renewal output. A relative one is read from the current directory and stored as an absolute path |
 | `--no-notify`           | Disable OS desktop notifications for this job (recommended for headless deployments)                     |
 | `--no-promote`          | Leave documents without long-term validation material (B-B, B-T) as they are, reported as skipped by policy |
 

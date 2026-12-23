@@ -359,7 +359,7 @@ class SignatureViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value shouldBe SignaturePanelState.Idle(hasDocument = true)
-            vm.exportReportText().shouldBeNull()
+            vm.exportReport(ReportExportFormat.TXT).shouldBeNull()
             vm.suggestedReportFileName(ReportExportFormat.TXT).shouldBeNull()
         }
     }
@@ -411,13 +411,7 @@ class SignatureViewModelTest : FunSpec({
         }
     }
 
-    test("exportReportText returns null when not in Loaded state") {
-        val vm = SignatureViewModel(useCase, configRepository, testDispatcher)
-
-        vm.exportReportText().shouldBeNull()
-    }
-
-    test("exportReportText returns formatted text when Loaded") {
+    test("exportReport(TXT) returns formatted text when Loaded") {
         runTest(testDispatcher) {
             coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
 
@@ -426,7 +420,7 @@ class SignatureViewModelTest : FunSpec({
             vm.loadSignatures()
             advanceUntilIdle()
 
-            val text = vm.exportReportText().shouldNotBeNull()
+            val text = vm.exportReport(ReportExportFormat.TXT).shouldNotBeNull()
             text shouldContain "test.pdf"
             text shouldContain "VALID"
             text shouldContain "Test Signer"
@@ -475,6 +469,28 @@ class SignatureViewModelTest : FunSpec({
             text shouldContain "Validation time: 2026-03-27, "
             text shouldNotContain "March"
             vm.exportReport(ReportExportFormat.TXT).shouldNotBeNull() shouldContain "27 March 2026"
+        }
+    }
+
+    test("exportReport writes OmniSign's texts as the caller renders them, and dates in the caller's language") {
+        runTest(testDispatcher) {
+            val report = sampleReport.copy(notices = listOf(LocalizableText.Literal("A notice.")))
+            val render: (LocalizableText) -> String = { "<${it.english()}>" }
+            coEvery { validationRepository.validateDocument(any()) } returns report.right()
+
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher)
+            vm.onDocumentChanged(samplePdfDoc("/path/to/file.pdf"))
+            vm.loadSignatures()
+            advanceUntilIdle()
+
+            val text = vm.exportReport(ReportExportFormat.TXT, language = "cs", render = render).shouldNotBeNull()
+            text shouldContain "<Document>: "
+            text shouldContain "<A notice.>"
+            text shouldContain "27. března 2026"
+            val json = vm.exportReport(ReportExportFormat.JSON, language = "cs", render = render).shouldNotBeNull()
+            json shouldContain "\"<A notice.>\""
+            json shouldContain "\"overallResult\": \"VALID\""
+            json shouldContain "\"validationTime\": \"2026-03-27T10:00:00Z\""
         }
     }
 

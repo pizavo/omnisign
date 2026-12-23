@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.data.repository.selectSigningKey
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.value.commonNameOf
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
@@ -121,7 +122,7 @@ class DssTokenServiceCertificateNamesTest : FunSpec({
 	val service = DssTokenService(mockk<PasswordCallback>(), pkcs11Discoverer = discoverer, prober = prober)
 
 	test("a certificate listed from a file gives its subject and issuer as RFC 2253 writes them") {
-		val listed = service.loadCertificatesSilent(file, password).shouldBeRight()
+		val listed = service.loadCertificatesSilent(file, password.sensitive()).shouldBeRight()
 
 		listed.map { it.subjectDN to it.issuerDN } shouldContainExactlyInAnyOrder listOf(
 			"""CN=\"Moravia\",O=Example,C=CZ""" to issuerName,
@@ -130,7 +131,7 @@ class DssTokenServiceCertificateNamesTest : FunSpec({
 	}
 
 	test("the common name a certificate listed from a file shows is the one in its alias") {
-		val listed = service.loadCertificatesSilent(file, password).shouldBeRight()
+		val listed = service.loadCertificatesSilent(file, password.sensitive()).shouldBeRight()
 
 		listed.map { commonNameOf(it.subjectDN) to it.alias } shouldContainExactlyInAnyOrder listOf(
 			"\"Moravia\"" to "\"Moravia\"-1@${file.id}",
@@ -139,7 +140,7 @@ class DssTokenServiceCertificateNamesTest : FunSpec({
 	}
 
 	test("a certificate listed from a file selects its own key, not the file's first") {
-		val listed = service.loadCertificatesSilent(file, password).shouldBeRight()
+		val listed = service.loadCertificatesSilent(file, password.sensitive()).shouldBeRight()
 
 		Pkcs12SignatureToken(keystore.toFile(), KeyStore.PasswordProtection(password.toCharArray())).use { token ->
 			val keys = token.keys

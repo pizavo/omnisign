@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.auth
 
 import kotlin.time.Duration
-import kotlin.time.Instant
 
 /**
  * Server-side store of opaque refresh tokens issued alongside JWT access tokens.
@@ -122,16 +121,3 @@ interface RefreshTokenStore {
      */
     suspend fun pruneExpired(): Int
 }
-
-/**
- * A refresh token returned by [RefreshTokenStore.issue].
- *
- * @property token The opaque refresh token string returned to the client. 256+ bits of
- *   entropy; treat as a bearer credential.
- * @property expiresAt Instant after which the token is no longer valid; [RefreshTokenStore.rotate]
- *   returns `null` once this is in the past.
- */
-data class RefreshToken(
-    val token: String,
-    val expiresAt: Instant,
-)

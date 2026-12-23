@@ -4,7 +4,6 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.Sensitive
-import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 
 /**
@@ -30,7 +29,7 @@ import cz.pizavo.omnisign.platform.PasswordCallback
  *   environment.
  */
 fun resolveSecretOption(
-	commandLineValue: String?,
+	commandLineValue: Sensitive<String>?,
 	variable: String,
 	environment: (String) -> String?,
 	secretReader: EnvironmentSecretReader,
@@ -38,7 +37,7 @@ fun resolveSecretOption(
 	prompt: String,
 ): OperationResult<Sensitive<String>?> =
 	if (commandLineValue != null) {
-		resolvePasswordOption(commandLineValue, passwordCallback, prompt)?.sensitive().right()
+		resolvePasswordOption(commandLineValue, passwordCallback, prompt).right()
 	} else {
 		secretReader.read(variable, environment)
 	}

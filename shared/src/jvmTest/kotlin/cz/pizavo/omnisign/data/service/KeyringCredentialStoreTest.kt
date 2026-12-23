@@ -8,6 +8,7 @@ import com.github.javakeyring.BackendNotSupportedException
 import com.github.javakeyring.Keyring
 import com.github.javakeyring.PasswordAccessException
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldNotThrowAny
@@ -35,8 +36,8 @@ import org.slf4j.LoggerFactory
  * every OS and never touch the keychain of the machine running them; the refused write and the
  * refused deletion are played by a mock standing in for java-keyring. The java-keyring path itself
  * (Windows/macOS) depends on the host and its desktop session and is not unit-testable in isolation;
- * the Linux Secret Service store is tested on its own, against a mock provider, by
- * [FreedesktopSecretServiceStoreTest].
+ * the text it is handed and gives back is checked on a mock by [KeyringCredentialStorePasswordTest], and the Linux
+ * Secret Service store is tested on its own, against a mock provider, by [FreedesktopSecretServiceStoreTest].
  */
 class KeyringCredentialStoreTest : FunSpec({
 
@@ -81,9 +82,9 @@ class KeyringCredentialStoreTest : FunSpec({
 	test("keeps a password in memory, and says it does not persist, when no keychain is available") {
 		val store = memoryOnlyStore()
 
-		store.setPassword("svc", "acct", "secret").shouldBeRight()
+		store.setPassword("svc", "acct", "secret".sensitive()).shouldBeRight()
 
-		store.getPassword("svc", "acct") shouldBe "secret"
+		store.getPassword("svc", "acct") shouldBe "secret".sensitive()
 		store.isPersistent.shouldBeFalse()
 	}
 
@@ -99,7 +100,7 @@ class KeyringCredentialStoreTest : FunSpec({
 			unmockkStatic(Keyring::class)
 		}
 
-		val error = store.setPassword("svc", "acct", "secret").shouldBeLeft()
+		val error = store.setPassword("svc", "acct", "secret".sensitive()).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 
 		error.details shouldBe "Error code 1312"
@@ -131,7 +132,7 @@ class KeyringCredentialStoreTest : FunSpec({
 
 	test("deletes a stored password") {
 		val store = memoryOnlyStore()
-		store.setPassword("svc", "acct", "secret")
+		store.setPassword("svc", "acct", "secret".sensitive())
 
 		store.deletePassword("svc", "acct")
 
@@ -164,8 +165,8 @@ class KeyringCredentialStoreTest : FunSpec({
 		val store = memoryOnlyStore()
 
 		val events = eventsLoggedDuring {
-			store.setPassword("svc", "first", "secret")
-			store.setPassword("svc", "second", "secret")
+			store.setPassword("svc", "first", "secret".sensitive())
+			store.setPassword("svc", "second", "secret".sensitive())
 		}
 
 		events.filter { it.level == Level.WARN }.also { warnings ->

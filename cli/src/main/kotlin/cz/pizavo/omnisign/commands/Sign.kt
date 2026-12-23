@@ -17,6 +17,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.SigningConfigOptions
+import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.commandLineOnly
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonError
@@ -26,6 +27,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.readDocument
 import cz.pizavo.omnisign.cli.resolveSecretOption
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.writeOutputFile
@@ -88,7 +90,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		help = "Password for --keystore (in-memory only, never persisted). Use '-' to prompt with hidden input; " +
 				"omit to be prompted only when the keystore is password-protected. Also read from " +
 				"$KEYSTORE_PASSWORD_ENVVAR, or from the file ${KEYSTORE_PASSWORD_ENVVAR}${SecretSource.FILE_SUFFIX} names."
-	).commandLineOnly()
+	).asSensitive().commandLineOnly()
 
 	private val reason by option("-r", "--reason", help = "Reason for signing (embedded in the signature)")
 	
@@ -205,7 +207,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			).getOrElse { failWithConfigurationError(it) }
 		}
 		val parameters = SigningParameters(
-			inputBytes = inputFile.toFile().readBytes(),
+			inputBytes = inputFile.readDocument(),
 			inputName = inputFile.fileName.toString(),
 			certificateAlias = certificate,
 			keystoreFile = keystore?.toAbsolutePath()?.toString(),

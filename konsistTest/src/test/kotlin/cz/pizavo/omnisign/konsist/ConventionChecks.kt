@@ -89,8 +89,9 @@ class ConventionChecks(scope: KoScope) {
 			}.map { it.declarationPath() }
 
 	/**
-	 * Lists the imports in [file] of Java APIs that have a Kotlin counterpart: `java.time`, `java.util.UUID`, and
-	 * the static `java.nio.file.Files` and `Paths` calls that the `kotlin.io.path` functions replace.
+	 * Lists the imports in [file] of Java APIs that have a Kotlin counterpart: `java.time`, `java.util.UUID`,
+	 * `java.util.Base64`, and the static `java.nio.file.Files` and `Paths` calls that the `kotlin.io.path` functions
+	 * replace.
 	 */
 	private fun javaApiImports(file: KoFileDeclaration): List<String> =
 		file.imports.map { it.name }.filter { it.startsWith(JAVA_TIME) || it in JAVA_TYPES_WITH_KOTLIN_COUNTERPARTS }
@@ -141,11 +142,12 @@ class ConventionChecks(scope: KoScope) {
 		const val JAVA_TIME = "java.time."
 
 		/**
-		 * Java types with a direct Kotlin counterpart: `kotlin.uuid.Uuid`, and the `kotlin.io.path` functions and
-		 * extensions.
+		 * Java types with a direct Kotlin counterpart: `kotlin.uuid.Uuid`, `kotlin.io.encoding.Base64`, and the
+		 * `kotlin.io.path` functions and extensions.
 		 */
 		val JAVA_TYPES_WITH_KOTLIN_COUNTERPARTS = setOf(
 			"java.util.UUID",
+			"java.util.Base64",
 			"java.nio.file.Files",
 			"java.nio.file.Paths",
 		)

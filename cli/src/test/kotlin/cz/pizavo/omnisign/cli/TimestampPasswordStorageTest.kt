@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.testing.CliktCommandTestResult
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -42,7 +43,7 @@ class TimestampPasswordStorageTest : FunSpec({
 	fun store(store: CredentialStore, url: String): CliktCommandTestResult =
 		object : CliktCommand(name = "probe") {
 			override fun run() {
-				echo(storeTimestampPassword(store, url, "tsa-user", "pw"))
+				echo(storeTimestampPassword(store, url, "tsa-user", "pw".sensitive()))
 			}
 		}.test(emptyList())
 
@@ -53,7 +54,11 @@ class TimestampPasswordStorageTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stdout.trim() shouldBe "tsa-user@https://tsa.example.com/tsr"
-		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, result.stdout.trim(), "pw") }
+		verify {
+			credentialStore.setPassword(
+				TimestampServerConfig.CREDENTIAL_SERVICE, result.stdout.trim(), "pw".sensitive()
+			)
+		}
 	}
 
 	test("refuses a password while no timestamp server URL is set, and stores nothing") {

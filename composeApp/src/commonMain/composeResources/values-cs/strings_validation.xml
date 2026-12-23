@@ -53,4 +53,26 @@
 	<string name="validation_encryption_disabled">Šifrovací algoritmus %1$s je ve vaší konfiguraci zakázán</string>
 	<string name="validation_eu_lotl_unavailable">Nepodařilo se stáhnout seznam důvěryhodných seznamů EU (LOTL), takže podpis nebo časové razítko nebylo možné ověřit vůči důvěře EU. Obnovte připojení, aktualizujte důvěryhodné seznamy a ověřte znovu.</string>
 	<string name="validation_trust_store_unreadable">Úložiště důvěryhodných certifikátů nelze přečíst, proto tato zpráva vznikla bez certifikátů, které jsou v něm uložené. Podpis nebo časové razítko, které se o některý z nich opírá, se zde považuje za nedůvěryhodné.</string>
+	<string name="report_title">OmniSign – Protokol o ověření platnosti</string>
+	<string name="report_label_overall_result">Celkový výsledek</string>
+	<string name="report_label_trust_tier">Důvěra</string>
+	<string name="report_result_no_signatures">ŽÁDNÉ PODPISY</string>
+	<string name="report_section_signature">Podpis %1$s z %2$s</string>
+	<string name="report_indication_total_passed">PROŠLO</string>
+	<string name="report_indication_total_failed">SELHALO</string>
+	<string name="report_yes">Ano</string>
+	<string name="report_section_certificate_chain">Certifikační řetězec</string>
+	<string name="report_trusted_via">důvěryhodný prostřednictvím: %1$s</string>
+	<string name="report_section_revocation">Kontrola zneplatnění</string>
+	<string name="report_section_timestamps">Časová razítka (%1$s)</string>
+	<string name="report_section_document_timestamps">Časová razítka dokumentu</string>
+	<string name="report_key_usage_digital_signature">Digitální podpis</string>
+	<string name="report_key_usage_non_repudiation">Nepopiratelnost</string>
+	<string name="report_key_usage_key_encipherment">Šifrování klíče</string>
+	<string name="report_key_usage_data_encipherment">Šifrování dat</string>
+	<string name="report_key_usage_key_agreement">Dohoda o klíči</string>
+	<string name="report_key_usage_key_cert_sign">Podpis certifikátů</string>
+	<string name="report_key_usage_crl_sign">Podpis CRL</string>
+	<string name="report_key_usage_encipher_only">Pouze šifrování</string>
+	<string name="report_key_usage_decipher_only">Pouze dešifrování</string>
 </resources>

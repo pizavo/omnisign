@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -58,7 +59,8 @@ import kotlin.time.Duration.Companion.days
  * PKCS#12 file, as the desktop's signing dialog does, sign a document once their alias is handed
  * back with the file as [SigningParameters.keystoreFile], and that the import lists them as
  * [DssSigningRepository.listCertificatesFromKeystore] does. Also verifies what a file signs with
- * when no alias is given: its only key, and nothing when it holds several keys or none.
+ * when no alias is given: its only key, and nothing when it holds several keys or none; and that the password of a
+ * protected file is asked for when none is given, but not when an empty one is.
  *
  * The repository runs on a real [DssTokenService] that opens the files, with a [PasswordCallback]
  * mock in place of the password dialog and a [Pkcs11Discoverer] mock that finds no tokens.
@@ -72,9 +74,16 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 	 * A PKCS#12 file named [fileName] holding an RSA key and a self-signed certificate for each of
 	 * [subjects], distinguished names stored in that order, with serial numbers from 1 up, or all 1
 	 * when [sameSerial] is set, and, when [qualified] is set, a QCStatements extension that marks
-	 * each certificate as qualified and its key as held on a QSCD.
+	 * each certificate as qualified and its key as held on a QSCD. The file and its keys are protected with
+	 * [filePassword].
 	 */
-	fun keystore(fileName: String, vararg subjects: String, sameSerial: Boolean = false, qualified: Boolean = false): File {
+	fun keystore(
+		fileName: String,
+		vararg subjects: String,
+		sameSerial: Boolean = false,
+		qualified: Boolean = false,
+		filePassword: String = password,
+	): File {
 		val store = KeyStore.getInstance("PKCS12").apply { load(null, null) }
 		val generator = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
 		val now = Clock.System.now()
@@ -103,9 +112,11 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			}
 			val certificate = JcaX509CertificateConverter()
 				.getCertificate(builder.build(JcaContentSignerBuilder("SHA256withRSA").build(keyPair.private)))
-			store.setKeyEntry(subjectName, keyPair.private, password.toCharArray(), arrayOf(certificate))
+			store.setKeyEntry(subjectName, keyPair.private, filePassword.toCharArray(), arrayOf(certificate))
 		}
-		return File(dir, fileName).also { file -> file.outputStream().use { store.store(it, password.toCharArray()) } }
+		return File(dir, fileName).also { file ->
+			file.outputStream().use { store.store(it, filePassword.toCharArray()) }
+		}
 	}
 
 	val pair = keystore("pair.p12", "CN=OmniSign Import First", "CN=OmniSign Import Second")
@@ -118,6 +129,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 	)
 	val single = keystore("single.p12", "CN=OmniSign Import Single")
 	val empty = keystore("empty.p12")
+	val unprotected = keystore("unprotected.p12", "CN=OmniSign Import Unprotected", filePassword = "")
 
 	val trustStore = FileTrustStore(tempdir().toPath())
 	val dssServiceFactory = mockk<DssServiceFactory>(relaxed = true)
@@ -136,7 +148,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 	/** A [Fixture] whose password dialog answers every prompt with [answer]. */
 	fun fixture(answer: String? = password): Fixture {
 		val passwordCallback = mockk<PasswordCallback>()
-		every { passwordCallback.requestPassword(any(), any()) } returns answer
+		every { passwordCallback.requestPassword(any(), any()) } returns answer?.sensitive()
 		val discoverer = mockk<Pkcs11Discoverer>()
 		every { discoverer.discoveryRunning } returns MutableStateFlow(false)
 		every { discoverer.getCachedTokens() } returns emptyList()
@@ -294,6 +306,43 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			.single()
 		signature.signatureCryptographicVerification.isSignatureValid.shouldBeTrue()
 		signature.signingCertificateToken.certificate.subjectX500Principal.name shouldBe "CN=OmniSign Import Single"
+	}
+
+	test("a protected file given an empty password is refused without asking, and given none, it asks for one") {
+		val (repository, passwordCallback) = fixture()
+		val withEmpty = SigningParameters(
+			inputBytes = plainPdf(),
+			inputName = "input.pdf",
+			keystoreFile = single.absolutePath,
+			keystorePassword = Sensitive(""),
+			addTimestamp = false,
+			resolvedConfig = config,
+		)
+
+		repository.signDocument(withEmpty).shouldBeLeft()
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+
+		repository.signDocument(withEmpty.copy(keystorePassword = null)).shouldBeRight()
+		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
+	}
+
+	test("a file without a password is listed and signs with none given, as with an empty one") {
+		val (repository, passwordCallback) = fixture()
+
+		val listed = repository.listCertificatesFromKeystore(unprotected.absolutePath, null).shouldBeRight()
+		listed shouldHaveSize 1
+		repository.listCertificatesFromKeystore(unprotected.absolutePath, Sensitive("")).shouldBeRight() shouldBe listed
+		repository.signDocument(
+			SigningParameters(
+				inputBytes = plainPdf(),
+				inputName = "input.pdf",
+				keystoreFile = unprotected.absolutePath,
+				addTimestamp = false,
+				resolvedConfig = config,
+			)
+		).shouldBeRight()
+
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
 	}
 
 	test("without an alias, a file that holds no key is refused as holding no certificate") {

@@ -7,8 +7,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldMatch
 import java.security.MessageDigest
-import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 
 /**
@@ -58,7 +58,7 @@ class PkceServiceTest : FunSpec({
         val challenge = kotlinx.coroutines.runBlocking { service.begin("state-1") }
 
         val storedVerifier = store.entries["state-1"]!!
-        val expected = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        val expected = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
             MessageDigest.getInstance("SHA-256").digest(storedVerifier.toByteArray(Charsets.US_ASCII)),
         )
         challenge.challenge shouldBe expected
@@ -88,7 +88,7 @@ class PkceServiceTest : FunSpec({
             val consumed = service.consume("state-1")
             consumed shouldBe storedVerifier
 
-            val rebuilt = Base64.getUrlEncoder().withoutPadding().encodeToString(
+            val rebuilt = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
                 MessageDigest.getInstance("SHA-256").digest(consumed!!.toByteArray(Charsets.US_ASCII)),
             )
             rebuilt shouldBe challenge.challenge
@@ -129,11 +129,16 @@ class PkceServiceTest : FunSpec({
 
         kotlinx.coroutines.runBlocking { service.begin("state-1") }
         val verifier = store.entries["state-1"]!!
-        val fromBegin = Base64.getUrlEncoder().withoutPadding().encodeToString(
+        val fromBegin = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
         )
 
         service.challengeFor(verifier) shouldBe fromBegin
+    }
+
+    test("challengeFor gives the challenge RFC 7636 lists for the verifier of its appendix B") {
+        PkceService(InMemoryStore()).challengeFor("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") shouldBe
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
     }
 
     test("verifyChallenge accepts the verifier that produced the challenge") {

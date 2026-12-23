@@ -20,17 +20,21 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.cbor.Cbor
 import java.io.IOException
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import kotlin.io.path.createDirectories
+import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
+import kotlin.io.path.setPosixFilePermissions
+import kotlin.io.path.writeBytes
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -465,7 +469,7 @@ class FileTrustStore(
 				val fingerprint = file.name.removeSuffix(".der")
 				if (fingerprint !in known) {
 					logger.warn { "Deleting orphan trust file ${file.name}" }
-					Files.deleteIfExists(file)
+					file.deleteIfExists()
 				}
 			}
 		}.onFailure { logger.warn(it) { "Failed to scan for orphan trust files" } }
@@ -479,7 +483,7 @@ class FileTrustStore(
 		val orphans = index.certs.keys - referenced
 		if (orphans.isEmpty()) return index
 		orphans.forEach { fingerprint ->
-			runCatching { Files.deleteIfExists(certFile(fingerprint)) }
+			runCatching { certFile(fingerprint).deleteIfExists() }
 				.onFailure { logger.warn(it) { "Failed to delete unreferenced trust file $fingerprint" } }
 		}
 		return index.copy(certs = index.certs - orphans)
@@ -498,16 +502,16 @@ class FileTrustStore(
 	 * file system supports it.
 	 */
 	private fun writeIndex(index: TrustStoreIndex) {
-		Files.createDirectories(trustDir)
+		trustDir.createDirectories()
 		restrictDirPermissions(trustDir)
 		val tmp = trustDir.resolve("$INDEX_FILE.tmp")
-		Files.write(tmp, cbor.encodeToByteArray(TrustStoreIndex.serializer(), index))
+		tmp.writeBytes(cbor.encodeToByteArray(TrustStoreIndex.serializer(), index))
 		restrictFilePermissions(tmp)
 		val target = trustDir.resolve(INDEX_FILE)
 		try {
-			Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+			tmp.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
 		} catch (_: AtomicMoveNotSupportedException) {
-			Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+			tmp.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
 		}
 	}
 
@@ -515,9 +519,9 @@ class FileTrustStore(
 	 * Write the certificate [der] to [file], creating the directory when it does not exist yet.
 	 */
 	private fun writeFile(file: Path, der: ByteArray) {
-		Files.createDirectories(trustDir)
+		trustDir.createDirectories()
 		restrictDirPermissions(trustDir)
-		Files.write(file, der)
+		file.writeBytes(der)
 		restrictFilePermissions(file)
 	}
 
@@ -527,10 +531,7 @@ class FileTrustStore(
 	 */
 	private fun restrictFilePermissions(path: Path) {
 		try {
-			Files.setPosixFilePermissions(
-				path,
-				setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-			)
+			path.setPosixFilePermissions(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
 		} catch (_: UnsupportedOperationException) {
 		}
 	}
@@ -541,8 +542,7 @@ class FileTrustStore(
 	 */
 	private fun restrictDirPermissions(path: Path) {
 		try {
-			Files.setPosixFilePermissions(
-				path,
+			path.setPosixFilePermissions(
 				setOf(
 					PosixFilePermission.OWNER_READ,
 					PosixFilePermission.OWNER_WRITE,

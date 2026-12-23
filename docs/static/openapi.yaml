@@ -1687,7 +1687,10 @@ components:
             $ref: '#/components/schemas/TimestampValidationResult'
         tlWarnings:
           type: array
-          description: Trusted-list warnings.
+          description: >
+            Warnings about loading the trusted lists, and about nothing else: a list that could not be
+            refreshed or used, or an EU LOTL that is unavailable to a signature or timestamp that may
+            need it.
           items:
             $ref: '#/components/schemas/LocalizableText'
         rawReports:
@@ -1703,7 +1706,9 @@ components:
           type: array
           description: >
             What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
-            could not read its trust store and validated without the certificates it holds. Usually empty.
+            could not read its trust store and validated without the certificates it holds, and a warning,
+            such as one about missing revocation data, that concerns no signature or timestamp of the
+            document. Usually empty.
           items:
             $ref: '#/components/schemas/LocalizableText'
 
@@ -1721,6 +1726,11 @@ components:
 
     SignatureTrustTier:
       type: string
+      description: >
+        What the signing certificate is under eIDAS: `QUALIFIED_QSCD`, a qualified certificate whose
+        private key is held on a qualified signature or seal creation device, which the apps show as
+        "Qualified"; `QUALIFIED`, a qualified certificate for which that could not be confirmed, which
+        they show as "Recognized"; `NOT_QUALIFIED` for any other.
       enum: [QUALIFIED_QSCD, QUALIFIED, NOT_QUALIFIED]
 
     SignatureValidationResult:

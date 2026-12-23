@@ -665,7 +665,7 @@ class ProfileViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns config
 
             val credStore: CredentialStore = mockk()
-            io.mockk.every { credStore.getPassword("omnisign-tsa", "user1") } returns "secret"
+            io.mockk.every { credStore.getPassword("omnisign-tsa", "user1") } returns Sensitive("secret")
 
             val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = testDispatcher)
             advanceUntilIdle()
@@ -715,7 +715,9 @@ class ProfileViewModelTest : FunSpec({
             advanceUntilIdle()
 
             val key = "admin@https://tsa.example.com"
-            io.mockk.verify { credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+            io.mockk.verify {
+                credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, Sensitive("s3cret"))
+            }
             vm.state.value.mode shouldBe ProfilePanelMode.Listing
         }
     }
@@ -934,7 +936,7 @@ class ProfileViewModelTest : FunSpec({
             coEvery { configRepository.getCurrentConfig() } returns config
 
             val credStore: CredentialStore = mockk()
-            io.mockk.every { credStore.getPassword("omnisign-tsa", "user1") } returns "secret"
+            io.mockk.every { credStore.getPassword("omnisign-tsa", "user1") } returns Sensitive("secret")
             val keyringDispatcher = StandardTestDispatcher(TestCoroutineScheduler())
 
             val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = keyringDispatcher)
@@ -994,7 +996,9 @@ class ProfileViewModelTest : FunSpec({
             advanceUntilIdle()
 
             val key = "admin@https://tsa.example.com"
-            io.mockk.verify { credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+            io.mockk.verify {
+                credStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, Sensitive("s3cret"))
+            }
             saved.captured.profiles["dev"]?.timestampServer?.credentialKey shouldBe key
             vm.state.value.mode shouldBe ProfilePanelMode.Listing
         }

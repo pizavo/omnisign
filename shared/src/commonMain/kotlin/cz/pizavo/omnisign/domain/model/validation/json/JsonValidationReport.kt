@@ -18,8 +18,9 @@ import kotlinx.serialization.Serializable
  * @property signatures Per-signature validation results.
  * @property timestamps Document-level timestamp results.
  * @property summary Counters of passed / failed / indeterminate signatures.
- * @property tlWarnings Trusted-list loading warnings, if any.
- * @property notices What limits the report as a whole, if anything; see
+ * @property tlWarnings Trusted-list loading warnings, if any, and no others.
+ * @property notices What limits the report as a whole, if anything, warnings about no signature or
+ *   timestamp of the document among it; see
  *   [cz.pizavo.omnisign.domain.model.validation.ValidationReport.notices].
  */
 @Serializable

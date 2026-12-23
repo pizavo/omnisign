@@ -1,11 +1,13 @@
 package cz.pizavo.omnisign.auth
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.matchers.string.shouldNotContain
 import org.jetbrains.exposed.v1.jdbc.Database
@@ -70,6 +72,18 @@ class ExposedRefreshTokenStoreTest : FunSpec({
             first.token shouldNotBe second.token
             (first.expiresAt > Clock.System.now()) shouldBe true
         }
+    }
+
+    test("a token is 43 characters of the URL-safe Base64 alphabet, without padding") {
+        val tokens = List(200) { ExposedRefreshTokenStore.generateTokenString() }
+
+        tokens.forEach { it shouldMatch Regex("^[A-Za-z0-9_-]{43}$") }
+        tokens.flatMap { it.toList() } shouldContainAll listOf('-', '_')
+    }
+
+    test("a token is stored under its SHA-256 in lowercase hex, which finds the tokens earlier versions stored") {
+        ExposedRefreshTokenStore.hashToken("abc") shouldBe
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     }
 
     test("rotate returns the bound principal and a new token, once") {

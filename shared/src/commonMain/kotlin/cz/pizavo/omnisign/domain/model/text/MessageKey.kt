@@ -622,4 +622,178 @@ enum class MessageKey {
 
 	/** Report notice that the trust store could not be read, so its certificates were not used. No arguments. */
 	VALIDATION_TRUST_STORE_UNREADABLE,
+
+	/** Text report: its title. */
+	REPORT_TITLE,
+
+	/** Text report label: the name of the validated document. */
+	REPORT_LABEL_DOCUMENT,
+
+	/** Text report label: when the document was validated. */
+	REPORT_LABEL_VALIDATION_TIME,
+
+	/** Text report label: the result of the document as a whole. */
+	REPORT_LABEL_OVERALL_RESULT,
+
+	/** Text report label: the trust tier of a signature or of the document. */
+	REPORT_LABEL_TRUST_TIER,
+
+	/** Text report value: the document is valid. */
+	REPORT_RESULT_VALID,
+
+	/** Text report value: the document is invalid. */
+	REPORT_RESULT_INVALID,
+
+	/** Text report value: the validity of the document could not be determined. */
+	REPORT_RESULT_INDETERMINATE,
+
+	/** Text report value: the document has no signatures. */
+	REPORT_RESULT_NO_SIGNATURES,
+
+	/** Text report: stands in place of the signatures of a document that has none. */
+	REPORT_NO_SIGNATURES_FOUND,
+
+	/** Text report heading: a signature (args: its number, how many there are). */
+	REPORT_SECTION_SIGNATURE,
+
+	/** Text report label: the indication of a signature or timestamp. */
+	REPORT_LABEL_INDICATION,
+
+	/** Text report value: a signature or timestamp passed. */
+	REPORT_INDICATION_TOTAL_PASSED,
+
+	/** Text report value: a signature or timestamp failed. */
+	REPORT_INDICATION_TOTAL_FAILED,
+
+	/** Text report value: whether a signature or timestamp is valid could not be determined. */
+	REPORT_INDICATION_INDETERMINATE,
+
+	/** Text report label: why an indication is not a pass, as a code of ETSI EN 319 102-1. */
+	REPORT_LABEL_SUB_INDICATION,
+
+	/** Text report label: the signer's name. */
+	REPORT_LABEL_SIGNED_BY,
+
+	/** Text report label: the PAdES level of a signature. */
+	REPORT_LABEL_LEVEL,
+
+	/** Text report label: the time of a signature. */
+	REPORT_LABEL_TIME,
+
+	/** Text report label: the eIDAS qualification of a signature or timestamp. */
+	REPORT_LABEL_QUALIFICATION,
+
+	/** Text report label: the hash algorithm of a signature. */
+	REPORT_LABEL_HASH_ALGORITHM,
+
+	/** Text report label: the encryption algorithm of a signature. */
+	REPORT_LABEL_ENCRYPTION,
+
+	/** Text report label: when a timestamp was made. */
+	REPORT_LABEL_PRODUCTION_TIME,
+
+	/** Text report value: a signature or timestamp has what the label names, membership of the EU LOTL. */
+	REPORT_YES,
+
+	/** Text report value: stands in place of a date the validation could not find. */
+	REPORT_DATE_UNKNOWN,
+
+	/** Text report heading: the errors of a signature or timestamp. */
+	REPORT_SECTION_ERRORS,
+
+	/** Text report heading: the warnings of a signature or timestamp. */
+	REPORT_SECTION_WARNINGS,
+
+	/** Text report heading: the informational messages of a signature or timestamp. */
+	REPORT_SECTION_INFORMATION,
+
+	/** Text report heading: the errors of a signature's qualification. */
+	REPORT_SECTION_QUALIFICATION_ERRORS,
+
+	/** Text report heading: the warnings of a signature's qualification. */
+	REPORT_SECTION_QUALIFICATION_WARNINGS,
+
+	/** Text report heading: the informational messages of a signature's qualification. */
+	REPORT_SECTION_QUALIFICATION_INFORMATION,
+
+	/** Text report heading: the signing certificate. */
+	REPORT_SECTION_CERTIFICATE,
+
+	/** Text report label: the subject of the signing certificate. */
+	REPORT_LABEL_SUBJECT,
+
+	/** Text report label: the issuer of the signing certificate. */
+	REPORT_LABEL_ISSUER,
+
+	/** Text report label: the serial number of the signing certificate. */
+	REPORT_LABEL_SERIAL,
+
+	/** Text report label: the first day the signing certificate is valid. */
+	REPORT_LABEL_VALID_FROM,
+
+	/** Text report label: the last day the signing certificate is valid. */
+	REPORT_LABEL_VALID_TO,
+
+	/** Text report label: the key usages of the signing certificate. */
+	REPORT_LABEL_KEY_USAGES,
+
+	/** Text report label: the algorithm of the signing certificate's public key. */
+	REPORT_LABEL_PUBLIC_KEY,
+
+	/** Text report heading: the certificate chain of a signature or timestamp. */
+	REPORT_SECTION_CERTIFICATE_CHAIN,
+
+	/** Text report: what makes a certificate of a chain trusted (arg: the lists and stores that hold it). */
+	REPORT_TRUSTED_VIA,
+
+	/** Text report heading: the revocation evidence of the signing certificate. */
+	REPORT_SECTION_REVOCATION,
+
+	/** Text report heading: the signature timestamps of a signature (arg: how many there are). */
+	REPORT_SECTION_TIMESTAMPS,
+
+	/** Text report heading: the document and archive timestamps. */
+	REPORT_SECTION_DOCUMENT_TIMESTAMPS,
+
+	/** Text report heading: the warnings about loading the trusted lists. */
+	REPORT_SECTION_TRUSTED_LIST_WARNINGS,
+
+	/** Text report: the type of a timestamp of the signature value. */
+	REPORT_TIMESTAMP_SIGNATURE,
+
+	/** Text report: the type of an archive timestamp. */
+	REPORT_TIMESTAMP_ARCHIVE,
+
+	/** Text report: the type of a document timestamp. */
+	REPORT_TIMESTAMP_DOCUMENT,
+
+	/** Text report: the type of a timestamp of the content, made before signing. */
+	REPORT_TIMESTAMP_CONTENT,
+
+	/** Text report value: the X.509 key usage `digitalSignature`. */
+	REPORT_KEY_USAGE_DIGITAL_SIGNATURE,
+
+	/** Text report value: the X.509 key usage `nonRepudiation`. */
+	REPORT_KEY_USAGE_NON_REPUDIATION,
+
+	/** Text report value: the X.509 key usage `keyEncipherment`. */
+	REPORT_KEY_USAGE_KEY_ENCIPHERMENT,
+
+	/** Text report value: the X.509 key usage `dataEncipherment`. */
+	REPORT_KEY_USAGE_DATA_ENCIPHERMENT,
+
+	/** Text report value: the X.509 key usage `keyAgreement`. */
+	REPORT_KEY_USAGE_KEY_AGREEMENT,
+
+	/** Text report value: the X.509 key usage `keyCertSign`. */
+	REPORT_KEY_USAGE_KEY_CERT_SIGN,
+
+	/** Text report value: the X.509 key usage `cRLSign`. */
+	REPORT_KEY_USAGE_CRL_SIGN,
+
+	/** Text report value: the X.509 key usage `encipherOnly`. */
+	REPORT_KEY_USAGE_ENCIPHER_ONLY,
+
+	/** Text report value: the X.509 key usage `decipherOnly`. */
+	REPORT_KEY_USAGE_DECIPHER_ONLY,
 }

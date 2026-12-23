@@ -128,8 +128,10 @@ internal fun pathFromAnswer(answer: String, backslashEscapes: Boolean = File.sep
 }
 
 /**
- * Prompt for a certificate file path, validating existence and readability. The answer is read with
- * [pathFromAnswer], so a pasted path in quotes is found.
+ * Prompt for a certificate file path, validating that the file exists and, except on Windows, where
+ * [File.canRead] is true of every file, that it can be read. The answer is read with [pathFromAnswer], so a
+ * pasted path in quotes is found. It is taken as a [File], which any text makes: one the file system cannot
+ * take names no file, so the question is asked again.
  *
  * @throws InputEndedError when standard input ends before the path of a readable file is given.
  */

@@ -94,9 +94,7 @@ hierarchies are the deliberate exception — the branches belong with the parent
 One further exception is settled practice: a `KSerializer` living beside the type it serializes
 (`Sensitive.kt`). Serialization DTOs are no exception: each has a file of its own, even where several
 make up one wire shape, as the classes of the CLI's `--json` output in `cli/json/` and those of the
-validation report in `domain/model/validation/json/` do. The few files that broke this rule before it
-was checked are violations, not exceptions.
-[The list of known violations](#how-the-conventions-are-checked) names them.
+validation report in `domain/model/validation/json/` do.
 
 ## KDoc on everything, comments on nothing
 
@@ -119,6 +117,7 @@ Always reach for the Kotlin standard library or a multiplatform type first:
 | Use this | Not this |
 | --- | --- |
 | `kotlin.uuid.Uuid` | `java.util.UUID` |
+| `kotlin.io.encoding.Base64` | `java.util.Base64` |
 | `kotlin.time.Instant`, `kotlin.time.Duration` | `java.time.*` |
 | `kotlin.io.path.*` extensions | raw `java.nio.file.*` calls |
 | `kotlinx.datetime.LocalDate`, `LocalDateTime` | `java.time.LocalDate` |
@@ -176,6 +175,25 @@ val pin: Sensitive<String> = "1234".sensitive()
 logger.debug { "unlocking with $pin" }   // unlocking with ***
 ```
 
+A password stays wrapped on its whole way: the ports it crosses, `PasswordCallback`, `TokenService` and
+`CredentialStore`, take and return `Sensitive<String>`. Its text is handed on only to a library,
+in the call itself, so that no property, log line or error message ever holds it. Other code at most
+looks at the text in place, to see whether it is empty, or the `-` that asks the CLI to prompt:
+
+| Unwrapped in | For |
+| --- | --- |
+| `DssTokenService` | the login to a PKCS#11 token, and the password of a keystore file |
+| `DssServiceFactory`, `ProxyLogin` | the logins to the timestamp server and to the proxy |
+| `KeyringCredentialStore`, `FreedesktopSecretServiceStore` | the OS keychain, which keeps bare text |
+| `tlsConnector`, `loadKeyStore` in the server | its TLS keystore and private key |
+
+A Compose text field needs the text while the user types. The composable that draws the field keeps it
+there, and wraps it as it hands it on, as `PasswordDialog` does for the desktop's password prompt. A CLI
+option that takes a password is declared with `asSensitive()`, because Clikt prints the value of each
+option in a command's `toString()`.
+
+An empty password is a password: `null`, not `Sensitive("")`, says that there is none.
+
 :::note[It is a data class, not a value class]
 Despite holding a single property, `Sensitive<T>` is a plain `data class`. Two reasons, both recorded
 in its KDoc: as a generic type argument it erases to the boxed form on the JVM anyway, so `@JvmInline`
@@ -223,12 +241,13 @@ the code the Lumo plugin generates, and checks that:
 - a file declares one top-level type, or one sealed hierarchy, and is named after it;
 - an `object` is a companion object, a `data object`, an `expect`/`actual` or `external` declaration,
 or a Compose `*Defaults` holder;
-- no file imports `java.time`, `java.util.UUID`, `java.nio.file.Files`, or `java.nio.file.Paths`.
+- no file imports `java.time`, `java.util.UUID`, `java.util.Base64`, `java.nio.file.Files`, or
+`java.nio.file.Paths`.
 
 Run it with `./gradlew :konsistTest:test`. The CI workflow *CI — Conventions* runs it for every pull
 request that changes Kotlin code.
 
-Code that predated a rule, and the exceptions listed above, are recorded line by line in
+The exceptions listed above are recorded line by line in
 `konsistTest/src/test/resources/known-violations.txt`. The check fails in two cases, and its message
 prints the lines concerned:
 

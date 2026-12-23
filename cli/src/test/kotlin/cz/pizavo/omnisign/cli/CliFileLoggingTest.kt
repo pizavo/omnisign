@@ -71,6 +71,14 @@ class CliFileLoggingTest : FunSpec({
         }
     }
 
+    test("returns false for a text that is no path, rather than failing") {
+        try {
+            attachLogFileAppender("bad${Char(0)}name.log") shouldBe false
+        } finally {
+            detachAppender()
+        }
+    }
+
     test("returns false when the path cannot be opened") {
         val fileAsParent = tempdir().toPath().resolve("not-a-dir").createFile()
         val impossible = fileAsParent.resolve("sub").resolve("run.log")

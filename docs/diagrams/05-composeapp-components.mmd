@@ -29,7 +29,7 @@ flowchart TB
     WPREF["Preferences (actual)<br/>localStorage: ui / format / profile selection"]
     WLOC["LocalAppLocale (actual)<br/>navigator.language shim in index.html"]
     WBOOT["Web entry point (main.kt)<br/>ComposeViewport"]
-    WAUTH["Login gate (webMain)<br/>WebBoot · WebAuthGate · LoginScreen · WebPkce<br/>BrowserAuthNavigation"]
+    WAUTH["Login gate (webMain)<br/>WebBoot · WebAuthGate · LoginScreen · PkceHandoff<br/>BrowserAuthNavigation"]
   end
 
   subgraph ext["Outside composeApp - shared library and other containers"]

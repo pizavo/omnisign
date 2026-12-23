@@ -106,10 +106,10 @@ Three places select behaviour by injecting an implementation rather than branchi
 | `ConfigSerializer` | `JsonConfigSerializer`, `YamlConfigSerializer`, `XmlConfigSerializer` | `ConfigSerializerRegistry`, keyed on `ConfigFormat` (callers get there via `ConfigFormat.fromExtension()`) |
 | `StatusAlert` | `LogOnStatusAlert` (DSS), `CollectingStatusAlert` (ours) | `alertFactory` on the verifier builders |
 
-`PasswordCallback` is the platform boundary of the whole application. The server's implementation
-returning `null` unconditionally is a **Null Object**: it satisfies the interface so nothing needs a
-special case, and an operation that would require a PIN fails cleanly instead of hanging on a prompt
-nobody can answer.
+`PasswordCallback` is the platform boundary of the whole application, and its answer is a
+`Sensitive<String>`, or `null` when there is none. The server's implementation returning `null`
+unconditionally is a **Null Object**: it satisfies the interface so nothing needs a special case, and
+an operation that would require a PIN fails cleanly instead of hanging on a prompt nobody can answer.
 
 ### Adapter
 
@@ -133,8 +133,10 @@ any result — it would just make every validation pay for a multi-megabyte down
 ### Value Object
 
 `Sensitive<T>` wraps credentials. Its `toString()` returns `***`, and its serializer throws on both
-`serialize` and `deserialize`. See [Coding conventions](conventions.mdx#wrap-credentials-in-sensitivet)
-for why it is a `data class` rather than a value class.
+`serialize` and `deserialize`. Two that hold the same text are equal, so a refused PIN is told from a
+new one, and a mock matches on a password, without unwrapping either. See
+[Coding conventions](conventions.mdx#wrap-credentials-in-sensitivet) for who unwraps it, and for why it
+is a `data class` rather than a value class.
 
 ## Where a Kotlin idiom replaces a pattern
 
@@ -251,8 +253,9 @@ the interface usable.
 `domain/port/` is a set of small interfaces (plus the `ConfigSerializerRegistry` dispatcher) rather than
 one `PlatformPort`. `RenewalCheckCache` and `RenewalRunRecordStore` both keep the state of renewals in
 a file, but they are separate ports with an implementation each (`FileRenewalCheckCache`,
-`FileRenewalRunRecordStore`), because nothing needs both: the first serves `DssArchivingRepository`
-alone, the second the batch renewal and whatever shows its last run.
+`FileRenewalRunRecordStore`), because they serve different callers: the first holds the verdicts of
+`DssArchivingRepository`, and the batch renewal only has it store them when a run ends, while the second
+serves the batch renewal and whatever shows its last run.
 
 Compare `SigningRepository`, which carries five methods — `signDocument` plus four that exist to
 enumerate or unlock client-side key material (`listAvailableCertificates`, `unlockToken`,

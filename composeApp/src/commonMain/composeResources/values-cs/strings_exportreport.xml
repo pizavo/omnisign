@@ -7,12 +7,12 @@
 	<string name="exportreport_format_txt_description">Čitelný souhrn s podrobnostmi o podpisech, časovými razítky a varováními.</string>
 	<string name="exportreport_format_json">JSON</string>
 	<string name="exportreport_format_json_description">Strojově čitelný JSON s podpisy, certifikáty, časovými razítky a souhrnem.</string>
-	<string name="exportreport_format_xml_detailed">XML — podrobný protokol</string>
+	<string name="exportreport_format_xml_detailed">XML – podrobný protokol</string>
 	<string name="exportreport_format_xml_detailed_description">Podrobný protokol podle ETSI EN 319 102-1 s výsledky jednotlivých kontrol stavebních bloků.</string>
-	<string name="exportreport_format_xml_simple">XML — jednoduchý protokol</string>
-	<string name="exportreport_format_xml_simple_description">Jednoduchý protokol DSS — stručný souhrn každého podpisu v XML.</string>
-	<string name="exportreport_format_xml_diagnostic">XML — diagnostická data</string>
+	<string name="exportreport_format_xml_simple">XML – jednoduchý protokol</string>
+	<string name="exportreport_format_xml_simple_description">Jednoduchý protokol DSS – stručný souhrn každého podpisu v XML.</string>
+	<string name="exportreport_format_xml_diagnostic">XML – diagnostická data</string>
 	<string name="exportreport_format_xml_diagnostic_description">Úplné nízkoúrovňové kryptografické důkazy (certifikáty, data o zneplatnění, časová razítka).</string>
-	<string name="exportreport_format_xml_etsi">XML — protokol ETSI o ověření platnosti</string>
-	<string name="exportreport_format_xml_etsi_description">ETSI TS 119 102-2 SVR — standardizovaný interoperabilní protokol o ověření platnosti.</string>
+	<string name="exportreport_format_xml_etsi">XML – protokol ETSI o ověření platnosti</string>
+	<string name="exportreport_format_xml_etsi_description">ETSI TS 119 102-2 SVR – standardizovaný interoperabilní protokol o ověření platnosti.</string>
 </resources>

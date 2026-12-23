@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.service.SigningToken
@@ -262,7 +263,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
-			coEvery { requestPin(card) } returns "1234"
+			coEvery { requestPin(card) } returns "1234".sensitive()
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 		val repository = repository(sessionCache, tokenService, credentialStore)
@@ -276,7 +277,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		sign(repository).shouldBeRight()
 
 		coVerify(exactly = 2) { tokenService.requestPin(card) }
-		coVerify(exactly = 2) { tokenService.openSigningToken(card, "1234") }
+		coVerify(exactly = 2) { tokenService.openSigningToken(card, "1234".sensitive()) }
 	}
 
 	test("a session is dropped when its token refuses the PIN of a connection opened to it for one signature") {
@@ -295,7 +296,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns refusing
 			}.right()
-			coEvery { requestPin(card) } returns "0000"
+			coEvery { requestPin(card) } returns "0000".sensitive()
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 
@@ -326,7 +327,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
-			coEvery { requestPin(card) } returns "1234"
+			coEvery { requestPin(card) } returns "1234".sensitive()
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 
@@ -348,7 +349,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
-			coEvery { requestPin(card) } returns "1234"
+			coEvery { requestPin(card) } returns "1234".sensitive()
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 		val repository = repository(sessionCache, tokenService, credentialStore)
@@ -362,7 +363,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			},
 		)
 
-		unlocking.loadCertificates(card, "1234").shouldBeRight()
+		unlocking.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 
 		verify(exactly = 1) { opened.close() }
 		verify(exactly = 1) { unlocked.close() }
@@ -386,7 +387,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
-			coEvery { requestPin(card) } returns "1234"
+			coEvery { requestPin(card) } returns "1234".sensitive()
 		}
 		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
 
@@ -419,7 +420,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 			coEvery { openSigningToken(any(), any()) } returns mockk<SigningToken> {
 				every { getDssToken() } returns opened
 			}.right()
-			coEvery { requestPin(card) } returns "1234"
+			coEvery { requestPin(card) } returns "1234".sensitive()
 		}
 		return sessionCache to tokenService
 	}
@@ -430,20 +431,22 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "") }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
 		coVerify(exactly = 1) { tokenService.requestPin(card) }
-		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "1234") }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "1234".sensitive()) }
 	}
 
 	test("a token whose session lacks the certificate is opened with its stored PIN, and no PIN is asked") {
 		val (sessionCache, tokenService) = sessionWithoutTheKey()
-		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), card.id) } returns "4321" }
+		val credentialStore = mockk<CredentialStore> {
+			every { getPassword(any(), card.id) } returns "4321".sensitive()
+		}
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "") }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
 		coVerify(exactly = 0) { tokenService.requestPin(any()) }
-		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321") }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321".sensitive()) }
 	}
 
 	test("a session is dropped when a JVM error stops a connection opened to its token from reading the keys") {

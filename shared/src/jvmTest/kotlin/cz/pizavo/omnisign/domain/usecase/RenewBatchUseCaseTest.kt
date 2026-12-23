@@ -31,6 +31,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
+import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
@@ -1578,6 +1579,98 @@ class RenewBatchUseCaseTest : FunSpec({
         uc()
 
         verify { handle.close() }
+    }
+
+    /**
+     * The use case under test, reading `baseConfig` with one job over the PDFs in [dir], and the list in which its
+     * check cache and its lock note that they were flushed and released. Flushing throws [failure] when one is given.
+     */
+    fun notingUseCase(dir: File, failure: Throwable? = null): Pair<RenewBatchUseCase, MutableList<String>> {
+        val events = mutableListOf<String>()
+        val lock: RenewalLock = mockk { every { tryAcquire() } returns AutoCloseable { events += "released" } }
+        val cache: RenewalCheckCache = mockk {
+            every { flush() } answers {
+                events += "flushed"
+                failure?.let { throw it }
+            }
+        }
+        coEvery { configRepository.getCurrentConfig() } returns
+            baseConfig.copy(renewalJobs = mapOf("j" to RenewalJob(name = "j", globs = listOf(globDir(dir)))))
+        val uc = RenewBatchUseCase(
+            checkRenewal, extend, configRepository, lock, runRecordStore, renewalCheckCache = cache,
+        )
+        return uc to events
+    }
+
+    test("a run and a dry-run flush the check cache once, after the last check and before the lock is released") {
+        val dir = subDir("flush-finished")
+        repeat(3) { File(dir, "doc$it.pdf").createNewFile() }
+
+        listOf(false, true).forEach { dryRun ->
+            val (uc, events) = notingUseCase(dir)
+            coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } answers {
+                events += "checked"
+                RenewalAssessment.notNeeded().right()
+            }
+
+            uc(dryRun = dryRun).shouldNotBeNull()
+
+            events shouldContainExactly listOf("checked", "checked", "checked", "flushed", "released")
+        }
+    }
+
+    test("a run that is cancelled during a check flushes the check cache before it releases the lock") {
+        val dir = subDir("flush-cancelled")
+        File(dir, "doc.pdf").createNewFile()
+        val (uc, events) = notingUseCase(dir)
+        coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } throws
+            CancellationException("run cancelled")
+
+        shouldThrow<CancellationException> { uc() }
+
+        events shouldContainExactly listOf("flushed", "released")
+    }
+
+    test("a run that throws flushes the check cache before it releases the lock") {
+        val (uc, events) = notingUseCase(subDir("flush-thrown"))
+        coEvery { configRepository.loadConfig() } throws IllegalStateException("broken")
+
+        shouldThrow<IllegalStateException> { uc() }
+
+        events shouldContainExactly listOf("flushed", "released")
+    }
+
+    test("a run for a job that does not exist flushes the check cache before it releases the lock") {
+        val (uc, events) = notingUseCase(subDir("flush-unknown-job"))
+
+        uc(jobName = "missing").shouldBeNull()
+
+        events shouldContainExactly listOf("flushed", "released")
+    }
+
+    test("the lock is released even when flushing the check cache throws, whichever way the run ended") {
+        val (uc, events) = notingUseCase(subDir("flush-failing"), failure = IllegalStateException("cache broken"))
+
+        shouldThrow<IllegalStateException> { uc() }.message shouldBe "cache broken"
+        shouldThrow<IllegalStateException> { uc(jobName = "missing") }.message shouldBe "cache broken"
+        coEvery { configRepository.loadConfig() } throws IOException("configuration broken")
+        shouldThrow<IllegalStateException> { uc() }.message shouldBe "cache broken"
+
+        events shouldContainExactly List(3) { listOf("flushed", "released") }.flatten()
+    }
+
+    test("a run that does not get the lock leaves the check cache to the run that holds it") {
+        val cache: RenewalCheckCache = mockk(relaxed = true)
+        val busyLock: RenewalLock = mockk { every { tryAcquire() } returns null }
+        val failingLock: RenewalLock = mockk { every { tryAcquire() } throws IOException("disk on fire") }
+
+        listOf(busyLock, failingLock).forEach { lock ->
+            RenewBatchUseCase(
+                checkRenewal, extend, configRepository, lock, runRecordStore, renewalCheckCache = cache,
+            )().shouldNotBeNull()
+        }
+
+        verify(exactly = 0) { cache.flush() }
     }
 
     test("reports a lock error and does no work when the lock cannot be acquired") {
