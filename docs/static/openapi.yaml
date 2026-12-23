@@ -322,7 +322,7 @@ paths:
                 timestampServerUnreachable:
                   value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) could not be reached. Check the network connection and that the server is accepting requests." }
                 timestampServerRefused:
-                  value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: "Unable to process POST call for url [https://tsa.example.com/tsr]. Reason : [Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)]" }
+                  value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
 
   /api/v1/validate:
     post:
@@ -505,7 +505,7 @@ paths:
                 timestampServerUnreachable:
                   value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) could not be reached. Check the network connection and that the server is accepting requests." }
                 timestampServerRefused:
-                  value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: "Unable to process POST call for url [https://tsa.example.com/tsr]. Reason : [Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)]" }
+                  value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
                 revocationInfo:
                   value: { error: REVOCATION_INFO_ERROR, message: "Failed to obtain revocation information" }
 
@@ -1252,8 +1252,8 @@ components:
           type: [string, 'null']
           description: >
             Optional extra diagnostic text. Always present on the wire, but `null` unless the
-            underlying domain error carried one — or, for `INTERNAL_ERROR`, unless the server runs
-            with `development: true`.
+            underlying domain error carried one. In an answer with a 5xx status it is `null` unless
+            the server runs with `development: true`; the server's log has the text instead.
 
     SignatureLevel:
       type: string
