@@ -172,6 +172,9 @@ enum class MessageKey {
 	/** The signature level carries a timestamp, but no timestamp server is configured (arg: level). */
 	SIGNING_TSA_REQUIRED,
 
+	/** The signature level carries a timestamp, but the signature was asked for without one (arg: level). */
+	SIGNING_LEVEL_NEEDS_TIMESTAMP,
+
 	/**
 	 * The ETSI TS 119 312 expiration date of the signature's hash algorithm has passed (args: hash
 	 * algorithm, expiration date).
@@ -364,6 +367,27 @@ enum class MessageKey {
 	/** A trusted certificate an imported profile carries inline cannot be read (arg: profile name). */
 	CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE,
 
+	/** The hash algorithm to sign with is disabled in the configuration (arg: algorithm). */
+	CONFIG_HASH_DISABLED,
+
+	/** The encryption algorithm to sign with is disabled in the configuration (arg: algorithm). */
+	CONFIG_ENCRYPTION_DISABLED,
+
+	/** The hash algorithm of the timestamp server is disabled in the configuration (arg: algorithm). */
+	CONFIG_TIMESTAMP_HASH_DISABLED,
+
+	/**
+	 * One configuration layer selects a hash algorithm that one or more layers disable (args: algorithm, the
+	 * selecting layer, the disabling layers, both as `ConfigLayer.phrase` writes them).
+	 */
+	CONFIG_HASH_SELECTED_BUT_DISABLED,
+
+	/**
+	 * One configuration layer selects an encryption algorithm that one or more layers disable (args: algorithm,
+	 * the selecting layer, the disabling layers, both as `ConfigLayer.phrase` writes them).
+	 */
+	CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED,
+
 	/** No profile with the requested name exists (arg: profile name). */
 	CONFIG_PROFILE_NOT_FOUND,
 
@@ -390,6 +414,12 @@ enum class MessageKey {
 
 	/** No TL builder draft with the requested name exists (arg: name). */
 	CONFIG_DRAFT_NOT_FOUND,
+
+	/** A draft could not be compiled into a trusted list (args: list name, what stopped it). */
+	CONFIG_TRUSTED_LIST_COMPILE_FAILED,
+
+	/** A compiled trusted list could not be written (args: list name, file path, what stopped it). */
+	CONFIG_TRUSTED_LIST_WRITE_FAILED,
 
 	/** No renewal job with the requested name exists (arg: name). */
 	CONFIG_RENEWAL_JOB_NOT_FOUND,

@@ -50,6 +50,7 @@
 	<string name="err_signing_malformed_pdf">Soubor není platné PDF nebo se jej nepodařilo zpracovat</string>
 	<string name="err_signing_signature_too_large">Podpis se nevešel do místa, které je pro něj v dokumentu vyhrazeno, takže se nic nezapsalo a původní soubor zůstal beze změny. Řetězec podpisových certifikátů spolu s tokenem časového razítka na úrovních nad B-B tuto rezervaci přesahuje a zvětšit ji po zahájení podpisu už nelze. Nahlaste prosím tento dokument, aby bylo možné vyhrazené místo zvětšit</string>
 	<string name="err_signing_tsa_required">Pro podpis na úrovni %1$s musí být nakonfigurován server časových razítek (TSA).</string>
+	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časové razítko podle RFC 3161, takže bez razítka jej nelze vytvořit. Chcete-li časové razítko vynechat, podepište na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnost hašovacího algoritmu časového razítka %1$s vypršela dne %2$s podle ETSI TS 119 312. Časová razítka vytvořená s tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
@@ -109,6 +110,15 @@
 	<string name="err_config_profile_algorithm_date_invalid">Omezení algoritmů %2$s profilu '%1$s' obsahuje '%3$s', což není datum ve tvaru RRRR-MM-DD, například 2027-12-31</string>
 	<string name="err_config_trusted_certificate_unreadable">Důvěryhodný certifikát v globálním nastavení nelze přečíst</string>
 	<string name="err_config_profile_trusted_certificate_unreadable">Důvěryhodný certifikát v profilu '%1$s' nelze přečíst</string>
+	<string name="err_config_hash_disabled">Hašovací algoritmus %1$s je v konfiguraci zakázán</string>
+	<string name="err_config_encryption_disabled">Šifrovací algoritmus %1$s je v konfiguraci zakázán</string>
+	<string name="err_config_timestamp_hash_disabled">Hašovací algoritmus časového razítka %1$s je v konfiguraci zakázán</string>
+	<string name="err_config_hash_selected_but_disabled">Hašovací algoritmus %1$s je vybrán %2$s, ale zakázán %3$s</string>
+	<string name="err_config_encryption_selected_but_disabled">Šifrovací algoritmus %1$s je vybrán %2$s, ale zakázán %3$s</string>
+	<string name="config_layer_global">v globálním nastavení</string>
+	<string name="config_layer_profile">v profilu</string>
+	<string name="config_layer_operation">v nastavení této operace</string>
+	<string name="config_layers_joined">%1$s a %2$s</string>
 	<string name="err_config_profile_not_found">Profil '%1$s' neexistuje</string>
 	<string name="err_config_profile_exists">Profil '%1$s' již existuje; zvolte jiný název nebo upravte tento profil</string>
 	<string name="err_config_profile_name_reserved">Profil nemůže mít název '%1$s', který znamená žádný profil; zvolte jiný název</string>
@@ -118,6 +128,8 @@
 	<string name="err_config_tsp_not_found">TSP s názvem '%1$s' v konceptu '%2$s' neexistuje</string>
 	<string name="err_config_service_not_found">Služba s názvem '%1$s' u poskytovatele '%2$s' neexistuje</string>
 	<string name="err_config_draft_not_found">Koncept důvěryhodného seznamu s názvem '%1$s' nebyl nalezen</string>
+	<string name="err_config_trusted_list_compile_failed">Důvěryhodný seznam '%1$s' se nepodařilo sestavit: %2$s</string>
+	<string name="err_config_trusted_list_write_failed">Důvěryhodný seznam '%1$s' se nepodařilo zapsat do souboru %2$s: %3$s</string>
 	<string name="err_config_renewal_job_not_found">Úloha obnovení '%1$s' neexistuje</string>
 	<string name="err_config_renewal_job_name_blank">Úloha obnovení potřebuje název</string>
 	<string name="err_config_renewal_job_buffer_days_invalid">Úloha obnovení '%1$s' potřebuje alespoň 1 den rezervy, ne %2$s</string>

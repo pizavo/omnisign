@@ -5,7 +5,8 @@ import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
 import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
-import cz.pizavo.omnisign.domain.model.error.OperationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.DSSUtils
@@ -13,7 +14,10 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
@@ -29,7 +33,8 @@ import java.util.Date
 /**
  * Verifies that [DssTrustedListCompilerAdapter] returns a source DSS can load for the list it
  * wrote, tells a draft the compiler rejects from a list it could not write, and returns a JVM error
- * in the compiler rather than throwing it.
+ * in the compiler rather than throwing it. What the desktop's trusted list builder can run into is keyed, so that
+ * it shows in the user's language, with the reason the failure gave; the English says what the CLI does.
  */
 class DssTrustedListCompilerAdapterTest : FunSpec({
 
@@ -86,10 +91,6 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 		),
 	)
 
-	/** How many times [error]'s message says that compiling failed. */
-	fun compileFailureMentions(error: OperationError): Int =
-		Regex("Failed to compile trusted list").findAll(error.message).count()
-
 	test("the written list's source is one DSS loads, even under a path with spaces") {
 		val target = File(tmpDir, "trusted lists/corp list.xml")
 
@@ -105,9 +106,14 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 		val broken = draft("Broken list", File(tmpDir, "absent.der").absolutePath)
 
 		val error = adapter.compileTo(broken, target.absolutePath).shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
 
-		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-		compileFailureMentions(error) shouldBe 1
+		val failure = error.cause.shouldBeInstanceOf<TrustedListCompilationException>()
+		val reason = failure.failure.message.shouldNotBeNull()
+		reason shouldContain "absent.der"
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_TRUSTED_LIST_COMPILE_FAILED, "Broken list", reason)
+		error.message shouldBe "Failed to compile trusted list 'Broken list': $reason"
+		error.message shouldBe failure.message
 		target.exists() shouldBe false
 	}
 
@@ -117,7 +123,15 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 		val error = adapter.compile(broken).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-		compileFailureMentions(error) shouldBe 1
+		Regex("Failed to compile trusted list").findAll(error.message).count() shouldBe 1
+	}
+
+	test("an incomplete draft is an invalid configuration with the compiler's list of what is missing") {
+		val error = adapter.compile(CustomTrustedListDraft(name = "Half finished", territory = "CZ")).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+		error.message shouldStartWith
+			"Trusted list 'Half finished' cannot be compiled — ETSI TS 119612 requires: scheme operator name, "
 	}
 
 	test("a JVM error in the compiler is an invalid configuration that names the list and the error") {
@@ -128,14 +142,24 @@ class DssTrustedListCompilerAdapterTest : FunSpec({
 		val error = DssTrustedListCompilerAdapter(compiler).compile(draft("Corp", "corp.der")).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
+		error.text shouldBe LocalizableText.of(
+			MessageKey.CONFIG_TRUSTED_LIST_COMPILE_FAILED,
+			"Corp",
+			"java.lang.NoClassDefFoundError: javax/lang/model/SourceVersion",
+		)
 		error.message shouldBe "Failed to compile trusted list 'Corp': " +
 			"java.lang.NoClassDefFoundError: javax/lang/model/SourceVersion"
+		error.cause.shouldBeInstanceOf<NoClassDefFoundError>()
 	}
 
 	test("a compiled list that cannot be written is a save failure") {
-		val occupied = File(tmpDir, "occupied").apply { mkdirs() }
+		val occupied = File(tmpDir, "occupied").apply { mkdirs() }.absolutePath
 
-		adapter.compileTo(draft("Corp", certificatePath("occupied.der")), occupied.absolutePath).shouldBeLeft()
+		val error = adapter.compileTo(draft("Corp", certificatePath("occupied.der")), occupied).shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
+
+		val reason = error.cause.shouldNotBeNull().message.toString()
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_TRUSTED_LIST_WRITE_FAILED, "Corp", occupied, reason)
+		error.message shouldBe "Failed to write trusted list 'Corp' to $occupied: $reason"
 	}
 })

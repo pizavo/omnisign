@@ -9,7 +9,6 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
-import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import arrow.core.Either
 import arrow.core.left
 import arrow.core.right
@@ -98,22 +97,18 @@ data class ResolvedConfig(
 				?: global.defaultEncryptionAlgorithm
 
 			if (resolvedHash in disabledHash) {
-				val selectedIn = hashSource(operationOverrides, profile)
-				val disabledIn = hashDisabledLayers(resolvedHash, global, profile, operationOverrides)
-				return ConfigurationError.InvalidConfiguration(
-					LocalizableText.Literal(
-						"Hash algorithm ${resolvedHash.name} is selected in $selectedIn but disabled in $disabledIn"
-					)
+				return ConfigurationError.hashSelectedButDisabled(
+					resolvedHash.name,
+					selectedIn = hashSource(operationOverrides, profile),
+					disabledIn = hashDisabledLayers(resolvedHash, global, profile, operationOverrides),
 				).left()
 			}
 
 			if (resolvedEncryption != null && resolvedEncryption in disabledEncryption) {
-				val selectedIn = encryptionSource(operationOverrides, profile)
-				val disabledIn = encryptionDisabledLayers(resolvedEncryption, global, profile, operationOverrides)
-				return ConfigurationError.InvalidConfiguration(
-					LocalizableText.Literal(
-						"Encryption algorithm ${resolvedEncryption.name} is selected in $selectedIn but disabled in $disabledIn"
-					)
+				return ConfigurationError.encryptionSelectedButDisabled(
+					resolvedEncryption.name,
+					selectedIn = encryptionSource(operationOverrides, profile),
+					disabledIn = encryptionDisabledLayers(resolvedEncryption, global, profile, operationOverrides),
 				).left()
 			}
 
@@ -235,20 +230,16 @@ data class ResolvedConfig(
 			)
 		}
 
-		private const val LAYER_GLOBAL = "global config"
-		private const val LAYER_PROFILE = "profile config"
-		private const val LAYER_OPERATION = "operation overrides"
-
 		/**
 		 * Identify the configuration layer that provided the resolved hash algorithm.
 		 */
 		private fun hashSource(
 			operation: OperationConfig?,
 			profile: ProfileConfig?
-		): String = when {
-			operation?.hashAlgorithm != null -> LAYER_OPERATION
-			profile?.hashAlgorithm != null -> LAYER_PROFILE
-			else -> LAYER_GLOBAL
+		): ConfigLayer = when {
+			operation?.hashAlgorithm != null -> ConfigLayer.OPERATION
+			profile?.hashAlgorithm != null -> ConfigLayer.PROFILE
+			else -> ConfigLayer.GLOBAL
 		}
 
 		/**
@@ -257,41 +248,39 @@ data class ResolvedConfig(
 		private fun encryptionSource(
 			operation: OperationConfig?,
 			profile: ProfileConfig?
-		): String = when {
-			operation?.encryptionAlgorithm != null -> LAYER_OPERATION
-			profile?.encryptionAlgorithm != null -> LAYER_PROFILE
-			else -> LAYER_GLOBAL
+		): ConfigLayer = when {
+			operation?.encryptionAlgorithm != null -> ConfigLayer.OPERATION
+			profile?.encryptionAlgorithm != null -> ConfigLayer.PROFILE
+			else -> ConfigLayer.GLOBAL
 		}
 
 		/**
-		 * List the configuration layers that contain [algorithm] in their disabled hash set,
-		 * joined with "and" for human-readable error messages.
+		 * List the configuration layers that contain [algorithm] in their disabled hash set.
 		 */
 		private fun hashDisabledLayers(
 			algorithm: HashAlgorithm,
 			global: GlobalConfig,
 			profile: ProfileConfig?,
 			operation: OperationConfig?
-		): String = buildList {
-			if (algorithm in global.disabledHashAlgorithms) add(LAYER_GLOBAL)
-			if (profile != null && algorithm in profile.disabledHashAlgorithms) add(LAYER_PROFILE)
-			if (operation != null && algorithm in operation.disabledHashAlgorithms) add(LAYER_OPERATION)
-		}.joinToString(" and ")
+		): List<ConfigLayer> = buildList {
+			if (algorithm in global.disabledHashAlgorithms) add(ConfigLayer.GLOBAL)
+			if (profile != null && algorithm in profile.disabledHashAlgorithms) add(ConfigLayer.PROFILE)
+			if (operation != null && algorithm in operation.disabledHashAlgorithms) add(ConfigLayer.OPERATION)
+		}
 
 		/**
-		 * List the configuration layers that contain [algorithm] in their disabled encryption set,
-		 * joined with "and" for human-readable error messages.
+		 * List the configuration layers that contain [algorithm] in their disabled encryption set.
 		 */
 		private fun encryptionDisabledLayers(
 			algorithm: EncryptionAlgorithm,
 			global: GlobalConfig,
 			profile: ProfileConfig?,
 			operation: OperationConfig?
-		): String = buildList {
-			if (algorithm in global.disabledEncryptionAlgorithms) add(LAYER_GLOBAL)
-			if (profile != null && algorithm in profile.disabledEncryptionAlgorithms) add(LAYER_PROFILE)
-			if (operation != null && algorithm in operation.disabledEncryptionAlgorithms) add(LAYER_OPERATION)
-		}.joinToString(" and ")
+		): List<ConfigLayer> = buildList {
+			if (algorithm in global.disabledEncryptionAlgorithms) add(ConfigLayer.GLOBAL)
+			if (profile != null && algorithm in profile.disabledEncryptionAlgorithms) add(ConfigLayer.PROFILE)
+			if (operation != null && algorithm in operation.disabledEncryptionAlgorithms) add(ConfigLayer.OPERATION)
+		}
 
 		/**
 		 * Merge [AlgorithmConstraintsConfig] layers in priority order: operation > profile > global.

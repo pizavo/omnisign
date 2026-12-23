@@ -31,7 +31,9 @@ sealed interface ToastText {
 	 * [args] substituted for its `%1$s`-style placeholders.
 	 *
 	 * @property resource The string resource to resolve.
-	 * @property args Positional format arguments in order; empty for a placeholder-free string.
+	 * @property args Positional format arguments in order; empty for a placeholder-free string. A
+	 *   [cz.pizavo.omnisign.domain.model.text.LocalizableText], such as the message of an error, is
+	 *   resolved against the active locale too.
 	 */
 	data class Resource(val resource: StringResource, val args: List<Any> = emptyList()) : ToastText
 
@@ -41,7 +43,8 @@ sealed interface ToastText {
 	 *
 	 * @property resource The plural resource to resolve.
 	 * @property quantity The count that selects the plural category (one / other / …).
-	 * @property args Positional format arguments in order; empty for a placeholder-free form.
+	 * @property args Positional format arguments in order, resolved as those of a [Resource]; empty
+	 *   for a placeholder-free form.
 	 */
 	data class Plural(
 		val resource: PluralStringResource,

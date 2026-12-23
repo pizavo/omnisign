@@ -302,7 +302,7 @@ class TimestampHashAlgorithmE2ETest : FunSpec({
 		digestsSentBy {
 			sign(config(HashAlgorithm.SHA384, disabled = setOf(HashAlgorithm.SHA384)))
 				.shouldBeLeft().shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-				.text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldContain "SHA384 is disabled"
+				.text shouldBe LocalizableText.of(MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED, "SHA384")
 		}.shouldBeEmpty()
 	}
 

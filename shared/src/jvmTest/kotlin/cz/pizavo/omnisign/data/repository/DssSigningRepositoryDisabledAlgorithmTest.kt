@@ -10,6 +10,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenService
@@ -17,7 +19,7 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
-import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.confirmVerified
 import io.mockk.mockk
@@ -80,7 +82,8 @@ class DssSigningRepositoryDisabledAlgorithmTest : FunSpec({
 		val error = repository.signDocument(parameters(config, hash = HashAlgorithm.SHA512)).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-		error.message shouldContain "SHA512"
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_HASH_DISABLED, "SHA512")
+		error.message shouldBe "Hash algorithm SHA512 is disabled in the configuration"
 		confirmVerified(tokenService)
 	}
 
@@ -90,7 +93,8 @@ class DssSigningRepositoryDisabledAlgorithmTest : FunSpec({
 		val error = repository.signDocument(parameters(config, encryption = EncryptionAlgorithm.ECDSA)).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-		error.message shouldContain "ECDSA"
+		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_ENCRYPTION_DISABLED, "ECDSA")
+		error.message shouldBe "Encryption algorithm ECDSA is disabled in the configuration"
 		confirmVerified(tokenService)
 	}
 })

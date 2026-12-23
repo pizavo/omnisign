@@ -126,6 +126,8 @@ fun LocalizableText.localized(): String = when (this) {
         val plural = WARNING_COUNT_PLURAL[key]
         when {
             res == null -> english()
+            key in LAYER_NAMING_KEYS ->
+                stringResource(res, *args.map { localizedLayers(it) }.toTypedArray())
             plural == null -> stringResource(res, *args.toTypedArray())
             else -> {
                 val count = affectedCount()
@@ -144,6 +146,17 @@ The last branch is for sanitized warnings whose sentence embeds a count: it read
 of the English count phrase the sanitizer baked into the first argument and re-renders it as a
 locale-correct plural, so a Czech sentence reads "2 certifikáty" rather than "2 certificates", wherever
 the warning is shown. `localizedMessages()` resolves a list of texts the same way.
+
+A toast is described as data too, by `ToastText`, and resolved by `ToastHost`. To name an error inside a
+toast's sentence, pass the error's `LocalizableText` among the arguments, not its `english()`: the host
+resolves it along with the sentence.
+
+The errors about an algorithm that one configuration layer selects and another disables name those
+layers, and an argument is a string. So `ConfigLayer.phrase()` writes the layers in English, such as
+"global config and profile config", which the CLI prints as it is. `localizedLayers()` reads them back
+with `ConfigLayer.fromPhrase()` and names them with the `config_layer_*` strings. A Czech or Slovak
+name there holds its preposition ("v profilu", "v globálním nastavení"), because the case that follows
+depends on it.
 
 An exported report is written outside the composition, by `toPlainText()` and `toJsonReport()` in
 `shared`, which take a function `(LocalizableText) -> String` for every text of OmniSign's own. By

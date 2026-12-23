@@ -209,6 +209,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun timestampServerRequired(level: String): TimestampError =
 			TimestampError(LocalizableText.of(MessageKey.SIGNING_TSA_REQUIRED, level))
 
+		/** The signature level [level] carries a timestamp, but the signature was asked for without one. */
+		fun levelNeedsTimestamp(level: String): InvalidParameters =
+			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP, level))
+
 		/**
 		 * The hash algorithm [algorithm] expired on [expirationDate] per ETSI TS 119 312, and the
 		 * configured level refuses it, with [details] saying what to do instead.

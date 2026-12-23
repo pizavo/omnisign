@@ -18,8 +18,9 @@ import kotlin.io.path.writeText
  *
  * Wraps compilation results and failures into [OperationResult] so that
  * calling code never needs to handle raw exceptions. A draft the compiler rejects is a
- * [ConfigurationError.InvalidConfiguration] carrying the compiler's own message, which already
- * names the list; only a compiled list that cannot be written is a [ConfigurationError.SaveFailed].
+ * [ConfigurationError.InvalidConfiguration], which for an incomplete draft carries the compiler's own
+ * message, naming the list and every field it lacks; only a compiled list that cannot be written is a
+ * [ConfigurationError.SaveFailed].
  * A JVM [Error] in the compiler is a [ConfigurationError.InvalidConfiguration] too (see [loggedDetailsOf]).
  *
  * @param compiler The JAXB-backed trusted list compiler.
@@ -32,16 +33,15 @@ class DssTrustedListCompilerAdapter(
 	override fun compile(draft: CustomTrustedListDraft): OperationResult<String> =
 		try {
 			compiler.compile(draft).right()
+		} catch (e: TrustedListCompilationException) {
+			ConfigurationError.trustedListCompileFailed(draft.name, e.failure.message.toString(), e).left()
 		} catch (e: Exception) {
 			ConfigurationError.InvalidConfiguration(
 				LocalizableText.Literal(e.message ?: "Failed to compile trusted list '${draft.name}'"),
 				cause = e,
 			).left()
 		} catch (e: Error) {
-			ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal("Failed to compile trusted list '${draft.name}': ${loggedDetailsOf(e)}"),
-				cause = e,
-			).left()
+			ConfigurationError.trustedListCompileFailed(draft.name, loggedDetailsOf(e), e).left()
 		}
 
 	/**
@@ -61,10 +61,7 @@ class DssTrustedListCompilerAdapter(
 				outputFile.writeText(xml)
 				outputFile.toUri().toString().right()
 			} catch (e: Exception) {
-				ConfigurationError.SaveFailed(
-					LocalizableText.Literal("Failed to write trusted list '${draft.name}' to $outputPath: ${e.message}"),
-					cause = e,
-				).left()
+				ConfigurationError.trustedListWriteFailed(draft.name, outputPath, e.message.toString(), e).left()
 			}
 		}
 }
