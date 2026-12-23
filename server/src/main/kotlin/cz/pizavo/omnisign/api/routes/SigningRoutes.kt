@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.api.routes
 
+import arrow.core.getOrElse
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.deleteFileParts
@@ -8,6 +9,7 @@ import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.SigningResultMeta
+import cz.pizavo.omnisign.api.parseEnumField
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
@@ -40,8 +42,9 @@ import org.koin.ktor.ext.inject
  * - `hashAlgorithm` — hash algorithm name (optional, e.g. `SHA256`). Resolved through
  *   [OperationConfig] like the CLI's `--hash`, so the request is rejected with
  *   `422 INVALID_CONFIGURATION` when `signing.yml`, the profile or `disableHashAlgorithm`
- *   disables it.
- * - `signatureLevel` — PAdES level (optional, e.g. `PADES_BASELINE_T`).
+ *   disables it. A name [HashAlgorithm] does not have is refused with `400 INVALID_ALGORITHM`.
+ * - `signatureLevel` — PAdES level (optional, e.g. `PADES_BASELINE_T`). A name [SignatureLevel] does
+ *   not have is refused with `400 INVALID_SIGNATURE_LEVEL`.
  * - `reason`, `location`, `contactInfo` — optional signature metadata.
  * - `noTimestamp` — set to `true` to sign without an RFC 3161 timestamp, which only
  *   `PADES_BASELINE_B` does. Refused with `400 LEVEL_REQUIRES_TIMESTAMP` when the effective level,
@@ -123,14 +126,22 @@ fun Route.signingRoutes() {
 			val disabledEncryptionAlgorithms = call.parseEnumSetField(
 				parts, "disableEncryptionAlgorithm", EncryptionAlgorithm.entries, "INVALID_ALGORITHM",
 			) ?: return@post
+			val hashAlgorithm = parseEnumField(parts, "hashAlgorithm", HashAlgorithm.entries, "INVALID_ALGORITHM")
+				.getOrElse { error ->
+					call.respond(HttpStatusCode.BadRequest, error)
+					return@post
+				}
+			val signatureLevel = parseEnumField(
+				parts, "signatureLevel", SignatureLevel.entries, "INVALID_SIGNATURE_LEVEL",
+			).getOrElse { error ->
+				call.respond(HttpStatusCode.BadRequest, error)
+				return@post
+			}
 
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
 			if (!call.requireKnownProfile(profileName, appConfig)) return@post
 			val profileConfig = profileName?.let { appConfig.profiles[it] }
-
-			val hashAlgorithm = extractTextField(parts, "hashAlgorithm")
-				?.let { name -> HashAlgorithm.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
 
 			val operationOverrides = OperationConfig(
 				hashAlgorithm = hashAlgorithm,
@@ -151,9 +162,6 @@ fun Route.signingRoutes() {
 					},
 					ifRight = { it },
 				)
-
-			val signatureLevel = extractTextField(parts, "signatureLevel")
-				?.let { name -> SignatureLevel.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
 
 			val noTimestamp = extractTextField(parts, "noTimestamp")?.toBoolean() == true
 

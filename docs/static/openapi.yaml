@@ -183,16 +183,17 @@ paths:
                   allOf:
                     - $ref: '#/components/schemas/HashAlgorithm'
                   description: >
-                    Digest algorithm (e.g. `SHA256`). Matched case-insensitively; an unrecognized
-                    value is ignored and the profile/global default applies. Rejected with
-                    `422 INVALID_CONFIGURATION` when `signing.yml`, the profile or
-                    `disableHashAlgorithm` disables it.
+                    Digest algorithm (e.g. `SHA256`). Matched case-insensitively; left out or blank,
+                    the profile/global default applies. An unknown name is refused with
+                    `400 INVALID_ALGORITHM`. Rejected with `422 INVALID_CONFIGURATION` when
+                    `signing.yml`, the profile or `disableHashAlgorithm` disables it.
                 signatureLevel:
                   allOf:
                     - $ref: '#/components/schemas/SignatureLevel'
                   description: >
-                    PAdES level (e.g. `PADES_BASELINE_T`). Matched case-insensitively; an
-                    unrecognized value is ignored and the profile/global default applies.
+                    PAdES level (e.g. `PADES_BASELINE_T`). Matched case-insensitively; left out or
+                    blank, the profile/global default applies. An unknown name is refused with
+                    `400 INVALID_SIGNATURE_LEVEL`.
                 reason:
                   type: string
                   description: Optional signature reason metadata.
@@ -242,7 +243,8 @@ paths:
           description: >
             Missing file, no certificate alias although the server allows several or its
             keystore holds several keys (`INVALID_PARAMETERS`), malformed
-            (non-PDF) document, an invalid algorithm name, more than one file part
+            (non-PDF) document, an unknown algorithm name (`INVALID_ALGORITHM`) or signature level
+            (`INVALID_SIGNATURE_LEVEL`), more than one file part
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`),
@@ -255,6 +257,8 @@ paths:
               examples:
                 missingFile:
                   value: { error: MISSING_FILE, message: "Multipart field 'file' is required" }
+                unknownSignatureLevel:
+                  value: { error: INVALID_SIGNATURE_LEVEL, message: "Unknown value for field 'signatureLevel': PADES_B_LTA. Valid values: PADES_BASELINE_B, PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA." }
                 levelRequiresTimestamp:
                   value: { error: LEVEL_REQUIRES_TIMESTAMP, message: "Signing at PADES_BASELINE_LTA embeds an RFC 3161 timestamp, which noTimestamp asks to leave out. Request PADES_BASELINE_B to sign without a timestamp, or drop noTimestamp." }
                 missingCertificateAlias:
@@ -433,7 +437,10 @@ paths:
                 targetLevel:
                   allOf:
                     - $ref: '#/components/schemas/SignatureLevel'
-                  description: Target PAdES level. Defaults to `PADES_BASELINE_LTA`.
+                  description: >
+                    Target PAdES level. Matched case-insensitively; left out or blank, it is
+                    `PADES_BASELINE_LTA`. An unknown name is refused with
+                    `400 INVALID_SIGNATURE_LEVEL`.
                 profile:
                   type: string
                   description: >
@@ -465,7 +472,8 @@ paths:
                 format: binary
         '400':
           description: >
-            Missing file, malformed (non-PDF) document, an invalid algorithm name, more than one
+            Missing file, malformed (non-PDF) document, an unknown algorithm name
+            (`INVALID_ALGORITHM`) or target level (`INVALID_SIGNATURE_LEVEL`), more than one
             file part (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is
             not well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
@@ -474,6 +482,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                unknownTargetLevel:
+                  value: { error: INVALID_SIGNATURE_LEVEL, message: "Unknown value for field 'targetLevel': PADES_B_LTA. Valid values: PADES_BASELINE_B, PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA." }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
