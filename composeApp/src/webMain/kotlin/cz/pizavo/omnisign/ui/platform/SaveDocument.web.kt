@@ -2,6 +2,7 @@
 
 package cz.pizavo.omnisign.ui.platform
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlin.js.Promise
@@ -49,12 +50,15 @@ actual suspend fun saveDocument(
 
 /**
  * Save as a browser download ([startBrowserDownload]), whose final name / location the page cannot observe: the
- * fallback of [saveDocument], and how the web exports a configuration archive or a report.
+ * fallback of [saveDocument], and how the web exports a configuration archive or a report. A cancelled caller gets its
+ * [CancellationException] rather than a [SaveOutcome.Failed], since nothing went wrong with the save.
  */
 internal suspend fun downloadBytes(bytes: ByteArray, fileName: String): SaveOutcome =
 	try {
 		startBrowserDownload(bytes, fileName)
 		SaveOutcome.SavedNameUnknown(fileName)
+	} catch (e: CancellationException) {
+		throw e
 	} catch (e: Throwable) {
 		SaveOutcome.Failed(e.message ?: "Browser download failed")
 	}

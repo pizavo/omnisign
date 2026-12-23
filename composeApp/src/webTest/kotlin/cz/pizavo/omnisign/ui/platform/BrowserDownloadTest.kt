@@ -3,11 +3,16 @@
 package cz.pizavo.omnisign.ui.platform
 
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlin.js.Promise
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.await
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Replaces what a download goes through: `URL.createObjectURL` and `URL.revokeObjectURL`, the click on a link, and
@@ -73,9 +78,24 @@ private suspend fun recordingDownloads(block: suspend () -> Unit) {
 }
 
 /**
- * Checks in the browser that a saved file is offered as a download under its name with all of its bytes, and that its
- * object URL is revoked once the download has had time to begin, so that the file does not stay in memory. Each test
- * replaces the click on the link, the object URLs and the timers with recorders, so nothing is downloaded.
+ * What [save] returns to a coroutine that is cancelled before it calls it: nothing, when it throws instead.
+ */
+private suspend fun <T> returnedToCancelled(save: suspend () -> T): List<T> {
+	val returned = mutableListOf<T>()
+	coroutineScope {
+		launch(start = CoroutineStart.UNDISPATCHED) {
+			cancel()
+			returned += save()
+		}
+	}
+	return returned
+}
+
+/**
+ * Checks in the browser that a saved file is offered as a download under its name with all of its bytes, that its
+ * object URL is revoked once the download has had time to begin, so that the file does not stay in memory, and that a
+ * cancelled save neither downloads anything nor reports a failure. Each test replaces the click on the link, the
+ * object URLs and the timers with recorders, so nothing is downloaded.
  */
 class BrowserDownloadTest : FunSpec({
 
@@ -107,6 +127,22 @@ class BrowserDownloadTest : FunSpec({
 
 			runTimers()
 			recordedEvents() shouldBe """["click blob:omnisign/1 as issuer.pem","revoke blob:omnisign/1"]"""
+		}
+	}
+
+	test("a cancelled save downloads nothing and reports no failure") {
+		recordingDownloads {
+			returnedToCancelled { downloadBytes(byteArrayOf(1), "contract-signed.pdf") }.shouldBeEmpty()
+
+			recordedEvents() shouldBe "[]"
+		}
+	}
+
+	test("a cancelled write to a path downloads nothing and reports no failure") {
+		recordingDownloads {
+			returnedToCancelled { writeBytesToPath("issuer.pem", byteArrayOf(1)) }.shouldBeEmpty()
+
+			recordedEvents() shouldBe "[]"
 		}
 	}
 })

@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.ui.platform
 
+import kotlin.coroutines.cancellation.CancellationException
+
 /**
  * Wasm/JS actual that has the browser download [bytes] ([startBrowserDownload]).
  *
@@ -11,7 +13,8 @@ package cz.pizavo.omnisign.ui.platform
  *
  * Returns `null` on success and a short error description on failure; the
  * exception is intentionally not propagated so the calling ViewModel can
- * transition into its error state without an unhandled throwable.
+ * transition into its error state without an unhandled throwable. Only the
+ * [CancellationException] of a cancelled caller is, since it is no failure.
  */
 actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? {
     return try {
@@ -21,6 +24,8 @@ actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? {
             .ifEmpty { "document.pdf" }
         startBrowserDownload(bytes, filename)
         null
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Throwable) {
         e.message ?: e::class.simpleName ?: "Unknown error triggering browser download"
     }
