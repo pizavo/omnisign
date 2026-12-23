@@ -36,9 +36,9 @@ import org.slf4j.LoggerFactory
  * entry is deleted, only once a saved configuration names the new key and none names the old, which one with no
  * username, left on the old key, still does; a key that configurations on different servers share is named only by
  * those on the server it names, and by none of them when it names no server, with no credential store opened, and a
- * warning lists those that lost it; a key that names a server is never moved, not even when it is the username; an
- * entry the migration did not move is never deleted; and the credential store is opened only when there is a
- * password to move.
+ * warning lists those that lost it; a key that names a server is never moved, not even when it is the username; a
+ * password is never stored under a key that is not one of its server alone; an entry the migration did not move is
+ * never deleted; and the credential store is opened only when there is a password to move.
  */
 class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 
@@ -321,6 +321,35 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 			host.entries shouldBe mapOf(key to "pw")
 			host.storeOpened shouldBe 0
 		}
+	}
+
+	test("leaves a configuration whose username or URL would put another server in its new key on the old key") {
+		val odd = mapOf(
+			"username" to server(sameServer, "v@$otherServer", key = "u"),
+			"terminated" to server(sameServer, "v@$otherServer\u0000", key = "u"),
+			"path" to server("https://tsa.example.com/x@$otherServer", "v", key = "u"),
+		).mapValues { (name, server) -> ProfileConfig(name = name, timestampServer = server) }
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa)), profiles = odd)
+		val host = Host(config, mutableMapOf("u" to "pw"))
+
+		host.migrate().shouldBeRight() shouldBe 1
+
+		host.config shouldBe config.copy(global = GlobalConfig(timestampServer = server(tsa, key = "u@$tsa")))
+		host.entries shouldBe mapOf("u" to "pw", "u@$tsa" to "pw")
+	}
+
+	test("opens no credential store for a password whose new key would hold another server") {
+		val config = AppConfig(
+			global = GlobalConfig(timestampServer = server("https://tsa.example.com/x@$otherServer")),
+			profiles = mapOf("v" to ProfileConfig(name = "v", timestampServer = server(tsa, "v", key = "u"))),
+		)
+		val host = Host(config, mutableMapOf("u" to "pw"))
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.config shouldBe config
+		host.entries shouldBe mapOf("u" to "pw")
+		host.storeOpened shouldBe 0
 	}
 
 	test("names a password shared across servers in none of them while the store keeps passwords in memory only") {

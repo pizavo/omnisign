@@ -149,6 +149,12 @@ has them moved into the trust store as the trusted certificates of the profile, 
 imported with, and the profile is saved without them. One that cannot be read, or that is not the
 certificate its `fingerprint` pins, is refused, as `config import` refuses it, and nothing changes.
 
+A profile that uses a TSA password stored under the username alone, as earlier versions stored it,
+goes on using it only if your own configuration, in its global settings or a profile, already does so
+with the same URL and username. Any other is imported to use the password stored for its username and
+server together, as with `config import`. Where there is none, give it again with
+`config profile edit` and `--timestamp-password`.
+
 ## Examples
 
 ```bash

@@ -473,6 +473,13 @@ certificate whose `fingerprint` its entry pins is refused with an error that giv
 list, and nothing changes. An entry with only a `path`, or with no certificate at all, stays in the
 configuration as it is.
 
+A configuration that uses a TSA password stored under the username alone, as earlier versions stored
+it, goes on using it only if your own configuration already does so with the same URL and username, as
+when you restore your own backup. Any other is imported to use the password stored for its username
+and server together, so that a file cannot have a password of yours sent to a server it names. Where
+there is none, a warning is logged and the request goes out without a login: give the password again
+with `--timestamp-password`.
+
 ## Related pages
 
 | Topic                                | Description                                               |

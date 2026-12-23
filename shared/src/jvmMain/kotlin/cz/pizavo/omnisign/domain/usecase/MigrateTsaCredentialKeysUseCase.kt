@@ -30,10 +30,12 @@ private val logger = KotlinLogging.logger {}
  * Every other password that a configuration, the global one or a profile's, names by its own username, the key
  * earlier versions gave it, moves to the key of its server and username, and the configuration is pointed at it.
  * Another configuration that names the same key, as one whose username changed after its password was stored, moves
- * with it, to the key of its own username; one with no username keeps the old key, whose entry then stays. A key that
- * no configuration on its server has as its username, as one written by hand, is left as it is, as nothing tells
- * which user its password was stored for. So is one that names a server, even when it is the username too: its
- * password was stored for that server, and must not move to the key of another.
+ * with it, to the key of its own username; one with no username keeps the old key, whose entry then stays. So does one
+ * whose new key would not be its server's own ([TimestampServerConfig.ownCredentialKey]), as a username or a URL that
+ * holds the URL of another server can make it: the credential store might take that key for one of the other server's,
+ * which would then get the password. A key that no configuration on its server has as its username, as one written by
+ * hand, is left as it is, as nothing tells which user its password was stored for. So is one that names a server, even
+ * when it is the username too: its password was stored for that server, and must not move to the key of another.
  *
  * The credential store, which may wait for a keyring to be unlocked, is opened only when there is such a password to
  * move, and nothing is moved while it keeps passwords in memory only, as it then holds none from earlier runs. A
@@ -85,7 +87,9 @@ class MigrateTsaCredentialKeysUseCase(
 			val usernameAlone = TimestampServerConfig.isUsernameAlone(key)
 			if (sharing.any { !TimestampServerConfig.sameServer(it.server.url, firstUrl) }) {
 				sharing.filter { usernameAlone || it.server.ownCredentialKey() == null }.forEach { changes[it] = null }
-			} else if (movingPasswords && usernameAlone && sharing.any { it.server.username == key }) {
+			} else if (
+				movingPasswords && usernameAlone && sharing.any { it.server.username == key && it.newKey != null }
+			) {
 				toMove[key] = sharing
 			}
 		}
@@ -112,8 +116,8 @@ class MigrateTsaCredentialKeysUseCase(
 	}
 
 	/**
-	 * Copy the password stored under [oldKey] to the new key of each of the configurations [sharing] it, which all
-	 * point at the same server, and record each one's new key in [changes].
+	 * Copy the password stored under [oldKey] to the new key ([NamedServer.newKey]) of each of the configurations
+	 * [sharing] it, which all point at the same server, and record each one's new key in [changes].
 	 *
 	 * @return `true` when the password now sits under every new key; `false` when the store could not read it or
 	 *   would not take it under one of them, which leaves [changes] as it was.
@@ -128,9 +132,7 @@ class MigrateTsaCredentialKeysUseCase(
 			logger.info { "The timestamp server password stored for '$oldKey' could not be read; it is moved later" }
 			return false
 		}
-		val newKeys = sharing.mapNotNull { named ->
-			named.server.username?.let { named to TimestampServerConfig.credentialKeyFor(named.server.url, it) }
-		}
+		val newKeys = sharing.mapNotNull { named -> named.newKey?.let { named to it } }
 		for (newKey in newKeys.map { it.second }.distinct()) {
 			store.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, newKey, password).leftOrNull()?.let { error ->
 				logger.warn {
@@ -196,6 +198,15 @@ class MigrateTsaCredentialKeysUseCase(
 		/** How a log message names the configuration and its server. */
 		val label: String
 			get() = (profile?.let { "profile '$it'" } ?: "the global configuration") + " (${server.url})"
+
+		/**
+		 * The key of the [server] and its username, to which a password named by a username alone moves, or `null`
+		 * without a username, or when that key would not be the server's own.
+		 */
+		val newKey: String?
+			get() = server.username
+				?.let { server.copy(credentialKey = TimestampServerConfig.credentialKeyFor(server.url, it)) }
+				?.ownCredentialKey()
 
 		/** [server] with the credential key [keys] gives this configuration, or as it is when [keys] gives none. */
 		fun rekeyed(keys: Map<NamedServer, String?>): TimestampServerConfig =
