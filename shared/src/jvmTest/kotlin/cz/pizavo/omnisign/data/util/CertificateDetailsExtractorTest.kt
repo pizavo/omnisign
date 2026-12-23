@@ -40,8 +40,8 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 
 /**
  * Verifies [extractCertificateDetails] against a self-signed certificate carrying
@@ -60,7 +60,7 @@ import java.util.Date
  */
 class CertificateDetailsExtractorTest : FunSpec({
 
-    val der = Base64.getDecoder().decode(
+    val der = Base64.decode(
         "MIIDajCCAlKgAwIBAgIHec6s6JWe4TANBgkqhkiG9w0BAQwFADBAMQswCQYDVQQGEwJDWjEMMAoGA1UEChMDT3Jn" +
             "MQ0wCwYDVQQLEwRVbml0MRQwEgYDVQQDEwtUZXN0IFNpZ25lcjAeFw0yNjA2MDkyMzE4NTRaFw0yNzA2MDky" +
             "MzE4NTRaMEAxCzAJBgNVBAYTAkNaMQwwCgYDVQQKEwNPcmcxDTALBgNVBAsTBFVuaXQxFDASBgNVBAMTC1Rl" +
@@ -77,7 +77,7 @@ class CertificateDetailsExtractorTest : FunSpec({
             "WLgh0FiaS2JI+wMkYCqQSHtsFySy3itowjieFBspAJOm+sbsJeoapCkMgK1i74VAgoXPQ03Rp0E="
     )
 
-    val commaDer = Base64.getDecoder().decode(
+    val commaDer = Base64.decode(
         "MIIDAjCCAeqgAwIBAgIJAPmf45UoEu67MA0GCSqGSIb3DQEBDAUAMC8xCzAJBgNVBAYTAkNaMQwwCgYDVQQK" +
             "EwNPcmcxEjAQBgNVBAMTCURvZSwgSm9objAeFw0yNjA2MTAxMTU3MzBaFw0zNjA2MDcxMTU3MzBaMC8x" +
             "CzAJBgNVBAYTAkNaMQwwCgYDVQQKEwNPcmcxEjAQBgNVBAMTCURvZSwgSm9objCCASIwDQYJKoZIhvcN" +

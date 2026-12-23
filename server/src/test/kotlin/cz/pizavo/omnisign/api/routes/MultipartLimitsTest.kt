@@ -27,7 +27,8 @@ import java.net.URI
 import java.net.http.HttpClient as JdkHttpClient
 import java.net.http.HttpRequest as JdkHttpRequest
 import java.net.http.HttpResponse as JdkHttpResponse
-import java.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.toJavaDuration
 
 /**
  * Verifies the limits that keep a multipart request from filling the heap: a request body may exceed
@@ -161,7 +162,7 @@ class MultipartLimitsTest : FunSpec({
 			val body = oversizedPreambleBody()
 			val request = JdkHttpRequest.newBuilder(URI("http://127.0.0.1:$port/api/v1/validate"))
 				.version(JdkHttpClient.Version.HTTP_1_1)
-				.timeout(Duration.ofSeconds(30))
+				.timeout(30.seconds.toJavaDuration())
 				.header(HttpHeaders.ContentType, "multipart/form-data; boundary=$BOUNDARY")
 				.POST(JdkHttpRequest.BodyPublishers.ofInputStream { ByteArrayInputStream(body) })
 				.build()

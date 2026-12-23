@@ -10,7 +10,6 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import java.nio.file.FileSystems
 import java.nio.file.Path
-import java.nio.file.Paths
 import kotlin.io.path.Path
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createFile
@@ -36,7 +35,7 @@ import kotlin.io.path.exists
  */
 class GlobPathsTest : FunSpec({
 
-	val absoluteRoot = Paths.get("").toAbsolutePath().toString()
+	val absoluteRoot = Path("").toAbsolutePath().toString()
 	val base = tempdir().toPath()
 	val baseSlash = base.toString().replace('\\', '/')
 	val fileSystem = FileSystems.getDefault()

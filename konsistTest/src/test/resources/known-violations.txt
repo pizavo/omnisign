@@ -1,9 +1,9 @@
-# Convention violations that konsistTest accepts: code that keeps breaking a rule on purpose, and code that
-# predates the rule. Each line names the rule, the file relative to the repository root, and what in the file
-# breaks the rule. konsistTest fails on a violation that is not listed here and on a listed line that no longer
-# occurs, so the list only shrinks: fix new code instead of adding it here, and delete a line once its
-# violation is gone. The rules are in konsistTest/src/test/kotlin/cz/pizavo/omnisign/konsist/ConventionRule.kt;
-# the exceptions marked as on purpose are the ones docs/docs-development/conventions.mdx accepts.
+# Convention violations that konsistTest accepts: code that keeps breaking a rule on purpose. Each line names
+# the rule, the file relative to the repository root, and what in the file breaks the rule. konsistTest fails on
+# a violation that is not listed here and on a listed line that no longer occurs, so the list only shrinks: fix
+# new code instead of adding it here, and delete a line once its violation is gone. The rules are in
+# konsistTest/src/test/kotlin/cz/pizavo/omnisign/konsist/ConventionRule.kt; the exceptions are the ones
+# docs/docs-development/conventions.mdx accepts.
 
 # Files with more than one top-level type.
 # On purpose: a KSerializer beside the type it serializes.
@@ -25,16 +25,3 @@ object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedLoginRe
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedPkceVerifierStore.kt ExposedPkceVerifierStore.PkceVerifiers
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefreshTokenStore.kt ExposedRefreshTokenStore.LegacyPlaintextRefreshTokens
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefreshTokenStore.kt ExposedRefreshTokenStore.RefreshTokenHashes
-
-# Java APIs that have a Kotlin counterpart.
-java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.LocalDateTime
-java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.format.DateTimeFormatter
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/DocumentOperationCallThreadTest.kt java.time.Duration
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/MultipartLimitsTest.kt java.time.Duration
-java-api-import server/src/test/kotlin/cz/pizavo/omnisign/plugins/RequestBodyLimitTest.kt java.time.Duration
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepository.kt java.nio.file.Files
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/trust/FileTrustStore.kt java.nio.file.Files
-java-api-import shared/src/jvmMain/kotlin/cz/pizavo/omnisign/domain/usecase/ConfigArchiveUseCase.kt java.time.LocalDateTime
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/repository/FileConfigRepositoryTest.kt java.nio.file.Files
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/data/util/GlobPathsTest.kt java.nio.file.Paths
-java-api-import shared/src/jvmTest/kotlin/cz/pizavo/omnisign/domain/usecase/MigrateTrustedCertificatesUseCaseTest.kt java.nio.file.Files

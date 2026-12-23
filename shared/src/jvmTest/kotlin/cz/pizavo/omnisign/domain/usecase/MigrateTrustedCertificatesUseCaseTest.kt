@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.right
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -7,22 +8,27 @@ import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.coEvery
+import io.mockk.mockk
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
-import java.nio.file.Files
 import java.security.KeyPairGenerator
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readBytes
 import kotlin.io.path.readText
 import kotlin.io.path.writeBytes
@@ -53,11 +59,11 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 		)
 		val signer = JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.private)
 		val der = JcaX509CertificateConverter().getCertificate(builder.build(signer)).encoded
-		return Base64.getEncoder().encodeToString(der)
+		return Base64.encode(der)
 	}
 
 	test("migrates inline certs from the config file into the store and clears them") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		val caB64 = selfSignedDerBase64("Root")
 		val tsaB64 = selfSignedDerBase64("Tsa")
@@ -96,7 +102,7 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 	}
 
 	test("a store whose index cannot be read stops the migration and leaves the inline certs in the config file") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		val text = """
 			{
@@ -126,9 +132,9 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 	}
 
 	test("an inline cert the store rejects as not a certificate is skipped, and the others are migrated and cleared") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
-		val notACertificate = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3))
+		val notACertificate = Base64.encode(byteArrayOf(1, 2, 3))
 		configPath.writeText(
 			"""
 			{
@@ -153,7 +159,7 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 	}
 
 	test("inline certs in a config file that starts with a byte order mark are migrated") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		val caB64 = selfSignedDerBase64("Root")
 		configPath.writeText(
@@ -169,7 +175,7 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 	}
 
 	test("a missing config file is a no-op") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		val repo = FileConfigRepository(configPath)
 		val store = FileTrustStore(dir.resolve("trusted-certs"))
@@ -178,8 +184,28 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 		store.list(TrustScope.Global).shouldBeRight().shouldBeEmpty()
 	}
 
+	test("the Base64 of an inline cert is read with or without its padding, and a cert with broken Base64 is skipped") {
+		val configPath = createTempDirectory("migrate-test").resolve("config.json")
+		val readable = listOf("TGVnYWN5IHJvb3Q=", "TGVnYWN5IFRTQQ==", "TGVnYWN5IFRTQQ", "++//")
+		val broken = listOf("MIIB*broken", "TGVnYWN5IFRTQQ=", "-_-_")
+		val entries = (broken + readable).joinToString {
+			"""{ "name": "ca", "type": "CA", "certificateBase64": "$it", "subjectDN": "CN=Root" }"""
+		}
+		configPath.writeText("""{ "global": { "validation": { "trustedCertificates": [$entries] } } }""")
+		val added = mutableListOf<ByteArray>()
+		val store = mockk<TrustStore> {
+			coEvery { add(TrustScope.Global, capture(added), any(), any()) } returns mockk<TrustedCertificate>().right()
+		}
+
+		val migrated = MigrateTrustedCertificatesUseCase(FileConfigRepository(configPath), store, configPath)()
+
+		migrated.shouldBeRight() shouldBe readable.size
+		added.map { it.toString(Charsets.ISO_8859_1) } shouldContainExactly
+			listOf("Legacy root", "Legacy TSA", "Legacy TSA", "\u00FB\u00EF\u00FF")
+	}
+
 	test("a config without inline certs is a no-op") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		configPath.writeText("""{ "global": { "validation": { "trustedCertificates": [] } } }""")
 		val repo = FileConfigRepository(configPath)
@@ -189,7 +215,7 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 	}
 
 	test("a config the typed model rejects is left as it was, though its certificates are migrated") {
-		val dir = Files.createTempDirectory("migrate-test")
+		val dir = createTempDirectory("migrate-test")
 		val configPath = dir.resolve("config.json")
 		val caB64 = selfSignedDerBase64("Root")
 		val text = """

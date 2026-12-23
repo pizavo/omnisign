@@ -19,7 +19,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.jetbrains.exposed.v1.jdbc.update
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
@@ -361,7 +361,7 @@ class ExposedRefreshTokenStore(
          */
         fun generateTokenString(): String {
             val bytes = ByteArray(TOKEN_RANDOM_BYTES).also { secureRandom.nextBytes(it) }
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            return Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(bytes)
         }
 
         /**

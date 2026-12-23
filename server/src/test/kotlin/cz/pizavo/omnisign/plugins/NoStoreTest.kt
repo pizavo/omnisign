@@ -43,7 +43,7 @@ import io.ktor.server.testing.testApplication
 import org.jetbrains.exposed.v1.jdbc.Database
 import java.io.File
 import java.security.MessageDigest
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
@@ -183,7 +183,7 @@ class NoStoreTest : FunSpec({
 	test("the answers of the exchange may not be stored") {
 		withServer { database ->
 			val verifier = "handoff-verifier-string-kept-by-the-client"
-			val challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(
+			val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 				MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
 			)
 			val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })

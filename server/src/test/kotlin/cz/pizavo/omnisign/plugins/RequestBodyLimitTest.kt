@@ -21,11 +21,11 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import java.net.URI
-import java.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import java.net.http.HttpClient as JdkHttpClient
 import java.net.http.HttpRequest as JdkHttpRequest
 import java.net.http.HttpResponse as JdkHttpResponse
+import kotlin.time.toJavaDuration
 
 /**
  * Verifies that [configureRequestBodyLimit] holds request bodies to its limit whether or not they
@@ -108,7 +108,7 @@ class RequestBodyLimitTest : FunSpec({
 			val port = server.engine.resolvedConnectors().first().port
 			val request = JdkHttpRequest.newBuilder(URI("http://127.0.0.1:$port/first-byte"))
 				.version(JdkHttpClient.Version.HTTP_1_1)
-				.timeout(Duration.ofSeconds(REQUEST_TIMEOUT_SECONDS))
+				.timeout(REQUEST_TIMEOUT_SECONDS.seconds.toJavaDuration())
 				.POST(JdkHttpRequest.BodyPublishers.ofByteArray(ByteArray(PARTLY_READ_BODY_BYTES)))
 				.build()
 			val response = JdkHttpClient.newHttpClient().use { client ->

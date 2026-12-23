@@ -40,6 +40,7 @@ kotlin {
 					"--enable-native-access=ALL-UNNAMED",
 					"--add-modules=java.smartcardio",
 					"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
+					"--add-opens=java.base/java.nio.file=ALL-UNNAMED",
 				)
 			}
 		}

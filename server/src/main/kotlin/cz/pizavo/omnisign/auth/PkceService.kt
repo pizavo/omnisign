@@ -2,7 +2,7 @@ package cz.pizavo.omnisign.auth
 
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.util.Base64
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 
 /**
@@ -127,7 +127,7 @@ class PkceService(
          * (PKCE challenges must use URL-safe base64 without padding).
          */
         private fun base64UrlNoPad(bytes: ByteArray): String =
-            Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+            Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(bytes)
 
         /**
          * Compute the SHA-256 digest of [bytes].

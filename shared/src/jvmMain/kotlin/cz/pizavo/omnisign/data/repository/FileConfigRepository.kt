@@ -18,7 +18,6 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileSystemException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
@@ -32,6 +31,7 @@ import kotlin.io.path.isWritable
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readSymbolicLink
+import kotlin.io.path.setPosixFilePermissions
 
 /**
  * JVM implementation of ConfigRepository using JSON files.
@@ -245,10 +245,7 @@ class FileConfigRepository(
      */
     private fun restrictPermissions(path: Path) {
         try {
-            Files.setPosixFilePermissions(
-                path,
-                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-            )
+            path.setPosixFilePermissions(setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE))
         } catch (_: UnsupportedOperationException) {
         }
     }

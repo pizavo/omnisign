@@ -58,8 +58,8 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
@@ -507,7 +507,7 @@ class TrustedSourceRegistryTest : FunSpec({
 		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
 		val listed = generateSelfSignedCert()
 		val signedXml = signed(compiledList(listed), signer, signerCertificate)
-		val listedBase64 = Base64.getEncoder().encodeToString(listed.encoded)
+		val listedBase64 = Base64.encode(listed.encoded)
 		signedXml shouldContain listedBase64
 		val file = File(listDir, "swapped.xml").apply { writeText(signedXml) }
 		val url = file.toURI().toString()
@@ -515,7 +515,7 @@ class TrustedSourceRegistryTest : FunSpec({
 		val registry = isolatedRegistry()
 		registry.composeInto(CommonCertificateVerifier(), config).shouldBeEmpty()
 
-		file.writeText(signedXml.replace(listedBase64, Base64.getEncoder().encodeToString(generateSelfSignedCert().encoded)))
+		file.writeText(signedXml.replace(listedBase64, Base64.encode(generateSelfSignedCert().encoded)))
 		val failure = registry.forceRefreshAll()
 
 		failure.shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name shouldBe "swapped-tl"
@@ -608,13 +608,13 @@ class TrustedSourceRegistryTest : FunSpec({
 		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
 		val listed = generateSelfSignedCert()
 		val signedXml = signed(compiledList(listed), signer, signerCertificate)
-		val listedBase64 = Base64.getEncoder().encodeToString(listed.encoded)
+		val listedBase64 = Base64.encode(listed.encoded)
 		val file = File(listDir, "restored.xml").apply { writeText(signedXml) }
 		val config = customListConfig("restored-tl", file.toURI().toString(), derFile("restored-signer.der", signerCertificate))
 		val registry = isolatedRegistry().apply { cacheExpirationMillis = 0 }
 		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(listed))
 
-		file.writeText(signedXml.replace(listedBase64, Base64.getEncoder().encodeToString(generateSelfSignedCert().encoded)))
+		file.writeText(signedXml.replace(listedBase64, Base64.encode(generateSelfSignedCert().encoded)))
 		registry.forceRefreshAll().shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>()
 		file.writeText(signedXml)
 		registry.refreshAll()

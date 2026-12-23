@@ -4,7 +4,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldStartWith
-import java.util.Base64
+import kotlin.io.encoding.Base64
 
 /**
  * Verifies [CertificateExportFormat.encode] passes DER through unchanged for the binary formats and
@@ -24,6 +24,6 @@ class CertificateExportFormatTest : FunSpec({
         pem shouldStartWith "-----BEGIN CERTIFICATE-----"
         pem.trimEnd() shouldEndWith "-----END CERTIFICATE-----"
         val body = pem.lineSequence().filterNot { it.startsWith("-----") }.joinToString("")
-        Base64.getDecoder().decode(body) shouldBe der
+        Base64.decode(body) shouldBe der
     }
 })

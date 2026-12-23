@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.posixZipFileSystem
+import cz.pizavo.omnisign.data.withoutAtomicMoves
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -30,16 +32,18 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import java.nio.file.AccessDeniedException
 import java.nio.file.FileSystemException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.getPosixFilePermissions
+import kotlin.io.path.inputStream
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
@@ -329,12 +333,25 @@ class FileConfigRepositoryTest : FunSpec({
 		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
 		val before = path.readText()
 		val previous = path.resolveSibling("previous.json")
-		Files.createLink(previous, path)
+		previous.createLinkPointingTo(path)
 
 		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeRight()
 
 		previous.readText() shouldBe before
 		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+	}
+
+	test("where the file system moves no file atomically, a save replaces the config file all the same") {
+		val path = Path.of(tmpDir.absolutePath, "no-atomic-move", "config.json")
+		val repo = repoAtPath(path)
+		repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384))).shouldBeRight()
+
+		withoutAtomicMoves {
+			repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512)))
+		}.shouldBeRight()
+
+		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA512
+		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
 	}
 
 	test("a save through a symbolic link replaces the file it leads to and keeps the link").config(
@@ -404,7 +421,7 @@ class FileConfigRepositoryTest : FunSpec({
 		val path = Path.of(tmpDir.absolutePath, "held-open", "config.json")
 		val repo = repoAtPath(path)
 		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
-		val reader = Files.newInputStream(path)
+		val reader = path.inputStream()
 		val probe = path.resolveSibling("probe.json")
 		probe.writeText("{}")
 		shouldThrow<FileSystemException> { probe.moveTo(path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING) }
@@ -428,7 +445,7 @@ class FileConfigRepositoryTest : FunSpec({
 		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
 		val before = path.readText()
 
-		val error = Files.newInputStream(path).use {
+		val error = path.inputStream().use {
 			repo.saveConfig(AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))).shouldBeLeft()
 		}
 
@@ -495,6 +512,17 @@ class FileConfigRepositoryTest : FunSpec({
 		dispatches.get() shouldBeGreaterThan afterRead
 	}
 
+	test("the config file is its owner's alone where the file system keeps POSIX permissions") {
+		posixZipFileSystem(tmpDir.toPath().resolve("posix.zip")).use { fs ->
+			val path = fs.getPath("/omnisign/config.json")
+
+			repoAtPath(path).saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
+
+			path.getPosixFilePermissions() shouldBe
+				setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+		}
+	}
+
 	test("saveConfig sets POSIX owner-only permissions on non-Windows").config(
 		enabledIf = { !System.getProperty("os.name").lowercase().contains("win") },
 	) {
@@ -502,7 +530,7 @@ class FileConfigRepositoryTest : FunSpec({
 		repo.saveConfig(AppConfig(global = GlobalConfig())).shouldBeRight()
 
 		val path = Path.of(tmpDir.absolutePath, "posix-perms", "config.json")
-		val perms = Files.getPosixFilePermissions(path)
+		val perms = path.getPosixFilePermissions()
 		perms.toList().shouldContainExactlyInAnyOrder(
 			PosixFilePermission.OWNER_READ,
 			PosixFilePermission.OWNER_WRITE,
@@ -516,7 +544,7 @@ class FileConfigRepositoryTest : FunSpec({
 		val repo = repoAtPath(path)
 		repo.loadConfig().shouldBeRight()
 
-		val perms = Files.getPosixFilePermissions(path)
+		val perms = path.getPosixFilePermissions()
 		perms.toList().shouldContainExactlyInAnyOrder(
 			PosixFilePermission.OWNER_READ,
 			PosixFilePermission.OWNER_WRITE,

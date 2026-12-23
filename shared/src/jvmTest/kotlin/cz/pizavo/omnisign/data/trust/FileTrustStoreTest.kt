@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.data.trust
 
 import cz.pizavo.omnisign.data.denyLookingUp
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.posixZipFileSystem
+import cz.pizavo.omnisign.data.withoutAtomicMoves
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -28,16 +30,19 @@ import java.io.IOException
 import java.math.BigInteger
 import java.nio.file.Path
 import java.nio.file.attribute.AclFileAttributeView
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
-import java.util.Base64
 import java.util.Date
+import kotlin.io.encoding.Base64
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.fileAttributesViewOrNull
+import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
@@ -80,7 +85,7 @@ class FileTrustStoreTest : FunSpec({
 	fun der(cn: String): ByteArray = selfSigned(cn).encoded
 
 	fun pem(der: ByteArray): ByteArray {
-		val base64 = Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(der)
+		val base64 = Base64.encode(der).chunked(64).joinToString("\n")
 		return "-----BEGIN CERTIFICATE-----\n$base64\n-----END CERTIFICATE-----\n".toByteArray()
 	}
 
@@ -495,6 +500,46 @@ class FileTrustStoreTest : FunSpec({
 		FileTrustStore(dir).add(TrustScope.Global, bytes, TrustedCertificateType.CA).shouldBeRight()
 
 		dir.resolve("$fp.der").readBytes() shouldBe bytes
+	}
+
+	test("a change replaces the index file instead of rewriting it in place, and leaves no temporary file") {
+		val dir = newDir()
+		val store = FileTrustStore(dir)
+		store.add(TrustScope.Global, der("Root"), TrustedCertificateType.CA).shouldBeRight()
+		val index = dir.resolve("contents.cbor")
+		val before = index.readBytes()
+		val previous = newDir().resolve("previous.cbor").createLinkPointingTo(index)
+
+		store.add(TrustScope.Global, der("Other"), TrustedCertificateType.CA).shouldBeRight()
+
+		previous.readBytes() shouldBe before
+		FileTrustStore(dir).list(TrustScope.Global).shouldBeRight() shouldHaveSize 2
+		dir.listDirectoryEntries("*.tmp").shouldBeEmpty()
+	}
+
+	test("where the file system moves no file atomically, a change replaces the index all the same") {
+		val dir = newDir()
+		val store = FileTrustStore(dir)
+		store.add(TrustScope.Global, der("Root"), TrustedCertificateType.CA).shouldBeRight()
+
+		withoutAtomicMoves { store.add(TrustScope.Global, der("Other"), TrustedCertificateType.CA) }.shouldBeRight()
+
+		FileTrustStore(dir).list(TrustScope.Global).shouldBeRight() shouldHaveSize 2
+		dir.listDirectoryEntries("*.tmp").shouldBeEmpty()
+	}
+
+	test("the directory and its files are the owner's alone where the file system keeps POSIX permissions") {
+		posixZipFileSystem(newDir().resolve("posix.zip")).use { fs ->
+			val dir = fs.getPath("/omnisign/trusted-certs")
+
+			val fingerprint = FileTrustStore(dir).add(TrustScope.Global, der("Root"), TrustedCertificateType.CA)
+				.shouldBeRight().fingerprint
+
+			dir.getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rwx------")
+			listOf("contents.cbor", "$fingerprint.der").forEach { name ->
+				dir.resolve(name).getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rw-------")
+			}
+		}
 	}
 
 	test("removing an unknown fingerprint returns NotFound") {

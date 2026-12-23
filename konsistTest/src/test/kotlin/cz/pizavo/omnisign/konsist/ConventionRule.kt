@@ -56,6 +56,6 @@ enum class ConventionRule(val id: String, val convention: String) {
 	 */
 	JAVA_API_IMPORT(
 		"java-api-import",
-		"Kotlin APIs replace java.time, java.util.UUID, and the java.nio.file.Files and Paths calls",
+		"Kotlin APIs replace java.time, java.util.UUID, java.util.Base64, and the java.nio.file.Files and Paths calls",
 	),
 }

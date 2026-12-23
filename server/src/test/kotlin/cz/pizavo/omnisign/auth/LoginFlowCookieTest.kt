@@ -12,7 +12,7 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
 import java.security.MessageDigest
-import java.util.Base64
+import kotlin.io.encoding.Base64
 
 /**
  * Verifies the cookie that ties a login to the browser that started it: its name, with the
@@ -98,7 +98,7 @@ class LoginFlowCookieTest : FunSpec({
 
 	test("the cookie is named after the SHA-256 digest of the state in unpadded base64url") {
 		val digest = MessageDigest.getInstance("SHA-256").digest(state.toByteArray(Charsets.UTF_8))
-		val expected = "omnisign_login_" + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+		val expected = "omnisign_login_" + Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(digest)
 		loginFlowCookieName(state, secure = false) shouldBe expected
 	}
 

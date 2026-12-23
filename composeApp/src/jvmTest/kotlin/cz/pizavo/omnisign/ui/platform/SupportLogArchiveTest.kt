@@ -4,12 +4,15 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.ranges.shouldBeIn
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.string.shouldNotStartWith
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalDateTime
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toInstant
 import java.io.ByteArrayInputStream
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -20,6 +23,8 @@ import kotlin.io.path.exists
 import kotlin.io.path.readBytes
 import kotlin.io.path.setLastModifiedTime
 import kotlin.io.path.writeText
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that [supportLogArchive] puts the newest logs into a support archive, as many as fit in its budget, that it
@@ -149,6 +154,7 @@ class SupportLogArchiveTest : FunSpec({
 		val dir = tempdir().toPath().also { log(it, "omnisign.log", "today\n", 0) }
 		val target = tempdir().toPath().resolve("support/omnisign-logs.zip")
 		var suggested: String? = null
+		val started = Clock.System.now()
 
 		val outcome = exportSupportLogArchive(dir, { header }) { name ->
 			suggested = name
@@ -156,7 +162,10 @@ class SupportLogArchiveTest : FunSpec({
 		}
 
 		outcome shouldBe SaveOutcome.Saved(target.toString())
-		suggested.shouldNotBeNull() shouldMatch Regex("""omnisign-logs-\d{8}-\d{6}""")
+		val stamp = Regex("""omnisign-logs-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)""")
+			.matchEntire(suggested.shouldNotBeNull()).shouldNotBeNull().groupValues.drop(1).map { it.toInt() }
+		LocalDateTime(stamp[0], stamp[1], stamp[2], stamp[3], stamp[4], stamp[5])
+			.toInstant(TimeZone.currentSystemDefault()) shouldBeIn started - 1.seconds..Clock.System.now()
 		entries(target.readBytes()).keys.toList() shouldContainExactly listOf("diagnostics.txt", "omnisign.log")
 	}
 

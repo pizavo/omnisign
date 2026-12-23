@@ -55,6 +55,7 @@ import java.net.InetSocketAddress
 import java.util.*
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.io.encoding.Base64
 import kotlin.io.path.Path
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -137,7 +138,7 @@ class DssServiceFactoryTest : FunSpec({
 	}
 	
 	/** The `Authorization` header that sends the timestamp server the username `user` and [password]. */
-	fun basicLogin(password: String) = "Basic " + Base64.getEncoder().encodeToString("user:$password".toByteArray())
+	fun basicLogin(password: String) = "Basic " + Base64.encode("user:$password".toByteArray())
 	
 	test("buildTspSource creates a source that asks the configured URL, without a login when it has none") {
 		val store: CredentialStore = mockk()

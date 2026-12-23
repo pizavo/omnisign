@@ -3,7 +3,7 @@ package cz.pizavo.omnisign.data.service
 import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.NativeLong
-import java.util.Base64
+import kotlin.io.encoding.Base64
 
 /**
  * Probe a PKCS#11 [libraryPath] for the identities of all currently inserted tokens.
@@ -146,8 +146,8 @@ internal fun probeNoLoginCertificates(libraryPath: String): List<Pkcs11NoLoginCe
 					records += Pkcs11NoLoginCertRecord(
 						slotId = slotId.toLong(),
 						ckaIdHex = id.joinToString("") { "%02x".format(it) },
-						labelBase64 = Base64.getEncoder().encodeToString(label),
-						derBase64 = Base64.getEncoder().encodeToString(der),
+						labelBase64 = Base64.encode(label),
+						derBase64 = Base64.encode(der),
 					)
 				}
 				if (n < PKCS11_FIND_BATCH) break

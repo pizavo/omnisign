@@ -117,6 +117,7 @@ Always reach for the Kotlin standard library or a multiplatform type first:
 | Use this | Not this |
 | --- | --- |
 | `kotlin.uuid.Uuid` | `java.util.UUID` |
+| `kotlin.io.encoding.Base64` | `java.util.Base64` |
 | `kotlin.time.Instant`, `kotlin.time.Duration` | `java.time.*` |
 | `kotlin.io.path.*` extensions | raw `java.nio.file.*` calls |
 | `kotlinx.datetime.LocalDate`, `LocalDateTime` | `java.time.LocalDate` |
@@ -240,12 +241,13 @@ the code the Lumo plugin generates, and checks that:
 - a file declares one top-level type, or one sealed hierarchy, and is named after it;
 - an `object` is a companion object, a `data object`, an `expect`/`actual` or `external` declaration,
 or a Compose `*Defaults` holder;
-- no file imports `java.time`, `java.util.UUID`, `java.nio.file.Files`, or `java.nio.file.Paths`.
+- no file imports `java.time`, `java.util.UUID`, `java.util.Base64`, `java.nio.file.Files`, or
+`java.nio.file.Paths`.
 
 Run it with `./gradlew :konsistTest:test`. The CI workflow *CI — Conventions* runs it for every pull
 request that changes Kotlin code.
 
-Code that predated a rule, and the exceptions listed above, are recorded line by line in
+The exceptions listed above are recorded line by line in
 `konsistTest/src/test/resources/known-violations.txt`. The check fails in two cases, and its message
 prints the lines concerned:
 
