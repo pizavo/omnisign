@@ -106,6 +106,49 @@ class ServerConfigLoaderTest : FunSpec({
 		ex.message!! shouldContain "OMNISIGN_TLS_KEYSTORE_PASSWORD"
 	}
 
+	test("loadFromString rejects a keystore password in the block it belongs to, naming that block's variable") {
+		val cases = listOf(
+			Triple("tls:\n  keystorePath: /tmp/ks.p12", "tls.keystorePassword", "OMNISIGN_TLS_KEYSTORE_PASSWORD"),
+			Triple("tls:\n  keystorePath: /tmp/ks.p12", "tls.privateKeyPassword", "OMNISIGN_TLS_PRIVATE_KEY_PASSWORD"),
+			Triple(
+				"operations:\n  allowed: [SIGN]",
+				"operations.keystorePassword",
+				"OMNISIGN_SIGNING_KEYSTORE_PASSWORD",
+			),
+			Triple(
+				"operations:\n  signingKeystorePath: /tmp/signing.p12",
+				"operations.signingKeystorePassword",
+				"OMNISIGN_SIGNING_KEYSTORE_PASSWORD",
+			),
+		)
+		for ((block, path, variable) in cases) {
+			val ex = shouldThrow<Exception> {
+				loader.loadFromString("$block\n  ${path.substringAfter('.')}: should-be-env-var")
+			}
+
+			val message = ex.message.shouldNotBeNull()
+			message shouldContain "$path cannot be set in YAML. Set the $variable environment variable instead"
+			message shouldNotContain "should-be-env-var"
+		}
+	}
+
+	test("loadFromString refuses a keystore password in any other block as an unknown field") {
+		val cases = listOf(
+			"listen" to "keystorePassword",
+			"listen" to "signingKeystorePassword",
+			"operations" to "privateKeyPassword",
+			"tls:\n  keystorePath: /tmp/ks.p12" to "signingKeystorePassword",
+		)
+		for ((block, field) in cases) {
+			val yaml = if (":" in block) "$block\n  $field: not-a-secret" else "$block:\n  $field: not-a-secret"
+
+			val ex = shouldThrow<UnrecognizedPropertyException> { loader.loadFromString(yaml) }
+
+			ex.propertyName shouldBe field
+			ex.message.shouldNotBeNull() shouldNotContain "environment variable"
+		}
+	}
+
 	test("loadFromString binds the outboundProxy block, and leaves it out when server.yml has none") {
 		val config = loader.loadFromString(
 			"""
