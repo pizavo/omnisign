@@ -30,6 +30,7 @@ class TimestampErrorTextTest : FunSpec({
 		LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, "http://tsa.example", "badRequest"),
 		LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, "http://tsa.example", "badAlg", "SHA512"),
 		LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, "http://tsa.example", "badAlg"),
+		LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01"),
 	)
 
 	/**
@@ -76,5 +77,6 @@ class TimestampErrorTextTest : FunSpec({
 		czech[5] shouldBe "Server časových razítek (http://tsa.example) požadavek odmítl: badRequest"
 		czech[6] shouldContain "Server nepřijímá SHA512"
 		czech[6] shouldContain "požadavek odmítl: badAlg."
+		czech[8] shouldContain "časového razítka RIPEMD160 vypršela dne 2014-08-01"
 	}
 })

@@ -28,7 +28,8 @@ class DssWarningSanitizer {
 	 * Each raw message is matched against known DSS warning patterns and placed into a
 	 * [WarningCategory] bucket. A compound status, which names several objects, is matched one
 	 * object at a time, so one status can feed several buckets. Categories are emitted in enum
-	 * declaration order, one summary line per bucket, followed by any unmatched messages verbatim.
+	 * declaration order, one summary line per bucket, followed by the caller's [ownWarnings] and then
+	 * by any unmatched messages verbatim.
 	 * When only some objects of a compound status match, each of the others is kept as the
 	 * status's base message followed by that object's own entry.
 	 *
@@ -49,8 +50,11 @@ class DssWarningSanitizer {
 	 * @param findings Conditions the caller established itself rather than read from DSS, with the
 	 *   identifiers of the objects they concern. They are merged into the same buckets as the
 	 *   classified messages, so a condition DSS does not always report produces the same single
-	 *   summary whichever side noticed it. They add nothing to [SanitizedWarnings.raw], which stays
-	 *   what DSS said.
+	 *   summary whichever side noticed it. They add nothing to [SanitizedWarnings.raw].
+	 * @param ownWarnings Warnings OmniSign words itself, such as the one about an expired hash
+	 *   algorithm. Each becomes a summary as it is, never matched against a pattern, so that a
+	 *   frontend can show it in its user's language, and its English comes before [rawWarnings] in
+	 *   [SanitizedWarnings.raw].
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -62,9 +66,12 @@ class DssWarningSanitizer {
 		certIdNames: Map<String, String> = emptyMap(),
 		suppressedCategories: Set<WarningCategory> = emptySet(),
 		findings: Map<WarningCategory, Set<String>> = emptyMap(),
+		ownWarnings: List<LocalizableText> = emptyList(),
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
-		if (rawWarnings.isEmpty() && findings.isEmpty()) return SanitizedWarnings(emptyList(), emptyList())
+		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
+			return SanitizedWarnings(emptyList(), emptyList())
+		}
 
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
@@ -101,13 +108,14 @@ class DssWarningSanitizer {
 				idNames = names,
 			)
 		}
+		ownWarnings.mapTo(annotated) { AnnotatedWarning(summary = it) }
 		for (raw in unmatched) {
 			annotated += AnnotatedWarning(summary = LocalizableText.Literal(raw))
 		}
 		
 		return SanitizedWarnings(
 			annotatedSummaries = annotated,
-			raw = rawWarnings,
+			raw = ownWarnings.map { it.english() } + rawWarnings,
 			categories = buckets.keys.toSet(),
 			suppressed = suppressedCategories,
 		)

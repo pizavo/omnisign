@@ -318,7 +318,7 @@ class TimestampHashAlgorithmE2ETest : FunSpec({
 		digestsSentBy {
 			extendToBaselineT(config(HashAlgorithm.SHA256, expired))
 				.shouldBeLeft().shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
-				.text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldContain "expired on 2020-01-01"
+				.text shouldBe LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "SHA256", "2020-01-01")
 		}.shouldBeEmpty()
 	}
 

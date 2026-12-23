@@ -35,6 +35,7 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldExist
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -349,6 +350,8 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 
 		signatureAlgorithmOf(result) shouldBe SignatureAlgorithm.ED25519
 		result.shouldBeRight().rawWarnings shouldExist { "SHA512 expired" in it }
+		result.shouldBeRight().annotatedWarnings.map { it.summary } shouldContain
+				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "SHA512", "2020-01-01")
 	}
 
 	test("a hash the configuration dates out is refused under a FAIL level before any key is looked up") {
@@ -389,6 +392,8 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 
 		signatureAlgorithmOf(result) shouldBe SignatureAlgorithm.RSA_RIPEMD160
 		result.shouldBeRight().rawWarnings shouldExist { "RIPEMD160 expired" in it }
+		result.shouldBeRight().annotatedWarnings.map { it.summary } shouldContain
+				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
 	}
 
 	test("a hash the key's own algorithm cannot pair with is refused once the key is known") {

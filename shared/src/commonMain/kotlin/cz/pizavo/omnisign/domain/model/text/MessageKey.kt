@@ -173,10 +173,16 @@ enum class MessageKey {
 	SIGNING_TSA_REQUIRED,
 
 	/**
-	 * The hash algorithm's ETSI TS 119 312 expiration date has passed under a FAIL level (args: hash
+	 * The ETSI TS 119 312 expiration date of the signature's hash algorithm has passed (args: hash
 	 * algorithm, expiration date).
 	 */
 	SIGNING_ALGORITHM_EXPIRED,
+
+	/**
+	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:
+	 * hash algorithm, expiration date).
+	 */
+	TIMESTAMP_ALGORITHM_EXPIRED,
 
 	/** The timestamp server could not be reached (arg: its URL). */
 	TIMESTAMP_SERVER_UNREACHABLE,

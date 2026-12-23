@@ -116,16 +116,15 @@ class AlgorithmExpirationChecker {
 		?: algorithm.expirationDate
 	
 	/**
-	 * Return a human-readable expiration warning message for [algorithm], using the
-	 * effective expiration date from [config] if an override is present: the English of
-	 * [MessageKey.SIGNING_ALGORITHM_EXPIRED], the message of the error that refuses [algorithm] under
-	 * a FAIL level.
+	 * Return the warning that [algorithm] has expired, using the effective expiration date from
+	 * [config] if an override is present: [MessageKey.SIGNING_ALGORITHM_EXPIRED], the message of the
+	 * error that refuses [algorithm] under a FAIL level.
 	 */
-	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): String =
+	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): LocalizableText =
 		LocalizableText.of(
 			MessageKey.SIGNING_ALGORITHM_EXPIRED,
 			algorithm.name,
 			effectiveExpirationDate(algorithm, config).toString(),
-		).english()
+		)
 }
 

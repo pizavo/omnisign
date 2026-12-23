@@ -119,7 +119,7 @@ class DssArchivingRepository(
 				?: return ArchivingError.timestampServerRequired(parameters.targetLevel.name).left()
 			tsaUrl = tsConfig.url
 			tsaHashAlgorithm = tsConfig.hashAlgorithm
-			val hashWarnings = mutableListOf<String>()
+			val hashWarnings = mutableListOf<LocalizableText>()
 			timestampHashAlgorithmGuard.refusal(resolvedConfig, hashWarnings)?.let { return it.left() }
 
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
@@ -140,7 +140,7 @@ class DssArchivingRepository(
 					InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams,
 				)
 
-				val warnings = hashWarnings + tlWarnings + statusAlert.drain() + logSession.stop()
+				val warnings = tlWarnings + statusAlert.drain() + logSession.stop()
 
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
@@ -162,6 +162,7 @@ class DssArchivingRepository(
 					} else {
 						mapOf(DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusableRevocation)
 					},
+					ownWarnings = hashWarnings,
 				)
 
 				ArchivingResult(

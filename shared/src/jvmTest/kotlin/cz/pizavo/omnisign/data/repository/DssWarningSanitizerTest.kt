@@ -63,6 +63,27 @@ class DssWarningSanitizerTest : FunSpec({
 		result.raw.shouldContainExactly(raw)
 	}
 
+	test("a warning OmniSign words itself keeps its key, between the categories and the unmatched messages") {
+		val own = LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
+		val raw = listOf("Some completely unknown DSS message", "No revocation found for the certificate C-AAAA1111")
+
+		val result = sanitizer.sanitize(raw, ownWarnings = listOf(own))
+
+		result.annotatedSummaries.first().affectedIds shouldBe listOf("C-AAAA1111")
+		result.annotatedSummaries.map { it.summary }.drop(1)
+			.shouldContainExactly(own, LocalizableText.Literal("Some completely unknown DSS message"))
+		result.raw.shouldContainExactly(listOf(own.english()) + raw)
+	}
+
+	test("a warning OmniSign words itself is reported when DSS says nothing") {
+		val own = LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
+
+		val result = sanitizer.sanitize(emptyList(), ownWarnings = listOf(own))
+
+		result.annotatedSummaries.map { it.summary }.shouldContainExactly(own)
+		result.raw.shouldContainExactly(own.english())
+	}
+
 	test("REVOCATION_NOT_FOUND groups multiple certificates") {
 		val raw = listOf(
 			"No revocation found for the certificate C-AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555FFFF6666",

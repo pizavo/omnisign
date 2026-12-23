@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.domain.service
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.todayIn
@@ -27,11 +28,12 @@ class TimestampHashAlgorithmGuard(
 	 * timestamp server.
 	 *
 	 * An algorithm whose expiration date has passed under a WARN level is allowed, and a warning
-	 * saying so is added to [warnings].
+	 * saying so, [MessageKey.TIMESTAMP_ALGORITHM_EXPIRED] as in the refusal under a FAIL level, is
+	 * added to [warnings].
 	 */
 	fun refusal(
 		config: ResolvedConfig,
-		warnings: MutableList<String>,
+		warnings: MutableList<LocalizableText>,
 		today: LocalDate = Clock.System.todayIn(TimeZone.UTC),
 	): ConfigurationError.InvalidConfiguration? {
 		val hash = config.timestampServer?.hashAlgorithm ?: return null
@@ -42,17 +44,20 @@ class TimestampHashAlgorithmGuard(
 			)
 		}
 		val constraints = config.validation.algorithmConstraints
-		val expired = "Timestamp hash algorithm ${hash.name} expired on " +
-				"${algorithmExpirationChecker.effectiveExpirationDate(hash, constraints)} per ETSI TS 119 312"
+		val expired = LocalizableText.of(
+			MessageKey.TIMESTAMP_ALGORITHM_EXPIRED,
+			hash.name,
+			algorithmExpirationChecker.effectiveExpirationDate(hash, constraints).toString(),
+		)
 		return when (algorithmExpirationChecker.check(hash, constraints, today)) {
 			AlgorithmStatus.EXPIRED_FAIL -> ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal(expired),
-				details = "Timestamps made with it may fail validation. Choose another hash algorithm for the " +
-						"timestamp server, or lower the algorithm expiration level to WARN to override.",
+				expired,
+				details = "Choose another hash algorithm for the timestamp server, or lower the algorithm " +
+						"expiration level to WARN to override.",
 			)
 
 			AlgorithmStatus.EXPIRED_WARN -> {
-				warnings += "$expired. Timestamps made with it may fail validation."
+				warnings += expired
 				null
 			}
 

@@ -64,6 +64,7 @@ private val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_SIGNATURE_TOO_LARGE to Res.string.err_signing_signature_too_large,
 	MessageKey.SIGNING_TSA_REQUIRED to Res.string.err_signing_tsa_required,
 	MessageKey.SIGNING_ALGORITHM_EXPIRED to Res.string.err_signing_algorithm_expired,
+	MessageKey.TIMESTAMP_ALGORITHM_EXPIRED to Res.string.err_timestamp_algorithm_expired,
 	MessageKey.TIMESTAMP_SERVER_UNREACHABLE to Res.string.err_timestamp_server_unreachable,
 	MessageKey.TIMESTAMP_MALFORMED_RESPONSE to Res.string.err_timestamp_malformed_response,
 	MessageKey.TIMESTAMP_NO_TOKEN to Res.string.err_timestamp_no_token,
