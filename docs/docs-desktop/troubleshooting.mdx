@@ -104,6 +104,10 @@ proxy, or any other that OmniSign should use instead of the operating system's, 
 overrides the operating system's settings. When timestamps, revocation data or trusted lists fail
 only on such a network, check the proxy set there, or the one the operating system is set to use.
 
+When the error says that the proxy refused the username and password, enter the current password in
+[Settings → Network → Proxy](guides/settings.mdx#proxy). OmniSign does not send refused ones again for
+15 minutes, so that they do not lock your account, and sends a changed password at once.
+
 ## PKCS#11 tokens not detected
 
 When a smart card or USB token doesn't appear in the signing dialog's certificate dropdown,

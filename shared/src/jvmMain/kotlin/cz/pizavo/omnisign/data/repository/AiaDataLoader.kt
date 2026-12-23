@@ -60,6 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   resolver unless a test needs one that never asks DNS.
  * @param proxy The proxy the configuration sets, or `null` for the one the JVM's proxy selector
  *   names.
+ * @param loginGuard Withholds a login the proxy has refused, shared with the other loaders of the program.
  */
 class AiaDataLoader(
 	timeoutMillis: Int,
@@ -67,9 +68,11 @@ class AiaDataLoader(
 	maxResponseBytes: Int = MAX_RESPONSE_BYTES,
 	resolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
 	proxy: ProxyConfig? = null,
+	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
 ) : DataLoader {
 
-	private val http = BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver, proxy)
+	private val http =
+		BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver, proxy, loginGuard)
 
 	/**
 	 * Download [url] within the limits described on the class.
@@ -128,7 +131,8 @@ class AiaDataLoader(
 		private val maxResponseBytes: Int,
 		private val resolver: DnsResolver,
 		private val proxy: ProxyConfig?,
-	) : ProxyAuthDataLoader() {
+		loginGuard: ProxyLoginGuard,
+	) : ProxyAuthDataLoader(loginGuard = loginGuard, documentNamesServer = true) {
 
 		init {
 			timeoutConnection = timeoutMillis

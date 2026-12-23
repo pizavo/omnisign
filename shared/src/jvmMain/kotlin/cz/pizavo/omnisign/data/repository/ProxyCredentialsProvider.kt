@@ -6,20 +6,18 @@ import org.apache.hc.client5.http.auth.CredentialsProvider
 import org.apache.hc.core5.http.protocol.HttpContext
 
 /**
- * The credentials a [ProxyAuthDataLoader] hands HttpClient: those of [logins] for the proxy each
- * names, in the form the scheme the proxy asks for takes (see [ProxyLogin.credentialsFor]), and for
- * every other host those of [targets], the servers DSS logs in to itself, such as a timestamp
- * server.
+ * The credentials a [ProxyAuthDataLoader] hands HttpClient. The proxy on the request's route gets
+ * those of its [ProxyLoginAttempt], in the form the scheme it asks for takes, or none while its
+ * login is withheld. Every other host gets those of [targets], the servers DSS logs in to itself,
+ * such as a timestamp server.
  *
  * @property targets The credentials DSS keeps for the servers it requests from.
- * @property logins The logins of the proxies the loader may go through.
  */
-class ProxyCredentialsProvider(
-	private val targets: CredentialsProvider,
-	private val logins: List<ProxyLogin>,
-) : CredentialsProvider {
+class ProxyCredentialsProvider(private val targets: CredentialsProvider) : CredentialsProvider {
 
-	override fun getCredentials(authScope: AuthScope, context: HttpContext?): Credentials? =
-		logins.firstOrNull { it.matches(authScope.host, authScope.port) }?.credentialsFor(authScope.schemeName)
-			?: targets.getCredentials(authScope, context)
+	override fun getCredentials(authScope: AuthScope, context: HttpContext?): Credentials? {
+		val attempt = ProxyLoginAttempt.of(context)?.takeIf { it.login.matches(authScope.host, authScope.port) }
+			?: return targets.getCredentials(authScope, context)
+		return attempt.credentialsFor(authScope.schemeName)
+	}
 }

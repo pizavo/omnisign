@@ -70,7 +70,8 @@ private val logger = KotlinLogging.logger {}
  *
  * Every data loader it builds, and every one [TrustedSourceRegistry] builds, sends its requests
  * through the proxy the configuration sets (see [configureProxy]), or else through the one the
- * JVM's proxy selector names (see [applyProxy]).
+ * JVM's proxy selector names (see [applyProxy]). They share [TrustedSourceRegistry.proxyLoginGuard],
+ * so a login the proxy has refused to one of them is withheld from all.
  *
  * Managed by Koin so that [credentialStore] is injected once and the registry is
  * shared across all callers.
@@ -189,7 +190,10 @@ class DssServiceFactory(
 		val password = tsConfig.runtimePassword?.value
 			?: tsConfig.credentialKey?.let { key -> storedTsaPassword(key) }
 		
-		val dataLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.TIMESTAMP_QUERY).apply {
+		val dataLoader = ProxyAuthDataLoader(
+			ProxyAuthDataLoader.TIMESTAMP_QUERY,
+			loginGuard = trustedSources.proxyLoginGuard,
+		).apply {
 			applyTimeout(this, tsConfig.timeout)
 			applyProxy(this, currentProxy)
 			httpClientResponseHandler = TimestampReplyResponseHandler()
@@ -369,11 +373,14 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = ProxyAuthDataLoader().apply {
+		val crlLoader = ProxyAuthDataLoader(loginGuard = trustedSources.proxyLoginGuard).apply {
 			applyTimeout(this, config.crl.timeout)
 			applyProxy(this, proxy)
 		}
-		val ocspLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.OCSP_REQUEST).apply {
+		val ocspLoader = ProxyAuthDataLoader(
+			ProxyAuthDataLoader.OCSP_REQUEST,
+			loginGuard = trustedSources.proxyLoginGuard,
+		).apply {
 			applyTimeout(this, config.ocsp.timeout)
 			applyProxy(this, proxy)
 		}
@@ -450,11 +457,14 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = ProxyAuthDataLoader().apply {
+		val crlLoader = ProxyAuthDataLoader(loginGuard = trustedSources.proxyLoginGuard).apply {
 			applyTimeout(this, config.crl.timeout)
 			applyProxy(this, proxy)
 		}
-		val ocspLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.OCSP_REQUEST).apply {
+		val ocspLoader = ProxyAuthDataLoader(
+			ProxyAuthDataLoader.OCSP_REQUEST,
+			loginGuard = trustedSources.proxyLoginGuard,
+		).apply {
 			applyTimeout(this, config.ocsp.timeout)
 			applyProxy(this, proxy)
 		}
@@ -587,7 +597,14 @@ class DssServiceFactory(
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
 	private fun buildAiaSource(timeoutMillis: Int, proxy: ProxyConfig?): DefaultAIASource =
-		DefaultAIASource(AiaDataLoader(timeoutMillis, aiaFetchPolicy.allowPrivateAddresses, proxy = proxy)).apply {
+		DefaultAIASource(
+			AiaDataLoader(
+				timeoutMillis,
+				aiaFetchPolicy.allowPrivateAddresses,
+				proxy = proxy,
+				loginGuard = trustedSources.proxyLoginGuard,
+			)
+		).apply {
 			setAcceptedProtocols(listOf(Protocol.HTTP, Protocol.HTTPS))
 		}
 

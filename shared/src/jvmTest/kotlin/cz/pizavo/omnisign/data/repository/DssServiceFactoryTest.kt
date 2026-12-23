@@ -326,6 +326,11 @@ class DssServiceFactoryTest : FunSpec({
 		result.tlWarnings.shouldBeEmpty()
 	}
 
+	test("validation verifier fetches revocation data for trusted chains alone, whose addresses no document chooses") {
+		val result = factory.buildValidationCertificateVerifier(minimalConfig(checkRevocation = true))
+		result.verifier.isCheckRevocationForUntrustedChains shouldBe false
+	}
+
 	test("validation verifier reports only revocation coverage, leaving the report to say the rest") {
 		val result = factory.buildValidationCertificateVerifier(minimalConfig(checkRevocation = true))
 		result.verifier.alertOnUncoveredPOE shouldNotBe null

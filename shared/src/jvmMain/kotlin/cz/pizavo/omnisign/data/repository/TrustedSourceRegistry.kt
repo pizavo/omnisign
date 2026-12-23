@@ -70,12 +70,15 @@ private val logger = KotlinLogging.logger {}
  * @param euLotlLists Points a job of the EU LOTL's source at the lists it loads: the EU LOTL,
  *   verified against the bundled Official Journal certificates, and the lists it points to
  *   ([pointAtEuLotl]), unless a test needs lists of its own.
+ * @property proxyLoginGuard Withholds a login the proxy has refused, from the lists' downloads and, as
+ *   [DssServiceFactory] takes it from here, from every other loader.
  */
 class TrustedSourceRegistry(
 	private val signal: TrustedListRefreshSignal = TrustedListRefreshSignal(),
 	private val cacheDirectory: () -> File = { DssServiceFactory.tlCacheDir() },
 	private val fetchTimeoutMillis: Int = DssServiceFactory.TL_FETCH_TIMEOUT_MS,
 	private val euLotlLists: (TLValidationJob) -> Unit = ::pointAtEuLotl,
+	internal val proxyLoginGuard: ProxyLoginGuard = ProxyLoginGuard(),
 ) {
 
 	/**
@@ -690,7 +693,7 @@ class TrustedSourceRegistry(
 		return FileCacheDataLoader().apply {
 			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
-				ProxyAuthDataLoader().apply {
+				ProxyAuthDataLoader(loginGuard = proxyLoginGuard).apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
 					DssServiceFactory.applyProxy(this, proxy)
 					DssServiceFactory.configureTlTransportTrust(this)

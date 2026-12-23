@@ -159,6 +159,14 @@ scheme: when the proxy refuses that login, the request fails.
   account alone.
 - `Digest` and `Basic` take the username as written and the password.
 
+A username and password the proxy has refused are not sent again for 15 minutes, because repeated
+attempts can lock a Windows account. Online requests through the proxy fail with that reason
+meanwhile, and OmniSign logs a warning. A refused download of an issuer certificate over `http` does
+not count yet, as the server that a certificate names can send such a refusal itself: another request
+then tries them once more. A changed password is sent at once, so enter the new one here when yours
+has changed. When the password was right and only the account was locked, wait out the 15 minutes
+once it is unlocked, or restart OmniSign.
+
 Apache HttpClient, through which OmniSign goes online, has marked its `NTLM` and `Negotiate` support
 as deprecated since version 5.3 and no longer turns it on by itself. OmniSign turns it on; a later
 HttpClient may remove it.

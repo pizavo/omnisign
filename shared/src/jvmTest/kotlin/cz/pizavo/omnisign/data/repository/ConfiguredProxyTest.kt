@@ -16,6 +16,8 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -43,7 +45,8 @@ import kotlin.io.encoding.Base64
  * JVM's proxy properties name for every loader [DssServiceFactory] and [TrustedSourceRegistry] build,
  * for `http` and `https` URLs alike, that it is sent its credentials and never those of another proxy,
  * with one warning when none can be sent, and that the hosts it is bypassed for are reached directly.
- * A [FakeAuthProxy] that takes only `NTLM` checks that every loader logs in to it as a domain user.
+ * A [FakeAuthProxy] that takes only `NTLM` checks that every loader logs in to it as a domain user, and
+ * one that refuses a login that none sends it again.
  *
  * The JVM's properties name one [FakeHttpProxy], [systemProxy], and the configuration another,
  * [configuredProxy], which asks for a username and password, both on the loopback interface. The
@@ -335,7 +338,8 @@ class ConfiguredProxyTest : FunSpec({
 			val factory = newFactory(recording)
 			val imported = Json.decodeFromString(
 				HttpProxyConfig.serializer(),
-				"""{"host":"${otherProxy.host}","port":${otherProxy.port},"username":"$USERNAME","credentialKey":"$key"}""",
+				"""{"host":"${otherProxy.host}","port":${otherProxy.port},""" +
+						""""username":"$USERNAME","credentialKey":"$key"}""",
 			)
 
 			val warnings = warningsLoggedDuring {
@@ -351,6 +355,51 @@ class ConfiguredProxyTest : FunSpec({
 			warnings.single() shouldNotContain PASSWORD
 			warningsLoggedDuring { factory.configureProxy(imported) }.shouldBeEmpty()
 			warningsLoggedDuring { factory.configureProxy(imported.copy(username = null)) }.shouldBeEmpty()
+		}
+	}
+
+	test("a login the proxy refused to one loader is sent by none, until its password is changed") {
+		val offers = listOf("Basic realm=\"proxy\"")
+		FakeAuthProxy(offers, basicCredentials = "$USERNAME:$PASSWORD", body = BODY).use { proxy ->
+			val factory = newFactory()
+
+			/** The configuration with the login [password] and a trusted list of its own, [list]. */
+			fun loggingInWith(password: String, list: String) = config.copy(
+				proxy = HttpProxyConfig(proxy.host, proxy.port, USERNAME, runtimePassword = Sensitive(password)),
+				validation = config.validation.copy(
+					customTrustedLists = listOf(CustomTrustedListConfig(list, "$target/$list.xml", null)),
+				),
+			)
+
+			/** Send a request with every loader of the verifiers for [resolved] and of the timestamp source. */
+			fun requestEverything(resolved: ResolvedConfig) {
+				verifiers(factory, resolved).values.forEach { verifier ->
+					runCatching { verifier.crlSource.getRevocationToken(leaf, issuer) }
+					runCatching { verifier.ocspSource.getRevocationToken(leaf, issuer) }
+					runCatching { verifier.aiaSource.getCertificatesByAIA(leaf) }
+				}
+			}
+			val source = { factory.buildTspSource(TimestampServerConfig(url = "$target/tsa", timeout = TIMEOUT_MS)) }
+
+			requestEverything(loggingInWith("old", "refused-tl"))
+			val refusal = shouldThrow<DSSExternalResourceException> {
+				source().getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32))
+			}
+
+			proxy.schemesUsed shouldBe listOf("Basic")
+			proxy.requests.shouldBeEmpty()
+			refusal.message shouldContainText "refused the username and password of '$USERNAME'"
+
+			requestEverything(loggingInWith(PASSWORD, "accepted-tl"))
+			runCatching { source().getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32)) }
+
+			proxy.requests shouldContainAll listOf(
+				"GET $target/accepted-tl.xml HTTP/1.1",
+				"POST $target/ocsp HTTP/1.1",
+				"GET $target/ca.crl HTTP/1.1",
+				"GET $target/issuer.cer HTTP/1.1",
+				"POST $target/tsa HTTP/1.1",
+			)
 		}
 	}
 

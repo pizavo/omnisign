@@ -9,6 +9,7 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
@@ -27,18 +28,35 @@ import kotlin.io.encoding.Base64
  * - `Negotiate`: it records the token in [negotiateTokens] and lets the request through.
  * - `Basic`: it lets the request through when the credentials decode to [basicCredentials].
  *
- * A login it does not accept gets `403 Forbidden` and the connection closed, so a client never loops.
+ * A login in `NTLM` or `Negotiate` counts for the connection it came on, whose further requests need
+ * none. A login it does not accept gets a challenge for the schemes [refusalOffers] names, as from a real
+ * proxy, and the connection closed. A `CONNECT` it lets through gets [body] as well, so no tunnel ever
+ * opens. A request for a URL [redirects] names, or to [challengingHost], that it lets through is answered
+ * as if that server had sent the redirect or the same challenge and the proxy had passed it on.
  *
  * @property offers The schemes it names in its `Proxy-Authenticate` headers, in that order.
  * @property ntlmPassword The password an NTLM response must have been made from.
  * @property basicCredentials The `user:password` a `Basic` login must carry, or `null` to refuse every one.
+ *   A spec may change it, as when an account is unlocked.
  * @property body What it answers each request it lets through with.
+ * @property refusalOffers The schemes its answer to a login it does not accept names.
+ * @property challengingHost The host whose server answers every request with a `407` of its own, or `null`.
+ * @property closesAfterChallenge Whether it closes the connection after it has asked for a login, without
+ *   saying so in the answer, as some proxies do.
+ * @property redirects The URLs whose server redirects, and where to. A spec sets it later to name [port].
+ * @property onDroppedLogin What happens when the first login comes, which it then leaves unanswered and
+ *   closes the connection, or `null` to answer every login.
  */
 class FakeAuthProxy(
 	private val offers: List<String>,
 	private val ntlmPassword: String = "",
-	private val basicCredentials: String? = null,
+	@Volatile var basicCredentials: String? = null,
 	private val body: ByteArray = ByteArray(0),
+	private val refusalOffers: List<String> = offers,
+	private val challengingHost: String? = null,
+	private val closesAfterChallenge: Boolean = false,
+	@Volatile var redirects: Map<String, String> = emptyMap(),
+	private val onDroppedLogin: (() -> Unit)? = null,
 ) : AutoCloseable {
 
 	/** The user and domain a type 3 message named, and the connection it came on. */
@@ -46,11 +64,13 @@ class FakeAuthProxy(
 
 	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
 	private val connections = AtomicInteger()
+	private val hasDroppedLogin = AtomicBoolean()
 	private val schemes = CopyOnWriteArrayList<String>()
 	private val logins = CopyOnWriteArrayList<NtlmLogin>()
 	private val tokens = CopyOnWriteArrayList<ByteArray>()
 	private val types = CopyOnWriteArrayList<String>()
 	private val passed = CopyOnWriteArrayList<String>()
+	private val serverLogins = CopyOnWriteArrayList<String>()
 
 	/** The host the proxy listens on. */
 	val host: String = LOOPBACK
@@ -61,6 +81,10 @@ class FakeAuthProxy(
 	/** The scheme of each `Proxy-Authorization` header it received, in order. */
 	val schemesUsed: List<String>
 		get() = schemes.toList()
+
+	/** The `Authorization` headers it received, each meant for the server the request names. */
+	val authorizations: List<String>
+		get() = serverLogins.toList()
 
 	/** The logins of the NTLM type 3 messages it accepted. */
 	val ntlmLogins: List<NtlmLogin>
@@ -95,36 +119,53 @@ class FakeAuthProxy(
 			val input = it.getInputStream().buffered()
 			val output = it.getOutputStream()
 			var sent: ByteArray? = null
+			var isLoggedIn = false
 			while (true) {
 				val requestLine = readLine(input) ?: return
 				val headers = generateSequence { readLine(input)?.takeIf { line -> line.isNotEmpty() } }
 					.map { line -> line.substringBefore(':').trim().lowercase() to line.substringAfter(':').trim() }
 					.toMap()
 				headers["content-length"]?.toIntOrNull()?.let { length -> input.readNBytes(length) }
+				headers["authorization"]?.let { login -> serverLogins += login }
 				val authorization = headers["proxy-authorization"]
-				if (authorization == null) {
+				if (authorization == null && !isLoggedIn) {
 					challenge(output, offers)
+					if (closesAfterChallenge) return
 					continue
 				}
-				val scheme = authorization.substringBefore(' ')
-				val digest = scheme.equals("Digest", ignoreCase = true)
-				val credentials = if (digest) ByteArray(0) else Base64.decode(authorization.substringAfter(' ', ""))
-				schemes += scheme
-				val ntlm = scheme.equals("NTLM", ignoreCase = true)
-				if (ntlm && messageType(credentials) == 1) {
-					val nonce = ByteArray(8) { index -> (index * 31 + 7).toByte() }.also { sent = it }
-					challenge(output, listOf("NTLM ${Base64.encode(type2(nonce))}"))
-					continue
+				if (authorization != null) {
+					val scheme = authorization.substringBefore(' ')
+					val digest = scheme.equals("Digest", ignoreCase = true)
+					val credentials = if (digest) ByteArray(0) else Base64.decode(authorization.substringAfter(' ', ""))
+					schemes += scheme
+					if (onDroppedLogin != null && hasDroppedLogin.compareAndSet(false, true)) return onDroppedLogin()
+					val ntlm = scheme.equals("NTLM", ignoreCase = true)
+					if (ntlm && messageType(credentials) == 1) {
+						val nonce = ByteArray(8) { index -> (index * 31 + 7).toByte() }.also { sent = it }
+						challenge(output, listOf("NTLM ${Base64.encode(type2(nonce))}"))
+						continue
+					}
+					val negotiate = scheme.equals("Negotiate", ignoreCase = true)
+					val accepted = when {
+						ntlm -> sent?.let { nonce -> ntlmLogin(credentials, nonce, id) }?.also { logins += it } != null
+						negotiate -> true.also { tokens += credentials }
+						scheme.equals("Basic", ignoreCase = true) -> credentials.decodeToString() == basicCredentials
+						else -> false
+					}
+					if (!accepted) return challenge(output, refusalOffers)
+					isLoggedIn = ntlm || negotiate
 				}
-				val accepted = when {
-					ntlm -> sent?.let { nonce -> ntlmLogin(credentials, nonce, id) }?.also { logins += it } != null
-					scheme.equals("Negotiate", ignoreCase = true) -> true.also { tokens += credentials }
-					scheme.equals("Basic", ignoreCase = true) -> credentials.decodeToString() == basicCredentials
-					else -> false
-				}
-				if (!accepted) return refuse(output)
 				passed += requestLine
 				types += headers["content-type"].orEmpty()
+				val location = redirects[requestLine.split(' ')[1]]
+				if (location != null) {
+					redirect(output, location)
+					continue
+				}
+				if (challengingHost != null && challengingHost in requestLine) {
+					challenge(output, refusalOffers)
+					continue
+				}
 				output.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n".encodeToByteArray())
 				output.write(body)
 				output.flush()
@@ -132,17 +173,17 @@ class FakeAuthProxy(
 		}
 	}
 
+	/** Answer `302 Found` with a redirect to [location]. */
+	private fun redirect(output: OutputStream, location: String) {
+		output.write("HTTP/1.1 302 Found\r\nLocation: $location\r\nContent-Length: 0\r\n\r\n".encodeToByteArray())
+		output.flush()
+	}
+
 	/** Answer `407 Proxy Authentication Required` with one `Proxy-Authenticate` header for each of [values]. */
 	private fun challenge(output: OutputStream, values: List<String>) {
 		val headers = values.joinToString("") { value -> "Proxy-Authenticate: $value\r\n" }
 		val response = "HTTP/1.1 407 Proxy Authentication Required\r\n${headers}Content-Length: 0\r\n\r\n"
 		output.write(response.encodeToByteArray())
-		output.flush()
-	}
-
-	/** Answer `403 Forbidden` and close the connection. */
-	private fun refuse(output: OutputStream) {
-		output.write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encodeToByteArray())
 		output.flush()
 	}
 

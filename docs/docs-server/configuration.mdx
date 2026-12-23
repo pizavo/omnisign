@@ -354,6 +354,14 @@ through which the server goes online, has marked its `NTLM` and `Negotiate` supp
 since version 5.3 and no longer turns it on by itself; the server turns it on, and a later HttpClient
 may remove it.
 
+A username and password the proxy has refused are not sent again for 15 minutes, because repeated
+attempts can lock a Windows account. Requests through the proxy fail with that reason meanwhile, and
+the server logs a warning once. A refused download of an issuer certificate over `http` does not
+count yet, as the server that a certificate names can send such a refusal itself: another request
+then tries them once more. After the 15 minutes the server tries them again, so it recovers by itself
+when the account is unlocked. When the password has changed, set the new one in
+`OMNISIGN_PROXY_PASSWORD` and restart the server.
+
 ### `maxFileSize`
 
 Maximum upload size in bytes. Defaults to `104857600` (100 MB). The request that carries the file

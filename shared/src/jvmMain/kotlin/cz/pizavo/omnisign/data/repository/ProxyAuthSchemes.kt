@@ -1,14 +1,23 @@
 package cz.pizavo.omnisign.data.repository
 
+import org.apache.hc.client5.http.auth.AuthChallenge
 import org.apache.hc.client5.http.auth.AuthSchemeFactory
+import org.apache.hc.client5.http.auth.ChallengeType
 import org.apache.hc.client5.http.auth.StandardAuthScheme
+import org.apache.hc.client5.http.config.RequestConfig
+import org.apache.hc.client5.http.impl.auth.AuthChallengeParser
 import org.apache.hc.client5.http.impl.auth.BasicSchemeFactory
 import org.apache.hc.client5.http.impl.auth.BearerSchemeFactory
 import org.apache.hc.client5.http.impl.auth.DigestSchemeFactory
 import org.apache.hc.client5.http.impl.auth.NTLMSchemeFactory
 import org.apache.hc.client5.http.impl.auth.ScramSchemeFactory
+import org.apache.hc.client5.http.protocol.HttpClientContext
+import org.apache.hc.core5.http.HttpHeaders
+import org.apache.hc.core5.http.HttpResponse
+import org.apache.hc.core5.http.ParseException
 import org.apache.hc.core5.http.config.Lookup
 import org.apache.hc.core5.http.config.RegistryBuilder
+import org.apache.hc.core5.http.message.ParserCursor
 
 /**
  * The schemes a server's challenge, such as a timestamp server's, is answered in, in the order they
@@ -32,6 +41,37 @@ val SERVER_AUTH_SCHEMES: List<String> = listOf(
  * refuses the Kerberos ticket would never be sent the login.
  */
 fun proxyAuthSchemes(login: ProxyLogin?): List<String> = login?.schemes().orEmpty() + StandardAuthScheme.SPNEGO
+
+/** Have the challenges of the proxy in the rest of the request answered in [schemes], in that order. */
+fun HttpClientContext.answerProxyIn(schemes: List<String>) {
+	requestConfig = RequestConfig.copy(requestConfigOrDefault).setProxyPreferredAuthSchemes(schemes).build()
+}
+
+/**
+ * Whether this `407` goes on with a login that was sent in the scheme named [scheme], instead of
+ * refusing it: for `NTLM` it carries the challenge the next message answers, and for `Digest` it says
+ * that only the nonce was out of date.
+ */
+@Suppress("DEPRECATION")
+fun HttpResponse.continuesProxyLogin(scheme: String): Boolean {
+	val challenge = getHeaders(HttpHeaders.PROXY_AUTHENTICATE)
+		.flatMap { proxyChallenges(it.value.orEmpty()) }
+		.firstOrNull { it.schemeName.equals(scheme, ignoreCase = true) }
+		?: return false
+	return when {
+		scheme.equals(StandardAuthScheme.NTLM, ignoreCase = true) -> !challenge.value.isNullOrEmpty()
+		scheme.equals(StandardAuthScheme.DIGEST, ignoreCase = true) ->
+			challenge.params.orEmpty().any { it.name.equals("stale", true) && it.value.equals("true", true) }
+		else -> false
+	}
+}
+
+/** The challenges the `Proxy-Authenticate` header [value] holds, or none when it cannot be read. */
+private fun proxyChallenges(value: String): List<AuthChallenge> = try {
+	AuthChallengeParser.INSTANCE.parse(ChallengeType.PROXY, value, ParserCursor(0, value.length))
+} catch (_: ParseException) {
+	emptyList()
+}
 
 /**
  * The authentication schemes a [ProxyAuthDataLoader]'s client knows: the four HttpClient enables

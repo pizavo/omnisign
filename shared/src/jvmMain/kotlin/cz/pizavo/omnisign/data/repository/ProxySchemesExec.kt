@@ -2,13 +2,13 @@ package cz.pizavo.omnisign.data.repository
 
 import org.apache.hc.client5.http.classic.ExecChain
 import org.apache.hc.client5.http.classic.ExecChainHandler
-import org.apache.hc.client5.http.config.RequestConfig
 import org.apache.hc.core5.http.ClassicHttpRequest
 import org.apache.hc.core5.http.ClassicHttpResponse
 
 /**
  * The step of a request that sets the schemes a proxy's challenge is answered in: those the login
- * of the proxy on the request's route takes, or a proxy without one gets ([proxyAuthSchemes]).
+ * of the proxy on the request's route takes ([ProxyLoginAttempt.schemes]), or a proxy without one gets
+ * ([proxyAuthSchemes]).
  *
  * Where no proxy can have asked, it sets none. HttpClient answers a `407` whoever sends it, also one
  * from a server it reached directly or through a tunnel, and then fails with an exception no caller
@@ -19,27 +19,20 @@ import org.apache.hc.core5.http.ClassicHttpResponse
  * server is up and only that server answers. A request sent again on a new connection passes both
  * again.
  *
- * @property logins The logins of the proxies the loader may go through.
  * @property tunnelUp Whether the step runs once a route's tunnel is up.
  */
-class ProxySchemesExec(
-	private val logins: List<ProxyLogin>,
-	private val tunnelUp: Boolean,
-) : ExecChainHandler {
+class ProxySchemesExec(private val tunnelUp: Boolean) : ExecChainHandler {
 
 	override fun execute(
 		request: ClassicHttpRequest,
 		scope: ExecChain.Scope,
 		chain: ExecChain,
 	): ClassicHttpResponse {
-		val asking = scope.route.proxyHost?.takeUnless { tunnelUp && scope.route.isTunnelled }
-		val schemes = asking?.let { proxy ->
-			proxyAuthSchemes(logins.firstOrNull { it.matches(proxy.hostName, proxy.port) })
-		}
 		val context = scope.clientContext
-		context.requestConfig = RequestConfig.copy(context.requestConfigOrDefault)
-			.setProxyPreferredAuthSchemes(schemes.orEmpty())
-			.build()
+		val proxyAnswers = scope.route.proxyHost != null && !(tunnelUp && scope.route.isTunnelled)
+		context.answerProxyIn(
+			if (proxyAnswers) ProxyLoginAttempt.of(context)?.schemes() ?: proxyAuthSchemes(null) else emptyList()
+		)
 		return chain.proceed(request, scope)
 	}
 }

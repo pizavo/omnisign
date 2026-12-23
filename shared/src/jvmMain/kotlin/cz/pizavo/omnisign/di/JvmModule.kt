@@ -125,7 +125,8 @@ val jvmRepositoryModule = module {
 	single<ConfigRepository> { FileConfigRepository() }
 	single<TrustStore> { FileTrustStore() }
 	singleOf(::TrustedListRefreshSignal)
-	single { TrustedSourceRegistry(get()) }
+	single { ProxyLoginGuard() }
+	single { TrustedSourceRegistry(get(), proxyLoginGuard = get()) }
 	single { AiaFetchPolicy(allowPrivateAddresses = true) }
 	single { DssServiceFactory(get(), get(), get()) }
 	singleOf(::TrustedListRefreshScheduler)

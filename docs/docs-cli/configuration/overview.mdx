@@ -389,6 +389,14 @@ well. A username there without a password, as in `http://jdoe@proxy.example.com:
 empty one, and in `Basic` only: in the other two, an empty password would be a failed logon, and
 enough of those lock a Windows account.
 
+For the same reason, OmniSign stops sending a username and password once the proxy has refused them,
+however many requests the command makes. The other requests through the proxy fail with that reason,
+and a warning says so. A refused download of an issuer certificate over `http` does not count yet, as
+the server that a certificate names can send such a refusal itself: another request then tries them
+once more. A `renew` that runs for longer than 15 minutes sends them again after each 15 minutes, and
+the next command you run sends them at once. After the password has changed, enter the new one first,
+with `config set --proxy-password -` or in the environment variable.
+
 Apache HttpClient, through which OmniSign goes online, has marked its `NTLM` and `Negotiate` support
 as deprecated since version 5.3 and no longer turns it on by itself. OmniSign turns it on; a later
 HttpClient may remove it.

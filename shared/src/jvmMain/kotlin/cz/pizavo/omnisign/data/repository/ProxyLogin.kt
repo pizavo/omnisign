@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import org.apache.hc.client5.http.auth.Credentials
 import org.apache.hc.client5.http.auth.NTCredentials
@@ -35,6 +36,12 @@ data class ProxyLogin(
 	 */
 	fun schemes(): List<String> =
 		if (password.value.isEmpty()) listOf(StandardAuthScheme.BASIC) else PASSWORD_SCHEMES
+
+	/** Whether this login is sent in the scheme named [scheme], in any case ([schemes]). */
+	fun isSentIn(scheme: String?): Boolean = schemes().any { it.equals(scheme, ignoreCase = true) }
+
+	/** The proxy's address as people write it ([HttpProxyConfig.hostAndPort]). */
+	fun hostAndPort(): String = HttpProxyConfig(host, port).hostAndPort()
 
 	/**
 	 * Whether this is the login of the proxy at [proxyHost], in any case, and [proxyPort]. An internationalized

@@ -20,7 +20,13 @@ import java.net.ProxySelector
  *
  * The servers the loader requests from, such as a timestamp server, get the credentials DSS keeps
  * for them, in the schemes DSS uses ([SERVER_AUTH_SCHEMES]). None of them can ask for `Negotiate`,
- * `NTLM` or a proxy's login, not even with a `407` that only a proxy should send ([ProxySchemesExec]).
+ * `NTLM` or a proxy's login, not even with a `407` that only a proxy should send, except where a proxy
+ * passes such an answer on over `http`, which looks like the proxy's own ([ProxySchemesExec]).
+ *
+ * A message that carries the proxy's login leaves only with the permission of the [loginGuard]
+ * ([ProxyLoginRequestExecutor]). A login the proxy has refused is withheld from the requests that
+ * follow, which then fail with a [ProxyLoginRefusedException] unless the proxy lets them through
+ * without it ([ProxyLoginExec], [ProxyLoginGuard]).
  *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
@@ -32,11 +38,17 @@ import java.net.ProxySelector
  * @property proxySelector The selector that names the proxy of each request when the configuration
  *   sets none: the JVM's default selector as it stands when the client is built, or a fake in specs,
  *   which must never change the default.
+ * @property loginGuard Withholds a login the proxy has refused. Every loader of the program gets the same
+ *   one from [DssServiceFactory] and [TrustedSourceRegistry].
+ * @property documentNamesServer Whether the URLs the loader requests come from a document, so that a
+ *   `407` over `http` may be the answer of a server its author chose ([ProxyLoginGuard.doubted]).
  */
 open class ProxyAuthDataLoader(
 	contentType: String? = null,
 	private val kerberos: ProxyKerberos = ProxyKerberos(),
 	internal val proxySelector: () -> ProxySelector? = ProxySelector::getDefault,
+	private val loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
+	private val documentNamesServer: Boolean = false,
 ) : CommonsDataLoader(contentType) {
 
 	init {
@@ -45,16 +57,21 @@ open class ProxyAuthDataLoader(
 
 	override fun getHttpClientBuilder(url: String): HttpClientBuilder {
 		val selector = proxySelector()
-		val logins = proxyLogins(selector)
 		return super.getHttpClientBuilder(url)
 			.setProxySelector(selector)
 			.setDefaultAuthSchemeRegistry(proxyAuthSchemeRegistry(kerberos))
-			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider, logins))
+			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))
+			.setRequestExecutor(ProxyLoginRequestExecutor())
 			.addExecInterceptorBefore(
-				ChainElement.CONNECT.name, "proxy-schemes", ProxySchemesExec(logins, tunnelUp = false)
+				ChainElement.RETRY.name,
+				"proxy-login",
+				ProxyLoginExec(proxyLogins(selector), loginGuard, documentNamesServer),
 			)
 			.addExecInterceptorBefore(
-				ChainElement.MAIN_TRANSPORT.name, "tunnel-schemes", ProxySchemesExec(logins, tunnelUp = true)
+				ChainElement.CONNECT.name, "proxy-schemes", ProxySchemesExec(tunnelUp = false)
+			)
+			.addExecInterceptorBefore(
+				ChainElement.MAIN_TRANSPORT.name, "tunnel-schemes", ProxySchemesExec(tunnelUp = true)
 			)
 	}
 
