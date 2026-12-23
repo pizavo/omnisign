@@ -429,6 +429,7 @@ private fun AlgorithmSection(
             TriStateToggle(
                 state = state.signatureTimestampOverride,
                 onStateChange = { value -> if (!readOnly) onFieldChange { it.copy(signatureTimestampOverride = value) } },
+                enabled = !readOnly,
             )
         }
     }
@@ -461,6 +462,7 @@ private fun AlgorithmSection(
                     }
                 }
             },
+            enabled = !readOnly,
         )
     }
 
