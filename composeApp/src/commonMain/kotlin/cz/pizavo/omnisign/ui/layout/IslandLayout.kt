@@ -800,7 +800,7 @@ fun IslandLayout(
 						IslandSidePanel(
 							visible = activeRightPanel != null,
 							title = rightPanelTitle,
-							contentKey = activeRightPanel,
+							contentKey = activeRightPanel to isEditingProfile,
 							onClose = {
 								if (isEditingProfile) profileViewModel?.cancelEdit()
 								activeRightPanel = null

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -60,9 +61,10 @@ import kotlin.time.Duration.Companion.days
 
 /**
  * UI tests for the tool panels of [IslandLayout]: a panel opens at its top when the user switches to it from another
- * one on the same side that was scrolled down, the Profiles panel is titled as an edit of the profile while it shows
- * the form of one, which the desktop app lets the user change, and the document area reaches the left edge when the
- * server does not permit validation, whose panel is the only one on that side.
+ * one on the same side that was scrolled down, and so does the form of a profile chosen at the end of the list; the
+ * Profiles panel is titled as an edit of the profile while it shows the form of one, which the desktop app lets the
+ * user change; and the document area reaches the left edge when the server does not permit validation, whose panel is
+ * the only one on that side.
  *
  * Koin holds only what the panels under test need, over a mocked configuration, trust store and list of the operations
  * a server permits, so every other Koin-backed view model is absent and nothing reaches a token, a keychain or a
@@ -195,6 +197,26 @@ class IslandLayoutPanelsTest : FunSpec({
 
 				onNodeWithText(certificatesHint).assertIsDisplayed()
 				onNodeWithText("CN=Authority 40").assertIsNotDisplayed()
+			}
+		} finally {
+			stopKoin()
+		}
+	}
+
+	test("the form of a profile opens at its top after the list of profiles was scrolled down") {
+		val profilesIcon = getString(Res.string.sidepanel_profiles_cd)
+		val editButton = getString(Res.string.profiles_edit_profile)
+		val names = (10..49).map { "Profile $it" }
+		startPanelsKoin(profiles = names, subjects = emptyList())
+		try {
+			runComposeUiTest {
+				showShell()
+				onNodeWithContentDescription(profilesIcon).performClick()
+				waitForText(names.last())
+				onAllNodesWithContentDescription(editButton).onLast().performScrollTo().performClick()
+
+				waitForText("Edit Profile")
+				onNodeWithText(names.last()).assertIsDisplayed()
 			}
 		} finally {
 			stopKoin()
