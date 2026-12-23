@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.domain.service
 
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -10,6 +11,9 @@ import kotlinx.coroutines.flow.StateFlow
  * `DssTokenService` is the only implementation, which `jvmRepositoryModule` binds for the desktop app,
  * the CLI and the server alike. The web app binds none, as the server opens the tokens it signs with,
  * so code that the web app runs too has to take a `TokenService?`.
+ *
+ * Every password and PIN goes in and comes out as a [Sensitive], which the implementation unwraps only
+ * for the library that opens the token with it.
  *
  * The defaults of [getDiagnosticSnapshot], [rescanTokens] and [listCertificatesNoLogin] suit an
  * implementation that finds no PKCS#11 tokens. `DssTokenService` overrides all three.
@@ -81,7 +85,7 @@ interface TokenService {
      */
     suspend fun loadCertificates(
         tokenInfo: TokenInfo,
-        password: String?
+        password: Sensitive<String>?
     ): OperationResult<List<CertificateEntry>>
 
     /**
@@ -95,7 +99,7 @@ interface TokenService {
      */
     suspend fun loadCertificatesSilent(
         tokenInfo: TokenInfo,
-        password: String?
+        password: Sensitive<String>?
     ): OperationResult<List<CertificateEntry>>
 
     /**
@@ -144,9 +148,9 @@ interface TokenService {
      * prompt, as the login asks for the PIN on that pad.
      *
      * @param tokenInfo Token that requires a PIN
-     * @return Entered PIN string, an empty one for a token with its own PIN pad, or null if cancelled
+     * @return Entered PIN, an empty one for a token with its own PIN pad, or null if cancelled
      */
-    suspend fun requestPin(tokenInfo: TokenInfo): String?
+    suspend fun requestPin(tokenInfo: TokenInfo): Sensitive<String>?
 
     /**
      * Get a signing token for the specified certificate.
@@ -157,7 +161,7 @@ interface TokenService {
      */
     suspend fun getSigningToken(
         certificateEntry: CertificateEntry,
-        password: String
+        password: Sensitive<String>
     ): OperationResult<SigningToken>
 
     /**
@@ -175,7 +179,7 @@ interface TokenService {
      */
     suspend fun openSigningToken(
         tokenInfo: TokenInfo,
-        password: String
+        password: Sensitive<String>
     ): OperationResult<SigningToken>
 
     /**
@@ -185,5 +189,5 @@ interface TokenService {
      * @param title Dialog title.
      * @return Entered password, or null if cancelled.
      */
-    suspend fun requestPassword(prompt: String, title: String): String?
+    suspend fun requestPassword(prompt: String, title: String): Sensitive<String>?
 }

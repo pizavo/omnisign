@@ -106,10 +106,10 @@ Three places select behaviour by injecting an implementation rather than branchi
 | `ConfigSerializer` | `JsonConfigSerializer`, `YamlConfigSerializer`, `XmlConfigSerializer` | `ConfigSerializerRegistry`, keyed on `ConfigFormat` (callers get there via `ConfigFormat.fromExtension()`) |
 | `StatusAlert` | `LogOnStatusAlert` (DSS), `CollectingStatusAlert` (ours) | `alertFactory` on the verifier builders |
 
-`PasswordCallback` is the platform boundary of the whole application. The server's implementation
-returning `null` unconditionally is a **Null Object**: it satisfies the interface so nothing needs a
-special case, and an operation that would require a PIN fails cleanly instead of hanging on a prompt
-nobody can answer.
+`PasswordCallback` is the platform boundary of the whole application, and its answer is a
+`Sensitive<String>`, or `null` when there is none. The server's implementation returning `null`
+unconditionally is a **Null Object**: it satisfies the interface so nothing needs a special case, and
+an operation that would require a PIN fails cleanly instead of hanging on a prompt nobody can answer.
 
 ### Adapter
 
@@ -133,8 +133,10 @@ any result — it would just make every validation pay for a multi-megabyte down
 ### Value Object
 
 `Sensitive<T>` wraps credentials. Its `toString()` returns `***`, and its serializer throws on both
-`serialize` and `deserialize`. See [Coding conventions](conventions.mdx#wrap-credentials-in-sensitivet)
-for why it is a `data class` rather than a value class.
+`serialize` and `deserialize`. Two that hold the same text are equal, so a refused PIN is told from a
+new one, and a mock matches on a password, without unwrapping either. See
+[Coding conventions](conventions.mdx#wrap-credentials-in-sensitivet) for who unwraps it, and for why it
+is a `data class` rather than a value class.
 
 ## Where a Kotlin idiom replaces a pattern
 

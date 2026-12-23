@@ -484,13 +484,13 @@ class DssSigningRepository(
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun <T> loginWithStoredPin(
 		token: TokenInfo,
-		pin: String,
+		pin: Sensitive<String>,
 		refusalIn: (T) -> Throwable? = { null },
 		login: suspend () -> T,
 	): T? {
 		val slot = StoredPinSlot(token.id, token.pkcs11SlotId)
 		return storedPinLocks.computeIfAbsent(slot) { Mutex() }.withLock {
-			if (refusedStoredPins[slot]?.value == pin) return@withLock null
+			if (refusedStoredPins[slot] == pin) return@withLock null
 			val result = try {
 				login()
 			} catch (e: Exception) {
@@ -517,8 +517,8 @@ class DssSigningRepository(
 	 * A JVM [Error] the token then failed to close with, which [refusal] holds as a suppressed exception,
 	 * is therefore logged here, with its stack trace.
 	 */
-	private fun refuseStoredPin(token: TokenInfo, slot: StoredPinSlot, pin: String, refusal: Throwable) {
-		refusedStoredPins[slot] = Sensitive(pin)
+	private fun refuseStoredPin(token: TokenInfo, slot: StoredPinSlot, pin: Sensitive<String>, refusal: Throwable) {
+		refusedStoredPins[slot] = pin
 		logger.warn {
 			"Token '${token.name}'${slot.slotId?.let { " (slot $it)" } ?: ""} refused the PIN stored " +
 				"for it in the keychain under service '$TOKEN_CREDENTIAL_SERVICE', account '${token.id}'. " +
@@ -532,8 +532,8 @@ class DssSigningRepository(
 	/**
 	 * Whether any slot of [token] has refused [pin], the PIN stored for [token].
 	 */
-	private fun hasRefusedStoredPin(token: TokenInfo, pin: String): Boolean =
-		refusedStoredPins.any { (slot, refused) -> slot.tokenId == token.id && refused.value == pin }
+	private fun hasRefusedStoredPin(token: TokenInfo, pin: Sensitive<String>): Boolean =
+		refusedStoredPins.any { (slot, refused) -> slot.tokenId == token.id && refused == pin }
 
 	@Suppress("TooGenericExceptionCaught")
 	override suspend fun unlockToken(tokenId: String): OperationResult<List<AvailableCertificateInfo>> {
@@ -578,7 +578,7 @@ class DssSigningRepository(
 		return try {
 			val file = File(keystoreFile)
 			if (!file.exists()) return SigningError.fileNotFound(file.path).left()
-			keystoreCertificates(file, keystorePassword?.value ?: "")
+			keystoreCertificates(file, keystorePassword ?: Sensitive(""))
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -595,7 +595,7 @@ class DssSigningRepository(
 	 */
 	private suspend fun keystoreCertificates(
 		file: File,
-		password: String,
+		password: Sensitive<String>,
 	): OperationResult<List<AvailableCertificateInfo>> {
 		val token = keystoreTokenInfo(file)
 		return tokenService.loadCertificatesSilent(token, password).map { it.toAvailableCertificateInfoList(token) }
@@ -738,7 +738,7 @@ class DssSigningRepository(
 				null
 			}
 
-			tryResolveFromToken(tokenInfo, storedPin ?: "", parameters, passwordIsStored = storedPin != null)
+			tryResolveFromToken(tokenInfo, storedPin ?: Sensitive(""), parameters, passwordIsStored = storedPin != null)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 			if (storedPin != null && hasRefusedStoredPin(tokenInfo, storedPin)) deferredPinTokens.add(tokenInfo)
@@ -783,7 +783,7 @@ class DssSigningRepository(
 	 */
 	private suspend fun tryResolveFromToken(
 		tokenInfo: TokenInfo,
-		password: String,
+		password: Sensitive<String>,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
@@ -832,7 +832,7 @@ class DssSigningRepository(
 	 */
 	private suspend fun resolveKeyFromSlot(
 		tokenInfo: TokenInfo,
-		password: String,
+		password: Sensitive<String>,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
@@ -885,7 +885,7 @@ class DssSigningRepository(
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun openAndSelectKey(
 		tokenInfo: TokenInfo,
-		password: String,
+		password: Sensitive<String>,
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey?> {
 		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
@@ -961,8 +961,8 @@ class DssSigningRepository(
 		if (!file.exists()) return SigningError.fileNotFound(file.path).left()
 		val fileToken = keystoreTokenInfo(file)
 
-		val provided = parameters.keystorePassword?.value
-		var password = provided ?: ""
+		val provided = parameters.keystorePassword
+		var password = provided ?: Sensitive("")
 		var loaded = tokenService.loadCertificatesSilent(fileToken, password)
 		if (loaded.isLeft() && provided == null) {
 			password = tokenService.requestPassword(

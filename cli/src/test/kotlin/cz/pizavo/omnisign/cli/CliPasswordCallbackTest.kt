@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.cli
 
 import com.github.ajalt.mordant.terminal.Terminal
 import com.github.ajalt.mordant.terminal.TerminalRecorder
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -64,7 +65,8 @@ class CliPasswordCallbackTest : FunSpec({
 
 	test("the prompt goes to stderr and nothing to stdout") {
 		val recorder = TerminalRecorder()
-		callback(recorder, "1234\n".byteInputStream()).requestPassword("Enter PIN for Card", "PIN") shouldBe "1234"
+		callback(recorder, "1234\n".byteInputStream()).requestPassword("Enter PIN for Card", "PIN") shouldBe
+			"1234".sensitive()
 		recorder.stderr() shouldBe "Enter PIN for Card: "
 		recorder.stdout() shouldBe ""
 	}
@@ -76,12 +78,12 @@ class CliPasswordCallbackTest : FunSpec({
 
 	test("each prompt reads one line, without its line break, and leaves the next line for the next prompt") {
 		val callback = callback(TerminalRecorder(), "1234\r\nabcd\n".byteInputStream())
-		callback.requestPassword("PIN", "PIN") shouldBe "1234"
-		callback.requestPassword("PIN", "PIN") shouldBe "abcd"
+		callback.requestPassword("PIN", "PIN") shouldBe "1234".sensitive()
+		callback.requestPassword("PIN", "PIN") shouldBe "abcd".sensitive()
 	}
 
 	test("a last line without a line break is read as well") {
-		callback(TerminalRecorder(), "1234".byteInputStream()).requestPassword("PIN", "PIN") shouldBe "1234"
+		callback(TerminalRecorder(), "1234".byteInputStream()).requestPassword("PIN", "PIN") shouldBe "1234".sensitive()
 	}
 
 	test("where the JDK provides a console, it shows the prompt and reads the answer, whose characters are wiped") {
@@ -95,7 +97,7 @@ class CliPasswordCallbackTest : FunSpec({
 			chars
 		}
 		val callback = callback(recorder, input, readConsolePassword = console, echo = recordingEcho(events))
-		callback.requestPassword("Password", "Password") shouldBe "s3cret"
+		callback.requestPassword("Password", "Password") shouldBe "s3cret".sensitive()
 		prompts shouldContainExactly listOf("Password: ")
 		chars.concatToString() shouldBe "      "
 		input.read() shouldBe 'w'.code
@@ -112,7 +114,7 @@ class CliPasswordCallbackTest : FunSpec({
 		val recorder = TerminalRecorder()
 		val events = mutableListOf<String>()
 		val callback = callback(recorder, recordingInput("123\n", events), echo = recordingEcho(events))
-		callback.requestPassword("Enter PIN for Card", "PIN") shouldBe "123"
+		callback.requestPassword("Enter PIN for Card", "PIN") shouldBe "123".sensitive()
 		events shouldContainExactly listOf("off", "read", "read", "read", "read", "on")
 		recorder.stderr() shouldBe "Enter PIN for Card: \n"
 		recorder.stdout() shouldBe ""
@@ -137,7 +139,7 @@ class CliPasswordCallbackTest : FunSpec({
 		val input = ("Řeřicha".toByteArray(ibm852) + "\r\n".toByteArray(ibm852)).inputStream()
 		val echo = recordingEcho(mutableListOf())
 		val callback = callback(TerminalRecorder(), input, echo = echo, terminalCharset = ibm852)
-		callback.requestPassword("Password", "Password") shouldBe "Řeřicha"
+		callback.requestPassword("Password", "Password") shouldBe "Řeřicha".sensitive()
 	}
 
 	test("made for the CLI's terminal, it reads the stdin of the process, a plain stream here, as a line").config(
@@ -147,7 +149,8 @@ class CliPasswordCallbackTest : FunSpec({
 		System.setIn("1234\n".byteInputStream())
 		try {
 			val recorder = TerminalRecorder()
-			CliPasswordCallback(Terminal(terminalInterface = recorder)).requestPassword("PIN", "PIN") shouldBe "1234"
+			CliPasswordCallback(Terminal(terminalInterface = recorder)).requestPassword("PIN", "PIN") shouldBe
+				"1234".sensitive()
 			recorder.stderr() shouldBe "PIN: "
 		} finally {
 			System.setIn(stdin)
@@ -157,7 +160,7 @@ class CliPasswordCallbackTest : FunSpec({
 	test("input that is not a terminal is decoded in the default charset, not the terminal's") {
 		val input = "Řeřicha\n".toByteArray(Charset.defaultCharset()).inputStream()
 		val callback = callback(TerminalRecorder(), input, terminalCharset = ibm852)
-		callback.requestPassword("Password", "Password") shouldBe "Řeřicha"
+		callback.requestPassword("Password", "Password") shouldBe "Řeřicha".sensitive()
 	}
 
 	test("a terminal's charset is the one that stdin.encoding names, or the default charset where it is unsupported") {

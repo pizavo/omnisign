@@ -585,7 +585,9 @@ class SettingsViewModelTest : FunSpec({
             vm.save()
             advanceUntilIdle()
 
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
         }
     }
 
@@ -712,7 +714,9 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe false
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
             vm.state.value.timestampUsername shouldBe "user2"
             vm.state.value.timestampPassword shouldBe Sensitive("secret123")
             vm.hasChanges.value shouldBe true
@@ -827,7 +831,9 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             successCalled shouldBe false
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
             vm.state.value.timestampPassword shouldBe Sensitive("secret456")
             vm.state.value.hasStoredPassword shouldBe true
             vm.hasChanges.value shouldBe true
@@ -931,7 +937,9 @@ class SettingsViewModelTest : FunSpec({
             keyringDispatcher.scheduler.advanceUntilIdle()
             advanceUntilIdle()
 
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
             coVerify { configRepository.saveConfig(any()) }
         }
     }
@@ -946,7 +954,7 @@ class SettingsViewModelTest : FunSpec({
                 ),
             )
             coEvery { configRepository.loadConfig() } returns AppConfig(global = globalWithCreds).right()
-            every { credentialStore.getPassword("omnisign-tsa", "admin") } returns "stored-secret"
+            every { credentialStore.getPassword("omnisign-tsa", "admin") } returns Sensitive("stored-secret")
             val keyringDispatcher = StandardTestDispatcher(TestCoroutineScheduler())
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = keyringDispatcher)
@@ -1092,7 +1100,9 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             verify(exactly = 1) { credentialStore.setPassword(any(), any(), any()) }
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
             stored.global.timestampServer?.username shouldBe "user2"
             stored.global.timestampServer?.credentialKey shouldBe user1Key
         }
@@ -1115,7 +1125,8 @@ class SettingsViewModelTest : FunSpec({
                 stored = firstArg()
                 Unit.right()
             }
-            every { credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } returns "secret123"
+            every { credentialStore.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } returns
+                Sensitive("secret123")
 
             val vm = SettingsViewModel(
                 getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
@@ -1274,7 +1285,9 @@ class SettingsViewModelTest : FunSpec({
             advanceUntilIdle()
 
             vm.state.value.error.shouldBeNull()
-            verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, "secret123") }
+            verify {
+                credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, user1Key, Sensitive("secret123"))
+            }
             val onDisk = FileConfigRepository(configFile, testDispatcher).loadConfig().shouldBeRight()
             onDisk.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
             onDisk.global.timestampServer?.credentialKey shouldBe user1Key
@@ -1345,7 +1358,7 @@ class SettingsViewModelTest : FunSpec({
                 ),
             )
             coEvery { configRepository.loadConfig() } returns AppConfig(global = globalWithCreds).right()
-            every { credentialStore.getPassword("omnisign-tsa", "admin") } returns "stored-pw"
+            every { credentialStore.getPassword("omnisign-tsa", "admin") } returns Sensitive("stored-pw")
 
             val vm = SettingsViewModel(getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher)
             vm.load()

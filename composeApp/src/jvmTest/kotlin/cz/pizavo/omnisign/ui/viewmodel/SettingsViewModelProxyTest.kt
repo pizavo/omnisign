@@ -89,7 +89,8 @@ class SettingsViewModelProxyTest : FunSpec({
 	test("a load shows the configured proxy and whether its password is stored") {
 		runTest(testDispatcher) {
 			configure(GlobalConfig(proxy = configured))
-			every { credentialStore.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, storedKey) } returns "s3cret"
+			every { credentialStore.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, storedKey) } returns
+				Sensitive("s3cret")
 			val vm = newViewModel()
 
 			vm.load()
@@ -113,7 +114,7 @@ class SettingsViewModelProxyTest : FunSpec({
 
 	test("a load says no password is stored for a proxy without a credential key, nor without a proxy") {
 		runTest(testDispatcher) {
-			every { credentialStore.getPassword(any(), any()) } returns "s3cret"
+			every { credentialStore.getPassword(any(), any()) } returns Sensitive("s3cret")
 
 			listOf(GlobalConfig(proxy = configured.copy(credentialKey = null)), GlobalConfig()).forEach { global ->
 				configure(global)
@@ -129,7 +130,7 @@ class SettingsViewModelProxyTest : FunSpec({
 
 	test("a load says no password is stored for a proxy that names another proxy's, and a save drops its key") {
 		runTest(testDispatcher) {
-			every { credentialStore.getPassword(any(), any()) } returns "s3cret"
+			every { credentialStore.getPassword(any(), any()) } returns Sensitive("s3cret")
 			configure(GlobalConfig(proxy = configured.copy(host = "other.example")))
 			val vm = newViewModel()
 
@@ -171,7 +172,7 @@ class SettingsViewModelProxyTest : FunSpec({
 			vm.save(onSuccess = { closed = true })
 			advanceUntilIdle()
 
-			verify { credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, storedKey, "s3cret") }
+			verify { credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, storedKey, Sensitive("s3cret")) }
 			saved.single().global.proxy shouldBe configured.copy(bypassHosts = listOf("localhost"))
 			vm.state.value.proxy.password shouldBe Sensitive("")
 			vm.state.value.proxy.hasStoredPassword shouldBe true

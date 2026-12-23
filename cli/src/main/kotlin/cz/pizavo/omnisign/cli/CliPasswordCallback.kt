@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.cli
 
 import com.github.ajalt.mordant.terminal.Terminal
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -54,8 +56,8 @@ class CliPasswordCallback internal constructor(
 	 * @param title Ignored for CLI; present for interface compatibility.
 	 * @return The entered value, or `null` if the user cancelled (empty input or EOF).
 	 */
-	override fun requestPassword(prompt: String, title: String): String? =
-		readAnswer("$prompt: ")?.takeIf { it.isNotEmpty() }
+	override fun requestPassword(prompt: String, title: String): Sensitive<String>? =
+		readAnswer("$prompt: ")?.takeIf { it.isNotEmpty() }?.sensitive()
 
 	/**
 	 * Show [prompt] and read one line of input: through the console where there is one, with echo off where stdin is

@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 
 /**
@@ -30,11 +32,11 @@ fun resolvePasswordOption(
 	passwordCallback: PasswordCallback,
 	prompt: String = "Timestamp server password",
 	title: String = "Timestamp Password",
-): String? {
+): Sensitive<String>? {
 	if (rawValue == null) return null
 	if (rawValue == PASSWORD_PROMPT_SENTINEL) {
 		return passwordCallback.requestPassword(prompt, title)
 	}
-	return rawValue
+	return rawValue.sensitive()
 }
 

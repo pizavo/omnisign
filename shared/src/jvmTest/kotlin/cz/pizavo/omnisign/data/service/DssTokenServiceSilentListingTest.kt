@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.model.DSSException
@@ -41,7 +42,7 @@ class DssTokenServiceSilentListingTest : FunSpec({
 	test("a token listed without prompting is closed once its keys are read") {
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
 
-		service(token).loadCertificatesSilent(card, "1234").shouldBeRight().shouldBeEmpty()
+		service(token).loadCertificatesSilent(card, "1234".sensitive()).shouldBeRight().shouldBeEmpty()
 
 		verify(exactly = 1) { token.close() }
 	}
@@ -51,7 +52,8 @@ class DssTokenServiceSilentListingTest : FunSpec({
 			every { keys } throws DSSException("Bad password for PKCS11")
 		}
 
-		service(token).loadCertificatesSilent(card, "0000").shouldBeLeft().details shouldBe "Bad password for PKCS11"
+		service(token).loadCertificatesSilent(card, "0000".sensitive()).shouldBeLeft().details shouldBe
+			"Bad password for PKCS11"
 
 		verify(exactly = 1) { token.close() }
 	}
@@ -62,7 +64,7 @@ class DssTokenServiceSilentListingTest : FunSpec({
 			every { close() } throws IllegalStateException("The provider could not be removed")
 		}
 
-		val error = service(token).loadCertificatesSilent(card, "0000").shouldBeLeft()
+		val error = service(token).loadCertificatesSilent(card, "0000".sensitive()).shouldBeLeft()
 
 		error.details shouldBe "Bad password for PKCS11"
 		error.cause?.suppressed?.map { it.message } shouldBe listOf("The provider could not be removed")
@@ -82,7 +84,7 @@ class DssTokenServiceSilentListingTest : FunSpec({
 			},
 		)
 
-		service.loadCertificatesSilent(card, "1234").shouldBeRight()
+		service.loadCertificatesSilent(card, "1234".sensitive()).shouldBeRight()
 
 		verify(exactly = 1) { listing.close() }
 		verify(exactly = 1) { kept.close() }
@@ -104,7 +106,7 @@ class DssTokenServiceSilentListingTest : FunSpec({
 			},
 		)
 
-		shouldThrow<NoClassDefFoundError> { service.loadCertificatesSilent(card, "1234") }
+		shouldThrow<NoClassDefFoundError> { service.loadCertificatesSilent(card, "1234".sensitive()) }
 
 		verify(exactly = 1) { listing.close() }
 		verify(exactly = 1) { kept.close() }
@@ -118,7 +120,8 @@ class DssTokenServiceSilentListingTest : FunSpec({
 		}
 		val keystore = card.copy(id = "file-SILENT", type = TokenType.FILE, path = null)
 
-		DssTokenService(mockk<PasswordCallback>(), sessionCache = cache).loadCertificatesSilent(keystore, "1234")
+		DssTokenService(mockk<PasswordCallback>(), sessionCache = cache)
+			.loadCertificatesSilent(keystore, "1234".sensitive())
 
 		verify(exactly = 0) { kept.close() }
 		cache.get("file-SILENT")?.token shouldBe kept

@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
@@ -313,7 +314,7 @@ class ProfileEditTest : FunSpec({
 
 		val updated = editProfile("--timestamp-url", "https://tsa.example.com/tsr", "--timestamp-password", "s3cret")
 
-		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret".sensitive()) }
 		updated.timestampServer?.credentialKey shouldBe key
 	}
 

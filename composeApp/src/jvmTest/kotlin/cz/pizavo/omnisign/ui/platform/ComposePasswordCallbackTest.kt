@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
@@ -32,12 +34,12 @@ class ComposePasswordCallbackTest : FunSpec({
 
 		callback.request.value shouldBeSameInstanceAs firstRequest
 		callback.complete(firstRequest, "1111")
-		withTimeout(5_000) { first.await() } shouldBe "1111"
+		withTimeout(5_000) { first.await() } shouldBe "1111".sensitive()
 
 		val secondRequest = callback.nextRequest(after = firstRequest)
 		secondRequest.prompt shouldBe "PIN of card B"
 		callback.complete(secondRequest, "2222")
-		withTimeout(5_000) { second.await() } shouldBe "2222"
+		withTimeout(5_000) { second.await() } shouldBe "2222".sensitive()
 		callback.request.value.shouldBeNull()
 	}
 
@@ -46,7 +48,7 @@ class ComposePasswordCallbackTest : FunSpec({
 		val first = callback.askOnThread("PIN of card A", "Card A")
 		val firstRequest = callback.nextRequest(after = null)
 		callback.complete(firstRequest, "1111")
-		withTimeout(5_000) { first.await() } shouldBe "1111"
+		withTimeout(5_000) { first.await() } shouldBe "1111".sensitive()
 
 		val second = callback.askOnThread("PIN of card B", "Card B")
 		val secondRequest = callback.nextRequest(after = firstRequest)
@@ -70,7 +72,7 @@ class ComposePasswordCallbackTest : FunSpec({
 
 		secondRequest shouldNotBe firstRequest
 		callback.complete(secondRequest, "1111")
-		withTimeout(5_000) { second.await() } shouldBe "1111"
+		withTimeout(5_000) { second.await() } shouldBe "1111".sensitive()
 	}
 })
 
@@ -78,8 +80,11 @@ class ComposePasswordCallbackTest : FunSpec({
  * Asks for a password on a daemon thread of its own, as the signing layer asks from a thread the callback blocks,
  * and gives the answer once that thread has it.
  */
-private fun ComposePasswordCallback.askOnThread(prompt: String, title: String): CompletableDeferred<String?> {
-	val answer = CompletableDeferred<String?>()
+private fun ComposePasswordCallback.askOnThread(
+	prompt: String,
+	title: String,
+): CompletableDeferred<Sensitive<String>?> {
+	val answer = CompletableDeferred<Sensitive<String>?>()
 	thread(isDaemon = true) { answer.complete(requestPassword(prompt, title)) }
 	return answer
 }

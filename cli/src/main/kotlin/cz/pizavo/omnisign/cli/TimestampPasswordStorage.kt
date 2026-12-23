@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 
 /**
@@ -32,7 +33,7 @@ fun CliktCommand.storeTimestampPassword(
 	credentialStore: CredentialStore,
 	url: String,
 	username: String,
-	password: String,
+	password: Sensitive<String>,
 ): String {
 	requireTimestampServerUrl(url)
 	val key = TimestampServerConfig.credentialKeyFor(url, username)

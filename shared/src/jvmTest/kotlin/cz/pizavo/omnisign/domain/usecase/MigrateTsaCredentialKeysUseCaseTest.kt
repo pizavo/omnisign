@@ -12,6 +12,8 @@ import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -99,13 +101,13 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		private val store: CredentialStore = mockk {
 			every { isPersistent } answers { persistent }
 			every { getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any()) } answers {
-				secondArg<String>().takeIf { it !in unreadableKeys }?.let { entries[it] }
+				secondArg<String>().takeIf { it !in unreadableKeys }?.let { entries[it]?.sensitive() }
 			}
 			every { setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, any(), any()) } answers {
 				if (refusesPasswords || secondArg<String>() in refusedKeys) {
 					ConfigurationError.passwordStoreFailed("The keyring is locked").left()
 				} else {
-					entries[secondArg()] = thirdArg()
+					entries[secondArg()] = thirdArg<Sensitive<String>>().value
 					Unit.right()
 				}
 			}

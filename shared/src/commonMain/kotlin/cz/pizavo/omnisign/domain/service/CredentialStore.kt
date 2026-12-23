@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.service
 
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 
 /**
  * Abstraction over a platform-native secure credential store (OS keychain).
@@ -12,6 +13,9 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
  *
  * All operations are keyed by a `service` name and an `account` identifier so
  * that multiple credentials for the same service can be stored independently.
+ *
+ * A password crosses this port as a [Sensitive]. An implementation unwraps it only to hand its text,
+ * unchanged, to the keychain, and wraps the text it reads back.
  */
 interface CredentialStore {
     /**
@@ -39,7 +43,7 @@ interface CredentialStore {
      *   [ConfigurationError.SaveFailed][cz.pizavo.omnisign.domain.model.error.ConfigurationError.SaveFailed]
      *   saying why it could not, such as a keychain that stays locked or refuses the write.
      */
-    fun setPassword(service: String, account: String, password: String): OperationResult<Unit>
+    fun setPassword(service: String, account: String, password: Sensitive<String>): OperationResult<Unit>
 
     /**
      * Retrieve a previously stored password.
@@ -48,7 +52,7 @@ interface CredentialStore {
      * @param account Account / username.
      * @return The stored password, or `null` if no entry exists.
      */
-    fun getPassword(service: String, account: String): String?
+    fun getPassword(service: String, account: String): Sensitive<String>?
 
     /**
      * Remove a stored password entry.

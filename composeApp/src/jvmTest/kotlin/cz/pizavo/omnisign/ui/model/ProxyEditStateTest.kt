@@ -6,6 +6,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
 
 /**
  * Unit tests for [ProxyEditState]: how the proxy fields of the settings dialog read the configured
@@ -44,6 +45,10 @@ class ProxyEditStateTest : FunSpec({
 			loaded = configured,
 			bypassHosts = "localhost, *.intra.example",
 		)
+	}
+
+	test("toString hides the proxy's password") {
+		loaded.copy(password = Sensitive("s3cret")).toString() shouldNotContain "s3cret"
 	}
 
 	test("a save with the section off writes no proxy and refuses none of its fields") {

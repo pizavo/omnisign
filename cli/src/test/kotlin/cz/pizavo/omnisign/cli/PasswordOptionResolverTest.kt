@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
@@ -24,14 +25,14 @@ class PasswordOptionResolverTest : FunSpec({
 	}
 
 	test("literal value is returned as-is without prompting") {
-		resolvePasswordOption("s3cret", callback) shouldBe "s3cret"
+		resolvePasswordOption("s3cret", callback) shouldBe "s3cret".sensitive()
 		verify(exactly = 0) { callback.requestPassword(any(), any()) }
 	}
 
 	test("sentinel '-' triggers interactive prompt and returns result") {
-		every { callback.requestPassword(any(), any()) } returns "prompted-pw"
+		every { callback.requestPassword(any(), any()) } returns "prompted-pw".sensitive()
 
-		resolvePasswordOption("-", callback) shouldBe "prompted-pw"
+		resolvePasswordOption("-", callback) shouldBe "prompted-pw".sensitive()
 		verify(exactly = 1) { callback.requestPassword("Timestamp server password", "Timestamp Password") }
 	}
 
@@ -42,9 +43,9 @@ class PasswordOptionResolverTest : FunSpec({
 	}
 
 	test("custom prompt text is forwarded to callback") {
-		every { callback.requestPassword(any(), any()) } returns "pw"
+		every { callback.requestPassword(any(), any()) } returns "pw".sensitive()
 
-		resolvePasswordOption("-", callback, prompt = "Custom prompt") shouldBe "pw"
+		resolvePasswordOption("-", callback, prompt = "Custom prompt") shouldBe "pw".sensitive()
 		verify { callback.requestPassword("Custom prompt", "Timestamp Password") }
 	}
 

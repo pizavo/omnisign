@@ -116,7 +116,7 @@ fun main(args: Array<String>) {
 					"error in ServerSecrets.resolveFromEnv (env var should already be required)."
 		}
 		val privateKeyPassword = secrets.tlsPrivateKeyPassword ?: keystorePassword
-		val keyStore = loadKeyStore(tlsCfg.keystorePath, keystorePassword.value)
+		val keyStore = loadKeyStore(tlsCfg.keystorePath, keystorePassword)
 
 		logger.info {
 			"TLS on ${serverConfig.listen.host}:${tlsCfg.port} (${tlsCfg.enabledProtocols.joinToString("/")}, " +
@@ -562,13 +562,13 @@ private val SESSION_STORE_PRUNE_INTERVAL = 1.hours
  * @param password Keystore password.
  * @return Loaded [KeyStore].
  */
-private fun loadKeyStore(path: String, password: String): KeyStore {
+internal fun loadKeyStore(path: String, password: Sensitive<String>): KeyStore {
 	val file = File(path)
 	require(file.isFile) { "Keystore file not found: $path" }
 
 	val type = if (path.endsWith(".p12") || path.endsWith(".pfx")) "PKCS12" else "JKS"
 	val keyStore = KeyStore.getInstance(type)
-	file.inputStream().use { keyStore.load(it, password.toCharArray()) }
+	file.inputStream().use { keyStore.load(it, password.value.toCharArray()) }
 	return keyStore
 }
 

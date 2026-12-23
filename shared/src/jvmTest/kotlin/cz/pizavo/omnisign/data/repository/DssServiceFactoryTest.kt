@@ -148,7 +148,7 @@ class DssServiceFactoryTest : FunSpec({
 	}
 	
 	test("buildTspSource sends the runtime password and leaves the one in the credential store alone") {
-		val store: CredentialStore = mockk { every { getPassword(any(), any()) } returns "stored" }
+		val store: CredentialStore = mockk { every { getPassword(any(), any()) } returns Sensitive("stored") }
 		val config = TimestampServerConfig(
 			url = loginTsaUrl,
 			username = "user",
@@ -162,7 +162,9 @@ class DssServiceFactoryTest : FunSpec({
 	}
 	
 	test("buildTspSource sends the password saved under the credential key when there is no runtime password") {
-		val store: CredentialStore = mockk { every { getPassword("omnisign-tsa", "mykey") } returns "stored-pw" }
+		val store: CredentialStore = mockk {
+			every { getPassword("omnisign-tsa", "mykey") } returns Sensitive("stored-pw")
+		}
 		val config = TimestampServerConfig(url = loginTsaUrl, username = "user", credentialKey = "mykey")
 		
 		loginsSentBy(config, store) shouldBe listOf(null, basicLogin("stored-pw"))
@@ -194,7 +196,7 @@ class DssServiceFactoryTest : FunSpec({
 	
 	test("buildTspSource does not warn when the saved TSA password is found") {
 		val store: CredentialStore = mockk {
-			every { getPassword("omnisign-tsa", "tsa-user") } returns "stored-pw"
+			every { getPassword("omnisign-tsa", "tsa-user") } returns Sensitive("stored-pw")
 		}
 		
 		val warnings = warningsLoggedDuring {

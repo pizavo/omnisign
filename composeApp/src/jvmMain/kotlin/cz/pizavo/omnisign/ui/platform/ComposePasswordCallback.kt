@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,14 +50,14 @@ class ComposePasswordCallback : PasswordCallback, PasswordDialogController {
 	 * @param title Dialog title text.
 	 * @return The entered password, or `null` if the user canceled.
 	 */
-	override fun requestPassword(prompt: String, title: String): String? = runBlocking {
+	override fun requestPassword(prompt: String, title: String): Sensitive<String>? = runBlocking {
 		prompts.withLock {
 			val shown = PasswordDialogRequest(prompt = prompt, title = title)
 			val answer = CompletableDeferred<String?>()
 			pending = shown to answer
 			_request.value = shown
 			try {
-				answer.await()
+				answer.await()?.sensitive()
 			} finally {
 				pending = null
 				_request.value = null

@@ -82,7 +82,7 @@ class ConfiguredProxyTest : FunSpec({
 	val store = mockk<CredentialStore> {
 		every { isPersistent } returns true
 		every { getPassword(any(), any()) } returns null
-		every { getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key) } returns PASSWORD
+		every { getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key) } returns Sensitive(PASSWORD)
 	}
 
 	/** A factory over [credentials] that allows internal issuers and caches the trusted lists in its own directory. */
@@ -333,7 +333,7 @@ class ConfiguredProxyTest : FunSpec({
 		FakeHttpProxy(body = BODY, credentials = "$USERNAME:$PASSWORD").use { otherProxy ->
 			val recording = mockk<CredentialStore> {
 				every { isPersistent } returns true
-				every { getPassword(any(), any()) } returns PASSWORD
+				every { getPassword(any(), any()) } returns Sensitive(PASSWORD)
 			}
 			val factory = newFactory(recording)
 			val imported = Json.decodeFromString(

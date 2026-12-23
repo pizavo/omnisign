@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.cli
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileFacts
 import cz.pizavo.omnisign.data.secret.SecretFileReader
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -52,7 +53,7 @@ class SecretOptionResolverTest : FunSpec({
 
 	beforeTest {
 		clearMocks(callback)
-		every { callback.requestPassword("Test password", any()) } returns "prompted"
+		every { callback.requestPassword("Test password", any()) } returns "prompted".sensitive()
 	}
 
 	test("takes the value given on the command line") {

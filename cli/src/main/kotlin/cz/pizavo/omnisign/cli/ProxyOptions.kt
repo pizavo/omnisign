@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.platform.PasswordCallback
 
@@ -218,7 +219,7 @@ class ProxyOptions : OptionGroup(
 		proxyHost: String,
 		proxyPort: Int,
 		user: String,
-		password: String,
+		password: Sensitive<String>,
 	): String {
 		val key = HttpProxyConfig.credentialKeyFor(proxyHost, proxyPort, user)
 		credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->

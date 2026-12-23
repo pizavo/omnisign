@@ -25,7 +25,6 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.CertificateTrustTier
 import cz.pizavo.omnisign.domain.model.value.formatDate
-import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
@@ -134,7 +133,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 			"Enter password for keystore ${file.fileName}",
 			"Keystore Password",
 		) ?: return SigningError.passwordEntryCancelled().left()
-		return listKeystoreCertificates(path, prompted.sensitive()).map { CertificateDiscoveryResult(it) }
+		return listKeystoreCertificates(path, prompted).map { CertificateDiscoveryResult(it) }
 	}
 
 	/**

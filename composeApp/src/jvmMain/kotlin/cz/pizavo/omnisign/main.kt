@@ -25,6 +25,7 @@ import cz.pizavo.omnisign.data.service.SelfExecutableResolver
 import cz.pizavo.omnisign.data.service.TrustedListRefreshScheduler
 import cz.pizavo.omnisign.di.appModule
 import cz.pizavo.omnisign.di.jvmRepositoryModule
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.RenewBatchUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -396,7 +397,7 @@ private fun runHeadlessRenewal() {
 			org.koin.dsl.module {
 				single<PasswordCallback> {
 					object : PasswordCallback {
-						override fun requestPassword(prompt: String, title: String): String? = null
+						override fun requestPassword(prompt: String, title: String): Sensitive<String>? = null
 					}
 				}
 			},

@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -35,7 +36,9 @@ class DssTokenServiceRequestPinTest : FunSpec({
 	)
 
 	/** A PIN dialog that answers [pin] to every request. */
-	fun dialog(pin: String?) = mockk<PasswordCallback> { every { requestPassword(any(), any()) } returns pin }
+	fun dialog(pin: String?) = mockk<PasswordCallback> {
+		every { requestPassword(any(), any()) } returns pin?.sensitive()
+	}
 
 	/** A token service that asks for PINs through [callback] and whose configuration registers [libraries]. */
 	fun service(callback: PasswordCallback, vararg libraries: CustomPkcs11Library): DssTokenService {
@@ -55,7 +58,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		val callback = dialog("1234")
 
 		service(callback, CustomPkcs11Library("Pad", "/lib/pinpad.so", protectedAuthenticationPath = true))
-			.requestPin(card) shouldBe ""
+			.requestPin(card) shouldBe "".sensitive()
 
 		verify(exactly = 0) { callback.requestPassword(any(), any()) }
 	}
@@ -67,7 +70,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		val callback = dialog("1234")
 
 		service(callback, CustomPkcs11Library("Pad", registered, protectedAuthenticationPath = true))
-			.requestPin(card.copy(path = library.absolutePath)) shouldBe ""
+			.requestPin(card.copy(path = library.absolutePath)) shouldBe "".sensitive()
 
 		verify(exactly = 0) { callback.requestPassword(any(), any()) }
 	}
@@ -75,7 +78,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 	test("a token whose library has no PIN pad of its own is asked for its PIN through the dialog") {
 		val callback = dialog("1234")
 
-		service(callback, CustomPkcs11Library("Card", "/lib/pinpad.so")).requestPin(card) shouldBe "1234"
+		service(callback, CustomPkcs11Library("Card", "/lib/pinpad.so")).requestPin(card) shouldBe "1234".sensitive()
 
 		verify(exactly = 1) { callback.requestPassword("Enter PIN for Card", "PKCS#11 PIN Required") }
 	}
@@ -84,7 +87,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		val callback = dialog("1234")
 
 		service(callback, CustomPkcs11Library("Other", "/lib/other.so", protectedAuthenticationPath = true))
-			.requestPin(card) shouldBe "1234"
+			.requestPin(card) shouldBe "1234".sensitive()
 
 		verify(exactly = 1) { callback.requestPassword(any(), any()) }
 	}
@@ -94,7 +97,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		val keystore = card.copy(id = "file-PAD", type = TokenType.FILE)
 
 		service(callback, CustomPkcs11Library("Pad", "/lib/pinpad.so", protectedAuthenticationPath = true))
-			.requestPin(keystore) shouldBe "1234"
+			.requestPin(keystore) shouldBe "1234".sensitive()
 
 		verify(exactly = 1) { callback.requestPassword(any(), any()) }
 	}
@@ -103,7 +106,7 @@ class DssTokenServiceRequestPinTest : FunSpec({
 		val callback = dialog("1234")
 
 		service(callback, CustomPkcs11Library("Pad", "/lib/pinpad.so", protectedAuthenticationPath = true))
-			.requestPin(card.copy(path = null)) shouldBe "1234"
+			.requestPin(card.copy(path = null)) shouldBe "1234".sensitive()
 
 		verify(exactly = 1) { callback.requestPassword(any(), any()) }
 	}

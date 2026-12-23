@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -162,7 +163,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "") } returns signingTokenFor(certEntry).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(certEntry).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("input3.pdf").readBytes(),
@@ -188,7 +189,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "") } returns SigningError.TokenAccessError(
+		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns SigningError.TokenAccessError(
 			text = LocalizableText.Literal("PIN incorrect")
 		).left()
 
@@ -212,8 +213,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
 		coEvery { credentialStore.getPassword(any(), "pin-file") } returns null
-		coEvery { tokenService.requestPin(tokenInfo) } returns "1234"
-		coEvery { tokenService.openSigningToken(tokenInfo, "1234") } returns refusal.left()
+		coEvery { tokenService.requestPin(tokenInfo) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(tokenInfo, "1234".sensitive()) } returns refusal.left()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("input-pin.pdf").readBytes(),
@@ -257,8 +258,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { credentialStore.getPassword(any(), cardA.id) } returns null
 		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
 		coEvery { tokenService.requestPin(cardA) } returns null
-		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns tokenOfB.right()
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns tokenOfB.right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("skip-cancelled.pdf").readBytes(),
@@ -267,7 +268,7 @@ class DssSigningRepositoryTest : FunSpec({
 		)
 
 		repository.signDocument(params).shouldBeLeft() shouldNotBe SigningError.pinEntryCancelled(cardA.name)
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("signDocument passes over a token that failed to open and takes the key on the next token") {
@@ -282,10 +283,10 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
 		coEvery { credentialStore.getPassword(any(), cardA.id) } returns null
 		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
-		coEvery { tokenService.requestPin(cardA) } returns "pin-a"
-		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardA, "pin-a") } returns refusal.left()
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns tokenOfB.right()
+		coEvery { tokenService.requestPin(cardA) } returns "pin-a".sensitive()
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardA, "pin-a".sensitive()) } returns refusal.left()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns tokenOfB.right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("next-card.pdf").readBytes(),
@@ -307,8 +308,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(emptyToken, foreignToken).right()
 		coEvery { tokenService.probeTokenPresent(emptyToken) } returns true
 		coEvery { tokenService.probeTokenPresent(foreignToken) } returns true
-		coEvery { tokenService.openSigningToken(emptyToken, "") } returns emptySigningToken.right()
-		coEvery { tokenService.openSigningToken(foreignToken, "") } returns
+		coEvery { tokenService.openSigningToken(emptyToken, "".sensitive()) } returns emptySigningToken.right()
+		coEvery { tokenService.openSigningToken(foreignToken, "".sensitive()) } returns
 			mockk<SigningToken> { every { getDssToken() } returns Any() }.right()
 
 		val params = SigningParameters(
@@ -413,7 +414,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.loadCertificatesSilent(tokenInfo, "") } returns listOf(certEntry).right()
+		coEvery { tokenService.loadCertificatesSilent(tokenInfo, "".sensitive()) } returns listOf(certEntry).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("input5.pdf").readBytes(),
@@ -596,7 +597,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(qscd) } returns true
 		coEvery { tokenService.probeTokenPresent(winStore) } returns true
 		coEvery { credentialStore.getPassword(any(), "qscd-1") } returns null
-		coEvery { tokenService.openSigningToken(winStore, "") } returns signingTokenFor(winCert).right()
+		coEvery { tokenService.openSigningToken(winStore, "".sensitive()) } returns signingTokenFor(winCert).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("pin-skip-input.pdf").readBytes(),
@@ -625,8 +626,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(card) } returns true
-		coEvery { credentialStore.getPassword(any(), "pkcs11-XYZ") } returns "1234"
-		coEvery { tokenService.openSigningToken(slotBToken, "1234") } returns signingTokenFor(cert).right()
+		coEvery { credentialStore.getPassword(any(), "pkcs11-XYZ") } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(slotBToken, "1234".sensitive()) } returns signingTokenFor(cert).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("slot-input.pdf").readBytes(),
@@ -638,8 +639,8 @@ class DssSigningRepositoryTest : FunSpec({
 
 		repository.signDocument(params)
 
-		io.mockk.coVerify { tokenService.openSigningToken(slotBToken, "1234") }
-		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(card, "1234") }
+		io.mockk.coVerify { tokenService.openSigningToken(slotBToken, "1234".sensitive()) }
+		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(card, "1234".sensitive()) }
 	}
 
 	test("signDocument falls back to the all-slots probe to find an alias in a non-pinned slot") {
@@ -662,10 +663,11 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(card) } returns true
-		coEvery { credentialStore.getPassword(any(), "pkcs11-FALLBACK") } returns "1234"
-		coEvery { tokenService.openSigningToken(card, "1234") } returns signingTokenFor(slotACert).right()
+		coEvery { credentialStore.getPassword(any(), "pkcs11-FALLBACK") } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns signingTokenFor(slotACert).right()
 		coEvery { tokenService.listCertificatesNoLogin(card) } returns listOf(slotACert, slotBCert).right()
-		coEvery { tokenService.openSigningToken(slotBToken, "1234") } returns signingTokenFor(slotBCert).right()
+		coEvery { tokenService.openSigningToken(slotBToken, "1234".sensitive()) } returns
+			signingTokenFor(slotBCert).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("fallback-input.pdf").readBytes(),
@@ -676,9 +678,9 @@ class DssSigningRepositoryTest : FunSpec({
 
 		repository.signDocument(params)
 
-		io.mockk.coVerify { tokenService.openSigningToken(card, "1234") }
+		io.mockk.coVerify { tokenService.openSigningToken(card, "1234".sensitive()) }
 		io.mockk.coVerify { tokenService.listCertificatesNoLogin(card) }
-		io.mockk.coVerify { tokenService.openSigningToken(slotBToken, "1234") }
+		io.mockk.coVerify { tokenService.openSigningToken(slotBToken, "1234".sensitive()) }
 	}
 
 	test("signDocument returns the error the alias's token failed to open with when no other slot holds the alias") {
@@ -692,8 +694,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(card) } returns true
 		coEvery { credentialStore.getPassword(any(), card.id) } returns null
-		coEvery { tokenService.requestPin(card) } returns "1234"
-		coEvery { tokenService.openSigningToken(card, "1234") } returns refusal.left()
+		coEvery { tokenService.requestPin(card) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns refusal.left()
 		coEvery { tokenService.listCertificatesNoLogin(card) } returns emptyList<CertificateEntry>().right()
 
 		val params = SigningParameters(
@@ -718,8 +720,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(card) } returns true
-		coEvery { credentialStore.getPassword(any(), card.id) } returns "1234"
-		coEvery { tokenService.openSigningToken(card, "1234") } returns signingTokenFor().right()
+		coEvery { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns signingTokenFor().right()
 		coEvery { tokenService.listCertificatesNoLogin(card) } returns listOf(listed).right()
 
 		val params = SigningParameters(
@@ -743,9 +745,10 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
 		coEvery { credentialStore.getPassword(any(), cardA.id) } returns null
 		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
-		coEvery { tokenService.requestPin(cardA) } returns "pin-a"
-		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns signingTokenFor(certificate).right()
+		coEvery { tokenService.requestPin(cardA) } returns "pin-a".sensitive()
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("other-card-prompt.pdf").readBytes(),
@@ -759,7 +762,7 @@ class DssSigningRepositoryTest : FunSpec({
 
 		io.mockk.coVerify(exactly = 0) { tokenService.requestPin(cardA) }
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(match { it.id == cardA.id }, any()) }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("signDocument sends no other token's stored PIN to the selected certificate's slot") {
@@ -770,9 +773,10 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(cardA, cardB).right()
 		coEvery { tokenService.probeTokenPresent(cardA) } returns true
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
-		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a"
-		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns signingTokenFor(certificate).right()
+		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a".sensitive()
+		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("other-card-stored.pdf").readBytes(),
@@ -785,7 +789,7 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(match { it.id == cardA.id }, any()) }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("signDocument does not open an unlocked token at the slot of another token's certificate") {
@@ -800,8 +804,9 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(cardA) } returns true
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
 		coEvery { credentialStore.getPassword(any(), cardB.id) } returns null
-		coEvery { tokenService.requestPin(cardB) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns signingTokenFor(certificate).right()
+		coEvery { tokenService.requestPin(cardB) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("other-card-unlocked.pdf").readBytes(),
@@ -814,7 +819,7 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(match { it.id == cardA.id }, any()) }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("signDocument by an alias without a slot opens no token but the one the alias names") {
@@ -825,9 +830,10 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(cardA, cardB).right()
 		coEvery { tokenService.probeTokenPresent(cardA) } returns true
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
-		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a"
-		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns signingTokenFor(certificate).right()
+		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a".sensitive()
+		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("other-card-alias.pdf").readBytes(),
@@ -840,7 +846,7 @@ class DssSigningRepositoryTest : FunSpec({
 
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(match { it.id == cardA.id }, any()) }
 		io.mockk.coVerify(exactly = 0) { tokenService.listCertificatesNoLogin(cardA) }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("signDocument skips a token whose id is a prefix of the id the alias names") {
@@ -853,9 +859,10 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(shortCard, longCard).right()
 		coEvery { tokenService.probeTokenPresent(shortCard) } returns true
 		coEvery { tokenService.probeTokenPresent(longCard) } returns true
-		coEvery { credentialStore.getPassword(any(), shortCard.id) } returns "pin-short"
-		coEvery { credentialStore.getPassword(any(), longCard.id) } returns "pin-long"
-		coEvery { tokenService.openSigningToken(longCard, "pin-long") } returns signingTokenFor(certificate).right()
+		coEvery { credentialStore.getPassword(any(), shortCard.id) } returns "pin-short".sensitive()
+		coEvery { credentialStore.getPassword(any(), longCard.id) } returns "pin-long".sensitive()
+		coEvery { tokenService.openSigningToken(longCard, "pin-long".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("prefix-card.pdf").readBytes(),
@@ -868,7 +875,7 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.signDocument(params)
 
 		io.mockk.coVerify(exactly = 0) { tokenService.openSigningToken(match { it.id == shortCard.id }, any()) }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(longCard, "pin-long") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(longCard, "pin-long".sensitive()) }
 	}
 
 	test("signDocument without an alias still looks for a key on every token") {
@@ -879,10 +886,11 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(cardA, cardB).right()
 		coEvery { tokenService.probeTokenPresent(cardA) } returns true
 		coEvery { tokenService.probeTokenPresent(cardB) } returns true
-		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a"
-		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b"
-		coEvery { tokenService.openSigningToken(cardA, "pin-a") } returns signingTokenFor().right()
-		coEvery { tokenService.openSigningToken(cardB, "pin-b") } returns signingTokenFor(certificate).right()
+		coEvery { credentialStore.getPassword(any(), cardA.id) } returns "pin-a".sensitive()
+		coEvery { credentialStore.getPassword(any(), cardB.id) } returns "pin-b".sensitive()
+		coEvery { tokenService.openSigningToken(cardA, "pin-a".sensitive()) } returns signingTokenFor().right()
+		coEvery { tokenService.openSigningToken(cardB, "pin-b".sensitive()) } returns
+			signingTokenFor(certificate).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("any-card.pdf").readBytes(),
@@ -892,8 +900,8 @@ class DssSigningRepositoryTest : FunSpec({
 
 		repository.signDocument(params)
 
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardA, "pin-a") }
-		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b") }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardA, "pin-a".sensitive()) }
+		io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(cardB, "pin-b".sensitive()) }
 	}
 
 	test("selectSigningKey resolves the certificate by serial when several share a subject DN") {
@@ -931,8 +939,8 @@ class DssSigningRepositoryTest : FunSpec({
 
 		coEvery { tokenService.discoverTokens() } returns listOf(pinToken).right()
 		coEvery { tokenService.probeTokenPresent(pinToken) } returns true
-		coEvery { credentialStore.getPassword(any(), "t1") } returns "1234"
-		coEvery { tokenService.loadCertificatesSilent(pinToken, "1234") } returns listOf(cert).right()
+		coEvery { credentialStore.getPassword(any(), "t1") } returns "1234".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(pinToken, "1234".sensitive()) } returns listOf(cert).right()
 
 		val result = repository.listAvailableCertificates().shouldBeRight()
 		result.certificates.shouldHaveSize(1)
@@ -950,7 +958,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "") } returns signingTokenFor(cert).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(cert).right()
 
 		val params = SigningParameters(
 			inputBytes = "this is plainly not a pdf".encodeToByteArray(),
@@ -1137,7 +1145,7 @@ class DssSigningRepositoryTest : FunSpec({
 			val opened = signingTokenFor(certificate)
 			val openedToken = opened.getDssToken() as eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 			coEvery { credentialStore.getPassword(any(), card.id) } returns null
-			coEvery { tokenService.requestPin(card) } returns "1234"
+			coEvery { tokenService.requestPin(card) } returns "1234".sensitive()
 			coEvery { tokenService.openSigningToken(card, any()) } returns opened.right()
 
 			repositoryWith(cache).signDocument(
@@ -1149,7 +1157,7 @@ class DssSigningRepositoryTest : FunSpec({
 				)
 			)
 
-			io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234") }
+			io.mockk.coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234".sensitive()) }
 			io.mockk.verify(exactly = 1) { openedToken.close() }
 			advanceTimeBy(5.minutes)
 			runCurrent()

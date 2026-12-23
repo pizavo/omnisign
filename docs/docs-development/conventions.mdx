@@ -176,6 +176,20 @@ val pin: Sensitive<String> = "1234".sensitive()
 logger.debug { "unlocking with $pin" }   // unlocking with ***
 ```
 
+A password stays wrapped on its whole way: the ports it crosses, `PasswordCallback`, `TokenService` and
+`CredentialStore`, take and return `Sensitive<String>`. Its text is handed on only to a library,
+in the call itself, so that no property, log line or error message ever holds it. Other code at most
+looks at the text in place, to see whether it is empty, or the `-` that asks the CLI to prompt:
+
+| Unwrapped in | For |
+| --- | --- |
+| `DssTokenService` | the login to a PKCS#11 token, and the password of a keystore file |
+| `DssServiceFactory`, `ProxyLogin` | the logins to the timestamp server and to the proxy |
+| `KeyringCredentialStore`, `FreedesktopSecretServiceStore` | the OS keychain, which keeps bare text |
+| `tlsConnector`, `loadKeyStore` in the server | its TLS keystore and private key |
+
+An empty password is a password: `null`, not `Sensitive("")`, says that there is none.
+
 :::note[It is a data class, not a value class]
 Despite holding a single property, `Sensitive<T>` is a plain `data class`. Two reasons, both recorded
 in its KDoc: as a generic type argument it erases to the boxed form on the JVM anyway, so `@JvmInline`

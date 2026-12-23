@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.Pkcs11DiagnosticSnapshot
@@ -147,9 +148,9 @@ class DssTokenService(
 		}
 	}
 
-	override suspend fun requestPin(tokenInfo: TokenInfo): String? =
+	override suspend fun requestPin(tokenInfo: TokenInfo): Sensitive<String>? =
 		if (isProtectedAuthPathLibrary(tokenInfo)) {
-			""
+			Sensitive("")
 		} else {
 			passwordCallback.requestPassword(
 				"Enter PIN for ${tokenInfo.name}",
@@ -196,12 +197,12 @@ class DssTokenService(
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
-		password: String?,
+		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		val resolvedPassword = when {
 			password != null -> password
-			isProtectedAuthPathLibrary(tokenInfo) -> ""
+			isProtectedAuthPathLibrary(tokenInfo) -> Sensitive("")
 			tokenInfo.requiresPin ->
 				requestPin(tokenInfo) ?: return SigningError.pinEntryCancelled(tokenInfo.name).left()
 			else -> null
@@ -277,7 +278,7 @@ class DssTokenService(
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
-		password: String?,
+		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> = unlockLocks.computeIfAbsent(tokenInfo.id) { Mutex() }.withLock {
 		try {
 			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
@@ -309,9 +310,9 @@ class DssTokenService(
 	 *
 	 * @throws IllegalStateException when [password] is null.
 	 */
-	private suspend fun unlock(tokenInfo: TokenInfo, password: String?): Pkcs11SessionCache.CachedSession {
+	private suspend fun unlock(tokenInfo: TokenInfo, password: Sensitive<String>?): Pkcs11SessionCache.CachedSession {
 		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
-		val protection = KeyStore.PasswordProtection(pin.toCharArray())
+		val protection = KeyStore.PasswordProtection(pin.value.toCharArray())
 		try {
 			val generation = sessionCache.generation(tokenInfo.id)
 			val token = openPkcs11Token(tokenInfo, protection)
@@ -341,7 +342,7 @@ class DssTokenService(
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
-		password: String?,
+		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		return try {
@@ -421,12 +422,12 @@ class DssTokenService(
 
 	override suspend fun getSigningToken(
 		certificateEntry: CertificateEntry,
-		password: String,
+		password: Sensitive<String>,
 	): OperationResult<SigningToken> = openSigningToken(certificateEntry.tokenInfo, password)
 
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
-		password: String,
+		password: Sensitive<String>,
 	): OperationResult<SigningToken> {
 		return try {
 			DssSigningToken(createDssToken(tokenInfo, password)).right()
@@ -435,7 +436,7 @@ class DssTokenService(
 		}
 	}
 
-	override suspend fun requestPassword(prompt: String, title: String): String? =
+	override suspend fun requestPassword(prompt: String, title: String): Sensitive<String>? =
 		passwordCallback.requestPassword(prompt, title)
 
 	/**
@@ -450,7 +451,7 @@ class DssTokenService(
 	 */
 	private fun loadCertificatesInternal(
 		tokenInfo: TokenInfo,
-		password: String?,
+		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		return try {
 			val token = createDssToken(tokenInfo, password)
@@ -562,17 +563,17 @@ class DssTokenService(
 	 */
 	private fun createDssToken(
 		tokenInfo: TokenInfo,
-		password: String?,
+		password: Sensitive<String>?,
 	): AbstractSignatureTokenConnection = when (tokenInfo.type) {
 		TokenType.PKCS11 -> {
 			val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
-			openPkcs11Token(tokenInfo, KeyStore.PasswordProtection(pin.toCharArray()))
+			openPkcs11Token(tokenInfo, KeyStore.PasswordProtection(pin.value.toCharArray()))
 		}
 		TokenType.FILE -> {
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
 			val pwd = password ?: error("Password required for file token '${tokenInfo.name}'")
-			Pkcs12SignatureToken(File(filePath), KeyStore.PasswordProtection(pwd.toCharArray()))
+			Pkcs12SignatureToken(File(filePath), KeyStore.PasswordProtection(pwd.value.toCharArray()))
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()

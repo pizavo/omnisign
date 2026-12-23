@@ -437,7 +437,7 @@ class ProfileViewModel(
         return credentialStore?.setPassword(
             TimestampServerConfig.CREDENTIAL_SERVICE,
             editState.newPasswordKey,
-            editState.timestampPassword.value,
+            editState.timestampPassword,
         ) ?: Unit.right()
     }
 }

@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.usecase.SetGlobalConfigUseCase
@@ -243,7 +244,7 @@ class ConfigSetTest : FunSpec({
 			"--timestamp-password", "s3cret",
 		)
 
-		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret".sensitive()) }
 		updated.timestampServer?.credentialKey shouldBe key
 	}
 
@@ -255,7 +256,7 @@ class ConfigSetTest : FunSpec({
 
 		val updated = applyConfigSet("--timestamp-password", "s3cret", base = base)
 
-		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret") }
+		verify { credentialStore.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, key, "s3cret".sensitive()) }
 		updated.timestampServer?.credentialKey shouldBe key
 		updated.timestampServer?.url shouldBe "https://tsa.example.com"
 	}

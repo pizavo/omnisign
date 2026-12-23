@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import eu.europa.esig.dss.model.DSSException
@@ -138,20 +139,20 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 	}
 
 	test("a stored PIN the token refused while listing is not submitted to it again") {
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns refusedListing()
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns refusedListing()
 
 		repeat(3) {
 			val result = repository.listAvailableCertificates(promptForLocked = false).shouldBeRight()
 			result.lockedTokens.map { it.tokenId } shouldBe listOf(card.id)
 		}
 
-		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "0000") }
+		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "0000".sensitive()) }
 	}
 
 	test("a token that refused its stored PIN is listed by its public certificates") {
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns refusedListing()
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns refusedListing()
 		coEvery { tokenService.listCertificatesNoLogin(card) } returns listOf(certificate).right()
 
 		val result = repository.listAvailableCertificates(promptForLocked = false).shouldBeRight()
@@ -162,32 +163,32 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 
 	test("a changed stored PIN is submitted again") {
 		var storedPin = "0000"
-		every { credentialStore.getPassword(any(), card.id) } answers { storedPin }
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns refusedListing()
-		coEvery { tokenService.loadCertificatesSilent(card, "1234") } returns listOf(certificate).right()
+		every { credentialStore.getPassword(any(), card.id) } answers { storedPin.sensitive() }
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns refusedListing()
+		coEvery { tokenService.loadCertificatesSilent(card, "1234".sensitive()) } returns listOf(certificate).right()
 
 		repository.listAvailableCertificates(promptForLocked = false)
 		storedPin = "1234"
 		val result = repository.listAvailableCertificates(promptForLocked = false).shouldBeRight()
 
 		result.certificates.map { it.alias } shouldBe listOf(certificate.alias)
-		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "1234") }
+		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "1234".sensitive()) }
 	}
 
 	test("a login failure other than a refused PIN does not stop the stored PIN") {
-		every { credentialStore.getPassword(any(), card.id) } returns "1234"
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
 		val deviceError = IOException("load failed", LoginException().apply { initCause(Exception("CKR_DEVICE_ERROR")) })
-		coEvery { tokenService.loadCertificatesSilent(card, "1234") } returns
+		coEvery { tokenService.loadCertificatesSilent(card, "1234".sensitive()) } returns
 			SigningError.loadCertificatesFromTokenFailed(card.name, cause = DSSException("Device error", deviceError)).left()
 
 		repeat(2) { repository.listAvailableCertificates(promptForLocked = false) }
 
-		coVerify(exactly = 2) { tokenService.loadCertificatesSilent(card, "1234") }
+		coVerify(exactly = 2) { tokenService.loadCertificatesSilent(card, "1234".sensitive()) }
 	}
 
 	test("concurrent listings submit a stored PIN the token refuses only once") {
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } coAnswers {
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } coAnswers {
 			delay(100)
 			refusedListing()
 		}
@@ -196,19 +197,19 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			List(3) { async { repository.listAvailableCertificates(promptForLocked = false) } }.awaitAll()
 		}
 
-		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "0000") }
+		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "0000".sensitive()) }
 	}
 
 	test("signing asks for the PIN instead of submitting a stored PIN the slot refused while listing") {
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns refusedListing()
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns refusedListing()
 		coEvery { tokenService.requestPin(card) } returns null
 
 		repository.listAvailableCertificates(promptForLocked = false)
 		repository.signDocument(signingParameters(slotId = 0L))
 			.shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "0000") }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "0000".sensitive()) }
 		coVerify(exactly = 1) { tokenService.requestPin(card) }
 	}
 
@@ -216,13 +217,13 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		val refusingConnection = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
 			every { keys } throws wrongPin()
 		}
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.openSigningToken(card, "0000") } returns signingToken(refusingConnection)
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.openSigningToken(card, "0000".sensitive()) } returns signingToken(refusingConnection)
 		coEvery { tokenService.requestPin(card) } returns null
 
 		repeat(2) { repository.signDocument(signingParameters(slotId = 0L)).shouldBeLeft() }
 
-		coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000") }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000".sensitive()) }
 		verify(exactly = 1) { refusingConnection.close() }
 		coVerify(exactly = 2) { tokenService.requestPin(card) }
 	}
@@ -234,10 +235,11 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			every { keys } answers { throw wrongPin() }
 			every { close() } throws error
 		}
-		every { credentialStore.getPassword(any(), card.id) } returnsMany listOf("0000", "1111")
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns
+		every { credentialStore.getPassword(any(), card.id) } returnsMany
+			listOf("0000".sensitive(), "1111".sensitive())
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns
 			SigningError.loadCertificatesFromTokenFailed(card.name, cause = refusal).left()
-		coEvery { tokenService.openSigningToken(card, "1111") } returns signingToken(refusingConnection)
+		coEvery { tokenService.openSigningToken(card, "1111".sensitive()) } returns signingToken(refusingConnection)
 		coEvery { tokenService.requestPin(card) } returns null
 
 		val listing = loggedExceptionsOf { repository.listAvailableCertificates(promptForLocked = false).shouldBeRight() }
@@ -256,8 +258,8 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 				every { keys } answers { throw wrongPin() }
 				every { close() } throws closeFailure
 			}
-			every { credentialStore.getPassword(any(), card.id) } returns "0000"
-			coEvery { tokenService.openSigningToken(card, "0000") } returns signingToken(refusingConnection)
+			every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+			coEvery { tokenService.openSigningToken(card, "0000".sensitive()) } returns signingToken(refusingConnection)
 			coEvery { tokenService.requestPin(card) } returns null
 
 			repeat(3) {
@@ -265,7 +267,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 					.shouldBeLeft() shouldBe SigningError.pinEntryCancelled(card.name)
 			}
 
-			coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000") }
+			coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000".sensitive()) }
 			verify(exactly = 1) { refusingConnection.close() }
 			coVerify(exactly = 3) { tokenService.requestPin(card) }
 		}
@@ -279,8 +281,8 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			every { close() } throws closeFailure
 		}
 		every { credentialStore.getPassword(any(), card.id) } returns null
-		coEvery { tokenService.requestPin(card) } returns "0000"
-		coEvery { tokenService.openSigningToken(card, "0000") } returns signingToken(refusingConnection)
+		coEvery { tokenService.requestPin(card) } returns "0000".sensitive()
+		coEvery { tokenService.openSigningToken(card, "0000".sensitive()) } returns signingToken(refusingConnection)
 
 		repository.signDocument(signingParameters(slotId = 0L)).shouldBeLeft().cause shouldBe refusal
 
@@ -289,8 +291,8 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 
 	test("a stored PIN a slot without the certificate accepts ends with no certificate found and no PIN prompt") {
 		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
-		every { credentialStore.getPassword(any(), card.id) } returns "1234"
-		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns signingToken(emptySlot)
 
 		repository.signDocument(signingParameters(slotId = 0L))
 			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
@@ -302,8 +304,8 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 	test("a PIN entered for a slot where the certificate is not ends with no certificate found") {
 		val emptySlot = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
 		every { credentialStore.getPassword(any(), card.id) } returns null
-		coEvery { tokenService.requestPin(card) } returns "1234"
-		coEvery { tokenService.openSigningToken(card, "1234") } returns signingToken(emptySlot)
+		coEvery { tokenService.requestPin(card) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns signingToken(emptySlot)
 
 		repository.signDocument(signingParameters(slotId = 0L))
 			.shouldBeLeft() shouldBe SigningError.noCertificateFoundForAlias(certificate.alias)
@@ -317,14 +319,14 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		val slotBConnection = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
 			every { keys } returns emptyList()
 		}
-		every { credentialStore.getPassword(any(), card.id) } returns "0000"
-		coEvery { tokenService.loadCertificatesSilent(card, "0000") } returns refusedListing()
-		coEvery { tokenService.openSigningToken(slotB, "0000") } returns signingToken(slotBConnection)
+		every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(card, "0000".sensitive()) } returns refusedListing()
+		coEvery { tokenService.openSigningToken(slotB, "0000".sensitive()) } returns signingToken(slotBConnection)
 		coEvery { tokenService.requestPin(card) } returns null
 
 		repository.listAvailableCertificates(promptForLocked = false)
 		repository.signDocument(signingParameters(slotId = 12L))
 
-		coVerify(exactly = 1) { tokenService.openSigningToken(slotB, "0000") }
+		coVerify(exactly = 1) { tokenService.openSigningToken(slotB, "0000".sensitive()) }
 	}
 })
