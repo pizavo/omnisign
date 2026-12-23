@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,8 @@ import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
 import io.github.vinceglb.filekit.name
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -284,25 +287,34 @@ private fun PendingTrustedCertRow(
  *
  * Provides a type selector, a certificate file path field with a browse button, and an "Add"
  * icon button. The user can either pick a file via the dialog or type a path manually. On adding,
- * the file bytes are read via [readCertificateFileBytes] or [readCertificateFileBytesFromPath] and
- * passed to [onAdd] along with the source path. If reading fails, [onError] is called with a
- * human-readable message.
+ * the file bytes are read with [readFile] and passed to [onAdd] along with the source path, and the
+ * form is emptied. If reading fails, [onError] is called with a human-readable message, and the form
+ * keeps what it holds.
+ *
+ * The file is read without holding up the UI thread, however long that takes. The "Add" button is
+ * disabled meanwhile, a file chosen or a path typed meanwhile stays in the form, and a form that is
+ * closed meanwhile adds nothing and reports nothing.
  *
  * @param onAdd Called with the certificate file bytes, the selected type, and the source path on success.
  * @param error Human-readable error message from the last failed attempt, or `null`.
  * @param onClearError Called to clear [error] when the user starts a new interaction.
  * @param onError Called with a human-readable message when reading a certificate file fails.
+ * @param readFile Reads the picked file or, when there is none, the file at the typed path, as
+ *   [readChosenCertificate] does.
  */
 @Composable
-private fun TrustedCertificateAddForm(
+internal fun TrustedCertificateAddForm(
     onAdd: (ByteArray, TrustedCertificateType, String) -> Unit,
     error: String? = null,
     onClearError: () -> Unit = {},
     onError: (String) -> Unit = {},
+    readFile: suspend (picked: PlatformFile?, path: String) -> ByteArray? = ::readChosenCertificate,
 ) {
+    val scope = rememberCoroutineScope()
     var type by remember { mutableStateOf(TrustedCertificateType.ANY) }
     var selectedFile by remember { mutableStateOf<PlatformFile?>(null) }
     var selectedFileName by remember { mutableStateOf("") }
+    var reading by remember { mutableStateOf(false) }
 
     val unknownErrorText = stringResource(Res.string.error_unknown)
     val readCertificateFailedPrefix = stringResource(Res.string.trustedcerts_read_failed)
@@ -376,22 +388,33 @@ private fun TrustedCertificateAddForm(
         ) {
             IconButton(
                 variant = IconButtonVariant.SuccessOutlined,
-                enabled = selectedFileName.isNotBlank(),
+                enabled = selectedFileName.isNotBlank() && !reading,
                 onClick = {
+                    val chosenFile = selectedFile
+                    val chosenName = selectedFileName
+                    val chosenType = type
                     onClearError()
-                    @Suppress("TooGenericExceptionCaught")
-                    try {
-                        val bytes = selectedFile?.let { readCertificateFileBytes(it) }
-                            ?: readCertificateFileBytesFromPath(selectedFileName.trim())
-                        if (bytes != null) {
-                            onAdd(bytes, type, selectedFileName.trim())
-                            selectedFile = null
-                            selectedFileName = ""
-                            type = TrustedCertificateType.ANY
-                        }
-                    } catch (e: Exception) {
-                        val detail = e.message ?: e::class.simpleName ?: unknownErrorText
-                        onError("$readCertificateFailedPrefix $detail")
+                    reading = true
+                    scope.launch {
+                        val read = runCatching { readFile(chosenFile, chosenName.trim()) }
+                        ensureActive()
+                        reading = false
+                        read.fold(
+                            onSuccess = { bytes ->
+                                if (bytes != null) {
+                                    onAdd(bytes, chosenType, chosenName.trim())
+                                    if (selectedFileName == chosenName) {
+                                        selectedFile = null
+                                        selectedFileName = ""
+                                        type = TrustedCertificateType.ANY
+                                    }
+                                }
+                            },
+                            onFailure = { failure ->
+                                val detail = failure.message ?: failure::class.simpleName ?: unknownErrorText
+                                onError("$readCertificateFailedPrefix $detail")
+                            },
+                        )
                     }
                 },
             ) {
@@ -415,6 +438,16 @@ private fun TrustedCertificateAddForm(
         }
     }
 }
+
+/**
+ * Read the certificate file [picked] in the file dialog or, when the path was typed instead, the one at [path].
+ *
+ * @param picked The picked file, or `null` when [path] was typed.
+ * @param path The typed path.
+ * @return The file's bytes, or `null` when the platform cannot read files (web).
+ */
+internal suspend fun readChosenCertificate(picked: PlatformFile?, path: String): ByteArray? =
+    if (picked != null) readCertificateFileBytes(picked) else readCertificateFileBytesFromPath(path)
 
 /**
  * A small rounded badge rendered as a tinted, outlined pill in the given accent [color].
