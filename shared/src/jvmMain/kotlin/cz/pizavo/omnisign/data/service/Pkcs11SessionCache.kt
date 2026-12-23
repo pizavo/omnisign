@@ -80,11 +80,16 @@ import kotlin.time.toJavaDuration
  * @param scope Where the countdowns that close idle sessions run.
  * @param closeTimeout How long [close] waits for the tokens of the sessions it closes to log out; zero
  *   or less, and it does not wait.
+ * @param startThread Starts the thread that runs one logout, and returns it. The thread must not keep the
+ *   process alive.
  */
 class Pkcs11SessionCache(
 	private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
 	private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 	private val closeTimeout: Duration = DEFAULT_CLOSE_TIMEOUT,
+	private val startThread: (() -> Unit) -> Thread = { logout ->
+		thread(isDaemon = true, name = "omnisign-pkcs11-logout", block = logout)
+	},
 ) : AutoCloseable {
 
 	private val mutex = Mutex()
@@ -267,7 +272,7 @@ class Pkcs11SessionCache(
 	private fun startClosing(dropped: List<CachedSession>): List<Thread> {
 		val started = dropped.mapNotNull { session ->
 			try {
-				thread(isDaemon = true, name = "omnisign-pkcs11-logout") { closeQuietly(session.token) }
+				startThread { closeQuietly(session.token) }
 			} catch (e: Error) {
 				logger.warn(e) { "No thread could be started to log out a PKCS#11 token; logging it out without one" }
 				closeQuietly(session.token)

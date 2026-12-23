@@ -10,11 +10,8 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import io.mockk.MockKAnswerScope
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -75,6 +72,9 @@ class Pkcs11SessionCacheTest : FunSpec({
 	/** A cache whose idle countdowns, of five minutes, run in the virtual time of this test scope. */
 	fun TestScope.idleCache() = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
 
+	/** Fails to start a thread, as when the system allows the process no more of them. */
+	val noThread: (() -> Unit) -> Thread = { throw OutOfMemoryError("unable to create native thread") }
+
 	/** Let [duration] of virtual time pass, running everything that falls due by its end. */
 	fun TestScope.pass(duration: Duration) {
 		advanceTimeBy(duration)
@@ -103,21 +103,6 @@ class Pkcs11SessionCacheTest : FunSpec({
 		}
 		return appender.list.filter { it.level == Level.WARN }
 	}
-
-	/** Run [action] while Kotlin's [thread] does what [start] answers instead of starting a thread. */
-	suspend fun withThreads(start: MockKAnswerScope<Thread, Thread>.() -> Thread, action: suspend () -> Unit) {
-		mockkStatic("kotlin.concurrent.ThreadsKt")
-		try {
-			every { thread(any(), any(), any(), any(), any(), any()) } answers { start() }
-			action()
-		} finally {
-			unmockkStatic("kotlin.concurrent.ThreadsKt")
-		}
-	}
-
-	/** Run [action] while no thread can be started, as when the system allows the process no more of them. */
-	suspend fun withoutThreads(action: suspend () -> Unit) =
-		withThreads({ throw OutOfMemoryError("unable to create native thread") }, action)
 
 	test("a session may go unused for five minutes by default") {
 		Pkcs11SessionCache.DEFAULT_IDLE_TIMEOUT shouldBe 5.minutes
@@ -273,10 +258,10 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("every token is logged out when no thread can be started for it, and a warning says why") {
 		val tokens = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
-		val cache = Pkcs11SessionCache()
+		val cache = Pkcs11SessionCache(startThread = noThread)
 		tokens.forEachIndexed { index, token -> cache.put("t$index", session(token)) }
 
-		val warnings = warningsOf { runBlocking { withoutThreads { cache.invalidateAll() } } }
+		val warnings = warningsOf { runBlocking { cache.invalidateAll() } }
 
 		tokens.forEach { token -> verify(exactly = 1) { token.close() } }
 		warnings.map { it.throwableProxy.message } shouldBe List(2) { "unable to create native thread" }
@@ -284,12 +269,12 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("the logout of an idle session is counted when no thread can be started for it, too") {
 		runTest {
-			val cache = idleCache()
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope, startThread = noThread)
 			val late = mockk<AbstractSignatureTokenConnection>(relaxed = true)
 			val generation = cache.generation("t1")
 			cache.put("t1", session(mockk(relaxed = true)))
 
-			withoutThreads { pass(5.minutes) }
+			pass(5.minutes)
 			cache.put("t1", session(late), generation)
 
 			cache.get("t1").shouldBeNull()
@@ -604,24 +589,22 @@ class Pkcs11SessionCacheTest : FunSpec({
 			val closed = CountDownLatch(1)
 			val loggedOut = AtomicBoolean()
 			val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { loggedOut.set(true) } }
-			val cache = Pkcs11SessionCache()
-
-			withThreads({
+			val cache = Pkcs11SessionCache(startThread = { logout ->
 				if (aboutToStart.count > 0) {
 					aboutToStart.countDown()
 					closed.await(500, TimeUnit.MILLISECONDS)
 				}
-				callOriginal()
-			}) {
-				val dropping = launch(Dispatchers.IO) { cache.drop(session(token)) }
-				withContext(Dispatchers.IO) { aboutToStart.await(5, TimeUnit.SECONDS) } shouldBe true
-				cache.close()
-				val loggedOutByThen = loggedOut.get()
-				closed.countDown()
-				dropping.join()
+				thread(isDaemon = true, block = logout)
+			})
 
-				loggedOutByThen shouldBe true
-			}
+			val dropping = launch(Dispatchers.IO) { cache.drop(session(token)) }
+			withContext(Dispatchers.IO) { aboutToStart.await(5, TimeUnit.SECONDS) } shouldBe true
+			cache.close()
+			val loggedOutByThen = loggedOut.get()
+			closed.countDown()
+			dropping.join()
+
+			loggedOutByThen shouldBe true
 		}
 	}
 
