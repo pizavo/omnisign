@@ -1,11 +1,10 @@
 package cz.pizavo.omnisign.ui.platform
 
 /**
- * Wasm/JS actual: hand the report text to FileKit's browser download flow via [downloadBytes].
+ * Wasm/JS actual: have the browser download the report text, as UTF-8, via [downloadBytes].
  *
  * The browser has no filesystem to write to, so [suggestedName] and [extension] are combined
- * into the download's `fileName`; FileKit wraps the UTF-8 bytes in a Blob and triggers a
- * download anchor click, and the browser routes the file to the user's downloads directory.
+ * into the download's name, and the browser routes the file to the user's downloads directory.
  * Mirrors [writeBytesToPath] (the signed-PDF download path) — both are the web equivalent of a
  * native save dialog, which browser security does not expose to a JS app.
  *

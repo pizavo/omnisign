@@ -282,7 +282,7 @@ repositories.
 | Lumo                     | Custom design-system theme and components      |
 | Koin + Koin-Compose      | Dependency injection (`KoinPlatform.getKoin()`) |
 | Lifecycle ViewModel      | MVVM architecture for Compose                  |
-| FileKit                  | Cross-platform file picker & browser downloads |
+| FileKit                  | Cross-platform file picker & save dialog       |
 | Apache PDFBox            | PDF page rendering (desktop / JVM)             |
 | MuPDF (WebAssembly)      | PDF page rendering (web / Wasm)                |
 | Ktor client              | Calls to the OmniSign server API (web target)  |

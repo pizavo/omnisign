@@ -2,14 +2,12 @@
 
 package cz.pizavo.omnisign.ui.platform
 
-import io.github.vinceglb.filekit.FileKit
-import io.github.vinceglb.filekit.download
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlin.js.Promise
 import kotlinx.coroutines.await
 import org.khronos.webgl.Int8Array
-import org.khronos.webgl.set
+import org.khronos.webgl.toInt8Array
 
 /** Whether the browser exposes the File System Access API save picker (Chromium; not Firefox/Safari). */
 private fun hasFileSystemAccess(): Boolean = js("typeof window.showSaveFilePicker === 'function'")
@@ -21,13 +19,6 @@ private fun hasFileSystemAccess(): Boolean = js("typeof window.showSaveFilePicke
  */
 private fun saveWithPicker(bytes: Int8Array, suggestedName: String): Promise<JsString> =
 	js("(async () => { try { const h = await window.showSaveFilePicker({ suggestedName: suggestedName, types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return 'saved:' + h.name; } catch (e) { return (e && e.name === 'AbortError') ? 'cancelled:' : 'error:'; } })()")
-
-/** Copy a [ByteArray] into a JS [Int8Array] so it can cross into `showSaveFilePicker` as a `BufferSource`. */
-private fun ByteArray.toInt8Array(): Int8Array {
-	val array = Int8Array(size)
-	for (index in indices) array[index] = this[index]
-	return array
-}
 
 /**
  * Wasm/JS implementation.
@@ -57,12 +48,12 @@ actual suspend fun saveDocument(
 }
 
 /**
- * Save via FileKit's browser-download flow, whose final name / location the page cannot observe: the
+ * Save as a browser download ([startBrowserDownload]), whose final name / location the page cannot observe: the
  * fallback of [saveDocument], and how the web exports a configuration archive or a report.
  */
 internal suspend fun downloadBytes(bytes: ByteArray, fileName: String): SaveOutcome =
 	try {
-		FileKit.download(bytes = bytes, fileName = fileName)
+		startBrowserDownload(bytes, fileName)
 		SaveOutcome.SavedNameUnknown(fileName)
 	} catch (e: Throwable) {
 		SaveOutcome.Failed(e.message ?: "Browser download failed")
