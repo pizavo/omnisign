@@ -1,8 +1,12 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -14,6 +18,7 @@ import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.Runs
@@ -27,7 +32,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -60,7 +67,10 @@ import kotlin.time.Duration.Companion.days
  * other connection to the token is opened, as closing one would log the token out for the held session too: a
  * listing without prompting reads the session, and a second unlock that arrives while the first one still logs in
  * waits for it and is served from its session. An unlock cancelled while it waits for that turn, or while it looks
- * for a kept session, ends cancelled and drops no session. The token is a MockK [AbstractSignatureTokenConnection]
+ * for a kept session, ends cancelled and drops no session, and one cancelled before its PIN is asked for neither asks
+ * for it nor lets the token ask on its own PIN pad. One cancelled while the user enters the PIN sends the token none.
+ * One whose login fails once it was cancelled ends cancelled as well, with the token closed as after any failed
+ * login. The token is a MockK [AbstractSignatureTokenConnection]
  * that the service opens through its token factory, which hands the test the PIN protection the service logs in
  * with; the cancellation specs look sessions up in a MockK [Pkcs11SessionCache].
  */
@@ -232,6 +242,95 @@ class DssTokenServiceUnlockTest : FunSpec({
 		unlocking.isCancelled shouldBe true
 		outcome.shouldBeNull()
 		coVerify(exactly = 0) { cache.invalidate(any()) }
+	}
+
+	listOf(
+		"asks for no PIN" to emptyList<CustomPkcs11Library>(),
+		"does not start the token's own PIN pad" to
+			listOf(CustomPkcs11Library("Pad", "/lib/opensc.so", protectedAuthenticationPath = true)),
+	).forEach { (consequence, libraries) ->
+		test("an unlock cancelled before its PIN is asked for ends cancelled and $consequence") {
+			lateinit var unlocking: Job
+			var outcome: OperationResult<List<CertificateEntry>>? = null
+			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.get(card.id) } coAnswers {
+				unlocking.cancel()
+				null
+			}
+			val passwordCallback = mockk<PasswordCallback> { every { requestPassword(any(), any()) } returns null }
+			val config = AppConfig(global = GlobalConfig(customPkcs11Libraries = libraries))
+			val opened = AtomicInteger()
+			val service = DssTokenService(
+				passwordCallback,
+				candidateCollector = Pkcs11CandidateCollector(mockk(), mockk(), mockk()),
+				configRepository = mockk<ConfigRepository> { coEvery { getCurrentConfig() } returns config },
+				sessionCache = cache,
+				openPkcs11Token = { _, _ ->
+					opened.incrementAndGet()
+					mockk(relaxed = true) { every { keys } returns emptyList() }
+				},
+			)
+
+			unlocking = launch(start = CoroutineStart.LAZY) { outcome = service.loadCertificates(card, null) }
+			unlocking.join()
+
+			unlocking.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			opened.get() shouldBe 0
+			verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		}
+	}
+
+	listOf(
+		"closed without a PIN" to null,
+		"answered with a PIN" to "1234".sensitive(),
+	).forEach { (answer, pin) ->
+		test("an unlock cancelled while its PIN dialog is open, then $answer, ends cancelled with no login") {
+			lateinit var unlocking: Job
+			var outcome: OperationResult<List<CertificateEntry>>? = null
+			val passwordCallback = mockk<PasswordCallback> {
+				every { requestPassword(any(), any()) } answers {
+					unlocking.cancel()
+					pin
+				}
+			}
+			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.get(card.id) } returns null
+			val protections = mutableListOf<KeyStore.PasswordProtection>()
+			val service = service(mockk(relaxed = true), cache, protections, passwordCallback)
+
+			unlocking = launch(start = CoroutineStart.LAZY) { outcome = service.loadCertificates(card, null) }
+			unlocking.join()
+
+			unlocking.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			protections.shouldBeEmpty()
+			verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
+		}
+	}
+
+	test("an unlock whose login fails once it was cancelled ends cancelled, and still closes and drops the token") {
+		lateinit var unlocking: Job
+		var outcome: OperationResult<List<CertificateEntry>>? = null
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } answers {
+				unlocking.cancel()
+				throw DSSException("CKR_FUNCTION_CANCELED")
+			}
+		}
+		val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+		coEvery { cache.get(card.id) } returns null
+		val service = service(token, cache, mutableListOf())
+
+		unlocking = launch(start = CoroutineStart.LAZY) {
+			outcome = service.loadCertificates(card, "1234".sensitive())
+		}
+		unlocking.join()
+
+		unlocking.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		verify(exactly = 1) { token.close() }
+		coVerify(exactly = 1) { cache.invalidate(card.id) }
 	}
 
 	test("an unlock cancelled while it waits for another unlock of the token ends cancelled") {

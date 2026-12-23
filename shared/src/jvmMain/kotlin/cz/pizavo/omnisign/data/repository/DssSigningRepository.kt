@@ -147,6 +147,10 @@ class DssSigningRepository(
 	 * server whose URL the resolved configuration gives, and its message names that server, and the
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
+	 *
+	 * An exception that stops a signature whose caller was cancelled by then, such as the one a login given up
+	 * on the token's PIN pad ends with, ends it cancelled rather than with an error, and so does finding no key
+	 * by then, as when its PIN dialog was closed without a PIN.
 	 */
 	@Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> {
@@ -198,10 +202,14 @@ class DssSigningRepository(
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
 
-			val resolvedKey = if (parameters.keystoreFile != null) {
-				resolveKeyFromKeystore(parameters).getOrElse { return it.left() }
+			val keyResult = if (parameters.keystoreFile != null) {
+				resolveKeyFromKeystore(parameters)
 			} else {
-				resolvePrivateKey(parameters).getOrElse { return it.left() }
+				resolvePrivateKey(parameters)
+			}
+			val resolvedKey = keyResult.getOrElse {
+				currentCoroutineContext().ensureActive()
+				return it.left()
 			}
 			
 			val tokenConnection = resolvedKey.token
@@ -276,6 +284,7 @@ class DssSigningRepository(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
+			currentCoroutineContext().ensureActive()
 			val url = tsaUrl
 			if (url != null &&
 				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
@@ -384,7 +393,7 @@ class DssSigningRepository(
 	 * A PIN-protected token with a PIN stored for it is logged in to with that PIN through
 	 * [loginWithStoredPin] and reported as locked when the login fails. A stored PIN that the
 	 * token's slot refuses, now or before, is not submitted to it again; the token is then listed
-	 * as though no PIN were stored.
+	 * as though no PIN were stored. A listing cancelled by then submits no stored PIN.
 	 *
 	 * PIN-protected tokens without a usable stored credential are listed by [discoverWithoutLogin].
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
@@ -398,6 +407,7 @@ class DssSigningRepository(
 		if (token.requiresPin) {
 			val storedPin = credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, token.id)
 			val loaded = storedPin?.let { pin ->
+				currentCoroutineContext().ensureActive()
 				loginWithStoredPin(token, pin, refusalIn = { it.leftOrNull()?.cause }) {
 					tokenService.loadCertificatesSilent(token, pin)
 				}
@@ -545,6 +555,7 @@ class DssSigningRepository(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
+			currentCoroutineContext().ensureActive()
 			SigningError.unlockTokenFailed(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			SigningError.unlockTokenFailed(details = loggedDetailsOf(e), cause = e).left()
@@ -689,7 +700,8 @@ class DssSigningRepository(
 	 *    for the interactive pass as though no PIN were stored; see [loginWithStoredPin].
 	 * 2. **Interactive pass** — reached only when the silent pass did not produce a match.
 	 *    Iterates over the PIN-protected tokens that were skipped and prompts the user
-	 *    via [TokenService.requestPin].
+	 *    via [TokenService.requestPin]. A signature cancelled meanwhile, as while a token refused its
+	 *    stored PIN, ends cancelled instead of prompting.
 	 *
 	 * A PKCS#11 token whose session the [sessionCache] keeps unlocked is tried through that session
 	 * first ([keptSessionKey]), before its stored PIN is read or the user is asked for one. When the
@@ -745,6 +757,7 @@ class DssSigningRepository(
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
+			currentCoroutineContext().ensureActive()
 			val password = tokenService.requestPin(tokenInfo) ?: run {
 				openFailure = SigningError.pinEntryCancelled(tokenInfo.name)
 				continue
@@ -818,6 +831,9 @@ class DssSigningRepository(
 	 * not tried here: [resolvePrivateKey] tries it first ([keptSessionKey]), before it reads a stored
 	 * PIN or asks for one.
 	 *
+	 * Every login of a signature to a token goes through here, and none is started once it was cancelled, on
+	 * the token's own PIN pad least of all: the signature ends cancelled instead.
+	 *
 	 * The key is matched to [SigningParameters.certificateAlias] by [selectSigningKeyByAlias],
 	 * whose alias embeds the serial number, so a slot holding several certificates with the same
 	 * subject (e.g. a renewed certificate beside its expired predecessor) still signs with the
@@ -836,6 +852,7 @@ class DssSigningRepository(
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
+		currentCoroutineContext().ensureActive()
 		return if (passwordIsStored) {
 			loginWithStoredPin(tokenInfo, password) { openAndSelectKey(tokenInfo, password, parameters) }
 				?: null.right()
@@ -948,7 +965,8 @@ class DssSigningRepository(
 	 *
 	 * The keystore password is taken from [SigningParameters.keystorePassword] when supplied;
 	 * otherwise an attempt is made with an empty password and, only if that fails because the keystore
-	 * is protected, the user is prompted with hidden input via [TokenService.requestPassword].
+	 * is protected, the user is prompted with hidden input via [TokenService.requestPassword], unless the
+	 * signature was cancelled meanwhile, which ends it cancelled.
 	 * [SigningParameters.certificateAlias] selects the certificate within the keystore, and may be left
 	 * out only for a keystore that holds a single key: of several, none is guessed at, and signing is
 	 * refused. The keystore [TokenInfo] is built by [keystoreTokenInfo], shared with
@@ -965,6 +983,7 @@ class DssSigningRepository(
 		var password = provided ?: Sensitive("")
 		var loaded = tokenService.loadCertificatesSilent(fileToken, password)
 		if (loaded.isLeft() && provided == null) {
+			currentCoroutineContext().ensureActive()
 			password = tokenService.requestPassword(
 				"Enter password for keystore ${file.name}",
 				"Keystore Password",

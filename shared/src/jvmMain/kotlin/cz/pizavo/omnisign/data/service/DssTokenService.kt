@@ -16,6 +16,8 @@ import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.token.*
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
@@ -193,18 +195,23 @@ class DssTokenService(
 	 *
 	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
 	 * ([unlockedCertificates]) before any PIN is asked for, as a PIN entered then would not be
-	 * checked: the token is already logged in.
+	 * checked: the token is already logged in. A caller cancelled by then ends cancelled, with no PIN
+	 * asked for and no login that would start the PIN pad of the token, and so does one cancelled while its PIN
+	 * dialog was open, when that is closed without a PIN.
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		currentCoroutineContext().ensureActive()
 		val resolvedPassword = when {
 			password != null -> password
 			isProtectedAuthPathLibrary(tokenInfo) -> Sensitive("")
-			tokenInfo.requiresPin ->
-				requestPin(tokenInfo) ?: return SigningError.pinEntryCancelled(tokenInfo.name).left()
+			tokenInfo.requiresPin -> requestPin(tokenInfo) ?: run {
+				currentCoroutineContext().ensureActive()
+				return SigningError.pinEntryCancelled(tokenInfo.name).left()
+			}
 			else -> null
 		}
 		return if (tokenInfo.type == TokenType.PKCS11) {
@@ -274,7 +281,8 @@ class DssTokenService(
 	 * A caller cancelled while it waits for its turn, or while it looks for a kept session, ends
 	 * cancelled rather than with a failed listing, and leaves a session kept for the token as it is.
 	 * Anything else that stops the listing drops the session: an exception, returned as the listing's
-	 * error, and a JVM [Error], which is thrown on.
+	 * error, and a JVM [Error], which is thrown on. An exception that came once the caller was cancelled, as
+	 * when that gave up a login on the token's PIN pad, drops the session too but ends the caller cancelled.
 	 */
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
@@ -287,6 +295,7 @@ class DssTokenService(
 			throw e
 		} catch (e: Exception) {
 			sessionCache.invalidate(tokenInfo.id)
+			currentCoroutineContext().ensureActive()
 			SigningError.loadCertificatesFromTokenFailed(tokenInfo.name, details = e.message, cause = e).left()
 		} catch (e: Error) {
 			sessionCache.invalidate(tokenInfo.id)
@@ -308,9 +317,13 @@ class DssTokenService(
 	 * the token meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are
 	 * returned all the same.
 	 *
+	 * An unlock cancelled by then, as while OmniSign's PIN dialog was open, ends cancelled with nothing sent to
+	 * the token, though the user entered a PIN.
+	 *
 	 * @throws IllegalStateException when [password] is null.
 	 */
 	private suspend fun unlock(tokenInfo: TokenInfo, password: Sensitive<String>?): Pkcs11SessionCache.CachedSession {
+		currentCoroutineContext().ensureActive()
 		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
 		val protection = KeyStore.PasswordProtection(pin.value.toCharArray())
 		try {

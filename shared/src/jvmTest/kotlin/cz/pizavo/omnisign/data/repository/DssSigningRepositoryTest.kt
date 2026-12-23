@@ -13,9 +13,12 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -25,6 +28,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -35,6 +39,9 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1193,6 +1200,63 @@ class DssSigningRepositoryTest : FunSpec({
 		}
 	}
 
+	test("signDocument cancelled while a keystore refuses an empty password ends cancelled and asks for none") {
+		lateinit var signing: Job
+		var outcome: OperationResult<SigningResult>? = null
+		val tokens = mockk<TokenService> {
+			coEvery { loadCertificatesSilent(any(), any()) } coAnswers {
+				signing.cancel()
+				SigningError.loadCertificatesFromTokenFailed("cancelled-keystore.p12").left()
+			}
+			coEvery { requestPassword(any(), any()) } returns null
+		}
+
+		signing = launch(start = CoroutineStart.LAZY) {
+			outcome = repositoryOver(tokens).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled-keystore.pdf").readBytes(),
+					inputName = "cancelled-keystore.pdf",
+					keystoreFile = tmpFile("cancelled-keystore.p12").path,
+					addTimestamp = false,
+				)
+			)
+		}
+		signing.join()
+
+		signing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		io.mockk.coVerify(exactly = 0) { tokens.requestPassword(any(), any()) }
+	}
+
+	test("signDocument cancelled while a keystore's password dialog is open, then closed, ends cancelled") {
+		lateinit var signing: Job
+		var outcome: OperationResult<SigningResult>? = null
+		val tokens = mockk<TokenService> {
+			coEvery { loadCertificatesSilent(any(), any()) } returns
+				SigningError.loadCertificatesFromTokenFailed("cancelled-dialog.p12").left()
+			coEvery { requestPassword(any(), any()) } coAnswers {
+				signing.cancel()
+				null
+			}
+		}
+
+		signing = launch(start = CoroutineStart.LAZY) {
+			outcome = repositoryOver(tokens).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled-dialog.pdf").readBytes(),
+					inputName = "cancelled-dialog.pdf",
+					keystoreFile = tmpFile("cancelled-dialog.p12").path,
+					addTimestamp = false,
+				)
+			)
+		}
+		signing.join()
+
+		signing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		io.mockk.coVerify(exactly = 1) { tokens.requestPassword(any(), any()) }
+	}
+
 	test("listAvailableCertificates passes on a cancellation rather than returning it as a failed listing") {
 		val tokens = mockk<TokenService> { coEvery { discoverTokens() } throws cancellation() }
 
@@ -1210,6 +1274,28 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.listAvailableCertificates().shouldBeRight()
 
 		shouldThrow<CancellationException> { repository.unlockToken(token.id) }
+	}
+
+	test("unlockToken that fails once its caller was cancelled ends cancelled rather than as a failed unlock") {
+		lateinit var unlocking: Job
+		var outcome: OperationResult<List<AvailableCertificateInfo>>? = null
+		val token = TokenInfo(id = "pkcs11-CANCEL", name = "Card", type = TokenType.PKCS11, requiresPin = true)
+		val tokens = mockk<TokenService> {
+			coEvery { discoverTokens() } returns listOf(token).right()
+			coEvery { probeTokenPresent(token) } returns false
+			coEvery { loadCertificates(token, null) } coAnswers {
+				unlocking.cancel()
+				throw IllegalStateException("CKR_FUNCTION_CANCELED")
+			}
+		}
+		val repository = repositoryOver(tokens)
+		repository.listAvailableCertificates().shouldBeRight()
+
+		unlocking = launch(start = CoroutineStart.LAZY) { outcome = repository.unlockToken(token.id) }
+		unlocking.join()
+
+		unlocking.isCancelled shouldBe true
+		outcome.shouldBeNull()
 	}
 
 	test("loadCertificatesFromFile passes on a cancellation rather than returning it as a failed load") {
