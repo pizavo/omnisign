@@ -7,6 +7,11 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import java.io.File
+import kotlin.io.path.Path
+import kotlin.io.path.absolute
+import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempFile
+import kotlin.io.path.deleteExisting
 
 /**
  * Verifies [OsDocumentOpenController.fromArgs] only accepts a first argument that names an
@@ -28,9 +33,15 @@ class OsDocumentOpenControllerTest : FunSpec({
 	}
 
 	test("absolutises a relative path so later saves resolve against the same file") {
-		val resolved = OsDocumentOpenController.fromArgs(arrayOf(pdf.path))
+		val relative = createTempFile(Path("build").createDirectories(), "contract-", ".pdf")
+		try {
+			val resolved = OsDocumentOpenController.fromArgs(arrayOf(relative.toString()))
 
-		resolved.shouldNotBeNull().file.isAbsolute shouldBe true
+			relative.isAbsolute shouldBe false
+			resolved.shouldNotBeNull().file shouldBe relative.absolute().toFile()
+		} finally {
+			relative.deleteExisting()
+		}
 	}
 
 	test("ignores a launch with no arguments") {
