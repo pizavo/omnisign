@@ -1,8 +1,8 @@
 package cz.pizavo.omnisign.data.repository
 
 import arrow.core.right
-import cz.pizavo.omnisign.data.service.DssTokenService
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -21,7 +21,6 @@ import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
-import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.ToBeSigned
@@ -71,8 +70,7 @@ import kotlin.time.Duration.Companion.days
  * closes, which logs the token out, even when it fails to close or the session was stored only meanwhile, so that
  * the next signature asks for the PIN instead of signing with a session no longer logged in. That connection is
  * opened with the token's stored PIN or one the user enters, never with an empty PIN, which SunPKCS11 would send
- * to `C_Login` on a slot not logged in. An unlock of the token that such a signature ends while it
- * logs in keeps no session either. A JVM error, such as a class the packaged Java runtime lacks, closes
+ * to `C_Login` on a slot not logged in. A JVM error, such as a class the packaged Java runtime lacks, closes
  * and drops as an exception does, and a session whose keys cannot be read is handed back.
  *
  * The session holds the key of a PKCS#12 file, so that everything up to the token's signature runs
@@ -132,11 +130,12 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 	): DssSigningRepository {
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
 		return DssSigningRepository(
 			tokenService, mockk(), credentialStore, dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 		)
 	}
 
@@ -337,39 +336,6 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		sessionCache.get(card.id).shouldBeNull()
 	}
 
-	test("an unlock keeps no session when a signature closes a connection it opened to the token while it logs in") {
-		val sessionCache = Pkcs11SessionCache()
-		val opened = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
-			every { keys } returns listOf(key)
-			every { sign(any<ToBeSigned>(), any<SignatureAlgorithm>(), any<DSSPrivateKeyEntry>()) } answers {
-				fileToken.sign(firstArg<ToBeSigned>(), secondArg<SignatureAlgorithm>(), thirdArg<DSSPrivateKeyEntry>())
-			}
-		}
-		val tokenService = mockk<TokenService> {
-			coEvery { openSigningToken(card, any()) } returns mockk<SigningToken> {
-				every { getDssToken() } returns opened
-			}.right()
-			coEvery { requestPin(card) } returns "1234".sensitive()
-		}
-		val credentialStore = mockk<CredentialStore> { every { getPassword(any(), any()) } returns null }
-		val repository = repository(sessionCache, tokenService, credentialStore)
-		val unlocked = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
-		val unlocking = DssTokenService(
-			mockk<PasswordCallback>(),
-			sessionCache = sessionCache,
-			openPkcs11Token = { _, _ ->
-				runBlocking { sign(repository).shouldBeRight() }
-				unlocked
-			},
-		)
-
-		unlocking.loadCertificates(card, "1234".sensitive()).shouldBeRight()
-
-		verify(exactly = 1) { opened.close() }
-		verify(exactly = 1) { unlocked.close() }
-		sessionCache.get(card.id).shouldBeNull()
-	}
-
 	test("a session stored while a connection opened to its token for one signature closes is dropped") {
 		val sessionCache = Pkcs11SessionCache()
 		val stored = mockk<AbstractSignatureTokenConnection>(relaxed = true)
@@ -431,7 +397,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), null) }
 		coVerify(exactly = 1) { tokenService.requestPin(card) }
 		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "1234".sensitive()) }
 	}
@@ -444,7 +410,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), null) }
 		coVerify(exactly = 0) { tokenService.requestPin(any()) }
 		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321".sensitive()) }
 	}

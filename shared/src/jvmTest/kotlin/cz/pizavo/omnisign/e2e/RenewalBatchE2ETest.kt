@@ -203,7 +203,7 @@ class RenewalBatchE2ETest : FunSpec({
 		tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 	val checkCache = FileRenewalCheckCache(File(state, "renewal-cache.json").toPath())
 	val archivingRepository = DssArchivingRepository(

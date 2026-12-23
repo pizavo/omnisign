@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -155,16 +156,18 @@ class DssServiceFactory(
 	 * Look up the stored password of [proxy] under its own key, warning once for each key that has
 	 * none, and once for each proxy whose configuration names the key of another host, port or
 	 * username ([HttpProxyConfig.ownCredentialKey]), which is never looked up. The requests then go to
-	 * the proxy without credentials, and a proxy that asks for them refuses them.
+	 * the proxy without credentials, and a proxy that asks for them refuses them. A file may have given
+	 * the host and the username, so the warnings show them as [shownInReport] writes them, which leaves
+	 * the backslash of a `DOMAIN\user` username as it is.
 	 */
 	private fun storedProxyPassword(proxy: HttpProxyConfig): Sensitive<String>? {
 		if (proxy.username == null || proxy.credentialKey == null) return null
 		val key = proxy.ownCredentialKey()
 		if (key == null) {
 			if (foreignProxyPasswordKeys.add(proxy.credentialKey to proxy.hostAndPort())) logger.warn {
-				"The stored password the configuration names for the proxy ${proxy.hostAndPort()} belongs to " +
-						"another proxy or username, so it is not used and requests go to the proxy without a " +
-						"login. Enter the password of '${proxy.username}' for this proxy again."
+				"The stored password the configuration names for the proxy ${shownInReport(proxy.hostAndPort())} " +
+						"belongs to another proxy or username, so it is not used and requests go to the proxy " +
+						"without a login. Enter the password of '${shownInReport(proxy.username)}' for this proxy again."
 			}
 			return null
 		}
@@ -173,8 +176,8 @@ class DssServiceFactory(
 			val noKeyring = if (credentialStore.isPersistent) "" else
 				" No keyring service was found, so a password saved in an earlier session cannot be read."
 			logger.warn {
-				"No proxy password is saved for '$key' in the credential store, so requests go to the " +
-						"proxy without one.$noKeyring"
+				"No proxy password is saved for '${shownInReport(key)}' in the credential store, so requests " +
+						"go to the proxy without one.$noKeyring"
 			}
 		}
 		return password

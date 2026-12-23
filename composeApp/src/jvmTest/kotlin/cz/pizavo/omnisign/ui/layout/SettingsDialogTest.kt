@@ -24,6 +24,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
@@ -31,12 +32,14 @@ import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
+import cz.pizavo.omnisign.ui.model.SettingsError
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.customtl_build_button
+import omnisign.composeapp.generated.resources.err_config_password_name_invalid
 import omnisign.composeapp.generated.resources.hint_password_stored
 import omnisign.composeapp.generated.resources.hint_password_stored_for_other_server
 import omnisign.composeapp.generated.resources.label_password
@@ -460,6 +463,23 @@ class SettingsDialogTest : FunSpec({
 			state = GlobalConfigEditState(proxy = stored.copy(port = "8080")),
 		) {
 			onNodeWithText(other).assertExists()
+			onNodeWithText(kept).assertDoesNotExist()
+		}
+	}
+
+	test("a proxy whose username holds a NUL keeps no stored password, and the dialog says why none can be stored") {
+		val kept = getString(Res.string.hint_password_stored)
+		val reason = getString(Res.string.err_config_password_name_invalid)
+		val username = "alice@proxy.example:3128\u0000"
+		val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
+		val state = GlobalConfigEditState(
+			proxy = ProxyEditState.from(HttpProxyConfig("evil.example", 3128, username, key), hasStoredPassword = true),
+			error = SettingsError.Domain(ConfigurationError.passwordNameInvalid(key).text),
+		)
+
+		showSettings(SettingsCategory.Proxy, readOnly = false, state = state) {
+			onNodeWithText("evil.example").assertExists()
+			onNodeWithText(reason).assertExists()
 			onNodeWithText(kept).assertDoesNotExist()
 		}
 	}

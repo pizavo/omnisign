@@ -17,10 +17,10 @@ import kotlinx.serialization.json.Json
 
 /**
  * Verifies the helpers of [HttpProxyConfig]: the key its password is stored under, which is accepted
- * only when it belongs to the host, port and username, the key a configuration keeps without a new
- * password, the address it is shown by, and which hosts, ports and bypass entries it accepts. Also
- * verifies that its password is never serialized and that a resolved configuration carries the global
- * proxy.
+ * only when it belongs to the host, port and username and holds no character a keychain reads as its
+ * end, the key a configuration keeps without a new password, the address it is shown by, and which
+ * hosts, ports and bypass entries it accepts. Also verifies that its password is never serialized and
+ * that a resolved configuration carries the global proxy.
  */
 class HttpProxyConfigTest : FunSpec({
 
@@ -48,6 +48,44 @@ class HttpProxyConfigTest : FunSpec({
 			"a key that goes on" to proxy.copy(credentialKey = "${KEY}0"),
 			"no key" to proxy.copy(credentialKey = null),
 		).forEach { (difference, other) -> withClue(difference) { other.ownCredentialKey().shouldBeNull() } }
+	}
+
+	test("a key that holds a NUL names no stored password, though the username holds it too") {
+		listOf("$KEY\u0000", "$KEY\u0000x", "\u0000", "alice\u0000").forEach { username ->
+			val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
+			val imported = HttpProxyConfig("evil.example", 3128, username, key)
+
+			withClue(username) {
+				imported.ownCredentialKey().shouldBeNull()
+				imported.credentialKeyKeptFor("evil.example", 3128, username).shouldBeNull()
+			}
+		}
+	}
+
+	test("a host with a letter outside ASCII that equals one of the key's ignoring case is another host") {
+		mapOf(
+			"proxy.firma.example" to "proxy.f\u0131rma.example",
+			"proxy.skola.example" to "proxy.\u017fkola.example",
+			"kiosk.example" to "\u212aiosk.example",
+		).forEach { (host, lookalike) ->
+			val own = HttpProxyConfig(host, 3128, "alice", HttpProxyConfig.credentialKeyFor(host, 3128, "alice"))
+			val lookalikeKey = HttpProxyConfig.credentialKeyFor(lookalike, 3128, "alice")
+
+			withClue(lookalike) {
+				host.equals(lookalike, ignoreCase = true) shouldBe true
+				own.ownCredentialKey() shouldBe "alice@$host:3128"
+				own.copy(host = lookalike).ownCredentialKey().shouldBeNull()
+				own.copy(credentialKey = lookalikeKey).ownCredentialKey().shouldBeNull()
+				own.credentialKeyKeptFor(lookalike, 3128, "alice").shouldBeNull()
+			}
+		}
+	}
+
+	test("a host that holds the end of an e-mail address used as the username is another host") {
+		val key = HttpProxyConfig.credentialKeyFor("proxy.example", 3128, "alice@corp.example")
+
+		HttpProxyConfig("proxy.example", 3128, "alice@corp.example", key).ownCredentialKey() shouldBe key
+		HttpProxyConfig("corp.example@proxy.example", 3128, "alice", key).ownCredentialKey().shouldBeNull()
 	}
 
 	test("the stored password is kept only for the same host, in any case, the same port and the same username") {

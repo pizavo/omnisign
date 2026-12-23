@@ -251,6 +251,39 @@ class SettingsViewModelProxyTest : FunSpec({
 		}
 	}
 
+	test("a proxy whose username holds a NUL has no stored password, and a save says why it stores none") {
+		runTest(testDispatcher) {
+			val username = "$storedKey\u0000"
+			val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
+			val failure = ConfigurationError.passwordNameInvalid(key)
+			configure(GlobalConfig(proxy = HttpProxyConfig("evil.example", 3128, username, key)))
+			every { credentialStore.getPassword(any(), any()) } returns Sensitive("s3cret")
+			every { credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key, any()) } returns failure.left()
+			val vm = newViewModel()
+
+			vm.load()
+			advanceUntilIdle()
+
+			vm.state.value.proxy.hasStoredPassword shouldBe false
+			verify(exactly = 0) { credentialStore.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, any()) }
+
+			vm.updateState { it.copy(proxy = it.proxy.copy(password = Sensitive("new"))) }
+			vm.save()
+			advanceUntilIdle()
+
+			vm.state.value.error shouldBe SettingsError.Domain(failure.text)
+			saved.shouldBeEmpty()
+
+			vm.updateState { it.copy(proxy = it.proxy.copy(password = Sensitive(""), bypassHosts = "localhost")) }
+			vm.save()
+			advanceUntilIdle()
+
+			vm.state.value.error.shouldBeNull()
+			saved.single().global.proxy shouldBe
+				HttpProxyConfig("evil.example", 3128, username, bypassHosts = listOf("localhost"))
+		}
+	}
+
 	test("a save refuses a proxy field it cannot save and stores nothing") {
 		runTest(testDispatcher) {
 			configure(GlobalConfig(proxy = configured))

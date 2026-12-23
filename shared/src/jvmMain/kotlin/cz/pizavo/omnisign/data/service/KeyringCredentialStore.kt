@@ -7,6 +7,7 @@ import com.github.javakeyring.Keyring
 import com.github.javakeyring.PasswordAccessException
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.shownInMessage
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -32,6 +33,12 @@ private val logger = KotlinLogging.logger {}
  * A keychain that refuses to store a password makes [setPassword] return a
  * [ConfigurationError.SaveFailed]; a failed read is treated as a missing entry, and a failed delete
  * is logged as a warning.
+ *
+ * A service or an account that holds a NUL character names no entry, whichever keychain is in use, and
+ * none is asked for it: Windows reads the name of an entry up to such a character and would so find,
+ * replace or delete the entry of another account, and D-Bus allows none in a text. Nothing is found
+ * under such a name, [setPassword] returns a [ConfigurationError.SaveFailed] that says why, and a
+ * delete does nothing but log a warning.
  *
  * A password is unwrapped only for java-keyring, whose methods take and return bare text, and the
  * keychain holds that text as it is.
@@ -89,6 +96,7 @@ class KeyringCredentialStore : CredentialStore {
 
     override fun setPassword(service: String, account: String, password: Sensitive<String>): OperationResult<Unit> =
         when {
+            !namesEntry(service, account) -> ConfigurationError.passwordNameInvalid(account).left()
             keyring != null -> try {
                 keyring.setPassword(service, account, password.value).right()
             } catch (e: PasswordAccessException) {
@@ -104,6 +112,7 @@ class KeyringCredentialStore : CredentialStore {
 
     override fun getPassword(service: String, account: String): Sensitive<String>? {
         return when {
+            !namesEntry(service, account) -> null
             keyring != null -> try {
                 keyring.getPassword(service, account)?.sensitive()
             } catch (_: PasswordAccessException) {
@@ -124,17 +133,26 @@ class KeyringCredentialStore : CredentialStore {
      */
     override fun deletePassword(service: String, account: String) {
         when {
+            !namesEntry(service, account) -> logger.warn {
+                "Did not delete credential for service=${shownInMessage(service)} " +
+                        "account=${shownInMessage(account)}: no entry has a name with a NUL character"
+            }
             keyring != null -> try {
                 keyring.deletePassword(service, account)
             } catch (e: PasswordAccessException) {
                 logger.warn(e) {
-                    "Failed to delete credential via the OS keychain for service=$service account=$account"
+                    "Failed to delete credential via the OS keychain for service=${shownInMessage(service)} " +
+                            "account=${shownInMessage(account)}"
                 }
             }
             secretServiceFallback != null -> secretServiceFallback.deletePassword(service, account)
             else -> memoryFallback.remove("$service/$account")
         }
     }
+
+    /** Whether [service] and [account] can name an entry of a keychain: neither holds a [NAME_TERMINATOR]. */
+    private fun namesEntry(service: String, account: String): Boolean =
+        NAME_TERMINATOR !in service && NAME_TERMINATOR !in account
 
     /**
      * Warn, the first time only, that a password is going into memory and will not outlive the
@@ -147,5 +165,10 @@ class KeyringCredentialStore : CredentialStore {
                     "the process exits. On Linux, start a Secret Service provider such as GNOME Keyring, " +
                     "KWallet or KeePassXC."
         }
+    }
+
+    private companion object {
+        /** The character at which the keychain of Windows, which takes a name as a C string, stops reading it. */
+        const val NAME_TERMINATOR = '\u0000'
     }
 }

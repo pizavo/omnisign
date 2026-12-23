@@ -42,7 +42,8 @@ val jvmRepositoryModule = module {
 	single { PcscContextRecovery() }
 	single { Pkcs11DiscoverySignal() }
 	single { Pkcs11ProbeTimeout() }
-	single { Pkcs11SessionCache() } onClose { it?.close() }
+	single { Pkcs11TokenLocks() }
+	single { Pkcs11SessionCache(tokenLocks = get()) } onClose { it?.close() }
 	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get(), crashBlacklist = get()) }
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }
@@ -113,6 +114,7 @@ val jvmRepositoryModule = module {
 			pcscMonitorService = get(),
 			configRepository = get(),
 			sessionCache = get(),
+			tokenLocks = get(),
 			probeTimeout = get(),
 		)
 	} bind TokenService::class

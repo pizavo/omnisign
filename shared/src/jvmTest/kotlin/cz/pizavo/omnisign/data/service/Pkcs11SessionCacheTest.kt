@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -26,6 +27,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.slf4j.LoggerFactory
 import java.security.ProviderException
 import java.util.concurrent.CountDownLatch
@@ -43,7 +45,8 @@ import kotlin.time.Duration.Companion.seconds
  * Verifies [Pkcs11SessionCache] storage, close-on-eviction semantics and the closing of a session
  * that has gone unused: a session is closed once it has gone unused for the idle time, each use
  * counts it again from then, and a session a signature has borrowed is not closed before the
- * signature hands it back; no countdown runs on for a session the cache no longer holds, and
+ * signature hands it back, nor any before whoever uses its token gives the token's lock back, which nothing else that
+ * drops a session waits for; no countdown runs on for a session the cache no longer holds, and
  * a session put while its caller is cancelled is stored all the same, as nothing else would close
  * its token; a session stored while the one before it closes is closed too, as that close logs it out, and an
  * invalidation counts the logout even when its caller is cancelled; an idle session that closes leaves the
@@ -730,6 +733,61 @@ class Pkcs11SessionCacheTest : FunSpec({
 			pass(1.milliseconds)
 			verify(exactly = 1) { token.close() }
 			cache.get("t1").shouldBeNull()
+		}
+	}
+
+	test("closes a session that has gone unused only once whoever uses its token gives back the token's lock") {
+		runTest {
+			val locks = Pkcs11TokenLocks()
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope, tokenLocks = locks)
+			val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put("t1", session(token))
+			val lease = locks.acquire("t1")
+
+			pass(1.hours)
+			verify(exactly = 0) { token.close() }
+
+			lease.release()
+			runCurrent()
+			verify(exactly = 1) { token.close() }
+			locks.withLock("t1") { cache.get("t1").shouldBeNull() }
+		}
+	}
+
+	test("keeps a session used again while its countdown waits for the token's lock, and counts from that use") {
+		runTest {
+			val locks = Pkcs11TokenLocks()
+			val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope, tokenLocks = locks)
+			val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put("t1", session(token))
+			val lease = locks.acquire("t1")
+			pass(6.minutes)
+
+			cache.get("t1") shouldBe session(token)
+			lease.release()
+			pass(5.minutes - 1.milliseconds)
+			verify(exactly = 0) { token.close() }
+
+			pass(1.milliseconds)
+			verify(exactly = 1) { token.close() }
+		}
+	}
+
+	listOf<Pair<String, suspend (Pkcs11SessionCache) -> Unit>>(
+		"closing the cache" to { it.close() },
+		"dropping every session, as a rescan does," to { it.invalidateAll() },
+	).forEach { (cause, drop) ->
+		test("$cause closes a session without waiting for whoever holds the lock of its token") {
+			val locks = Pkcs11TokenLocks()
+			val cache = Pkcs11SessionCache(tokenLocks = locks)
+			val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put("t1", session(token))
+			locks.acquire("t1")
+
+			val dropping = CoroutineScope(Dispatchers.IO).async { drop(cache) }
+			withTimeout(20.seconds) { dropping.await() }
+
+			verify(exactly = 1) { token.close() }
 		}
 	}
 

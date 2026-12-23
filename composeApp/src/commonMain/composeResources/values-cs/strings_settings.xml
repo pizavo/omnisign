@@ -62,7 +62,7 @@
 	</plurals>
 	<string name="settings_pkcs11_remove_library_description">Odebrat %1$s</string>
 	<string name="settings_pkcs11_protected_pin_pad_label">Má vlastní PIN pad</string>
-	<string name="settings_pkcs11_protected_pin_pad_tooltip">Zapněte pro middleware, který vyžaduje PIN na vlastní zabezpečené klávesnici nebo na obrazovce (např. někteří národní klienti eID). OmniSign pro tuto knihovnu nezobrazí vlastní dialog pro zadání PINu.</string>
+	<string name="settings_pkcs11_protected_pin_pad_tooltip">Zapněte pro middleware, který vyžaduje PIN na vlastní zabezpečené klávesnici nebo na obrazovce (např. někteří národní klienti eID). OmniSign se pak na PIN zeptá sám jen u tokenu, který takovou klávesnici nemá.</string>
 	<string name="settings_region_preset_label">Předvolba</string>
 	<string name="settings_region_language_label">Jazyk</string>
 	<string name="settings_region_format_label">Formát</string>

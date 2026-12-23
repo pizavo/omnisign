@@ -1,8 +1,12 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -10,10 +14,12 @@ import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
 import eu.europa.esig.dss.token.DSSPrivateKeyEntry
+import eu.europa.esig.dss.token.PrefilledPasswordCallback
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.Runs
@@ -27,7 +33,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -35,6 +43,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -42,7 +51,6 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.security.KeyPairGenerator
-import java.security.KeyStore
 import java.util.Date
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -56,12 +64,16 @@ import kotlin.time.Duration.Companion.days
  * the logged-in session in the [Pkcs11SessionCache], lists the token again from that session without asking for a
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
  * is held for it, nor for one whose certificates a JVM error keeps from being listed. A token whose session cannot
- * be stored is closed as well, as nothing would log it out any more. While a session is held, no
- * other connection to the token is opened, as closing one would log the token out for the held session too: a
- * listing without prompting reads the session, and a second unlock that arrives while the first one still logs in
- * waits for it and is served from its session. An unlock cancelled while it waits for that turn, or while it looks
- * for a kept session, ends cancelled and drops no session. The token is a MockK [AbstractSignatureTokenConnection]
- * that the service opens through its token factory, which hands the test the PIN protection the service logs in
+ * be stored is closed as well, as nothing would log it out any more, and so is one that is logged out while it is
+ * being unlocked, as by a rescan. While a session is held, no other connection to the token is opened, as closing one
+ * would log the token out for the held session too: a listing without prompting reads the session, and a second unlock
+ * that arrives while the first one still logs in waits for it and is served from its session. An unlock cancelled
+ * while it waits for that turn, or while it looks
+ * for a kept session, ends cancelled and drops no session, and one cancelled before its PIN is asked for neither asks
+ * for it nor lets the token ask on its own PIN pad. One cancelled while the user enters the PIN sends the token none.
+ * One whose login fails once it was cancelled ends cancelled as well, with the token closed as after any failed
+ * login. The token is a MockK [AbstractSignatureTokenConnection]
+ * that the service opens through its token factory, which hands the test the callback the service logs in
  * with; the cancellation specs look sessions up in a MockK [Pkcs11SessionCache].
  */
 class DssTokenServiceUnlockTest : FunSpec({
@@ -72,18 +84,18 @@ class DssTokenServiceUnlockTest : FunSpec({
 	)
 
 	/**
-	 * A token service that opens [token] for every PKCS#11 token, adding the PIN protection it logs in with to
-	 * [protections], holds unlocked sessions in [cache], and asks [passwordCallback] for a PIN.
+	 * A token service that opens [token] for every PKCS#11 token, adding the callback that gives its PIN to
+	 * [callbacks], holds unlocked sessions in [cache], and asks [passwordCallback] for a PIN.
 	 */
 	fun service(
 		token: AbstractSignatureTokenConnection,
 		cache: Pkcs11SessionCache,
-		protections: MutableList<KeyStore.PasswordProtection>,
+		callbacks: MutableList<PrefilledPasswordCallback>,
 		passwordCallback: PasswordCallback = mockk(),
 	) = DssTokenService(
 		passwordCallback,
 		sessionCache = cache,
-		openPkcs11Token = { _, protection -> token.also { protections += protection } },
+		openPkcs11Token = { _, callback -> token.also { callbacks += callback as PrefilledPasswordCallback } },
 	)
 
 	/** A private-key entry whose certificate is a self-signed one for [commonName]. */
@@ -104,65 +116,65 @@ class DssTokenServiceUnlockTest : FunSpec({
 	}
 
 	test("unlocking reads the keys with the PIN, holds the session, and then wipes the PIN") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val pinsAtRead = mutableListOf<String>()
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
 			every { keys } answers {
-				pinsAtRead += protections.single().password.concatToString()
+				pinsAtRead += callbacks.single().password.concatToString()
 				emptyList()
 			}
 		}
 		val cache = Pkcs11SessionCache()
 
-		service(token, cache, protections).loadCertificates(card, "1234".sensitive()).shouldBeRight()
+		service(token, cache, callbacks).loadCertificates(card, "1234".sensitive()).shouldBeRight()
 
 		pinsAtRead shouldBe listOf("1234")
-		protections.single().isDestroyed shouldBe true
+		callbacks.single().isDestroyed shouldBe true
 		cache.get(card.id)?.token shouldBe token
 		verify(exactly = 0) { token.close() }
 	}
 
 	test("an unlocked token is listed again from its session, with no second login") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
-		val service = service(token, Pkcs11SessionCache(), protections)
+		val service = service(token, Pkcs11SessionCache(), callbacks)
 
 		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 
-		protections.size shouldBe 1
+		callbacks.size shouldBe 1
 		verify(exactly = 1) { token.keys }
 	}
 
 	test("a token already unlocked is listed from its session with no PIN asked for, as none would be checked") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val key = keyOf("Card Holder")
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
 		val passwordCallback = mockk<PasswordCallback> {
 			every { requestPassword(any(), any()) } returns "0000".sensitive()
 		}
-		val service = service(token, Pkcs11SessionCache(), protections, passwordCallback)
+		val service = service(token, Pkcs11SessionCache(), callbacks, passwordCallback)
 
 		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 		val listed = service.loadCertificates(card, null).shouldBeRight()
 
 		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
 		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
-		protections.size shouldBe 1
+		callbacks.size shouldBe 1
 	}
 
 	test("an unlocked token is listed without prompting from its session, and no other connection to it is opened") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val key = keyOf("Card Holder")
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
 		val cache = Pkcs11SessionCache()
-		val service = service(token, cache, protections)
+		val service = service(token, cache, callbacks)
 
 		service.loadCertificates(card, "1234".sensitive()).shouldBeRight()
 		val listed = service.loadCertificatesSilent(card, "1234".sensitive()).shouldBeRight()
 
 		listed.map { it.alias } shouldBe listOf(pkcs11CertAlias(key.certificate.certificate, card))
-		protections.size shouldBe 1
+		callbacks.size shouldBe 1
 		verify(exactly = 0) { token.close() }
 		cache.get(card.id)?.token shouldBe token
 	}
@@ -234,6 +246,95 @@ class DssTokenServiceUnlockTest : FunSpec({
 		coVerify(exactly = 0) { cache.invalidate(any()) }
 	}
 
+	listOf(
+		"asks for no PIN" to emptyList<CustomPkcs11Library>(),
+		"does not start the token's own PIN pad" to
+			listOf(CustomPkcs11Library("Pad", "/lib/opensc.so", protectedAuthenticationPath = true)),
+	).forEach { (consequence, libraries) ->
+		test("an unlock cancelled before its PIN is asked for ends cancelled and $consequence") {
+			lateinit var unlocking: Job
+			var outcome: OperationResult<List<CertificateEntry>>? = null
+			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.get(card.id) } coAnswers {
+				unlocking.cancel()
+				null
+			}
+			val passwordCallback = mockk<PasswordCallback> { every { requestPassword(any(), any()) } returns null }
+			val config = AppConfig(global = GlobalConfig(customPkcs11Libraries = libraries))
+			val opened = AtomicInteger()
+			val service = DssTokenService(
+				passwordCallback,
+				candidateCollector = Pkcs11CandidateCollector(mockk(), mockk(), mockk()),
+				configRepository = mockk<ConfigRepository> { coEvery { getCurrentConfig() } returns config },
+				sessionCache = cache,
+				openPkcs11Token = { _, _ ->
+					opened.incrementAndGet()
+					mockk(relaxed = true) { every { keys } returns emptyList() }
+				},
+			)
+
+			unlocking = launch(start = CoroutineStart.LAZY) { outcome = service.loadCertificates(card, null) }
+			unlocking.join()
+
+			unlocking.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			opened.get() shouldBe 0
+			verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		}
+	}
+
+	listOf(
+		"closed without a PIN" to null,
+		"answered with a PIN" to "1234".sensitive(),
+	).forEach { (answer, pin) ->
+		test("an unlock cancelled while its PIN dialog is open, then $answer, ends cancelled with no login") {
+			lateinit var unlocking: Job
+			var outcome: OperationResult<List<CertificateEntry>>? = null
+			val passwordCallback = mockk<PasswordCallback> {
+				every { requestPassword(any(), any()) } answers {
+					unlocking.cancel()
+					pin
+				}
+			}
+			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.get(card.id) } returns null
+			val callbacks = mutableListOf<PrefilledPasswordCallback>()
+			val service = service(mockk(relaxed = true), cache, callbacks, passwordCallback)
+
+			unlocking = launch(start = CoroutineStart.LAZY) { outcome = service.loadCertificates(card, null) }
+			unlocking.join()
+
+			unlocking.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			callbacks.shouldBeEmpty()
+			verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
+		}
+	}
+
+	test("an unlock whose login fails once it was cancelled ends cancelled, and still closes and drops the token") {
+		lateinit var unlocking: Job
+		var outcome: OperationResult<List<CertificateEntry>>? = null
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
+			every { keys } answers {
+				unlocking.cancel()
+				throw DSSException("CKR_FUNCTION_CANCELED")
+			}
+		}
+		val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+		coEvery { cache.get(card.id) } returns null
+		val service = service(token, cache, mutableListOf())
+
+		unlocking = launch(start = CoroutineStart.LAZY) {
+			outcome = service.loadCertificates(card, "1234".sensitive())
+		}
+		unlocking.join()
+
+		unlocking.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		verify(exactly = 1) { token.close() }
+		coVerify(exactly = 1) { cache.invalidate(card.id) }
+	}
+
 	test("an unlock cancelled while it waits for another unlock of the token ends cancelled") {
 		val key = keyOf("Card Holder")
 		val first = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns listOf(key) }
@@ -277,23 +378,38 @@ class DssTokenServiceUnlockTest : FunSpec({
 		}
 	}
 
+	test("an unlock keeps no session when every session is dropped while it logs in, as when a card is removed") {
+		val key = keyOf("Card Holder")
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val cache = Pkcs11SessionCache()
+		every { token.keys } answers {
+			runBlocking { cache.invalidateAll() }
+			listOf(key)
+		}
+
+		service(token, cache, mutableListOf()).loadCertificates(card, "1234".sensitive()).shouldBeRight()
+
+		verify(exactly = 1) { token.close() }
+		cache.get(card.id).shouldBeNull()
+	}
+
 	test("a token that refuses the PIN is closed, holds no session, and its PIN is wiped") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) {
 			every { keys } throws DSSException("Bad password for PKCS11")
 		}
 		val cache = Pkcs11SessionCache()
 
-		service(token, cache, protections).loadCertificates(card, "0000".sensitive()).shouldBeLeft().details shouldBe
+		service(token, cache, callbacks).loadCertificates(card, "0000".sensitive()).shouldBeLeft().details shouldBe
 			"Bad password for PKCS11"
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()
-		protections.single().isDestroyed shouldBe true
+		callbacks.single().isDestroyed shouldBe true
 	}
 
 	test("a JVM error that stops the listing of an unlocked token closes its session, wipes its PIN and is thrown on") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val unreadable = mockk<DSSPrivateKeyEntry> {
 			every { certificate } throws NoClassDefFoundError("sun/security/pkcs11/P11Key")
 		}
@@ -303,16 +419,16 @@ class DssTokenServiceUnlockTest : FunSpec({
 		val cache = Pkcs11SessionCache()
 
 		shouldThrow<NoClassDefFoundError> {
-			service(token, cache, protections).loadCertificates(card, "1234".sensitive())
+			service(token, cache, callbacks).loadCertificates(card, "1234".sensitive())
 		}
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()
-		protections.single().isDestroyed shouldBe true
+		callbacks.single().isDestroyed shouldBe true
 	}
 
 	test("a token whose session cannot be stored, as no thread can count its idle time, is closed and the error thrown on") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
 		val withoutThreads = object : CoroutineDispatcher() {
 			override fun dispatch(context: CoroutineContext, block: Runnable) =
@@ -322,25 +438,25 @@ class DssTokenServiceUnlockTest : FunSpec({
 			scope = CoroutineScope(SupervisorJob() + withoutThreads + CoroutineExceptionHandler { _, _ -> })
 		)
 
-		shouldThrow<OutOfMemoryError> { service(token, cache, protections).loadCertificates(card, "1234".sensitive()) }
+		shouldThrow<OutOfMemoryError> { service(token, cache, callbacks).loadCertificates(card, "1234".sensitive()) }
 
 		verify(exactly = 1) { token.close() }
 		cache.get(card.id).shouldBeNull()
-		protections.single().isDestroyed shouldBe true
+		callbacks.single().isDestroyed shouldBe true
 	}
 
 	test("a token that cannot be closed after refusing the PIN still reports why it refused") {
-		val protections = mutableListOf<KeyStore.PasswordProtection>()
+		val callbacks = mutableListOf<PrefilledPasswordCallback>()
 		val token = mockk<AbstractSignatureTokenConnection> {
 			every { keys } throws DSSException("Bad password for PKCS11")
 			every { close() } throws IllegalStateException("The provider could not be removed")
 		}
 
-		val error = service(token, Pkcs11SessionCache(), protections)
+		val error = service(token, Pkcs11SessionCache(), callbacks)
 			.loadCertificates(card, "0000".sensitive()).shouldBeLeft()
 
 		error.details shouldBe "Bad password for PKCS11"
 		error.cause?.suppressed?.map { it.message } shouldBe listOf("The provider could not be removed")
-		protections.single().isDestroyed shouldBe true
+		callbacks.single().isDestroyed shouldBe true
 	}
 })

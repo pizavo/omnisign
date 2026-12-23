@@ -3,7 +3,10 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.missingTokenPin
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -87,6 +90,7 @@ class DssSigningRepository(
 	private val signatureSpaceErrorDetector: SignatureSpaceErrorDetector,
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
+	private val tokenLocks: Pkcs11TokenLocks,
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -141,12 +145,23 @@ class DssSigningRepository(
 	 * signing fetched no revocation data before, and at B-LT and B-LTA DSS fetches it again while it
 	 * embeds it, and logs the same then.
 	 *
+	 * A PKCS#11 token is used with its lock held ([Pkcs11TokenLocks]), from before the token is opened, or a
+	 * session of it kept unlocked is borrowed, until the key has signed: the token is given back then
+	 * ([giveBack]), before any timestamp is requested, so that a slow server holds up no other signature.
+	 * The revocation check runs with the lock held all the same. It needs the signing certificate, which is
+	 * only known once the token is open, and opening the token again to sign would ask for the PIN a second
+	 * time on a token with its own PIN pad.
+	 *
 	 * Fails with [SigningError.TimestampError] when the timestamp server, which signing at B-T and
 	 * above calls, cannot be reached, refuses the request, an HTTP error status included, or answers
 	 * with something other than a timestamp token. [TspErrorDetector] attributes the failure to the
 	 * server whose URL the resolved configuration gives, and its message names that server, and the
 	 * remedy when the server refused the hash algorithm it is set to. Without a timestamp server in
 	 * the resolved configuration no failure is blamed on one, as none can have caused it.
+	 *
+	 * An exception that stops a signature whose caller was cancelled by then, such as the one a login given up
+	 * on the token's PIN pad ends with, ends it cancelled rather than with an error, and so does finding no key
+	 * by then, as when its PIN dialog was closed without a PIN.
 	 */
 	@Suppress("TooGenericExceptionCaught", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 	override suspend fun signDocument(parameters: SigningParameters): OperationResult<SigningResult> {
@@ -198,13 +213,16 @@ class DssSigningRepository(
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
 
-			val resolvedKey = if (parameters.keystoreFile != null) {
-				resolveKeyFromKeystore(parameters).getOrElse { return it.left() }
+			val keyResult = if (parameters.keystoreFile != null) {
+				resolveKeyFromKeystore(parameters)
 			} else {
-				resolvePrivateKey(parameters).getOrElse { return it.left() }
+				resolvePrivateKey(parameters)
+			}
+			val resolvedKey = keyResult.getOrElse {
+				currentCoroutineContext().ensureActive()
+				return it.left()
 			}
 			
-			val tokenConnection = resolvedKey.token
 			try {
 				if (resolvedKey.tokenType == TokenType.WINDOWS_MY && !effectiveHash.isMscapiCompatible) {
 					return SigningError.hashNotSupportedByWindowsStore(
@@ -233,14 +251,20 @@ class DssSigningRepository(
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
 				val certIdNames = buildCertIdNames(privateKey)
+				val keyLogSession = logCapture.start()
+				val (signatureValue, keyWarnings) = try {
+					val dataToSign: ToBeSigned = service.getDataToSign(document, signatureParams)
+					signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm) to keyLogSession.stop()
+				} finally {
+					keyLogSession.stop()
+				}
+				giveBack(resolvedKey)
 				val logSession = logCapture.start()
 				try {
-					val dataToSign: ToBeSigned = service.getDataToSign(document, signatureParams)
-					val signatureValue = signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm)
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					
 					val sanitized = warningSanitizer.sanitize(
-						tlWarnings + statusAlert.drain() + logSession.stop(),
+						tlWarnings + statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
 						certIdNames,
 						SIGNING_SUPPRESSED_CATEGORIES,
 						ownWarnings = expiryWarnings,
@@ -266,16 +290,12 @@ class DssSigningRepository(
 					logSession.stop()
 				}
 			} finally {
-				val borrowedFrom = resolvedKey.borrowedFrom
-				if (borrowedFrom == null) {
-					closeTransient(tokenConnection, resolvedKey.openedOn)
-				} else {
-					sessionCache.release(borrowedFrom, tokenConnection)
-				}
+				giveBack(resolvedKey)
 			}
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
+			currentCoroutineContext().ensureActive()
 			val url = tsaUrl
 			if (url != null &&
 				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
@@ -384,7 +404,7 @@ class DssSigningRepository(
 	 * A PIN-protected token with a PIN stored for it is logged in to with that PIN through
 	 * [loginWithStoredPin] and reported as locked when the login fails. A stored PIN that the
 	 * token's slot refuses, now or before, is not submitted to it again; the token is then listed
-	 * as though no PIN were stored.
+	 * as though no PIN were stored. A listing cancelled by then submits no stored PIN.
 	 *
 	 * PIN-protected tokens without a usable stored credential are listed by [discoverWithoutLogin].
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
@@ -396,8 +416,9 @@ class DssSigningRepository(
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
 		if (token.requiresPin) {
-			val storedPin = credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, token.id)
+			val storedPin = readStoredPin(token)
 			val loaded = storedPin?.let { pin ->
+				currentCoroutineContext().ensureActive()
 				loginWithStoredPin(token, pin, refusalIn = { it.leftOrNull()?.cause }) {
 					tokenService.loadCertificatesSilent(token, pin)
 				}
@@ -474,6 +495,8 @@ class DssSigningRepository(
 	 * PIN is not submitted to the slot again until the stored value changes or the process
 	 * restarts. Logins with a stored PIN hold one lock per slot, so that concurrent requests cannot
 	 * each spend a retry on a PIN before the first refusal is known.
+	 * That lock is taken before the token's own ([Pkcs11TokenLocks]), which [login] waits for, and nobody who
+	 * holds the token's waits for it.
 	 *
 	 * @param token Token, pinned to the slot that [login] logs in to.
 	 * @param pin The PIN stored for [token].
@@ -545,6 +568,7 @@ class DssSigningRepository(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
+			currentCoroutineContext().ensureActive()
 			SigningError.unlockTokenFailed(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			SigningError.unlockTokenFailed(details = loggedDetailsOf(e), cause = e).left()
@@ -689,7 +713,7 @@ class DssSigningRepository(
 	 *    for the interactive pass as though no PIN were stored; see [loginWithStoredPin].
 	 * 2. **Interactive pass** — reached only when the silent pass did not produce a match.
 	 *    Iterates over the PIN-protected tokens that were skipped and prompts the user
-	 *    via [TokenService.requestPin].
+	 *    for each ([resolveFromLockedToken]).
 	 *
 	 * A PKCS#11 token whose session the [sessionCache] keeps unlocked is tried through that session
 	 * first ([keptSessionKey]), before its stored PIN is read or the user is asked for one. When the
@@ -732,31 +756,67 @@ class DssSigningRepository(
 		for (tokenInfo in presentTokens) {
 			keptSessionKey(tokenInfo, parameters)?.let { return it.right() }
 			val storedPin = if (tokenInfo.requiresPin) {
-				credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, tokenInfo.id)
+				readStoredPin(tokenInfo)
 					?: run { deferredPinTokens.add(tokenInfo); continue }
 			} else {
 				null
 			}
 
-			tryResolveFromToken(tokenInfo, storedPin ?: Sensitive(""), parameters, passwordIsStored = storedPin != null)
+			tryResolveFromToken(tokenInfo, storedPin, parameters, passwordIsStored = storedPin != null)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 			if (storedPin != null && hasRefusedStoredPin(tokenInfo, storedPin)) deferredPinTokens.add(tokenInfo)
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
-			val password = tokenService.requestPin(tokenInfo) ?: run {
-				openFailure = SigningError.pinEntryCancelled(tokenInfo.name)
-				continue
-			}
-			
-			tryResolveFromToken(tokenInfo, password, parameters, passwordIsStored = false)
+			resolveFromLockedToken(tokenInfo, parameters)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 		}
 		
 		return (openFailure ?: noKey).left()
 	}
+	
+	/**
+	 * Resolve a signing key for [parameters] from [tokenInfo], a token that is still locked and has no PIN
+	 * stored for it, or one it refused, with the PIN the user enters through [TokenService.requestPin].
+	 *
+	 * A token whose library the user registered as having its own PIN pad ([TokenService.hasOwnPinPad]) is
+	 * opened with no PIN first, which it asks for on that pad. When it has no pad after all, that login
+	 * ends before anything is sent to the token ([MissingTokenPinException]), and the PIN is asked for
+	 * here, once. Where the user cancels the prompt, or nobody can answer it, as on a server, the
+	 * error then says that the token needs its PIN.
+	 *
+	 * A signature cancelled by then, as while the token refused its stored PIN, ends cancelled instead of
+	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]).
+	 *
+	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are not, or
+	 *   the error the token failed to open with.
+	 */
+	private suspend fun resolveFromLockedToken(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+	): OperationResult<ResolvedKey?> {
+		var missingPin: MissingTokenPinException? = null
+		if (tokenService.hasOwnPinPad(tokenInfo)) {
+			try {
+				return tryResolveFromToken(tokenInfo, null, parameters, passwordIsStored = false)
+			} catch (e: Exception) {
+				missingPin = e.missingTokenPin() ?: throw e
+			}
+		}
+		currentCoroutineContext().ensureActive()
+		val pin = tokenService.requestPin(tokenInfo)
+			?: return SigningError.pinEntryCancelled(tokenInfo.name, missingPin?.message, missingPin).left()
+		return tryResolveFromToken(tokenInfo, pin, parameters, passwordIsStored = false)
+	}
+
+	/**
+	 * The PIN stored for [token] in the [CredentialStore], or null when none is. An empty one counts as
+	 * none, as no token takes one.
+	 */
+	private fun readStoredPin(token: TokenInfo): Sensitive<String>? =
+		credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, token.id)?.takeIf { it.value.isNotEmpty() }
 	
 	/**
 	 * Resolve a signing key for [parameters] from [tokenInfo], opening the PKCS#11 slot that
@@ -783,7 +843,7 @@ class DssSigningRepository(
 	 */
 	private suspend fun tryResolveFromToken(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
@@ -818,6 +878,9 @@ class DssSigningRepository(
 	 * not tried here: [resolvePrivateKey] tries it first ([keptSessionKey]), before it reads a stored
 	 * PIN or asks for one.
 	 *
+	 * Every login of a signature to a token goes through here, and none is started once it was cancelled, on
+	 * the token's own PIN pad least of all: the signature ends cancelled instead.
+	 *
 	 * The key is matched to [SigningParameters.certificateAlias] by [selectSigningKeyByAlias],
 	 * whose alias embeds the serial number, so a slot holding several certificates with the same
 	 * subject (e.g. a renewed certificate beside its expired predecessor) still signs with the
@@ -832,11 +895,12 @@ class DssSigningRepository(
 	 */
 	private suspend fun resolveKeyFromSlot(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
-		return if (passwordIsStored) {
+		currentCoroutineContext().ensureActive()
+		return if (passwordIsStored && password != null) {
 			loginWithStoredPin(tokenInfo, password) { openAndSelectKey(tokenInfo, password, parameters) }
 				?: null.right()
 		} else {
@@ -850,18 +914,30 @@ class DssSigningRepository(
 	 * the returned [ResolvedKey], so that the signature hands it back; or null, with nothing left
 	 * borrowed, when [tokenInfo] is not a PKCS#11 token, no session is kept for it, or the session
 	 * holds no such key.
+	 *
+	 * The token's lock ([Pkcs11TokenLocks]) is taken before the cache is asked, so that a signature waits for an
+	 * unlock under way and then uses its session, and the [ResolvedKey] keeps it until it is given back.
 	 */
 	private suspend fun keptSessionKey(tokenInfo: TokenInfo, parameters: SigningParameters): ResolvedKey? {
 		if (tokenInfo.type != TokenType.PKCS11) return null
-		val unlocked = sessionCache.borrow(tokenInfo.id) ?: return null
-		val key = runCatching { selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo) }
-			.onFailure { sessionCache.release(tokenInfo.id, unlocked.token) }
-			.getOrThrow()
-		if (key == null) {
-			sessionCache.release(tokenInfo.id, unlocked.token)
-			return null
+		val tokenLease = tokenLocks.acquire(tokenInfo.id)
+		var resolved: ResolvedKey? = null
+		try {
+			val unlocked = sessionCache.borrow(tokenInfo.id) ?: return null
+			val key = runCatching { selectSigningKeyByAlias(unlocked.keys, parameters.certificateAlias, tokenInfo) }
+				.onFailure { sessionCache.release(tokenInfo.id, unlocked.token) }
+				.getOrThrow()
+			if (key == null) {
+				sessionCache.release(tokenInfo.id, unlocked.token)
+				return null
+			}
+			resolved = ResolvedKey(
+				key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id, tokenLease = tokenLease,
+			)
+			return resolved
+		} finally {
+			if (resolved == null) tokenLease.release()
 		}
-		return ResolvedKey(key, unlocked.token, tokenInfo.type, borrowedFrom = tokenInfo.id)
 	}
 
 	/**
@@ -879,31 +955,42 @@ class DssSigningRepository(
 	 * the first as a suppressed exception. Thrown in its place, it would hide that the token refused
 	 * [password], and [loginWithStoredPin] would submit a stored PIN again with the next signature.
 	 *
+	 * A PKCS#11 token is opened with its lock held ([Pkcs11TokenLocks]), as closing the connection logs the
+	 * token out for every other one. The [ResolvedKey] keeps the lock until it is given back, and otherwise it
+	 * is released here once the token has closed.
+	 *
 	 * @return A transient [ResolvedKey], `null` when the token holds no matching key, or the error
 	 *   the token failed to open with.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun openAndSelectKey(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey?> {
-		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
-			.getDssToken() as? AbstractSignatureTokenConnection ?: return null.right()
 		val pkcs11TokenId = tokenInfo.id.takeIf { tokenInfo.type == TokenType.PKCS11 }
-
-		val key = try {
-			selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
-		} catch (e: Throwable) {
-			runCatching { closeTransient(dssToken, pkcs11TokenId) }.exceptionOrNull()?.let(e::addSuppressed)
-			throw e
+		val tokenLease = pkcs11TokenId?.let { tokenLocks.acquire(it) }
+		var resolved: ResolvedKey? = null
+		try {
+			val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }
+				.getDssToken() as? AbstractSignatureTokenConnection ?: return null.right()
+			val key = try {
+				selectSigningKeyByAlias(dssToken.keys, parameters.certificateAlias, tokenInfo)
+			} catch (e: Throwable) {
+				runCatching { closeTransient(dssToken, pkcs11TokenId) }.exceptionOrNull()?.let(e::addSuppressed)
+				throw e
+			}
+			if (key == null) {
+				closeTransient(dssToken, pkcs11TokenId)
+				return null.right()
+			}
+			resolved = ResolvedKey(
+				key, dssToken, tokenInfo.type, openedOn = pkcs11TokenId, tokenLease = tokenLease,
+			)
+			return resolved.right()
+		} finally {
+			if (resolved == null) tokenLease?.release()
 		}
-		if (key == null) {
-			closeTransient(dssToken, pkcs11TokenId)
-			return null.right()
-		}
-
-		return ResolvedKey(key, dssToken, tokenInfo.type, openedOn = pkcs11TokenId).right()
 	}
 
 	/**
@@ -924,6 +1011,29 @@ class DssSigningRepository(
 		}
 	}
 	
+	/**
+	 * Give back what [resolved] holds, on the first call for it only: a borrowed session to the [sessionCache],
+	 * and otherwise the connection opened for the signature, which is closed ([closeTransient]). The lock of its
+	 * PKCS#11 token is released after that, even when the connection fails to close, and both happen even when
+	 * the calling coroutine is cancelled.
+	 *
+	 * Signing calls it as soon as the key has signed, and once more as it ends, for a signature that ended before.
+	 */
+	private suspend fun giveBack(resolved: ResolvedKey) {
+		if (resolved.givenBack) return
+		resolved.givenBack = true
+		try {
+			val borrowedFrom = resolved.borrowedFrom
+			if (borrowedFrom == null) {
+				closeTransient(resolved.token, resolved.openedOn)
+			} else {
+				sessionCache.release(borrowedFrom, resolved.token)
+			}
+		} finally {
+			resolved.tokenLease?.release()
+		}
+	}
+
 	/**
 	 * Build the transient [TokenInfo] for the PKCS#12 keystore at [file].
 	 *
@@ -948,7 +1058,8 @@ class DssSigningRepository(
 	 *
 	 * The keystore password is taken from [SigningParameters.keystorePassword] when supplied;
 	 * otherwise an attempt is made with an empty password and, only if that fails because the keystore
-	 * is protected, the user is prompted with hidden input via [TokenService.requestPassword].
+	 * is protected, the user is prompted with hidden input via [TokenService.requestPassword], unless the
+	 * signature was cancelled meanwhile, which ends it cancelled.
 	 * [SigningParameters.certificateAlias] selects the certificate within the keystore, and may be left
 	 * out only for a keystore that holds a single key: of several, none is guessed at, and signing is
 	 * refused. The keystore [TokenInfo] is built by [keystoreTokenInfo], shared with
@@ -965,6 +1076,7 @@ class DssSigningRepository(
 		var password = provided ?: Sensitive("")
 		var loaded = tokenService.loadCertificatesSilent(fileToken, password)
 		if (loaded.isLeft() && provided == null) {
+			currentCoroutineContext().ensureActive()
 			password = tokenService.requestPassword(
 				"Enter password for keystore ${file.name}",
 				"Keystore Password",
@@ -993,7 +1105,8 @@ class DssSigningRepository(
 	}
 	
 	/**
-	 * Holds the resolved private key entry, its DSS token connection, and the source [TokenType].
+	 * Holds the resolved private key entry, its DSS token connection, and the source [TokenType], until the
+	 * signature gives them back ([giveBack]).
 	 *
 	 * @property borrowedFrom The id of the token whose unlocked session [Pkcs11SessionCache] lent
 	 *   [token], or null when [token] is transient. A borrowed session is handed back to the cache
@@ -1003,14 +1116,21 @@ class DssSigningRepository(
 	 * @property openedOn The id of the PKCS#11 token a transient [token] was opened on, whose session
 	 *   kept in the [Pkcs11SessionCache] is dropped when [token] closes ([closeTransient]), or null
 	 *   for a borrowed session and a token of another type.
+	 * @property tokenLease The lock of the PKCS#11 token that [token] uses, or null for a token of another
+	 *   type.
 	 */
-	private data class ResolvedKey(
+	private class ResolvedKey(
 		val privateKey: DSSPrivateKeyEntry,
 		val token: AbstractSignatureTokenConnection,
 		val tokenType: TokenType,
 		val borrowedFrom: String? = null,
 		val openedOn: String? = null,
-	)
+		val tokenLease: Pkcs11TokenLocks.Lease? = null,
+	) {
+
+		/** Whether [giveBack] has been called for this key. */
+		var givenBack = false
+	}
 	
 	/**
 	 * A token slot that a stored PIN is submitted to.

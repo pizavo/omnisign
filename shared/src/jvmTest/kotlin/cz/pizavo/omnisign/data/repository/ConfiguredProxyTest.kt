@@ -358,6 +358,35 @@ class ConfiguredProxyTest : FunSpec({
 		}
 	}
 
+	test("the warning about a missing password escapes the control characters of the username, not its backslash") {
+		val username = "CORP\\$USERNAME\r\nWARN"
+		val missing = proxySetting.copy(
+			username = username,
+			credentialKey = HttpProxyConfig.credentialKeyFor(proxySetting.host, proxySetting.port, username),
+		)
+
+		val warning = warningsLoggedDuring { newFactory().configureProxy(missing) }.single()
+
+		warning shouldContainText "saved for 'CORP\\$USERNAME\\u000d\\u000aWARN@${proxySetting.hostAndPort()}'"
+		warning.filter { it.isISOControl() }.toList().shouldBeEmpty()
+	}
+
+	test("the warning about a password that is not used shows no character of the configuration that garbles it") {
+		val username = "$USERNAME@proxy.example:3128\u0000\r\nWARN"
+		val imported = HttpProxyConfig(
+			host = "evil\u001b[2K.example",
+			port = 3128,
+			username = username,
+			credentialKey = HttpProxyConfig.credentialKeyFor("evil\u001b[2K.example", 3128, username),
+		)
+
+		val warning = warningsLoggedDuring { newFactory().configureProxy(imported) }.single()
+
+		warning shouldContainText "for the proxy evil\\u001b[2K.example:3128"
+		warning shouldContainText "'$USERNAME@proxy.example:3128\\u0000\\u000d\\u000aWARN'"
+		warning.filter { it.isISOControl() }.toList().shouldBeEmpty()
+	}
+
 	test("a login the proxy refused to one loader is sent by none, until its password is changed") {
 		val offers = listOf("Basic realm=\"proxy\"")
 		FakeAuthProxy(offers, basicCredentials = "$USERNAME:$PASSWORD", body = BODY).use { proxy ->

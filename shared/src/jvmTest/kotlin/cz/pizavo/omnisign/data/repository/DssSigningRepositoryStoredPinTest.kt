@@ -7,6 +7,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -15,7 +16,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import eu.europa.esig.dss.model.DSSException
@@ -25,16 +29,21 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.slf4j.LoggerFactory
 import java.io.IOException
 import java.security.ProviderException
@@ -49,7 +58,11 @@ import kotlin.time.Instant
  * the same, and a JVM error it closes with is logged, as the refusal it is added to is returned to
  * nobody. Only a refusal makes a signature ask for the PIN after trying the stored one: a slot that
  * accepts the stored PIN but lacks the certificate ends the signature with no certificate found, as a
- * slot without it does after a PIN the user entered.
+ * slot without it does after a PIN the user entered. A signature cancelled while the token refuses its
+ * stored PIN ends cancelled instead, and asks for none. One cancelled before a login does not start it, at
+ * the token's first slot or at the certificate's own, not even with a PIN entered meanwhile. One that gets no
+ * PIN, finds no certificate or fails to log in once it was cancelled ends cancelled too, and a listing cancelled
+ * by then does not submit a stored PIN either.
  *
  * Each test builds its own repository, because the refusals it remembers last as long as it does.
  */
@@ -78,7 +91,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			tokenService, configRepository, credentialStore, mockk(relaxed = true),
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 		)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
 			global = GlobalConfig(
@@ -88,6 +101,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		)
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
 		coEvery { tokenService.listCertificatesNoLogin(any()) } returns emptyList<CertificateEntry>().right()
 	}
 
@@ -105,9 +119,10 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		SigningError.loadCertificatesFromTokenFailed(card.name, details = "Bad password for PKCS11", cause = wrongPin()).left()
 
 	/**
-	 * Build the parameters of a signature with the certificate on [slotId] of the card.
+	 * Build the parameters of a signature with the certificate on [slotId] of the card, or on a slot the
+	 * signature looks up when that is null.
 	 */
-	fun signingParameters(slotId: Long) = SigningParameters(
+	fun signingParameters(slotId: Long?) = SigningParameters(
 		inputBytes = "%PDF-1.7".encodeToByteArray(),
 		inputName = "input.pdf",
 		certificateAlias = certificate.alias,
@@ -226,6 +241,136 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		coVerify(exactly = 1) { tokenService.openSigningToken(card, "0000".sensitive()) }
 		verify(exactly = 1) { refusingConnection.close() }
 		coVerify(exactly = 2) { tokenService.requestPin(card) }
+	}
+
+	/**
+	 * Sign with the certificate on [slotId] of the card, and check that the signature ends cancelled, with no
+	 * result. [arrange] gets the function that cancels it, for a mock to call.
+	 */
+	suspend fun CoroutineScope.signCancelled(slotId: Long?, arrange: (cancel: () -> Unit) -> Unit) {
+		lateinit var signing: Job
+		var outcome: OperationResult<SigningResult>? = null
+		arrange { signing.cancel() }
+
+		signing = launch(start = CoroutineStart.LAZY) {
+			outcome = repository.signDocument(signingParameters(slotId))
+		}
+		signing.join()
+
+		signing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+	}
+
+	listOf(
+		"refuses its stored PIN" to wrongPin(),
+		"gives up the login with its stored PIN" to
+			DSSException("Login failed", IOException("load failed", LoginException().apply {
+				initCause(Exception("CKR_FUNCTION_CANCELED"))
+			})),
+	).forEach { (happening, failure) ->
+		test("a signature cancelled while the token $happening ends cancelled and asks for no PIN") {
+			val connection = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			every { credentialStore.getPassword(any(), card.id) } returns "0000".sensitive()
+			coEvery { tokenService.openSigningToken(card, "0000".sensitive()) } returns signingToken(connection)
+			coEvery { tokenService.requestPin(card) } returns null
+
+			signCancelled(slotId = 0L) { cancel ->
+				every { connection.keys } answers {
+					cancel()
+					throw failure
+				}
+			}
+
+			coVerify(exactly = 0) { tokenService.requestPin(any()) }
+			verify(exactly = 1) { connection.close() }
+		}
+	}
+
+	test("a signature cancelled before it logs in with the stored PIN does not open the token") {
+		val connection = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(any(), any()) } returns signingToken(connection)
+
+		signCancelled(slotId = 0L) { cancel ->
+			coEvery { tokenService.probeTokenPresent(card) } coAnswers {
+				cancel()
+				true
+			}
+		}
+
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), any()) }
+	}
+
+	test("a signature cancelled while it looks up the slot of its certificate does not log in there") {
+		val connection = mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(any(), any()) } returns signingToken(connection)
+
+		signCancelled(slotId = null) { cancel ->
+			coEvery { tokenService.listCertificatesNoLogin(card) } coAnswers {
+				cancel()
+				listOf(certificate.copy(pkcs11SlotId = 1L)).right()
+			}
+		}
+
+		coVerify(exactly = 1) { tokenService.openSigningToken(any(), any()) }
+		coVerify(exactly = 1) { tokenService.openSigningToken(card, "1234".sensitive()) }
+	}
+
+	listOf(
+		"closed without a PIN" to null,
+		"answered with a PIN" to "1234".sensitive(),
+	).forEach { (answer, pin) ->
+		test("a signature cancelled while its PIN dialog is open, then $answer, ends cancelled with no login") {
+			val connection = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			every { connection.keys } returns emptyList()
+			every { credentialStore.getPassword(any(), card.id) } returns null
+			coEvery { tokenService.openSigningToken(any(), any()) } returns signingToken(connection)
+
+			signCancelled(slotId = 0L) { cancel ->
+				coEvery { tokenService.requestPin(card) } coAnswers {
+					cancel()
+					pin
+				}
+			}
+
+			coVerify(exactly = 0) { tokenService.openSigningToken(any(), any()) }
+		}
+	}
+
+	test("a signature cancelled while a token without its certificate is read ends cancelled") {
+		val connection = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.openSigningToken(card, "1234".sensitive()) } returns signingToken(connection)
+
+		signCancelled(slotId = 0L) { cancel ->
+			every { connection.keys } answers {
+				cancel()
+				emptyList()
+			}
+		}
+
+		verify(exactly = 1) { connection.close() }
+	}
+
+	test("a listing cancelled while it looks whether the token is present does not submit the stored PIN") {
+		lateinit var listing: Job
+		var outcome: OperationResult<CertificateDiscoveryResult>? = null
+		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
+		coEvery { tokenService.loadCertificatesSilent(any(), any()) } returns listOf(certificate).right()
+		coEvery { tokenService.probeTokenPresent(card) } coAnswers {
+			listing.cancel()
+			true
+		}
+
+		listing = launch(start = CoroutineStart.LAZY) {
+			outcome = repository.listAvailableCertificates(promptForLocked = false)
+		}
+		listing.join()
+
+		listing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		coVerify(exactly = 0) { tokenService.loadCertificatesSilent(any(), any()) }
 	}
 
 	test("a JVM error the token closes with after it refused its stored PIN is logged") {

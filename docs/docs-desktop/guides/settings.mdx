@@ -323,8 +323,9 @@ Each entry is the absolute file path to the middleware shared library (`.dll`, `
 
 Each registered library — and the add-library form — has a **Has its own PIN pad** toggle. Enable it
 for middleware that collects the PIN on its own secure pad or on-screen keyboard (some national eID
-clients work this way): OmniSign then shows no PIN dialog of its own for that library and lets the
-module drive PIN entry, avoiding a double prompt. Leave it off for middleware that accepts the PIN
+clients work this way): OmniSign then lets the module drive PIN entry and shows no PIN dialog of its
+own, avoiding a double prompt. A token that has no PIN pad after all, such as a card in a reader
+without one, still gets OmniSign's dialog. Leave the toggle off for middleware that accepts the PIN
 programmatically.
 
 :::tip[Drop directory]

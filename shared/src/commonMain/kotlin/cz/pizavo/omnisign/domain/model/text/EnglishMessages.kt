@@ -238,6 +238,8 @@ internal object EnglishMessages {
 			"Server signing configuration is read-only"
 		MessageKey.CONFIG_PASSWORD_STORE_FAILED ->
 			"Failed to store the password in the system credential store"
+		MessageKey.CONFIG_PASSWORD_NAME_INVALID ->
+			"The password cannot be stored while the username or the address it is for holds a hidden character (NUL)"
 		MessageKey.CONFIG_MISSING_CERTIFICATE_BYTES ->
 			"Trust store is missing the bytes for referenced certificate %1\$s"
 		MessageKey.CONFIG_MISSING_DER_ENTRY ->

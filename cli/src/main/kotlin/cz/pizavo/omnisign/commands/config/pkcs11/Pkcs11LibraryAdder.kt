@@ -39,7 +39,7 @@ class Pkcs11LibraryAdder : CliktCommand(name = "add"), KoinComponent {
     private val protectedPinPad by option(
         "--protected-pin-pad",
         help = "The middleware collects the PIN on its own secure pad / virtual keyboard; " +
-            "OmniSign will not show its own PIN dialog for this library"
+            "OmniSign asks for the PIN itself only when a token has no such pad"
     ).flag()
 
     override fun help(context: Context): String =

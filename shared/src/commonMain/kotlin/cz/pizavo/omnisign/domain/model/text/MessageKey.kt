@@ -307,6 +307,9 @@ enum class MessageKey {
 	/** The system credential store did not keep a password the configuration would refer to. */
 	CONFIG_PASSWORD_STORE_FAILED,
 
+	/** A password would be stored for a username or an address that holds a NUL character, so it was not. */
+	CONFIG_PASSWORD_NAME_INVALID,
+
 	/** The trust store lacks the bytes for a certificate the archive references (arg: fingerprint). */
 	CONFIG_MISSING_CERTIFICATE_BYTES,
 

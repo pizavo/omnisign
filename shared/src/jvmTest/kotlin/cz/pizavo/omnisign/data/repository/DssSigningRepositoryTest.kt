@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -13,9 +14,12 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -25,6 +29,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
@@ -35,6 +40,9 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -63,12 +71,15 @@ class DssSigningRepositoryTest : FunSpec({
 		tokenService, configRepository, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), cache, SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 
 	val repository = repositoryWith(sessionCache)
 
-	beforeTest { sessionCache.invalidateAll() }
+	beforeTest {
+		sessionCache.invalidateAll()
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
+	}
 	
 	fun defaultConfig() = AppConfig(
 		global = GlobalConfig(
@@ -163,7 +174,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(certEntry).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns signingTokenFor(certEntry).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("input3.pdf").readBytes(),
@@ -189,7 +200,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns SigningError.TokenAccessError(
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns SigningError.TokenAccessError(
 			text = LocalizableText.Literal("PIN incorrect")
 		).left()
 
@@ -308,8 +319,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(emptyToken, foreignToken).right()
 		coEvery { tokenService.probeTokenPresent(emptyToken) } returns true
 		coEvery { tokenService.probeTokenPresent(foreignToken) } returns true
-		coEvery { tokenService.openSigningToken(emptyToken, "".sensitive()) } returns emptySigningToken.right()
-		coEvery { tokenService.openSigningToken(foreignToken, "".sensitive()) } returns
+		coEvery { tokenService.openSigningToken(emptyToken, null) } returns emptySigningToken.right()
+		coEvery { tokenService.openSigningToken(foreignToken, null) } returns
 			mockk<SigningToken> { every { getDssToken() } returns Any() }.right()
 
 		val params = SigningParameters(
@@ -597,7 +608,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(qscd) } returns true
 		coEvery { tokenService.probeTokenPresent(winStore) } returns true
 		coEvery { credentialStore.getPassword(any(), "qscd-1") } returns null
-		coEvery { tokenService.openSigningToken(winStore, "".sensitive()) } returns signingTokenFor(winCert).right()
+		coEvery { tokenService.openSigningToken(winStore, null) } returns signingTokenFor(winCert).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("pin-skip-input.pdf").readBytes(),
@@ -958,7 +969,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(cert).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns signingTokenFor(cert).right()
 
 		val params = SigningParameters(
 			inputBytes = "this is plainly not a pdf".encodeToByteArray(),
@@ -1173,7 +1184,7 @@ class DssSigningRepositoryTest : FunSpec({
 		tokens, config, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 
 	/** The cancellation of the calling coroutine, raised where an operation suspends. */
@@ -1193,6 +1204,63 @@ class DssSigningRepositoryTest : FunSpec({
 		}
 	}
 
+	test("signDocument cancelled while a keystore refuses an empty password ends cancelled and asks for none") {
+		lateinit var signing: Job
+		var outcome: OperationResult<SigningResult>? = null
+		val tokens = mockk<TokenService> {
+			coEvery { loadCertificatesSilent(any(), any()) } coAnswers {
+				signing.cancel()
+				SigningError.loadCertificatesFromTokenFailed("cancelled-keystore.p12").left()
+			}
+			coEvery { requestPassword(any(), any()) } returns null
+		}
+
+		signing = launch(start = CoroutineStart.LAZY) {
+			outcome = repositoryOver(tokens).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled-keystore.pdf").readBytes(),
+					inputName = "cancelled-keystore.pdf",
+					keystoreFile = tmpFile("cancelled-keystore.p12").path,
+					addTimestamp = false,
+				)
+			)
+		}
+		signing.join()
+
+		signing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		io.mockk.coVerify(exactly = 0) { tokens.requestPassword(any(), any()) }
+	}
+
+	test("signDocument cancelled while a keystore's password dialog is open, then closed, ends cancelled") {
+		lateinit var signing: Job
+		var outcome: OperationResult<SigningResult>? = null
+		val tokens = mockk<TokenService> {
+			coEvery { loadCertificatesSilent(any(), any()) } returns
+				SigningError.loadCertificatesFromTokenFailed("cancelled-dialog.p12").left()
+			coEvery { requestPassword(any(), any()) } coAnswers {
+				signing.cancel()
+				null
+			}
+		}
+
+		signing = launch(start = CoroutineStart.LAZY) {
+			outcome = repositoryOver(tokens).signDocument(
+				SigningParameters(
+					inputBytes = tmpFile("cancelled-dialog.pdf").readBytes(),
+					inputName = "cancelled-dialog.pdf",
+					keystoreFile = tmpFile("cancelled-dialog.p12").path,
+					addTimestamp = false,
+				)
+			)
+		}
+		signing.join()
+
+		signing.isCancelled shouldBe true
+		outcome.shouldBeNull()
+		io.mockk.coVerify(exactly = 1) { tokens.requestPassword(any(), any()) }
+	}
+
 	test("listAvailableCertificates passes on a cancellation rather than returning it as a failed listing") {
 		val tokens = mockk<TokenService> { coEvery { discoverTokens() } throws cancellation() }
 
@@ -1210,6 +1278,28 @@ class DssSigningRepositoryTest : FunSpec({
 		repository.listAvailableCertificates().shouldBeRight()
 
 		shouldThrow<CancellationException> { repository.unlockToken(token.id) }
+	}
+
+	test("unlockToken that fails once its caller was cancelled ends cancelled rather than as a failed unlock") {
+		lateinit var unlocking: Job
+		var outcome: OperationResult<List<AvailableCertificateInfo>>? = null
+		val token = TokenInfo(id = "pkcs11-CANCEL", name = "Card", type = TokenType.PKCS11, requiresPin = true)
+		val tokens = mockk<TokenService> {
+			coEvery { discoverTokens() } returns listOf(token).right()
+			coEvery { probeTokenPresent(token) } returns false
+			coEvery { loadCertificates(token, null) } coAnswers {
+				unlocking.cancel()
+				throw IllegalStateException("CKR_FUNCTION_CANCELED")
+			}
+		}
+		val repository = repositoryOver(tokens)
+		repository.listAvailableCertificates().shouldBeRight()
+
+		unlocking = launch(start = CoroutineStart.LAZY) { outcome = repository.unlockToken(token.id) }
+		unlocking.join()
+
+		unlocking.isCancelled shouldBe true
+		outcome.shouldBeNull()
 	}
 
 	test("loadCertificatesFromFile passes on a cancellation rather than returning it as a failed load") {

@@ -78,6 +78,10 @@ class FakeAuthProxy(
 	/** The port the proxy listens on. */
 	val port: Int = socket.localPort
 
+	/** How many connections it has accepted. */
+	val connectionCount: Int
+		get() = connections.get()
+
 	/** The scheme of each `Proxy-Authorization` header it received, in order. */
 	val schemesUsed: List<String>
 		get() = schemes.toList()

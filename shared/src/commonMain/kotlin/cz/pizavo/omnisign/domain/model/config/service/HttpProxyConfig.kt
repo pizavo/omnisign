@@ -40,14 +40,17 @@ data class HttpProxyConfig(
 ) {
 	/**
 	 * The [credentialKey] when it is the one that belongs to this [host], [port] and [username], as
-	 * [credentialKeyFor] makes it, with the host in any case; otherwise `null`. A stored password is
-	 * looked up by this key only: a configuration that was imported or edited by hand can name another
-	 * host together with the key of the real proxy's password, and that password must not go there.
+	 * [credentialKeyFor] makes it, with the host in any case ([sameHost]); otherwise `null`. A stored
+	 * password is looked up by this key only: a configuration that was imported or edited by hand can
+	 * name another host together with the key of the real proxy's password, and that password must not
+	 * go there. A key that holds a [KEY_TERMINATOR] belongs to no proxy, as the keychain may look it up
+	 * by the part before.
 	 */
 	fun ownCredentialKey(): String? = credentialKey?.takeIf { key ->
-		val owner = "$username@"
-		username != null && key.startsWith(owner) &&
-				key.removePrefix(owner).equals("$host:$port", ignoreCase = true)
+		val start = "$username@"
+		val end = ":$port"
+		username != null && KEY_TERMINATOR !in key && key.startsWith(start) && key.endsWith(end) &&
+				sameHost(key.removePrefix(start).removeSuffix(end), host)
 	}
 
 	/**
@@ -58,7 +61,7 @@ data class HttpProxyConfig(
 	 */
 	fun credentialKeyKeptFor(newHost: String, newPort: Int, newUsername: String?): String? =
 		ownCredentialKey()
-			?.takeIf { newHost.equals(host, ignoreCase = true) && newPort == port && newUsername == username }
+			?.takeIf { sameHost(newHost, host) && newPort == port && newUsername == username }
 
 	/** The proxy's address as people write it, `host:port`, with an IPv6 address in brackets. */
 	fun hostAndPort(): String = if (':' in host) "[$host]:$port" else "$host:$port"
@@ -94,6 +97,21 @@ data class HttpProxyConfig(
 		 */
 		fun isValidBypassEntry(entry: String): Boolean =
 			entry == WILDCARD || isValidHost(entry.removePrefix(WILDCARD_PREFIX))
+
+		/**
+		 * The character that ends a text for the credential store of Windows, which takes the name of an
+		 * entry as a C string: a username may hold the key of another proxy's password and a NUL, and the
+		 * key made of it would be looked up there by the part before the NUL, the other proxy's.
+		 */
+		private const val KEY_TERMINATOR = '\u0000'
+
+		/**
+		 * Whether [first] and [second] name the same proxy host: they are equal in any case, and both are
+		 * valid ([isValidHost]), so that only the letters of ASCII have a case. Others equal one of these
+		 * ignoring case too, such as the dotless `ı` an `i`, but the name they stand in is another host's.
+		 */
+		private fun sameHost(first: String, second: String): Boolean =
+			isValidHost(first) && isValidHost(second) && first.equals(second, ignoreCase = true)
 
 		/** The entry of [bypassHosts] that matches every host. */
 		private const val WILDCARD = "*"

@@ -860,7 +860,7 @@ autodiscovery results and the built-in fallback candidate list.
 |-----------------------|----------------------------------------------------------------------------------------|
 | `-n, --name <name>`   | **(Required)** Unique label for this library (used in `pkcs11 remove`)                 |
 | `-p, --path <path>`   | **(Required)** Path to the PKCS#11 shared library (`.dll` / `.so` / `.dylib`), stored as an absolute path |
-| `--protected-pin-pad` | The middleware collects the PIN on its own secure pin-pad; OmniSign shows no PIN dialog for this library |
+| `--protected-pin-pad` | The middleware collects the PIN on its own secure pin-pad; OmniSign asks for the PIN itself only when a token has no such pad |
 
 **Examples:**
 

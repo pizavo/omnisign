@@ -130,6 +130,17 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun passwordStoreFailed(details: String? = null, cause: Throwable? = null): SaveFailed =
 			SaveFailed(LocalizableText.of(MessageKey.CONFIG_PASSWORD_STORE_FAILED), details, cause)
 
+		/**
+		 * A password was to be stored under [account], which holds a NUL character, so no keychain was asked
+		 * to. The account is made of a username and an address, which a file may have given, so the details
+		 * show it as [shownInMessage] writes it.
+		 */
+		fun passwordNameInvalid(account: String): SaveFailed =
+			SaveFailed(
+				LocalizableText.of(MessageKey.CONFIG_PASSWORD_NAME_INVALID),
+				"The password would be stored under '${shownInMessage(account)}'",
+			)
+
 		/** The trust store lacks the bytes for certificate [fingerprint] referenced by the archive. */
 		fun missingCertificateBytes(fingerprint: String): InvalidConfiguration =
 			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_MISSING_CERTIFICATE_BYTES, fingerprint))
