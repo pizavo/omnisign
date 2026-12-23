@@ -1,0 +1,68 @@
+name: CI — Release version
+
+# Checks how the release workflows work out the next version, with the git-cliff the
+# compute-release action installs. It releases nothing: the version is computed in
+# throwaway repositories, and the action itself only previews one given by hand.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/actions/compute-release/**'
+      - 'cliff.toml'
+      - '.github/actions/detect-changes/**'
+      - '.github/workflows/ci-release.yml'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  version:
+    name: Release version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GIT_CLIFF_OFFLINE: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: detect
+        uses: ./.github/actions/detect-changes
+        with:
+          paths: |
+            .github/actions/compute-release/
+            cliff.toml
+
+      # Installs git-cliff the way a release does, and runs the action's script. The
+      # version is given, so the outcome does not depend on what is unreleased.
+      - id: preview
+        if: steps.detect.outputs.relevant == 'true'
+        uses: ./.github/actions/compute-release
+        with:
+          tag-prefix: cli
+          module-path: cli
+          github-token: ''
+          release-as: 0.0.0-check
+
+      - name: Check the action's outputs
+        if: steps.detect.outputs.relevant == 'true'
+        env:
+          RELEASE: ${{ steps.preview.outputs.tag }} ${{ steps.preview.outputs.version }}
+          FLAGS: ${{ steps.preview.outputs.should_release }} ${{ steps.preview.outputs.prerelease }}
+        run: |
+          echo "release: $RELEASE, flags: $FLAGS"
+          [ "$RELEASE" = "cli/v0.0.0-check 0.0.0-check" ] && [ "$FLAGS" = "true true" ]
+
+      - name: Check the version it computes
+        if: steps.detect.outputs.relevant == 'true'
+        run: bash .github/actions/compute-release/compute-release-test.sh
