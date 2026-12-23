@@ -50,8 +50,9 @@ jobs:
 
       # Serves the built bundle through composeApp/nginx.conf, as the web image does, and checks its
       # caching: only the content-hashed .wasm modules may be kept, every file that keeps its name
-      # across releases is revalidated, and a missing web-config.json is a 404, not the app's page.
-      - name: Check the nginx caching
+      # across releases is revalidated. A missing web-config.json is a 404, not the app's page, and so
+      # is everything under the server's /api/ and /auth/, which a reverse proxy has to pass on.
+      - name: Check the nginx configuration
         if: steps.detect.outputs.relevant == 'true'
         run: |
           root=$(mktemp -d)
@@ -76,8 +77,11 @@ jobs:
           hashed=$(ls "$root" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
           resource=$(cd "$root" && find composeResources -type f | head -1)
           test -n "$hashed" && test -n "$resource"
-          for path in / /index.html /a/route /composeApp.js "/$resource" /web-config.json; do
+          for path in / /index.html /a/route /a/auth/route /composeApp.js "/$resource" /web-config.json; do
             check "$path" "HTTP/1.1 200" "Cache-Control: no-cache"
+          done
+          for path in /api/v1/capabilities /auth/login; do
+            check "$path" "HTTP/1.1 404"
           done
           check "/$hashed" "HTTP/1.1 200" "Content-Type: application/wasm" \
             "Cache-Control: public, immutable"
