@@ -35,7 +35,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPa
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/config/SigningConfigLoader.kt SigningConfigLoader,TimestampServerConfigMixin
 several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock,OidcDiscoveryServiceTest
-several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/CustomTrustedListDraft.kt CustomTrustedListDraft,TrustServiceDraft,TrustServiceProviderDraft
 several-top-level-types shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/OsNotificationService.kt NotificationUrgency,OsNotificationService
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer

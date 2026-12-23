@@ -63,87 +63,21 @@ data class CustomTrustedListDraft(
      * Trust service providers listed in this trusted list.
      */
     val trustServiceProviders: List<TrustServiceProviderDraft> = emptyList()
-)
+) {
+    companion object {
+        /**
+         * Status-determination approach for a list published outside an EU member-state supervisory
+         * scheme (ETSI TS 119612 clause 5.3.9). The EU-specific approaches assert supervision this
+         * list does not carry, so the generic one is the honest default for a self-published trust
+         * anchor list.
+         */
+        const val STATUS_DETERMINATION_APPROPRIATE: String =
+            "http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropriate"
 
-/**
- * Status-determination approach for a list published outside an EU member-state supervisory scheme
- * (ETSI TS 119612 clause 5.3.9). The EU-specific approaches assert supervision this list does not
- * carry, so the generic one is the honest default for a self-published trust anchor list.
- */
-const val STATUS_DETERMINATION_APPROPRIATE: String =
-    "http://uri.etsi.org/TrstSvc/TrustedList/StatusDetn/appropriate"
-
-/**
- * Default retention period, in days, advertised as the list's historical information period
- * (ETSI TS 119612 clause 5.3.12). Matches the value EU trusted lists carry.
- */
-const val DEFAULT_HISTORICAL_INFORMATION_PERIOD_DAYS: Int = 65535
-
-/**
- * Draft representation of a Trust Service Provider (TSP) within a [CustomTrustedListDraft].
- */
-@Serializable
-data class TrustServiceProviderDraft(
-    /**
-     * Official name of the TSP.
-     */
-    val name: String,
-
-    /**
-     * Optional trade/brand name of the TSP.
-     */
-    val tradeName: String? = null,
-
-    /**
-     * Postal and electronic address of this provider.
-     *
-     * Mandatory for compilation (ETSI TS 119612 clause 5.4.4), nullable here for the same reason
-     * [CustomTrustedListDraft.schemeOperatorAddress] is: a draft may be mid-authoring.
-     */
-    val address: TrustedListAddress? = null,
-
-    /**
-     * URL pointing to the TSP's information page or registration. Mandatory for compilation
-     * (clause 5.4.5) — the schema has no way to express "this provider publishes nothing".
-     */
-    val infoUrl: String = "",
-
-    /**
-     * Individual trust services provided by this TSP.
-     */
-    val services: List<TrustServiceDraft> = emptyList()
-)
-
-/**
- * Draft representation of a single trust service within a [TrustServiceProviderDraft].
- */
-@Serializable
-data class TrustServiceDraft(
-    /**
-     * Human-readable name of the service.
-     */
-    val name: String,
-
-    /**
-     * Service type identifier URI (e.g. `http://uri.etsi.org/TrstSvc/Svctype/CA/QC`).
-     */
-    val typeIdentifier: String,
-
-    /**
-     * Service status URI (e.g. `http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted`).
-     */
-    val status: String,
-
-    /**
-     * Path to the PEM or DER certificate file that represents the service's digital identity.
-     */
-    val certificatePath: String,
-
-    /**
-     * When the service's status began, set when a list is first compiled with it and kept for every
-     * later one (see [withStatusStarts]). `null` until then, and in a draft saved or exported by a
-     * version that did not keep it, whose next compiled list begins the status.
-     */
-    val statusStart: TrustServiceStatusStart? = null
-)
-
+        /**
+         * Default retention period, in days, advertised as the list's historical information period
+         * (ETSI TS 119612 clause 5.3.12). Matches the value EU trusted lists carry.
+         */
+        const val DEFAULT_HISTORICAL_INFORMATION_PERIOD_DAYS: Int = 65535
+    }
+}
