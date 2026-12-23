@@ -13,7 +13,8 @@ import kotlin.io.encoding.Base64
 
 /**
  * Unit tests for [JwtSessionService] covering token issuance, round-trip verification,
- * tamper detection, expiry handling, and algorithm selection.
+ * tamper detection, the issuer and audience a token has to carry, expiry handling, and algorithm
+ * selection.
  */
 class JwtSessionServiceTest : FunSpec({
 
@@ -62,6 +63,16 @@ class JwtSessionServiceTest : FunSpec({
         val otherService = JwtSessionService(config, otherSecret)
         val foreignToken = otherService.issue(principal)
         service.verify(foreignToken).shouldBeNull()
+    }
+
+    test("verify returns null for a token of another issuer signed with the same secret") {
+        val otherService = JwtSessionService(config.copy(issuer = "other-issuer"), secret)
+        service.verify(otherService.issue(principal)).shouldBeNull()
+    }
+
+    test("verify returns null for a token for another audience signed with the same secret") {
+        val otherService = JwtSessionService(config.copy(audience = "other-audience"), secret)
+        service.verify(otherService.issue(principal)).shouldBeNull()
     }
 
     test("verify returns null for a completely invalid string") {
