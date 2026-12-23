@@ -24,8 +24,9 @@ import kotlinx.serialization.Serializable
  * Lives in `shared/commonMain` so the server (producing the response) and any client
  * (deserializing it) reference the exact same type.
  *
- * @property components Every third-party component this package ships, each with its licence,
- *   copyright and source location. Filtered to the `server` surface, so it credits what is
+ * @property components Every third-party component the package that produced the document ships,
+ *   each with its licence, copyright and source location. Filtered to that package's surface,
+ *   `server` for `GET /api/v1/credits` and `cli` for `credits --json`, so it credits what is
  *   actually running rather than everything OmniSign builds anywhere.
  * @property license SPDX identifier of OmniSign's own licence, distinct from those of the
  *   components it bundles.
