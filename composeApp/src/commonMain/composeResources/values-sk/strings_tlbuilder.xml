@@ -15,7 +15,7 @@
 	<string name="tlbuilder_field_tsp_name">Názov TSP</string>
 	<string name="tlbuilder_field_tsp_name_placeholder">Oficiálny názov</string>
 	<string name="tlbuilder_field_trade_name">Obchodný názov (voliteľné)</string>
-	<string name="tlbuilder_field_info_url">Informačná URL (voliteľné)</string>
+	<string name="tlbuilder_field_info_url">Informačná URL</string>
 	<string name="tlbuilder_field_info_url_placeholder">https://…</string>
 	<string name="tlbuilder_services">Služby</string>
 	<string name="tlbuilder_add_service">Pridať službu</string>

@@ -44,13 +44,19 @@ import org.jetbrains.compose.resources.stringResource
  *
  * The dialog adapts its content to the current [SigningDialogState]:
  * - [SigningDialogState.Loading]: certificate discovery spinner.
- * - [SigningDialogState.Ready]: signing form with certificate selector, algorithm options,
- *   metadata fields, and output path. Locked tokens show an unlock action; a button
- *   allows importing certificates from a PKCS#12 file.
+ * - [SigningDialogState.TimestampingUnavailable]: why the document cannot be signed, when the
+ *   configured level needs a timestamp and the server makes none, and what the user can do about it.
+ * - [SigningDialogState.Ready]: signing form with certificate selector, hash algorithm, timestamp
+ *   options, and metadata fields. Locked tokens show an unlock action; a button allows importing
+ *   certificates from a PKCS#12 file.
  * - [SigningDialogState.Signing]: progress indicator.
  * - [SigningDialogState.RevocationWarning]: revocation data warning with abort/continue options.
+ * - [SigningDialogState.AwaitingSave]: the progress indicator again, while the user chooses where to
+ *   save the signed document in the save dialog the caller opens.
  * - [SigningDialogState.Success]: summary of the created signature.
- * - [SigningDialogState.Error]: error message with a retry option.
+ * - [SigningDialogState.Error]: error message, with nothing left to do but close the dialog.
+ *
+ * It cannot be closed while it signs or waits for the save dialog.
  *
  * @param state Current signing dialog state from [cz.pizavo.omnisign.ui.viewmodel.SigningViewModel].
  * @param canTimestamp Whether the server permits timestamping. When `false` the signature /
@@ -59,11 +65,16 @@ import org.jetbrains.compose.resources.stringResource
  *   produced). When the resolved level *requires* a timestamp the ViewModel blocks before this
  *   form opens (see [SigningDialogState.TimestampingUnavailable]), so a hidden option can never
  *   silently downgrade a timestamped profile to B-B.
+ * @param signsOnServer Whether a server signs with its own certificates, as it does for the web app,
+ *   rather than the app with the tokens of this computer. Nothing here can then reach a token or a
+ *   key file: a locked token is named without its Unlock button, with a note that the server lacks
+ *   its PIN, and an empty certificate list says that the server offers none and who can add one.
  * @param onFieldChange Called with a transform to update a field in the [SigningDialogState.Ready] state.
  * @param onSign Called when the user clicks the Sign button.
  * @param onAbortRevocation Called when the user aborts after a revocation warning.
  * @param onAcceptRevocation Called when the user continues despite revocation warnings.
- * @param onUnlockToken Called with a token ID when the user clicks Unlock on a locked token.
+ * @param onUnlockToken Called with a token ID when the user clicks Unlock on a locked token, which
+ *   is not offered when [signsOnServer].
  * @param onImportPkcs12 Called with the absolute file path when the user picks a PKCS#12 file to
  *   import. The upload control is desktop-only — hidden on the web target, which has no local
  *   token access and signs server-side.
@@ -82,6 +93,7 @@ import org.jetbrains.compose.resources.stringResource
 fun SigningDialog(
 	state: SigningDialogState,
 	canTimestamp: Boolean = true,
+	signsOnServer: Boolean = isWebPlatform(),
 	onFieldChange: ((SigningDialogState.Ready) -> SigningDialogState.Ready) -> Unit,
 	onSign: () -> Unit,
 	onAbortRevocation: () -> Unit,
@@ -107,8 +119,8 @@ fun SigningDialog(
 				onClose = onDismiss,
 				closeable = !inProgress,
 				refreshing = readyState?.refreshing == true,
-				onRescan = if (readyState != null && !readyState.refreshing && !isWebPlatform()) onRescan else null,
-				onShowDiagnostic = if (readyState != null && !isWebPlatform()) onShowDiagnostic else null,
+				onRescan = if (readyState != null && !readyState.refreshing && !signsOnServer) onRescan else null,
+				onShowDiagnostic = if (readyState != null && !signsOnServer) onShowDiagnostic else null,
 			)
 
 			HorizontalDivider()
@@ -121,6 +133,7 @@ fun SigningDialog(
 					is SigningDialogState.Ready -> SigningFormContent(
 						state = state,
 						canTimestamp = canTimestamp,
+						signsOnServer = signsOnServer,
 						onFieldChange = onFieldChange,
 						onUnlockToken = onUnlockToken,
 						onImportPkcs12 = onImportPkcs12,
@@ -262,12 +275,15 @@ private fun SigningDialogHeader(
  * @param canTimestamp Whether the server permits timestamping; when `false` the signature /
  *   archival timestamp options are not rendered. Configurations that *require* a timestamp are
  *   blocked before this form opens, so hiding only ever drops genuinely optional timestamps.
+ * @param signsOnServer Whether a server signs with its own certificates; when `true` nothing that
+ *   reaches a token or a file of this computer is rendered.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SigningFormContent(
 	state: SigningDialogState.Ready,
 	canTimestamp: Boolean,
+	signsOnServer: Boolean,
 	onFieldChange: ((SigningDialogState.Ready) -> SigningDialogState.Ready) -> Unit,
 	onUnlockToken: (tokenId: String) -> Unit,
 	onImportPkcs12: (filePath: String) -> Unit,
@@ -296,7 +312,7 @@ private fun SigningFormContent(
 			LockedTokensAccordion(
 				lockedTokens = state.lockedTokens,
 				tokenWarnings = state.tokenWarnings,
-				onUnlockToken = onUnlockToken,
+				onUnlockToken = if (!signsOnServer) onUnlockToken else null,
 			)
 		}
 		
@@ -326,7 +342,10 @@ private fun SigningFormContent(
 		}
 		
 		if (state.certificates.isEmpty() && state.lockedTokens.isEmpty() && !state.refreshing) {
-			EmptyTokenBanner(onShowDiagnostic = if (!isWebPlatform()) onShowDiagnostic else null)
+			EmptyTokenBanner(
+				signsOnServer = signsOnServer,
+				onShowDiagnostic = if (!signsOnServer) onShowDiagnostic else null,
+			)
 		}
 
 		val certOptions = state.certificates.map { it.alias }
@@ -358,7 +377,7 @@ private fun SigningFormContent(
 					},
 					modifier = Modifier.weight(1f),
 				)
-				if (!isWebPlatform()) {
+				if (!signsOnServer) {
 					IconButton(
 						variant = IconButtonVariant.Ghost,
 						onClick = { pkcs12Picker.launch() },
@@ -429,7 +448,7 @@ private fun SigningFormContent(
 				InfoTooltip(text = stringResource(Res.string.label_produces_b_lta))
 			}
 
-			if (!isWebPlatform()) {
+			if (!signsOnServer) {
 				Row(
 					verticalAlignment = Alignment.CenterVertically,
 					horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -738,7 +757,8 @@ internal fun ErrorContent(error: ErrorMessage) {
 }
 
 /**
- * Collapsible section listing all locked (PIN-protected) tokens with individual unlock buttons.
+ * Collapsible section listing all locked (PIN-protected) tokens, each with an unlock button, or with a
+ * note that the server lacks its PIN when it is a token of the server, which nobody can unlock from here.
  *
  * Starts expanded so the user immediately sees which tokens require a PIN. The caller is
  * responsible for only rendering this composable when [lockedTokens] is non-empty.
@@ -746,13 +766,14 @@ internal fun ErrorContent(error: ErrorMessage) {
  * @param lockedTokens Tokens that require a PIN but have no stored credential.
  * @param tokenWarnings All current discovery warnings; those matching each token's ID are
  *   rendered inline under that token's row.
- * @param onUnlockToken Callback invoked with the token ID when the Unlock button is clicked.
+ * @param onUnlockToken Callback invoked with the token ID when the Unlock button is clicked, or `null`
+ *   when the tokens are the server's, which shows the note in place of the buttons.
  */
 @Composable
 private fun LockedTokensAccordion(
 	lockedTokens: List<LockedTokenInfo>,
 	tokenWarnings: List<TokenDiscoveryWarning>,
-	onUnlockToken: (String) -> Unit,
+	onUnlockToken: ((String) -> Unit)?,
 ) {
 	val accordionState = rememberAccordionState(expanded = true)
 	val chevronRotation by animateFloatAsState(
@@ -806,20 +827,29 @@ private fun LockedTokensAccordion(
 								color = LumoTheme.colors.textSecondary,
 								modifier = Modifier.weight(1f),
 							)
-							TooltipBox(
-								tooltip = { Tooltip { Text(stringResource(Res.string.signing_unlock)) } },
-							) {
-								IconButton(
-									variant = IconButtonVariant.Ghost,
-									onClick = { onUnlockToken(locked.tokenId) },
+							if (onUnlockToken != null) {
+								TooltipBox(
+									tooltip = { Tooltip { Text(stringResource(Res.string.signing_unlock)) } },
 								) {
-									Icon(
-										painter = painterResource(Res.drawable.icon_lock_open),
-										contentDescription = stringResource(Res.string.signing_unlock),
-										modifier = Modifier.size(20.dp),
-									)
+									IconButton(
+										variant = IconButtonVariant.Ghost,
+										onClick = { onUnlockToken(locked.tokenId) },
+									) {
+										Icon(
+											painter = painterResource(Res.drawable.icon_lock_open),
+											contentDescription = stringResource(Res.string.signing_unlock),
+											modifier = Modifier.size(20.dp),
+										)
+									}
 								}
 							}
+						}
+						if (onUnlockToken == null) {
+							Text(
+								text = stringResource(Res.string.signing_locked_token_on_server),
+								style = LumoTheme.typography.body3,
+								color = LumoTheme.colors.textSecondary,
+							)
 						}
 						tokenWarnings
 							.filter { it.tokenId == locked.tokenId }
@@ -832,6 +862,7 @@ private fun LockedTokensAccordion(
 }
 
 /**
+ * Row of one certificate in the certificate dropdown.
  *
  * Renders the certificate's common name in bold with an optional eIDAS rosette icon and,
  * for certificates held on a PKCS#11 hardware token, a USB device icon alongside it.
@@ -992,8 +1023,8 @@ private fun TokenWarningRow(message: LocalizableText) {
 }
 
 /**
- * Banner shown above the certificate dropdown when no tokens were discovered and no
- * background discovery cycle is in flight.
+ * Banner shown above the certificate dropdown when no certificate and no locked token was found and
+ * no background discovery cycle is in flight.
  *
  * The dropdown alone gives no signal about *what* the user can do next — they see a
  * disabled control with the placeholder "Select a certificate…" and have no way to tell
@@ -1011,11 +1042,21 @@ private fun TokenWarningRow(message: LocalizableText) {
  * which readers PC/SC sees, which candidate libraries discovery would probe, and
  * where to drop a library file for automatic pickup.
  *
+ * None of those steps helps when the certificates are the server's, so the banner then says that the
+ * server offers none and that its administrator can add one.
+ *
+ * @param signsOnServer Whether the certificates to choose from are the server's.
  * @param onShowDiagnostic Callback invoked when the user clicks the diagnostic link;
  *   suppresses the link when `null`.
  */
 @Composable
-private fun EmptyTokenBanner(onShowDiagnostic: (() -> Unit)? = null) {
+private fun EmptyTokenBanner(signsOnServer: Boolean, onShowDiagnostic: (() -> Unit)? = null) {
+	val title = if (signsOnServer) Res.string.signing_no_server_certificates else Res.string.signing_no_tokens_detected
+	val hints = if (signsOnServer) {
+		listOf(Res.string.signing_no_server_certificates_hint)
+	} else {
+		listOf(Res.string.signing_no_tokens_hint_smartcard, Res.string.signing_no_tokens_hint_library)
+	}
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
@@ -1031,21 +1072,18 @@ private fun EmptyTokenBanner(onShowDiagnostic: (() -> Unit)? = null) {
 		)
 		Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
 			Text(
-				text = stringResource(Res.string.signing_no_tokens_detected),
+				text = stringResource(title),
 				style = LumoTheme.typography.body2,
 				fontWeight = FontWeight.SemiBold,
 				color = LumoTheme.colors.text,
 			)
-			Text(
-				text = stringResource(Res.string.signing_no_tokens_hint_smartcard),
-				style = LumoTheme.typography.body2,
-				color = LumoTheme.colors.textSecondary,
-			)
-			Text(
-				text = stringResource(Res.string.signing_no_tokens_hint_library),
-				style = LumoTheme.typography.body2,
-				color = LumoTheme.colors.textSecondary,
-			)
+			hints.forEach { hint ->
+				Text(
+					text = stringResource(hint),
+					style = LumoTheme.typography.body2,
+					color = LumoTheme.colors.textSecondary,
+				)
+			}
 			if (onShowDiagnostic != null) {
 				Button(
 					variant = ButtonVariant.PrimaryGhost,

@@ -561,6 +561,61 @@ class SignatureViewModelTest : FunSpec({
         }
     }
 
+    test("refreshRequiredSources waits for the trusted lists of the configuration as it is now") {
+        runTest(testDispatcher) {
+            val port = mockk<TrustedListRefreshPort>()
+            every { port.running } returns MutableStateFlow(setOf(TrustedSourceId.EuLotl))
+            every { port.trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
+            val withoutLotl = AppConfig(global = GlobalConfig(validation = ValidationConfig(useEuLotl = false)))
+            coEvery { configRepository.getCurrentConfig() } returns withoutLotl
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher, port)
+            advanceUntilIdle()
+            vm.validationBlocked.value shouldBe false
+
+            for ((config, blocked) in listOf(AppConfig() to true, withoutLotl to false)) {
+                coEvery { configRepository.getCurrentConfig() } returns config
+                vm.refreshRequiredSources()
+                advanceUntilIdle()
+
+                vm.validationBlocked.value shouldBe blocked
+            }
+        }
+    }
+
+    test("a slower read of the earlier configuration does not undo refreshRequiredSources") {
+        runTest(testDispatcher) {
+            val port = mockk<TrustedListRefreshPort>()
+            every { port.running } returns MutableStateFlow(setOf(TrustedSourceId.EuLotl))
+            every { port.trustedListLoadProgress } returns MutableStateFlow(TrustedListLoadProgress())
+            val gate = CompletableDeferred<Unit>()
+            coEvery { configRepository.getCurrentConfig() } coAnswers {
+                gate.await()
+                AppConfig()
+            }
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher, port)
+            runCurrent()
+            coEvery { configRepository.getCurrentConfig() } returns
+                AppConfig(global = GlobalConfig(validation = ValidationConfig(useEuLotl = false)))
+
+            vm.refreshRequiredSources()
+            runCurrent()
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            vm.validationBlocked.value shouldBe false
+        }
+    }
+
+    test("without a refresh port the configuration is not read before a validation asks for it") {
+        runTest(testDispatcher) {
+            val vm = SignatureViewModel(useCase, configRepository, testDispatcher)
+            vm.refreshRequiredSources()
+            advanceUntilIdle()
+
+            coVerify(exactly = 0) { configRepository.getCurrentConfig() }
+        }
+    }
+
     test("suggestedReportFileName derives the name from the loaded document") {
         runTest(testDispatcher) {
             coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()

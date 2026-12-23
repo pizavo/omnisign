@@ -32,6 +32,7 @@ import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import kotlin.uuid.Uuid
 
 /**
  * Modal dialog for building a custom ETSI TS 119612 Trusted List from scratch.
@@ -46,9 +47,9 @@ import org.jetbrains.compose.resources.stringResource
  * @param state Current builder dialog state from [cz.pizavo.omnisign.ui.viewmodel.TlBuilderViewModel].
  * @param onFieldChange Called with a transform to update a field in the [TlBuilderDialogState.Editing] state.
  * @param onAddTsp Called to append a new empty TSP card.
- * @param onRemoveTsp Called with the TSP index to remove.
+ * @param onRemoveTsp Called with the [TspEditState.id] of the TSP to remove.
  * @param onAddService Called with the TSP index to add a service to.
- * @param onRemoveService Called with (tspIndex, serviceIndex) to remove.
+ * @param onRemoveService Called with the [ServiceEditState.id] of the service to remove.
  * @param onCompile Called when the user clicks "Compile & Save".
  * @param onBackToForm Called when the user returns from a failed compilation to the form.
  * @param onDismiss Called when the user cancels or closes the dialog.
@@ -58,9 +59,9 @@ fun TlBuilderDialog(
 	state: TlBuilderDialogState,
 	onFieldChange: ((TlBuilderDialogState.Editing) -> TlBuilderDialogState.Editing) -> Unit,
 	onAddTsp: () -> Unit,
-	onRemoveTsp: (Int) -> Unit,
+	onRemoveTsp: (Uuid) -> Unit,
 	onAddService: (Int) -> Unit,
-	onRemoveService: (Int, Int) -> Unit,
+	onRemoveService: (Uuid) -> Unit,
 	onCompile: () -> Unit,
 	onBackToForm: () -> Unit,
 	onDismiss: () -> Unit,
@@ -143,15 +144,18 @@ private fun TlBuilderHeader(onClose: () -> Unit, closeable: Boolean) {
 
 /**
  * Scrollable form for entering scheme information, TSPs, services, and output options.
+ *
+ * Each TSP card and service row is keyed by its id, so that what it remembers, such as an open list of
+ * URI hints, goes with it when another one is removed, instead of staying at its position.
  */
 @Composable
 private fun TlBuilderFormContent(
 	state: TlBuilderDialogState.Editing,
 	onFieldChange: ((TlBuilderDialogState.Editing) -> TlBuilderDialogState.Editing) -> Unit,
 	onAddTsp: () -> Unit,
-	onRemoveTsp: (Int) -> Unit,
+	onRemoveTsp: (Uuid) -> Unit,
 	onAddService: (Int) -> Unit,
-	onRemoveService: (Int, Int) -> Unit,
+	onRemoveService: (Uuid) -> Unit,
 ) {
 	VerticalScrollableColumn(
 		modifier = Modifier.fillMaxSize(),
@@ -167,7 +171,7 @@ private fun TlBuilderFormContent(
 		) {
 			UnderlinedTextField(
 				value = state.name,
-				onValueChange = { v -> onFieldChange { it.copy(name = v, error = null) } },
+				onValueChange = { v -> onFieldChange { it.copy(name = v) } },
 				label = { Text(stringResource(Res.string.tlbuilder_field_name)) },
 				placeholder = { Text(stringResource(Res.string.tlbuilder_field_name_placeholder)) },
 				singleLine = true,
@@ -175,7 +179,7 @@ private fun TlBuilderFormContent(
 			)
 			UnderlinedTextField(
 				value = state.territory,
-				onValueChange = { v -> onFieldChange { it.copy(territory = v.take(2).uppercase(), error = null) } },
+				onValueChange = { v -> onFieldChange { it.copy(territory = v.take(2).uppercase()) } },
 				label = { Text(stringResource(Res.string.tlbuilder_field_territory)) },
 				placeholder = { Text(stringResource(Res.string.tlbuilder_field_territory_placeholder)) },
 				singleLine = true,
@@ -187,7 +191,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeOperatorName,
-			onValueChange = { v -> onFieldChange { it.copy(schemeOperatorName = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeOperatorName = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_operator_name)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_operator_name_placeholder)) },
 			singleLine = true,
@@ -198,7 +202,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeName,
-			onValueChange = { v -> onFieldChange { it.copy(schemeName = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeName = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_name)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_name_placeholder)) },
 			singleLine = true,
@@ -209,7 +213,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeInformationUri,
-			onValueChange = { v -> onFieldChange { it.copy(schemeInformationUri = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeInformationUri = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_info_uri)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_info_uri_placeholder)) },
 			singleLine = true,
@@ -228,7 +232,7 @@ private fun TlBuilderFormContent(
 		AddressFields(
 			address = state.schemeOperatorAddress,
 			onAddressChange = { update ->
-				onFieldChange { it.copy(schemeOperatorAddress = update(it.schemeOperatorAddress), error = null) }
+				onFieldChange { it.copy(schemeOperatorAddress = update(it.schemeOperatorAddress)) }
 			},
 		)
 
@@ -259,15 +263,17 @@ private fun TlBuilderFormContent(
 		}
 
 		state.tsps.forEachIndexed { tspIndex, tsp ->
-			Spacer(modifier = Modifier.height(8.dp))
-			TspCard(
-				tsp = tsp,
-				tspIndex = tspIndex,
-				onFieldChange = onFieldChange,
-				onRemove = { onRemoveTsp(tspIndex) },
-				onAddService = { onAddService(tspIndex) },
-				onRemoveService = { svcIndex -> onRemoveService(tspIndex, svcIndex) },
-			)
+			key(tsp.id) {
+				Spacer(modifier = Modifier.height(8.dp))
+				TspCard(
+					tsp = tsp,
+					tspIndex = tspIndex,
+					onFieldChange = onFieldChange,
+					onRemove = { onRemoveTsp(tsp.id) },
+					onAddService = { onAddService(tspIndex) },
+					onRemoveService = onRemoveService,
+				)
+			}
 		}
 
 		Spacer(modifier = Modifier.height(16.dp))
@@ -303,7 +309,7 @@ private fun TspCard(
 	onFieldChange: ((TlBuilderDialogState.Editing) -> TlBuilderDialogState.Editing) -> Unit,
 	onRemove: () -> Unit,
 	onAddService: () -> Unit,
-	onRemoveService: (Int) -> Unit,
+	onRemoveService: (Uuid) -> Unit,
 ) {
 	val chevronRotation = if (tsp.expanded) 0f else -90f
 
@@ -380,7 +386,6 @@ private fun TspCard(
 								tsps = editing.tsps.mapIndexed { i, t ->
 									if (i == tspIndex) t.copy(name = v) else t
 								},
-								error = null,
 							)
 						}
 					},
@@ -467,14 +472,16 @@ private fun TspCard(
 				}
 
 				tsp.services.forEachIndexed { svcIndex, svc ->
-					Spacer(modifier = Modifier.height(8.dp))
-					ServiceRow(
-						service = svc,
-						tspIndex = tspIndex,
-						serviceIndex = svcIndex,
-						onFieldChange = onFieldChange,
-						onRemove = { onRemoveService(svcIndex) },
-					)
+					key(svc.id) {
+						Spacer(modifier = Modifier.height(8.dp))
+						ServiceRow(
+							service = svc,
+							tspIndex = tspIndex,
+							serviceIndex = svcIndex,
+							onFieldChange = onFieldChange,
+							onRemove = { onRemoveService(svc.id) },
+						)
+					}
 				}
 
 				if (tsp.services.isEmpty()) {
@@ -537,7 +544,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -560,7 +566,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -583,7 +588,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -606,7 +610,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},

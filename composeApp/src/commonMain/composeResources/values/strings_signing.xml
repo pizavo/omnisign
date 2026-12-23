@@ -19,6 +19,7 @@
 	<string name="signing_signature_level_label">Signature level</string>
 	<string name="signing_revocation_warning_body">The document was signed, but revocation information (CRL/OCSP) could not be embedded. Without this data the signature may not be suitable for long-term validation.</string>
 	<string name="signing_unlock">Unlock</string>
+	<string name="signing_locked_token_on_server">The server has no valid PIN for this token, so its certificates cannot be listed. The server administrator can set the PIN.</string>
 	<string name="signing_cert_qualified_qscd">Qualified (QSCD)</string>
 	<string name="signing_cert_qualified">Qualified</string>
 	<string name="signing_cert_on_pkcs11_token">On PKCS#11 hardware token</string>
@@ -29,6 +30,8 @@
 	<string name="signing_no_tokens_detected">No tokens detected.</string>
 	<string name="signing_no_tokens_hint_smartcard">Insert a smart card to load its certificates, or use the import button to load a PKCS#12 file.</string>
 	<string name="signing_no_tokens_hint_library">If your PKCS#11 token isn't picked up automatically, add its library path under Global Settings → PKCS#11 Libraries.</string>
+	<string name="signing_no_server_certificates">The server offers no signing certificate.</string>
+	<string name="signing_no_server_certificates_hint">Ask the server administrator to add one.</string>
 	<string name="signing_show_diagnostic_info">Show diagnostic info</string>
 	<string name="signing_timestamping_unavailable">Timestamping unavailable</string>
 	<string name="signing_timestamping_select_profile">Select a profile that does not require a timestamp, or ask the server administrator to enable the timestamping operation.</string>

@@ -27,6 +27,7 @@ import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
 import omnisign.composeapp.generated.resources.error_config_resolution
 import omnisign.composeapp.generated.resources.signature_label_indication
+import omnisign.composeapp.generated.resources.signature_label_production_time
 import omnisign.composeapp.generated.resources.validation_indication_failed
 import omnisign.composeapp.generated.resources.validation_indication_indeterminate
 import omnisign.composeapp.generated.resources.validation_indication_passed
@@ -41,7 +42,8 @@ import kotlin.time.Instant
  * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; that a date
  * the validation could not find reads as unknown in English, Czech and Slovak; and that the overall results agree in
  * gender in Czech and Slovak. A notice about the whole report shows in the UI language, above everything but the badge,
- * and so does a warning about trusted lists, with their number in the form the language asks for.
+ * and so does a warning about trusted lists, with their number in the form the language asks for. Every signature
+ * timestamp of a signature shows, numbered when there is more than one.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -103,6 +105,40 @@ class SignaturePanelTest : FunSpec({
 			onAllNodesWithContentDescription(passed).assertCountEquals(2)
 			onAllNodesWithContentDescription(indeterminate).assertCountEquals(2)
 			onAllNodesWithText("$indicationLabel: $indeterminate").assertCountEquals(1)
+		}
+	}
+
+	test("every signature timestamp of a signature shows, numbered, so that a failed second one is not hidden") {
+		val productionLabel = getString(Res.string.signature_label_production_time)
+		val failed = getString(Res.string.validation_indication_failed)
+		val failure = timestamp.copy(
+			timestampId = "ts-2",
+			indication = ValidationIndication.TOTAL_FAILED,
+			productionTime = null,
+			errors = listOf(LocalizableText.Literal("The imprint does not match")),
+		)
+		val shown = report.copy(signatures = listOf(signature.copy(timestamps = listOf(timestamp, failure))))
+		runComposeUiTest {
+			setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+			onNodeWithText("Signature 1 of 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+
+			onNodeWithText("Timestamp 1 of 2 — Signature timestamp").assertExists()
+			onNodeWithText("Timestamp 2 of 2 — Signature timestamp").assertExists()
+			onNodeWithText("Signature timestamp").assertDoesNotExist()
+			onAllNodesWithText(productionLabel, substring = true).assertCountEquals(2)
+			onAllNodesWithContentDescription(failed).assertCountEquals(1)
+			onNodeWithText("The imprint does not match", substring = true).assertExists()
+		}
+	}
+
+	test("the only signature timestamp of a signature shows without a number") {
+		val shown = report.copy(signatures = listOf(signature.copy(timestamps = listOf(timestamp))))
+		runComposeUiTest {
+			setContent { SignaturePanel(SignaturePanelState.Loaded(shown), onLoadSignatures = {}) }
+			onNodeWithText("Signature 1 of 1", substring = true).performSemanticsAction(SemanticsActions.OnClick)
+
+			onNodeWithText("Signature timestamp").assertExists()
+			onNodeWithText("Timestamp 1 of 1", substring = true).assertDoesNotExist()
 		}
 	}
 

@@ -107,12 +107,18 @@ preflight (CORS) from a `401` (authentication) from a connection refused (server
 Only the **Signature** panel offers a **Retry** button. Everywhere else, close the dialog and try
 again.
 
-## Signing reports "No tokens detected"
+## Signing reports that the server offers no signing certificate
 
-This is a server-side problem, not a browser one: the server has no usable signing certificate. Its
-keystore is missing, unreadable, or empty. The banner's advice about inserting a smart card is written
-for the desktop app and does not apply here. See
+This is a server-side problem, not a browser one: the server has no signing certificate for you to
+choose. Its keystore is empty, no token is connected to it, or the administrator allows none of the
+certificates it holds. Ask the administrator to add one. See
 [Server → Configuration](/server/configuration#operations).
+
+## A token is listed as locked
+
+The token is connected to the server, and the server has no valid PIN for it: none is stored, or the
+token refused the stored one. You cannot unlock it from the browser. The administrator stores the PIN
+in the server's keychain. See [Server → Other hardening](/server/security#other-hardening).
 
 ## The signed document did not reopen after I saved it
 

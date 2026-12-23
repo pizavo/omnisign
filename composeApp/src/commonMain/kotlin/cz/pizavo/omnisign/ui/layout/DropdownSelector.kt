@@ -60,7 +60,8 @@ private val DropdownMaxHeight = 260.dp
  *   rich layouts such as icons or multi-line content. [itemLabel] is still used for the
  *   trigger-field value display and the null / "inherit" row.
  * @param enabled When `false` the field is greyed out and clicking it does not open the dropdown
- *   (used to present the selector as view-only, e.g. profiles on the web target).
+ *   (used to present the selector as view-only, e.g. profiles on the web target). It may change while
+ *   the selector is shown, as when its options load.
  * @param modifier Optional [Modifier] applied to the outer [Box].
  */
 @Composable
@@ -81,10 +82,11 @@ fun <T> DropdownSelector(
     val displayText = if (selected != null) itemLabel(selected) else nullLabel
     val interactionSource = remember { MutableInteractionSource() }
     var fieldSize by remember { mutableStateOf(IntSize.Zero) }
+    val currentEnabled by rememberUpdatedState(enabled)
 
     LaunchedEffect(interactionSource) {
         interactionSource.interactions.collect { interaction ->
-            if (interaction is PressInteraction.Release && enabled) {
+            if (interaction is PressInteraction.Release && currentEnabled) {
                 expanded = true
             }
         }

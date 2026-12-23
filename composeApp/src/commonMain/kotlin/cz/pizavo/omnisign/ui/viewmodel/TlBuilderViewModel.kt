@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.uuid.Uuid
 
 /**
  * ViewModel driving the Trusted List builder dialog.
@@ -70,11 +71,20 @@ class TlBuilderViewModel(
 	/**
 	 * Apply a field-level transform to the current [TlBuilderDialogState.Editing] state.
 	 *
+	 * A change to the form clears the reason the last Compile & Save refused it, which may no longer
+	 * apply. Opening or closing a provider's card changes nothing the user filled in and keeps it, as
+	 * the user may be looking for the field it names.
+	 *
 	 * @param transform Function receiving the current editing state and returning the updated one.
 	 */
 	fun updateState(transform: (TlBuilderDialogState.Editing) -> TlBuilderDialogState.Editing) {
 		_state.update { current ->
-			if (current is TlBuilderDialogState.Editing) transform(current) else current
+			if (current is TlBuilderDialogState.Editing) {
+				val updated = transform(current)
+				if (updated.contentEquals(current)) updated else updated.copy(error = null)
+			} else {
+				current
+			}
 		}
 	}
 
@@ -86,12 +96,10 @@ class TlBuilderViewModel(
 	}
 
 	/**
-	 * Remove the TSP at [index] from the list.
+	 * Remove the TSP whose [TspEditState.id] is [id] from the list, if it is still there.
 	 */
-	fun removeTsp(index: Int) {
-		updateState { editing ->
-			editing.copy(tsps = editing.tsps.toMutableList().apply { removeAt(index) })
-		}
+	fun removeTsp(id: Uuid) {
+		updateState { editing -> editing.copy(tsps = editing.tsps.filterNot { it.id == id }) }
 	}
 
 	/**
@@ -109,17 +117,12 @@ class TlBuilderViewModel(
 	}
 
 	/**
-	 * Remove the service at [serviceIndex] from the TSP at [tspIndex].
+	 * Remove the service whose [ServiceEditState.id] is [id] from the TSP that has it, if it is still there.
 	 */
-	fun removeService(tspIndex: Int, serviceIndex: Int) {
+	fun removeService(id: Uuid) {
 		updateState { editing ->
 			editing.copy(
-				tsps = editing.tsps.mapIndexed { i, tsp ->
-					if (i == tspIndex) tsp.copy(
-						services = tsp.services.toMutableList().apply { removeAt(serviceIndex) }
-					)
-					else tsp
-				}
+				tsps = editing.tsps.map { tsp -> tsp.copy(services = tsp.services.filterNot { it.id == id }) }
 			)
 		}
 	}

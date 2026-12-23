@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for [TlBuilderViewModel].
@@ -90,17 +91,17 @@ class TlBuilderViewModelTest : FunSpec({
 		editing.tsps shouldHaveSize 2
 	}
 
-	test("removeTsp removes TSP at index") {
+	test("removeTsp removes the TSP with the id, and no other when it is asked twice") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+		val (first, second) = List(2) { TspEditState() }
 		vm.open {}
-		vm.addTsp()
-		vm.updateState { it.copy(tsps = it.tsps.mapIndexed { i, t -> if (i == 0) t.copy(name = "First") else t }) }
-		vm.addTsp()
-		vm.removeTsp(0)
+		vm.updateState { it.copy(tsps = listOf(first, second)) }
 
-		val editing = vm.state.value as TlBuilderDialogState.Editing
-		editing.tsps shouldHaveSize 1
-		editing.tsps[0].name shouldBe ""
+		repeat(2) {
+			vm.removeTsp(first.id)
+
+			(vm.state.value as TlBuilderDialogState.Editing).tsps shouldBe listOf(second)
+		}
 	}
 
 	test("addService appends empty service to specified TSP") {
@@ -114,16 +115,35 @@ class TlBuilderViewModelTest : FunSpec({
 		editing.tsps[0].services shouldHaveSize 2
 	}
 
-	test("removeService removes service from specified TSP") {
+	test("removeService removes the service with the id, and no other when it is asked twice") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+		val (first, second, elsewhere) = List(3) { ServiceEditState() }
+		val tsps = listOf(
+			TspEditState(services = listOf(first, second)),
+			TspEditState(services = listOf(elsewhere)),
+		)
 		vm.open {}
-		vm.addTsp()
-		vm.addService(0)
-		vm.addService(0)
-		vm.removeService(0, 0)
+		vm.updateState { it.copy(tsps = tsps) }
 
-		val editing = vm.state.value as TlBuilderDialogState.Editing
-		editing.tsps[0].services shouldHaveSize 1
+		repeat(2) {
+			vm.removeService(first.id)
+
+			(vm.state.value as TlBuilderDialogState.Editing).tsps shouldBe
+				listOf(tsps[0].copy(services = listOf(second)), tsps[1])
+		}
+	}
+
+	test("two forms filled in alike have the same content, whatever ids their providers and services have") {
+		val form = validEditingState()
+		val alike = form.copy(
+			tsps = form.tsps.map { tsp ->
+				tsp.copy(services = tsp.services.map { it.copy(id = Uuid.random()) }, id = Uuid.random())
+			},
+		)
+
+		(alike == form) shouldBe false
+		alike.contentEquals(form) shouldBe true
+		alike.copy(tsps = alike.tsps.map { it.copy(name = "Other") }).contentEquals(form) shouldBe false
 	}
 
 	test("compile with empty name shows validation error") {
@@ -175,6 +195,56 @@ class TlBuilderViewModelTest : FunSpec({
 
 		(vm.state.value as TlBuilderDialogState.Editing).error shouldBe
 			TlValidationError.TspInfoUrlRequired("TSP One")
+	}
+
+	/** The form of [vm], which has to be open for editing. */
+	fun formOf(vm: TlBuilderViewModel): TlBuilderDialogState.Editing =
+		vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
+
+	/** A view model whose form Compile & Save has just refused, because its only provider has no information URL. */
+	fun refusedForm(): TlBuilderViewModel {
+		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+		vm.open {}
+		val form = validEditingState()
+		vm.updateState { form.copy(tsps = form.tsps.map { it.copy(infoUrl = "") }) }
+		vm.compile(outPath)
+		formOf(vm).error shouldBe TlValidationError.TspInfoUrlRequired("TSP One")
+		return vm
+	}
+
+	test("any change to the form clears why Compile & Save refused it") {
+		/** Applies [change] to the form's only provider. */
+		fun TlBuilderViewModel.updateTsp(change: (TspEditState) -> TspEditState) =
+			updateState { form -> form.copy(tsps = form.tsps.map(change)) }
+
+		val changes = mapOf<String, TlBuilderViewModel.() -> Unit>(
+			"list name" to { updateState { it.copy(name = "other") } },
+			"operator address" to {
+				updateState { it.copy(schemeOperatorAddress = testAddress.copy(street = "Other")) }
+			},
+			"registration" to { updateState { it.copy(registerAfterCompile = !it.registerAfterCompile) } },
+			"trade name" to { updateTsp { it.copy(tradeName = "Brand") } },
+			"information URL" to { updateTsp { it.copy(infoUrl = "https://tsp.omnisign.test") } },
+			"provider address" to { updateTsp { it.copy(address = testAddress.copy(street = "Other")) } },
+			"added provider" to { addTsp() },
+			"removed provider" to { removeTsp(formOf(this).tsps.single().id) },
+			"added service" to { addService(0) },
+			"removed service" to { removeService(formOf(this).tsps.single().services.first().id) },
+		)
+
+		changes.filter { (_, change) -> formOf(refusedForm().apply(change)).error != null }.keys.shouldBeEmpty()
+	}
+
+	test("opening and closing a provider's card keeps why Compile & Save refused the form") {
+		val vm = refusedForm()
+
+		repeat(2) {
+			val wasOpen = formOf(vm).tsps.single().expanded
+			vm.updateState { form -> form.copy(tsps = form.tsps.map { it.copy(expanded = !it.expanded) }) }
+
+			formOf(vm).tsps.single().expanded shouldBe !wasOpen
+			formOf(vm).error shouldBe TlValidationError.TspInfoUrlRequired("TSP One")
+		}
 	}
 
 	test("compile with an incomplete provider address names the provider") {
@@ -374,7 +444,7 @@ class TlBuilderViewModelTest : FunSpec({
 			vm.compile(outPath)
 			vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>().error shouldBe
 				TlValidationError.TspNameRequired(2)
-			vm.removeTsp(1)
+			vm.removeTsp(formOf(vm).tsps[1].id)
 			val form = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
 
 			vm.compile(outPath)
