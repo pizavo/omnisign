@@ -17,7 +17,10 @@ import kotlin.time.Instant
  * @property outcome Outcome of the most recent run.
  * @property checked Files inspected in the most recent run.
  * @property renewed Files re-timestamped in the most recent run.
- * @property skipped Files whose timestamps were still valid in the most recent run.
+ * @property skipped Files the most recent run left alone without an error: those nothing was due for
+ *   yet, those without a signature to renew, and those that need a step their job is configured not to
+ *   perform. The record does not tell the three apart, so a run that skipped every file does not mean
+ *   that every file is protected.
  * @property errors Files that failed in the most recent run.
  * @property unrecoverable Files whose preservation deadline had already passed in the most recent
  *   run. Recorded apart from [errors] so they neither mark the run unsuccessful nor hold back

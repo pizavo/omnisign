@@ -5,7 +5,10 @@ package cz.pizavo.omnisign.domain.model.result
  *
  * @property checked Total number of files inspected.
  * @property renewed Total number of files successfully re-timestamped (or would be, during dry-run).
- * @property skipped Total number of files whose timestamps are still valid.
+ * @property skipped Total number of files the run left alone without an error. Not all of them are
+ *   protected: beside the files nothing is due for yet, it counts those without a signature to renew
+ *   and those that need a step their job is configured not to perform, whose deadline may be drawing
+ *   near. Only the file entries of [jobs] tell the three apart.
  * @property errors Total number of files (or jobs) that encountered errors.
  * @property unrecoverable Total number of files whose preservation deadline has already passed.
  *   Deliberately outside [errors] and outside [success]: the run did its job, and reporting these as

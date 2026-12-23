@@ -30,7 +30,10 @@ data class RenewFileStatus(
          */
         RENEWED,
 
-        /** Nothing was due for the file — no action taken. */
+        /**
+         * No action was taken: nothing was due for the file yet, or it holds no signature to renew,
+         * in which case [RenewFileStatus.message] says so.
+         */
         SKIPPED,
 
         /**
