@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.config.ServerConfigLoader
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.TrustReconciler
+import cz.pizavo.omnisign.config.withOutboundProxy
 import cz.pizavo.omnisign.config.withoutServerInternals
 import cz.pizavo.omnisign.data.repository.AiaFetchPolicy
 import cz.pizavo.omnisign.data.trust.FileTrustStore
@@ -61,7 +62,9 @@ import java.nio.file.Path
  * - [PasswordCallback] that always returns `null` (server cannot prompt interactively).
  * - [ConfigRepository] (read-only [ReadOnlyConfigRepository]) backed by the provider's
  *   signing.yml, overriding the home-directory `FileConfigRepository` from
- *   `jvmRepositoryModule` so the server never reads or writes the user's config file.
+ *   `jvmRepositoryModule` so the server never reads or writes the user's config file. Its global
+ *   proxy is the `outboundProxy` of `server.yml`, with the password of
+ *   [ServerSecrets.outboundProxyPassword] ([withOutboundProxy]).
  * - [ConfigArchivePort] for `GET /api/v1/config/export`, overriding the `jvmRepositoryModule`
  *   binding with a [ConfigArchiveUseCase] over the signing.yml configuration without its server
  *   internals ([withoutServerInternals]): the PKCS#11 libraries and the paths on the server's
@@ -154,7 +157,11 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 	single<ServerSecrets> { secrets }
 	single<ServerConfigLoader> { ServerConfigLoader() }
 	single<PasswordCallback> { ServerPasswordCallback() }
-	single<ConfigRepository> { ReadOnlyConfigRepository(signingConfig) }
+	single<ConfigRepository> {
+		ReadOnlyConfigRepository(
+			signingConfig.withOutboundProxy(serverConfig.outboundProxy, secrets.outboundProxyPassword)
+		)
+	}
 	single<ConfigArchivePort> {
 		val exported = ReadOnlyConfigRepository(signingConfig.withoutServerInternals())
 		ConfigArchiveUseCase(exported, ExportImportConfigUseCase(exported, get(), get()), get())

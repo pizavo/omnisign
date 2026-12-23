@@ -274,9 +274,29 @@ sudo systemctl enable --now omnisign-server
 
 The server goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
 Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
-carry. On a network that lets these requests out only through an HTTP proxy, give Java the proxy as
-system properties: in `JAVA_OPTS` for the launcher of `installDist`, in the same assignment as
-`-Duser.home`, and in `JAVA_TOOL_OPTIONS` for the Docker image and `java -jar`:
+carry. On a network that lets these requests out only through an HTTP proxy, name the proxy in the
+[`outboundProxy`](configuration#outboundproxy) block of `server.yml`:
+
+```yaml
+outboundProxy:
+  host: proxy.example.org
+  port: 3128
+  username: omnisign          # only for a proxy that asks for one
+  bypassHosts: ["*.intra.example.org"]
+```
+
+Every online request then goes through it, `http://` and `https://` URLs alike: an `https://`
+request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
+through it, so the proxy relays the request without reading it. The password of a proxy that asks for
+a username comes from `OMNISIGN_PROXY_PASSWORD` (see [Secrets](configuration#secrets)), never from
+`server.yml`. The connection to the proxy itself is plain HTTP, so the password crosses the network
+between the server and the proxy as the proxy's authentication scheme sends it, in clear text for
+`Basic`.
+
+Without an `outboundProxy` block, the server follows the proxy that Java system properties name: in
+`JAVA_OPTS` for the launcher of `installDist`, in the same assignment as `-Duser.home`, and in
+`JAVA_TOOL_OPTIONS` for the Docker image and `java -jar`. These suit a network where `https://` URLs
+need a proxy other than `http://` ones:
 
 ```ini
 Environment="JAVA_OPTS=-Duser.home=/var/lib/omnisign \
@@ -296,7 +316,8 @@ CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `http
 timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
 both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
 addresses are. The server does not read the `http_proxy` and `https_proxy` environment variables,
-and a proxy that asks for a username and password refuses requests sent this way.
+and a proxy that asks for a username and password refuses requests sent this way; name such a proxy
+in `outboundProxy`.
 
 While [`aia.allowPrivateAddresses`](configuration#aia) is off, the server still refuses an issuer
 download whose host has no public address before it asks the proxy for it, so the proxy may itself

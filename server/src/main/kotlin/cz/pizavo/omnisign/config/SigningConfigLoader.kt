@@ -65,6 +65,9 @@ private abstract class TimestampServerConfigMixin {
  * **TSA credentials.** The OS-keyring `credentialKey` is rejected: a headless server has no
  * keyring, so the password is supplied from the environment via `password` instead.
  *
+ * **Proxy.** A `proxy` under `global` is rejected: the proxy of the server's online requests is
+ * set in `server.yml` ([ServerConfig.outboundProxy]).
+ *
  * **Algorithm dates.** A `policyUpdateDate` or an `expirationDateOverrides` date that is not in
  * the form `YYYY-MM-DD`, in the global validation settings or a profile's, is rejected: the
  * validation policy would pass over it and keep the date it holds, so an override meant to retire
@@ -97,7 +100,7 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 *   profiles are returned (with a WARN); the home-directory config file is never read.
 	 * @throws IllegalArgumentException if [path] is set but missing/invalid, a referenced
 	 *   profile file or directory is missing, two profiles share a name, a `credentialKey`
-	 *   is present, or an algorithm date is not in the form `YYYY-MM-DD`. [IllegalStateException]
+	 *   or a global `proxy` is present, or an algorithm date is not in the form `YYYY-MM-DD`. [IllegalStateException]
 	 *   if a value references an unset environment variable. [IllegalArgumentException] too if the
 	 *   file, or a profile file it names, holds no configuration: it is empty, or holds only
 	 *   comments, a `---` marker, `~` or `null`, or when either holds a YAML alias, which
@@ -194,10 +197,25 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 			}
 
 		val appConfig = AppConfig(global = signingConfig.global, profiles = profiles)
+		rejectProxy(appConfig)
 		rejectKeyringCredentials(appConfig)
 		rejectExplicitBaselineT(appConfig)
 		rejectInvalidAlgorithmDates(appConfig)
 		return appConfig
+	}
+
+	/**
+	 * Reject a `proxy` under `global`: the proxy of the server's online requests belongs to the
+	 * server's host, so `server.yml` sets it in its `outboundProxy` block, and its password comes
+	 * from the environment, never from a file.
+	 *
+	 * @param config The assembled configuration to check.
+	 */
+	private fun rejectProxy(config: AppConfig) {
+		require(config.global.proxy == null) {
+			"global.proxy cannot be set in signing.yml. Set the proxy of the server's online requests in " +
+				"the outboundProxy block of server.yml, and its password in ${ServerSecrets.PROXY_PASSWORD_ENV}."
+		}
 	}
 
 	/**

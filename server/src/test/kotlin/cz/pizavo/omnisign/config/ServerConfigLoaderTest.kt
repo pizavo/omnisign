@@ -104,6 +104,60 @@ class ServerConfigLoaderTest : FunSpec({
 		ex.message!! shouldContain "OMNISIGN_TLS_KEYSTORE_PASSWORD"
 	}
 
+	test("loadFromString binds the outboundProxy block, and leaves it out when server.yml has none") {
+		val config = loader.loadFromString(
+			"""
+			outboundProxy:
+			  host: proxy.example
+			  port: 3128
+			  username: alice
+			  bypassHosts: [localhost, "*.intra.example"]
+			""".trimIndent(),
+		)
+
+		config.outboundProxy shouldBe OutboundProxyConfig(
+			host = "proxy.example",
+			port = 3128,
+			username = "alice",
+			bypassHosts = listOf("localhost", "*.intra.example"),
+		)
+		loader.loadFromString("development: false").outboundProxy.shouldBeNull()
+	}
+
+	test("loadFromString rejects a password in the outboundProxy block, naming its variable instead") {
+		val ex = shouldThrow<Exception> {
+			loader.loadFromString(
+				"""
+				outboundProxy:
+				  host: proxy.example
+				  port: 3128
+				  username: alice
+				  password: "should-be-env-var"
+				""".trimIndent(),
+			)
+		}
+
+		val message = ex.message.shouldNotBeNull()
+		message shouldContain "outboundProxy.password cannot be set in YAML. Set the OMNISIGN_PROXY_PASSWORD"
+		message shouldNotContain "should-be-env-var"
+	}
+
+	test("loadFromString refuses a password outside the outboundProxy block as an unknown field") {
+		val ex = shouldThrow<Exception> {
+			loader.loadFromString(
+				"""
+				listen:
+				  host: 127.0.0.1
+				  password: "not-a-proxy-password"
+				""".trimIndent(),
+			)
+		}
+
+		val message = ex.message.shouldNotBeNull()
+		message shouldContain "password"
+		message shouldNotContain "OMNISIGN_PROXY_PASSWORD"
+	}
+
 	test("load rejects YAML that tries to set auth.session.secret (must use env var)") {
 		val yaml = """
 			auth:

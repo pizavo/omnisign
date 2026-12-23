@@ -7,12 +7,14 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 
 /**
  * This configuration as the server exports it at `GET /api/v1/config/export`, without what
- * describes the server's own host: the PKCS#11 libraries it loads, and every path on its file
- * system, which would mean nothing on the machine that imports the export.
+ * describes the server's own host: the PKCS#11 libraries it loads, the proxy of its online
+ * requests, and every path on its file system, which would mean nothing on the machine that
+ * imports the export.
  *
  * Left out are [GlobalConfig.customPkcs11Libraries], as `GET /api/v1/config/global` leaves them
- * out; in the global settings and in every profile, the validation settings' paths, as
- * [withoutServerPaths] describes, and every trusted list whose name a list it leaves out uses, as
+ * out, and [GlobalConfig.proxy], which `server.yml`'s `outboundProxy` sets; in the global
+ * settings and in every profile, the validation settings' paths, as [withoutServerPaths]
+ * describes, and every trusted list whose name a list it leaves out uses, as
  * [serverLocalListNames] explains; the trusted-list drafts and the renewal jobs, whose certificate
  * paths, globs and log files name files; and the scheduler's program and log file. The server's
  * `signing.yml` can set none of the last three, which only the desktop app and the CLI keep.
@@ -24,6 +26,7 @@ fun AppConfig.withoutServerInternals(): AppConfig {
 	return copy(
 		global = global.copy(
 			customPkcs11Libraries = emptyList(),
+			proxy = null,
 			validation = global.validation.withoutServerPaths(leftOut),
 		),
 		profiles = profiles.mapValues { (_, profile) ->

@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldNotContain
@@ -25,7 +26,8 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies that [withoutServerInternals] leaves out the PKCS#11 libraries and every path on the
- * server's file system, in the global settings and in each profile, and keeps everything else.
+ * server's file system, in the global settings and in each profile, and the proxy of the server's
+ * online requests, and keeps everything else.
  */
 class ServerInternalsTest : FunSpec({
 
@@ -96,6 +98,16 @@ class ServerInternalsTest : FunSpec({
 		exported().global.timestampServer shouldBe timestampServer
 		exported().global.pkcs11ProbeTimeoutSeconds shouldBe 45
 		exported().global.trustedListRefreshIntervalHours shouldBe 8
+	}
+
+	test("the global settings lose the proxy of the server's online requests, its password included") {
+		val proxied = config.withOutboundProxy(
+			OutboundProxyConfig(host = "proxy.example", port = 3128, username = "alice"),
+			Sensitive("s3cret"),
+		)
+
+		proxied.withoutServerInternals().global.proxy.shouldBeNull()
+		proxied.withoutServerInternals().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
 	}
 
 	test("a custom validation policy keeps its type without its file, in the global settings and a profile") {

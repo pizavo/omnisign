@@ -234,6 +234,19 @@ global:
 		ex.message!! shouldContain "credentialKey"
 	}
 
+	test("load rejects a global proxy, which server.yml sets as outboundProxy") {
+		val dir = newDir()
+		val file = dir.put("signing.yml", """
+global:
+  proxy:
+    host: "proxy.example"
+    port: 3128
+""")
+		val ex = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }
+		ex.message shouldBe "global.proxy cannot be set in signing.yml. Set the proxy of the server's online " +
+			"requests in the outboundProxy block of server.yml, and its password in OMNISIGN_PROXY_PASSWORD."
+	}
+
 	test("does not expand environment variables inside comments") {
 		val ref = "\${OMNISIGN_UNSET_IN_COMMENT}"
 		val dir = newDir()

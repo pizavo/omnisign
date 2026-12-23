@@ -343,6 +343,20 @@ operations:
 # aia:
 #   allowPrivateAddresses: false
 
+# Outbound proxy. The HTTP proxy that the server's online requests go through: timestamp
+# servers, OCSP responders and CRLs, trusted lists and issuer downloads, http and https URLs
+# alike (https through a CONNECT tunnel). Without this block the server follows the Java system
+# properties http.proxyHost / https.proxyHost / http.nonProxyHosts. Not the `proxy:` block above,
+# which describes a reverse proxy in front of the server. The password of a proxy that asks for
+# a username is env-var ONLY — OMNISIGN_PROXY_PASSWORD (or OMNISIGN_PROXY_PASSWORD_FILE), required
+# when `username` is set; a `password:` key here fails startup. bypassHosts lists the hosts
+# reached directly: a host name or IPv4 address, "*." and a domain, or "*" for every host.
+# outboundProxy:
+#   host: proxy.example.org
+#   port: 3128
+#   username: omnisign
+#   bypassHosts: ["localhost", "*.intra.example.org"]
+
 # TLS / SSL configuration.
 # Uncomment and fill in to enable direct HTTPS with TLS 1.2/1.3 and HTTP/2. When `host`
 # is set to anything other than a loopback address (127.0.0.1, ::1, localhost), the
