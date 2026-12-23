@@ -39,8 +39,10 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *   [Sensitive], so it is never persisted or serialized.
  * @property hashAlgorithm Hash algorithm for the signature digest; falls back to the resolved
  *   config default.
- * @property encryptionAlgorithm Encryption (signing key) algorithm override; null lets DSS
- *   infer from the certificate key type.
+ * @property encryptionAlgorithm Encryption (signing key) algorithm to sign with; null falls back to
+ *   the resolved config's, and when that is null too, the key signs with its own algorithm. An
+ *   algorithm that does not fit the key is refused, whichever of the two named it. JVM-only; the
+ *   web target ignores this field, and the server signs with what its own configuration names.
  * @property signatureLevel PAdES level for the signature; falls back to the resolved config
  *   default.
  * @property reason Optional reason for signing embedded in the PDF signature dictionary.
