@@ -37,11 +37,15 @@ import kotlinx.coroutines.withContext
  *   selected — in which case only the global scope is offered.
  * @param store The trust store to add to; the layout provides no adder over a read-only one.
  * @param ioDispatcher Dispatcher the trust store is called on.
+ * @param onChanged Called after each write, so that a list of the trusted certificates shown beside
+ *   the dialog can be reloaded, and not when nothing was written. It runs on [ioDispatcher] before
+ *   [add] returns, so it is called even when the dialog that asked for the write has closed meanwhile.
  */
 class TrustedCertificateAdder(
     val activeProfileName: String?,
     private val store: TrustStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val onChanged: () -> Unit = {},
 ) {
     /**
      * Trust [der] in the role [type] in the active profile's scope when [toActiveProfile] is `true`
@@ -54,7 +58,9 @@ class TrustedCertificateAdder(
         toActiveProfile: Boolean,
         type: TrustedCertificateType,
     ): TrustedCertificateAddOutcome = withContext(ioDispatcher) {
-        addTo(TrustScope.of(if (toActiveProfile) activeProfileName else null), der, type)
+        addTo(TrustScope.of(if (toActiveProfile) activeProfileName else null), der, type).also { outcome ->
+            if (outcome !is TrustedCertificateAddOutcome.NotAdded) onChanged()
+        }
     }
 
     /**

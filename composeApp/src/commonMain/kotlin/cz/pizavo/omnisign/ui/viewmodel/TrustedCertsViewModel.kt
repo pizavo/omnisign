@@ -50,8 +50,10 @@ class TrustedCertsViewModel(
      * and (when a profile is active) the active profile scope. A no-op load that yields an empty,
      * unavailable state when no [TrustStore] backend is present.
      *
-     * Call this when the panel becomes visible or after the user saves certificate changes in the
-     * Settings dialog or the profile editor.
+     * Call this when the panel becomes visible, after the user saves certificate changes in the
+     * Settings dialog or the profile editor, and after the certificate view of a validation report
+     * has added a certificate or changed its role, which can happen while the panel is open. It may
+     * be called from any thread.
      */
     fun refresh() {
         val store = trustStore ?: run {

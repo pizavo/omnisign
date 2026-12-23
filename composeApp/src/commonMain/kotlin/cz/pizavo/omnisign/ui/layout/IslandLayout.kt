@@ -408,7 +408,11 @@ fun IslandLayout(
 	val activeProfileName = profileState.activeProfile
 	val trustedCertAdder = remember(trustStore, activeProfileName) {
 		trustStore?.takeIf { !it.readOnly }?.let { store ->
-			TrustedCertificateAdder(activeProfileName = activeProfileName, store = store)
+			TrustedCertificateAdder(
+				activeProfileName = activeProfileName,
+				store = store,
+				onChanged = { trustedCertsViewModel?.refresh() },
+			)
 		}
 	}
 
