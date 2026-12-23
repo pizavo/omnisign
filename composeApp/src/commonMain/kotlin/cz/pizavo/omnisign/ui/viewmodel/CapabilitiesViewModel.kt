@@ -35,7 +35,10 @@ class CapabilitiesViewModel(
 
     private val _capabilities = MutableStateFlow(ServerCapabilities())
 
-    /** Observable server capabilities; all-permitted until (and unless) a server narrows them. */
+    /**
+     * Observable capabilities: every operation permitted on the desktop, which has no server; on the web, none until
+     * the fetch succeeds, and then those the server permits.
+     */
     val capabilities: StateFlow<ServerCapabilities> = _capabilities.asStateFlow()
 
     init {

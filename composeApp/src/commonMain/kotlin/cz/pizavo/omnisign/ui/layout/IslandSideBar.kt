@@ -30,7 +30,8 @@ private val SideBarButtonPadding = PaddingValues(2.dp)
  * Panels whose [SidePanel.pinToBottom] flag is `true` are pushed to the bottom of the
  * column via a weighted spacer, producing an IntelliJ-style split sidebar.
  *
- * Reusable for both left and right sides — pass the filtered list of panels.
+ * Reusable for both left and right sides — pass the filtered list of panels. A side without panels
+ * has no strip: nothing is drawn, and nothing takes the space of one.
  *
  * @param panels Panels to display as icons, pre-filtered by [PanelSide][cz.pizavo.omnisign.ui.model.PanelSide].
  * @param activePanel The currently expanded panel on this side, or `null` if collapsed.
@@ -50,6 +51,8 @@ fun IslandSideBar(
 	tooltipPlacement: TooltipPlacement = TooltipPlacement.Top,
 	modifier: Modifier = Modifier,
 ) {
+	if (panels.isEmpty()) return
+
 	val topPanels = panels.filter { !it.pinToBottom }
 	val bottomPanels = panels.filter { it.pinToBottom }
 	

@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -65,11 +66,13 @@ private val ResizeHandleWidth = 6.dp
  * a back-arrow button is rendered before the title for drill-down navigation.
  * The body fills at least the panel height and scrolls when its content is
  * taller, so a footer pinned with `weight` stays at the bottom while nothing
- * clips on short windows. The panel is horizontally resizable via a drag handle
- * on its inner edge.
+ * clips on short windows. A body of another [contentKey] opens at its top, however
+ * far the one before it was scrolled. The panel is horizontally resizable via a drag
+ * handle on its inner edge.
  *
  * @param visible Whether the panel is currently expanded.
  * @param title Text displayed in the panel header.
+ * @param contentKey Identifies what [content] shows, such as the tool panel open on this side.
  * @param onClose Callback invoked when the user clicks the close button.
  * @param panelWidth Current width of the panel.
  * @param defaultWidth Width to restore on double-tap of the resize handle.
@@ -88,6 +91,7 @@ private val ResizeHandleWidth = 6.dp
 fun IslandSidePanel(
     visible: Boolean,
     title: String,
+    contentKey: Any?,
     onClose: () -> Unit,
     panelWidth: Dp,
     defaultWidth: Dp = panelWidth,
@@ -180,7 +184,7 @@ fun IslandSidePanel(
                     }
                 }
 
-                val scrollState = rememberScrollState()
+                val scrollState = key(contentKey) { rememberScrollState() }
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()

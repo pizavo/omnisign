@@ -6,17 +6,6 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Identifies which side of the island layout a [SidePanel] is attached to.
- */
-enum class PanelSide {
-    /** Left-hand side of the layout. */
-    Left,
-
-    /** Right-hand side of the layout. */
-    Right,
-}
-
-/**
  * Lists the tool panels available in the island layout.
  *
  * Each entry carries display metadata and declares which [PanelSide] it belongs to,

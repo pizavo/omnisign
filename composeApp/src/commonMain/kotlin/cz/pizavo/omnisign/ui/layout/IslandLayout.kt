@@ -23,7 +23,6 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.*
-import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.ui.branding.LocalOrganizationName
 import cz.pizavo.omnisign.ui.branding.LocalServerOrganizationName
@@ -325,20 +324,27 @@ fun IslandLayout(
 	}).collectAsState()
 	
 	val documentOpenController = remember { KoinPlatform.getKoinOrNull()?.getOrNull<DocumentOpenController>() }
+	val documentLoadOrder = remember { DocumentLoadOrder() }
+
+	/**
+	 * Shows [document] in the viewer and hands it to the Signature panel and the Timestamp dialog.
+	 */
+	fun showDocument(document: PdfDocumentInfo) {
+		pdfViewModel.onDocumentLoaded(document)
+		signatureViewModel?.onDocumentChanged(document)
+		timestampViewModel?.onDocumentChanged(document)
+	}
 
 	/**
 	 * Opens [platformFile] in the viewer and the panels, or names it in a toast when it cannot be read; an open
-	 * cancelled meanwhile does neither.
+	 * cancelled meanwhile, or overtaken by a newer load, does neither.
 	 */
 	suspend fun openDocument(platformFile: PlatformFile) {
 		openPdf(
 			file = platformFile,
+			order = documentLoadOrder,
 			load = { loadPdfFromPlatformFile(it) },
-			show = { document ->
-				pdfViewModel.onDocumentLoaded(document)
-				signatureViewModel?.onDocumentChanged(document)
-				timestampViewModel?.onDocumentChanged(document)
-			},
+			show = { showDocument(it) },
 			reportFailure = {
 				toastService.show(
 					ToastMessage(
@@ -361,11 +367,17 @@ fun IslandLayout(
 	/**
 	 * Reloads [outputFile], the document a signing or timestamp dialog produced, into the viewer and the panels,
 	 * falling back to [producedDocument], as one of the [producedDocumentLoads] that a document the operating system
-	 * asks to open meanwhile waits for.
+	 * asks to open meanwhile waits for. A document the user picks meanwhile is shown instead.
 	 */
 	fun reloadProducedDocument(outputFile: String, producedDocument: PdfDocumentInfo?) =
 		producedDocumentLoads.load {
-			reloadDocument(outputFile, producedDocument, pdfViewModel, signatureViewModel, timestampViewModel)
+			reloadPdf(
+				filePath = outputFile,
+				fallbackDoc = producedDocument,
+				order = documentLoadOrder,
+				load = { loadPdfFromPath(it) },
+				show = { showDocument(it) },
+			)
 		}
 
 	OpenRequestedDocuments(
@@ -692,6 +704,7 @@ fun IslandLayout(
 						IslandSidePanel(
 							visible = activeLeftPanel != null,
 							title = activeLeftPanel?.label() ?: "",
+							contentKey = activeLeftPanel,
 							onClose = { activeLeftPanel = null },
 							panelWidth = effectiveLeftWidth.coerceAtMost(maxLeftPanelWidth),
 							defaultWidth = defaultPanelWidth,
@@ -780,12 +793,14 @@ fun IslandLayout(
 						
 						val isEditingProfile = activeRightPanel == SidePanel.Profiles &&
 								profileState.mode is ProfilePanelMode.Editing
-						val rightPanelTitle = if (isEditingProfile) stringResource(Res.string.islandlayout_edit_profile)
+						val profilesReadOnly = isWebPlatform()
+						val rightPanelTitle = if (isEditingProfile) profileFormTitle(readOnly = profilesReadOnly)
 						else activeRightPanel?.label() ?: ""
 						
 						IslandSidePanel(
 							visible = activeRightPanel != null,
 							title = rightPanelTitle,
+							contentKey = activeRightPanel to isEditingProfile,
 							onClose = {
 								if (isEditingProfile) profileViewModel?.cancelEdit()
 								activeRightPanel = null
@@ -803,7 +818,7 @@ fun IslandLayout(
 							when (activeRightPanel) {
 								SidePanel.Profiles -> ProfilesPanel(
 									state = profileState,
-									readOnly = isWebPlatform(),
+									readOnly = profilesReadOnly,
 									onToggleActive = { profileViewModel?.toggleActive(it) },
 									onEdit = { profileViewModel?.startEdit(it) },
 									onDelete = { profileViewModel?.delete(it) },
@@ -827,7 +842,7 @@ fun IslandLayout(
 									onDebugLoggingChange = { debugLoggingOn = it },
 								)
 
-								else -> PanelPlaceholderContent(panel = activeRightPanel)
+								null, SidePanel.Signature -> {}
 							}
 						}
 						
@@ -858,53 +873,3 @@ fun IslandLayout(
 		}
 	}
 }
-
-/**
- * Temporary placeholder content rendered inside an [IslandSidePanel].
- *
- * Displays a short description of the panel's purpose. Will be replaced by
- * dedicated per-panel composables (e.g. `SignPanel`, `ValidatePanel`) in the future.
- *
- * @param panel The currently active [SidePanel], or `null` if the panel is collapsing.
- */
-@Composable
-private fun PanelPlaceholderContent(panel: SidePanel?) {
-	when (panel) {
-		SidePanel.Profiles -> Text(
-			text = stringResource(Res.string.islandlayout_profiles_placeholder),
-			style = LumoTheme.typography.body2,
-			color = LumoTheme.colors.textSecondary,
-		)
-		
-		else -> {}
-	}
-}
-
-/**
- * Reload a just-produced document into the viewer and the signature / timestamp panels.
- *
- * Prefers reading the written file at [filePath] (desktop); when that yields `null` — the web target,
- * which has no filesystem path, or a desktop file that cannot be read or parsed, as when another
- * program holds it locked for a moment after the save — it falls back to [fallbackDoc], the in-memory
- * bytes the ViewModel rebuilt after the save. Does nothing if neither source is available.
- *
- * @param filePath Destination the document was written to (a bare file name on web).
- * @param fallbackDoc In-memory document to use when [filePath] cannot be read; `null` to skip.
- * @param pdfViewModel Viewer ViewModel to update with the new document.
- * @param signatureViewModel Signature panel ViewModel to re-validate the new document.
- * @param timestampViewModel Timestamp ViewModel to refresh cached timestamp info.
- */
-private suspend fun reloadDocument(
-	filePath: String,
-	fallbackDoc: PdfDocumentInfo?,
-	pdfViewModel: PdfViewerViewModel,
-	signatureViewModel: SignatureViewModel?,
-	timestampViewModel: TimestampViewModel?,
-) {
-	val doc = loadPdfFromPath(filePath) ?: fallbackDoc ?: return
-	pdfViewModel.onDocumentLoaded(doc)
-	signatureViewModel?.onDocumentChanged(doc)
-	timestampViewModel?.onDocumentChanged(doc)
-}
-
-
