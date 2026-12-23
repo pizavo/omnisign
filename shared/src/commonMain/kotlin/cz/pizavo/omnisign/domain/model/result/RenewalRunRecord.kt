@@ -34,7 +34,8 @@ import kotlin.time.Instant
  *   can tell a newly terminal document from one it has already reported, and notify only about the
  *   former: a condition nobody can act on must be raised once, not every day for as long as the file
  *   sits in the job's globs.
- * @property errorDetails File-scoped errors from the most recent run.
+ * @property errorDetails Errors from the most recent run, each naming its job: one per file that failed,
+ *   and one per job whose configuration could not be used.
  * @property warnings Distinct user-friendly warning summaries emitted during the most recent run.
  * @property jobs Per-job rollup of the most recent run.
  * @property lastSuccessAt When the most recent successful run of every job finished, carried forward

@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.commands.schedule
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import cz.pizavo.omnisign.cli.statusText
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.service.OsSchedulerService
 import cz.pizavo.omnisign.domain.model.result.label
@@ -74,7 +75,7 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 		if (record.failuresSinceSuccess > 0) {
 			echo("⚠ ${record.failuresSinceSuccess} unsuccessful run(s) since the last success.")
 			record.failureReason?.let { echo("${indent}reason: $it") }
-			record.errorDetails.forEach { echo("$indent- ${it.path}: ${it.message}") }
+			record.errorDetails.forEach { echo("$indent- ${it.statusText()}") }
 		}
 	}
 }

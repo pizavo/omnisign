@@ -460,7 +460,7 @@ class RenewBatchUseCase(
             val errorDetails = result.jobs.flatMap { job ->
                 job.files
                     .filter { it.status == RenewFileStatus.Status.ERROR || it.status == RenewFileStatus.Status.CONFIG_ERROR }
-                    .map { RenewalRunError(path = it.path, message = it.message ?: "unknown error") }
+                    .map { RenewalRunError(it.path, it.message ?: "unknown error", job.name) }
             }
             val warnings = result.jobs.flatMap { it.files }.flatMap { it.warnings }.distinct()
             val jobs = result.jobs.map {

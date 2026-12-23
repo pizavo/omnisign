@@ -35,6 +35,12 @@
 		<item quantity="few">%1$s neúspešné spustenia od posledného úspešného behu.</item>
 		<item quantity="other">%1$s neúspešných spustení od posledného úspešného behu.</item>
 	</plurals>
+	<string name="scheduler_run_error">Úloha %1$s: %2$s</string>
+	<plurals name="scheduler_more_run_errors">
+		<item quantity="one">%1$s ďalšia chyba v poslednom spustení.</item>
+		<item quantity="few">%1$s ďalšie chyby v poslednom spustení.</item>
+		<item quantity="other">%1$s ďalších chýb v poslednom spustení.</item>
+	</plurals>
 	<string name="scheduler_staleness_label">Upozorniť, keď sa obnova zastaví</string>
 	<string name="scheduler_staleness_tooltip">Upozorniť, keď sa obnova po nižšie uvedený počet dní úspešne nedokončila. Kontroluje sa len pri skutočnom spustení naplánovaného behu – takže vypnutý počítač ho sám o sebe nespustí a úspešný beh ho vynuluje.</string>
 	<string name="scheduler_staleness_threshold_label">Upozorniť po (dňoch)</string>

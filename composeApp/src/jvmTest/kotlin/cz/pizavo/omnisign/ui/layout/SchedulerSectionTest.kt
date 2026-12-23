@@ -11,6 +11,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
@@ -39,7 +40,8 @@ import kotlin.time.Instant
  * UI tests for [SchedulerSection]: the log file field marks a path that is not absolute with the reason the
  * settings cannot be saved until it is one, and its example is a path it accepts; a job that stops running while
  * the user is logged out is called out; the marker the first run saves before any run has finished never shows
- * as an interrupted last run; and the last run's outcome and a missing last success read in the language of the UI.
+ * as an interrupted last run; the last run's outcome and a missing last success read in the language of the UI;
+ * and the errors of a failed run name their job, a long list of them cut short.
  */
 @OptIn(ExperimentalTestApi::class)
 class SchedulerSectionTest : FunSpec({
@@ -254,6 +256,81 @@ class SchedulerSectionTest : FunSpec({
 						{ "Posledné spustenie: $it – prerušené (skontrolované 5, obnovené 1, chyby 1)" },
 			),
 		)
+	}
+
+	/**
+	 * Show the section under the UI language [tag] with a last run that failed on [errors], and check that it
+	 * shows each of [shown] and nothing that contains one of [hidden]. The JVM's default locale is restored
+	 * afterwards.
+	 */
+	fun checkErrorsIn(
+		tag: String,
+		errors: List<RenewalRunError>,
+		shown: List<String>,
+		hidden: List<String> = emptyList(),
+	) {
+		val locale = Locale.getDefault()
+		try {
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalAppLocale provides tag) {
+						Column {
+							SchedulerSection(
+								state = GlobalConfigEditState(
+									schedulerInstalled = true,
+									renewalRunRecord = RenewalRunRecord(
+										lastRunAt = Instant.parse("2026-12-17T02:00:00Z"),
+										outcome = RenewalRunOutcome.COMPLETED_WITH_ERRORS,
+										errors = errors.size,
+										errorDetails = errors,
+										failuresSinceSuccess = 1,
+									),
+								),
+								onFieldChange = {},
+							)
+						}
+					}
+				}
+				shown.forEach { onNodeWithText(it).assertExists() }
+				hidden.forEach { onNodeWithText(it, substring = true).assertDoesNotExist() }
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+	}
+
+	test("the errors of a failed run name their job, for a file and for a configuration alike") {
+		val errors = listOf(
+			RenewalRunError(path = "/archive/contract.pdf", message = "tsa down", job = "nightly"),
+			RenewalRunError(path = "", message = "Profile 'archive' does not exist", job = "weekly"),
+			RenewalRunError(path = "/archive/older.pdf", message = "recorded without a job"),
+		)
+		listOf("en" to "Job", "cs" to "Úloha", "sk" to "Úloha").forEach { (tag, job) ->
+			checkErrorsIn(
+				tag,
+				errors,
+				shown = listOf(
+					"$job nightly: /archive/contract.pdf: tsa down",
+					"$job weekly: Profile 'archive' does not exist",
+					"/archive/older.pdf: recorded without a job",
+				),
+			)
+		}
+	}
+
+	test("a failed run's status lists five errors and counts the rest") {
+		val errors = (1..10).map { RenewalRunError(path = "/archive/$it.pdf", message = "tsa down", job = "nightly") }
+		val listed = (1..5).map { "/archive/$it.pdf: tsa down" }
+
+		checkErrorsIn("en", errors.take(5), listed.map { "Job nightly: $it" }, hidden = listOf("more error"))
+		checkErrorsIn(
+			"en",
+			errors.take(6),
+			listed.map { "Job nightly: $it" } + "1 more error in the last run.",
+			hidden = listOf("/archive/6.pdf"),
+		)
+		checkErrorsIn("cs", errors, listOf("5 dalších chyb v posledním spuštění."), hidden = listOf("/archive/6.pdf"))
+		checkErrorsIn("sk", errors, listOf("5 ďalších chýb v poslednom spustení."), hidden = listOf("/archive/6.pdf"))
 	}
 
 	test("the log file's example is a path the field accepts, the one for Windows written with backslashes") {

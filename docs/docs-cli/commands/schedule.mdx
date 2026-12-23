@@ -102,8 +102,13 @@ omnisign schedule status
 Last successful run: 12/08/2026 02:00
 Last run: 13/08/2026 02:00 — completed with errors (checked 42, renewed 3, skipped 38, errors 1)
 ⚠ 1 unsuccessful run(s) since the last success.
-   - /archive/contract.pdf: renewal failed: the timestamp server could not be reached
+   - job 'nightly': /archive/contract.pdf: renewal failed: the timestamp server could not be reached
 ```
+
+After a run that failed, each of its errors is listed with the job it happened in. An error without a
+file is about the job itself, whose configuration could not be used, for example because its profile
+no longer exists: `job 'nightly': Profile 'archive' does not exist`. Errors recorded by CLI 1.23.0 or
+desktop app 1.17.0 and earlier name no job.
 
 On Linux a job whose timer is turned off, say with `systemctl --user disable omnisign-renewal.timer`,
 or whose timer systemd cannot read, shows as not installed, since it never runs. Where systemd cannot

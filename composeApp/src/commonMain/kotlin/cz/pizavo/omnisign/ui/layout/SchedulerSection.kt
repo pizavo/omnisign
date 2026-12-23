@@ -9,6 +9,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.*
@@ -195,6 +196,7 @@ fun SchedulerSection(
 						color = LumoTheme.colors.warning,
 					)
 				}
+				RenewalRunErrors(record.errorDetails)
 			}
 		}
 	}
@@ -396,6 +398,37 @@ internal fun renewalRunOutcomeText(outcome: RenewalRunOutcome): String = stringR
 		RenewalRunOutcome.INTERRUPTED -> Res.string.scheduler_outcome_interrupted
 	}
 )
+
+/** The most errors of the last renewal run the scheduler section lists; the rest it only counts. */
+private const val MAX_LISTED_RUN_ERRORS = 5
+
+/**
+ * The [errors] of the last renewal run, one line each and in the order they came, up to
+ * [MAX_LISTED_RUN_ERRORS], and how many more there were.
+ */
+@Composable
+private fun RenewalRunErrors(errors: List<RenewalRunError>) {
+	val more = errors.size - MAX_LISTED_RUN_ERRORS
+	val lines = errors.take(MAX_LISTED_RUN_ERRORS).map { renewalRunErrorText(it) } +
+			listOfNotNull(
+				if (more > 0) pluralStringResource(Res.plurals.scheduler_more_run_errors, more, more) else null
+			)
+	lines.forEach { line ->
+		Spacer(modifier = Modifier.height(4.dp))
+		Text(text = line, style = LumoTheme.typography.body2, color = LumoTheme.colors.textSecondary)
+	}
+}
+
+/**
+ * How the scheduler section words [error]: the job, the file when the error is about one, and the reason,
+ * which is in English, as the run recorded it. An error recorded by a version that did not keep the job
+ * has none to name.
+ */
+@Composable
+internal fun renewalRunErrorText(error: RenewalRunError): String {
+	val reason = listOfNotNull(error.path.ifEmpty { null }, error.message).joinToString(": ")
+	return error.job?.let { stringResource(Res.string.scheduler_run_error, it, reason) } ?: reason
+}
 
 /**
  * The example shown in the empty scheduler log file field, a path the field accepts on this platform:

@@ -57,7 +57,10 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 			renewed = 2,
 			skipped = 2,
 			errors = 1,
-			errorDetails = listOf(RenewalRunError(path = "/docs/a.pdf", message = "tsa down")),
+			errorDetails = listOf(
+				RenewalRunError(path = "/docs/a.pdf", message = "tsa down", job = "nightly"),
+				RenewalRunError(path = "", message = "Profile 'archive' does not exist", job = "weekly"),
+			),
 			warnings = listOf("weak digest algorithm"),
 			lastSuccessAt = Instant.fromEpochSeconds(1_600_000_000),
 			firstRunAt = Instant.fromEpochSeconds(1_500_000_000),
@@ -89,7 +92,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 			folder.listDirectoryEntries() shouldContainExactlyInAnyOrder listOf(file, firstRunFile)
 		}
 
-	test("a record written before the interrupted-run fields and the first run existed still loads") {
+	test("a record written before the interrupted-run fields, the first run and the errors' jobs existed still loads") {
 		val file = tempdir().resolve("last-renewal.json").toPath()
 		file.writeText(
 			"""
@@ -102,7 +105,7 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 				"errors": 1,
 				"unrecoverable": 0,
 				"unrecoverablePaths": [],
-				"errorDetails": [],
+				"errorDetails": [{ "path": "/docs/a.pdf", "message": "tsa down" }],
 				"warnings": [],
 				"jobs": [],
 				"lastSuccessAt": "2020-09-13T12:26:40Z",
@@ -116,24 +119,29 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		record.outcome shouldBe RenewalRunOutcome.COMPLETED_WITH_ERRORS
 		record.lastSuccessAt shouldBe Instant.fromEpochSeconds(1_600_000_000)
 		record.failuresSinceSuccess shouldBe 1
+		record.errorDetails shouldBe listOf(RenewalRunError(path = "/docs/a.pdf", message = "tsa down", job = null))
 		record.runStartedAt.shouldBeNull()
 		record.consecutiveInterruptions shouldBe 0
 		record.firstRunAt.shouldBeNull()
 	}
 
-	test("a record carrying an unknown field from a newer version still loads") {
+	test("a record carrying unknown fields from a newer version, in an error too, still loads") {
 		val file = tempdir().resolve("last-renewal.json").toPath()
 		file.writeText(
 			"""
 			{
 				"lastRunAt": "2023-11-14T22:13:20Z",
-				"outcome": "SUCCESS",
+				"outcome": "COMPLETED_WITH_ERRORS",
+				"errorDetails": [{ "path": "/docs/a.pdf", "message": "tsa down", "somethingAddedLater": "ignore me" }],
 				"somethingAddedLater": "ignore me"
 			}
 			""".trimIndent()
 		)
 
-		FileRenewalRunRecordStore(file).load().shouldNotBeNull().outcome shouldBe RenewalRunOutcome.SUCCESS
+		val record = FileRenewalRunRecordStore(file).load().shouldNotBeNull()
+
+		record.outcome shouldBe RenewalRunOutcome.COMPLETED_WITH_ERRORS
+		record.errorDetails shouldBe listOf(RenewalRunError(path = "/docs/a.pdf", message = "tsa down"))
 	}
 
 	test("the first run's time outlives a run of an older version, which rewrites the record without it") {

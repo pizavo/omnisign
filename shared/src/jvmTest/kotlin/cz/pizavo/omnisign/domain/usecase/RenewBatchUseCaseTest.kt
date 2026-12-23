@@ -998,6 +998,30 @@ class RenewBatchUseCaseTest : FunSpec({
         saved.captured.lastSuccessAt.shouldBeNull()
     }
 
+    test("the record names the job of each error, of a file and of a configuration alike") {
+        val dir = subDir("errors-name-their-job")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns
+            ArchivingError.renewalCheckFailed(details = "damaged").left()
+        every { runRecordStore.load() } returns null
+        val saved = slot<RenewalRunRecord>()
+        every { runRecordStore.save(capture(saved)) } returns Unit
+
+        useCaseWith(
+            baseConfig.copy(
+                renewalJobs = mapOf(
+                    "nightly" to RenewalJob(name = "nightly", globs = listOf(globDir(dir))),
+                    "orphaned" to RenewalJob(name = "orphaned", globs = listOf(globDir(dir)), profile = "removed"),
+                )
+            )
+        )()
+
+        val errors = saved.captured.errorDetails
+        errors.map { it.job to it.path } shouldContainExactly
+            listOf("nightly" to file.absolutePath, "orphaned" to "")
+        errors.last().message shouldContain "removed"
+    }
+
     test("a job without a profile is a configuration error while the active profile does not exist") {
         val dir = subDir("missing-active-profile")
         File(dir, "doc.pdf").createNewFile()
