@@ -668,7 +668,7 @@ class TrustedSourceRegistry(
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
 	 * (JetBrains Runtime on the desktop) still download; full path validation is
-	 * preserved.
+	 * preserved. It goes through the proxy [DssServiceFactory.applyProxy] gives it.
 	 *
 	 * Used for the retained job's cache-gated loader, and, with expiration forced
 	 * to zero, for the loader a [forceRefreshAll] hard refresh downloads with
@@ -681,6 +681,7 @@ class TrustedSourceRegistry(
 			setDataLoader(
 				CommonsDataLoader().apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
+					DssServiceFactory.applyProxy(this)
 					DssServiceFactory.configureTlTransportTrust(this)
 				}
 			)

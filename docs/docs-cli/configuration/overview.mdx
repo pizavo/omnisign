@@ -250,6 +250,35 @@ to, so to disable `SHA512`, set another one for the timestamp server first, or i
 A profile sets the algorithm for its own timestamp server, and `--timestamp-hash-algorithm` on
 `sign` or `timestamp` sets it for one operation.
 
+## Network proxy {/* #network-proxy */}
+
+OmniSign goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
+Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
+carry. On a network that lets these requests out only through an HTTP proxy, give the CLI the proxy
+as Java system properties in the `JAVA_TOOL_OPTIONS` environment variable, which both the installed
+command and the JAR read:
+
+```bash
+export JAVA_TOOL_OPTIONS="-Dhttp.proxyHost=proxy.example.com -Dhttp.proxyPort=3128 \
+  -Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=3128 -Dhttp.nonProxyHosts=*.intra.example.com"
+```
+
+```powershell
+$env:JAVA_TOOL_OPTIONS = "-Dhttp.proxyHost=proxy.example.com -Dhttp.proxyPort=3128 " +
+  "-Dhttps.proxyHost=proxy.example.com -Dhttps.proxyPort=3128"
+```
+
+`http.proxyHost` and `http.proxyPort` name the proxy of `http://` URLs, as most OCSP responders,
+CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `https://` URLs, as most
+timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
+both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
+addresses are. `-Djava.net.useSystemProxies=true` instead follows the proxy settings of the
+operating system, as the desktop app does, where the properties above are not set.
+
+The JVM prints a line that begins `Picked up JAVA_TOOL_OPTIONS` on stderr each time it starts. The
+CLI does not read the `http_proxy` and `https_proxy` environment variables, and a proxy that asks
+for a username and password refuses requests sent this way.
+
 ## `config export`
 
 Export the global configuration (or the full application configuration), together with the trusted

@@ -266,6 +266,7 @@ fun main(args: Array<String> = emptyArray()) {
 	}
 
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
+	cz.pizavo.omnisign.data.util.followSystemProxySettings()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
 
 	System.setProperty("sun.awt.wmclass", "OmniSign")

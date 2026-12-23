@@ -5,10 +5,13 @@ import eu.europa.esig.dss.service.http.commons.CommonsHttpClientResponseHandler
 import eu.europa.esig.dss.spi.client.http.DataLoader
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import eu.europa.esig.dss.spi.x509.aia.DefaultAIASource
+import org.apache.hc.client5.http.DnsResolver
+import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.classic.methods.HttpGet
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase
 import org.apache.hc.client5.http.config.ConnectionConfig
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient
+import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.io.HttpClientConnectionManager
 import org.apache.hc.core5.http.HttpEntity
@@ -39,6 +42,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Unless [allowPrivateAddresses] is set, a host is reached only on its public addresses (see
  *   [PublicAddressDnsResolver]), which holds for every redirect as well.
  *
+ * A download goes through the proxy the other DSS loaders would take for its URL (see
+ * [DssServiceFactory.applyProxy]). Unless [allowPrivateAddresses] is set, the target of a download
+ * through a proxy must still have a public address, which [PublicTargetRoutePlanner] checks before
+ * the request goes out.
+ *
  * The loader only downloads: [post] is refused.
  *
  * @param timeoutMillis Limit, in milliseconds, on connecting, on each read and on the whole download.
@@ -47,14 +55,17 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   on an internal network can still be found; the server does not, unless its `server.yml` says so.
  * @param maxResponseBytes Largest body accepted. An issuer certificate, or a PKCS#7 bundle of a few,
  *   takes a few kilobytes.
+ * @param resolver Resolves host names before [PublicAddressDnsResolver] filters them, the system's
+ *   resolver unless a test needs one that never asks DNS.
  */
 class AiaDataLoader(
 	timeoutMillis: Int,
 	allowPrivateAddresses: Boolean,
 	maxResponseBytes: Int = MAX_RESPONSE_BYTES,
+	resolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
 ) : DataLoader {
 
-	private val http = BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes)
+	private val http = BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver)
 
 	/**
 	 * Download [url] within the limits described on the class.
@@ -102,14 +113,15 @@ class AiaDataLoader(
 	/**
 	 * The [CommonsDataLoader] that does the downloading for [AiaDataLoader]. It keeps DSS's own HTTP
 	 * client set-up (TLS, request configuration, redirects) and adds the limits: it replaces
-	 * [CommonsDataLoader.get] for single URLs and installs a [PublicAddressDnsResolver] in the
-	 * connection manager when private addresses are not allowed. [CommonsDataLoader.get] for a list
-	 * of URLs ends up in the replaced method for each one.
+	 * [CommonsDataLoader.get] for single URLs and, when private addresses are not allowed, installs a
+	 * [PublicAddressDnsResolver] in the connection manager and a [PublicTargetRoutePlanner] in the
+	 * client. [CommonsDataLoader.get] for a list of URLs ends up in the replaced method for each one.
 	 */
 	private class BoundedHttpLoader(
 		private val timeoutMillis: Int,
 		private val allowPrivateAddresses: Boolean,
 		private val maxResponseBytes: Int,
+		private val resolver: DnsResolver,
 	) : CommonsDataLoader() {
 
 		init {
@@ -117,6 +129,17 @@ class AiaDataLoader(
 			timeoutConnectionRequest = timeoutMillis
 			timeoutResponse = timeoutMillis
 			timeoutSocket = timeoutMillis
+			DssServiceFactory.applyProxy(this)
+		}
+
+		/**
+		 * The client builder [CommonsDataLoader] sets up for [url], with a [PublicTargetRoutePlanner] in
+		 * place of its route planner when private addresses are not allowed.
+		 */
+		override fun getHttpClientBuilder(url: String): HttpClientBuilder {
+			val builder = super.getHttpClientBuilder(url)
+			if (allowPrivateAddresses) return builder
+			return builder.setRoutePlanner(PublicTargetRoutePlanner(resolver = resolver))
 		}
 
 		/**
@@ -181,7 +204,7 @@ class AiaDataLoader(
 						.build()
 				)
 			if (!allowPrivateAddresses) {
-				builder.setDnsResolver(PublicAddressDnsResolver())
+				builder.setDnsResolver(PublicAddressDnsResolver(resolver))
 			}
 			return builder.build()
 		}

@@ -65,6 +65,9 @@ private val logger = KotlinLogging.logger {}
  * Every verifier it builds downloads missing issuer certificates through the same restricted AIA
  * source (see [buildAiaSource]), whose reach [aiaFetchPolicy] sets.
  *
+ * Every data loader it builds, and every one [TrustedSourceRegistry] builds, sends its requests
+ * through the proxy the JVM's proxy selector names (see [applyProxy]).
+ *
  * Managed by Koin so that [credentialStore] is injected once and the registry is
  * shared across all callers.
  *
@@ -92,6 +95,7 @@ class DssServiceFactory(
 		
 		val dataLoader = TimestampDataLoader().apply {
 			applyTimeout(this, tsConfig.timeout)
+			applyProxy(this)
 			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
 				val uri = java.net.URI.create(tsConfig.url)
@@ -268,8 +272,14 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply { applyTimeout(this, config.crl.timeout) }
-		val ocspLoader = OCSPDataLoader().apply { applyTimeout(this, config.ocsp.timeout) }
+		val crlLoader = CommonsDataLoader().apply {
+			applyTimeout(this, config.crl.timeout)
+			applyProxy(this)
+		}
+		val ocspLoader = OCSPDataLoader().apply {
+			applyTimeout(this, config.ocsp.timeout)
+			applyProxy(this)
+		}
 
 		val alert = alertFactory()
 		cv.apply {
@@ -342,8 +352,14 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply { applyTimeout(this, config.crl.timeout) }
-		val ocspLoader = OCSPDataLoader().apply { applyTimeout(this, config.ocsp.timeout) }
+		val crlLoader = CommonsDataLoader().apply {
+			applyTimeout(this, config.crl.timeout)
+			applyProxy(this)
+		}
+		val ocspLoader = OCSPDataLoader().apply {
+			applyTimeout(this, config.ocsp.timeout)
+			applyProxy(this)
+		}
 
 		val alert = alertFactory()
 		cv.apply {
@@ -791,6 +807,23 @@ class DssServiceFactory(
 			loader.timeoutSocket = timeoutMillis
 		}
 		
+		/**
+		 * Have [loader] send each request through the proxy the JVM's default proxy selector names
+		 * for its URL, as Apache HttpClient's `useSystemProperties` does: the one the JVM's
+		 * `http.proxyHost` and `https.proxyHost` properties set, bypassed for the hosts
+		 * `http.nonProxyHosts` lists, or, with `java.net.useSystemProxies` set, the one the operating
+		 * system's settings name (see [cz.pizavo.omnisign.data.util.followSystemProxySettings]).
+		 *
+		 * DSS leaves a loader connecting directly, whatever the JVM is told, unless it is asked.
+		 * Every loader built here and by [TrustedSourceRegistry] is: those of the timestamp server,
+		 * the OCSP and CRL requests, the trusted lists and, through [AiaDataLoader], the issuer
+		 * downloads. The selector's proxies get no credentials, so a proxy that asks for them refuses
+		 * the request.
+		 */
+		internal fun applyProxy(loader: CommonsDataLoader) {
+			loader.isUseSystemProperties = true
+		}
+
 		/**
 		 * Build [tlTransportTrustStore]: load every platform trust anchor under a
 		 * distinct alias, add each bundled root from [TL_TRANSPORT_ROOT_RESOURCES] the

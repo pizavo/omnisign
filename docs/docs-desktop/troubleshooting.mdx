@@ -82,6 +82,23 @@ A useful report includes:
 - The exported log `.zip` — ideally captured with **Debug logging** enabled
   while reproducing the problem.
 
+## Behind a proxy {/* #proxy */}
+
+OmniSign goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
+Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
+carry. It sends these requests through the proxy the operating system is set to use, so on a network
+that lets them out only through a proxy, it reaches them as the web browser does:
+
+- On Windows, it follows the proxy settings of Windows (Settings → Network & internet → Proxy): a
+  setup script, automatic detection, or a proxy set by hand with the addresses that bypass it.
+- On macOS, it follows the proxies of the network settings, a proxy configuration file included.
+- On Linux, it follows the proxy settings of GNOME. The settings of other desktops, and the
+  `http_proxy` and `https_proxy` environment variables, are not followed.
+
+A proxy that asks for a username and password refuses these requests. When timestamps, revocation
+data or trusted lists fail only on such a network, check the proxy the operating system is set to
+use.
+
 ## PKCS#11 tokens not detected
 
 When a smart card or USB token doesn't appear in the signing dialog's certificate dropdown,
