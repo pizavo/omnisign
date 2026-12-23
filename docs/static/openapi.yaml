@@ -1158,9 +1158,9 @@ components:
       description: |
         Session JWT from the `/auth` flow. Required on operational and config endpoints **only when
         the server is started with `auth.enabled: true`**; otherwise those endpoints are open. Health,
-        capabilities, and the `/auth` endpoints (except `/auth/session`) never require it. Endpoints
-        that list both `bearerAuth` and `{}` accept either a valid token or no token, reflecting this
-        conditional gating.
+        capabilities, credits, and the `/auth` endpoints (except `/auth/session`) never require it.
+        Endpoints that list both `bearerAuth` and `{}` accept either a valid token or no token,
+        reflecting this conditional gating.
 
   parameters:
     ProfileQuery:

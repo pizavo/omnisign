@@ -59,7 +59,7 @@ the file's path, or pass a systemd credential named like the variable. The publi
 
 All operations live under `/api/v1`; authentication endpoints under `/auth`. Operations are gated by
 `operations.allowed`, and when `auth.enabled` is `true` every operational route requires a JWT Bearer
-token (`/health`, `/capabilities`, and `/auth/*` stay public).
+token (`/health`, `/capabilities`, `/credits`, and `/auth/*` except `/auth/session` stay public).
 
 | Endpoint                          | Gate        | Description                                              |
 |-----------------------------------|-------------|---------------------------------------------------------|
@@ -71,6 +71,7 @@ token (`/health`, `/capabilities`, and `/auth/*` stay public).
 | `GET /api/v1/config/*`            | auth        | Read-only, sanitized config (global / profiles / resolved / trusted-certificates) plus `config/export` (the config as a ZIP, without server paths) |
 | `GET /api/v1/health`              | public      | Health probe                                            |
 | `GET /api/v1/capabilities`        | public      | Allowed operations, profiles, upload limits             |
+| `GET /api/v1/credits`             | public      | OmniSign's licence and the open-source components       |
 | `/auth/login` · `/auth/redirect/{p}` · `/auth/callback/{p}` · `/auth/exchange` · `/auth/session` · `/auth/refresh` · `/auth/logout` | mixed | SSO login flow and session management |
 
 → [API reference](https://pizavo.github.io/omnisign/server/api/omnisign-server-api) (interactive — request/response schemas and a "Try it" console)

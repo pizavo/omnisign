@@ -6,8 +6,9 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * Root authentication configuration block for the OmniSign server.
  *
  * When `null` (not present in `server.yml`) the server starts without authentication
- * support. When present and [enabled] is `true`, all API routes except `/api/v1/health`
- * and the `/auth/​**` endpoints require a valid JWT session token.
+ * support. When present and [enabled] is `true`, all API routes require a valid JWT session
+ * token, except `/api/v1/health`, `/api/v1/capabilities`, `/api/v1/credits` and the
+ * `/auth/​**` endpoints, of which only `GET /auth/session` requires one.
  * With [enabled] `false` the block is set aside, though still checked at startup: its
  * providers are neither contacted nor offered for sign-in, and no session can be started or
  * renewed.
