@@ -3,25 +3,6 @@ package cz.pizavo.omnisign.domain.model.parameters
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
-import kotlinx.serialization.Serializable
-
-/**
- * Format of a raw DSS validation report.
- */
-@Serializable
-enum class RawReportFormat {
-	/** ETSI EN 319 102-1 detailed report XML as produced by the DSS library. */
-	XML_DETAILED,
-
-	/** DSS simple report XML — a concise summary suitable for human-readable tooling. */
-	XML_SIMPLE,
-
-	/** DSS diagnostic data XML — full low-level cryptographic evidence. */
-	XML_DIAGNOSTIC,
-
-	/** ETSI EN 319 102-1 SVR (signature validation report) as specified in ETSI TS 119 102-2. */
-	XML_ETSI,
-}
 
 /**
  * Parameters for a document validation operation.
@@ -79,6 +60,7 @@ data class ValidationParameters(
 	val rawReportFormats: Set<RawReportFormat> = emptySet(),
 	val language: String? = null,
 ) {
+	/** Structural equality that compares [inputBytes] by content rather than by reference. */
 	override fun equals(other: Any?): Boolean {
 		if (this === other) return true
 		if (other !is ValidationParameters) return false
@@ -93,6 +75,7 @@ data class ValidationParameters(
 			language == other.language
 	}
 
+	/** Hash code consistent with [equals], hashing [inputBytes] by content. */
 	override fun hashCode(): Int {
 		var result = inputBytes.contentHashCode()
 		result = 31 * result + inputName.hashCode()

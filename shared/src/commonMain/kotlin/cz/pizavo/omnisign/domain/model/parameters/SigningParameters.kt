@@ -86,6 +86,7 @@ data class SigningParameters(
 	val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
 	val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
 ) {
+	/** Structural equality that compares [inputBytes] by content rather than by reference. */
 	override fun equals(other: Any?): Boolean {
 		if (this === other) return true
 		if (other !is SigningParameters) return false
@@ -109,6 +110,7 @@ data class SigningParameters(
 			disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms
 	}
 
+	/** Hash code consistent with [equals], hashing [inputBytes] by content. */
 	override fun hashCode(): Int {
 		var result = inputBytes.contentHashCode()
 		result = 31 * result + inputName.hashCode()
