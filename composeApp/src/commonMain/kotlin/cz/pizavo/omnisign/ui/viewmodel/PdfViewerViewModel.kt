@@ -29,15 +29,11 @@ class PdfViewerViewModel : ViewModel() {
     /**
      * Replaces the currently displayed document and resets the page and zoom level.
      *
-     * @param document The newly loaded PDF, or `null` to clear the viewer.
+     * @param document The newly loaded PDF.
      */
-    fun onDocumentLoaded(document: PdfDocumentInfo?) {
+    fun onDocumentLoaded(document: PdfDocumentInfo) {
         _state.update { current ->
-            if (document != null) {
-                current.copy(document = document, currentPage = 0, zoomLevel = DEFAULT_ZOOM)
-            } else {
-                current
-            }
+            current.copy(document = document, currentPage = 0, zoomLevel = DEFAULT_ZOOM)
         }
     }
 
