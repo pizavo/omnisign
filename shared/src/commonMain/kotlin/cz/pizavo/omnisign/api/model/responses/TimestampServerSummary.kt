@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.api.model.responses
 
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import kotlinx.serialization.Serializable
 
 /**
@@ -10,9 +11,11 @@ import kotlinx.serialization.Serializable
  * The raw [TimestampServerConfig.credentialKey] (OS keychain lookup key) and any
  * in-memory password are intentionally omitted. [hasCredentials] indicates whether
  * credentials are configured so the client can reflect this in the UI without
- * exposing the actual secret material.
+ * exposing the actual secret material. Credentials written into the URL itself are
+ * left out of [url].
  *
- * @property url TSA endpoint URL (RFC 3161).
+ * @property url TSA endpoint URL (RFC 3161) as [shownUrl] shows it: with `...` in place of its user
+ *   information and its query, if it has them.
  * @property username HTTP Basic auth username; not considered secret.
  * @property hasCredentials `true` when a credential key that belongs to the server
  *   ([TimestampServerConfig.ownCredentialKey]) or a runtime password is present.
@@ -30,10 +33,11 @@ data class TimestampServerSummary(
 )
 
 /**
- * Map a [TimestampServerConfig] to a [TimestampServerSummary] by stripping sensitive fields.
+ * Map a [TimestampServerConfig] to a [TimestampServerSummary] by stripping sensitive fields and the
+ * credentials its URL may hold.
  */
 fun TimestampServerConfig.toSummary() = TimestampServerSummary(
-	url = url,
+	url = shownUrl(url),
 	username = username,
 	hasCredentials = ownCredentialKey() != null || runtimePassword != null,
 	timeout = timeout,
@@ -46,8 +50,8 @@ fun TimestampServerConfig.toSummary() = TimestampServerSummary(
  *
  * Web clients use this to fold the server-supplied summary into a domain config they
  * never sign with — the timestamp credentials live on the server side and are never
- * sent over the wire, so the round-tripped value can drive read-only UI but is not
- * suitable for issuing TSA requests directly.
+ * sent over the wire, not even in the URL, so the round-tripped value can drive read-only
+ * UI but is not suitable for issuing TSA requests directly.
  */
 fun TimestampServerSummary.toConfig() = TimestampServerConfig(
 	url = url,

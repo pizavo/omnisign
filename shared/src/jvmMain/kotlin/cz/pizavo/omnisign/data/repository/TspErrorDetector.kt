@@ -2,11 +2,14 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
+import cz.pizavo.omnisign.domain.model.text.LEFT_OUT_OF_URL
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import java.io.InterruptedIOException
 import java.net.SocketException
+import java.net.URISyntaxException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
@@ -94,7 +97,7 @@ class TspErrorDetector {
 	 * shape [isTspException] does not recognize, such as an HTTP error status the server answered
 	 * with: a refused login or a missing page.
 	 *
-	 * Either of two things in the cause chain attributes the failure to the timestamp request.
+	 * One of three things in the cause chain attributes the failure to the timestamp request.
 	 *
 	 * - A message names [tsaUrl] between square brackets. DSS's `CommonsDataLoader` reports every
 	 *   request it could not complete as a `DSSExternalResourceException` reading
@@ -104,6 +107,8 @@ class TspErrorDetector {
 	 *   under the timestamp server's address is not the timestamp server.
 	 * - A message carries wording only `eu.europa.esig.dss.service.tsp.OnlineTSPSource` produces,
 	 *   such as the `An error occurred during timestamp request` it wraps an I/O failure in.
+	 * - A [URISyntaxException] is about [tsaUrl], as for one with a `^` in its password: no request
+	 *   can be sent to a URL that is no URI.
 	 *
 	 * A caller that has to tell a failed timestamp request from a revocation failure asks this first,
 	 * because both arrive as a `DSSExternalResourceException`.
@@ -114,7 +119,7 @@ class TspErrorDetector {
 	 * @return `true` when the failure came from the timestamp request.
 	 */
 	fun isTimestampRequestFailure(exception: Throwable, tsaUrl: String?): Boolean =
-		namesTsa(exception, tsaUrl) || isAttributableToTsp(exception)
+		namesTsa(exception, tsaUrl) || isAttributableToTsp(exception) || isNoUri(exception, tsaUrl)
 
 	/**
 	 * Determines whether [exception] means the TSA at [tsaUrl] could not be reached, as opposed to
@@ -156,6 +161,13 @@ class TspErrorDetector {
 		!tsaUrl.isNullOrBlank() && generateSequence(exception) { it.cause }
 			.mapNotNull { it.message }
 			.any { it.contains("[$tsaUrl]", ignoreCase = true) }
+
+	/**
+	 * Whether the [exception] cause chain says that [tsaUrl] is no URI. The white space around it does
+	 * not count, because DSS leaves it out before it reads the URL.
+	 */
+	private fun isNoUri(exception: Throwable, tsaUrl: String?): Boolean =
+		generateSequence(exception) { it.cause }.any { it is URISyntaxException && it.input.trim() == tsaUrl?.trim() }
 
 	/**
 	 * Classify how a timestamp request failed.
@@ -210,8 +222,9 @@ class TspErrorDetector {
 	
 	/**
 	 * The message for a failed timestamp request to the server at [tsaUrl], keyed so that each
-	 * frontend can show it in its own language. It names the server by its URL and the failures the
-	 * server named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
+	 * frontend can show it in its own language. It names the server by its URL, as [shownUrl] shows it,
+	 * because the server sends the message to its clients, and the failures the timestamp server
+	 * named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
 	 * (e.g., the TSA returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
 	 *
 	 * A refusal that names `badAlg` gets the remedy along: the server does not support
@@ -225,27 +238,54 @@ class TspErrorDetector {
 	 * @return The keyed message, which each frontend renders in its own language.
 	 */
 	fun userMessage(exception: Throwable, tsaUrl: String, hashAlgorithm: HashAlgorithm? = null): LocalizableText.Keyed {
+		val server = shownUrl(tsaUrl)
 		if (isServerUnreachable(exception, tsaUrl)) {
-			return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, tsaUrl)
+			return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, server)
 		}
 
 		if (isMalformedResponse(exception)) {
-			return LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, tsaUrl)
+			return LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, server)
 		}
 
 		val reason = parsePkiFailureReason(exception)
-			?: return LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, tsaUrl)
+			?: return LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, server)
 		return when {
 			hashAlgorithm == null || !rejectsHashAlgorithm(exception) ->
-				LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, tsaUrl, reason)
+				LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, server, reason)
 
 			hashAlgorithm == HashAlgorithm.SHA256 ->
-				LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, tsaUrl, reason)
+				LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, server, reason)
 
-			else -> LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, tsaUrl, reason, hashAlgorithm.name)
+			else -> LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, server, reason, hashAlgorithm.name)
 		}
 	}
-	
+
+	/**
+	 * The message of [exception], which stopped an operation that may ask the server at [tsaUrl] for a
+	 * timestamp, with that URL as [shownUrl] shows it wherever the message names it, as DSS's data
+	 * loader does for every request it could not complete. It goes with the error as its details, which
+	 * the server sends to its clients in development mode.
+	 *
+	 * Where [shownUrl] cannot tell what in the URL is secret and shows its scheme alone, the message ends
+	 * with it: the reason DSS writes after the URL may name the host the request went to, which is then a
+	 * part of the user information.
+	 *
+	 * @param exception The caught exception, whether the timestamp request failed or something else.
+	 * @param tsaUrl The URL of the configured timestamp server, or `null` when there is none.
+	 * @return The message, or `null` when the exception carries none.
+	 */
+	fun details(exception: Throwable, tsaUrl: String?): String? {
+		val url = tsaUrl?.trim().orEmpty()
+		val shown = shownUrl(url)
+		val message = exception.message
+		return when {
+			message == null || shown == url -> message
+			shown.substringAfter("://") == LEFT_OUT_OF_URL && message.contains(url, ignoreCase = true) ->
+				message.take(message.indexOf(url, ignoreCase = true)) + shown
+			else -> message.replace(url, shown, ignoreCase = true)
+		}
+	}
+
 	/**
 	 * Whether the first PKIFailureInfo code in the [exception]'s cause chain names `badAlg`: the
 	 * server does not support the hash algorithm the request digested with.

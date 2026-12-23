@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedSourceId
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
@@ -533,11 +534,15 @@ class TrustedSourceRegistry(
 	private fun customListId(config: CustomTrustedListConfig): TrustedSourceId =
 		TrustedSourceId.CustomList(config.source, config.signingCertPath)
 
-	/** Acquire the retained entry for a custom trusted list by its identity. */
+	/**
+	 * Acquire the retained entry for a custom trusted list by its identity. A list without a name is
+	 * called by its source as [shownUrl] shows it, because the name ends in warnings that the server
+	 * sends to its clients.
+	 */
 	private fun acquireCustom(config: CustomTrustedListConfig): RetainedTl =
 		acquire(
 			customListId(config),
-			displayName = config.name.ifBlank { config.source },
+			displayName = config.name.ifBlank { shownUrl(config.source) },
 			signingCertPath = config.signingCertPath,
 		) { source, onlineLoader, signingCertificate ->
 			newJob(source, onlineLoader, countingExecutor).apply {

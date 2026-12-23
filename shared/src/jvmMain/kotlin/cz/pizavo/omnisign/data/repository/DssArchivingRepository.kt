@@ -184,29 +184,30 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			val url = tsaUrl
+			val details = tspErrorDetector.details(e, url)
 			if (url != null &&
 				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
 			) {
 				return ArchivingError.TimestampFailed(
 					tspErrorDetector.userMessage(e, url, tsaHashAlgorithm),
-					details = e.message,
+					details = details,
 					cause = e,
 					kind = tspErrorDetector.classify(e, url),
 				).left()
 			}
 			
 			if (documentInputErrorDetector.isEncrypted(e)) {
-				return ArchivingError.pdfEncrypted(details = e.message, cause = e).left()
+				return ArchivingError.pdfEncrypted(details = details, cause = e).left()
 			}
 
 			if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
-				return ArchivingError.timestampTooLarge(details = e.message, cause = e).left()
+				return ArchivingError.timestampTooLarge(details = details, cause = e).left()
 			}
 
 			if (revocationErrorDetector.isRevocationException(e)) {
-				ArchivingError.revocationInfoFailed(details = e.message, cause = e).left()
+				ArchivingError.revocationInfoFailed(details = details, cause = e).left()
 			} else {
-				ArchivingError.extensionFailed(details = e.message, cause = e).left()
+				ArchivingError.extensionFailed(details = details, cause = e).left()
 			}
 		} catch (e: Error) {
 			ArchivingError.extensionFailed(details = loggedDetailsOf(e), cause = e).left()

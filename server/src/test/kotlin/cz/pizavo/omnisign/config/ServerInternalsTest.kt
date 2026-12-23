@@ -26,8 +26,8 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies that [withoutServerInternals] leaves out the PKCS#11 libraries and every path on the
- * server's file system, in the global settings and in each profile, and the proxy of the server's
- * online requests, and keeps everything else.
+ * server's file system, in the global settings and in each profile, the proxy of the server's
+ * online requests, and the credentials a URL may hold, and keeps everything else.
  */
 class ServerInternalsTest : FunSpec({
 
@@ -220,6 +220,46 @@ class ServerInternalsTest : FunSpec({
 				),
 			),
 		)
+	}
+
+	listOf(
+		"https://user:secret@tl.example.org/shared.xml",
+		"https://secret@tl.example.org/shared.xml",
+		"HTTPS://tl.example.org/shared.xml?token=secret",
+		"https://user:se/cret@tl.example.org/shared.xml",
+		"https://AAAA/ZZZZ==@tl.example.org/shared.xml",
+		"https://user:/ZZZZ@tl.example.org/shared.xml",
+		"https://user:12?34@tl.example.org/shared.xml",
+	).forEach { source ->
+		test("the list downloaded from $source is left out with every list of its name") {
+			val keyed = ValidationConfig(customTrustedLists = listOf(sharedWeb.copy(source = source), webList))
+			val plain = ValidationConfig(customTrustedLists = listOf(sharedWeb, webList))
+
+			shouldLeaveOutShared(
+				AppConfig(
+					global = GlobalConfig(validation = keyed),
+					profiles = mapOf("replacing" to ProfileConfig(name = "replacing", validation = plain)),
+				),
+			)
+			shouldLeaveOutShared(
+				AppConfig(
+					global = GlobalConfig(validation = plain),
+					profiles = mapOf("keyed" to ProfileConfig(name = "keyed", validation = keyed)),
+				),
+			)
+		}
+	}
+
+	test("a timestamp server stays without the credentials in its URL, in the global settings and a profile") {
+		val keyed = timestampServer.copy(url = "https://seal:secret@tsa.example.org/tsr?key=secret")
+		val withoutCredentials = AppConfig(
+			global = GlobalConfig(timestampServer = keyed),
+			profiles = mapOf("archive" to ProfileConfig(name = "archive", timestampServer = keyed)),
+		).withoutServerInternals()
+
+		val shown = timestampServer.copy(url = "https://...@tsa.example.org/tsr?...")
+		withoutCredentials.global.timestampServer shouldBe shown
+		withoutCredentials.profiles.getValue("archive").timestampServer shouldBe shown
 	}
 
 	test("a list that a later list of the same name read from a file replaced in one profile is left out too") {

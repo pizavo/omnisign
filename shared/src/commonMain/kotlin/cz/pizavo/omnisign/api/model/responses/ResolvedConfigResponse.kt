@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
  * Sanitized API representation of [ResolvedConfig] for a given profile selection.
  *
  * The timestamp server is replaced with [TimestampServerSummary] to strip credential material.
- * [validation] names the server's files without their directories (see [withServerFileNames]).
+ * [validation] names the server's files without their directories and shows the URLs of trusted lists
+ * without credentials (see [withServerFileNames]).
  * [resolvedProfileName] is `null` when no profile was supplied and global defaults apply.
  *
  * @property resolvedProfileName Name of the profile that was applied, or `null` for global defaults.
@@ -23,7 +24,8 @@ import kotlinx.serialization.Serializable
  * @property timestampServer Sanitized effective TSA configuration, or `null`.
  * @property ocsp Effective OCSP configuration.
  * @property crl Effective CRL configuration.
- * @property validation Effective validation configuration, its files named without their directories.
+ * @property validation Effective validation configuration, its files named without their directories
+ *   and its URLs shown without credentials.
  * @property disabledHashAlgorithms Union of all disabled hash algorithms across resolved layers.
  * @property disabledEncryptionAlgorithms Union of all disabled encryption algorithms across resolved layers.
  */

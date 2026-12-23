@@ -71,9 +71,15 @@ or to seed a desktop installation with the same settings.
 The archive leaves out what only makes sense on the server: its PKCS#11 libraries, the proxy its
 online requests go through, and every path on its file system. A custom validation policy keeps its
 type but loses its file, so a desktop app that imports the archive validates under it only once you
-choose the policy file in its Settings. Trusted lists read from a file on the server, or verified
-against a certificate in one, are left out whole, and so is every list of the same name, so that no
-profile trusts a list it did not trust on the server; the trusted certificates are all there.
+choose the policy file in its Settings. Trusted lists read from a file on the server, verified against
+a certificate in one, or downloaded from a URL that may hold credentials are left out whole, and so is
+every list of the same name, so that no profile trusts a list it did not trust on the server; the
+trusted certificates are all there.
+
+`...` in the URL of a trusted list or a timestamp server stands for a part that may hold credentials,
+which the server keeps to itself: a user name and password, the query after the `?`, or, in
+`https://...`, all that follows. A timestamp server is exported with such a URL, so complete it in the
+desktop app's Settings after the import; whoever runs the server knows the missing part.
 
 The desktop app names this panel **Import & Export** and offers an **Import** beside the export. The
 web app has none: an import would replace the configuration, and the server's configuration is

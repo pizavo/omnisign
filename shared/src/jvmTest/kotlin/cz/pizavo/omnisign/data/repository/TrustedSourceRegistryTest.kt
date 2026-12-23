@@ -248,6 +248,26 @@ class TrustedSourceRegistryTest : FunSpec({
 		cv.trustedCertSources.numberOfCertificates shouldBe 1
 	}
 
+	test("a list without a name is called by its URL in the warning, without the credentials in it") {
+		val missing = File(certDir, "missing.cer").path
+		val unnamed = CustomTrustedListConfig(
+			name = " ",
+			source = "https://user:secret@tl.omnisign.test/tl.xml?token=secret",
+			signingCertPath = missing,
+		)
+
+		TrustedSourceRegistry().composeInto(
+			CommonCertificateVerifier(),
+			configWith(ValidationConfig(useEuLotl = false, customTrustedLists = listOf(unnamed))),
+		) shouldBe listOf(
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_SIGNING_CERTIFICATE_UNREADABLE,
+				"https://...@tl.omnisign.test/tl.xml?...",
+				missing,
+			),
+		)
+	}
+
 	test("a signing certificate file that holds no certificate cannot be read either") {
 		val notACertificate = File(certDir, "not-a-certificate.cer").apply { writeText("not a certificate") }.path
 

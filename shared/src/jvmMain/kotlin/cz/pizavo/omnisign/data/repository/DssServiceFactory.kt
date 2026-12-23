@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownInReport
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -1167,10 +1168,13 @@ class DssServiceFactory(
 		
 		/**
 		 * Extract a short, human-readable host label from a trusted list [url].
-		 * Falls back to the raw URL if parsing fails.
+		 * The host is read from the URL as [shownUrl] shows it, which is the label itself if no host can
+		 * be read from it, because the label ends in warnings that the server sends to its clients.
 		 */
-		private fun extractTlHost(url: String): String =
-			runCatching { java.net.URI(url).host ?: url }.getOrDefault(url)
+		private fun extractTlHost(url: String): String {
+			val shown = shownUrl(url)
+			return runCatching { java.net.URI(shown).host }.getOrNull() ?: shown
+		}
 		
 		private const val HTTPS_PORT = 443
 		private const val HTTP_PORT = 80

@@ -20,7 +20,9 @@ import org.koin.ktor.ext.inject
  * All six endpoints expose only what the Wasm frontend needs, without credentials and without
  * the server's internals: none names the PKCS#11 libraries it loads, the proxy of its online
  * requests or a directory on its file system. A file the settings refer to, such as a custom
- * validation policy, is named without its directory, and the export leaves it out. The endpoints
+ * validation policy, is named without its directory, and the export leaves it out. A URL is shown
+ * without its user information and its query, which may hold credentials, as
+ * [shownUrl][cz.pizavo.omnisign.domain.model.text.shownUrl] describes. The endpoints
  * are grouped under the operational
  * `authenticate` block in [configureRouting][cz.pizavo.omnisign.plugins.configureRouting], so when
  * [AuthConfig.enabled][cz.pizavo.omnisign.config.AuthConfig.enabled] is `true` a valid JWT is required.
@@ -45,10 +47,11 @@ import org.koin.ktor.ext.inject
  *   a web client can download the server's configuration and import it into a desktop app. The
  *   configuration in it leaves out the server's internals, as
  *   [withoutServerInternals][cz.pizavo.omnisign.config.withoutServerInternals] describes: the
- *   PKCS#11 libraries, the validation policy file, the trusted lists read from a file or verified
- *   against a certificate in one, and the trusted certificates given by their paths, which the
- *   archive carries from the trust store instead. It contains no secrets either: the TSA password
- *   is `@Transient` (never serialized) and server-level secrets live outside this `AppConfig`.
+ *   PKCS#11 libraries, the validation policy file, the trusted lists read from a file, verified
+ *   against a certificate in one or downloaded from a URL that may hold credentials, and the trusted
+ *   certificates given by their paths, which the archive carries from the trust store instead. It
+ *   contains no secrets either: the TSA password is `@Transient` (never serialized), the TSA's URL is
+ *   shown as above, and server-level secrets live outside this `AppConfig`.
  */
 fun Route.configRoutes() {
 	val configRepository by inject<ConfigRepository>()
