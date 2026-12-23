@@ -6,9 +6,11 @@ import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.error.ValidationError
@@ -22,6 +24,8 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
 import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.model.InMemoryDocument
@@ -40,12 +44,14 @@ import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import eu.europa.esig.dss.validation.reports.Reports
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -105,6 +111,9 @@ import java.util.Properties
  *
  * A date DSS does not give, such as the validity of a signing certificate the signature does not carry,
  * is unknown in the report rather than a made-up date.
+ *
+ * A signature made with a disabled hash or encryption algorithm says so in a warning, whichever algorithm
+ * it is and whatever policy the document is validated under.
  */
 class DssValidationRepositoryTest : FunSpec({
 
@@ -253,7 +262,8 @@ class DssValidationRepositoryTest : FunSpec({
 
 	// ── Report language ──────────────────────────────────────────────────────
 
-	fun signedPdf(): ByteArray {
+	/** A PDF signed with the committed test signer's RSA key, padded as [encryption] says. */
+	fun signedPdf(encryption: DssEncryptionAlgorithm = DssEncryptionAlgorithm.RSA): ByteArray {
 		val p12 = DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")?.readBytes()
 			?: error("Missing test fixture /e2e/signer.test.p12")
 		return Pkcs12SignatureToken(p12, KeyStore.PasswordProtection("test1234".toCharArray())).use { token ->
@@ -262,12 +272,13 @@ class DssValidationRepositoryTest : FunSpec({
 				signatureLevel = DssSignatureLevel.PAdES_BASELINE_B
 				signingCertificate = key.certificate
 				certificateChain = key.certificateChain.toList()
+				encryptionAlgorithm = encryption
 			}
 			val service = PAdESService(CommonCertificateVerifier(true)).apply {
 				setPdfObjFactory(PdfBoxNativeObjectFactory())
 			}
 			val document = InMemoryDocument(unsignedPdf("to-sign.pdf").readBytes())
-			val signature = token.sign(service.getDataToSign(document, parameters), parameters.digestAlgorithm, key)
+			val signature = token.sign(service.getDataToSign(document, parameters), parameters.signatureAlgorithm, key)
 			service.signDocument(document, parameters, signature).openStream().use { it.readBytes() }
 		}
 	}
@@ -627,6 +638,66 @@ class DssValidationRepositoryTest : FunSpec({
 		trustSourcesOf = { emptyList() },
 		trustedByList = { false },
 	)
+
+	test("a disabled hash algorithm is warned of on a signature that uses it, whichever algorithm it is") {
+		val reports = dssReports(signedPdf())
+		val inDiagnosticData = reports.diagnosticDataJaxb.signatures.single().basicSignature
+
+		for (hash in HashAlgorithm.entries) {
+			inDiagnosticData.digestAlgoUsedToSignThisToken = DigestAlgorithm.forName(hash.dssName)
+			val signature = converted(reports).signatures.single()
+			val warning =
+				LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, signature.hashAlgorithm.shouldNotBeNull())
+			val others = HashAlgorithm.entries.toSet() - hash
+
+			withClue(hash) {
+				offlineRepository.annotateDisabledAlgorithms(signature, setOf(hash), emptySet()).warnings shouldBe
+					signature.warnings + warning
+				offlineRepository.annotateDisabledAlgorithms(signature, others, emptySet()) shouldBe signature
+			}
+		}
+	}
+
+	test("a disabled encryption algorithm is warned of on a signature that uses it, whichever algorithm it is") {
+		val reports = dssReports(signedPdf())
+		val inDiagnosticData = reports.diagnosticDataJaxb.signatures.single().basicSignature
+
+		for (encryption in EncryptionAlgorithm.entries) {
+			inDiagnosticData.encryptionAlgoUsedToSignThisToken = encryption.toDss()
+			val signature = converted(reports).signatures.single()
+			val warning =
+				LocalizableText.of(
+					MessageKey.VALIDATION_ENCRYPTION_DISABLED,
+					signature.encryptionAlgorithm.shouldNotBeNull(),
+				)
+			val others = EncryptionAlgorithm.entries.toSet() - encryption
+
+			withClue(encryption) {
+				offlineRepository.annotateDisabledAlgorithms(signature, emptySet(), setOf(encryption)).warnings shouldBe
+					signature.warnings + warning
+				offlineRepository.annotateDisabledAlgorithms(signature, emptySet(), others) shouldBe signature
+			}
+		}
+	}
+
+	test("an RSASSA-PSS signature is warned of when that algorithm is disabled, under a custom policy too") {
+		val signed = signedPdf(DssEncryptionAlgorithm.RSASSA_PSS)
+		val policy = renamedDefaultPolicy("Policy without RSASSA-PSS")
+
+		suspend fun warningsWith(disabled: Set<EncryptionAlgorithm>): List<LocalizableText> =
+			offlineRepository.validateDocument(
+				ValidationParameters(
+					inputBytes = signed,
+					inputName = "signed.pdf",
+					resolvedConfig = policyConfig(ValidationPolicyType.CUSTOM_FILE, policy.path)
+						.copy(disabledEncryptionAlgorithms = disabled),
+				)
+			).shouldBeRight().signatures.single().warnings
+
+		val warning = LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, "RSASSA_PSS")
+		warningsWith(setOf(EncryptionAlgorithm.RSA_SSA_PSS)) shouldContain warning
+		warningsWith(setOf(EncryptionAlgorithm.RSA)) shouldNotContain warning
+	}
 
 	test("a signature's time that DSS does not give is unknown, not a made-up date") {
 		val reports = dssReports(signedPdf())

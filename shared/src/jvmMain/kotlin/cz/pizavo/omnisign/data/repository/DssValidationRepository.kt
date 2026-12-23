@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
@@ -34,6 +35,7 @@ import eu.europa.esig.dss.detailedreport.DetailedReport
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.Indication
 import eu.europa.esig.dss.enumerations.SignatureQualification
 import eu.europa.esig.dss.enumerations.SubIndication
@@ -729,8 +731,13 @@ class DssValidationRepository(
 	 * This serves as a safety net on top of the DSS policy patching performed in
 	 * [AdESPolicy.load]: even when a custom policy file is loaded (which may not
 	 * reflect the disabled sets), the user always sees an explicit warning.
+	 *
+	 * [SignatureValidationResult.hashAlgorithm] and [SignatureValidationResult.encryptionAlgorithm]
+	 * hold the names of DSS's enum constants, such as `SHA3_256` and `RSASSA_PSS`, which are not
+	 * always spelled as the `dssName` of the domain enums, so each disabled algorithm is compared
+	 * by the constant DSS maps it to.
 	 */
-	private fun annotateDisabledAlgorithms(
+	internal fun annotateDisabledAlgorithms(
 		sig: SignatureValidationResult,
 		disabledHash: Set<HashAlgorithm>,
 		disabledEncryption: Set<EncryptionAlgorithm>,
@@ -738,19 +745,13 @@ class DssValidationRepository(
 		val extra = mutableListOf<LocalizableText>()
 
 		val sigHashName = sig.hashAlgorithm
-		if (sigHashName != null) {
-			val matched = disabledHash.find { it.dssName.equals(sigHashName, ignoreCase = true) }
-			if (matched != null) {
-				extra += LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, sigHashName)
-			}
+		if (sigHashName != null && disabledHash.any { DigestAlgorithm.forName(it.dssName).name == sigHashName }) {
+			extra += LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, sigHashName)
 		}
 
 		val sigEncName = sig.encryptionAlgorithm
-		if (sigEncName != null) {
-			val matched = disabledEncryption.find { it.dssName.equals(sigEncName, ignoreCase = true) }
-			if (matched != null) {
-				extra += LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, sigEncName)
-			}
+		if (sigEncName != null && disabledEncryption.any { it.toDss().name == sigEncName }) {
+			extra += LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, sigEncName)
 		}
 		
 		return if (extra.isEmpty()) sig
