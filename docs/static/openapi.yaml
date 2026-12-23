@@ -71,7 +71,9 @@ tags:
   - name: System
     description: Always-public health, capability and third-party credit probes.
   - name: Authentication
-    description: OIDC login, session, refresh, and logout.
+    description: >-
+      OIDC login, session, refresh, and logout. Answers that can carry a token or a hand-off code are
+      sent with `Cache-Control: no-store`, and so are the errors in their place.
 
 paths:
   /api/v1/health:

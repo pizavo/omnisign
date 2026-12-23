@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.plugins.NoStore
 import cz.pizavo.omnisign.plugins.loginReturnFilter
 import cz.pizavo.omnisign.plugins.refuseReturnTo
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -130,6 +131,8 @@ private val logger = KotlinLogging.logger {}
  * `/auth/login`, `/auth/refresh` and `/auth/exchange` answer `503 AUTH_NOT_CONFIGURED` before
  * reading the request, which leaves a refresh token or hand-off code sent to them unspent.
  *
+ * Every answer of these routes, errors included, is sent with `Cache-Control: no-store` (see [NoStore]).
+ *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none.
  * @param secureCookies Whether the refresh cookie is marked `Secure`; `true` whenever the
@@ -145,6 +148,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
     val handoffCodeStore by inject<HandoffCodeStore>()
 
     route("/auth") {
+        install(NoStore)
+
         get("/login") {
             if (config == null || !config.enabled || config.providers.isEmpty()) {
                 call.respond(
@@ -487,13 +492,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 fun Route.logoutRoute(secureCookies: Boolean = false) {
     val refreshTokenStore by inject<RefreshTokenStore>()
 
-    post("/auth/logout") {
-        val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-        if (request != null && request.refreshToken.isNotBlank()) {
-            refreshTokenStore.deleteLogin(request.refreshToken)
+    route("/auth/logout") {
+        install(NoStore)
+
+        post {
+            val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
+            if (request != null && request.refreshToken.isNotBlank()) {
+                refreshTokenStore.deleteLogin(request.refreshToken)
+            }
+            call.response.clearRefreshCookie(secureCookies)
+            call.respond(HttpStatusCode.NoContent)
         }
-        call.response.clearRefreshCookie(secureCookies)
-        call.respond(HttpStatusCode.NoContent)
     }
 }
 

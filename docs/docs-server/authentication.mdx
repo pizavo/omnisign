@@ -229,6 +229,9 @@ completes the login as for any other provider. A user who hides their address si
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.
 
+All these answers, errors included, carry `Cache-Control: no-store`, so neither a browser nor a proxy
+keeps a copy of a token or a hand-off code.
+
 Set **`OMNISIGN_EXTERNAL_URL`** to your public base URL so the OAuth2 redirect URIs are built
 correctly behind a proxy. The redirect URI you register at the IdP is
 `<OMNISIGN_EXTERNAL_URL>/auth/callback/<provider-name>`; without the variable the URL is derived from
