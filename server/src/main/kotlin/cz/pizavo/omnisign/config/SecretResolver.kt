@@ -31,7 +31,9 @@ private val logger = KotlinLogging.logger {}
  *   — required when `auth.enabled: true`, otherwise `null`. Sourced from
  *   `OMNISIGN_JWT_SECRET`.
  * @property tlsKeystorePassword Password protecting the TLS keystore — required when
- *   `tls:` is configured, otherwise `null`. Sourced from `OMNISIGN_TLS_KEYSTORE_PASSWORD`.
+ *   `tls:` is configured and the server terminates TLS itself, otherwise `null`: behind a
+ *   reverse proxy (`proxy.enabled: true`) the server never opens the keystore. Sourced from
+ *   `OMNISIGN_TLS_KEYSTORE_PASSWORD`.
  * @property tlsPrivateKeyPassword Password for the TLS private-key entry — falls back to
  *   [tlsKeystorePassword] when its dedicated env var is not set, matching the previous
  *   `TlsConfig.privateKeyPassword = keystorePassword` default. Sourced from
@@ -65,9 +67,11 @@ data class ServerSecrets(
 		 *
 		 * Rules:
 		 * - `OMNISIGN_JWT_SECRET` — required when `auth.enabled: true`.
-		 * - `OMNISIGN_TLS_KEYSTORE_PASSWORD` — required when `tls:` is configured.
+		 * - `OMNISIGN_TLS_KEYSTORE_PASSWORD` — required when `tls:` is configured, unless
+		 *   `proxy.enabled: true` leaves the block's keystore unused.
 		 * - `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD` — optional; falls back to the keystore
-		 *   password when absent (matching the previous YAML-side default).
+		 *   password when absent (matching the previous YAML-side default). Like that password,
+		 *   not read behind a proxy.
 		 * - `OMNISIGN_SIGNING_KEYSTORE_PASSWORD` — required when
 		 *   `operations.signingKeystorePath` is set and SIGN is enabled.
 		 * - `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` — required for every configured OIDC
@@ -98,7 +102,7 @@ data class ServerSecrets(
 			environment: (String) -> String? = System::getenv,
 		): ServerSecrets {
 			val authEnabled = serverConfig.auth?.enabled == true
-			val tlsConfigured = serverConfig.tls != null
+			val terminatesTls = serverConfig.tls != null && serverConfig.proxy?.enabled != true
 			val oidcProviders = serverConfig.auth?.takeIf { it.enabled }?.providers
 				?.filterIsInstance<OidcProviderConfig>()
 				?: emptyList()
@@ -130,11 +134,11 @@ data class ServerSecrets(
 
 			val jwtSecret = if (authEnabled) required(JWT_SECRET_ENV, "auth.enabled is true") else null
 
-			val tlsKeystorePassword = if (tlsConfigured) {
+			val tlsKeystorePassword = if (terminatesTls) {
 				required(TLS_KEYSTORE_PASSWORD_ENV, "tls: block is configured")
 			} else null
 
-			val tlsPrivateKeyPassword = if (tlsConfigured) {
+			val tlsPrivateKeyPassword = if (terminatesTls) {
 				optional(TLS_PRIVATE_KEY_PASSWORD_ENV) ?: tlsKeystorePassword
 			} else null
 

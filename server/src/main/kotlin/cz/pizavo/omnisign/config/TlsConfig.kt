@@ -12,7 +12,8 @@ package cz.pizavo.omnisign.config
  * The keystore and private-key passwords are deliberately NOT fields on this class.
  * They are resolved at server startup from the environment variables
  * `OMNISIGN_TLS_KEYSTORE_PASSWORD` and `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD`
- * (the second optional, falling back to the first). See [ServerSecrets] for the
+ * (the second optional, falling back to the first), and only when the server opens the
+ * connector: in reverse-proxy mode neither is read. See [ServerSecrets] for the
  * rationale — YAML-stored secrets cross filesystem boundaries that env vars do not,
  * and the shipped `"changeit"` placeholder is a well-known copy-paste trap.
  *

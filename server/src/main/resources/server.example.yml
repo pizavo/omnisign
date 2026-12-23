@@ -366,7 +366,8 @@ operations:
 # tokens, OIDC callback parameters, and refresh tokens to any on-path observer.
 #
 # Passwords are env-var ONLY (YAML attempts to set them fail startup with a targeted
-# error). Required when `tls:` is configured:
+# error). Required when `tls:` is configured, but not read with `proxy.enabled: true`, which
+# leaves the block unused:
 #   OMNISIGN_TLS_KEYSTORE_PASSWORD       — keystore password (required)
 #   OMNISIGN_TLS_PRIVATE_KEY_PASSWORD    — private-key password (optional; falls back to
 #                                          OMNISIGN_TLS_KEYSTORE_PASSWORD when unset)

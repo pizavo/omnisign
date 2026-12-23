@@ -254,6 +254,32 @@ class SecretResolverTest : FunSpec({
         secrets.tlsPrivateKeyPassword?.value shouldBe "key-password"
     }
 
+    test("requires the TLS keystore password while the server terminates TLS itself") {
+        val proxyOff = tlsConfigured.copy(proxy = ProxyConfig(enabled = false))
+
+        listOf(tlsConfigured, proxyOff).forEach { config ->
+            shouldThrow<IllegalStateException> { resolve(config) }.message shouldContain
+                "OMNISIGN_TLS_KEYSTORE_PASSWORD is required (tls: block is configured)"
+        }
+    }
+
+    test("neither requires nor reads a TLS password behind a proxy, which opens no TLS connector") {
+        val behindProxy = tlsConfigured.copy(proxy = ProxyConfig(enabled = true, trusted = listOf("127.0.0.1")))
+        val missing = directory.resolve("missing").toString()
+
+        listOf(
+            resolve(behindProxy),
+            resolve(
+                behindProxy,
+                "OMNISIGN_TLS_KEYSTORE_PASSWORD_FILE" to missing,
+                "OMNISIGN_TLS_PRIVATE_KEY_PASSWORD_FILE" to missing,
+            ),
+        ).forEach { secrets ->
+            secrets.tlsKeystorePassword.shouldBeNull()
+            secrets.tlsPrivateKeyPassword.shouldBeNull()
+        }
+    }
+
     test("requires the proxy password while the outbound proxy names a username, from its file as well") {
         val proxied = ServerConfig(
             outboundProxy = OutboundProxyConfig(host = "proxy.example", port = 3128, username = "alice"),
