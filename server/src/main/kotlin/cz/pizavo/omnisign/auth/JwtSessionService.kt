@@ -86,13 +86,18 @@ class JwtSessionService(
      *
      * Returns `null` when no signing secret is configured (auth disabled), making this
      * service safe to wire into the bearer authenticator unconditionally — any Bearer
-     * token that arrives in an auth-disabled deployment fails verification and the
-     * caller sees a 401.
+     * token that arrives in an auth-disabled deployment fails verification and its
+     * sender counts as not signed in.
+     *
+     * Anyone can send a token, and java-jwt answers some malformed ones, such as one whose header is
+     * the JSON value `null`, with an exception other than its own [JWTVerificationException]. Any
+     * exception therefore means that the token is not valid.
      *
      * @param token Raw JWT string from the `Authorization: Bearer` header.
      * @return The decoded [AuthenticatedPrincipal], or `null` if the token is invalid,
      *   expired, tampered with, or auth is disabled (no secret configured).
      */
+    @Suppress("TooGenericExceptionCaught")
     fun verify(token: String): AuthenticatedPrincipal? {
         val alg = algorithm ?: return null
         return try {
@@ -112,7 +117,7 @@ class JwtSessionService(
                 providerName = decoded.getClaim(CLAIM_PROVIDER).asString(),
                 authTime = Instant.fromEpochSeconds(authTimeSeconds),
             )
-        } catch (ex: JWTVerificationException) {
+        } catch (ex: Exception) {
             logger.debug { "JWT verification failed: ${ex.message}" }
             null
         }

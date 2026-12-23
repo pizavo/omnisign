@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.config.JwtAlgorithmType
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -77,6 +78,18 @@ class JwtSessionServiceTest : FunSpec({
 
     test("verify returns null for a completely invalid string") {
         service.verify("not.a.jwt").shouldBeNull()
+    }
+
+    test("verify returns null for a token whose header or payload is no JSON object") {
+        val (header, payload, signature) = service.issue(principal).split('.')
+
+        listOf("null", "[]", "1", "\"text\"", "{}", "").forEach { json ->
+            val part = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(json.encodeToByteArray())
+            withClue(json) {
+                service.verify("$part.$payload.$signature").shouldBeNull()
+                service.verify("$header.$part.$signature").shouldBeNull()
+            }
+        }
     }
 
     test("verify returns null for an expired token") {

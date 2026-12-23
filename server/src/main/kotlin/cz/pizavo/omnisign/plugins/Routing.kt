@@ -15,7 +15,10 @@ import io.ktor.server.routing.*
  * (sign, validate, timestamp, certificates, config) are wrapped in an
  * `authenticate(jwt-api)` block that requires a valid JWT Bearer token.
  * The system routes (health, capabilities, credits) and the `/auth/\**` routes stay reachable
- * without a token regardless, except `GET /auth/session`, which always requires one.
+ * without a token regardless, except `GET /auth/session`, which always requires one. The system
+ * routes sit outside every `authenticate` block, an optional one included, because that would still
+ * answer `401` to a header the server cannot use, such as an expired token or the `Basic`
+ * credentials of a proxy in front.
  *
  * When [rateLimitConfig] is non-null (i.e. [configureRateLimiting] has been installed),
  * auth routes are wrapped in [AUTH_RATE_LIMIT_NAME], and the sign-out route ([logoutRoute]) and
@@ -36,9 +39,7 @@ fun Application.configureRouting(
 ) {
 	val rateLimitEnabled = rateLimitConfig != null
 	routing {
-		authenticate(JwtSessionService.AUTH_NAME_JWT, optional = true) {
-			systemRoutes()
-		}
+		systemRoutes()
 
 		rateLimitedIf(AUTH_RATE_LIMIT_NAME, rateLimitEnabled) {
 			authRoutes(authConfig, secureCookies)

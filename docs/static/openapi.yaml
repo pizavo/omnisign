@@ -98,7 +98,8 @@ paths:
       description: |
         Describes enabled operations, available profiles, and upload limits. Always public, but
         when auth is enabled the `profiles` list is empty for unauthenticated callers to avoid
-        leaking internal profile names.
+        leaking internal profile names. A token the server cannot use, such as an expired one,
+        counts as none and is not refused.
       operationId: getCapabilities
       security:
         - bearerAuth: []

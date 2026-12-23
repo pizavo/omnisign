@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.TlsConfig
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.withClue
@@ -36,10 +37,12 @@ import io.ktor.http.*
 import io.ktor.server.testing.*
 import kotlinx.serialization.json.Json
 import kotlin.io.path.writeText
+import kotlin.time.Clock
 
 /**
  * Integration tests for [systemRoutes]: health check, capabilities, security headers,
- * and correlation-ID propagation. With direct TLS, plain HTTP is answered only for the health check,
+ * and correlation-ID propagation. The routes answer whatever `Authorization` header they are sent, and
+ * one the server cannot use counts as none. With direct TLS, plain HTTP is answered only for the health check,
  * every other request, a CORS preflight included, being redirected to HTTPS, and
  * `Strict-Transport-Security` goes only on responses over TLS; behind a reverse proxy neither applies.
  */
@@ -245,6 +248,88 @@ class SystemRoutesTest : FunSpec({
             response.status shouldBe HttpStatusCode.OK
             val body = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
             body.profiles shouldContainExactlyInAnyOrder listOf("fast", "strict")
+        }
+    }
+
+    /** A token of [authConfig]'s sessions that expires [expirySeconds] from now, signed with [secret]. */
+    fun sessionToken(expirySeconds: Long = 3600, secret: Sensitive<String> = jwtSecret): String =
+        JwtSessionService(authConfig.session.copy(tokenExpirySeconds = expirySeconds), secret).issue(
+            AuthenticatedPrincipal(
+                userId = "u1",
+                email = "user@example.com",
+                displayName = null,
+                providerName = "test",
+                authTime = Clock.System.now(),
+            ),
+        )
+
+    val foreignSecret = "another-secret-padded-to-at-least-64-bytes-for-hs512-to-accept-it!!!!".sensitive()
+    val unusableHeaders = listOf(
+        "Basic dXNlcjpwYXNzd29yZA==",
+        "Bearer not-a-jwt",
+        "Bearer bnVsbA.e30.c2ln",
+        "Bearer ${sessionToken(expirySeconds = -60)}",
+        "Bearer ${sessionToken(secret = foreignSecret)}",
+        "Bearer",
+        "Bearer ",
+        "Digest username=",
+        ", ,",
+    )
+
+    test("the public routes answer whatever Authorization header they are sent, with auth on and off") {
+        for (auth in listOf(authConfig, null)) {
+            testApplication {
+                application {
+                    module(
+                        ServerConfig(
+                            listen = ListenConfig(host = "127.0.0.1"),
+                            auth = auth,
+                            operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                            cors = CorsConfig(allowedOrigins = listOf("*")),
+                            signingConfigFile = signingConfig.toString(),
+                        ),
+                        if (auth == null) authSecrets.copy(jwtSecret = null) else authSecrets,
+                    )
+                }
+                for (header in unusableHeaders) {
+                    withClue("Authorization: $header, auth ${if (auth == null) "off" else "on"}") {
+                        for (path in listOf(HEALTH_PATH, "/api/v1/credits", "/api/v1/capabilities")) {
+                            val response = client.get(path) { header(HttpHeaders.Authorization, header) }
+                            withClue(path) { response.status shouldBe HttpStatusCode.OK }
+                        }
+                        val response = client.get("/api/v1/capabilities") { header(HttpHeaders.Authorization, header) }
+                        val capabilities = json.decodeFromString<CapabilitiesResponse>(response.bodyAsText())
+                        capabilities.authEnabled shouldBe (auth != null)
+                        capabilities.profiles shouldContainExactlyInAnyOrder
+                            if (auth == null) listOf("fast", "strict") else emptyList()
+                    }
+                }
+            }
+        }
+    }
+
+    test("GET /api/v1/capabilities takes a valid token whichever way the scheme is written") {
+        testApplication {
+            application {
+                module(
+                    ServerConfig(
+                        listen = ListenConfig(host = "127.0.0.1"),
+                        auth = authConfig,
+                        operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+                        cors = CorsConfig(allowedOrigins = listOf("*")),
+                        signingConfigFile = signingConfig.toString(),
+                    ),
+                    authSecrets,
+                )
+            }
+            val token = sessionToken()
+            for (header in listOf("Bearer $token", "bearer $token", "Bearer  $token ")) {
+                val response = client.get("/api/v1/capabilities") { header(HttpHeaders.Authorization, header) }
+                withClue(header.substringBefore(' ')) {
+                    json.decodeFromString<CapabilitiesResponse>(response.bodyAsText()).profiles
+                        .shouldContainExactlyInAnyOrder("fast", "strict")
+                }
+            }
         }
     }
 
