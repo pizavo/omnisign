@@ -139,7 +139,8 @@ suspend fun RoutingCall.requireOperation(
  * Check that [profileName] names a profile of [appConfig] and, if not, respond with
  * `404 Not Found` and an [ApiError] with code `PROFILE_NOT_FOUND`, as
  * `GET /api/v1/config/resolved` does, so that an operation never runs on the global defaults in
- * place of a profile the caller asked for.
+ * place of a profile the caller asked for, and a mistyped name never reads as a profile without
+ * trusted certificates.
  *
  * @param profileName The profile the request names, or `null` when it names none.
  * @param appConfig The server's configuration, whose profiles the name is looked up in.

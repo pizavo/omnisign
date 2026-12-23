@@ -35,7 +35,8 @@ import org.koin.ktor.ext.inject
  * - `GET /api/v1/config/trusted-certificates?profile={name}` — returns the directly-trusted
  *   certificates the server validates with in the requested scope (the named profile scope, or the
  *   global scope when `profile` is omitted), as a list of
- *   [TrustedCertificateResponse][cz.pizavo.omnisign.api.model.responses.TrustedCertificateResponse].
+ *   [TrustedCertificateResponse][cz.pizavo.omnisign.api.model.responses.TrustedCertificateResponse],
+ *   or `404` for a profile the configuration does not have.
  *   Lets the web client display trust from the server's store, which it has no local copy of.
  * - `GET /api/v1/config/export` — streams the configuration archive (global settings, every
  *   profile, and their trusted certificates) as a ZIP in the layout of the desktop Backup export, so
@@ -107,6 +108,8 @@ fun Route.configRoutes() {
 
 	get("/api/v1/config/trusted-certificates") {
 		val profileName = call.request.queryParameters["profile"]
+		if (!call.requireKnownProfile(profileName, configRepository.getCurrentConfig())) return@get
+
 		trustStore.list(TrustScope.of(profileName)).fold(
 			ifLeft = { error -> throw OperationException(error) },
 			ifRight = { certificates -> call.respond(certificates.map { it.toResponse() }) },
