@@ -90,7 +90,7 @@ the desktop app's styled one; the browser's own context menu never opens over th
 | EU LOTL emblems and off-LOTL alert            |     ✅      |                                                     |
 | Export validation report (TXT, JSON, XML)     |     ✅      | Downloads through the browser                      |
 | Add a certificate to trusted from the report  |     ❌      | The server's trust store is read-only              |
-| Sign PDFs (PAdES B-B / B-T / B-LT / B-LTA)          |     ✅      | With the server's certificate; requires `SIGN`     |
+| Sign PDFs (PAdES B-B / B-LT / B-LTA)          |     ✅      | With the server's certificate; requires `SIGN`, and `TIMESTAMP` above B-B. B-T is what remains when the revocation data for B-LT or B-LTA cannot be obtained |
 | Timestamp / extend signatures                 |     ✅      | Requires `TIMESTAMP`                               |
 | PKCS#11 hardware tokens, PIN entry            |     ❌      | The browser holds no keys                          |
 | PKCS#12 file upload                           |     ❌      | Client key material is not accepted                |

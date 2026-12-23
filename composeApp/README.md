@@ -13,7 +13,7 @@ its HTTP API behind an OIDC sign-in.
 |--------------------------------------------------|:-------------:|:--------------:|
 | Open and view PDF documents                      |       ✅       |       ✅        |
 | Page navigation and zoom                         |       ✅       |       ✅        |
-| Sign PDFs (PAdES B/B-T/B-LT/B-LTA)               |       ✅       | via server ¹  |
+| Sign PDFs (PAdES B/B-LT/B-LTA; B-T as fallback)  |       ✅       | via server ¹  |
 | Validate signed PDFs (PAdES B–LTA)               |       ✅       | via server ¹  |
 | Extend signatures (timestamp / archival)         |       ✅       | via server ¹  |
 | Export validation report (TXT/JSON/XML)          |       ✅       |       ✅        |
