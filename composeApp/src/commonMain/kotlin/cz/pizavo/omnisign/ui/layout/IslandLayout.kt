@@ -70,7 +70,9 @@ import org.koin.mp.KoinPlatform
  * provides decides how long they live.
  *
  * The profiles panel reloads whenever the settings dialog closes, so a profile being edited shows
- * the global signature level as Settings or an imported configuration left it.
+ * the global signature level as Settings or an imported configuration left it. The Signature panel
+ * then finds out again which trusted lists a validation has to wait for, and it does so too when a
+ * profile is saved or removed and when another one is selected.
  *
  * Links opened in the shell and its dialogs go through a [FailureReportingUriHandler] around the
  * [LocalUriHandler] the caller provides, so a link the platform cannot open is named in a toast
@@ -204,6 +206,9 @@ fun IslandLayout(
 	LaunchedEffect(showSettingsDialog) {
 		renewalStatusViewModel?.refresh()
 		if (!showSettingsDialog) profileViewModel?.refresh()
+	}
+	LaunchedEffect(showSettingsDialog, profileState.activeProfile, profileState.profiles) {
+		if (!showSettingsDialog) signatureViewModel?.refreshRequiredSources()
 	}
 	var initialSettingsCategory by remember { mutableStateOf<SettingsCategory?>(null) }
 	var settingsLanguageBaseline by remember { mutableStateOf(languageTag) }

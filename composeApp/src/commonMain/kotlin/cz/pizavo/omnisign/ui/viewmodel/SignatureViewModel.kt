@@ -67,11 +67,15 @@ class SignatureViewModel(
     val state: StateFlow<SignaturePanelState> = _state.asStateFlow()
 
     /**
-     * Trusted-source ids the active configuration needs, kept current so
-     * [validationBlocked] only reacts to refreshes that would actually contend
-     * with a validation of the current selection.
+     * Trusted-source ids the active configuration needed when it was last read, by
+     * [refreshRequiredSources] or [loadSignatures], so that [validationBlocked] only
+     * reacts to refreshes that would actually contend with a validation of the
+     * current selection.
      */
     private val _requiredIds = MutableStateFlow<Set<TrustedSourceId>>(emptySet())
+
+    /** The read of the configuration [refreshRequiredSources] last started, which its next call cancels. */
+    private var requiredIdsJob: Job? = null
 
     /**
      * `true` while a refresh of a trusted source this configuration depends on is
@@ -94,7 +98,18 @@ class SignatureViewModel(
         trustedListRefreshPort?.trustedListLoadProgress ?: MutableStateFlow(TrustedListLoadProgress())
 
     init {
-        viewModelScope.launch { resolveRequiredIds() }
+        refreshRequiredSources()
+    }
+
+    /**
+     * Read again which trusted sources the active configuration needs, so that [validationBlocked]
+     * waits for those of the settings and the profile as they are now. To be called whenever either
+     * may have changed. No-op when no refresh port is available (web), where nothing is waited for.
+     */
+    fun refreshRequiredSources() {
+        if (trustedListRefreshPort == null) return
+        requiredIdsJob?.cancel()
+        requiredIdsJob = viewModelScope.launch { resolveRequiredIds() }
     }
 
     /**
