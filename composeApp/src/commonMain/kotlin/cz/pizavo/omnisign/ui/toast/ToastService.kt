@@ -2,12 +2,12 @@ package cz.pizavo.omnisign.ui.toast
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
 /**
@@ -24,8 +24,9 @@ import kotlinx.coroutines.launch
  * the hand-off so there's no re-animation, no flicker, no duration reset.
  *
  * The slot is single — a newer [show] supersedes any in-flight toast.  Auto-dismiss after
- * [ToastDuration.toMillis] uses an id check (see [ActiveToast.id]) so a displaced toast's
- * pending dismiss coroutine doesn't accidentally clear the new one.
+ * [ToastDuration.toMillis] clears the slot only while the toast it was launched for still holds it
+ * (see [ActiveToast]), so a displaced toast's pending dismiss coroutine doesn't accidentally clear
+ * the new one.
  *
  * Constructed once in `IslandLayout` with `remember { ToastService() }` and provided to the
  * composition via the `LocalToastService` CompositionLocal.  ViewModels that need to emit
@@ -66,30 +67,24 @@ class ToastService(
 	 */
 	val openDialogCount: StateFlow<Int> = _openDialogCount.asStateFlow()
 
-	private var dismissJob: Job? = null
-	private var nextId: Long = 0L
-
 	/**
 	 * Publish [message] as the new active toast, replacing any in-flight one.
 	 *
-	 * Cancels the pending auto-dismiss for the previous toast (so it can't retroactively
-	 * clear the newer one), increments the id counter, sets [active] to the new
-	 * [ActiveToast], and — when [ToastMessage.duration] is bounded — launches a fresh
-	 * auto-dismiss coroutine guarded by an id check.
+	 * Sets [active] to a new [ActiveToast] and — when [ToastMessage.duration] is bounded — launches
+	 * an auto-dismiss coroutine for it.  The previous toast's coroutine is left to run out: once its
+	 * toast is displaced, it finds another one in the slot and changes nothing.
 	 *
-	 * Safe to call from any thread / coroutine context; [MutableStateFlow] handles the
-	 * atomic update.  The dismiss coroutine runs on the injected [scope].
+	 * Safe to call from any thread / coroutine context: the slot is the only state shared between
+	 * calls, and the dismiss coroutine, which runs on the injected [scope], compares and clears it
+	 * in one atomic step, so it never clears a toast shown meanwhile.
 	 */
 	fun show(message: ToastMessage) {
-		dismissJob?.cancel()
-		val id = ++nextId
-		_active.value = ActiveToast(message = message, id = id)
+		val toast = ActiveToast(message)
+		_active.value = toast
 		val timeoutMs = message.duration.toMillis() ?: return
-		dismissJob = scope.launch {
+		scope.launch {
 			delay(timeoutMs)
-			if (_active.value?.id == id) {
-				_active.value = null
-			}
+			_active.compareAndSet(toast, null)
 		}
 	}
 
@@ -98,13 +93,12 @@ class ToastService(
 	 *
 	 * Wired to action-button clicks on every [ToastHost] in the composition — whichever host
 	 * the user actually clicked (the visible one, in the topmost window) routes through here,
-	 * after which all hosts observe `_active.value == null` and animate out simultaneously.
+	 * after which all hosts observe `_active.value == null` and animate out simultaneously.  The
+	 * toast is taken out of the slot in one atomic step before its action runs, so a toast that the
+	 * action, or another thread, shows meanwhile stays.
 	 */
 	fun performAction() {
-		val current = _active.value ?: return
-		dismissJob?.cancel()
-		_active.value = null
-		current.message.onAction?.invoke()
+		_active.getAndUpdate { null }?.message?.onAction?.invoke()
 	}
 
 	/**
@@ -114,7 +108,6 @@ class ToastService(
 	 * navigated away to a state where the message would be confusing).
 	 */
 	fun dismiss() {
-		dismissJob?.cancel()
 		_active.value = null
 	}
 
