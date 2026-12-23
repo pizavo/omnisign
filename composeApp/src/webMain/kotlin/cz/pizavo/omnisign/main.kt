@@ -98,7 +98,7 @@ fun main() {
         applyWebLocale(loadUiPreferences().languageTag)
 
         val koin = KoinPlatform.getKoin()
-        val capabilities = runCatching { koin.get<CapabilitiesRepository>().get() }.getOrNull()
+        val capabilities = koin.get<CapabilitiesRepository>().get().getOrNull()
         val webAuthApi = signInApi(capabilities) { koin.get<WebAuthApi>() }
         val sessionState = koin.get<WebSessionState>()
         val session = if (webAuthApi != null) establishSession(webAuthApi) else SessionOutcome(authenticated = true)

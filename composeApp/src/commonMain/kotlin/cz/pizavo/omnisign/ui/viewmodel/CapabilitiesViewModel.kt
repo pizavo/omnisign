@@ -48,7 +48,7 @@ class CapabilitiesViewModel(
         } else {
             viewModelScope.launch {
                 withContext(ioDispatcher) {
-                    runCatching { repository.get() }.onSuccess { response ->
+                    repository.get().onRight { response ->
                         val allowed = response.allowedOperations.mapTo(mutableSetOf()) { it.uppercase() }
                         _capabilities.value = ServerCapabilities(
                             canValidate = OPERATION_VALIDATE in allowed,

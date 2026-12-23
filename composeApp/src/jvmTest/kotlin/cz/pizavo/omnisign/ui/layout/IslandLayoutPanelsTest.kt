@@ -116,7 +116,7 @@ class IslandLayoutPanelsTest : FunSpec({
 			profiles = emptyList(),
 			maxFileSize = 1_024,
 			authEnabled = false,
-		)
+		).right()
 		startKoin { modules(module { single<CapabilitiesRepository> { capabilitiesRepository } }) }
 	}
 

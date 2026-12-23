@@ -1,11 +1,14 @@
 package cz.pizavo.omnisign.data.remote
 
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.legal.ThirdPartyComponent
 import cz.pizavo.omnisign.testing.mockApiClient
-import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.core.spec.style.FunSpec
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
@@ -18,7 +21,8 @@ import kotlinx.serialization.json.Json
 /**
  * Verifies [RemoteServerCreditsRepository] fetches the connected server's third-party credits from
  * the documented route and hands back the deserialized response, including the licence and source
- * fields that carry the deployment's offer of source.
+ * fields that carry the deployment's offer of source, and that a server that does not answer with
+ * them is an error to read rather than an exception.
  */
 class RemoteServerCreditsRepositoryTest : FunSpec({
 
@@ -51,7 +55,7 @@ class RemoteServerCreditsRepositoryTest : FunSpec({
 			},
 		)
 
-		val credits = repository.get()
+		val credits = repository.get().shouldBeRight()
 
 		method shouldBe HttpMethod.Get
 		url shouldContain "api/v1/credits"
@@ -62,19 +66,19 @@ class RemoteServerCreditsRepositoryTest : FunSpec({
 		credits.poweredBy shouldBe "OmniSign"
 	}
 
-	test("propagates a 404 so an older server degrades rather than showing a wrong list") {
+	test("reports a 404 as an error, so an older server degrades rather than showing a wrong list") {
 		val repository = RemoteServerCreditsRepository(
 			mockApiClient { respond(content = "not found", status = HttpStatusCode.NotFound) },
 		)
 
-		shouldThrowAny { repository.get() }
+		repository.get().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
 	}
 
-	test("propagates a server failure because the contract has no error channel") {
+	test("reports a server failure as an error") {
 		val repository = RemoteServerCreditsRepository(
 			mockApiClient { respond(content = "nope", status = HttpStatusCode.InternalServerError) },
 		)
 
-		shouldThrowAny { repository.get() }
+		repository.get().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
 	}
 })

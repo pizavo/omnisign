@@ -76,7 +76,7 @@ fun serverErrorText(code: String?, profileName: String? = null, maxFileSize: Lon
  * @param code The server's error code, as [serverErrorCode] reads it.
  */
 suspend fun CapabilitiesRepository.uploadLimitFor(code: String?): Long? =
-    if (code in UPLOAD_TOO_LARGE_CODES) Either.catch { get().maxFileSize }.getOrNull() else null
+    if (code in UPLOAD_TOO_LARGE_CODES) get().getOrNull()?.maxFileSize else null
 
 /**
  * Like `Either.mapLeft`, but [transform] may suspend — needed because turning a failed request into a

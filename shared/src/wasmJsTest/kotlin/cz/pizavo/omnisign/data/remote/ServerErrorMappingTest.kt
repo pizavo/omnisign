@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.data.remote
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
@@ -92,14 +94,14 @@ class ServerErrorMappingTest : FunSpec({
 	test("uploadLimitFor reads the server's capabilities for an upload larger than it accepts, and for nothing else") {
 		var reads = 0
 		val capabilities = object : CapabilitiesRepository {
-			override suspend fun get(): CapabilitiesResponse {
+			override suspend fun get(): OperationResult<CapabilitiesResponse> {
 				reads++
 				return CapabilitiesResponse(
 					allowedOperations = listOf("VALIDATE"),
 					profiles = emptyList(),
 					maxFileSize = 50L shl 20,
 					authEnabled = false,
-				)
+				).right()
 			}
 		}
 
@@ -112,7 +114,8 @@ class ServerErrorMappingTest : FunSpec({
 
 	test("uploadLimitFor leaves the limit unknown when the server's capabilities cannot be read") {
 		val capabilities = object : CapabilitiesRepository {
-			override suspend fun get(): CapabilitiesResponse = error("the server cannot be reached")
+			override suspend fun get(): OperationResult<CapabilitiesResponse> =
+				ConfigurationError.loadFromServerFailed().left()
 		}
 
 		capabilities.uploadLimitFor("FILE_TOO_LARGE").shouldBeNull()
