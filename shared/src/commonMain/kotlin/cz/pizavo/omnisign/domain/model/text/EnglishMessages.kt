@@ -450,6 +450,9 @@ internal object EnglishMessages {
 		MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED ->
 			"Could not use %1\$s (%2\$s): the signature could not be verified, so none of the " +
 				"certificates listed there is trusted."
+		MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE ->
+			"Could not use %1\$s (%2\$s): the content could not be read as a trusted list, so none of the " +
+				"certificates listed there is trusted."
 		MessageKey.VALIDATION_SIGNATURE_POLICY_UNTRUSTED ->
 			"Signature distrusted by policy: its trust anchor is trusted for timestamping only, " +
 				"not for signing"

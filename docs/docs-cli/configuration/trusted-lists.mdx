@@ -28,7 +28,8 @@ With `--signing-cert`, the list supplies trust only while its signature verifies
 certificate. A list that is unsigned, signed with another key or changed after it was signed is not
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
-refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
+refreshed. The same goes, with or without `--signing-cert`, for a list whose content cannot be read as
+a trusted list. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
 stderr that it will not be verified, and, for an `http://` source, that the list arrives
 unencrypted, so anyone on the network path can change the certificates it lists. An `http://`
 source with `--signing-cert` gets no such warning: a list changed on the way no longer verifies and
@@ -114,8 +115,9 @@ commands still use the copy in the cache:
 ```
 
 A list whose signing certificate cannot be read is reported the same way, after a warning that names
-the file, and so is a list whose signature could not be verified, after a warning that names its
-address. The command also exits with status 1, saying why, when the refresh cannot run at all.
+the file, and so is a list whose signature could not be verified, or whose content could not be read
+as a trusted list, after a warning that names its address. The command also exits with status 1,
+saying why, when the refresh cannot run at all.
 
 A member-state list the EU LOTL points to is not reported that way. When the command refreshes the
 EU LOTL but cannot download some of the lists it points to, it names each by its host in a warning

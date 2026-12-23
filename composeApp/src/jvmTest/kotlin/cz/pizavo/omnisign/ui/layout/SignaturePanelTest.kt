@@ -40,7 +40,8 @@ import kotlin.time.Instant
  * while a failure stays a failure; how it shows a configuration that cannot be used, as a configuration error; and
  * that the dates of a revocation check name their month in the UI language, as the panel's other dates do; that a date
  * the validation could not find reads as unknown in English, Czech and Slovak; and that the overall results agree in
- * gender in Czech and Slovak. A notice about the whole report shows in the UI language, above everything but the badge.
+ * gender in Czech and Slovak. A notice about the whole report shows in the UI language, above everything but the badge,
+ * and so does a warning about trusted lists, with their number in the form the language asks for.
  */
 @OptIn(ExperimentalTestApi::class)
 class SignaturePanelTest : FunSpec({
@@ -154,6 +155,36 @@ class SignaturePanelTest : FunSpec({
 					val document = onNodeWithText("contract.pdf", substring = true).fetchSemanticsNode().boundsInRoot
 
 					(badge.bottom <= shown.top && shown.bottom <= document.top) shouldBe true
+				}
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
+	}
+
+	test("trusted lists whose content could not be read are counted and named in the UI language") {
+		val hosts = "lists.example.org, tl.example.com"
+		val warning =
+			LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE, "2 trusted lists", hosts)
+		val expected = mapOf(
+			"en" to "Could not use 2 trusted lists ($hosts): the content could not be read as a trusted list",
+			"cs" to "Nelze použít 2 důvěryhodné seznamy ($hosts): obsah se nepodařilo přečíst jako důvěryhodný seznam",
+			"sk" to
+				"Nemožno použiť 2 dôveryhodné zoznamy ($hosts): obsah sa nepodarilo prečítať ako dôveryhodný zoznam",
+		)
+		val locale = Locale.getDefault()
+		try {
+			for ((tag, beginning) in expected) {
+				runComposeUiTest {
+					setContent {
+						CompositionLocalProvider(LocalAppLocale provides tag) {
+							SignaturePanel(
+								SignaturePanelState.Loaded(report.copy(tlWarnings = listOf(warning))),
+								onLoadSignatures = {},
+							)
+						}
+					}
+					onAllNodesWithText(beginning, substring = true).assertCountEquals(1)
 				}
 			}
 		} finally {

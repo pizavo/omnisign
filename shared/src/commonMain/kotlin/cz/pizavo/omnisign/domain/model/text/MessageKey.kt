@@ -590,6 +590,12 @@ enum class MessageKey {
 	/** Trusted-list loading: one or more trusted lists were not used because their signature could not be verified (arg: count phrase; arg: their hosts). */
 	WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
 
+	/**
+	 * Trusted-list loading: one or more trusted lists were not used because their content could not be read as
+	 * a trusted list (arg: count phrase; arg: their hosts).
+	 */
+	WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+
 	/** Validation: a signature's trust anchor is trusted for timestamping only, not for signing. */
 	VALIDATION_SIGNATURE_POLICY_UNTRUSTED,
 
