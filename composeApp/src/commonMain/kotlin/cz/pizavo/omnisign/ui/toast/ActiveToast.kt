@@ -11,7 +11,9 @@ package cz.pizavo.omnisign.ui.toast
  *
  * Not a data class intentionally: two consecutive [ToastService.show] calls with the same
  * [ToastMessage] still produce different envelopes, so [kotlinx.coroutines.flow.StateFlow]
- * (which conflates equal values) re-emits and live [ToastHost]s correctly re-animate.
+ * (which conflates equal values) re-emits and the toast stays for its own full duration.  Live
+ * [ToastHost]s stay visible meanwhile: they swap the new content in place, without an exit or a
+ * second enter animation, so a repeat of the same message looks like the first one staying longer.
  *
  * @property message The user-facing payload.
  */
