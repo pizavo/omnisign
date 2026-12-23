@@ -16,7 +16,12 @@
 	<string name="scheduler_no_jobs_hint">No renewal jobs configured — the scheduler will be uninstalled on save.</string>
 	<string name="scheduler_no_auto_detect_hint">Could not auto-detect the executable path. Please specify it manually to enable scheduler installation.</string>
 	<string name="scheduler_last_success">Last successful run: %1$s</string>
+	<string name="scheduler_last_success_never">never</string>
 	<string name="scheduler_last_run">Last run: %1$s — %2$s (checked %3$s, renewed %4$s, errors %5$s)</string>
+	<string name="scheduler_outcome_success">success</string>
+	<string name="scheduler_outcome_completed_with_errors">completed with errors</string>
+	<string name="scheduler_outcome_failed">failed</string>
+	<string name="scheduler_outcome_interrupted">interrupted</string>
 	<string name="scheduler_no_run_finished">Last run: none has finished yet</string>
 	<string name="scheduler_run_in_progress">A renewal run has been in progress since %1$s.</string>
 	<string name="scheduler_run_interrupted">The run started %1$s never finished — it was interrupted, most likely by a restart or a shutdown.</string>
@@ -27,6 +32,11 @@
 	<plurals name="scheduler_failures_since_success">
 		<item quantity="one">%1$s unsuccessful run since the last success.</item>
 		<item quantity="other">%1$s unsuccessful runs since the last success.</item>
+	</plurals>
+	<string name="scheduler_run_error">Job %1$s: %2$s</string>
+	<plurals name="scheduler_more_run_errors">
+		<item quantity="one">%1$s more error in the last run.</item>
+		<item quantity="other">%1$s more errors in the last run.</item>
 	</plurals>
 	<string name="scheduler_staleness_label">Warn when renewal stalls</string>
 	<string name="scheduler_staleness_tooltip">Notify when renewal hasn't succeeded for the number of days below. Only checked when a scheduled run executes — so a computer that was simply powered off doesn't trigger it on its own, and a successful run clears it.</string>

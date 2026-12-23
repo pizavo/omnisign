@@ -17,7 +17,10 @@ import kotlin.time.Instant
  * @property outcome Outcome of the most recent run.
  * @property checked Files inspected in the most recent run.
  * @property renewed Files re-timestamped in the most recent run.
- * @property skipped Files whose timestamps were still valid in the most recent run.
+ * @property skipped Files the most recent run left alone without an error: those nothing was due for
+ *   yet, those without a signature to renew, and those that need a step their job is configured not to
+ *   perform. The record does not tell the three apart, so a run that skipped every file does not mean
+ *   that every file is protected.
  * @property errors Files that failed in the most recent run.
  * @property unrecoverable Files whose preservation deadline had already passed in the most recent
  *   run. Recorded apart from [errors] so they neither mark the run unsuccessful nor hold back
@@ -31,7 +34,8 @@ import kotlin.time.Instant
  *   can tell a newly terminal document from one it has already reported, and notify only about the
  *   former: a condition nobody can act on must be raised once, not every day for as long as the file
  *   sits in the job's globs.
- * @property errorDetails File-scoped errors from the most recent run.
+ * @property errorDetails Errors from the most recent run, each naming its job: one per file that failed,
+ *   and one per job whose configuration could not be used.
  * @property warnings Distinct user-friendly warning summaries emitted during the most recent run.
  * @property jobs Per-job rollup of the most recent run.
  * @property lastSuccessAt When the most recent successful run of every job finished, carried forward
@@ -53,16 +57,17 @@ import kotlin.time.Instant
  *   every job resets it).
  * @property runStartedAt When the run currently in flight began, or `null` when no run is under way.
  *   Written before the batch starts and cleared by the record it writes when it finishes, so a value
- *   that survives means that run never finished. This is the only way an interrupted run can be
+ *   that survives means that run never finished. A run that could not take the lock carries it on, as
+ *   it belongs to another run. This is the only way an interrupted run can be
  *   noticed at all, since a killed process cannot report its own death and every other failure channel
  *   — this record, the OS notification, the job log — is produced only after the batch returns.
  *   Telling "still running" from "died" additionally needs
  *   [cz.pizavo.omnisign.domain.port.RenewalActivityProbe].
  * @property consecutiveInterruptions How many runs in a row have been killed before finishing, reset
- *   by any run that completes. Counted apart from [failuresSinceSuccess], which a completed run that
- *   merely failed also increments: a machine shutting down mid-batch every night is a different
- *   problem from a document that keeps erroring, and only the first is invisible to every other
- *   channel.
+ *   by any run that completes and left as it was by one that could not take the lock. Counted apart
+ *   from [failuresSinceSuccess], which a completed run that merely failed also increments: a machine
+ *   shutting down mid-batch every night is a different problem from a document that keeps erroring,
+ *   and only the first is invisible to every other channel.
  */
 @Serializable
 data class RenewalRunRecord(

@@ -59,6 +59,7 @@
 	<string name="err_timestamp_sha256_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá SHA256, hašovací algoritmus nastavený pro server časových razítek; nastavte jiný algoritmus, který podporuje.</string>
 	<string name="err_validation_validation_failed">Ověření selhalo</string>
 	<string name="err_validation_remote_validation_failed">Vzdálené ověření selhalo</string>
+	<string name="err_validation_invalid_document">Soubor se nepodařilo přečíst: není to platné PDF, je poškozený, nebo je k jeho otevření potřeba heslo</string>
 	<string name="err_validation_policy_file_not_set">Je vybrána vlastní zásada ověřování platnosti, ale není nastaven soubor zásad</string>
 	<string name="err_validation_policy_file_unreadable">Soubor zásad '%1$s' neexistuje nebo jej nelze přečíst</string>
 	<string name="err_validation_policy_file_invalid">Soubor zásad '%1$s' se nepodařilo načíst jako zásadu ověřování platnosti</string>

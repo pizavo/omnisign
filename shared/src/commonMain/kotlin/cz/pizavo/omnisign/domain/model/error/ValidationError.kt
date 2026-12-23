@@ -18,7 +18,8 @@ sealed interface ValidationError : OperationError, LocalizableError {
 	override val message: String get() = text.english()
 
 	/**
-	 * The document could not be read or parsed.
+	 * The document is not a PDF, or is one that cannot be read, because it is damaged or needs a
+	 * password. The document is at fault, never OmniSign or the server, which answers with a 400.
 	 */
 	data class InvalidDocument(
 		override val text: LocalizableText,
@@ -53,6 +54,10 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		/** Remote (server-delegated) document validation failed. */
 		fun remoteValidationFailed(details: String? = null, cause: Throwable? = null): ValidationFailed =
 			ValidationFailed(LocalizableText.of(MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED), details, cause)
+
+		/** The document is not a PDF, is damaged, or needs a password to open, for the reason in [details]. */
+		fun invalidDocument(details: String? = null, cause: Throwable? = null): InvalidDocument =
+			InvalidDocument(LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT), details, cause)
 
 		/** The custom validation policy (`CUSTOM_FILE`) is selected, but no policy file is set. */
 		fun policyFileNotSet(): InvalidPolicy =

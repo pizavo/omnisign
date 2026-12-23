@@ -3,7 +3,8 @@ package cz.pizavo.omnisign.domain.model.result
 /**
  * Status of a single file processed during a renewal batch run.
  *
- * @property path Absolute path to the file.
+ * @property path Absolute path to the file, or to the folder a glob of the job could not reach; empty for
+ *   a [Status.CONFIG_ERROR], which is about the job and no file.
  * @property status Outcome category.
  * @property message Optional human-readable error or informational message.
  * @property warnings User-friendly warning summaries emitted during renewal.
@@ -30,7 +31,10 @@ data class RenewFileStatus(
          */
         RENEWED,
 
-        /** Nothing was due for the file — no action taken. */
+        /**
+         * No action was taken: nothing was due for the file yet, or it holds no signature to renew,
+         * in which case [RenewFileStatus.message] says so.
+         */
         SKIPPED,
 
         /**

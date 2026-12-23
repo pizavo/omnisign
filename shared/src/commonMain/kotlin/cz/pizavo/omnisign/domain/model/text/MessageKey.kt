@@ -208,6 +208,9 @@ enum class MessageKey {
 	/** Remote (server-delegated) document validation failed. */
 	VALIDATION_REMOTE_VALIDATION_FAILED,
 
+	/** The document to validate is not a PDF, is damaged, or needs a password to open. */
+	VALIDATION_INVALID_DOCUMENT,
+
 	/** The custom validation policy is selected, but no policy file is set. */
 	VALIDATION_POLICY_FILE_NOT_SET,
 

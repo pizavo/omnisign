@@ -33,7 +33,8 @@ enum class RenewalRunOutcome {
 }
 
 /**
- * A lower-case, human-readable label for [RenewalRunOutcome], for display in the CLI and desktop UI.
+ * A lower-case English label for [RenewalRunOutcome], for the CLI, whose output is in English. The desktop app
+ * words the outcome in the language of its UI, with strings of its own.
  */
 val RenewalRunOutcome.label: String
     get() = when (this) {

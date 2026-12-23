@@ -238,7 +238,11 @@ its value as it is. When the operation fails, `report` is null and `error` holds
   "success": false,
   "report": null,
   "rawReportPath": null,
-  "error": { "message": "Document is not a valid PDF", "details": null, "cause": null }
+  "error": {
+    "message": "The file could not be read: it is not a valid PDF, it is damaged, or it needs a password to open",
+    "details": "Document format not recognized/handled",
+    "cause": "Document format not recognized/handled"
+  }
 }
 ```
 
@@ -252,7 +256,7 @@ while `--report-out` still writes the raw report.
 | Code | Meaning                                                                                                                          |
 |------|----------------------------------------------------------------------------------------------------------------------------------|
 | `0`  | Every signature is valid (`VALID`).                                                                                              |
-| `1`  | The document could not be validated, for example because it is not a PDF or an option is wrong. The error is printed instead of a report. Also when the document was validated but the raw report `--report-out` asks for could not be written; see below. |
+| `1`  | The document could not be validated, for example because it is not a PDF, is too damaged to read or needs a password to open, or because an option is wrong. The error is printed instead of a report. Also when the document was validated but the raw report `--report-out` asks for could not be written; see below. |
 | `2`  | A signature is not valid (`INVALID`).                                                                                            |
 | `3`  | The result could not be determined (`INDETERMINATE`), for example because the signing certificate reaches no trust anchor or its revocation status is not yet known. |
 | `4`  | The document has no signatures (`NO_SIGNATURES`). Document timestamps alone do not count as signatures.                          |

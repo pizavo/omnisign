@@ -11,11 +11,11 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *
  * @property outputBytes Raw bytes of the extended PDF.
  * @property outputName Suggested document name for the extended output.
- * @property newSignatureLevel Display name of the PAdES level the output document actually reached,
- *   as read back from [outputBytes]. Because it has to name something, it falls back to the
- *   requested level when the produced document could not be inspected at all; [achievedLevel] is the
- *   field that distinguishes that case, and a caller deciding anything of consequence should read
- *   that one instead.
+ * @property newSignatureLevel Enum name of the PAdES level the output document actually reached, such
+ *   as `PADES_BASELINE_LTA`, as read back from [outputBytes]. Because it has to name something, it
+ *   falls back to the requested level when the produced document could not be inspected at all;
+ *   [achievedLevel] is the field that distinguishes that case, and a caller deciding anything of
+ *   consequence should read that one instead.
  * @property achievedLevel The level reached, typed — or `null` when it could not be determined,
  *   because the output could not be parsed or its signature falls outside the four PAdES baseline
  *   levels. `null` means *unknown*, not *low*: it is deliberately distinct from a level below the
@@ -25,10 +25,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display.
  * @property rawWarnings Original, unsanitized warning strings from DSS for verbose / JSON output.
  * @property revocationDataMissing Whether the extension could not embed the revocation data the
- *   requested level needs, so [outputBytes] did not reach [newSignatureLevel]. The bytes are still
- *   returned — they carry whatever the extension did achieve — but a caller must not present them as
- *   the requested level: the desktop asks before saving them and the renewal scheduler refuses to
- *   overwrite the original with them.
+ *   requested level needs, so [outputBytes] did not reach the requested level; [achievedLevel] says
+ *   what it did reach. The bytes are still returned — they carry whatever the extension did achieve —
+ *   but a caller must not present them as the requested level: the desktop asks before saving them and
+ *   the renewal scheduler refuses to overwrite the original with them.
  * @property revocationNotRefreshed Whether the extension embedded revocation data that still does not
  *   postdate the signature it has to cover — meaning the issuer had published nothing newer, so the
  *   operation obtained nothing the document did not already have. Distinct from

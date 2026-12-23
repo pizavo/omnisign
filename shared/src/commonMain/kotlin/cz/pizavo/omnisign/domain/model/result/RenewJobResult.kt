@@ -4,7 +4,10 @@ package cz.pizavo.omnisign.domain.model.result
  * Outcome of a single renewal job execution.
  *
  * @property name The renewal job name.
- * @property files Per-file status entries. Empty when no files matched the job's globs.
+ * @property files Per-file status entries. Empty when no files matched the job's globs. The files the
+ *   job left alone have no count of their own here: each is an entry with the status
+ *   [RenewFileStatus.Status.SKIPPED] or, when it needs a step the job is configured not to perform,
+ *   [RenewFileStatus.Status.SKIPPED_BY_POLICY].
  * @property renewed Number of files successfully re-timestamped in this job.
  * @property errors Number of errors in this job — one per file that failed to renew, or one for a
  *   configuration error that stopped the job before any file was processed.

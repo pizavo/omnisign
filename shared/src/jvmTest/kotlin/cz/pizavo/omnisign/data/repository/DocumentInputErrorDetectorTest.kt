@@ -1,20 +1,33 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.model.DSSException
 import eu.europa.esig.dss.pades.exception.InvalidPasswordException
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.spi.exception.IllegalInputException
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDPage
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /**
  * Verifies [DocumentInputErrorDetector] recognises encrypted/protected, locked and malformed input
  * documents — directly and when wrapped in a cause chain — and leaves unrelated failures alone.
+ * A failed validation is the document's fault only when the document bears it out: the same
+ * exceptions over a sound PDF are not.
  */
 class DocumentInputErrorDetectorTest : FunSpec({
 
 	val detector = DocumentInputErrorDetector()
+
+	val soundPdf = PDDocument().use { document ->
+		document.addPage(PDPage())
+		ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+	}
+	val damagedPdf = "%PDF-1.7\nno body".encodeToByteArray()
+	val text = "just some text, not a pdf".encodeToByteArray()
 
 	test("flags a ProtectedDocumentException as encrypted") {
 		detector.isEncrypted(ProtectedDocumentException("the document is encrypted")).shouldBeTrue()
@@ -50,6 +63,42 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		detector.isLocked(ProtectedDocumentException("the document is encrypted")).shouldBeFalse()
 		detector.isLocked(InvalidPasswordException("wrong password")).shouldBeFalse()
 		detector.isLocked(IOException("disk full")).shouldBeFalse()
+	}
+
+	test("a document DSS has no validator for, or takes for XML or CMS in vain, is unreadable when it is no PDF") {
+		listOf(text, ByteArray(0), "%PDF".encodeToByteArray(), " %PDF-1.7".encodeToByteArray()).forEach { bytes ->
+			detector.isUnreadable(UnsupportedOperationException("Document format not recognized/handled"), bytes)
+				.shouldBeTrue()
+			detector.isUnreadable(IllegalInputException("An XML file is expected"), bytes).shouldBeTrue()
+		}
+	}
+
+	test("the same exceptions over a document that starts as a PDF are not the document's fault") {
+		listOf(soundPdf, damagedPdf, "%PDF-".encodeToByteArray()).forEach { bytes ->
+			detector.isUnreadable(UnsupportedOperationException("Document format not recognized/handled"), bytes)
+				.shouldBeFalse()
+			detector.isUnreadable(IllegalInputException("Not supported document"), bytes).shouldBeFalse()
+		}
+	}
+
+	test("a PDF that PDFBox cannot parse is unreadable, and one it can parse is not, whatever the I/O error") {
+		val failure = DSSException("not PDF compatible", IOException("Missing root object specification in trailer."))
+
+		detector.isUnreadable(failure, damagedPdf).shouldBeTrue()
+		detector.isUnreadable(failure, soundPdf).shouldBeFalse()
+		detector.isUnreadable(DSSException("temporary file", IOException("disk full")), soundPdf).shouldBeFalse()
+	}
+
+	test("a PDF that needs a password is unreadable") {
+		detector.isUnreadable(InvalidPasswordException("the password is incorrect"), soundPdf).shouldBeTrue()
+	}
+
+	test("a failure of any other kind is not the document's fault, even over a document that is no PDF") {
+		listOf(text, damagedPdf, soundPdf).forEach { bytes ->
+			detector.isUnreadable(IllegalStateException("no trust store"), bytes).shouldBeFalse()
+			detector.isUnreadable(DSSException("no certificate source"), bytes).shouldBeFalse()
+		}
+		detector.isUnreadable(IOException("disk full"), text).shouldBeFalse()
 	}
 
 	test("looksLikePdf accepts a document whose %PDF- header is at the start") {

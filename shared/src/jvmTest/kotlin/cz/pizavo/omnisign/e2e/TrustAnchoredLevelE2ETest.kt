@@ -364,7 +364,9 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
 			CertificateVerifierResult(verifier(anchored))
 		}
-		return DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+		return DssValidationRepository(
+			factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer(), DocumentInputErrorDetector(),
+		)
 	}
 
 	val anchoredValidation = validationRepository(anchored = true)
@@ -619,7 +621,7 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 			)
 			CertificateVerifierResult(verifier(anchored = false).apply { setTrustedCertSources(*sources.toTypedArray()) })
 		}
-		return DssValidationRepository(factory, store, DssWarningSanitizer())
+		return DssValidationRepository(factory, store, DssWarningSanitizer(), DocumentInputErrorDetector())
 	}
 
 	/** A status of a qualified CA service, [status] from [from] until [until], or for good when `null`. */

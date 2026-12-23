@@ -125,6 +125,7 @@ class DssValidationRepository(
 	private val dssServiceFactory: DssServiceFactory,
 	private val trustStore: TrustStore,
 	private val warningSanitizer: DssWarningSanitizer,
+	private val documentInputErrorDetector: DocumentInputErrorDetector,
 ) : ValidationRepository {
 	
 	private val adeSPolicy = AdESPolicy()
@@ -177,6 +178,9 @@ class DssValidationRepository(
 	 * A custom validation policy that cannot be used, because no file is set for it or its file is
 	 * missing, unreadable or not a validation policy, gives a [ValidationError.InvalidPolicy] before
 	 * the document is read, instead of a report made under the default policy.
+	 *
+	 * A document that is not a PDF, or is one that cannot be read, gives a
+	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]).
 	 *
 	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
@@ -270,10 +274,11 @@ class DssValidationRepository(
 				},
 			)
 		}.mapLeft { exception ->
-			ValidationError.validationFailed(
-				details = exception.message,
-				cause = exception,
-			)
+			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
+				ValidationError.invalidDocument(details = exception.message, cause = exception)
+			} else {
+				ValidationError.validationFailed(details = exception.message, cause = exception)
+			}
 		}
 	}
 	

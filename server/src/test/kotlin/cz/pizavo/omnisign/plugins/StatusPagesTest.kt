@@ -104,6 +104,23 @@ class StatusPagesTest : FunSpec({
 		}
 	}
 
+	test("OperationException with ValidationError.InvalidDocument returns 400 INVALID_DOCUMENT with the reason") {
+		testApplication {
+			configureTestApp {
+				throw OperationException(
+					ValidationError.invalidDocument(details = "Document format not recognized/handled")
+				)
+			}
+			val response = client.get("/test")
+			response.status shouldBe HttpStatusCode.BadRequest
+			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+			body.error shouldBe "INVALID_DOCUMENT"
+			body.message shouldBe "The file could not be read: it is not a valid PDF, it is damaged, or it needs a " +
+					"password to open"
+			body.details shouldBe "Document format not recognized/handled"
+		}
+	}
+
 	test("OperationException with ValidationError.InvalidPolicy returns 500 and sends neither the server's policy file nor the reason") {
 		val path = "/etc/omnisign/policies/strict-policy.xml"
 		val reason = "cvc-elt.1.a: Cannot find the declaration of element 'NotAPolicy'."

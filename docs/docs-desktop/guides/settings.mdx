@@ -441,7 +441,10 @@ Below the installation indicator the section reports what the last run actually 
 last succeeded, and the last run's outcome with its checked / renewed / error counts, or that no run
 has finished yet while the first one is under way or after it was killed. Warning rows
 appear when documents have passed their preservation deadline, when runs have failed since the last
-success, and when a run began and never finished.
+success, and when a run began and never finished. Under the row on failed runs, the last run's errors
+are listed with the renewal job each happened in, up to five of them, and the rest are counted. An
+error without a file is about the job itself, for example a profile that no longer exists. The reasons
+are in English, as the run recorded them.
 
 That last case is the one nothing else can report. Renewal runs in a separate process, and a process
 killed by a restart or a shutdown writes no run record and fires no notification — so the run that
