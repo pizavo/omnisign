@@ -692,6 +692,7 @@ fun IslandLayout(
 						IslandSidePanel(
 							visible = activeLeftPanel != null,
 							title = activeLeftPanel?.label() ?: "",
+							contentKey = activeLeftPanel,
 							onClose = { activeLeftPanel = null },
 							panelWidth = effectiveLeftWidth.coerceAtMost(maxLeftPanelWidth),
 							defaultWidth = defaultPanelWidth,
@@ -786,6 +787,7 @@ fun IslandLayout(
 						IslandSidePanel(
 							visible = activeRightPanel != null,
 							title = rightPanelTitle,
+							contentKey = activeRightPanel,
 							onClose = {
 								if (isEditingProfile) profileViewModel?.cancelEdit()
 								activeRightPanel = null

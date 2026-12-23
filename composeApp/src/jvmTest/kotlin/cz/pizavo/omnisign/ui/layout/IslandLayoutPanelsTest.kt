@@ -1,0 +1,154 @@
+package cz.pizavo.omnisign.ui.layout
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
+import arrow.core.right
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.value.DateFormat
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.TrustStore
+import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
+import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
+import cz.pizavo.omnisign.lumo.LumoTheme
+import cz.pizavo.omnisign.ui.platform.LocalAppDateFormat
+import cz.pizavo.omnisign.ui.platform.LocalAppLocale
+import io.kotest.core.spec.style.FunSpec
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.sidepanel_profiles_cd
+import omnisign.composeapp.generated.resources.sidepanel_trustedcerts_cd
+import omnisign.composeapp.generated.resources.trustedcertspanel_view_only_hint
+import org.jetbrains.compose.resources.getString
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
+
+/**
+ * UI tests for the tool panels of [IslandLayout]: a panel opens at its top when the user switches to it from another
+ * one on the same side that was scrolled down.
+ *
+ * Koin holds only what the Profiles and the Trusted Certificates panels need, over a mocked configuration and trust
+ * store, so every other Koin-backed view model is absent and nothing reaches a token, a keychain or a server, and the
+ * [LocalUriHandler] opens nothing.
+ */
+@OptIn(ExperimentalTestApi::class)
+class IslandLayoutPanelsTest : FunSpec({
+
+	/**
+	 * Starts Koin with what the Profiles and the Trusted Certificates panels need, over a configuration of profiles
+	 * named [profiles] and a trust store that trusts the certificates named [subjects] globally.
+	 */
+	fun startPanelsKoin(profiles: List<String>, subjects: List<String>) {
+		val config = AppConfig(global = GlobalConfig(), profiles = profiles.associateWith { ProfileConfig(name = it) })
+		val configRepository = mockk<ConfigRepository>()
+		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
+		val now = Clock.System.now()
+		val trustStore = mockk<TrustStore>()
+		every { trustStore.readOnly } returns true
+		coEvery { trustStore.list(TrustScope.Global) } returns subjects.map { subject ->
+			TrustedCertificate(
+				fingerprint = "sha256-$subject",
+				subjectDN = subject,
+				notBefore = now - 1.days,
+				notAfter = now + 365.days,
+				type = TrustedCertificateType.CA,
+			)
+		}.right()
+		startKoin {
+			modules(
+				module {
+					single { GetConfigUseCase(configRepository) }
+					single { ManageProfileUseCase(configRepository, trustStore) }
+					single<TrustStore> { trustStore }
+				},
+			)
+		}
+	}
+
+	/**
+	 * Shows the shell in the app's light theme, with a view model store of its own, in a window of 900 by 360, too low
+	 * for a long panel.
+	 */
+	fun ComposeUiTest.showShell() {
+		val uriHandler = mockk<UriHandler>(relaxed = true)
+		setContent {
+			CompositionLocalProvider(
+				LocalViewModelStoreOwner provides rememberViewModelStoreOwner(),
+				LocalUriHandler provides uriHandler,
+				LocalAppLocale provides "en",
+				LocalAppDateFormat provides DateFormat.SYSTEM,
+			) {
+				LumoTheme(isDarkTheme = false) {
+					IslandLayout(
+						isDarkTheme = false,
+						onToggleTheme = {},
+						languageTag = null,
+						dateFormat = DateFormat.SYSTEM,
+						onLanguageChange = {},
+						onFormatChange = {},
+						onPersistLocale = { _, _ -> },
+						modifier = Modifier.size(900.dp, 360.dp),
+					)
+				}
+			}
+		}
+	}
+
+	/**
+	 * Waits until a node shows [text].
+	 */
+	fun ComposeUiTest.waitForText(text: String) {
+		waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+	}
+
+	test("the Trusted Certificates panel opens at its top after the Profiles panel was scrolled down") {
+		val profilesIcon = getString(Res.string.sidepanel_profiles_cd)
+		val certificatesIcon = getString(Res.string.sidepanel_trustedcerts_cd)
+		val certificatesHint = getString(Res.string.trustedcertspanel_view_only_hint)
+		val names = (1..40).map { "Profile $it" }
+		startPanelsKoin(profiles = names, subjects = (1..40).map { "CN=Authority $it" })
+		try {
+			runComposeUiTest {
+				showShell()
+				onNodeWithContentDescription(profilesIcon).performClick()
+				waitForText(names.last())
+				onNodeWithText(names.last()).performScrollTo().assertIsDisplayed()
+				onNodeWithText(names.first()).assertIsNotDisplayed()
+
+				onNodeWithContentDescription(certificatesIcon).performClick()
+				waitForText("CN=Authority 40")
+
+				onNodeWithText(certificatesHint).assertIsDisplayed()
+				onNodeWithText("CN=Authority 40").assertIsNotDisplayed()
+			}
+		} finally {
+			stopKoin()
+		}
+	}
+})
