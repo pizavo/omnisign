@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.model
 
 import androidx.compose.runtime.Composable
+import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -65,6 +66,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_MALFORMED_PDF to Res.string.err_signing_malformed_pdf,
 	MessageKey.SIGNING_SIGNATURE_TOO_LARGE to Res.string.err_signing_signature_too_large,
 	MessageKey.SIGNING_TSA_REQUIRED to Res.string.err_signing_tsa_required,
+	MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP to Res.string.err_signing_level_needs_timestamp,
 	MessageKey.SIGNING_ALGORITHM_EXPIRED to Res.string.err_signing_algorithm_expired,
 	MessageKey.TIMESTAMP_ALGORITHM_EXPIRED to Res.string.err_timestamp_algorithm_expired,
 	MessageKey.TIMESTAMP_SERVER_UNREACHABLE to Res.string.err_timestamp_server_unreachable,
@@ -125,6 +127,11 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.CONFIG_TRUSTED_CERTIFICATE_UNREADABLE to Res.string.err_config_trusted_certificate_unreadable,
 	MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE to
 		Res.string.err_config_profile_trusted_certificate_unreadable,
+	MessageKey.CONFIG_HASH_DISABLED to Res.string.err_config_hash_disabled,
+	MessageKey.CONFIG_ENCRYPTION_DISABLED to Res.string.err_config_encryption_disabled,
+	MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED to Res.string.err_config_timestamp_hash_disabled,
+	MessageKey.CONFIG_HASH_SELECTED_BUT_DISABLED to Res.string.err_config_hash_selected_but_disabled,
+	MessageKey.CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED to Res.string.err_config_encryption_selected_but_disabled,
 	MessageKey.CONFIG_PROFILE_NOT_FOUND to Res.string.err_config_profile_not_found,
 	MessageKey.CONFIG_PROFILE_EXISTS to Res.string.err_config_profile_exists,
 	MessageKey.CONFIG_PROFILE_NAME_RESERVED to Res.string.err_config_profile_name_reserved,
@@ -290,6 +297,20 @@ private val WARNING_COUNT_PLURAL: Map<MessageKey, PluralStringResource> = mapOf(
 	MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE to Res.plurals.warning_affected_trusted_lists,
 )
 
+/** The keys that name configuration layers among their arguments, as [ConfigLayer.phrase] writes them. */
+private val LAYER_NAMING_KEYS: Set<MessageKey> =
+	setOf(MessageKey.CONFIG_HASH_SELECTED_BUT_DISABLED, MessageKey.CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED)
+
+/**
+ * The name of each configuration layer inside the sentence of a [LAYER_NAMING_KEYS] key. A Czech or Slovak name
+ * holds its preposition, as in "v profilu", since the preposition and the case the sentence needs belong to the name.
+ */
+private val LAYER_RES: Map<ConfigLayer, StringResource> = mapOf(
+	ConfigLayer.GLOBAL to Res.string.config_layer_global,
+	ConfigLayer.PROFILE to Res.string.config_layer_profile,
+	ConfigLayer.OPERATION to Res.string.config_layer_operation,
+)
+
 /**
  * Resolve this text to the active locale: the translated Compose Resource if there is one, else the
  * bundled English.
@@ -299,6 +320,9 @@ private val WARNING_COUNT_PLURAL: Map<MessageKey, PluralStringResource> = mapOf(
  * The count is read back from that phrase and rendered as a locale-correct plural, so a translated
  * sentence reads "2 certifikáty" rather than the English "2 certificates" spliced in, wherever the
  * warning is shown. Any further arguments (e.g. a locale-independent due time) pass through.
+ *
+ * An error that names configuration layers (see [LAYER_NAMING_KEYS]) carries their English names, which
+ * [localizedLayers] replaces by those of the active locale in the same way.
  */
 @Composable
 fun LocalizableText.localized(): String = when (this) {
@@ -308,6 +332,7 @@ fun LocalizableText.localized(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
+			key in LAYER_NAMING_KEYS -> stringResource(res, *args.map { localizedLayers(it) }.toTypedArray())
 			plural == null -> stringResource(res, *args.toTypedArray())
 			else -> {
 				val count = affectedCount()
@@ -328,6 +353,7 @@ private suspend fun LocalizableText.resolve(): String = when (this) {
 		val plural = WARNING_COUNT_PLURAL[key]
 		when {
 			res == null -> english()
+			key in LAYER_NAMING_KEYS -> getString(res, *args.map { resolveLayers(it) }.toTypedArray())
 			plural == null -> getString(res, *args.toTypedArray())
 			else -> {
 				val count = affectedCount()
@@ -337,6 +363,24 @@ private suspend fun LocalizableText.resolve(): String = when (this) {
 		}
 	}
 }
+
+/**
+ * The configuration layers the English argument [text] names, in the active locale, or [text] itself when it names
+ * none, as an algorithm's name does.
+ */
+@Composable
+private fun localizedLayers(text: String): String =
+	ConfigLayer.fromPhrase(text)
+		?.map { stringResource(LAYER_RES.getValue(it)) }
+		?.reduce { joined, next -> stringResource(Res.string.config_layers_joined, joined, next) }
+		?: text
+
+/** The same words for [text] as [localizedLayers] gives, outside the composition. */
+private suspend fun resolveLayers(text: String): String =
+	ConfigLayer.fromPhrase(text)
+		?.map { getString(LAYER_RES.getValue(it)) }
+		?.reduce { joined, next -> getString(Res.string.config_layers_joined, joined, next) }
+		?: text
 
 /**
  * The count at the start of the English phrase that a sanitized warning carries as its first argument, such as

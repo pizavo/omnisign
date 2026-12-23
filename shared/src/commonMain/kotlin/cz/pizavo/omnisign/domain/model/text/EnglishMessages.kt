@@ -145,6 +145,9 @@ internal object EnglishMessages {
 				"reserved size can be raised"
 		MessageKey.SIGNING_TSA_REQUIRED ->
 			"A timestamp server (TSA) must be configured to sign at level %1\$s."
+		MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP ->
+			"A signature at level %1\$s carries an RFC 3161 timestamp, so it cannot be made without one. " +
+				"Sign at level PADES_BASELINE_B to leave the timestamp out."
 		MessageKey.SIGNING_ALGORITHM_EXPIRED ->
 			"Algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Signatures created with this algorithm may fail validation."
@@ -284,6 +287,16 @@ internal object EnglishMessages {
 			"A trusted certificate in the global settings cannot be read"
 		MessageKey.CONFIG_PROFILE_TRUSTED_CERTIFICATE_UNREADABLE ->
 			"A trusted certificate in profile '%1\$s' cannot be read"
+		MessageKey.CONFIG_HASH_DISABLED ->
+			"Hash algorithm %1\$s is disabled in the configuration"
+		MessageKey.CONFIG_ENCRYPTION_DISABLED ->
+			"Encryption algorithm %1\$s is disabled in the configuration"
+		MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED ->
+			"Timestamp hash algorithm %1\$s is disabled in the configuration"
+		MessageKey.CONFIG_HASH_SELECTED_BUT_DISABLED ->
+			"Hash algorithm %1\$s is selected in %2\$s but disabled in %3\$s"
+		MessageKey.CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED ->
+			"Encryption algorithm %1\$s is selected in %2\$s but disabled in %3\$s"
 		MessageKey.CONFIG_PROFILE_NOT_FOUND ->
 			"Profile '%1\$s' does not exist"
 		MessageKey.CONFIG_PROFILE_EXISTS ->

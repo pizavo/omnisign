@@ -5,6 +5,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -177,6 +179,34 @@ class DisabledAlgorithmsTest : FunSpec({
 		err.message shouldContain "selected in profile config"
 		err.message shouldContain "global config"
 		err.message shouldContain "profile config"
+	}
+	
+	test("the refusal of a hash algorithm is keyed, and names the layers in the English sentence") {
+		val err = resolveErr(
+			global = global(disabledHash = setOf(HashAlgorithm.SHA384)),
+			profile = profile(hash = HashAlgorithm.SHA384, disabledHash = setOf(HashAlgorithm.SHA384)),
+			op = operation(disabledHash = setOf(HashAlgorithm.SHA384))
+		)
+		err.text shouldBe LocalizableText.of(
+			MessageKey.CONFIG_HASH_SELECTED_BUT_DISABLED,
+			"SHA384", "profile config", "global config and profile config and operation overrides"
+		)
+		err.message shouldBe "Hash algorithm SHA384 is selected in profile config but disabled in " +
+			"global config and profile config and operation overrides"
+	}
+	
+	test("the refusal of an encryption algorithm is keyed, and names the layers in the English sentence") {
+		val err = resolveErr(
+			global = global(disabledEnc = setOf(EncryptionAlgorithm.ECDSA)),
+			profile = profile(disabledEnc = setOf(EncryptionAlgorithm.ECDSA)),
+			op = operation(enc = EncryptionAlgorithm.ECDSA, disabledEnc = setOf(EncryptionAlgorithm.ECDSA))
+		)
+		err.text shouldBe LocalizableText.of(
+			MessageKey.CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED,
+			"ECDSA", "operation overrides", "global config and profile config and operation overrides"
+		)
+		err.message shouldBe "Encryption algorithm ECDSA is selected in operation overrides but disabled in " +
+			"global config and profile config and operation overrides"
 	}
 	
 	test("disabled sets from all layers are union in resolved config") {

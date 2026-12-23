@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.service.FileRenewalCheckCache
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
@@ -14,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
@@ -156,6 +158,27 @@ class DssArchivingRepositoryTest : FunSpec({
 			)
 		).shouldBeLeft().shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 			.details shouldBe "No timestamp token has been retrieved"
+	}
+
+	test("extendDocument passes on why the configuration does not resolve, for the frontend to translate") {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+			global = GlobalConfig(
+				defaultHashAlgorithm = HashAlgorithm.SHA256,
+				disabledHashAlgorithms = setOf(HashAlgorithm.SHA256),
+			),
+		)
+
+		val error = repository.extendDocument(
+			ArchivingParameters(
+				inputBytes = ByteArray(0),
+				inputName = "unresolvable.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_T,
+			)
+		).shouldBeLeft().shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+
+		error.text shouldBe
+			ConfigurationError.hashSelectedButDisabled("SHA256", ConfigLayer.GLOBAL, listOf(ConfigLayer.GLOBAL)).text
+		error.message shouldBe "Hash algorithm SHA256 is selected in global config but disabled in global config"
 	}
 
 	test("extendDocument returns ExtensionFailed when target level is B-B") {

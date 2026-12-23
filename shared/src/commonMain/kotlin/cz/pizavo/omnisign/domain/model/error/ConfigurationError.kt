@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.model.error
 
+import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigDocumentKind
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -261,6 +262,48 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 				),
 				details,
 				cause,
+			)
+
+		/** The hash algorithm [algorithm] to sign with is disabled in the configuration. */
+		fun hashDisabled(algorithm: String, details: String? = null): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_HASH_DISABLED, algorithm), details)
+
+		/** The encryption algorithm [algorithm] to sign with is disabled in the configuration. */
+		fun encryptionDisabled(algorithm: String): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_ENCRYPTION_DISABLED, algorithm))
+
+		/** The hash algorithm [algorithm] the timestamp server is set to is disabled in the configuration. */
+		fun timestampHashDisabled(algorithm: String, details: String? = null): InvalidConfiguration =
+			InvalidConfiguration(LocalizableText.of(MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED, algorithm), details)
+
+		/** The hash algorithm [algorithm] is selected in the layer [selectedIn] but disabled in [disabledIn]. */
+		fun hashSelectedButDisabled(
+			algorithm: String,
+			selectedIn: ConfigLayer,
+			disabledIn: List<ConfigLayer>,
+		): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(
+					MessageKey.CONFIG_HASH_SELECTED_BUT_DISABLED,
+					algorithm,
+					ConfigLayer.phrase(listOf(selectedIn)),
+					ConfigLayer.phrase(disabledIn),
+				)
+			)
+
+		/** The encryption algorithm [algorithm] is selected in the layer [selectedIn] but disabled in [disabledIn]. */
+		fun encryptionSelectedButDisabled(
+			algorithm: String,
+			selectedIn: ConfigLayer,
+			disabledIn: List<ConfigLayer>,
+		): InvalidConfiguration =
+			InvalidConfiguration(
+				LocalizableText.of(
+					MessageKey.CONFIG_ENCRYPTION_SELECTED_BUT_DISABLED,
+					algorithm,
+					ConfigLayer.phrase(listOf(selectedIn)),
+					ConfigLayer.phrase(disabledIn),
+				)
 			)
 
 		/** No profile named [profileName] exists. */

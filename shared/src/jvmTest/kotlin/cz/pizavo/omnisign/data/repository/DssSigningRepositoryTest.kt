@@ -32,7 +32,6 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
@@ -470,7 +469,9 @@ class DssSigningRepositoryTest : FunSpec({
 				addTimestamp = false,
 			)
 		).shouldBeLeft().shouldBeInstanceOf<SigningError.InvalidParameters>()
-		requested.message shouldContain "PADES_BASELINE_LTA"
+		requested.text shouldBe LocalizableText.of(MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP, "PADES_BASELINE_LTA")
+		requested.message shouldBe "A signature at level PADES_BASELINE_LTA carries an RFC 3161 timestamp, so it " +
+			"cannot be made without one. Sign at level PADES_BASELINE_B to leave the timestamp out."
 
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
 			global = withTsa.copy(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_T),
@@ -478,7 +479,7 @@ class DssSigningRepositoryTest : FunSpec({
 		val configured = repository.signDocument(
 			SigningParameters(inputBytes = notPdf, inputName = "configured.pdf", addTimestamp = false)
 		).shouldBeLeft().shouldBeInstanceOf<SigningError.InvalidParameters>()
-		configured.message shouldContain "PADES_BASELINE_T"
+		configured.text shouldBe LocalizableText.of(MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP, "PADES_BASELINE_T")
 	}
 	
 	test("signDocument returns InvalidParameters when encryption and hash algorithms are incompatible") {

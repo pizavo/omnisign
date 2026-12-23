@@ -15,8 +15,6 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.datetime.LocalDate
 
 /**
@@ -66,8 +64,9 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 		val refusal = guard.refusal(
 			config(HashAlgorithm.SHA384, disabled = setOf(HashAlgorithm.SHA384)), mutableListOf(), today,
 		).shouldNotBeNull()
-		refusal.text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldBe
-				"Timestamp hash algorithm SHA384 is disabled in the configuration"
+		refusal.text shouldBe LocalizableText.of(MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED, "SHA384")
+		refusal.message shouldBe "Timestamp hash algorithm SHA384 is disabled in the configuration"
+		refusal.details shouldBe "Choose another hash algorithm for the timestamp server, or enable SHA384."
 	}
 
 	test("a hash algorithm the policy expired is refused under the default levels, as RIPEMD-160 and Whirlpool are") {
@@ -105,6 +104,6 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 	test("the disabled list is checked before the expiration date") {
 		guard.refusal(
 			config(HashAlgorithm.RIPEMD160, disabled = setOf(HashAlgorithm.RIPEMD160)), mutableListOf(), today,
-		).shouldNotBeNull().text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldContain "is disabled"
+		).shouldNotBeNull().text shouldBe LocalizableText.of(MessageKey.CONFIG_TIMESTAMP_HASH_DISABLED, "RIPEMD160")
 	}
 })

@@ -108,7 +108,7 @@ class DssArchivingRepository(
 				profile = config.activeProfile?.let { config.profiles[it] },
 				operationOverrides = null
 			).getOrElse { error ->
-				return ArchivingError.ExtensionFailed(LocalizableText.Literal(error.message)).left()
+				return ArchivingError.ExtensionFailed(error.text).left()
 			}
 			
 			if (parameters.targetLevel == SignatureLevel.PADES_BASELINE_B) {

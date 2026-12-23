@@ -38,8 +38,8 @@ class TimestampHashAlgorithmGuard(
 	): ConfigurationError.InvalidConfiguration? {
 		val hash = config.timestampServer?.hashAlgorithm ?: return null
 		if (hash in config.disabledHashAlgorithms) {
-			return ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal("Timestamp hash algorithm ${hash.name} is disabled in the configuration"),
+			return ConfigurationError.timestampHashDisabled(
+				hash.name,
 				details = "Choose another hash algorithm for the timestamp server, or enable ${hash.name}.",
 			)
 		}

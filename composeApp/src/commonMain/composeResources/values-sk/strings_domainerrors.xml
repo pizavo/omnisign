@@ -50,6 +50,7 @@
 	<string name="err_signing_malformed_pdf">Súbor nie je platný PDF alebo sa ho nepodarilo analyzovať</string>
 	<string name="err_signing_signature_too_large">Podpis sa nezmestil do miesta, ktoré je preň v dokumente vyhradené, takže sa nič nezapísalo a pôvodný súbor zostal bez zmeny. Reťazec podpisových certifikátov spolu s tokenom časovej pečiatky na úrovniach nad B-B túto rezerváciu presahuje a zväčšiť ju po začatí podpisu už nie je možné. Nahláste prosím tento dokument, aby bolo možné vyhradené miesto zväčšiť</string>
 	<string name="err_signing_tsa_required">Na podpis na úrovni %1$s musí byť nakonfigurovaný server časových pečiatok (TSA).</string>
+	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časovú pečiatku podľa RFC 3161, takže bez pečiatky ho nemožno vytvoriť. Ak chcete časovú pečiatku vynechať, podpíšte na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
@@ -109,6 +110,15 @@
 	<string name="err_config_profile_algorithm_date_invalid">Obmedzenie algoritmov %2$s profilu '%1$s' obsahuje '%3$s', čo nie je dátum v tvare RRRR-MM-DD, napríklad 2027-12-31</string>
 	<string name="err_config_trusted_certificate_unreadable">Dôveryhodný certifikát v globálnych nastaveniach nemožno prečítať</string>
 	<string name="err_config_profile_trusted_certificate_unreadable">Dôveryhodný certifikát v profile '%1$s' nemožno prečítať</string>
+	<string name="err_config_hash_disabled">Hašovací algoritmus %1$s je v konfigurácii zakázaný</string>
+	<string name="err_config_encryption_disabled">Šifrovací algoritmus %1$s je v konfigurácii zakázaný</string>
+	<string name="err_config_timestamp_hash_disabled">Hašovací algoritmus časovej pečiatky %1$s je v konfigurácii zakázaný</string>
+	<string name="err_config_hash_selected_but_disabled">Hašovací algoritmus %1$s je vybraný %2$s, ale zakázaný %3$s</string>
+	<string name="err_config_encryption_selected_but_disabled">Šifrovací algoritmus %1$s je vybraný %2$s, ale zakázaný %3$s</string>
+	<string name="config_layer_global">v globálnych nastaveniach</string>
+	<string name="config_layer_profile">v profile</string>
+	<string name="config_layer_operation">v nastaveniach tejto operácie</string>
+	<string name="config_layers_joined">%1$s a %2$s</string>
 	<string name="err_config_profile_not_found">Profil '%1$s' neexistuje</string>
 	<string name="err_config_profile_exists">Profil '%1$s' už existuje; zvoľte iný názov alebo upravte tento profil</string>
 	<string name="err_config_profile_name_reserved">Profil nemôže mať názov '%1$s', ktorý znamená žiadny profil; zvoľte iný názov</string>

@@ -195,12 +195,7 @@ class DssSigningRepository(
 
 			val requiresTimestamp = effectiveLevel != SignatureLevel.PADES_BASELINE_B
 			if (requiresTimestamp && !parameters.addTimestamp) {
-				return SigningError.InvalidParameters(
-					text = LocalizableText.Literal(
-						"A signature at level ${effectiveLevel.name} carries an RFC 3161 timestamp, so it cannot be " +
-								"made without one. Sign at level PADES_BASELINE_B to leave the timestamp out."
-					)
-				).left()
+				return SigningError.levelNeedsTimestamp(effectiveLevel.name).left()
 			}
 			if (requiresTimestamp && resolvedConfig.timestampServer == null) {
 				return SigningError.timestampServerRequired(effectiveLevel.name).left()
@@ -1372,10 +1367,7 @@ class DssSigningRepository(
 		details: String? = null,
 	): ConfigurationError.InvalidConfiguration? =
 		if (hash in config.disabledHashAlgorithms) {
-			ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal("Hash algorithm ${hash.name} is disabled in the configuration"),
-				details,
-			)
+			ConfigurationError.hashDisabled(hash.name, details)
 		} else {
 			null
 		}
@@ -1386,9 +1378,7 @@ class DssSigningRepository(
 		config: ResolvedConfig,
 	): ConfigurationError.InvalidConfiguration? =
 		if (encryption in config.disabledEncryptionAlgorithms) {
-			ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal("Encryption algorithm ${encryption.name} is disabled in the configuration")
-			)
+			ConfigurationError.encryptionDisabled(encryption.name)
 		} else {
 			null
 		}
