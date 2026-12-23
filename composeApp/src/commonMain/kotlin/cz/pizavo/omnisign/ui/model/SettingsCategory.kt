@@ -35,6 +35,12 @@ enum class SettingsCategory(
     /** OCSP and CRL timeout settings. */
     OcspCrl(parent = Services),
 
+    /** Top-level group for how OmniSign reaches online services (desktop only). */
+    Network,
+
+    /** The HTTP proxy that online requests go through. */
+    Proxy(parent = Network),
+
     /** Top-level group for validation configuration. */
     Validation,
 
@@ -103,6 +109,8 @@ enum class SettingsCategory(
         Services -> stringResource(Res.string.settingscat_services)
         TimestampServer -> stringResource(Res.string.settingscat_timestamp_server)
         OcspCrl -> stringResource(Res.string.settingscat_ocsp_crl)
+        Network -> stringResource(Res.string.settingscat_network)
+        Proxy -> stringResource(Res.string.settingscat_proxy)
         Validation -> stringResource(Res.string.settingscat_validation)
         ValidationPolicy -> stringResource(Res.string.settingscat_validation_policy)
         AlgorithmConstraints -> stringResource(Res.string.settingscat_algorithm_constraints)
@@ -139,6 +147,8 @@ enum class SettingsCategory(
         Services -> stringResource(Res.string.settingscat_services_desc)
         TimestampServer -> stringResource(Res.string.settingscat_timestamp_server_desc)
         OcspCrl -> stringResource(Res.string.settingscat_ocsp_crl_desc)
+        Network -> stringResource(Res.string.settingscat_network_desc)
+        Proxy -> stringResource(Res.string.settingscat_proxy_desc)
         Validation -> stringResource(Res.string.settingscat_validation_desc)
         ValidationPolicy -> stringResource(Res.string.settingscat_validation_policy_desc)
         AlgorithmConstraints -> stringResource(Res.string.settingscat_algorithm_constraints_desc)

@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -39,6 +40,11 @@ data class ResolvedConfig(
 	 * [cz.pizavo.omnisign.domain.model.trust.TrustScope].
 	 */
 	val profileName: String? = null,
+	/**
+	 * The HTTP proxy of the online requests, the global [GlobalConfig.proxy], or `null` for the
+	 * proxy the operating system or the JVM names.
+	 */
+	val proxy: HttpProxyConfig? = null,
 ) {
 	companion object {
 		/**
@@ -128,6 +134,7 @@ data class ResolvedConfig(
 				disabledHashAlgorithms = disabledHash,
 				disabledEncryptionAlgorithms = disabledEncryption,
 				profileName = profile?.name,
+				proxy = global.proxy,
 			).right()
 		}
 

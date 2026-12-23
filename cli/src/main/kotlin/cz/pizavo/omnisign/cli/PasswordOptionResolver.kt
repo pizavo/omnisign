@@ -22,16 +22,18 @@ const val PASSWORD_PROMPT_SENTINEL = "-"
  * @param rawValue The raw string from the `--timestamp-password` Clikt option.
  * @param passwordCallback Platform callback used for the interactive prompt.
  * @param prompt Message displayed when interactive input is requested.
+ * @param title Title of the interactive request, which [passwordCallback] may show with [prompt].
  * @return The resolved password, or `null` when the option was absent or the user cancelled.
  */
 fun resolvePasswordOption(
 	rawValue: String?,
 	passwordCallback: PasswordCallback,
 	prompt: String = "Timestamp server password",
+	title: String = "Timestamp Password",
 ): String? {
 	if (rawValue == null) return null
 	if (rawValue == PASSWORD_PROMPT_SENTINEL) {
-		return passwordCallback.requestPassword(prompt, "Timestamp Password")
+		return passwordCallback.requestPassword(prompt, title)
 	}
 	return rawValue
 }

@@ -1,14 +1,26 @@
 package cz.pizavo.omnisign.ui.model
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.v2.runComposeUiTest
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.settingscat_network
+import omnisign.composeapp.generated.resources.settingscat_network_desc
+import omnisign.composeapp.generated.resources.settingscat_proxy
+import omnisign.composeapp.generated.resources.settingscat_proxy_desc
+import org.jetbrains.compose.resources.getString
 
 /**
  * Unit tests for [SettingsCategory] enum, focusing on the Appearance group
- * added for the Linux native-title-bar toggle.
+ * added for the Linux native-title-bar toggle and the Network group that holds the proxy.
  */
+@OptIn(ExperimentalTestApi::class)
 class SettingsCategoryTest : FunSpec({
 
 	test("Appearance is a top-level group") {
@@ -32,6 +44,34 @@ class SettingsCategoryTest : FunSpec({
 	test("WindowTitleBar is not a group") {
 		SettingsCategory.WindowTitleBar.isGroup shouldBe false
 		SettingsCategory.WindowTitleBar.children shouldHaveSize 0
+	}
+
+	test("Network and Proxy are named and described in the navigation") {
+		val texts = listOf(
+			getString(Res.string.settingscat_network),
+			getString(Res.string.settingscat_network_desc),
+			getString(Res.string.settingscat_proxy),
+			getString(Res.string.settingscat_proxy_desc),
+		)
+		runComposeUiTest {
+			setContent {
+				Column {
+					listOf(SettingsCategory.Network, SettingsCategory.Proxy).forEach { category ->
+						BasicText(category.label(readOnly = false))
+						BasicText(category.description(readOnly = false))
+					}
+				}
+			}
+
+			texts.forEach { onNodeWithText(it).assertExists() }
+		}
+	}
+
+	test("Network is a top-level group that holds the proxy alone") {
+		SettingsCategory.Network.parent shouldBe null
+		SettingsCategory.groups shouldContain SettingsCategory.Network
+		SettingsCategory.Network.children shouldBe listOf(SettingsCategory.Proxy)
+		SettingsCategory.Proxy.isGroup shouldBe false
 	}
 })
 

@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -168,6 +169,27 @@ class ConfigSerializerTest : FunSpec({
 		)
 		for (serializer in serializers) {
 			serializer.serializeApp(withPassword).shouldBeRight() shouldNotContain "hunter2"
+		}
+	}
+
+	test("all serializers export the proxy without its password and read it back") {
+		val proxy = HttpProxyConfig(
+			host = "proxy.example",
+			port = 3128,
+			username = "alice",
+			credentialKey = "alice@proxy.example:3128",
+			bypassHosts = listOf("*.corp.example", "ocsp.example"),
+		)
+		val withProxy = sampleApp.copy(
+			global = sampleGlobal.copy(proxy = proxy.copy(runtimePassword = "hunter2".sensitive())),
+		)
+		for (serializer in serializers) {
+			withClue(serializer.format) {
+				val text = serializer.serializeApp(withProxy).shouldBeRight()
+
+				text shouldNotContain "hunter2"
+				serializer.deserializeApp(text).shouldBeRight().global.proxy shouldBe proxy
+			}
 		}
 	}
 

@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.config.unsatisfiableSigningTargets
 import cz.pizavo.omnisign.config.validateAuthConfig
 import cz.pizavo.omnisign.config.validateCorsConfig
 import cz.pizavo.omnisign.config.validateOperationsConfig
+import cz.pizavo.omnisign.config.validateOutboundProxyConfig
 import cz.pizavo.omnisign.config.validateProxyConfig
 import cz.pizavo.omnisign.config.validateRateLimitConfig
 import cz.pizavo.omnisign.config.validateTlsConfig
@@ -85,6 +86,7 @@ private val logger = run {
 fun main(args: Array<String>) {
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
+	cz.pizavo.omnisign.data.util.allowSystemKerberosLogin()
 
 	val configPath = args.indexOf("--config").takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
 	val serverConfig = ServerConfigLoader().load(configPath)
@@ -221,6 +223,7 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	validateTlsConfig(serverConfig)
 	validateOperationsConfig(serverConfig.operations)
 	validateRateLimitConfig(serverConfig.rateLimiting)
+	validateOutboundProxyConfig(serverConfig.outboundProxy)
 	serverConfig.operations.signingKeystorePath?.let { path ->
 		require(File(path).isFile) {
 			"operations.signingKeystorePath '$path' does not exist or is not a regular file. " +
@@ -301,6 +304,13 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	if (serverConfig.operations.certificateAliases != null) {
 		logger.info {
 			"Certificate alias allowlist: ${serverConfig.operations.certificateAliases.joinToString()}"
+		}
+	}
+
+	serverConfig.outboundProxy?.let { proxy ->
+		logger.info {
+			"Online requests go through the proxy ${proxy.toHttpProxyConfig(null).hostAndPort()}" +
+				(proxy.username?.let { " as $it" } ?: "")
 		}
 	}
 

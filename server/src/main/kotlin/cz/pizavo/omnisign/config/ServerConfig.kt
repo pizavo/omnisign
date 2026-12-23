@@ -5,7 +5,7 @@ package cz.pizavo.omnisign.config
  *
  * Every config concept lives under a named block — `listen:` for the network bind,
  * `operations:` for the operation allowlist, plus `tls:` / `proxy:` / `cors:` / `auth:`
- * / `rateLimiting:` / `aia:` — so the schema is consistent and future field additions land in
+ * / `rateLimiting:` / `aia:` / `outboundProxy:` — so the schema is consistent and future field additions land in
  * the right block without reshaping the root.
  *
  * @property listen Network listener: bind host and plain-HTTP port. See [ListenConfig].
@@ -47,6 +47,8 @@ package cz.pizavo.omnisign.config
  *   directory in the server's working directory is used.
  * @property aia Where the server may download missing issuer certificates from. By default it
  *   blocks internal addresses. See [AiaConfig].
+ * @property outboundProxy The HTTP proxy the server's online requests go through. When `null`, they
+ *   follow the Java system properties that name a proxy. See [OutboundProxyConfig].
  */
 data class ServerConfig(
 	val listen: ListenConfig = ListenConfig(),
@@ -62,4 +64,5 @@ data class ServerConfig(
 	val signingConfigFile: String? = null,
 	val trustStoreDir: String? = null,
 	val aia: AiaConfig = AiaConfig(),
+	val outboundProxy: OutboundProxyConfig? = null,
 )

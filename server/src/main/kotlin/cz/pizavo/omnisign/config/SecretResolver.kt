@@ -45,6 +45,9 @@ private val logger = KotlinLogging.logger {}
  *   `true`, and none otherwise; sourced from
  *   `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` (see [oidcClientSecretEnvVar] for the
  *   derivation rule).
+ * @property outboundProxyPassword Password of the proxy the server's online requests go through
+ *   ([ServerConfig.outboundProxy]) — required when that proxy names a username, otherwise `null`.
+ *   Sourced from `OMNISIGN_PROXY_PASSWORD`.
  */
 data class ServerSecrets(
 	val jwtSecret: Sensitive<String>?,
@@ -52,6 +55,7 @@ data class ServerSecrets(
 	val tlsPrivateKeyPassword: Sensitive<String>?,
 	val signingKeystorePassword: Sensitive<String>?,
 	val oidcClientSecrets: Map<String, Sensitive<String>>,
+	val outboundProxyPassword: Sensitive<String>? = null,
 ) {
 
 	companion object {
@@ -68,6 +72,8 @@ data class ServerSecrets(
 		 *   `operations.signingKeystorePath` is set and SIGN is enabled.
 		 * - `OMNISIGN_OIDC_<NAME>_CLIENT_SECRET` — required for every configured OIDC
 		 *   provider, one per provider, when `auth.enabled: true`.
+		 * - `OMNISIGN_PROXY_PASSWORD` — required when `outboundProxy.username` is set, and
+		 *   refused when it is not, since the proxy would then never receive it.
 		 *
 		 * Each secret `NAME` is read from the variable `NAME`, from the file the variable
 		 * `NAME_FILE` names, or from the systemd credential `NAME`, and may be set in only one
@@ -81,7 +87,8 @@ data class ServerSecrets(
 		 * @param environment Returns the value of a variable; the process environment by default.
 		 * @return Resolved [ServerSecrets] with every required secret populated.
 		 * @throws IllegalStateException when a required secret is set nowhere or is empty, or a
-		 *   secret is set in more than one place or kept in a file that is not a safe place for it.
+		 *   secret is set in more than one place or kept in a file that is not a safe place for it, or
+		 *   the proxy password is set while `outboundProxy` names no username.
 		 */
 		fun resolveFromEnv(
 			serverConfig: ServerConfig,
@@ -142,6 +149,17 @@ data class ServerSecrets(
 				)
 			}
 
+			val proxyUsername = serverConfig.outboundProxy?.username?.takeIf { it.isNotBlank() }
+			val outboundProxyPassword = if (proxyUsername != null) {
+				required(PROXY_PASSWORD_ENV, "outboundProxy.username is set")
+			} else {
+				check(optional(PROXY_PASSWORD_ENV) == null) {
+					"$PROXY_PASSWORD_ENV is set, but outboundProxy.username is not, so the proxy would never " +
+						"receive the password. Set outboundProxy.username in server.yml, or unset $PROXY_PASSWORD_ENV."
+				}
+				null
+			}
+
 			if (found.isNotEmpty()) {
 				logger.info { "Resolved secrets from ${found.joinToString(", ") { it.label }}" }
 			}
@@ -152,6 +170,7 @@ data class ServerSecrets(
 				tlsPrivateKeyPassword = tlsPrivateKeyPassword,
 				signingKeystorePassword = signingKeystorePassword,
 				oidcClientSecrets = oidcClientSecrets,
+				outboundProxyPassword = outboundProxyPassword,
 			)
 		}
 
@@ -166,6 +185,9 @@ data class ServerSecrets(
 
 		/** Env var that supplies [signingKeystorePassword]. */
 		const val SIGNING_KEYSTORE_PASSWORD_ENV = "OMNISIGN_SIGNING_KEYSTORE_PASSWORD"
+
+		/** Env var that supplies [outboundProxyPassword]. */
+		const val PROXY_PASSWORD_ENV = "OMNISIGN_PROXY_PASSWORD"
 	}
 }
 

@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.throwables.shouldThrow
@@ -50,6 +51,8 @@ import kotlin.time.Duration.Companion.seconds
  * lists a changed configuration uses are warmed up, and trust that becomes incomplete meanwhile is
  * retried, within five minutes, without a restart; a check of the configuration that fails is
  * logged and leaves the cycle on the interval it had; and only the start logs the warm-up at INFO.
+ * The start and each manual refresh apply the configured proxy, and the checks while the cycle
+ * waits apply it only when its setting changed.
  */
 class TrustedListRefreshSchedulerTest : FunSpec({
 
@@ -188,11 +191,19 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 		return TrustedListRefreshScheduler(factory, configRepository)
 	}
 
-	/** A configuration that refreshes the lists every [intervalHours] and uses [customTls] beside the EU LOTL. */
-	fun configWith(intervalHours: Long, customTls: List<CustomTrustedListConfig> = emptyList()) = AppConfig(
+	/**
+	 * A configuration that refreshes the lists every [intervalHours], uses [customTls] beside the EU LOTL and
+	 * sends the downloads through [proxy].
+	 */
+	fun configWith(
+		intervalHours: Long,
+		customTls: List<CustomTrustedListConfig> = emptyList(),
+		proxy: HttpProxyConfig? = null,
+	) = AppConfig(
 		global = GlobalConfig(
 			validation = ValidationConfig(customTrustedLists = customTls),
 			trustedListRefreshIntervalHours = intervalHours,
+			proxy = proxy,
 		)
 	)
 
@@ -280,6 +291,53 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 
 			verify { factory.warmUpTrustedSources(true, emptyList()) }
 			verify(exactly = 0) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("the start and each refreshNow apply the configured proxy, which reads its stored password again") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val proxy = HttpProxyConfig(host = "proxy.omnisign.test", port = 3128)
+		val scheduler = schedulerReading(factory) { configWith(4, proxy = proxy) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+			verify(exactly = 1) { factory.configureProxy(proxy) }
+
+			scheduler.refreshNow()
+			scheduler.refreshNow()
+
+			verify(exactly = 3) { factory.configureProxy(proxy) }
+		}
+	}
+
+	test("while the cycle waits, the proxy is applied again only when its setting changed") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val first = HttpProxyConfig(host = "proxy.omnisign.test", port = 3128)
+		val second = first.copy(port = 8080)
+		var proxy: HttpProxyConfig? = first
+		val scheduler = schedulerReading(factory) { configWith(4, proxy = proxy) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+			runCurrent()
+
+			advanceTimeBy(15.minutes + 1.seconds)
+			verify(exactly = 1) { factory.configureProxy(first) }
+			verify(exactly = 1) { factory.configureProxy(any()) }
+
+			proxy = second
+			advanceTimeBy(5.minutes)
+			proxy = null
+			advanceTimeBy(5.minutes)
+			advanceTimeBy(5.minutes)
+
+			verifyOrder {
+				factory.configureProxy(first)
+				factory.configureProxy(second)
+				factory.configureProxy(null)
+			}
+			verify(exactly = 3) { factory.configureProxy(any()) }
 		}
 	}
 

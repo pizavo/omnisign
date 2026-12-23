@@ -6,6 +6,8 @@ import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.mordant.terminal.Terminal
 import cz.pizavo.omnisign.cli.CliPasswordCallback
+import cz.pizavo.omnisign.cli.ProxyFallback
+import cz.pizavo.omnisign.cli.followProxyEnvironment
 import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.useUtf8OutsideConsoles
@@ -201,6 +203,11 @@ internal fun exitStatusOf(
  * everywhere except to a Windows console, so that the JSON `--json` prints reaches a file or another
  * program as UTF-8 on every system.
  *
+ * Where the JVM is given no proxy of its own, [followProxyEnvironment] has the online requests that
+ * the configuration names no proxy for follow the `https_proxy`, `http_proxy` and `no_proxy`
+ * environment variables, and Koin holds where they find their proxy ([ProxyFallback]) for
+ * `config show`.
+ *
  * Before the command runs, [migrateBeforeRun] moves inline trusted certificates into the trust
  * store and, before the subcommands that send a timestamp server password
  * ([movesTsaPasswordsFirst]), passwords stored under a username alone to the key of their server;
@@ -248,6 +255,8 @@ fun main(args: Array<String>) {
 	useUtf8OutsideConsoles()
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
+	cz.pizavo.omnisign.data.util.allowSystemKerberosLogin()
+	val proxyFallback = followProxyEnvironment()
 
 	val terminal = Terminal()
 	val subcommand = invokedSubcommand(args)
@@ -261,6 +270,7 @@ fun main(args: Array<String>) {
 				if (needsWarmup) single { MutableStateFlow(false) }
 				single<PasswordCallback> { CliPasswordCallback(terminal) }
 				single { Pkcs11ReportRedactor() }
+				single<ProxyFallback> { proxyFallback }
 			},
 		)
 	}

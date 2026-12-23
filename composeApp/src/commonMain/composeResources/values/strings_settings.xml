@@ -66,4 +66,14 @@
 	<string name="settings_region_format_label">Format</string>
 	<string name="settings_region_system_default">System default</string>
 	<string name="settings_region_custom">Custom</string>
+	<string name="settings_proxy_enable_label">Use a proxy</string>
+	<string name="settings_proxy_host_label">Host</string>
+	<string name="settings_proxy_port_label">Port</string>
+	<string name="settings_proxy_bypass_label">Hosts reached directly</string>
+	<string name="settings_proxy_bypass_hint">Separated by commas: a host name, *.example.com for every name in a domain, or * for every host.</string>
+	<string name="settings_error_proxy_host_invalid">Enter the proxy's host name or IP address alone, without a scheme or a port.</string>
+	<string name="settings_error_proxy_port_invalid">The proxy port must be a whole number from 1 to 65535.</string>
+	<string name="settings_error_proxy_bypass_invalid">“%1$s” is not a host name, *. and a domain, or *, so it cannot bypass the proxy.</string>
+	<string name="settings_error_proxy_password_needs_username">A proxy password is stored under its username, so enter the username or clear the password.</string>
+	<string name="settings_error_proxy_password_not_kept">The proxy password cannot be stored: no system credential store is available, so it would be lost when OmniSign closes. Clear the password to save the other settings. On Linux, the credential store is a Secret Service provider such as GNOME Keyring, KWallet or KeePassXC; after starting one, restart OmniSign.</string>
 </resources>

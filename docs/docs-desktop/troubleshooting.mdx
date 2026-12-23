@@ -82,6 +82,32 @@ A useful report includes:
 - The exported log `.zip` — ideally captured with **Debug logging** enabled
   while reproducing the problem.
 
+## Behind a proxy {/* #proxy */}
+
+OmniSign goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
+Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
+carry. While no proxy is set in [Settings → Network → Proxy](guides/settings.mdx#proxy), it sends
+these requests through the proxy the operating system is set to use, so on a network that lets them
+out only through a proxy, it reaches them as the web browser does:
+
+- On Windows, it follows the proxy settings of Windows (Settings → Network & internet → Proxy): a
+  setup script, automatic detection, or a proxy set by hand with the addresses that bypass it.
+- On macOS, it follows the proxies of the network settings, a proxy configuration file included.
+- On Linux, it follows the proxy settings of GNOME. The settings of other desktops, and the
+  `http_proxy` and `https_proxy` environment variables, are not followed.
+
+A proxy of the operating system gets no username or password from OmniSign. One that signs you in
+with Kerberos (`Negotiate`) gets your Kerberos login, on Windows the domain account you signed in
+with; one that asks for a username and password, `NTLM` included, refuses these requests. Set such a
+proxy, or any other that OmniSign should use instead of the operating system's, in
+[Settings → Network → Proxy](guides/settings.mdx#proxy), which takes the username and password and
+overrides the operating system's settings. When timestamps, revocation data or trusted lists fail
+only on such a network, check the proxy set there, or the one the operating system is set to use.
+
+When the error says that the proxy refused the username and password, enter the current password in
+[Settings → Network → Proxy](guides/settings.mdx#proxy). OmniSign does not send refused ones again for
+15 minutes, so that they do not lock your account, and sends a changed password at once.
+
 ## PKCS#11 tokens not detected
 
 When a smart card or USB token doesn't appear in the signing dialog's certificate dropdown,

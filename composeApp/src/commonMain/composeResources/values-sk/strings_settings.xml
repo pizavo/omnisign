@@ -68,4 +68,14 @@
 	<string name="settings_region_format_label">Formát</string>
 	<string name="settings_region_system_default">Predvolené systémom</string>
 	<string name="settings_region_custom">Vlastné</string>
+	<string name="settings_proxy_enable_label">Používať proxy server</string>
+	<string name="settings_proxy_host_label">Hostiteľ</string>
+	<string name="settings_proxy_port_label">Port</string>
+	<string name="settings_proxy_bypass_label">Hostitelia dostupní priamo</string>
+	<string name="settings_proxy_bypass_hint">Oddelené čiarkami: názov hostiteľa, *.example.com pre všetky názvy v doméne, alebo * pre všetkých hostiteľov.</string>
+	<string name="settings_error_proxy_host_invalid">Zadajte len názov hostiteľa alebo IP adresu proxy servera, bez schémy a portu.</string>
+	<string name="settings_error_proxy_port_invalid">Port proxy servera musí byť celé číslo od 1 do 65535.</string>
+	<string name="settings_error_proxy_bypass_invalid">„%1$s“ nie je názov hostiteľa, *. s doménou ani *, proxy server preto preň nemožno obísť.</string>
+	<string name="settings_error_proxy_password_needs_username">Heslo proxy servera sa ukladá pod používateľským menom, zadajte preto používateľské meno alebo heslo vymažte.</string>
+	<string name="settings_error_proxy_password_not_kept">Heslo proxy servera nie je možné uložiť: nie je k dispozícii žiadne systémové úložisko prihlasovacích údajov, takže by sa po zatvorení OmniSign stratilo. Ostatné nastavenia uložíte, keď heslo vymažete. V Linuxe je úložiskom prihlasovacích údajov poskytovateľ služby Secret Service, napríklad GNOME Keyring, KWallet alebo KeePassXC; po jeho spustení OmniSign reštartujte.</string>
 </resources>

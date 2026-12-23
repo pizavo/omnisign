@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigDocumentKind
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -34,10 +35,11 @@ import tools.jackson.module.kotlin.KotlinModule
  *
  * Subclasses provide a mapper builder configured for their format and the format label used in
  * error messages. A Jackson mapper cannot change once built, so this class takes the builder and adds
- * what every format shares: the Kotlin module, tolerance of unknown properties, the mixin that
- * keeps the runtime-only password out of an exported file, the mixin that reads the certificate of a
- * trusted certificate an export made before the trust store holds, and [SensitiveJacksonSerializer],
- * so that a secret no mixin hides fails the export instead of landing in the file.
+ * what every format shares: the Kotlin module, tolerance of unknown properties, the mixins that
+ * keep the runtime-only passwords of the timestamp server and the proxy out of an exported file,
+ * the mixin that reads the certificate of a trusted certificate an export made before the trust
+ * store holds, and [SensitiveJacksonSerializer], so that a secret no mixin hides fails the export
+ * instead of landing in the file.
  *
  * A document is read only as the kind of configuration it holds: a full configuration, the global
  * settings or a profile. Its properties tell which, and whether it holds one at all, as [kindOf]
@@ -57,6 +59,7 @@ abstract class JacksonConfigSerializer(
 		.addModule(SimpleModule().addSerializer(Sensitive::class.java, SensitiveJacksonSerializer()))
 		.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 		.addMixIn(TimestampServerConfig::class.java, TimestampServerConfigMixin::class.java)
+		.addMixIn(HttpProxyConfig::class.java, HttpProxyConfigMixin::class.java)
 		.addMixIn(TrustedCertificateRef::class.java, TrustedCertificateRefMixin::class.java)
 		.build()
 
@@ -362,6 +365,15 @@ abstract class JacksonConfigSerializer(
 		 * `kotlinx.serialization.Transient` but that annotation is unknown to Jackson.
 		 */
 		abstract class TimestampServerConfigMixin {
+			@get:JsonIgnore
+			abstract val runtimePassword: Sensitive<String>?
+		}
+
+		/**
+		 * Jackson mixin that skips the runtime-only [HttpProxyConfig.runtimePassword], as
+		 * [TimestampServerConfigMixin] skips the timestamp server's.
+		 */
+		abstract class HttpProxyConfigMixin {
 			@get:JsonIgnore
 			abstract val runtimePassword: Sensitive<String>?
 		}

@@ -32,10 +32,12 @@ fully editable.
 | **Language & Region**                       | Fully editable                                              |
 | Tokens / PKCS#11 Libraries                  | Hidden                                                      |
 | Archiving (Renewal Jobs, Scheduler)         | Hidden                                                      |
+| Network → Proxy                             | Hidden                                                      |
 | Appearance                                  | Hidden (a Linux-desktop window setting)                     |
 
-Tokens and Archiving are gone because they describe the machine the app runs on: PKCS#11 middleware
-paths, an OS scheduler, filesystem glob patterns. A browser tab has none of those. Trusted lists are
+Tokens, Archiving and Network are gone because they describe the machine the app runs on: PKCS#11
+middleware paths, an OS scheduler, filesystem glob patterns, the proxy its online requests go
+through. A browser tab has none of those. Trusted lists are
 refreshed by the server on its own schedule, so where the desktop app tells when it last refreshed
 them, the dialog says that the server refreshes them, and the manual **Refresh now** control is absent.
 When the server reaches its TSA over plain `http://` with a username, the Timestamp Server category
@@ -66,12 +68,12 @@ downloads the server's configuration — the global settings, every profile, and
 certificates they reference — as one ZIP archive. It is a useful way to hand the policy to an auditor,
 or to seed a desktop installation with the same settings.
 
-The archive leaves out what only makes sense on the server: its PKCS#11 libraries and every path on
-its file system. A custom validation policy keeps its type but loses its file, so a desktop app that
-imports the archive validates under it only once you choose the policy file in its Settings. Trusted
-lists read from a file on the server, or verified against a certificate in one, are left out whole,
-and so is every list of the same name, so that no profile trusts a list it did not trust on the
-server; the trusted certificates are all there.
+The archive leaves out what only makes sense on the server: its PKCS#11 libraries, the proxy its
+online requests go through, and every path on its file system. A custom validation policy keeps its
+type but loses its file, so a desktop app that imports the archive validates under it only once you
+choose the policy file in its Settings. Trusted lists read from a file on the server, or verified
+against a certificate in one, are left out whole, and so is every list of the same name, so that no
+profile trusts a list it did not trust on the server; the trusted certificates are all there.
 
 The desktop app names this panel **Import & Export** and offers an **Import** beside the export. The
 web app has none: an import would replace the configuration, and the server's configuration is

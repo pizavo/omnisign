@@ -16,13 +16,17 @@ import org.gradle.internal.os.OperatingSystem
  * Every module that a class on their runtime classpaths refers to is here, even one the app may never need: those
  * add about 2 MB to a runtime of more than 80 MB, while one that is missing breaks the installed app and nothing
  * before it. `checkRuntimeModules` finds a missing one. `jdk.net` opens every connection of `httpclient5`, and
- * `jdk.security.auth` lets dbus-java log in to the session bus on Linux, without which no Secret Service keyring is
- * reachable.
+ * `java.security.jgss` holds the GSS-API with which a proxy's Kerberos (`Negotiate`) challenge is answered, with the
+ * bridge to the Windows login. `jdk.security.auth` has two uses. It lets dbus-java log in to the session bus on Linux,
+ * without which no Secret Service keyring is reachable, and it holds `Krb5LoginModule`, which reads the Kerberos ticket
+ * cache on Linux and macOS for that challenge.
  *
  * The check cannot find three of them missing, because they are loaded by name only: `jdk.crypto.cryptoki`, the
  * security provider for PKCS#11 tokens, and on Windows `jdk.crypto.mscapi`, the one for the Windows certificate store,
  * and `jdk.accessibility`, the bridge to screen readers, without which AWT does not start for a user who has turned
- * that bridge on. `PackagedRuntimeModulesTest` in `shared` finds those.
+ * that bridge on. JAAS loads `Krb5LoginModule` by name as well, so the check asks for `jdk.security.auth` only as long
+ * as dbus-java is on the classpath; without the module, the Kerberos login would fail without a word, as it does where
+ * there is no ticket. `PackagedRuntimeModulesTest` in `shared` finds all four.
  */
 val packagedRuntimeModules: List<String> = listOf(
 	"java.compiler",

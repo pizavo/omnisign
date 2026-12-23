@@ -54,6 +54,14 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
                     )
                 }
             }
+            "password" -> {
+                if (parentLooksLike(beanOrClass, "OutboundProxyConfig")) {
+                    throw IllegalArgumentException(
+                        "outboundProxy.password cannot be set in YAML. Set the " +
+                            "${ServerSecrets.PROXY_PASSWORD_ENV} environment variable instead.",
+                    )
+                }
+            }
             "clientSecret" -> throw IllegalArgumentException(
                 "OIDC provider clientSecret cannot be set in YAML. Set the per-provider " +
                     "OMNISIGN_OIDC_<NAME>_CLIENT_SECRET environment variable instead — " +
@@ -66,9 +74,10 @@ class RemovedSecretFieldHandler : DeserializationProblemHandler() {
     }
 
     /**
-     * Cheap class-name probe used to scope the generic `secret` field name to the
-     * `SessionConfig` context only — other YAML branches might legitimately use the
-     * same key name in a future config addition, and we do not want to over-trigger.
+     * Cheap class-name probe used to scope the generic `secret` and `password` field names to
+     * the `SessionConfig` and `OutboundProxyConfig` contexts only — other YAML branches might
+     * legitimately use the same key name in a future config addition, and we do not want to
+     * over-trigger.
      */
     private fun parentLooksLike(beanOrClass: Any?, simpleName: String): Boolean {
         val cls = when (beanOrClass) {

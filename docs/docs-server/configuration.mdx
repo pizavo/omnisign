@@ -64,6 +64,7 @@ YAML field that must carry a `${VAR}` reference rather than a literal.
 | `OMNISIGN_TLS_KEYSTORE_PASSWORD`    | TLS keystore password (required when `tls:` is set)                |
 | `OMNISIGN_TLS_PRIVATE_KEY_PASSWORD` | TLS private-key password (optional; falls back to the keystore password) |
 | `OMNISIGN_SIGNING_KEYSTORE_PASSWORD`| File signing-keystore password (required when `operations.signingKeystorePath` is set with `SIGN` enabled) |
+| `OMNISIGN_PROXY_PASSWORD`           | Password of the [outbound proxy](#outboundproxy) (required when `outboundProxy.username` is set; startup fails when it is set without that username) |
 
 `OMNISIGN_EXTERNAL_URL` is not a secret, but belongs alongside them: it sets the public base URL used
 to build OAuth2 redirect URIs, and is recommended in production.
@@ -311,6 +312,55 @@ other non-public addresses. See [Security → Issuer downloads](security#aia).
 aia:
   allowPrivateAddresses: false   # true only if an internal CA publishes its issuers on an internal address
 ```
+
+### `outboundProxy`
+
+The HTTP proxy the server's online requests go through: those to the timestamp servers, the OCSP
+responders and CRLs, the trusted lists, and the issuers of certificates. Every one of them goes
+through it, `http://` and `https://` URLs alike, except those to the hosts `bypassHosts` names. Not to
+be confused with [`proxy`](#proxy), the reverse proxy in front of the server. Without this block, the
+server follows the proxy that Java system properties name (see
+[Deployment → Outbound proxy](deployment#outbound-proxy)).
+
+```yaml
+outboundProxy:
+  host: proxy.example.org      # host name or IP address alone, no scheme and no port
+  port: 3128                   # 1 to 65535
+  username: omnisign           # optional; its password comes from OMNISIGN_PROXY_PASSWORD
+  bypassHosts:                 # optional; hosts reached directly
+    - localhost
+    - "*.intra.example.org"    # every name in the domain, not intra.example.org itself
+```
+
+A `bypassHosts` entry is a host name or IPv4 address, `*.` and a domain, or `*` for every host; no
+host is reached directly unless the list names it, not even `localhost`. An IPv6 address is not
+supported there, so a request to one always goes through the proxy. One proxy serves `http://` and
+`https://` URLs alike; where they need different proxies, leave this block out and use the Java
+properties of [Deployment → Outbound proxy](deployment#outbound-proxy). Startup fails on a host with
+a scheme or a port, a port outside 1 to 65535, a blank username, an entry of any other form, and a
+`password` key, whose value belongs in `OMNISIGN_PROXY_PASSWORD` (see [Secrets](#secrets)). The proxy
+cannot be set in [`signing.yml`](signing-policy), and the configuration the server exports at
+`GET /api/v1/config/export` leaves it out.
+
+With a `username` and `OMNISIGN_PROXY_PASSWORD`, the proxy gets them in the first of `NTLM`, `Digest`
+and `Basic` that it offers, and a Kerberos login (`Negotiate`) only when it offers none of the three.
+Without them, it gets the Kerberos login alone. The server answers in one scheme: when the proxy
+refuses that login, the request fails.
+`Negotiate` needs no username: the server uses the Kerberos tickets of the account it runs under, in
+the ticket cache file `KRB5CCNAME` names or `/tmp/krb5cc_` followed by the account's number (see
+[Deployment → Outbound proxy](deployment#outbound-proxy)). `NTLM` takes a `username` written
+`DOMAIN\user` or `user@domain` and the password in `OMNISIGN_PROXY_PASSWORD`. Apache HttpClient,
+through which the server goes online, has marked its `NTLM` and `Negotiate` support as deprecated
+since version 5.3 and no longer turns it on by itself; the server turns it on, and a later HttpClient
+may remove it.
+
+A username and password the proxy has refused are not sent again for 15 minutes, because repeated
+attempts can lock a Windows account. Requests through the proxy fail with that reason meanwhile, and
+the server logs a warning once. A refused download of an issuer certificate over `http` does not
+count yet, as the server that a certificate names can send such a refusal itself: another request
+then tries them once more. After the 15 minutes the server tries them again, so it recovers by itself
+when the account is unlocked. When the password has changed, set the new one in
+`OMNISIGN_PROXY_PASSWORD` and restart the server.
 
 ### `maxFileSize`
 

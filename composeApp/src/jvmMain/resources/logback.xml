@@ -36,6 +36,8 @@
          Their own INFO level keeps them quiet when extended logging lowers org.apache. -->
     <logger name="org.apache.hc.client5.http.headers" level="INFO"/>
     <logger name="org.apache.hc.client5.http.wire" level="INFO"/>
+    <!-- HttpClient's Negotiate scheme writes the Kerberos token it sends a proxy at DEBUG. -->
+    <logger name="org.apache.hc.client5.http.impl.auth.GGSSchemeBase" level="INFO"/>
     <!-- veraPDF, which DSS runs to check PDF/A conformance, logs through java.util.logging,
          which the jul-to-slf4j bridge routes here. Like PDFBox's parser, it warns about
          every structural fault it tolerates. -->
