@@ -31,17 +31,8 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/data/service/
 function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPartyCreditsReader.kt ThirdPartyCreditsReader.load
 
 # Files with more than one top-level type.
-# Predate the rule.
-several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
-several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/config/SigningConfigLoader.kt SigningConfigLoader,TimestampServerConfigMixin
-several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock,OidcDiscoveryServiceTest
 # On purpose: a KSerializer beside the type it serializes.
 several-top-level-types shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/value/Sensitive.kt Sensitive,SensitiveSerializer
-
-# Files not named after their only top-level type.
-file-not-named-after-type composeApp/src/webMain/kotlin/cz/pizavo/omnisign/web/auth/WebPkce.kt PkceHandoff
-file-not-named-after-type server/src/main/kotlin/cz/pizavo/omnisign/config/SecretResolver.kt ServerSecrets
-file-not-named-after-type shared/src/commonMain/kotlin/cz/pizavo/omnisign/domain/model/config/EtsiConstants.kt EtsiUriHint
 
 # Objects outside the allowed cases.
 # On purpose: a stateless formatter and a message table, with no collaborators to inject.

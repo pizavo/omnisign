@@ -20,7 +20,7 @@ import kotlinx.coroutines.await
  * unguessable, so both are checked rather than assumed — the digest against an independently written
  * computation, the randomness across repeated generation.
  */
-class WebPkceTest : FunSpec({
+class PkceHandoffTest : FunSpec({
 
 	val base64Url = Regex("^[A-Za-z0-9_-]+$")
 
