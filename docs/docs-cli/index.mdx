@@ -125,9 +125,9 @@ the names are formed. Explicit command-line flags always take precedence.
 `--quiet` suits scripts and scheduled runs that act on the exit status:
 
 - `sign` and `timestamp` leave out their result summary and print only warnings and errors.
-- `validate` prints nothing unless the document cannot be validated. The
-  [exit status](commands/validate#exit-codes) gives the verdict, and `--report-out` still writes the
-  report.
+- `validate` prints nothing unless the document cannot be validated or the file `--report-out` names
+  cannot be written. The [exit status](commands/validate#exit-codes) gives the verdict, and
+  `--report-out` still writes the report.
 - `renew` prints only the files that failed (`[ERROR]`) or whose deadline has passed (`[TERMINAL]`),
   each under the name of its job, and the warnings of renewed files. It leaves out the other files,
   the summary, and the notes that another run is in progress or that no job is configured.

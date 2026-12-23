@@ -6,7 +6,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import kotlinx.serialization.Serializable
 
 /**
- * Format of the raw DSS validation report to write to disk.
+ * Format of a raw DSS validation report.
  */
 @Serializable
 enum class RawReportFormat {
@@ -55,19 +55,14 @@ enum class RawReportFormat {
  * @property disabledEncryptionAlgorithms Per-request strictly-tightening overrides for the
  *   encryption algorithms the operation refuses. Sent as the `disableEncryptionAlgorithm`
  *   multipart field by the web target.
- * @property rawReportOutputPath When non-null the repository writes the native DSS report
- *   to this path in addition to returning the domain [cz.pizavo.omnisign.domain.model.validation.ValidationReport].
- *   JVM-only; the web target ignores this field.
- * @property rawReportFormat Format of the raw report to write; ignored when
- *   [rawReportOutputPath] is null. Defaults to [RawReportFormat.XML_DETAILED]. JVM-only.
  * @property rawReportFormats Raw DSS report formats to marshal into
  *   [cz.pizavo.omnisign.domain.model.validation.ValidationReport.rawReports]. Each requested
  *   format triggers a separate (potentially expensive) JAXB marshalling pass, so the default is
- *   empty and callers opt in. The desktop UI requests the full set so the user can export any
- *   format on demand without re-validating. The CLI leaves it empty (it writes a single format
- *   directly via [rawReportOutputPath]). The web target forwards the set to the server as the
- *   `formats` multipart field. Independent of [rawReportOutputPath], which writes a single
- *   format straight to disk.
+ *   empty and callers opt in. A format DSS cannot marshal is missing from the report, whose
+ *   verdict stands. The desktop UI requests the full set so the user can export any format on
+ *   demand without re-validating. The CLI requests the one format it writes to the file
+ *   `--report-out` names. The web target forwards the set to the server as the `formats`
+ *   multipart field.
  * @property language BCP-47 language tag the DSS report messages should be localized to (e.g. `cs`,
  *   `sk`, `en`), or `null` to use the JVM default locale. Set server-side from the request's
  *   `Accept-Language` header; the in-process JVM flows (desktop / CLI) leave it null and rely on the
@@ -81,8 +76,6 @@ data class ValidationParameters(
 	val profileName: String? = null,
 	val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),
 	val disabledEncryptionAlgorithms: Set<EncryptionAlgorithm> = emptySet(),
-	val rawReportOutputPath: String? = null,
-	val rawReportFormat: RawReportFormat = RawReportFormat.XML_DETAILED,
 	val rawReportFormats: Set<RawReportFormat> = emptySet(),
 	val language: String? = null,
 ) {
@@ -96,8 +89,6 @@ data class ValidationParameters(
 			profileName == other.profileName &&
 			disabledHashAlgorithms == other.disabledHashAlgorithms &&
 			disabledEncryptionAlgorithms == other.disabledEncryptionAlgorithms &&
-			rawReportOutputPath == other.rawReportOutputPath &&
-			rawReportFormat == other.rawReportFormat &&
 			rawReportFormats == other.rawReportFormats &&
 			language == other.language
 	}
@@ -110,8 +101,6 @@ data class ValidationParameters(
 		result = 31 * result + (profileName?.hashCode() ?: 0)
 		result = 31 * result + disabledHashAlgorithms.hashCode()
 		result = 31 * result + disabledEncryptionAlgorithms.hashCode()
-		result = 31 * result + (rawReportOutputPath?.hashCode() ?: 0)
-		result = 31 * result + rawReportFormat.hashCode()
 		result = 31 * result + rawReportFormats.hashCode()
 		result = 31 * result + (language?.hashCode() ?: 0)
 		return result

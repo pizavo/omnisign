@@ -171,7 +171,8 @@ omnisign --json validate -f contract.pdf
 ```
 
 The result is a thin envelope — `success`, the validation `report`, `rawReportPath` (the file
-`--report-out` wrote, `null` without it) and `error` (`null` unless the validation could not run).
+`--report-out` wrote, `null` without it or when that file could not be written) and `error` (`null`
+unless the validation could not run).
 `success` only says that the validation ran; the verdict is the report's `overallResult`, and the
 [exit status](#exit-codes) gives it too:
 
@@ -232,17 +233,24 @@ its value as it is. When the operation fails, `report` is null and `error` holds
 ## Exit codes
 
 The exit status gives the verdict, so a script can act on it without reading the report. The report
-is printed in full whatever the status, unless the global `--quiet` flag leaves it out, and `--json`
-uses the same codes. With `--quiet`, `validate` prints nothing but the error of status `1`, while
-`--report-out` still writes the raw report.
+is printed in full whatever verdict it gives, unless the global `--quiet` flag leaves it out, and
+`--json` uses the same codes. With `--quiet`, `validate` prints nothing but the error of status `1`,
+while `--report-out` still writes the raw report.
 
 | Code | Meaning                                                                                                                          |
 |------|----------------------------------------------------------------------------------------------------------------------------------|
 | `0`  | Every signature is valid (`VALID`).                                                                                              |
-| `1`  | The document could not be validated, for example because it is not a PDF or an option is wrong. The error is printed instead of a report. |
+| `1`  | The document could not be validated, for example because it is not a PDF or an option is wrong. The error is printed instead of a report. Also when the document was validated but the raw report `--report-out` asks for could not be written; see below. |
 | `2`  | A signature is not valid (`INVALID`).                                                                                            |
 | `3`  | The result could not be determined (`INDETERMINATE`), for example because the signing certificate reaches no trust anchor or its revocation status is not yet known. |
 | `4`  | The document has no signatures (`NO_SIGNATURES`). Document timestamps alone do not count as signatures.                          |
+
+When the file `--report-out` names cannot be written, the document is validated all the same: the report
+is printed as usual, an error on stderr says why the file is missing, and the command ends with status
+`1` whatever the verdict, because the file you asked for is not there. The error names the verdict too,
+also with `--quiet`, and with `--json` it is the report's `overallResult`, while `rawReportPath` is
+`null`. A file that was there before keeps its contents, unless the error says that it may be
+incomplete.
 
 ```bash
 omnisign validate -f contract.pdf > report.txt

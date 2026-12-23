@@ -52,11 +52,13 @@ import eu.europa.esig.dss.spi.validation.executor.DefaultValidationContextExecut
 import eu.europa.esig.dss.spi.validation.executor.ValidationContextExecutor
 import eu.europa.esig.dss.validation.SignedDocumentValidator
 import eu.europa.esig.dss.validation.reports.Reports
-import java.io.File
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.Locale
 import kotlin.io.path.Path
 import kotlin.io.path.isReadable
 import kotlin.io.path.isRegularFile
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * DSS sub-indications ([SubIndication.toString], i.e. the enum name our report stores) that mean the
@@ -195,10 +197,6 @@ class DssValidationRepository(
 
 
 			val reports = validator.validateDocument(policy)
-
-			parameters.rawReportOutputPath?.let { outPath ->
-				writeRawReport(reports, outPath, parameters.rawReportFormat)
-			}
 
 			val verifierWarnings = warningSanitizer
 				.sanitize(statusAlert.drain(), certificateNamesById(reports))
@@ -866,45 +864,29 @@ class DssValidationRepository(
 	 *
 	 * Each `reports.xml*` getter triggers a JAXB marshalling pass (the diagnostic-data
 	 * report in particular can be large), so formats absent from [formats] are never
-	 * marshaled. An empty [formats] set — the default for the CLI and server, which do
-	 * not expose raw-report export — skips marshalling entirely.
+	 * marshaled, and an empty [formats] set, the default, skips marshalling entirely. The
+	 * strings are the ones DSS writes itself, with no round-trip through the domain model.
+	 *
+	 * A report DSS cannot marshal is left out and logged: the validation is complete by then,
+	 * so its verdict must not be lost with the raw report.
 	 */
-	private fun extractRawReports(
+	internal fun extractRawReports(
 		reports: Reports,
 		formats: Set<RawReportFormat>,
-	): Map<RawReportFormat, String> {
-		if (formats.isEmpty()) return emptyMap()
-		return buildMap {
-			if (RawReportFormat.XML_DETAILED in formats) {
-				reports.xmlDetailedReport?.let { put(RawReportFormat.XML_DETAILED, it) }
+	): Map<RawReportFormat, String> = buildMap {
+		for (format in formats) {
+			runCatching {
+				when (format) {
+					RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport
+					RawReportFormat.XML_SIMPLE -> reports.xmlSimpleReport
+					RawReportFormat.XML_DIAGNOSTIC -> reports.xmlDiagnosticData
+					RawReportFormat.XML_ETSI -> reports.xmlValidationReport
+				}
 			}
-			if (RawReportFormat.XML_SIMPLE in formats) {
-				reports.xmlSimpleReport?.let { put(RawReportFormat.XML_SIMPLE, it) }
-			}
-			if (RawReportFormat.XML_DIAGNOSTIC in formats) {
-				reports.xmlDiagnosticData?.let { put(RawReportFormat.XML_DIAGNOSTIC, it) }
-			}
-			if (RawReportFormat.XML_ETSI in formats) {
-				reports.xmlValidationReport?.let { put(RawReportFormat.XML_ETSI, it) }
-			}
+				.onFailure { logger.warn(it) { "DSS could not write its ${format.name} report" } }
+				.getOrNull()
+				?.let { put(format, it) }
 		}
-	}
-
-	/**
-	 * Write the native DSS report in the requested [format] to [outputPath].
-	 *
-	 * Uses the pre-marshaled XML strings that [Reports] caches internally, so the
-	 * output is identical to what the DSS webapp produces — no round-trip through the
-	 * domain model.
-	 */
-	private fun writeRawReport(reports: Reports, outputPath: String, format: RawReportFormat) {
-		val xml = when (format) {
-			RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport
-			RawReportFormat.XML_SIMPLE -> reports.xmlSimpleReport
-			RawReportFormat.XML_DIAGNOSTIC -> reports.xmlDiagnosticData
-			RawReportFormat.XML_ETSI -> reports.xmlValidationReport
-		}
-		File(outputPath).also { it.parentFile?.mkdirs() }.writeText(xml)
 	}
 
 	/**

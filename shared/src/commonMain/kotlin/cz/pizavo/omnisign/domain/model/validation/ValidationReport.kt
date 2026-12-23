@@ -17,9 +17,9 @@ import kotlin.time.Instant
  * @property rawReports Pre-marshaled DSS report XML strings keyed by [RawReportFormat].
  *   Populated on JVM after validation only for the formats the caller requested via
  *   [cz.pizavo.omnisign.domain.model.parameters.ValidationParameters.rawReportFormats],
- *   so the desktop UI can export them without re-running validation. Empty when no
- *   formats were requested (the CLI by default; the server when its `formats` multipart
- *   field is absent) and on non-JVM targets.
+ *   so the desktop UI can export them without re-running validation. A format DSS could
+ *   not produce is missing. Empty when no formats were requested (the CLI without
+ *   `--report-out`; the server when its `formats` multipart field is absent).
  */
 @Serializable
 data class ValidationReport(

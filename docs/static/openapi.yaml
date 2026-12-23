@@ -1576,7 +1576,9 @@ components:
             $ref: '#/components/schemas/LocalizableText'
         rawReports:
           type: object
-          description: Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`.
+          description: >
+            Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`. A
+            requested format DSS could not produce is missing, while the rest of the report stands.
           additionalProperties:
             type: string
           propertyNames:

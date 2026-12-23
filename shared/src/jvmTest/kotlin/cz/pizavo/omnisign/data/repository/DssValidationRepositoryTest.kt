@@ -1,5 +1,8 @@
 package cz.pizavo.omnisign.data.repository
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -73,6 +76,7 @@ import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoGeneratorBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
 import org.bouncycastle.tsp.TimeStampTokenGenerator
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.math.BigInteger
 import java.security.KeyStore
@@ -114,6 +118,8 @@ import java.util.Properties
  *
  * A signature made with a disabled hash or encryption algorithm says so in a warning, whichever algorithm
  * it is and whatever policy the document is validated under.
+ *
+ * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
 class DssValidationRepositoryTest : FunSpec({
 
@@ -638,6 +644,43 @@ class DssValidationRepositoryTest : FunSpec({
 		trustSourcesOf = { emptyList() },
 		trustedByList = { false },
 	)
+
+	/** The lines [DssValidationRepository] logs while [action] runs. */
+	fun logged(action: () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.data.repository.DssValidationRepository") as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		try {
+			action()
+		} finally {
+			logger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.map { it.formattedMessage }
+	}
+
+	test("a raw report DSS cannot write is left out and logged, and each of the others asked for is DSS's own") {
+		val reports = mockk<Reports> {
+			every { xmlDetailedReport } returns "<DetailedReport/>"
+			every { xmlSimpleReport } throws IllegalStateException("cannot be marshalled")
+			every { xmlDiagnosticData } returns "<DiagnosticData/>"
+			every { xmlValidationReport } throws NoClassDefFoundError("missing/from/the/runtime")
+		}
+
+		logged {
+			offlineRepository.extractRawReports(reports, RawReportFormat.entries.toSet()) shouldBe mapOf(
+				RawReportFormat.XML_DETAILED to "<DetailedReport/>",
+				RawReportFormat.XML_DIAGNOSTIC to "<DiagnosticData/>",
+			)
+		} shouldBe listOf(
+			"DSS could not write its XML_SIMPLE report",
+			"DSS could not write its XML_ETSI report",
+		)
+		offlineRepository.extractRawReports(reports, setOf(RawReportFormat.XML_DIAGNOSTIC)).keys shouldBe
+			setOf(RawReportFormat.XML_DIAGNOSTIC)
+	}
 
 	test("a disabled hash algorithm is warned of on a signature that uses it, whichever algorithm it is") {
 		val reports = dssReports(signedPdf())
