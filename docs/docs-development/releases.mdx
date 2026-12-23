@@ -57,6 +57,13 @@ branch, so commits that reached `main` after that point do not count as the pull
 For a push, it compares the commit before the push with the one after. A new branch, or a diff git
 cannot work out, such as one from a commit the clone lacks, builds to be safe.
 
+A new commit in a pull request cancels the `ci-*.yml` runs that still check an older commit of it.
+Runs on `main` and dispatched ones are never cancelled that way. A job also ends by itself, as a
+failure, after 40 minutes, or 15 in `ci-conventions.yml` and `ci-docs.yml`, which is about twice as
+long as the slowest run has taken. Without that limit GitHub lets a job that hangs, as a test can
+after a dependency update, run for six hours. Only a few macOS jobs run at once in the whole
+repository, so such jobs would keep every other pull request waiting for its checks.
+
 On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
 them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
 run with `omnisign --version`. The desktop's are only simulated on Ubuntu and installed without
