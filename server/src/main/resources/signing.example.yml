@@ -53,9 +53,9 @@ global:
   #   PADES_BASELINE_LT  - adds an RFC 3161 signature timestamp (needs timestampServer) plus
   #                        long-term revocation material (CRL/OCSP)
   #   PADES_BASELINE_LTA - adds an archival document timestamp
-  # PADES_BASELINE_T is NOT configurable and is rejected at startup: B-T exists only as a
-  # runtime fallback, applied automatically when a B-LT signature cannot obtain revocation
-  # data. Configuring it as a target would silently produce B-B.
+  # PADES_BASELINE_T is NOT configurable and is rejected at startup. Name PADES_BASELINE_LT,
+  # whose signatures carry the same timestamp and come back at B-T, with a warning, when the
+  # revocation data cannot be obtained. A single request may still ask for PADES_BASELINE_T.
   defaultSignatureLevel: PADES_BASELINE_B
 
   # Hash algorithms forbidden everywhere; a profile or per-request override can never

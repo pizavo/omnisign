@@ -153,9 +153,10 @@ with [`signingKeystorePath`](configuration#operations), to use them. Left unset,
 algorithm signs. The CLI's [algorithms](/cli/commands/algorithms) page says more.
 
 **`PADES_BASELINE_T` cannot be configured** — neither as `global.defaultSignatureLevel` nor as a
-profile's `signatureLevel`. The server rejects it at startup and points you to `PADES_BASELINE_LT`.
-B-T is only ever a *runtime fallback*, applied automatically when a B-LT sign cannot obtain revocation
-data; configuring it as a target would silently produce B-B.
+profile's `signatureLevel`. The server rejects it at startup and points you to `PADES_BASELINE_LT`,
+whose signatures carry the same timestamp. A signature whose revocation data cannot be obtained comes
+back at B-T with a warning, so B-T is a *fallback* rather than a setting. A single request may still
+ask for it in its `signatureLevel` field and is then signed at B-T.
 
 ### Trusted certificates
 
