@@ -4,7 +4,7 @@ package cz.pizavo.omnisign.ui.toast
  * A single user-facing toast/snackbar payload, dispatched via [ToastService.show].
  *
  * Pure value type — production callers construct one and hand it to the service; the service
- * wraps it in an [ActiveToast] with an id+timing slot before publishing.  Multiple
+ * wraps it in an [ActiveToast] of its own before publishing.  Multiple
  * [cz.pizavo.omnisign.ui.toast.ToastHost] renderers (root layout + any open dialog's
  * baked-in slot via [cz.pizavo.omnisign.lumo.components.Dialog]) then read that same active
  * payload from the service's [kotlinx.coroutines.flow.StateFlow] and render it at their

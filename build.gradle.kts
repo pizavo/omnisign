@@ -141,9 +141,9 @@ dependencies {
  *
  * Each shipping surface is resolved separately — the CLI, server and desktop runtime
  * classpaths here, the web one through `:composeApp:collectWebRuntimeCoordinates` plus
- * the Wasm npm lockfile — so every component records which packages actually contain it.
- * Without that split the web build would credit the whole JVM stack it cannot even load,
- * and would still miss its own npm dependencies.
+ * the Wasm npm lockfile — so every component records which packages actually contain it, and
+ * how many of its artifacts each of them contains. Without that split the web build would credit
+ * the whole JVM stack it cannot even load, and would still miss its own npm dependencies.
  *
  * An npm package counts wherever the lockfile installs it, not only at the top level. npm
  * nests a copy under another package's or a workspace's `node_modules` when versions clash,
@@ -491,6 +491,7 @@ tasks.register("generateThirdPartyNotices") {
         val entries = usedComponents.sortedBy { (it["name"] as String).lowercase() }
         entries.forEachIndexed { index, component ->
             val licenseId = component["license"] as String
+            val coordinates = artifactsByComponent[component["name"] as String]!!
             val fields = buildList {
                 add("\"name\": ${jsonString(component["name"] as String)}")
                 add("\"licenseId\": ${jsonString(licenseId)}")
@@ -499,7 +500,11 @@ tasks.register("generateThirdPartyNotices") {
                 (component["copyright"] as? String)?.let { add("\"copyright\": ${jsonString(it)}") }
                 (component["homepage"] as? String)?.let { add("\"homepage\": ${jsonString(it)}") }
                 add("\"surfaces\": [${surfacesOf(component).joinToString(", ") { jsonString(it) }}]")
-                add("\"artifacts\": ${artifactsByComponent[component["name"] as String]!!.size}")
+                add("\"artifacts\": ${coordinates.size}")
+                val counts = surfacesOf(component).joinToString(", ") { surface ->
+                    "${jsonString(surface)}: ${coordinates.count { surface in surfacesByCoordinate.getValue(it) }}"
+                }
+                add("\"artifactsBySurface\": { $counts }")
             }
             credits.append("\t{ ")
             credits.append(fields.joinToString(", "))

@@ -32,7 +32,9 @@ import kotlinx.serialization.Serializable
  *   does not distribute. Kept as plain strings rather than an enum so that a surface added by a
  *   future generator cannot fail the whole parse and blank out the credits.
  * @property artifacts Number of individual artifacts (jars or npm packages) this component
- *   contributes.
+ *   contributes across all the packages together, so no single package need contain that many.
+ * @property artifactsBySurface Number of this component's artifacts that each of the [surfaces]
+ *   contains, keyed by surface. Empty in the credits of a server that predates the field.
  */
 @Serializable
 data class ThirdPartyComponent(
@@ -44,4 +46,5 @@ data class ThirdPartyComponent(
     @SerialName("homepage") val homepage: String? = null,
     @SerialName("surfaces") val surfaces: List<String> = emptyList(),
     @SerialName("artifacts") val artifacts: Int = 1,
+    @SerialName("artifactsBySurface") val artifactsBySurface: Map<String, Int> = emptyMap(),
 )

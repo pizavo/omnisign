@@ -75,7 +75,8 @@ omnisign --json credits | jq '.components[] | select(.licenseId | startswith("LG
       "copyright": "Copyright © 2015 European Commission, provided under the CEF programme",
       "homepage": "https://github.com/esig/dss",
       "surfaces": ["cli", "server", "desktop"],
-      "artifacts": 40
+      "artifacts": 40,
+      "artifactsBySurface": { "cli": 40, "server": 40, "desktop": 40 }
     }
   ],
   "license": "AGPL-3.0-or-later",
@@ -84,6 +85,9 @@ omnisign --json credits | jq '.components[] | select(.licenseId | startswith("LG
   "poweredBy": "OmniSign"
 }
 ```
+
+`artifacts` counts the component's artifacts across all OmniSign packages together, and
+`artifactsBySurface` those that each package contains.
 
 ## Exit codes
 

@@ -35,7 +35,8 @@ sealed interface TimestampDialogState {
 	 *   offered). The option the dialog opens on, [timestampType], is never one of them.
 	 * @property suggestedName Default file-name stem (no extension) for the save dialog, e.g. `contract-extended`.
 	 * @property inputDirectory Source-document directory used as the save dialog's initial location; `null` on the web target.
-	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job after a successful LTA extension.
+	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job once it is saved, at any
+	 *   signature level.
 	 * @property ltMaterialUsable Whether the long-term validation material the document already
 	 *   carries can be used. When `false` the document is at [currentLevel] in form only — its
 	 *   revocation data is there but no validator will accept it, and the signing certificate has

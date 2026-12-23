@@ -82,7 +82,8 @@ sealed interface SigningDialogState {
 	 *   [effectiveSignatureLevel] keeps while both checkboxes are as [configAddSignatureTimestamp]
 	 *   and [configAddArchivalTimestamp] set them, or `null` when the checkboxes alone decide.
 	 * @property disabledHashAlgorithms Hash algorithms that are disabled in the current config.
-	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job after a successful LTA signing.
+	 * @property addToRenewalJob Whether to offer adding the output file to a renewal job once it is saved, at any
+	 *   signature level.
 	 * @property refreshing `true` while a background PKCS#11 discovery cycle is in flight after the
 	 *   dialog has already opened — typically triggered by a PC/SC reader-state event (card inserted /
 	 *   removed, reader plugged / unplugged) — and until the certificate list is re-fetched after it,

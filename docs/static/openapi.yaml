@@ -1386,7 +1386,7 @@ components:
 
     ThirdPartyComponent:
       type: object
-      required: [name, licenseId, licenseName, licenseText, surfaces, artifacts]
+      required: [name, licenseId, licenseName, licenseText, surfaces, artifacts, artifactsBySurface]
       properties:
         name:
           type: string
@@ -1414,15 +1414,25 @@ components:
         surfaces:
           type: array
           description: |
-            OmniSign packages that contain this component. Always `["server"]` here, since the
-            response is filtered to what this package ships.
+            OmniSign packages that contain this component. `server` is always among them here,
+            since the response lists only what this package ships.
           items:
             type: string
             enum: [cli, server, desktop, web]
         artifacts:
           type: integer
-          description: Number of individual artifacts (jars or npm packages) this component contributes.
+          description: >
+            Number of individual artifacts (jars or npm packages) this component contributes across all
+            the packages together.
           example: 40
+        artifactsBySurface:
+          type: object
+          description: >
+            Number of this component's artifacts that each of its `surfaces` contains, keyed by
+            surface. `server` is the number this server ships.
+          additionalProperties:
+            type: integer
+          example: { cli: 40, server: 40, desktop: 40 }
 
     SigningResultMeta:
       type: object

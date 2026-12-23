@@ -29,7 +29,7 @@
 	<string name="signing_cert_not_qualified_tooltip">Certifikát nenesie vyhlásenia QCStatements označujúce kvalifikáciu podľa eIDAS.</string>
 	<string name="signing_no_tokens_detected">Nezistili sa žiadne tokeny.</string>
 	<string name="signing_no_tokens_hint_smartcard">Vložte čipovú kartu na načítanie jej certifikátov alebo použite tlačidlo importu na načítanie súboru PKCS#12.</string>
-	<string name="signing_no_tokens_hint_library">Ak váš token PKCS#11 nie je rozpoznaný automaticky, pridajte cestu k jeho knižnici v časti Globálne nastavenia → Knižnice PKCS#11.</string>
+	<string name="signing_no_tokens_hint_library">Ak váš token PKCS#11 nie je rozpoznaný automaticky, pridajte cestu k jeho knižnici v časti Nastavenia → Tokeny → Knižnice PKCS#11.</string>
 	<string name="signing_no_server_certificates">Server neponúka žiadny podpisový certifikát.</string>
 	<string name="signing_no_server_certificates_hint">Požiadajte správcu servera, aby nejaký pridal.</string>
 	<string name="signing_show_diagnostic_info">Zobraziť diagnostické informácie</string>

@@ -48,7 +48,10 @@ import cz.pizavo.omnisign.lumo.components.TooltipBox
 import cz.pizavo.omnisign.lumo.components.rememberTooltipState
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.GlobChip
+import cz.pizavo.omnisign.ui.model.GlobWarning
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
+import cz.pizavo.omnisign.ui.model.RenewalJobAddError
+import cz.pizavo.omnisign.ui.model.resolve
 import cz.pizavo.omnisign.ui.platform.absoluteGlobExample
 import cz.pizavo.omnisign.ui.platform.globNeedsFilePattern
 import cz.pizavo.omnisign.ui.platform.isParseableGlob
@@ -113,11 +116,11 @@ fun RenewalJobsSection(
 		activeProfile = state.activeProfile,
 		error = state.renewalJobAddError,
 		onClearError = { onFieldChange { it.copy(renewalJobAddError = null) } },
-		onError = { message -> onFieldChange { it.copy(renewalJobAddError = message) } },
+		onError = { error -> onFieldChange { it.copy(renewalJobAddError = error) } },
 		onAdd = { job ->
 			onFieldChange { current ->
 				if (current.renewalJobs.any { it.name == job.name }) {
-					current.copy(renewalJobAddError = "A renewal job named '${job.name}' already exists.")
+					current.copy(renewalJobAddError = RenewalJobAddError.JobAlreadyExists(job.name))
 				} else {
 					current.copy(
 						renewalJobs = current.renewalJobs + job,
@@ -172,10 +175,11 @@ private fun RenewalJobRow(
 					color = LumoTheme.colors.textSecondary,
 				)
 				Text(
-					text = stringResource(
-						Res.string.renewaljobs_row_backups,
-						if (job.backupRetention > 0) job.backupRetention.toString() else "off",
-					),
+					text = if (job.backupRetention > 0) {
+						stringResource(Res.string.renewaljobs_row_backups, job.backupRetention)
+					} else {
+						stringResource(Res.string.renewaljobs_row_backups_off)
+					},
 					style = LumoTheme.typography.body2,
 					color = LumoTheme.colors.textSecondary,
 				)
@@ -243,46 +247,41 @@ private fun ProfileBadge(name: String) {
  *
  * @param availableProfiles Profile names available for the profile dropdown.
  * @param activeProfile The currently active profile name, pre-selected by default.
- * @param error Human-readable error from the last failed addition attempt, or `null`.
+ * @param error Error from the last failed addition attempt, or `null`.
  * @param onClearError Called to dismiss [error] when the user starts a new interaction.
- * @param onError Called with a human-readable message when validation fails.
+ * @param onError Called with the error when validation fails.
  * @param onAdd Called with the constructed [RenewalJob] when the user clicks Add.
  */
 @Composable
 private fun RenewalJobAddForm(
 	availableProfiles: List<String>,
 	activeProfile: String?,
-	error: String?,
+	error: RenewalJobAddError?,
 	onClearError: () -> Unit,
-	onError: (String) -> Unit,
+	onError: (RenewalJobAddError) -> Unit,
 	onAdd: (RenewalJob) -> Unit,
 ) {
 	var name by remember { mutableStateOf("") }
 	var globChips by remember { mutableStateOf(listOf<GlobChip>()) }
 	var globInput by remember { mutableStateOf("") }
-	var globError by remember { mutableStateOf<String?>(null) }
+	var rejectedGlobs by remember { mutableStateOf(emptyList<String>()) }
 	var bufferDays by remember { mutableStateOf(ArchivingRepository.DEFAULT_RENEWAL_BUFFER_DAYS.toString()) }
 	var backupRetention by remember { mutableStateOf(RenewalJob.DEFAULT_BACKUP_RETENTION.toString()) }
 	var profile by remember { mutableStateOf(activeProfile) }
 	var logFile by remember { mutableStateOf("") }
 	var notify by remember { mutableStateOf(true) }
 
-	val errorGlobRequired = stringResource(Res.string.renewaljobs_error_glob_required)
-	val errorBufferDaysInvalid = stringResource(Res.string.renewaljobs_error_buffer_days_invalid)
-	val errorBackupsInvalid = stringResource(Res.string.renewaljobs_error_backups_invalid)
-	val errorLogFileNotAbsolute = stringResource(Res.string.renewaljobs_error_log_file_not_absolute)
-
 	val commitGlobs: (String) -> Unit = { text ->
 		val (chips, invalid) = parseGlobChips(text, globChips)
 		globChips = chips
 		globInput = invalid.joinToString(", ")
-		globError = invalid.takeIf { it.isNotEmpty() }?.let { globErrorMessage(it) }
+		rejectedGlobs = invalid
 	}
 
 	if (error != null) {
 		SelectableContent {
 			Text(
-				text = error,
+				text = error.resolve(),
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.error,
 			)
@@ -307,10 +306,10 @@ private fun RenewalJobAddForm(
 	GlobChipField(
 		chips = globChips,
 		input = globInput,
-		error = globError,
+		rejected = rejectedGlobs,
 		onInputChange = { raw ->
 			globInput = raw
-			globError = null
+			rejectedGlobs = emptyList()
 			onClearError()
 		},
 		onCommit = {
@@ -323,12 +322,12 @@ private fun RenewalJobAddForm(
 		onAddGlobs = { paths ->
 			val (chips, invalid) = addGlobChips(paths, globChips)
 			globChips = chips
-			globError = invalid.takeIf { it.isNotEmpty() }?.let { globErrorMessage(it) }
+			rejectedGlobs = invalid
 			onClearError()
 		},
 		onFolderPicked = { glob ->
 			globInput = glob
-			globError = null
+			rejectedGlobs = emptyList()
 			onClearError()
 		},
 	)
@@ -430,23 +429,23 @@ private fun RenewalJobAddForm(
 				val parsedBackups = backupRetention.toIntOrNull()
 
 				if (invalid.isNotEmpty()) {
-					globError = globErrorMessage(invalid)
+					rejectedGlobs = invalid
 					return@Button
 				}
 				if (chips.isEmpty()) {
-					onError(errorGlobRequired)
+					onError(RenewalJobAddError.GlobRequired)
 					return@Button
 				}
 				if (parsedBuffer == null || parsedBuffer <= 0) {
-					onError(errorBufferDaysInvalid)
+					onError(RenewalJobAddError.BufferDaysInvalid)
 					return@Button
 				}
 				if (parsedBackups == null || parsedBackups < 0) {
-					onError(errorBackupsInvalid)
+					onError(RenewalJobAddError.BackupsInvalid)
 					return@Button
 				}
 				if (!isBlankOrAbsoluteFilePath(logFile)) {
-					onError(errorLogFileNotAbsolute)
+					onError(RenewalJobAddError.LogFileNotAbsolute)
 					return@Button
 				}
 
@@ -464,7 +463,7 @@ private fun RenewalJobAddForm(
 				name = ""
 				globChips = emptyList()
 				globInput = ""
-				globError = null
+				rejectedGlobs = emptyList()
 				bufferDays = ArchivingRepository.DEFAULT_RENEWAL_BUFFER_DAYS.toString()
 				backupRetention = RenewalJob.DEFAULT_BACKUP_RETENTION.toString()
 				profile = activeProfile
@@ -539,8 +538,8 @@ internal fun addGlobChips(
 			else -> chips += GlobChip(
 				glob = token,
 				warning = when {
-					globTargetsNonPdf(token) -> "matches no PDFs (non-PDF extension)"
-					!globTargetExists(token) -> "target directory not found"
+					globTargetsNonPdf(token) -> GlobWarning.NON_PDF_EXTENSION
+					!globTargetExists(token) -> GlobWarning.MISSING_DIRECTORY
 					else -> null
 				},
 			)
@@ -548,14 +547,6 @@ internal fun addGlobChips(
 	}
 	return chips to invalid
 }
-
-/**
- * The inline error for rejected glob [tokens]: each must be an absolute path ending in a file
- * pattern (a bare directory matches nothing).
- */
-private fun globErrorMessage(tokens: List<String>): String =
-	"Each glob must be an absolute path with a file pattern (e.g. ${absoluteGlobExample()}): " +
-		tokens.joinToString()
 
 /**
  * Whether [glob]'s filename pattern explicitly targets a non-PDF extension (e.g. `*.xml`,
@@ -591,12 +582,13 @@ internal fun pickedFolderGlob(path: String): String =
 /**
  * Editable list of renewal globs: committed globs render as removable [GlobChip]s (amber when their
  * target directory is missing), and the field below commits its text on Enter, split into globs as
- * [splitGlobList] splits it. Non-absolute globs are rejected via [error]; missing-directory globs are
- * accepted but flagged.
+ * [splitGlobList] splits it. The [rejected] globs are named in an error below the field, as each must
+ * be an absolute path ending in a file pattern (a bare directory matches nothing); missing-directory
+ * globs are accepted but flagged.
  *
  * @param chips The committed globs.
  * @param input The in-progress glob text.
- * @param error An inline error for rejected (non-absolute) globs, or `null`.
+ * @param rejected The globs of the last text committed that were rejected, or none.
  * @param onInputChange Called with the raw field text on every keystroke.
  * @param onCommit Called when the user presses Enter, to commit the current [input].
  * @param onRemove Called with the index of a chip to remove.
@@ -610,7 +602,7 @@ internal fun pickedFolderGlob(path: String): String =
 private fun GlobChipField(
 	chips: List<GlobChip>,
 	input: String,
-	error: String?,
+	rejected: List<String>,
 	onInputChange: (String) -> Unit,
 	onCommit: () -> Unit,
 	onRemove: (Int) -> Unit,
@@ -648,8 +640,18 @@ private fun GlobChipField(
 		label = { Text(text = stringResource(Res.string.renewaljobs_field_globs_label)) },
 		placeholder = { Text(text = absoluteGlobExample()) },
 		singleLine = true,
-		isError = error != null,
-		supportingText = error?.let { message -> @Composable { Text(text = message) } },
+		isError = rejected.isNotEmpty(),
+		supportingText = if (rejected.isEmpty()) null else {
+			@Composable {
+				Text(
+					text = stringResource(
+						Res.string.renewaljobs_error_globs_rejected,
+						absoluteGlobExample(),
+						rejected.joinToString(),
+					),
+				)
+			}
+		},
 		keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
 		keyboardActions = KeyboardActions(onDone = { onCommit() }),
 		trailingIcon = {
@@ -691,8 +693,8 @@ private fun GlobChipField(
 		modifier = Modifier.fillMaxWidth(),
 	)
 
-	val warnings = chips.mapNotNull { it.warning }.distinct()
-	if (error == null && warnings.isNotEmpty()) {
+	val warnings = chips.mapNotNull { it.warning }.distinct().map { it.resolve() }
+	if (rejected.isEmpty() && warnings.isNotEmpty()) {
 		Spacer(modifier = Modifier.height(4.dp))
 		Text(
 			text = stringResource(Res.string.renewaljobs_globs_amber_warning, warnings.joinToString("; ")),
@@ -704,9 +706,9 @@ private fun GlobChipField(
 
 /**
  * A single renewal glob chip: shows the glob with an × affordance (the whole chip is clickable to
- * remove) and is tinted amber when its target directory is missing.
+ * remove) and is tinted amber when it carries a [GlobWarning].
  *
- * @param chip The glob and its existence flag.
+ * @param chip The glob and its warning.
  * @param onRemove Called when the chip is clicked, to remove it.
  */
 @Composable
