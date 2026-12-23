@@ -64,10 +64,8 @@ object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefresh
 object-declaration server/src/main/kotlin/cz/pizavo/omnisign/auth/ExposedRefreshTokenStore.kt ExposedRefreshTokenStore.RefreshTokenHashes
 
 # Java APIs that have a Kotlin counterpart.
-java-api-import cli/src/test/kotlin/cz/pizavo/omnisign/cli/CliFileLoggingTest.kt java.nio.file.Files
 java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.LocalDateTime
 java-api-import composeApp/src/jvmMain/kotlin/cz/pizavo/omnisign/ui/platform/SupportLog.kt java.time.format.DateTimeFormatter
-java-api-import composeApp/src/jvmTest/kotlin/cz/pizavo/omnisign/ui/platform/SupportLogTest.kt java.nio.file.Files
 java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/DocumentOperationCallThreadTest.kt java.time.Duration
 java-api-import server/src/test/kotlin/cz/pizavo/omnisign/api/routes/MultipartLimitsTest.kt java.time.Duration
 java-api-import server/src/test/kotlin/cz/pizavo/omnisign/plugins/RequestBodyLimitTest.kt java.time.Duration

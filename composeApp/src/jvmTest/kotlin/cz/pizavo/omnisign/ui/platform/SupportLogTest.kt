@@ -3,12 +3,12 @@ package cz.pizavo.omnisign.ui.platform
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.LoggerContext
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.w3c.dom.Element
-import java.nio.file.Files
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
@@ -90,25 +90,20 @@ class SupportLogTest : FunSpec({
     }
 
     test("support flags round-trip and a missing key reads as false") {
-        val dir = Files.createTempDirectory("omnisign-support-test")
-        val path = dir.resolve("support.properties")
-        try {
-            readSupportFlag(path, "debug") shouldBe false
+        val path = tempdir().toPath().resolve("support.properties")
 
-            writeSupportFlag(path, "debug", true)
-            readSupportFlag(path, "debug") shouldBe true
-            readSupportFlag(path, "extended") shouldBe false
+        readSupportFlag(path, "debug") shouldBe false
 
-            writeSupportFlag(path, "extended", true)
-            readSupportFlag(path, "debug") shouldBe true
-            readSupportFlag(path, "extended") shouldBe true
+        writeSupportFlag(path, "debug", true)
+        readSupportFlag(path, "debug") shouldBe true
+        readSupportFlag(path, "extended") shouldBe false
 
-            writeSupportFlag(path, "debug", false)
-            readSupportFlag(path, "debug") shouldBe false
-            readSupportFlag(path, "extended") shouldBe true
-        } finally {
-            Files.deleteIfExists(path)
-            Files.deleteIfExists(dir)
-        }
+        writeSupportFlag(path, "extended", true)
+        readSupportFlag(path, "debug") shouldBe true
+        readSupportFlag(path, "extended") shouldBe true
+
+        writeSupportFlag(path, "debug", false)
+        readSupportFlag(path, "debug") shouldBe false
+        readSupportFlag(path, "extended") shouldBe true
     }
 })
