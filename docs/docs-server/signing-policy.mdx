@@ -89,6 +89,11 @@ authentication. Over a plain `http://` URL that password crosses the network in 
 server logs a warning at startup for each such TSA, the global one and each profile's own, and then
 uses it all the same. Give the TSA's `https://` URL where it has one.
 
+Write the `password` as a `${VAR}` reference. One written out in this file or a profile file works too,
+but the server warns of each at every start, naming the file and the profile but not the password.
+When you move it out, change the password at the TSA as well, since the old one stays in the backups
+of the file.
+
 `timestampServer.hashAlgorithm` is the hash algorithm of the timestamp request, `SHA512` when left
 out. It is apart from the signature's: the TSA is sent only a hash of what it timestamps. A TSA that
 supports only `SHA256` refuses any other with the RFC 3161 failure `badAlg`, which the response's
