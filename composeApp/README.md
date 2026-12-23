@@ -16,7 +16,7 @@ its HTTP API behind an OIDC sign-in.
 | Sign PDFs (PAdES B/B-T/B-LT/B-LTA)               |       ✅       | via server ¹  |
 | Validate signed PDFs (PAdES B–LTA)               |       ✅       | via server ¹  |
 | Extend signatures (timestamp / archival)         |       ✅       | via server ¹  |
-| Export validation report (JSON/XML/HTML)         |       ✅       |       ✅        |
+| Export validation report (TXT/JSON/XML)          |       ✅       |       ✅        |
 | Automatic renewal job offers after LTA signing   |       ✅       |       —        |
 | Configuration profiles                           |   ✅ (CRUD)    | select only ² |
 | Global settings (algorithms, services, tokens)   |       ✅       | read-only ²   |
@@ -25,7 +25,7 @@ its HTTP API behind an OIDC sign-in.
 | Custom Trusted List builder (ETSI TS 119 612)    |       ✅       |       —        |
 | OS-level archival renewal scheduler              |       ✅       |       —        |
 | PKCS#11 hardware token / smart card support      |       ✅       |       —        |
-| File-based certificate loading (PKCS#12, JKS)    |       ✅       |       —        |
+| File-based certificate loading (PKCS#12)         |       ✅       |       —        |
 | PDF file associations (open with OmniSign)       |       ✅       |       —        |
 | SSO sign-in (OIDC)                               |       —       |       ✅        |
 | Language / region switch (English/Czech/Slovak)  |       ✅       |       ✅        |
