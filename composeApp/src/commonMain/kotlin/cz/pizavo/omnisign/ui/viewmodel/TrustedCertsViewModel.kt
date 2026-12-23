@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import cz.pizavo.omnisign.domain.model.error.localizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.GetConfigUseCase
@@ -67,8 +68,8 @@ class TrustedCertsViewModel(
             val globalResult = store.list(TrustScope.Global)
             val profileResult = activeProfileName?.let { store.list(TrustScope.Profile(it)) }
 
-            val error = globalResult.fold(ifLeft = { it.message }, ifRight = { null })
-                ?: profileResult?.fold(ifLeft = { it.message }, ifRight = { null })
+            val error = globalResult.fold(ifLeft = { it.localizableText() }, ifRight = { null })
+                ?: profileResult?.fold(ifLeft = { it.localizableText() }, ifRight = { null })
 
             _state.update {
                 TrustedCertsPanelState(

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.model
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 
 /**
@@ -20,7 +21,8 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
  * @property readOnly Whether the bound store refuses changes, as the server's does on the web. The
  *   panel then says who manages the certificates instead of where to add and remove them.
  * @property loading Whether a store read is currently in progress.
- * @property error Human-readable error message from the last failed operation, or `null`.
+ * @property error Why the store could not be read the last time, which the panel shows in the UI's
+ *   language, or `null` when it was read.
  */
 data class TrustedCertsPanelState(
     val profileName: String? = null,
@@ -29,5 +31,5 @@ data class TrustedCertsPanelState(
     val available: Boolean = true,
     val readOnly: Boolean = false,
     val loading: Boolean = false,
-    val error: String? = null,
+    val error: LocalizableText? = null,
 )

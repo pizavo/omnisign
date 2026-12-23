@@ -6,6 +6,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.TrustedCertsPanelState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
@@ -13,6 +15,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.err_truststore_operation_failed
 import omnisign.composeapp.generated.resources.trustedcertspanel_server_managed_hint
 import omnisign.composeapp.generated.resources.trustedcertspanel_view_only_hint
 import org.jetbrains.compose.resources.StringResource
@@ -22,7 +25,7 @@ import java.util.Locale
 /**
  * UI tests for [TrustedCertsPanel]: over a store the app can change, the panel says where certificates are added and
  * removed, and over the server's read-only store, as the web app shows it, that the server's operator manages them,
- * in English, Czech and Slovak alike.
+ * in English, Czech and Slovak alike. A store that cannot be read is reported in the user's language too.
  */
 @OptIn(ExperimentalTestApi::class)
 class TrustedCertsPanelTest : FunSpec({
@@ -96,5 +99,17 @@ class TrustedCertsPanelTest : FunSpec({
 
 	test("the hint for the server's store differs in each language") {
 		languages.map { textIn(it, Res.string.trustedcertspanel_server_managed_hint) }.toSet() shouldHaveSize 3
+	}
+
+	test("a store that cannot be read is reported in the user's language") {
+		val error = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+		for (tag in languages) {
+			val message = textIn(tag, Res.string.err_truststore_operation_failed)
+
+			showPanel(tag, TrustedCertsPanelState(readOnly = true, error = error)) {
+				count(message) shouldBe 1
+				count(error.english()) shouldBe if (tag == "en") 1 else 0
+			}
+		}
 	}
 })

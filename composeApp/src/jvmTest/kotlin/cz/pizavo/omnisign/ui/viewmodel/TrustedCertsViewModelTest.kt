@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -17,7 +18,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
@@ -122,19 +122,37 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
-    test("refresh surfaces error when store listing fails") {
+    test("a store that cannot be read leaves its error for the panel to show in the user's language") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns AppConfig().right()
             coEvery { trustStore.list(TrustScope.Global) } returns
-                    TrustStoreError.StorageFailed(LocalizableText.Literal("disk error")).left()
+                    TrustStoreError.operationFailed(details = "disk error").left()
 
             val vm = TrustedCertsViewModel(getConfig, trustStore)
             vm.refresh()
             advanceUntilIdle()
 
             val state = vm.state.value
-            state.error.shouldNotBeNull()
+            state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
             state.loading shouldBe false
+        }
+    }
+
+    test("a profile scope that cannot be read is reported beside the global certificates") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns
+                    AppConfig(profiles = mapOf("dev" to ProfileConfig(name = "dev")), activeProfile = "dev").right()
+            coEvery { trustStore.list(TrustScope.Global) } returns listOf(cert("global-ca")).right()
+            coEvery { trustStore.list(TrustScope.Profile("dev")) } returns TrustStoreError.operationFailed().left()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.refresh()
+            advanceUntilIdle()
+
+            val state = vm.state.value
+            state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+            state.globalCertificates shouldHaveSize 1
+            state.profileCertificates.shouldBeEmpty()
         }
     }
 

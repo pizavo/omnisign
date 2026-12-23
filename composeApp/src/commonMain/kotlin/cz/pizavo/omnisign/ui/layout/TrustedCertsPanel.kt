@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.lumo.components.Icon
 import cz.pizavo.omnisign.lumo.components.SelectableContent
 import cz.pizavo.omnisign.lumo.components.Text
 import cz.pizavo.omnisign.ui.model.TrustedCertsPanelState
+import cz.pizavo.omnisign.ui.model.localized
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -43,7 +44,7 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
     if (state.error != null) {
         SelectableContent {
             Text(
-                text = state.error,
+                text = state.error.localized(),
                 style = LumoTheme.typography.body2,
                 color = LumoTheme.colors.error,
             )
