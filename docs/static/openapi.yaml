@@ -620,7 +620,8 @@ paths:
         those of the file keystore when `operations.signingKeystorePath` is configured, since the
         server then signs from it alone, and otherwise those token discovery finds, with per-token
         warnings and locked-token entries. Requires **SIGN** because it reveals installed signing
-        material.
+        material. A warning says which token failed; the reason is in the server's log and, in
+        development mode alone, in the answer.
       operationId: listCertificates
       security:
         - bearerAuth: []
@@ -2219,6 +2220,9 @@ components:
           $ref: '#/components/schemas/LocalizableText'
         details:
           type: [string, 'null']
+          description: >-
+            Why the token failed, in development mode alone. Otherwise `null`: the server's log gives
+            the reason.
 
     LockedTokenInfo:
       type: object
