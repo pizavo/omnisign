@@ -105,7 +105,8 @@ import kotlinx.datetime.LocalDate
  * @property error Error from the last failed operation, or `null`. Emitted as locale-agnostic data;
  *   the UI resolves it to a message via [SettingsError.resolve].
  * @property tlAddError Human-readable error from the last failed trusted list add attempt, or `null`.
- * @property renewalJobAddError Human-readable error from the last failed renewal job add attempt, or `null`.
+ * @property renewalJobAddError Error from the last failed renewal job add attempt, or `null`. Emitted as
+ *   locale-agnostic data; the UI resolves it to a message via [RenewalJobAddError.resolve].
  * @property useNativeTitleBar Whether to use the native OS title bar instead of the merged custom toolbar on Linux.
  *   This preference is persisted separately from [GlobalConfig] and requires an application restart to take effect.
  * @property showNativeTitleBarOption Whether the native title bar toggle should be visible in the settings dialog.
@@ -164,7 +165,7 @@ data class GlobalConfigEditState(
 	val saving: Boolean = false,
 	val error: SettingsError? = null,
 	val tlAddError: String? = null,
-	val renewalJobAddError: String? = null,
+	val renewalJobAddError: RenewalJobAddError? = null,
 	val useNativeTitleBar: Boolean = false,
 	val showNativeTitleBarOption: Boolean = false,
 ) {

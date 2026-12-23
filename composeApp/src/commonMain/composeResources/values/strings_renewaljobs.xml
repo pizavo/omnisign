@@ -9,6 +9,7 @@
 	<string name="renewaljobs_action_select_files">Select files</string>
 	<string name="renewaljobs_action_select_folder">Pre-select folder</string>
 	<string name="renewaljobs_error_glob_required">At least one glob pattern is required.</string>
+	<string name="renewaljobs_error_globs_rejected">Each glob must be an absolute path with a file pattern (e.g. %1$s): %2$s</string>
 	<string name="renewaljobs_error_buffer_days_invalid">Buffer days must be a positive integer.</string>
 	<string name="renewaljobs_error_backups_invalid">Backups must be 0 or a positive integer.</string>
 	<string name="renewaljobs_error_log_file_not_absolute">The log file must be an absolute path, as a scheduled run does not start in a folder of your choosing.</string>
@@ -17,10 +18,13 @@
 		<item quantity="other">Buffer: %1$s days</item>
 	</plurals>
 	<string name="renewaljobs_row_backups">Backups: %1$s</string>
+	<string name="renewaljobs_row_backups_off">Backups: off</string>
 	<string name="renewaljobs_row_log">Log: %1$s</string>
 	<string name="renewaljobs_notify_on">Notify: on</string>
 	<string name="renewaljobs_notify_off">Notify: off</string>
 	<string name="renewaljobs_remove_content_desc">Remove %1$s</string>
 	<string name="renewaljobs_globs_amber_warning">Amber globs (allowed — double-check): %1$s.</string>
+	<string name="renewaljobs_glob_missing_directory">target directory not found</string>
+	<string name="renewaljobs_glob_non_pdf_extension">matches no PDFs (non-PDF extension)</string>
 	<string name="renewaljobs_chip_remove_content_desc">Remove %1$s</string>
 </resources>

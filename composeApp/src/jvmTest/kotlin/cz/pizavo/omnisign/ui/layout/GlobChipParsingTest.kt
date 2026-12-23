@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.layout
 
 import cz.pizavo.omnisign.ui.model.GlobChip
+import cz.pizavo.omnisign.ui.model.GlobWarning
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -8,7 +9,6 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 
 /**
@@ -46,7 +46,7 @@ class GlobChipParsingTest : FunSpec({
 	test("flags a missing target directory but still accepts the glob") {
 		val (chips, _) = parseGlobChips("$existingDir/*.pdf, $missingDir/*.pdf", emptyList())
 		chips.single { it.glob == "$existingDir/*.pdf" }.warning.shouldBeNull()
-		chips.single { it.glob == "$missingDir/*.pdf" }.warning.shouldNotBeNull()
+		chips.single { it.glob == "$missingDir/*.pdf" }.warning shouldBe GlobWarning.MISSING_DIRECTORY
 	}
 
 	test("de-duplicates against existing chips") {
@@ -99,7 +99,7 @@ class GlobChipParsingTest : FunSpec({
 
 	test("flags a glob that targets a non-PDF extension but still accepts it") {
 		val (chips, invalid) = parseGlobChips("$existingDir/*.xml", emptyList())
-		chips.single().warning.shouldNotBeNull()
+		chips.single().warning shouldBe GlobWarning.NON_PDF_EXTENSION
 		invalid.shouldBeEmpty()
 	}
 
