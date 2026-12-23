@@ -135,6 +135,14 @@ class ResolvedConfigTest : FunSpec({
 		).policyUpdateDate shouldBe "2026-01-01"
 	}
 	
+	test("policyUpdateDate of a higher layer wins over a later one of a lower layer") {
+		val global = AlgorithmConstraintsConfig(policyUpdateDate = "2026-11-12")
+		val profile = AlgorithmConstraintsConfig(policyUpdateDate = "2025-03-01")
+		resolve(global, profile, operation = AlgorithmConstraintsConfig()).policyUpdateDate shouldBe "2025-03-01"
+		resolve(global, profile, operation = AlgorithmConstraintsConfig(policyUpdateDate = "2024-01-01"))
+			.policyUpdateDate shouldBe "2024-01-01"
+	}
+
 	test("policyUpdateDate falls through to global when operation and profile are null") {
 		resolve(
 			global = AlgorithmConstraintsConfig(policyUpdateDate = "2024-01-01"),
