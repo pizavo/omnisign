@@ -143,14 +143,24 @@ interface TokenService {
      * Prompt the user for a PIN for the given token.
      *
      * Delegates to the platform's [cz.pizavo.omnisign.platform.PasswordCallback].
-     * Returns null when the user cancels the prompt or no callback is available. A PKCS#11 token
-     * whose library the user registered as having its own PIN pad gets an empty PIN, with no
-     * prompt, as the login asks for the PIN on that pad.
+     * Returns null when the user cancels the prompt or no callback is available.
      *
      * @param tokenInfo Token that requires a PIN
-     * @return Entered PIN, an empty one for a token with its own PIN pad, or null if cancelled
+     * @return Entered PIN, or null if cancelled
      */
     suspend fun requestPin(tokenInfo: TokenInfo): Sensitive<String>?
+
+    /**
+     * Whether the user registered the library of [tokenInfo] as having its own PIN pad, so that a login
+     * with no PIN lets the token ask for it there, with no prompt of OmniSign's own.
+     *
+     * The user marks the library, while the pad may belong to a card reader, so a token of such a library
+     * may have no pad after all. A login with no PIN then ends before it reaches the token, and the caller
+     * asks for the PIN with [requestPin].
+     *
+     * Returns false by default.
+     */
+    suspend fun hasOwnPinPad(tokenInfo: TokenInfo): Boolean = false
 
     /**
      * Get a signing token for the specified certificate.
@@ -174,12 +184,13 @@ interface TokenService {
      * pad, re-prompting) the token a second time just to read the certificate list first.
      *
      * @param tokenInfo Token (and slot) to open.
-     * @param password Password/PIN for the token.
+     * @param password Password/PIN for the token, or null when none is known. A PKCS#11 token then asks for
+     *   its PIN on its own pad, and when it has none, its keys cannot be read; it is never sent an empty PIN.
      * @return Token connection that can be used for signing, or an error.
      */
     suspend fun openSigningToken(
         tokenInfo: TokenInfo,
-        password: Sensitive<String>
+        password: Sensitive<String>?
     ): OperationResult<SigningToken>
 
     /**

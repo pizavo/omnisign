@@ -56,8 +56,9 @@ import kotlin.coroutines.cancellation.CancellationException
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
- * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in
- *   with the PIN the [KeyStore.PasswordProtection] holds; by default a DSS [Pkcs11SignatureToken].
+ * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in with
+ *   the PIN the [PasswordInputCallback] gives when the token asks for one; by default a DSS
+ *   [Pkcs11SignatureToken].
  */
 class DssTokenService(
 	private val passwordCallback: PasswordCallback,
@@ -70,8 +71,8 @@ class DssTokenService(
 	private val configRepository: ConfigRepository? = null,
 	private val sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
-	private val openPkcs11Token: (TokenInfo, KeyStore.PasswordProtection) -> AbstractSignatureTokenConnection =
-		{ tokenInfo, protection -> pkcs11Token(tokenInfo, protection) },
+	private val openPkcs11Token: (TokenInfo, PasswordInputCallback) -> AbstractSignatureTokenConnection =
+		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback) },
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
@@ -151,14 +152,10 @@ class DssTokenService(
 	}
 
 	override suspend fun requestPin(tokenInfo: TokenInfo): Sensitive<String>? =
-		if (isProtectedAuthPathLibrary(tokenInfo)) {
-			Sensitive("")
-		} else {
-			passwordCallback.requestPassword(
-				"Enter PIN for ${tokenInfo.name}",
-				"PKCS#11 PIN Required",
-			)
-		}
+		passwordCallback.requestPassword(
+			"Enter PIN for ${tokenInfo.name}",
+			"PKCS#11 PIN Required",
+		)
 
 	/**
 	 * Check physical token presence without supplying a PIN.
@@ -198,6 +195,10 @@ class DssTokenService(
 	 * checked: the token is already logged in. A caller cancelled by then ends cancelled, with no PIN
 	 * asked for and no login that would start the PIN pad of the token, and so does one cancelled while its PIN
 	 * dialog was open, when that is closed without a PIN.
+	 *
+	 * A token whose library the user registered as having its own PIN pad ([hasOwnPinPad]) is unlocked
+	 * with no PIN, which it asks for on that pad. When it has no pad after all, that login ends before
+	 * anything is sent to the token ([MissingTokenPinException]), and the user is asked for the PIN once.
 	 */
 	override suspend fun loadCertificates(
 		tokenInfo: TokenInfo,
@@ -205,14 +206,23 @@ class DssTokenService(
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
 		currentCoroutineContext().ensureActive()
-		val resolvedPassword = when {
-			password != null -> password
-			isProtectedAuthPathLibrary(tokenInfo) -> Sensitive("")
-			tokenInfo.requiresPin -> requestPin(tokenInfo) ?: run {
+		var missingPin: MissingTokenPinException? = null
+		if (password == null && hasOwnPinPad(tokenInfo)) {
+			val listed = loadCertificatesUnlocking(tokenInfo, null)
+			missingPin = listed.leftOrNull()?.cause?.missingTokenPin() ?: return listed
+			currentCoroutineContext().ensureActive()
+		}
+		val resolvedPassword = if (password == null && (tokenInfo.requiresPin || missingPin != null)) {
+			requestPin(tokenInfo) ?: run {
 				currentCoroutineContext().ensureActive()
-				return SigningError.pinEntryCancelled(tokenInfo.name).left()
+				return SigningError.pinEntryCancelled(
+					tokenInfo.name,
+					details = missingPin?.message,
+					cause = missingPin,
+				).left()
 			}
-			else -> null
+		} else {
+			password
 		}
 		return if (tokenInfo.type == TokenType.PKCS11) {
 			loadCertificatesUnlocking(tokenInfo, resolvedPassword)
@@ -225,7 +235,7 @@ class DssTokenService(
 	 * Whether [tokenInfo] is served by a PKCS#11 library the user registered as having its own
 	 * protected PIN entry ([cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library.protectedAuthenticationPath]).
 	 *
-	 * For such a library OmniSign suppresses its own PIN dialog and supplies an empty PIN, letting
+	 * For such a library OmniSign first logs in with no PIN and shows no dialog of its own, letting
 	 * SunPKCS11 drive the module's secure pad (it detects `CKF_PROTECTED_AUTHENTICATION_PATH` and
 	 * logs in with no application-supplied PIN) — so the user enters the PIN once, on the module's
 	 * own pad, instead of twice.
@@ -234,7 +244,7 @@ class DssTokenService(
 	 * as discovery matches candidates, since the token's path is spelled as the source that found the
 	 * library first spells it, such as p11-kit's link to the library the user registered.
 	 */
-	private suspend fun isProtectedAuthPathLibrary(tokenInfo: TokenInfo): Boolean {
+	override suspend fun hasOwnPinPad(tokenInfo: TokenInfo): Boolean {
 		if (tokenInfo.type != TokenType.PKCS11) return false
 		val path = tokenInfo.path ?: return false
 		val libraries = configRepository?.getCurrentConfig()?.global?.customPkcs11Libraries.orEmpty()
@@ -317,18 +327,18 @@ class DssTokenService(
 	 * the token meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are
 	 * returned all the same.
 	 *
+	 * Without a [password], the token asks for the PIN on its own pad, or, when it has none, its keys
+	 * cannot be read ([MissingTokenPinException]).
+	 *
 	 * An unlock cancelled by then, as while OmniSign's PIN dialog was open, ends cancelled with nothing sent to
 	 * the token, though the user entered a PIN.
-	 *
-	 * @throws IllegalStateException when [password] is null.
 	 */
 	private suspend fun unlock(tokenInfo: TokenInfo, password: Sensitive<String>?): Pkcs11SessionCache.CachedSession {
 		currentCoroutineContext().ensureActive()
-		val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
-		val protection = KeyStore.PasswordProtection(pin.value.toCharArray())
+		val protection = pinProtection(password)
 		try {
 			val generation = sessionCache.generation(tokenInfo.id)
-			val token = openPkcs11Token(tokenInfo, protection)
+			val token = openPkcs11Token(tokenInfo, pinCallback(protection))
 			try {
 				return Pkcs11SessionCache.CachedSession(token, token.keys)
 					.also { sessionCache.put(tokenInfo.id, it, generation) }
@@ -343,7 +353,8 @@ class DssTokenService(
 
 	/**
 	 * Load certificates without prompting for credentials.
-	 * Returns an error immediately when the token requires a PIN and none is supplied.
+	 * Returns an error immediately, without opening the token, when it is a PKCS#11 token and no PIN, or an empty
+	 * one, is supplied: a PIN pad of its own would ask for the PIN.
 	 * Prefer this during passive discovery to avoid blocking on user input.
 	 *
 	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
@@ -358,6 +369,12 @@ class DssTokenService(
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
+		if (tokenInfo.type == TokenType.PKCS11 && password?.value.isNullOrEmpty()) {
+			return SigningError.loadCertificatesFromTokenFailed(
+				tokenInfo.name,
+				details = "PIN required for PKCS#11 token '${tokenInfo.name}'",
+			).left()
+		}
 		return try {
 			loadCertificatesInternal(tokenInfo, password)
 		} finally {
@@ -440,7 +457,7 @@ class DssTokenService(
 
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 	): OperationResult<SigningToken> {
 		return try {
 			DssSigningToken(createDssToken(tokenInfo, password)).right()
@@ -568,20 +585,17 @@ class DssTokenService(
 
 	/**
 	 * Open the DSS token connection for [tokenInfo]: a PKCS#11 token through [openPkcs11Token] with
-	 * [password] as its PIN, a PKCS#12 file with [password] as the file's password, or the
+	 * [password] as its PIN ([pinCallback]), a PKCS#12 file with [password] as the file's password, or the
 	 * operating system's certificate store, which takes no password.
 	 *
-	 * @throws IllegalStateException when a PKCS#11 token or a PKCS#12 file is given no [password].
+	 * @throws IllegalStateException when a PKCS#12 file is given no [password].
 	 * @throws IllegalArgumentException when a PKCS#12 file token has no path.
 	 */
 	private fun createDssToken(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): AbstractSignatureTokenConnection = when (tokenInfo.type) {
-		TokenType.PKCS11 -> {
-			val pin = password ?: error("PIN required for PKCS#11 token '${tokenInfo.name}'")
-			openPkcs11Token(tokenInfo, KeyStore.PasswordProtection(pin.value.toCharArray()))
-		}
+		TokenType.PKCS11 -> openPkcs11Token(tokenInfo, pinCallback(pinProtection(password)))
 		TokenType.FILE -> {
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
@@ -605,18 +619,30 @@ class DssTokenService(
 	private companion object {
 		val logger = KotlinLogging.logger {}
 
+		/** The protection that holds [pin] for a login, and an empty one when no PIN is known. */
+		fun pinProtection(pin: Sensitive<String>?): KeyStore.PasswordProtection =
+			KeyStore.PasswordProtection(pin?.value.orEmpty().toCharArray())
+
+		/**
+		 * The callback that gives DSS the PIN [protection] holds when the login to a token asks for it.
+		 *
+		 * When [protection] holds none, or an empty one, the callback throws a [MissingTokenPinException]
+		 * instead, so that no login ever sends a token an empty PIN, which the token may count as a wrong
+		 * one. A token with a PIN pad of its own logs in there and never asks the callback.
+		 */
+		fun pinCallback(protection: KeyStore.PasswordProtection): PasswordInputCallback =
+			if (protection.password.isEmpty()) {
+				PasswordInputCallback { throw MissingTokenPinException() }
+			} else {
+				PrefilledPasswordCallback(protection)
+			}
+
 		/**
 		 * Open the PKCS#11 token [tokenInfo] at the slot it is pinned to, or at slot 0, DSS's default,
-		 * when it is pinned to none, to log in with the PIN [protection] holds.
+		 * when it is pinned to none, to log in with the PIN [callback] gives.
 		 */
-		fun pkcs11Token(tokenInfo: TokenInfo, protection: KeyStore.PasswordProtection): Pkcs11SignatureToken {
-			val slotId = tokenInfo.pkcs11SlotId
-			return if (slotId != null) {
-				Pkcs11SignatureToken(tokenInfo.path, PrefilledPasswordCallback(protection), slotId.toInt(), -1, null)
-			} else {
-				Pkcs11SignatureToken(tokenInfo.path, protection)
-			}
-		}
+		fun pkcs11Token(tokenInfo: TokenInfo, callback: PasswordInputCallback): Pkcs11SignatureToken =
+			Pkcs11SignatureToken(tokenInfo.path, callback, tokenInfo.pkcs11SlotId?.toInt() ?: 0, -1, null)
 
 		/**
 		 * OID of the QCStatements X.509 extension (RFC 3739 / ETSI EN 319 412).

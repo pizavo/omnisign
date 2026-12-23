@@ -114,9 +114,9 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun discoverTokensFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_DISCOVER_TOKENS_FAILED), details, cause)
 
-		/** The user cancelled the PIN prompt for the token named [tokenName]. */
-		fun pinEntryCancelled(tokenName: String): TokenAccessError =
-			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_PIN_ENTRY_CANCELLED, tokenName))
+		/** The PIN prompt for the token named [tokenName] was cancelled, or could not be shown, as on a server. */
+		fun pinEntryCancelled(tokenName: String, details: String? = null, cause: Throwable? = null): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_PIN_ENTRY_CANCELLED, tokenName), details, cause)
 
 		/** The DSS signing token could not be created from the selected certificate. */
 		fun createSigningTokenFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =

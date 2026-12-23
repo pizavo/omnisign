@@ -3,7 +3,9 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.missingTokenPin
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
@@ -405,7 +407,7 @@ class DssSigningRepository(
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
 		if (token.requiresPin) {
-			val storedPin = credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, token.id)
+			val storedPin = readStoredPin(token)
 			val loaded = storedPin?.let { pin ->
 				currentCoroutineContext().ensureActive()
 				loginWithStoredPin(token, pin, refusalIn = { it.leftOrNull()?.cause }) {
@@ -700,8 +702,7 @@ class DssSigningRepository(
 	 *    for the interactive pass as though no PIN were stored; see [loginWithStoredPin].
 	 * 2. **Interactive pass** — reached only when the silent pass did not produce a match.
 	 *    Iterates over the PIN-protected tokens that were skipped and prompts the user
-	 *    via [TokenService.requestPin]. A signature cancelled meanwhile, as while a token refused its
-	 *    stored PIN, ends cancelled instead of prompting.
+	 *    for each ([resolveFromLockedToken]).
 	 *
 	 * A PKCS#11 token whose session the [sessionCache] keeps unlocked is tried through that session
 	 * first ([keptSessionKey]), before its stored PIN is read or the user is asked for one. When the
@@ -744,32 +745,67 @@ class DssSigningRepository(
 		for (tokenInfo in presentTokens) {
 			keptSessionKey(tokenInfo, parameters)?.let { return it.right() }
 			val storedPin = if (tokenInfo.requiresPin) {
-				credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, tokenInfo.id)
+				readStoredPin(tokenInfo)
 					?: run { deferredPinTokens.add(tokenInfo); continue }
 			} else {
 				null
 			}
 
-			tryResolveFromToken(tokenInfo, storedPin ?: Sensitive(""), parameters, passwordIsStored = storedPin != null)
+			tryResolveFromToken(tokenInfo, storedPin, parameters, passwordIsStored = storedPin != null)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 			if (storedPin != null && hasRefusedStoredPin(tokenInfo, storedPin)) deferredPinTokens.add(tokenInfo)
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
-			currentCoroutineContext().ensureActive()
-			val password = tokenService.requestPin(tokenInfo) ?: run {
-				openFailure = SigningError.pinEntryCancelled(tokenInfo.name)
-				continue
-			}
-			
-			tryResolveFromToken(tokenInfo, password, parameters, passwordIsStored = false)
+			resolveFromLockedToken(tokenInfo, parameters)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 		}
 		
 		return (openFailure ?: noKey).left()
 	}
+	
+	/**
+	 * Resolve a signing key for [parameters] from [tokenInfo], a token that is still locked and has no PIN
+	 * stored for it, or one it refused, with the PIN the user enters through [TokenService.requestPin].
+	 *
+	 * A token whose library the user registered as having its own PIN pad ([TokenService.hasOwnPinPad]) is
+	 * opened with no PIN first, which it asks for on that pad. When it has no pad after all, that login
+	 * ends before anything is sent to the token ([MissingTokenPinException]), and the PIN is asked for
+	 * here, once. Where the user cancels the prompt, or nobody can answer it, as on a server, the
+	 * error then says that the token needs its PIN.
+	 *
+	 * A signature cancelled by then, as while the token refused its stored PIN, ends cancelled instead of
+	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]).
+	 *
+	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are not, or
+	 *   the error the token failed to open with.
+	 */
+	private suspend fun resolveFromLockedToken(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+	): OperationResult<ResolvedKey?> {
+		var missingPin: MissingTokenPinException? = null
+		if (tokenService.hasOwnPinPad(tokenInfo)) {
+			try {
+				return tryResolveFromToken(tokenInfo, null, parameters, passwordIsStored = false)
+			} catch (e: Exception) {
+				missingPin = e.missingTokenPin() ?: throw e
+			}
+		}
+		currentCoroutineContext().ensureActive()
+		val pin = tokenService.requestPin(tokenInfo)
+			?: return SigningError.pinEntryCancelled(tokenInfo.name, missingPin?.message, missingPin).left()
+		return tryResolveFromToken(tokenInfo, pin, parameters, passwordIsStored = false)
+	}
+
+	/**
+	 * The PIN stored for [token] in the [CredentialStore], or null when none is. An empty one counts as
+	 * none, as no token takes one.
+	 */
+	private fun readStoredPin(token: TokenInfo): Sensitive<String>? =
+		credentialStore.getPassword(TOKEN_CREDENTIAL_SERVICE, token.id)?.takeIf { it.value.isNotEmpty() }
 	
 	/**
 	 * Resolve a signing key for [parameters] from [tokenInfo], opening the PKCS#11 slot that
@@ -796,7 +832,7 @@ class DssSigningRepository(
 	 */
 	private suspend fun tryResolveFromToken(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
@@ -848,12 +884,12 @@ class DssSigningRepository(
 	 */
 	private suspend fun resolveKeyFromSlot(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 		passwordIsStored: Boolean,
 	): OperationResult<ResolvedKey?> {
 		currentCoroutineContext().ensureActive()
-		return if (passwordIsStored) {
+		return if (passwordIsStored && password != null) {
 			loginWithStoredPin(tokenInfo, password) { openAndSelectKey(tokenInfo, password, parameters) }
 				?: null.right()
 		} else {
@@ -902,7 +938,7 @@ class DssSigningRepository(
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun openAndSelectKey(
 		tokenInfo: TokenInfo,
-		password: Sensitive<String>,
+		password: Sensitive<String>?,
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey?> {
 		val dssToken = tokenService.openSigningToken(tokenInfo, password).getOrElse { return it.left() }

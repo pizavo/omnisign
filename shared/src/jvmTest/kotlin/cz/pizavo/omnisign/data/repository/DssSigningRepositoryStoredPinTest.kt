@@ -100,6 +100,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		)
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
 		coEvery { tokenService.listCertificatesNoLogin(any()) } returns emptyList<CertificateEntry>().right()
 	}
 

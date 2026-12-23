@@ -6,6 +6,8 @@ import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.platform.PasswordCallback
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+import eu.europa.esig.dss.token.PasswordInputCallback
+import eu.europa.esig.dss.token.Pkcs11SignatureToken
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
@@ -29,11 +31,12 @@ import java.util.Date
 
 /**
  * Verifies that [DssTokenService] logs in to a token, and opens a keystore file, with the exact text of the PIN or
- * the password it is given, the empty one and one with letters outside ASCII among them, and that it asks for one
- * only when it is given none.
+ * the password it is given, one with letters outside ASCII among them, and that it asks for one only when it is given
+ * none. It also verifies the slot at which it opens a token.
  *
  * The PKCS#11 token is a mock that the service opens through its token factory, which records the PIN each login is
- * made with, and the discovery and the probes are mocks too, so no PKCS#11 library is loaded and no process started.
+ * made with, or a DSS token whose keys are never read, and the discovery and the probes are mocks too, so no PKCS#11
+ * library is loaded and no process started.
  * The keystore files are PKCS#12 files written to a temporary directory.
  */
 class DssTokenServicePasswordTest : FunSpec({
@@ -42,25 +45,25 @@ class DssTokenServicePasswordTest : FunSpec({
 		id = "pkcs11-PASSWORD", name = "Card", type = TokenType.PKCS11,
 		path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
 	)
-	val pins = listOf("1234", "", " 12 ", "Řeřicha €")
+	val pins = listOf("1234", " 12 ", "Řeřicha €")
 
 	/** A token service that opens PKCS#11 tokens with [open] and asks [passwordCallback] for a PIN. */
 	fun serviceOpening(
 		passwordCallback: PasswordCallback = mockk(),
-		open: (KeyStore.PasswordProtection) -> AbstractSignatureTokenConnection,
+		open: (PasswordInputCallback) -> AbstractSignatureTokenConnection,
 	) = DssTokenService(
 		passwordCallback,
 		pkcs11Discoverer = mockk { every { discoveryRunning } returns MutableStateFlow(false) },
 		probeCache = mockk(),
 		candidateCollector = Pkcs11CandidateCollector(mockk(), mockk(), mockk()),
 		prober = mockk(),
-		openPkcs11Token = { _, protection -> open(protection) },
+		openPkcs11Token = { _, callback -> open(callback) },
 	)
 
 	/** A token service that adds the PIN of each PKCS#11 login to [logins] and asks [passwordCallback] for a PIN. */
 	fun service(logins: MutableList<String>, passwordCallback: PasswordCallback = mockk()) =
-		serviceOpening(passwordCallback) { protection ->
-			logins += protection.password.concatToString()
+		serviceOpening(passwordCallback) { callback ->
+			logins += callback.password.concatToString()
 			mockk<AbstractSignatureTokenConnection>(relaxed = true) { every { keys } returns emptyList() }
 		}
 
@@ -128,6 +131,23 @@ class DssTokenServicePasswordTest : FunSpec({
 				service.loadCertificatesSilent(file, password.sensitive()).shouldBeRight() shouldHaveSize 1
 				service.loadCertificatesSilent(file, "$password!".sensitive()).shouldBeLeft()
 			}
+		}
+	}
+
+	test("a PKCS#11 token is opened at the slot it is pinned to, and at slot 0 when it is pinned to none") {
+		val service = DssTokenService(
+			mockk<PasswordCallback>(),
+			pkcs11Discoverer = mockk { every { discoveryRunning } returns MutableStateFlow(false) },
+			probeCache = mockk(),
+			candidateCollector = Pkcs11CandidateCollector(mockk(), mockk(), mockk()),
+			prober = mockk(),
+		)
+		val buildConfig = Pkcs11SignatureToken::class.java.getDeclaredMethod("buildConfig").apply { isAccessible = true }
+
+		for ((slotId, slot) in listOf(5L to "slot = 5", null to "slot = 0")) {
+			val token = service.openSigningToken(card.copy(pkcs11SlotId = slotId), "1234".sensitive()).shouldBeRight()
+
+			buildConfig.invoke(token.getDssToken()).toString().lines().single { it.startsWith("slot") } shouldBe slot
 		}
 	}
 

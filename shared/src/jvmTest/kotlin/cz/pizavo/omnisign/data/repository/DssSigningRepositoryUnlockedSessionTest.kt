@@ -132,6 +132,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 	): DssSigningRepository {
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
 		return DssSigningRepository(
 			tokenService, mockk(), credentialStore, dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
@@ -431,7 +432,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), null) }
 		coVerify(exactly = 1) { tokenService.requestPin(card) }
 		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "1234".sensitive()) }
 	}
@@ -444,7 +445,7 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 
 		sign(repository(sessionCache, tokenService, credentialStore), slotId = 2L).shouldBeRight()
 
-		coVerify(exactly = 0) { tokenService.openSigningToken(any(), "".sensitive()) }
+		coVerify(exactly = 0) { tokenService.openSigningToken(any(), null) }
 		coVerify(exactly = 0) { tokenService.requestPin(any()) }
 		coVerify(exactly = 1) { tokenService.openSigningToken(card.copy(pkcs11SlotId = 2L), "4321".sensitive()) }
 	}

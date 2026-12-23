@@ -43,7 +43,7 @@ card that macOS reads is not listed, register OpenSC or the card's middleware be
 |------------------------|----------------------------------------------------------------------------------------|
 | `-n, --name <name>`    | **(Required)** Unique label for this library (used in `pkcs11 remove`)                 |
 | `-p, --path <path>`    | **(Required)** Path to the PKCS#11 shared library (`.dll` / `.so` / `.dylib`), stored as an absolute path |
-| `--protected-pin-pad`  | The middleware collects the PIN on its own secure pad / virtual keyboard; OmniSign shows no PIN dialog for this library. See [Protected PIN entry](#protected-pin-entry) |
+| `--protected-pin-pad`  | The middleware collects the PIN on its own secure pad / virtual keyboard; OmniSign asks for the PIN itself only when a token has no such pad. See [Protected PIN entry](#protected-pin-entry) |
 
 ## `config pkcs11 list`
 
@@ -67,6 +67,10 @@ Some middleware collects the PIN on the token's **own** secure pad or an on-scre
 a *protected authentication path*, common with national eID clients. Register those libraries with
 `--protected-pin-pad` so OmniSign suppresses its own PIN dialog and lets the module drive PIN entry;
 otherwise you would be prompted twice, once by OmniSign and once by the module.
+
+The pad may belong to the reader rather than to the library: a card in a reader without one has no
+pad, even when its library is registered with `--protected-pin-pad`. OmniSign then asks for the PIN
+itself, as it does for any other token, and sends nothing to the card before you have typed it.
 
 ```bash
 omnisign config pkcs11 add --name myeid --path /usr/lib/vendor-pkcs11.so --protected-pin-pad

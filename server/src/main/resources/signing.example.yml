@@ -153,7 +153,8 @@ global:
   #   - name: "vendor-token"
   #     path: "/usr/lib/vendor-pkcs11.so"
   #     # true when the PIN is entered on the reader's own keypad or in the library's own window:
-  #     # the server then leaves the login to the library and looks up no PIN. Default: false.
+  #     # the server then leaves the login to the library unless a PIN is stored for the token. A
+  #     # token without a keypad of its own signs only with a stored PIN. Default: false.
   #     protectedAuthenticationPath: false
 
   # Max seconds to wait for a single PKCS#11 probe subprocess before killing it (1-120).

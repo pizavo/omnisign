@@ -75,7 +75,10 @@ class DssSigningRepositoryTest : FunSpec({
 
 	val repository = repositoryWith(sessionCache)
 
-	beforeTest { sessionCache.invalidateAll() }
+	beforeTest {
+		sessionCache.invalidateAll()
+		coEvery { tokenService.hasOwnPinPad(any()) } returns false
+	}
 	
 	fun defaultConfig() = AppConfig(
 		global = GlobalConfig(
@@ -170,7 +173,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(certEntry).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns signingTokenFor(certEntry).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("input3.pdf").readBytes(),
@@ -196,7 +199,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns SigningError.TokenAccessError(
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns SigningError.TokenAccessError(
 			text = LocalizableText.Literal("PIN incorrect")
 		).left()
 
@@ -315,8 +318,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(emptyToken, foreignToken).right()
 		coEvery { tokenService.probeTokenPresent(emptyToken) } returns true
 		coEvery { tokenService.probeTokenPresent(foreignToken) } returns true
-		coEvery { tokenService.openSigningToken(emptyToken, "".sensitive()) } returns emptySigningToken.right()
-		coEvery { tokenService.openSigningToken(foreignToken, "".sensitive()) } returns
+		coEvery { tokenService.openSigningToken(emptyToken, null) } returns emptySigningToken.right()
+		coEvery { tokenService.openSigningToken(foreignToken, null) } returns
 			mockk<SigningToken> { every { getDssToken() } returns Any() }.right()
 
 		val params = SigningParameters(
@@ -604,7 +607,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(qscd) } returns true
 		coEvery { tokenService.probeTokenPresent(winStore) } returns true
 		coEvery { credentialStore.getPassword(any(), "qscd-1") } returns null
-		coEvery { tokenService.openSigningToken(winStore, "".sensitive()) } returns signingTokenFor(winCert).right()
+		coEvery { tokenService.openSigningToken(winStore, null) } returns signingTokenFor(winCert).right()
 
 		val params = SigningParameters(
 			inputBytes = tmpFile("pin-skip-input.pdf").readBytes(),
@@ -965,7 +968,7 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig()
 		coEvery { tokenService.discoverTokens() } returns listOf(tokenInfo).right()
 		coEvery { tokenService.probeTokenPresent(tokenInfo) } returns true
-		coEvery { tokenService.openSigningToken(tokenInfo, "".sensitive()) } returns signingTokenFor(cert).right()
+		coEvery { tokenService.openSigningToken(tokenInfo, null) } returns signingTokenFor(cert).right()
 
 		val params = SigningParameters(
 			inputBytes = "this is plainly not a pdf".encodeToByteArray(),
