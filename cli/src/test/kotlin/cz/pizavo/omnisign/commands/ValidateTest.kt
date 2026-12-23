@@ -131,10 +131,6 @@ class ValidateTest : FunSpec({
 	afterTest { unmockkStatic(::loadFormatPreferences) }
 
 
-	test("validate command should be instantiable") {
-		Validate().shouldNotBeNull()
-	}
-
 	test("successful validation prints report to stdout") {
 		val input = tmpFile("signed.pdf")
 		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()

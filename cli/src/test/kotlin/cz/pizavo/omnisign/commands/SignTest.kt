@@ -117,10 +117,6 @@ class SignTest : FunSpec({
 	}
 	
 
-	test("sign command should be instantiable") {
-		Sign().shouldNotBeNull()
-	}
-	
 	test("sign command name should be 'sign'") {
 		Sign().commandName shouldBe "sign"
 	}

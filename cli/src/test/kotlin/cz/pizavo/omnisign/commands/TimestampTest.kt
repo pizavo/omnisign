@@ -92,10 +92,6 @@ class TimestampTest : FunSpec({
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig
 	}
 
-	test("timestamp command should be instantiable") {
-		Timestamp().shouldNotBeNull()
-	}
-
 	test("timestamp command name should be 'timestamp'") {
 		Timestamp().commandName shouldBe "timestamp"
 	}
