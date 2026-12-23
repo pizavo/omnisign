@@ -14,10 +14,12 @@ import kotlin.concurrent.thread
  *
  * [accepted] counts the connections it has taken, so a test can tell a request that waited on the
  * server from one that never reached it.
+ *
+ * @param port The port to listen on, or `0` for one the system picks.
  */
-class SilentServer : AutoCloseable {
+class SilentServer(port: Int = 0) : AutoCloseable {
 
-	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
+	private val socket = ServerSocket(port, BACKLOG, InetAddress.getByName(LOOPBACK))
 	private val held = CopyOnWriteArrayList<Socket>()
 	private val acceptedCount = AtomicInteger()
 
