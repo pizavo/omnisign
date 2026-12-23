@@ -145,7 +145,8 @@ The macOS packages are currently unsigned. On first launch macOS may show an
 xattr -cr /Applications/OmniSign.app
 ```
 
-Or by right-clicking the application and choosing **Open**.
+Or allow it under **System Settings → Privacy & Security → Open Anyway**; since macOS 15,
+right-clicking the application and choosing **Open** no longer offers that bypass.
 
 ## Testing
 
