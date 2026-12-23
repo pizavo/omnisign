@@ -22,8 +22,9 @@
 #
 # Every field is shown below. Commented entries are optional and show their syntax and the
 # full set of allowed values. Uncommented entries are the built-in defaults (so this file also
-# works as a starting point) — with one deliberate exception, disabledHashAlgorithms, noted at
-# that field.
+# works as a starting point) — with two deliberate exceptions: disabledHashAlgorithms, noted at
+# that field, and the sample profiles `fast` and `archival` under profiles.inline. Without this
+# file the server has no profiles, so rename, change or delete the samples before you deploy.
 
 # ----------------------------------------------------------------------------------------
 # Global signing and validation defaults, applied to every operation unless a profile or a
@@ -59,7 +60,7 @@ global:
 
   # Hash algorithms forbidden everywhere; a profile or per-request override can never
   # re-enable them. Same value set as defaultHashAlgorithm.
-  # NOTE: this is the one uncommented entry that is NOT a built-in default — the built-in
+  # NOTE: this is the one uncommented global setting that is NOT a built-in default — the built-in
   # default is an empty set (nothing disabled). Both algorithms listed here are expired under
   # ETSI TS 119 312 (RIPEMD-160 since 2014-08-01, Whirlpool since 2020-12-01), so this template
   # disables them deliberately. Remove the entries to allow every algorithm again.
@@ -81,10 +82,10 @@ global:
 
   # RFC 3161 timestamp authority, required for B-T / B-LT / B-LTA. Omit for B only.
   # The TSA password is supplied from the environment (never stored here) via `password`
-  # and sent with every request, so give an https URL: over plain http it travels in clear
-  # text, and the server logs a warning at startup for each such TSA.
-  # referencing an env var; it is held in memory only. The OS-keyring `credentialKey` is NOT
-  # supported on the server and is rejected at startup.
+  # referencing an env var; it is held in memory only. It is sent with every request, so give
+  # an https URL: over plain http it travels in clear text, and the server logs a warning at
+  # startup for each such TSA. The OS-keyring `credentialKey` is NOT supported on the server
+  # and is rejected at startup.
   # timestampServer:
   #   url: "https://tsa.example.org/tsr"
   #   username: "omnisign"
@@ -103,6 +104,13 @@ global:
     # customPolicyPath: "/etc/omnisign/validation-policy.xml"
     checkRevocation: true
     useEuLotl: true
+    # Whether the web app marks each signature whose trust anchor is not on the EU LOTL. Has no
+    # effect while useEuLotl is false. Default: false.
+    # alertIfNotEuLotl: false
+    # Whether SIGNING with an expired certificate is allowed. Validation reports the expiry all
+    # the same, and a signature made this way fails it, so leave it off outside of tests.
+    # Default: false.
+    # allowExpiredCertificate: false
     # Extra ETSI TS 119612 trusted lists, by reference (not embedded certificates).
     # `source` is an https:// URL or a file:// path; signingCertPath (optional) verifies the
     # trusted list's own XML signature.
@@ -144,6 +152,9 @@ global:
   # customPkcs11Libraries:
   #   - name: "vendor-token"
   #     path: "/usr/lib/vendor-pkcs11.so"
+  #     # true when the PIN is entered on the reader's own keypad or in the library's own window:
+  #     # the server then leaves the login to the library and looks up no PIN. Default: false.
+  #     protectedAuthenticationPath: false
 
   # Max seconds to wait for a single PKCS#11 probe subprocess before killing it (1-120).
   pkcs11ProbeTimeoutSeconds: 30
@@ -161,7 +172,9 @@ global:
 # ----------------------------------------------------------------------------------------
 profiles:
 
-  # 1. Defined inline. The first entry lists every overridable field; commented ones inherit.
+  # 1. Defined inline. Both entries are samples, not defaults: rename, change or delete them.
+  #    The first one lists every overridable field; commented ones inherit. A block in a profile,
+  #    such as timestampServer or validation, takes every field the global one does.
   inline:
     - name: fast
       # description: "Quick B-level signing"
