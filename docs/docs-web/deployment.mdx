@@ -162,7 +162,9 @@ back to the server URL baked in at build time (`OMNISIGN_SERVER_URL`; empty mean
 **present but malformed** `web-config.json` is not silently ignored: the app logs a console warning and
 uses the build-time fallback, so a deploy typo stays visible.
 
-Retargeting a deployed bundle is therefore just editing `web-config.json` — no rebuild.
+Retargeting a deployed bundle is therefore just editing `web-config.json` — no rebuild. The app has
+the browser check the file on every load, so the edit reaches returning users whatever caching headers
+the host sends.
 
 ## CORS
 

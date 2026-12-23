@@ -18,12 +18,16 @@ private const val CONFIG_FETCH_TIMEOUT_MS = 3000L
  * Fetches [path] relative to the document origin and resolves to the response
  * body text, or an empty string for any non-2xx response.
  *
+ * With the `no-cache` mode the browser asks the server whether the copy it holds is still current
+ * before using it. In `fetch`'s default mode it may use a copy for days without asking when the host
+ * sends no `Cache-Control`, and the app would go on calling the server an operator has moved away from.
+ *
  * Implemented as a raw `fetch` so this bootstrap step stays independent of the
  * Ktor [io.ktor.client.HttpClient] built by [cz.pizavo.omnisign.di.webDataModule],
  * whose base URL is exactly what the resolver is trying to determine.
  */
 private fun fetchWebConfigText(path: String): Promise<JsString> =
-    js("fetch(path).then(function (response) { return response.ok ? response.text() : ''; })")
+    js("fetch(path, { cache: 'no-cache' }).then(function (response) { return response.ok ? response.text() : ''; })")
 
 /** Logs [message] to the browser console at warning level. */
 private fun consoleWarn(message: String): Unit =
