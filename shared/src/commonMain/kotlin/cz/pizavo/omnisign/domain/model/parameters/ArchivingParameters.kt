@@ -6,7 +6,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 
 /**
- * Parameters for extending an already-signed PDF to a higher PAdES level.
+ * Parameters for extending an already-signed PDF to a higher PAdES level, or for renewing the
+ * archival timestamp of one already at B-LTA.
  *
  * The document is carried as raw bytes rather than a filesystem path so the same parameters
  * flow through every entry point: the CLI and desktop read the bytes off disk, the server
@@ -15,10 +16,12 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  *
  * @property inputBytes Raw bytes of the signed PDF to extend.
  * @property inputName Original document name, used for diagnostics and as the suggested output name.
- * @property targetLevel The PAdES level to extend to — must be higher than the current document
- *   level.  Use [SignatureLevel.PADES_BASELINE_T] to add a timestamp to a B-B document,
- *   [SignatureLevel.PADES_BASELINE_LT] to embed revocation data, or
- *   [SignatureLevel.PADES_BASELINE_LTA] for a full archival timestamp.
+ * @property targetLevel The PAdES level to extend to. Use [SignatureLevel.PADES_BASELINE_T] to add a
+ *   timestamp to a B-B document, [SignatureLevel.PADES_BASELINE_LT] to embed revocation data, or
+ *   [SignatureLevel.PADES_BASELINE_LTA] for a full archival timestamp, which on a document already
+ *   at B-LTA renews its protection with one more. [SignatureLevel.PADES_BASELINE_B] is refused, as
+ *   nothing extends to it. There is no default here because the entry points differ when their user
+ *   names no level: the CLI extends to B-T, the server to B-LTA.
  * @property resolvedConfig Pre-resolved configuration; falls back to the active config when null.
  *   Honoured by the JVM ([cz.pizavo.omnisign.domain.repository.ArchivingRepository]) implementation.
  * @property profileName Named configuration profile to resolve server-side. Ignored by the JVM
@@ -32,7 +35,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 data class ArchivingParameters(
     val inputBytes: ByteArray,
     val inputName: String,
-    val targetLevel: SignatureLevel = SignatureLevel.PADES_BASELINE_LTA,
+    val targetLevel: SignatureLevel,
     val resolvedConfig: ResolvedConfig? = null,
     val profileName: String? = null,
     val disabledHashAlgorithms: Set<HashAlgorithm> = emptySet(),

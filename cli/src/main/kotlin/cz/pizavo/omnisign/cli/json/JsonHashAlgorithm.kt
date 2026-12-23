@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
  * @property expirationDate The ISO-8601 date the algorithm expires under the configuration, or
  *   `null` when it has none.
  * @property expirationDateSource Where [expirationDate] comes from, or `null` when there is none.
- * @property expired Whether [expirationDate] has passed.
+ * @property expired Whether the algorithm has expired, which it has from the start of
+ *   [expirationDate] in UTC on.
  */
 @Serializable
 data class JsonHashAlgorithm(

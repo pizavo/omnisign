@@ -51,6 +51,7 @@
 	<string name="err_signing_signature_too_large">Podpis sa nezmestil do miesta, ktoré je preň v dokumente vyhradené, takže sa nič nezapísalo a pôvodný súbor zostal bez zmeny. Reťazec podpisových certifikátov spolu s tokenom časovej pečiatky na úrovniach nad B-B túto rezerváciu presahuje a zväčšiť ju po začatí podpisu už nie je možné. Nahláste prosím tento dokument, aby bolo možné vyhradené miesto zväčšiť</string>
 	<string name="err_signing_tsa_required">Na podpis na úrovni %1$s musí byť nakonfigurovaný server časových pečiatok (TSA).</string>
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
+	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
 	<string name="err_timestamp_malformed_response">Server časových pečiatok (%1$s) vrátil poškodenú odpoveď. Server môže byť dočasne nedostupný alebo vracať chybovú stránku, prípadne adresa URL nemusí byť platným koncovým bodom RFC 3161. Overte adresu URL servera časových pečiatok a skúste to znova.</string>
 	<string name="err_timestamp_no_token">Server časových pečiatok (%1$s) nevytvoril token časovej pečiatky</string>

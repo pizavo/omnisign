@@ -37,6 +37,13 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 	val meta = """{"newLevel":"PADES_BASELINE_LTA","annotatedWarnings":[]}"""
 
+	/** A request to extend a one-byte document to B-LTA, for the tests in which the extension fails. */
+	val smallRequest = ArchivingParameters(
+		inputBytes = byteArrayOf(1),
+		inputName = "a.pdf",
+		targetLevel = SignatureLevel.PADES_BASELINE_LTA,
+	)
+
 	/**
 	 * A repository whose server refuses every request with [status] and an `ApiError` of [code], whose
 	 * message is wording of the server's own that must not reach the user.
@@ -56,9 +63,8 @@ class RemoteArchivingRepositoryTest : FunSpec({
 	 * [code].
 	 */
 	suspend fun extensionRefusal(code: String, status: HttpStatusCode): ArchivingError =
-		refusingRepository(code, status).extendDocument(
-			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
-		).shouldBeLeft().shouldBeInstanceOf<ArchivingError>()
+		refusingRepository(code, status).extendDocument(smallRequest)
+			.shouldBeLeft().shouldBeInstanceOf<ArchivingError>()
 
 	test("uploads the document with its target level and rebuilds the extended result") {
 		val extended = "%PDF-extended".encodeToByteArray()
@@ -108,7 +114,11 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		)
 
 		val result = repository.extendDocument(
-			ArchivingParameters(inputBytes = "%PDF-1.7".encodeToByteArray(), inputName = "přihláška.pdf"),
+			ArchivingParameters(
+				inputBytes = "%PDF-1.7".encodeToByteArray(),
+				inputName = "přihláška.pdf",
+				targetLevel = SignatureLevel.PADES_BASELINE_T,
+			),
 		).shouldBeRight()
 
 		result.annotatedWarnings shouldBe listOf(warning)
@@ -117,9 +127,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 	test("fails when the server omits the result metadata header") {
 		val repository = RemoteArchivingRepository(mockApiClient { respond(content = byteArrayOf(1)) })
 
-		repository.extendDocument(
-			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
-		).shouldBeLeft()
+		repository.extendDocument(smallRequest).shouldBeLeft()
 	}
 
 	test("keys a recognized server rejection so the user reads an actionable message") {
@@ -133,9 +141,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 			},
 		)
 
-		val error = repository.extendDocument(
-			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
-		).shouldBeLeft()
+		val error = repository.extendDocument(smallRequest).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TIMESTAMP_NOT_ALLOWED)
@@ -153,9 +159,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 			},
 		)
 
-		val error = repository.extendDocument(
-			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf", profileName = "qualifed"),
-		).shouldBeLeft()
+		val error = repository.extendDocument(smallRequest.copy(profileName = "qualifed")).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, "qualifed")
@@ -167,9 +171,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.InternalServerError) },
 		)
 
-		val error = repository.extendDocument(
-			ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
-		).shouldBeLeft()
+		val error = repository.extendDocument(smallRequest).shouldBeLeft()
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
 		error.text shouldBe ArchivingError.remoteExtensionFailed().text
@@ -280,7 +282,7 @@ class RemoteArchivingRepositoryTest : FunSpec({
 
 	test("names the most the server accepts when it refuses a document to extend as larger, as it reports it") {
 		val error = RemoteArchivingRepository(tooLargeUploadClient(maxFileSize = 20L shl 20))
-			.extendDocument(ArchivingParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.extendDocument(smallRequest)
 			.shouldBeLeft()
 
 		error.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()

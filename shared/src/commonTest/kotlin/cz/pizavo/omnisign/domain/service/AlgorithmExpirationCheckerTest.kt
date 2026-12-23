@@ -3,12 +3,13 @@ package cz.pizavo.omnisign.domain.service
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
@@ -56,10 +57,10 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 		}
 	}
 	
-	test("algorithm is VALID on exactly its expiration date") {
+	test("algorithm has expired on its expiration date already") {
 		checker.check(
 			HashAlgorithm.RIPEMD160, defaultConfig, LocalDate(2014, 8, 1)
-		) shouldBe AlgorithmStatus.VALID
+		) shouldBe AlgorithmStatus.EXPIRED_FAIL
 	}
 	
 	test("algorithm is VALID the day before expiry") {
@@ -138,9 +139,11 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 		checker.check(HashAlgorithm.RIPEMD160, config, today) shouldBe AlgorithmStatus.VALID
 	}
 	
-	test("override date on today makes algorithm VALID") {
-		val config = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2026-03-01"))
-		checker.check(HashAlgorithm.RIPEMD160, config, today) shouldBe AlgorithmStatus.VALID
+	test("override date on today has expired the algorithm, and one on tomorrow has not yet") {
+		val dueToday = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2026-03-01"))
+		checker.check(HashAlgorithm.RIPEMD160, dueToday, today) shouldBe AlgorithmStatus.EXPIRED_WARN
+		val dueTomorrow = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2026-03-02"))
+		checker.check(HashAlgorithm.RIPEMD160, dueTomorrow, today) shouldBe AlgorithmStatus.VALID
 	}
 	
 	test("override date in past before updateDate yields EXPIRED_FAIL") {
@@ -211,14 +214,14 @@ class AlgorithmExpirationCheckerTest : FunSpec({
 		HashAlgorithm.WHIRLPOOL.expirationDate.shouldNotBeNull()
 	}
 	
-	test("warningMessage references algorithm name and bundled expiry year") {
-		val msg = checker.warningMessage(HashAlgorithm.RIPEMD160, defaultConfig)
-		msg shouldContain "RIPEMD160"
-		msg shouldContain "2014"
+	test("warningMessage is a message by key, with the algorithm and its bundled expiration date") {
+		checker.warningMessage(HashAlgorithm.RIPEMD160, defaultConfig) shouldBe
+			LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
 	}
-	
+
 	test("warningMessage uses override date when present") {
 		val config = defaultConfig.copy(expirationDateOverrides = mapOf("RIPEMD160" to "2040-01-01"))
-		checker.warningMessage(HashAlgorithm.RIPEMD160, config) shouldContain "2040"
+		checker.warningMessage(HashAlgorithm.RIPEMD160, config) shouldBe
+			LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2040-01-01")
 	}
 })

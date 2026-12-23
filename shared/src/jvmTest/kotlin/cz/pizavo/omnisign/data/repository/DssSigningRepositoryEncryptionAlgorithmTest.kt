@@ -35,6 +35,7 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldExist
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -42,6 +43,11 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.datetime.DatePeriod
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
+import kotlinx.datetime.todayIn
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.bouncycastle.asn1.x500.X500Name
@@ -344,6 +350,8 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 
 		signatureAlgorithmOf(result) shouldBe SignatureAlgorithm.ED25519
 		result.shouldBeRight().rawWarnings shouldExist { "SHA512 expired" in it }
+		result.shouldBeRight().annotatedWarnings.map { it.summary } shouldContain
+				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "SHA512", "2020-01-01")
 	}
 
 	test("a hash the configuration dates out is refused under a FAIL level before any key is looked up") {
@@ -360,6 +368,20 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 		error.details shouldBe "Change the hash algorithm, or lower the algorithm expiration level to WARN to override."
 	}
 
+	test("a hash is refused from the day in UTC on which it expires, and signs until the day before") {
+		fun expiring(date: LocalDate) = resolved(
+			constraints = AlgorithmConstraintsConfig(
+				expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+				expirationDateOverrides = mapOf("SHA256" to date.toString()),
+			),
+		)
+		val today = Clock.System.todayIn(TimeZone.UTC)
+
+		sign(repository(rsa), expiring(today)).shouldBeLeft().shouldBeInstanceOf<SigningError.ExpiredAlgorithm>()
+		signatureAlgorithmOf(sign(repository(rsa), expiring(today + DatePeriod(days = 1)))) shouldBe
+				SignatureAlgorithm.RSA_SHA256
+	}
+
 	test("a hash the configuration dates out under a WARN level signs, with a warning") {
 		val config = resolved(
 			hash = HashAlgorithm.RIPEMD160,
@@ -370,6 +392,8 @@ class DssSigningRepositoryEncryptionAlgorithmTest : FunSpec({
 
 		signatureAlgorithmOf(result) shouldBe SignatureAlgorithm.RSA_RIPEMD160
 		result.shouldBeRight().rawWarnings shouldExist { "RIPEMD160 expired" in it }
+		result.shouldBeRight().annotatedWarnings.map { it.summary } shouldContain
+				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01")
 	}
 
 	test("a hash the key's own algorithm cannot pair with is refused once the key is known") {

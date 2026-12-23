@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
@@ -48,14 +49,14 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 	).getOrNull().shouldNotBeNull()
 
 	test("a configuration without a timestamp server is never refused") {
-		val warnings = mutableListOf<String>()
+		val warnings = mutableListOf<LocalizableText>()
 		guard.refusal(config(null, disabled = setOf(HashAlgorithm.SHA512)), warnings, today).shouldBeNull()
 		warnings.shouldBeEmpty()
 	}
 
 	test("every hash algorithm the policy has not expired is allowed without a warning") {
-		for (hash in HashAlgorithm.entries.filter { it.expirationDate.let { date -> date == null || date >= today } }) {
-			val warnings = mutableListOf<String>()
+		for (hash in HashAlgorithm.entries.filter { it.expirationDate.let { date -> date == null || date > today } }) {
+			val warnings = mutableListOf<LocalizableText>()
 			guard.refusal(config(hash), warnings, today).shouldBeNull()
 			warnings.shouldBeEmpty()
 		}
@@ -71,25 +72,31 @@ class TimestampHashAlgorithmGuardTest : FunSpec({
 
 	test("a hash algorithm the policy expired is refused under the default levels, as RIPEMD-160 and Whirlpool are") {
 		for (hash in listOf(HashAlgorithm.RIPEMD160, HashAlgorithm.WHIRLPOOL)) {
-			guard.refusal(config(hash), mutableListOf(), today).shouldNotBeNull()
-				.text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldContain "${hash.name} expired on"
+			val warnings = mutableListOf<LocalizableText>()
+			val refusal = guard.refusal(config(hash), warnings, today).shouldNotBeNull()
+			refusal.text shouldBe
+					LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, hash.name, hash.expirationDate.toString())
+			refusal.details shouldBe "Choose another hash algorithm for the timestamp server, or lower the algorithm " +
+					"expiration level to WARN to override."
+			warnings.shouldBeEmpty()
 		}
 	}
 
 	test("an expired hash algorithm is allowed with a warning under a WARN level") {
-		val warnings = mutableListOf<String>()
+		val warnings = mutableListOf<LocalizableText>()
 		val lenient = AlgorithmConstraintsConfig(expirationLevel = AlgorithmConstraintLevel.WARN)
 		guard.refusal(config(HashAlgorithm.RIPEMD160, lenient), warnings, today).shouldBeNull()
-		warnings shouldContainExactly listOf(
-			"Timestamp hash algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. " +
-					"Timestamps made with it may fail validation."
-		)
+		warnings shouldContainExactly
+				listOf(LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01"))
+		warnings.single().english() shouldBe
+				"Timestamp hash algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. " +
+				"Timestamps made with it may fail validation."
 	}
 
 	test("an expiration date the user overrides is the one that counts, both ways") {
 		val sha512Expired = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA512" to "2025-01-01"))
 		guard.refusal(config(HashAlgorithm.SHA512, sha512Expired), mutableListOf(), today).shouldNotBeNull()
-			.text.shouldBeInstanceOf<LocalizableText.Literal>().value shouldContain "expired on 2025-01-01"
+			.text shouldBe LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "SHA512", "2025-01-01")
 
 		val whirlpoolExtended = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("WHIRLPOOL" to "2030-01-01"))
 		guard.refusal(config(HashAlgorithm.WHIRLPOOL, whirlpoolExtended), mutableListOf(), today).shouldBeNull()

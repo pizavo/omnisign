@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 /**
  * JSON-serializable DTO for the output of `algorithms hash list`.
  *
- * @property recommended The names of the recommended algorithms whose expiration date has not passed.
+ * @property recommended The names of the recommended algorithms that have not expired.
  */
 @Serializable
 data class JsonHashAlgorithmList(

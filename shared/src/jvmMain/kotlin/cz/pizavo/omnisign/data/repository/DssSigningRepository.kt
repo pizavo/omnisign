@@ -42,8 +42,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.todayIn
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import java.io.File
 import java.security.PublicKey
@@ -177,8 +175,8 @@ class DssSigningRepository(
 				).left()
 			}
 
-			val signingWarnings = mutableListOf<String>()
-			expiredHashError(effectiveHash, resolvedConfig, signingWarnings)?.let { return it.left() }
+			val expiryWarnings = mutableListOf<LocalizableText>()
+			expiredHashError(effectiveHash, resolvedConfig, expiryWarnings)?.let { return it.left() }
 
 			val requiresTimestamp = effectiveLevel != SignatureLevel.PADES_BASELINE_B
 			if (requiresTimestamp && !parameters.addTimestamp) {
@@ -193,7 +191,7 @@ class DssSigningRepository(
 				return SigningError.timestampServerRequired(effectiveLevel.name).left()
 			}
 			if (requiresTimestamp) {
-				timestampHashAlgorithmGuard.refusal(resolvedConfig, signingWarnings)?.let { return it.left() }
+				timestampHashAlgorithmGuard.refusal(resolvedConfig, expiryWarnings)?.let { return it.left() }
 			}
 			
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
@@ -219,7 +217,8 @@ class DssSigningRepository(
 				
 				val privateKey = resolvedKey.privateKey
 				val signatureAlgorithm = signatureAlgorithmFor(
-					privateKey, effectiveEncryption, effectiveHash, resolvedKey.tokenType, resolvedConfig, signingWarnings,
+					privateKey, effectiveEncryption, effectiveHash,
+					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
 				).getOrElse { return it.left() }
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings) = buildSigningService(
@@ -227,7 +226,6 @@ class DssSigningRepository(
 					dssSignatureLevel,
 					statusAlert
 				)
-				signingWarnings += tlWarnings
 				val signatureParams = buildSignatureParameters(
 					privateKey, signatureAlgorithm, dssSignatureLevel, parameters, tsaHashAlgorithm,
 				)
@@ -241,11 +239,12 @@ class DssSigningRepository(
 					val signatureValue = signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm)
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					
-					signingWarnings += statusAlert.drain()
-					signingWarnings += logSession.stop()
-					
-					val sanitized =
-						warningSanitizer.sanitize(signingWarnings, certIdNames, SIGNING_SUPPRESSED_CATEGORIES)
+					val sanitized = warningSanitizer.sanitize(
+						tlWarnings + statusAlert.drain() + logSession.stop(),
+						certIdNames,
+						SIGNING_SUPPRESSED_CATEGORIES,
+						ownWarnings = expiryWarnings,
+					)
 					
 					val outputBytes = withContext(Dispatchers.IO) {
 						signedDocument.openStream().use { it.readAllBytes() }
@@ -1173,7 +1172,7 @@ class DssSigningRepository(
 		hash: HashAlgorithm,
 		tokenType: TokenType,
 		config: ResolvedConfig,
-		warnings: MutableList<String>,
+		warnings: MutableList<LocalizableText>,
 	): OperationResult<SignatureAlgorithm> {
 		val publicKey = privateKey.certificate.publicKey
 		val keyAlgorithm: DssEncryptionAlgorithm? = DssEncryptionAlgorithm.forName(publicKey.algorithm, null)
@@ -1225,7 +1224,7 @@ class DssSigningRepository(
 		publicKey: PublicKey,
 		hash: HashAlgorithm,
 		config: ResolvedConfig,
-		warnings: MutableList<String>,
+		warnings: MutableList<LocalizableText>,
 	): OperationResult<SignatureAlgorithm> {
 		val curve = SubjectPublicKeyInfo.getInstance(publicKey.encoded).algorithm.algorithm.id
 		val algorithm = SignatureAlgorithm.forOID(curve)
@@ -1283,12 +1282,11 @@ class DssSigningRepository(
 	private fun expiredHashError(
 		hash: HashAlgorithm,
 		config: ResolvedConfig,
-		warnings: MutableList<String>,
+		warnings: MutableList<LocalizableText>,
 		remedy: String = "Change the hash algorithm, or lower the algorithm expiration level to WARN to override.",
 	): SigningError.ExpiredAlgorithm? {
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val constraints = config.validation.algorithmConstraints
-		return when (algorithmExpirationChecker.check(hash, constraints, today)) {
+		return when (algorithmExpirationChecker.check(hash, constraints)) {
 			AlgorithmStatus.EXPIRED_FAIL -> SigningError.expiredAlgorithm(
 				algorithm = hash.name,
 				expirationDate = algorithmExpirationChecker.effectiveExpirationDate(hash, constraints).toString(),

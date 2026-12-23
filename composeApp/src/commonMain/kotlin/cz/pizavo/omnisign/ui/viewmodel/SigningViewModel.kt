@@ -750,8 +750,8 @@ class SigningViewModel(
 	 * the lock affordance ([unlockToken]).
 	 *
 	 * Safe to call from any [SigningDialogState] (no-op effect outside of [SigningDialogState.Ready]
-	 * because the button isn't rendered there), but only fires the actual rescan when a
-	 * platform implementation backs it; non-JVM TokenServices treat this as a no-op.
+	 * because the button isn't rendered there).  Where no [TokenService] is bound, as on the web,
+	 * no rescan runs.
 	 */
 	fun rescan() {
 		pendingUserRescan = true

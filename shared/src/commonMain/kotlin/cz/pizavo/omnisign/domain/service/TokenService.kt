@@ -6,6 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Service for discovering and accessing cryptographic tokens and certificates.
+ *
+ * `DssTokenService` is the only implementation, which `jvmRepositoryModule` binds for the desktop app,
+ * the CLI and the server alike. The web app binds none, as the server opens the tokens it signs with,
+ * so code that the web app runs too has to take a `TokenService?`.
+ *
+ * The defaults of [getDiagnosticSnapshot], [rescanTokens] and [listCertificatesNoLogin] suit an
+ * implementation that finds no PKCS#11 tokens. `DssTokenService` overrides all three.
  */
 interface TokenService {
     /**
@@ -14,9 +21,8 @@ interface TokenService {
      *
      * Consumers that should react to discovery completing (e.g. the sign-dialog ViewModel
      * refreshing its certificate list when a card insertion finishes populating the cache)
-     * collect this flow and act on each transition to `false`.  Initial value is `false` on
-     * implementations that do not perform discovery (server, web) — those return a
-     * never-changing constant flow.
+     * collect this flow and act on each transition to `false`.  It is `false` before the first
+     * cycle too.
      *
      * The signal is purely informational; calling [discoverTokens] does not require waiting
      * on it (the JVM implementation already suspends internally until any in-flight cycle
@@ -27,14 +33,11 @@ interface TokenService {
     /**
      * Return a read-only snapshot of what the PKCS#11 discovery layer currently sees on the
      * local machine: visible PC/SC readers, the candidate library paths discovery would probe,
-     * and the platform drop-directory path.
+     * and the platform drop-directory path.  By default [Pkcs11DiagnosticSnapshot.EMPTY].
      *
      * Used by the sign-dialog "Show diagnostic info" affordance so users can self-serve when
      * their token isn't being picked up — see which readers PC/SC reports, learn where to
      * drop a library file, or confirm that a custom library path is recognised.
-     *
-     * Default implementation returns [Pkcs11DiagnosticSnapshot.EMPTY] for non-JVM platforms
-     * that perform no local discovery.
      */
     suspend fun getDiagnosticSnapshot(): Pkcs11DiagnosticSnapshot = Pkcs11DiagnosticSnapshot.EMPTY
 
@@ -53,8 +56,7 @@ interface TokenService {
      * [discoveryRunning] — UI consumers that already react to that flow get the loader
      * indicator and the auto-refresh of the certificate list for free.
      *
-     * Default implementation is a no-op for [TokenService]s that perform no local
-     * discovery (web target, future remote-only impls).
+     * Does nothing by default.
      */
     fun rescanTokens() {
     }
@@ -109,8 +111,7 @@ interface TokenService {
      * cannot read them, or tell which slots hold this token, without a login.  Callers
      * should then fall back to the PIN-prompt path.
      *
-     * Default implementation returns an empty list: platforms with no local PKCS#11 stack
-     * (server, web) have nothing to enumerate this way.
+     * Returns an empty list by default.
      *
      * @param tokenInfo Token to enumerate; only PKCS#11 tokens yield results.
      * @return Public certificates readable without a PIN, or an empty list.

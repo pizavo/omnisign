@@ -8,26 +8,9 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker.Companion.DEFAULT_UPDATE_DATE
 import kotlinx.datetime.LocalDate
-
-/**
- * Outcome of an algorithm expiration check for a signing operation.
- */
-enum class AlgorithmStatus {
-	/** The algorithm is within its validity period. */
-	VALID,
-	
-	/**
-	 * The algorithm's expiration date has passed but the effective severity is not
-	 * [AlgorithmConstraintLevel.FAIL].  Signing may proceed; a warning should be shown.
-	 */
-	EXPIRED_WARN,
-	
-	/**
-	 * The algorithm's expiration date has passed and the effective severity is
-	 * [AlgorithmConstraintLevel.FAIL].  Signing must be blocked.
-	 */
-	EXPIRED_FAIL,
-}
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
+import kotlin.time.Clock
 
 /**
  * Evaluates whether a [HashAlgorithm] is acceptable for use in a new signing operation
@@ -39,7 +22,9 @@ enum class AlgorithmStatus {
  *    [HashAlgorithm.expirationDate].  No expiry date → always [AlgorithmStatus.VALID].
  *    An override whose date [algorithmConstraintDate] cannot read is passed over, as the
  *    validation policy passes it over, so the bundled date applies.
- * 2. If today is on or before the effective expiry date → [AlgorithmStatus.VALID].
+ * 2. If today is before the effective expiry date → [AlgorithmStatus.VALID]. DSS reads the date as
+ *    00:00 UTC of its day and holds the algorithm reliable only before that moment, so it is
+ *    expired for the whole of its expiration day, and today is the day in UTC.
  * 3. The effective update date is [AlgorithmConstraintsConfig.policyUpdateDate] as
  *    [algorithmConstraintDate] reads it, or the DSS default [DEFAULT_UPDATE_DATE] when it is
  *    null or not a date in that form, which the validation policy leaves out too.
@@ -69,7 +54,8 @@ class AlgorithmExpirationChecker {
 	}
 	
 	/**
-	 * Return the [AlgorithmStatus] for [algorithm] on [today] using [config].
+	 * Return the [AlgorithmStatus] for [algorithm] on [today], a day in UTC as DSS counts its dates,
+	 * using [config].
 	 *
 	 * Consults [AlgorithmConstraintsConfig.expirationDateOverrides] first so that user- or
 	 * app-defined dates take precedence over the bundled DSS snapshot in
@@ -79,10 +65,10 @@ class AlgorithmExpirationChecker {
 	fun check(
 		algorithm: HashAlgorithm,
 		config: AlgorithmConstraintsConfig,
-		today: LocalDate,
+		today: LocalDate = Clock.System.todayIn(TimeZone.UTC),
 	): AlgorithmStatus {
 		val expiry = effectiveExpirationDate(algorithm, config) ?: return AlgorithmStatus.VALID
-		if (today <= expiry) return AlgorithmStatus.VALID
+		if (today < expiry) return AlgorithmStatus.VALID
 		val updateDate = config.policyUpdateDate
 			?.let { algorithmConstraintDate(it) }
 			?: DEFAULT_UPDATE_DATE
@@ -110,16 +96,15 @@ class AlgorithmExpirationChecker {
 		?: algorithm.expirationDate
 	
 	/**
-	 * Return a human-readable expiration warning message for [algorithm], using the
-	 * effective expiration date from [config] if an override is present: the English of
-	 * [MessageKey.SIGNING_ALGORITHM_EXPIRED], the message of the error that refuses [algorithm] under
-	 * a FAIL level.
+	 * Return the warning that [algorithm] has expired, using the effective expiration date from
+	 * [config] if an override is present: [MessageKey.SIGNING_ALGORITHM_EXPIRED], the message of the
+	 * error that refuses [algorithm] under a FAIL level.
 	 */
-	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): String =
+	fun warningMessage(algorithm: HashAlgorithm, config: AlgorithmConstraintsConfig): LocalizableText =
 		LocalizableText.of(
 			MessageKey.SIGNING_ALGORITHM_EXPIRED,
 			algorithm.name,
 			effectiveExpirationDate(algorithm, config).toString(),
-		).english()
+		)
 }
 

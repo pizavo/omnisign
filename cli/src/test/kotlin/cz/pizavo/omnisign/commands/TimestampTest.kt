@@ -131,6 +131,21 @@ class TimestampTest : FunSpec({
 		result.statusCode shouldBe 0
 	}
 
+	test("timestamp without --level extends to B-T") {
+		val input = tmpFile("input-no-level.pdf")
+		val output = tmpFile("output-no-level.pdf")
+		val captured = slot<ArchivingParameters>()
+		coEvery { archivingRepository.extendDocument(capture(captured)) } returns ArchivingResult(
+			outputBytes = ByteArray(0), outputName = output.name,
+			newSignatureLevel = "PAdES-BASELINE-T",
+		).right()
+
+		val result = Omnisign().test(listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		result.statusCode shouldBe 0
+		captured.captured.targetLevel shouldBe SignatureLevel.PADES_BASELINE_T
+	}
+
 	test("timestamp error exits with code 1 and prints to stderr") {
 		val input = tmpFile("input2.pdf")
 		val output = tmpFile("output2.pdf")

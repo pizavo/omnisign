@@ -148,6 +148,9 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_ALGORITHM_EXPIRED ->
 			"Algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Signatures created with this algorithm may fail validation."
+		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
+			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
+				"Timestamps made with it may fail validation."
 		MessageKey.TIMESTAMP_SERVER_UNREACHABLE ->
 			"Timestamp server (%1\$s) could not be reached. " +
 				"Check the network connection and that the server is accepting requests."

@@ -234,6 +234,11 @@ wording lives. `nextUpdate` is the time DSS reports newer revocation data as due
 stale-revocation categories use it to pick a `_BY_TIME` template over their `_GENERIC` one, and every
 other category ignores it. The result is a list of `AnnotatedWarning`.
 
+A warning OmniSign words itself, such as the one about a hash algorithm that has expired under a WARN
+level, is no DSS message to classify. The repositories hand it to `sanitize` as one of its
+`ownWarnings`, a `LocalizableText` with a `MessageKey` of its own, which reaches the `AnnotatedWarning`
+as it is. Adding its English to the raw messages instead would show it in English in every language.
+
 :::tip[Warnings are suppressed per operation, not globally]
 `DssSigningRepository` deliberately suppresses `REVOCATION_NOT_FOUND`, `FRESH_REVOCATION_MISSING`, and
 `CERTIFICATE_PARSE_ERROR`. Not because they are unimportant, but because at *signing* time they are

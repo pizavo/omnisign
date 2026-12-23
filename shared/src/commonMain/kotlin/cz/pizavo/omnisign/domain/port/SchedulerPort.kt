@@ -6,6 +6,11 @@ package cz.pizavo.omnisign.domain.port
  * On JVM the implementation delegates to `OsSchedulerService`
  * (systemd on Linux, launchd on macOS, Task Scheduler on Windows). Other platforms may leave
  * this port unregistered, in which case the scheduler controls are hidden in the UI.
+ *
+ * [install], [uninstall] and [isInstalled] return no error: what goes wrong comes as an exception.
+ * Besides those [install] names, each of them may throw the platform's I/O exception, when a program
+ * of the OS cannot be started or a file that describes the job cannot be read, written or deleted. A
+ * caller has to be ready for either.
  */
 interface SchedulerPort {
 
@@ -16,6 +21,13 @@ interface SchedulerPort {
 	 * @param runAtHour Hour of day (0–23) at which the job should be triggered.
 	 * @param runAtMinute Minute (0–59) at which the job should be triggered.
 	 * @param logFilePath Optional append-only log file for renewal output.
+	 * @throws IllegalStateException When the OS scheduler refuses the job. The message, untranslated
+	 *   and often of several lines, holds the exit code of the command that failed and what that
+	 *   command printed, on Linux and macOS also the command itself, and on macOS that the job
+	 *   registered before is no longer loaded, where that is so. On Linux without a usable systemd
+	 *   user instance the message says how to have the renewal run daily by other means instead.
+	 * @throws IllegalArgumentException On Linux, when systemd can run no executable at
+	 *   [cliExecutablePath], or cannot append to [logFilePath]; the message names the path and why.
 	 */
 	fun install(
 		cliExecutablePath: String,
@@ -27,6 +39,9 @@ interface SchedulerPort {
 	/**
 	 * Remove the daily renewal job from the OS scheduler.
 	 * Does nothing if the job is not currently registered.
+	 *
+	 * What the OS scheduler answers is not reported, as it refuses to remove a job that is not registered
+	 * too; [isInstalled] tells whether the job is still there.
 	 */
 	fun uninstall()
 

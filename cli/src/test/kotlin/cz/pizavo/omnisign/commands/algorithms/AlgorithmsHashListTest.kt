@@ -21,7 +21,9 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,7 +45,7 @@ import kotlin.time.Clock
  *
  * An `--algo-expiry-override` of the global configuration or of the profile, the active one or the
  * one `--profile` names, replaces the date of the default validation policy, as it does before
- * signing, and is marked as an override. An algorithm whose date has passed is marked expired and is
+ * signing, and is marked as an override. An algorithm whose date has come is marked expired and is
  * not recommended; one an override gives a later date is no longer marked. With `--json` the same
  * listing is a JSON object, and stdout holds nothing else, a failure included.
  */
@@ -112,13 +114,23 @@ class AlgorithmsHashListTest : FunSpec({
 		lines shouldContain "  WHIRLPOOL ❌ EXPIRED"
 	}
 
-	test("does not mark an algorithm expired on its expiration day, as signing does not") {
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+	test("marks an algorithm expired from its expiration day in UTC on, as signing refuses it, and not the day before") {
+		val today = Clock.System.todayIn(TimeZone.UTC)
+		val tomorrow = today + DatePeriod(days = 1)
 
-		val lines = list(AppConfig(global = GlobalConfig(validation = overriding("SHA384" to today.toString()))))
+		val lines = list(
+			AppConfig(
+				global = GlobalConfig(
+					validation = overriding("SHA384" to today.toString(), "SHA512" to tomorrow.toString()),
+				),
+			),
+		)
 
-		lines shouldContain "  SHA384"
-		lines shouldContain "    Expires: $today (expiration date override)"
+		lines shouldContain "  SHA384 ❌ EXPIRED"
+		lines shouldContain "    Expired: $today (expiration date override)"
+		lines shouldContain "  SHA512"
+		lines shouldContain "    Expires: $tomorrow (expiration date override)"
+		lines shouldContain "  Recommended: SHA256, SHA512, SHA3_256, SHA3_512"
 	}
 
 	test("takes the overrides of the active profile") {

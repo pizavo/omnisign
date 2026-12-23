@@ -51,6 +51,7 @@
 	<string name="err_signing_signature_too_large">The signature did not fit the space reserved for it in the document, so nothing was written and the original file is unchanged. The signing certificate chain, together with the timestamp token at levels above B-B, exceeds that reservation, which is fixed before signing starts and cannot grow afterwards. Report this document so the reserved size can be raised</string>
 	<string name="err_signing_tsa_required">A timestamp server (TSA) must be configured to sign at level %1$s.</string>
 	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
+	<string name="err_timestamp_algorithm_expired">Timestamp hash algorithm %1$s expired on %2$s per ETSI TS 119 312. Timestamps made with it may fail validation.</string>
 	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
 	<string name="err_timestamp_malformed_response">Timestamp server (%1$s) returned a malformed response. The server may be temporarily unavailable, returning an error page, or the URL may not be a valid RFC 3161 endpoint. Please verify the timestamp server URL and try again.</string>
 	<string name="err_timestamp_no_token">Timestamp server (%1$s) failed to produce a timestamp token</string>

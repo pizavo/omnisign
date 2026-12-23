@@ -21,8 +21,9 @@ Each date is the one signing and validation hold the algorithm to: the ETSI TS 1
 default validation policy, or the date an
 [expiration date override](../configuration/overview#expiration-date-overrides) gives it in the
 global configuration or the profile, shown as `(expiration date override)`. The profile is the one
-`-p, --profile <name>` names, or else the active one, as for `sign`. An algorithm whose date has
-passed is marked `❌ EXPIRED` and left out of the recommended ones at the end.
+`-p, --profile <name>` names, or else the active one, as for `sign`. An algorithm expires at
+00:00 UTC of its date: from then on it is marked `❌ EXPIRED` and left out of the recommended ones
+at the end.
 
 ### Supported hash algorithms
 
@@ -59,8 +60,8 @@ Returns a JSON object with `success`, `algorithms`, `recommended` and `error`. E
 `name` (the value `--hash-algorithm` takes), `description`, `notes`, `expirationDate` (an ISO-8601
 date, `null` for an algorithm without one), `expirationDateSource` (`BUNDLED` for the date of the
 default validation policy, `OVERRIDE` for one an expiration date override gives, `null` without a
-date) and `expired`, which is `true` once the date has passed. `recommended` lists the names of the
-recommended algorithms that have not expired. Every key is always there: `error` is `null` unless
+date) and `expired`, which is `true` from 00:00 UTC of the date on. `recommended` lists the names of
+the recommended algorithms that have not expired. Every key is always there: `error` is `null` unless
 the listing failed, as for a profile that does not exist, when `success` is `false`, the lists are
 empty and the command exits with status 1.
 
