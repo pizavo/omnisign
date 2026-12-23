@@ -9,7 +9,7 @@
     <script>
       // Runtime UI-language override for Compose Resources. Compose resolves strings against the
       // read-only navigator.language(s); OmniSign's settings write the chosen tag to
-      // globalThis.__customLocale (see LocalAppLocale.web.kt). Shim navigator here, before the app
+      // globalThis.__customLocale (see LocalAppLocale.kt in webMain). Shim navigator here, before the app
       // loads, so the override wins when set and the real browser languages apply otherwise.
       // Works around https://youtrack.jetbrains.com/projects/CMP/issues/CMP-8376
       (function () {

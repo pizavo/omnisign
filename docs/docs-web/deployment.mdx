@@ -48,6 +48,34 @@ server, and the rest of the task reference.
 If you would rather not build it yourself, every web release attaches the same directory as a
 `web-dist.zip` asset on the GitHub release.
 
+### The container image
+
+`composeApp/Dockerfile` packs the bundle into an image with nginx, configured as the sections below
+describe. No release publishes this image. Build the bundle as above, then the image, from the root of
+the repository:
+
+```bash
+docker build --pull -f composeApp/Dockerfile -t omnisign-web .
+
+docker run -d --name omnisign-web \
+  -p 127.0.0.1:8080:8080 \
+  -v "$PWD/web-config.json:/usr/share/nginx/html/web-config.json:ro" \
+  omnisign-web
+```
+
+The mounted [`web-config.json`](#connecting-to-a-server) names the server, so changing the server takes
+no new image. nginx runs as an unprivileged user, so the file has to be readable by everyone
+(`chmod 644 web-config.json`). Leave the option out when the server answers under the same address as
+the app. The example assumes a reverse proxy on the host that terminates TLS.
+
+`--pull` fetches the newest patch release of the nginx version the Dockerfile names, so build the image
+again from time to time to get nginx's security fixes.
+
+On a machine without IPv6, the container takes the IPv6 listener out of its configuration as it starts.
+On a read-only file system (`--read-only --tmpfs /tmp`) it cannot. If nginx then stops with
+`socket() [::]:8080 failed`, mount a copy of `composeApp/nginx.conf` without its `listen [::]:8080;`
+line over `/etc/nginx/conf.d/default.conf`.
+
 ### Caching
 
 Only the WebAssembly modules carry a hash of their content in their names, such as
@@ -57,14 +85,57 @@ from one release to the next: `index.html`, the scripts, the files under `compos
 load and a new release or an edited `web-config.json` reaches returning users at once. Without it, a
 browser may keep running a cached script for days after an update, and fail to start once the
 `.wasm` module that script names is gone. `composeApp/nginx.conf`, the configuration of the image
-`composeApp/Dockerfile` builds, sends these headers, and answers a request for a missing
-`web-config.json` with a 404.
+`composeApp/Dockerfile` builds, sends these headers.
 
 :::note[Same-origin hosting]
 The OmniSign Server serves only `/api/v1/**` and `/auth/**` — it has no static-file route. To put the
 bundle and the API on one origin, front both with a reverse proxy that serves the static files and
 passes those two prefixes through.
 :::
+
+### Missing files
+
+A web server may answer an address the bundle has no file for with `index.html`, as
+`composeApp/nginx.conf` does. Two kinds of address need a 404 instead, which that configuration sends:
+
+- **`web-config.json`**, when there is none. The app takes a 404 for "no configuration", but reports a
+  page in the file's place as a malformed configuration.
+- **Everything under `/api/` and `/auth/`**, the two prefixes of the OmniSign Server. Such a request
+  reaches the web server only when the reverse proxy in front of it does not pass the prefix through.
+  A 404 shows that at once, while a page with a 200 looks like an answer from the server.
+
+### Security headers
+
+Send these headers with every response. The image does, from `composeApp/nginx-security-headers.conf`:
+
+```text
+X-Frame-Options: DENY
+Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+```
+
+The first two keep other sites from showing the app in a frame, where they could lay decoys over its
+buttons and have a user sign unawares. A page cannot forbid that by itself, so it is up to the web
+server.
+
+With `nosniff`, a browser runs a script only when it comes with a JavaScript media type. Check that your
+web server sends `.js` files as `text/javascript` or `application/javascript`, and `.css` files as
+`text/css`.
+
+To show the app in a frame of a site of yours, name that site after `frame-ancestors` in place of
+`'none'`, and leave `X-Frame-Options` out, since it cannot name a site. For the image, make the change
+in a copy of `composeApp/nginx-security-headers.conf` and mount the copy over
+`/etc/nginx/security-headers.conf`.
+
+A reverse proxy usually adds its own headers to these instead of replacing them, as nginx does with
+`add_header`. A browser obeys every `Content-Security-Policy` it receives, so a proxy that allows a
+frame changes nothing while the web server behind it refuses one. Set these headers in one place: with
+nginx as the proxy, `proxy_hide_header Content-Security-Policy;` and
+`proxy_hide_header X-Frame-Options;` drop those of the web server.
+
+If you extend the policy, a `script-src` has to allow at least `'self'`, `'wasm-unsafe-eval'` and the
+hash of the inline script in `index.html`, and a `connect-src` the origin of the API.
 
 ## Connecting to a server
 

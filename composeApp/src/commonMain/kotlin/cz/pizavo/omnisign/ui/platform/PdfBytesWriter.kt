@@ -8,8 +8,7 @@ package cz.pizavo.omnisign.ui.platform
  * browsers cannot accept an absolute target path due to sandboxing). On the desktop
  * the function writes the bytes into a new file beside that path, which then takes the
  * place of a file there in one step, so that a write that fails leaves that file as it
- * was; on the web target it delegates to FileKit's `download` flow which materializes
- * the bytes as a Blob and triggers the browser's standard download (the file lands in
+ * was; on the web target it triggers the browser's standard download (the file lands in
  * the user's downloads directory, subject to whatever per-site "always ask where to
  * save" preference the user has).
  *

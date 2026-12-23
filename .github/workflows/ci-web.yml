@@ -48,43 +48,92 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:wasmJsBrowserTest :composeApp:wasmJsBrowserTest :composeApp:wasmJsBrowserDistribution
 
-      # Serves the built bundle through composeApp/nginx.conf, as the web image does, and checks its
-      # caching: only the content-hashed .wasm modules may be kept, every file that keeps its name
-      # across releases is revalidated, and a missing web-config.json is a 404, not the app's page.
-      - name: Check the nginx caching
+      # Builds the web image from composeApp/Dockerfile, and so on the nginx version it names, around
+      # the built bundle, and checks its caching: only the content-hashed .wasm modules may be kept,
+      # every file that keeps its name across releases is revalidated. A missing web-config.json is a
+      # 404, not the app's page, and so is everything under the server's /api/ and /auth/, which a
+      # reverse proxy has to pass on. Every answer carries the security headers, and as these include
+      # nosniff, with which a browser runs no script of a wrong media type, each script and style sheet
+      # has to come with its own. The image also has to start in a container without IPv6: once with the
+      # IPv6 listener taken out of its configuration, and once, on a read-only file system, with advice
+      # in its log.
+      - name: Check the web image
         if: steps.detect.outputs.relevant == 'true'
         run: |
-          root=$(mktemp -d)
-          cp -r composeApp/build/dist/wasmJs/productionExecutable/. "$root"
-          echo '{}' > "$root/web-config.json"
-          echo stable > "$root/stable.wasm"
-          chmod -R a+rX "$root"
-          docker run -d --name web -p 8080:8080 \
-            -v "$PWD/composeApp/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
-            -v "$root:/usr/share/nginx/html:ro" nginxinc/nginx-unprivileged:alpine
-          for _ in $(seq 30); do curl -sf http://localhost:8080/healthz && break; sleep 1; done
-          curl -sf http://localhost:8080/healthz || { docker logs web; exit 1; }
+          fail() { echo "::error::$1"; exit 1; }
+          bundle=composeApp/build/dist/wasmJs/productionExecutable
+          html=/usr/share/nginx/html
+          extra=$(mktemp -d)
+          echo '{}' > "$extra/web-config.json"
+          echo stable > "$extra/stable.wasm"
+          chmod -R a+rX "$extra"
+          docker build -f composeApp/Dockerfile -t omnisign-web . ||
+            fail "The web image does not build from composeApp/Dockerfile."
+          serve() {
+            docker run -d --name "$1" -p "$2:8080" "${@:3}" omnisign-web
+            for _ in $(seq 30); do curl -sf "http://localhost:$2/healthz" && return; sleep 1; done
+            docker logs "$1"
+            fail "The web image's container $1 does not answer /healthz. Its log is above."
+          }
+          serve web 8080 -v "$extra/web-config.json:$html/web-config.json:ro" \
+            -v "$extra/stable.wasm:$html/stable.wasm:ro"
+          serve web-plain 8081
+          origin=http://localhost:8080
+          security=(
+            "X-Frame-Options: DENY"
+            "Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+            "X-Content-Type-Options: nosniff"
+            "Referrer-Policy: strict-origin-when-cross-origin"
+          )
           check() {
-            headers=$(curl -s -o /dev/null -D - "http://localhost:8080$1" | tr -d '\r')
-            for expected in "${@:2}"; do
+            headers=$(curl -s -o /dev/null -D - "$origin$1" | tr -d '\r')
+            for expected in "${security[@]}" "${@:2}"; do
               if ! grep -qiF -- "$expected" <<< "$headers"; then
-                printf '%s lacks "%s":\n%s\n' "$1" "$expected" "$headers"
-                exit 1
+                echo "$headers"
+                fail "The web image answers $1 without '$expected'. The answer's headers are above."
               fi
             done
           }
-          hashed=$(ls "$root" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
-          resource=$(cd "$root" && find composeResources -type f | head -1)
-          test -n "$hashed" && test -n "$resource"
-          for path in / /index.html /a/route /composeApp.js "/$resource" /web-config.json; do
+          hashed=$(ls "$bundle" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
+          resource=$(cd "$bundle" && find composeResources -type f | head -1)
+          [ -n "$hashed" ] || fail "The bundle has no .wasm module with a content hash in its name."
+          [ -n "$resource" ] || fail "The bundle has no file under composeResources/."
+          scripts=$(cd "$bundle" && find . -name '*.js' -o -name '*.mjs' | cut -c3-)
+          sheets=$(cd "$bundle" && find . -name '*.css' | cut -c3-)
+          [ -n "$scripts" ] || fail "The bundle has no script."
+          [ -n "$sheets" ] || fail "The bundle has no style sheet."
+          for path in / /index.html /a/route /a/auth/route /composeApp.js "/$resource" /web-config.json; do
             check "$path" "HTTP/1.1 200" "Cache-Control: no-cache"
           done
+          for path in /api/v1/capabilities /auth/login; do
+            check "$path" "HTTP/1.1 404"
+          done
+          check /healthz "HTTP/1.1 200" "Content-Type: text/plain"
+          while read -r script; do
+            check "/$script" "HTTP/1.1 200" "Content-Type: application/javascript"
+          done <<< "$scripts"
+          while read -r sheet; do
+            check "/$sheet" "HTTP/1.1 200" "Content-Type: text/css"
+          done <<< "$sheets"
           check "/$hashed" "HTTP/1.1 200" "Content-Type: application/wasm" \
             "Cache-Control: public, immutable"
           check /stable.wasm "HTTP/1.1 200" "Content-Type: application/wasm" "Cache-Control: no-cache"
-          rm "$root/web-config.json"
+          origin=http://localhost:8081
           check /web-config.json "HTTP/1.1 404"
-          docker rm -f web
+          docker exec web-plain wget -qO- 'http://[::1]:8080/healthz' ||
+            fail "The web image does not answer on IPv6 in a container that has it."
+          no_ipv6=net.ipv6.conf.all.disable_ipv6=1
+          serve web-ipv4 8082 --sysctl "$no_ipv6"
+          if docker exec web-ipv4 grep -F 'listen [::]' /etc/nginx/conf.d/default.conf; then
+            fail "nginx-ipv6-listener.sh leaves the IPv6 listener in a container without IPv6."
+          fi
+          health=$(docker image inspect -f '{{index .Config.Healthcheck.Test 1}}' omnisign-web)
+          docker exec web-ipv4 sh -c "$health" ||
+            fail "The web image's health check fails in a container without IPv6: $health"
+          serve web-read-only 8083 --sysctl "$no_ipv6" --read-only --tmpfs /tmp
+          docker logs web-read-only 2>&1 | grep -F 'mount a copy of that file' ||
+            fail "nginx-ipv6-listener.sh gives no advice when it cannot change the server block."
+          docker rm -f web web-plain web-ipv4 web-read-only
 
       - name: Upload Wasm test reports
         if: failure()

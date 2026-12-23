@@ -55,7 +55,9 @@ so a security update reaches the users. A dependency only the tests use is `test
 the build itself uses, such as a Gradle plugin, is a plain `build:`; both stay out of the notes.
 Dependabot commits its Gradle updates as `build(deps):` whatever the library, since it cannot tell
 the ones the apps ship from the others, and its updates of this site as `build(deps):` or
-`build(deps-dev):` under `docs/`, which no app's notes include.
+`build(deps-dev):` under `docs/`, which no app's notes include. Its update of the Java image the
+server's image starts from is `build(deps):` as well, since every server release publishes that image.
+Its update of the web image's nginx is a plain `build:`, since no release contains that one.
 
 A `BREAKING CHANGE:` footer marks the commit as breaking and protects it from being filtered out, but
 only `!` in the subject moves it into the always-first *Breaking Changes* section — git-cliff's parsers
