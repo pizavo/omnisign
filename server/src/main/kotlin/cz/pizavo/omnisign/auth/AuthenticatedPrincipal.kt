@@ -28,7 +28,7 @@ import kotlin.time.Instant
  *   compares `now - authTime` against
  *   [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds] to bound the absolute
  *   session lifetime regardless of how many refreshes have happened. Carried in the JWT
- *   as the standard `auth_time` claim (RFC 7519 §5; OIDC Core §2).
+ *   as the standard `auth_time` claim (OpenID Connect Core 1.0 §2).
  */
 data class AuthenticatedPrincipal(
     val userId: String,
