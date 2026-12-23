@@ -3,13 +3,12 @@ package cz.pizavo.omnisign.cli
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.LoggerContext
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.slf4j.LoggerFactory
-import java.nio.file.Files
-import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteIfExists
+import kotlin.io.path.createFile
 import kotlin.io.path.readText
 
 /**
@@ -20,6 +19,7 @@ import kotlin.io.path.readText
  */
 class CliFileLoggingTest : FunSpec({
 
+    /** Take the log file's appender off the root logger and stop it, if one is attached. */
     fun detachAppender() {
         val context = LoggerFactory.getILoggerFactory() as LoggerContext
         val root = context.getLogger(Logger.ROOT_LOGGER_NAME)
@@ -29,8 +29,7 @@ class CliFileLoggingTest : FunSpec({
     }
 
     test("writes the root log to the given file, creating parent directories") {
-        val dir = Files.createTempDirectory("omnisign-cli-log-test")
-        val target = dir.resolve("nested").resolve("run.log")
+        val target = tempdir().toPath().resolve("nested").resolve("run.log")
         val marker = "cli-log-file-marker-${System.nanoTime()}"
         try {
             attachLogFileAppender(target.toString()) shouldBe true
@@ -38,13 +37,9 @@ class CliFileLoggingTest : FunSpec({
             LoggerFactory.getLogger("cz.pizavo.omnisign.cli.CliFileLoggingTest").warn(marker)
             detachAppender()
 
-            Files.exists(target) shouldBe true
-            Files.readString(target) shouldContain marker
+            target.readText() shouldContain marker
         } finally {
             detachAppender()
-            Files.deleteIfExists(target)
-            Files.deleteIfExists(target.parent)
-            Files.deleteIfExists(dir)
         }
     }
 
@@ -52,8 +47,7 @@ class CliFileLoggingTest : FunSpec({
         val context = LoggerFactory.getILoggerFactory() as LoggerContext
         val root = context.getLogger(Logger.ROOT_LOGGER_NAME)
         val configuredLevel = root.level
-        val dir = createTempDirectory("omnisign-cli-log-test")
-        val target = dir.resolve("levels.log")
+        val target = tempdir().toPath().resolve("levels.log")
         val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.cli.CliFileLoggingTest")
 
         /** Apply the levels of the flags, log an INFO and a DEBUG line naming [run], and return the file's text. */
@@ -74,21 +68,16 @@ class CliFileLoggingTest : FunSpec({
         } finally {
             root.level = configuredLevel
             detachAppender()
-            target.deleteIfExists()
-            dir.deleteIfExists()
         }
     }
 
     test("returns false when the path cannot be opened") {
-        val dir = Files.createTempDirectory("omnisign-cli-log-test")
-        val fileAsParent = Files.createFile(dir.resolve("not-a-dir"))
+        val fileAsParent = tempdir().toPath().resolve("not-a-dir").createFile()
         val impossible = fileAsParent.resolve("sub").resolve("run.log")
         try {
             attachLogFileAppender(impossible.toString()) shouldBe false
         } finally {
             detachAppender()
-            Files.deleteIfExists(fileAsParent)
-            Files.deleteIfExists(dir)
         }
     }
 })

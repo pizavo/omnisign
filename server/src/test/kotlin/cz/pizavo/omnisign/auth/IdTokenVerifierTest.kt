@@ -69,6 +69,7 @@ class IdTokenVerifierTest : FunSpec({
      * [hasIssuer], as Entra ID's entries name the issuer a key signs for, or no such member.
      */
     fun rsaJwk(kid: String, key: RSAPublicKey, issuer: Any? = null, hasIssuer: Boolean = issuer != null): Jwk {
+        /** The unsigned bytes of [value] in unpadded Base64url, as a JWKS writes a key's numbers. */
         fun base64Url(value: BigInteger): String = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
         val values = mutableMapOf<String, Any?>(
@@ -93,6 +94,10 @@ class IdTokenVerifierTest : FunSpec({
 
     val verifier = IdTokenVerifier(discoveryService, jwkProviderFactory = { _ -> testJwkProvider })
 
+    /**
+     * A signed id_token that [verifier] accepts, unless an argument changes that. [flags] are added as claims
+     * by their names, and [nullClaims] as claims without a value.
+     */
     fun signValid(
         kid: String? = testKid,
         issuer: String = discoveryDoc.issuer,

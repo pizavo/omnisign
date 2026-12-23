@@ -11,14 +11,13 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContain
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeBlank
 import org.slf4j.LoggerFactory
 
 /**
- * Verifies root command instantiation, help output, global flags, version, subcommand registration, the logger
+ * Verifies the root command's help output, global flags, version, subcommand registration, the logger
  * levels the verbosity flags set when the root command runs, and its refusal of `--quiet` with any of them.
  */
 class OmnisignTest : FunSpec({
@@ -50,10 +49,6 @@ class OmnisignTest : FunSpec({
 
 	val headerLoggers = listOf("org.apache.hc.client5.http.headers", "org.apache.hc.client5.http.wire")
 
-	test("CLI should be instantiable") {
-		Omnisign().shouldNotBeNull()
-	}
-	
 	test("root command with no args prints help") {
 		val result = Omnisign().test("")
 		(result.output.contains("omnisign") || result.output.contains("Usage")).shouldBeTrue()

@@ -13,7 +13,6 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -79,10 +78,6 @@ class RenewTest : FunSpec({
 			RenewJobResult(name = "unmatched"),
 		),
 	)
-
-	test("renew command should be instantiable") {
-		Renew().shouldNotBeNull()
-	}
 
 	test("renew command name should be 'renew'") {
 		Renew().commandName shouldBe "renew"
@@ -287,8 +282,10 @@ class RenewTest : FunSpec({
 			),
 		)
 
-		Omnisign().test(listOf("renew", "--dry-run"))
+		val result = Omnisign().test(listOf("renew", "--dry-run"))
 
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Renewed : 1 (dry-run)"
 		verify(exactly = 0) { notificationService.notify(any(), any(), any()) }
 	}
 

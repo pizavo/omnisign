@@ -28,6 +28,7 @@ import kotlin.time.Instant
  */
 class TrustedCertificateEditStateTest : FunSpec({
 
+    /** A reference to an inline certificate trusted as [type]. */
     fun cert(type: TrustedCertificateType = TrustedCertificateType.CA) =
         TrustedCertificateRef(inline = "AAAA", type = type)
 

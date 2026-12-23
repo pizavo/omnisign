@@ -78,6 +78,11 @@ class OidcDiscoveryServiceTest : FunSpec({
         return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
     }
 
+    /**
+     * An HTTP client that answers each request with the status and body [responder] returns for the request's
+     * number, counted from one, or with an error when there is no body, and a function that returns how many
+     * requests it has answered.
+     */
     fun mockClient(responder: (callIndex: Int) -> Pair<HttpStatusCode, String?>): Pair<HttpClient, () -> Int> {
         var callCount = 0
         val engine = MockEngine { _ ->
@@ -308,6 +313,8 @@ class OidcDiscoveryServiceTest : FunSpec({
  */
 private class FixedClock(private var current: Instant) : Clock {
     override fun now(): Instant = current
+
+    /** Move the clock forward by [duration]. */
     fun advance(duration: Duration) {
         current += duration
     }

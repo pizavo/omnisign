@@ -108,6 +108,7 @@ class ValidateTest : FunSpec({
 	fun withRawReport(report: ValidationReport): ValidationReport =
 		report.copy(rawReports = mapOf(RawReportFormat.XML_DETAILED to "<DetailedReport/>"))
 
+	/** A new empty file named [name] in the spec's temporary directory. */
 	fun tmpFile(name: String) = File(tmpDir, name).also { it.createNewFile() }
 	
 	extension(
@@ -130,10 +131,6 @@ class ValidateTest : FunSpec({
 
 	afterTest { unmockkStatic(::loadFormatPreferences) }
 
-
-	test("validate command should be instantiable") {
-		Validate().shouldNotBeNull()
-	}
 
 	test("successful validation prints report to stdout") {
 		val input = tmpFile("signed.pdf")

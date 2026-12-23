@@ -88,6 +88,24 @@ class RemoteTrustStoreTest : FunSpec({
 		profileParameter shouldBe "qualified"
 	}
 
+	test("lists a profile the server no longer has as empty, but no other refusal") {
+		var code = "PROFILE_NOT_FOUND"
+		val store = RemoteTrustStore(
+			mockApiClient {
+				respond(
+					content = """{"error":"$code","message":"Profile 'qualified' does not exist"}""",
+					status = HttpStatusCode.NotFound,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		store.list(TrustScope.Profile("qualified")).shouldBeRight() shouldBe emptyList()
+
+		code = "NOT_FOUND"
+		store.list(TrustScope.Profile("qualified")).shouldBeLeft()
+	}
+
 	test("maps a failed listing to a trust-store error") {
 		val store = RemoteTrustStore(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.InternalServerError) },

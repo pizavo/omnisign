@@ -139,7 +139,7 @@ Requires **JDK 25+**. All JVM tasks need `--enable-native-access=ALL-UNNAMED` (a
 
 ## Testing
 
-Framework: **Kotest 6** (FunSpec style) + **MockK** + **Arrow Kotest matchers** (`shouldBeLeft()` / `shouldBeRight()`). Tests live in `src/jvmTest` (shared, composeApp), `src/test` (cli, server), plus `src/commonTest` (`shared` has ~30 specs there, run as part of `:shared:jvmTest`). The web target's specs live in `shared/src/wasmJsTest` and `composeApp/src/webTest` and run only in the two `wasmJsBrowserTest` tasks below, which no JVM task compiles: run them too after changing `wasmJsMain`, `webMain`, or common code the web app uses.
+Framework: **Kotest 6** (FunSpec style) + **MockK** + **Arrow Kotest matchers** (`shouldBeLeft()` / `shouldBeRight()`). Tests live in `src/jvmTest` (shared, composeApp), `src/test` (cli, server), plus `src/commonTest` (`shared` has ~30 specs there, `composeApp` those of its UI state classes that need no JVM API; they run as part of the module's `jvmTest` and of its `wasmJsBrowserTest`). The web target's own specs live in `shared/src/wasmJsTest` and `composeApp/src/webTest` and run only in the two `wasmJsBrowserTest` tasks below, which no JVM task compiles: run them too after changing `wasmJsMain`, `webMain`, or common code the web app uses.
 
 ```powershell
 .\gradlew.bat :shared:jvmTest

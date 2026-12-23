@@ -17,6 +17,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ExposedLoginRequestStoreTest : FunSpec({
 
+    /** Run [block] on a store in a new SQLite file, which is deleted afterwards. */
     fun withStore(block: suspend (ExposedLoginRequestStore) -> Unit) {
         val tempDb = File.createTempFile("exposed-login-req-test-", ".db").also { it.delete() }
         try {

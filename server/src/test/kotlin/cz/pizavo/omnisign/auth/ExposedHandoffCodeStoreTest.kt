@@ -24,6 +24,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ExposedHandoffCodeStoreTest : FunSpec({
 
+    /** Run [block] on a store in a new SQLite file, which is deleted afterwards. */
     fun withStore(block: suspend (ExposedHandoffCodeStore) -> Unit) {
         val tempDb = File.createTempFile("exposed-handoff-test-", ".db").also { it.delete() }
         try {
@@ -91,9 +92,7 @@ class ExposedHandoffCodeStoreTest : FunSpec({
             val (wrongVerifier, _) = verifierAndChallenge()
             val code = store.issue(samplePrincipal, challenge, 1.days)
 
-            // An observer who captured the code but never held the verifier fires a junk exchange...
             store.consume(code, wrongVerifier).shouldBeNull()
-            // ...and the real client, holding the verifier, can still redeem it.
             store.consume(code, verifier).shouldNotBeNull()
         }
     }

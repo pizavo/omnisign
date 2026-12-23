@@ -6,9 +6,9 @@ import io.kotest.matchers.shouldBe
 /**
  * Unit tests for [DisplayServer.detect] covering each resolution path.
  *
- * The detection logic depends on `java.awt.Toolkit.getDefaultToolkit()` and
- * environment variables. Tests use MockK static mocking on [System.getenv] to
- * simulate different Linux sessions.
+ * The app takes the toolkit class from `java.awt.Toolkit.getDefaultToolkit()` and the session from
+ * environment variables. The tests pass both straight to [DisplayServer.detect] to stand for different
+ * Linux sessions.
  */
 class DisplayServerTest : FunSpec({
 

@@ -107,12 +107,11 @@ private fun testRefreshTokenStore(dbFile: File): ExposedRefreshTokenStore {
 }
 
 /**
- * Build a [ServerConfig] suitable for `/auth` integration tests: [auth] under test,
- * `operations.allowed` cleared to the empty set so the LOTL background warmup and PKCS#11
- * paths are skipped. Each individual `testApplication` boot drops from ~5s (LOTL XML
- * fetch + parse) to milliseconds. The auth tests do not exercise DSS, and the protected-
- * route tests assert only on the auth gate (`shouldNotBe Unauthorized`), which a `503`
- * from a disabled validate route satisfies equally well.
+ * Build a [ServerConfig] suitable for `/auth` integration tests: [auth] under test, on loopback,
+ * with `VALIDATE` the only operation allowed. Allowing it would start the trusted-list warmup at
+ * every `testApplication` boot; what skips the warmup is the `-Domnisign.backgroundServices=off`
+ * that the `test` task passes, not this configuration. The auth tests do not exercise DSS, and the
+ * test of a protected route asserts only on the auth gate (`shouldNotBe Unauthorized`).
  */
 private fun authTestConfig(auth: AuthConfig?): ServerConfig =
     ServerConfig(
@@ -281,6 +280,7 @@ private fun signTestIdToken(issuer: String, claims: Map<String, Any>): String {
  */
 private fun <R> withJwksServer(keyIssuer: String? = null, block: (jwksUri: String) -> R): R {
     val publicKey = testSigningKeys.public as RSAPublicKey
+    /** The unsigned bytes of [value] in unpadded Base64url, as a JWKS writes a key's numbers. */
     fun base64Url(value: BigInteger): String =
         Base64.getUrlEncoder().withoutPadding().encodeToString(value.toByteArray().dropWhile { it == 0.toByte() }.toByteArray())
     val issuerMember = if (keyIssuer == null) "" else ",\"issuer\":\"$keyIssuer\""
@@ -322,6 +322,8 @@ class AuthRoutesTest : FunSpec({
 			tokenExpirySeconds = 3600,
 		),
 	)
+
+	/** The secrets of a test server: the JWT secret and the given [oidcClientSecrets], by provider name. */
 	fun authTestSecrets(oidcClientSecrets: Map<String, Sensitive<String>> = emptyMap()) =
 		ServerSecrets(
 			jwtSecret = jwtSecret,
@@ -578,6 +580,8 @@ class AuthRoutesTest : FunSpec({
 	}
 
 	val oauthStateSecret = "oauth-state-secret-padded-to-at-least-64-bytes-for-hmac-nonce-key!".sensitive()
+
+	/** [authConfig] with GitHub as the only provider, open to every email domain, with or without PKCE. */
 	fun oidcAuthConfig(pkceEnabled: Boolean) = authConfig.copy(
 		providers = listOf(
 			OidcProviderConfig(
@@ -1042,6 +1046,10 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	/**
+	 * [authConfig] with GitHub as the only provider, which signs in users of [allowedEmailDomains], and with
+	 * [allowedRedirectUris] as the pages a login may return to.
+	 */
 	fun callbackAuthConfig(
 		allowedRedirectUris: List<String> = emptyList(),
 		allowedEmailDomains: List<String> = listOf("*"),
@@ -1705,6 +1713,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	/** [authConfig] with an identity provider found by discovery as the only provider, named `idp`. */
 	fun idpAuthConfig(
 		allowedEmailDomains: List<String>,
 		assumeEmailVerified: Boolean = false,
@@ -2139,6 +2148,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	/** [authConfig] with GitHub as the only provider and [allowedRedirectUris] as the pages a login may return to. */
 	fun handoffAuthConfig(allowedRedirectUris: List<String>) = authConfig.copy(
 		providers = listOf(
 			OidcProviderConfig(
@@ -2164,7 +2174,6 @@ class AuthRoutesTest : FunSpec({
 
 				val noRedirect = createClient { followRedirects = false }
 
-				// Redirect leg: the app asks to be returned to an allowlisted page.
 				val redirect = noRedirect.get("/auth/redirect/github") {
 					url {
 						parameters.append("returnTo", "https://app.example.com/")
@@ -2175,7 +2184,6 @@ class AuthRoutesTest : FunSpec({
 				val state = Url(redirect.headers["Location"]!!).parameters["state"]
 				state.shouldNotBeNull()
 
-				// The login request was parked under that state.
 				val loginStore = ExposedLoginRequestStore(
 					Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC"),
 				)
@@ -2390,7 +2398,7 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
-	test("POST /auth/refresh does not clear a valid cookie when the invalid token came from the body") {
+	test("POST /auth/refresh takes the body's token before the cookie's, and keeps the cookie when it is invalid") {
 		withTempSessionsDb { tempDb ->
 			testApplication {
 				application { module(authTestConfig(authConfig), authTestSecrets()) }
@@ -2405,8 +2413,6 @@ class AuthRoutesTest : FunSpec({
 				)
 				val valid = runBlocking { store.issue(principal, 1.days) }
 
-				// Body token wins over the cookie; it is garbage, so the refresh fails — but the
-				// still-valid cookie token must not be cleared as collateral.
 				val rejected = client.post("/auth/refresh") {
 					header(HttpHeaders.Cookie, "omnisign_refresh=${valid.token}")
 					contentType(ContentType.Application.Json)
@@ -2415,7 +2421,6 @@ class AuthRoutesTest : FunSpec({
 				rejected.status shouldBe HttpStatusCode.Unauthorized
 				rejected.headers["Set-Cookie"].shouldBeNull()
 
-				// The cookie token still works on its own.
 				val accepted = client.post("/auth/refresh") {
 					header(HttpHeaders.Cookie, "omnisign_refresh=${valid.token}")
 				}

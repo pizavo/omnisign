@@ -19,6 +19,7 @@ import io.ktor.server.testing.*
  */
 class DefaultHeadersTest : FunSpec({
 
+	/** Install the default headers, with [hstsConfig], in front of a route `/test`. */
 	fun ApplicationTestBuilder.configureTestApp(hstsConfig: HstsConfig? = null) {
 		application {
 			configureDefaultHeaders(hstsConfig = hstsConfig)

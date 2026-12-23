@@ -52,6 +52,7 @@ class TrustReconcilerTest : FunSpec({
 
 	beforeTest { clearMocks(trustStore) }
 
+	/** A stored CA certificate with [fingerprint]. */
 	fun anchor(fingerprint: String) = TrustedCertificate(
 		fingerprint = fingerprint,
 		subjectDN = "CN=Test",
@@ -60,9 +61,11 @@ class TrustReconcilerTest : FunSpec({
 		type = TrustedCertificateType.CA,
 	)
 
+	/** A configuration that declares [refs] as the trusted certificates of the global scope. */
 	fun globalConfig(vararg refs: TrustedCertificateRef) =
 		AppConfig(global = GlobalConfig(validation = ValidationConfig(trustedCertificates = refs.toList())))
 
+	/** A new empty directory below [root]. */
 	fun newDir() = createTempDirectory(root, "reconcile")
 
 	val chain = KeyStore.getInstance("PKCS12").run {

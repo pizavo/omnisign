@@ -13,7 +13,6 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.koin.KoinExtension
 import io.kotest.koin.KoinLifecycleMode
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
@@ -38,6 +37,7 @@ class TrustedListBuildListTest : FunSpec({
 
 	val configRepository: ConfigRepository = mockk()
 
+	/** A trusted list draft named [name] with [tsps] trust service providers. */
 	fun draft(name: String, territory: String = "CZ", operator: String = "Test Org", tsps: Int = 0) =
 		CustomTrustedListDraft(
 			name = name,
@@ -56,10 +56,6 @@ class TrustedListBuildListTest : FunSpec({
 			mode = KoinLifecycleMode.Test
 		)
 	)
-
-	test("list command should be instantiable") {
-		TrustedListBuildList().shouldNotBeNull()
-	}
 
 	test("list command name should be 'list'") {
 		TrustedListBuildList().commandName shouldBe "list"

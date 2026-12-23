@@ -32,6 +32,7 @@ class CreditsViewModelTest : FunSpec({
     beforeEach { Dispatchers.setMain(testDispatcher) }
     afterEach { Dispatchers.resetMain() }
 
+    /** A credits entry named [name]; every other field is the same for all. */
     fun component(name: String) = ThirdPartyComponent(
         name = name,
         licenseId = "LGPL-2.1-or-later",

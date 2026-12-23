@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.config
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -29,7 +30,8 @@ class ServerConfigLoaderTest : FunSpec({
 	val loader = ServerConfigLoader()
 
 	test("load returns Kotlin defaults when explicit path does not exist (no classpath fallback)") {
-		val config = loader.load("/nonexistent/path.yml")
+		val unconfigured = ServerConfigLoader(processEnvironment = { null }, workingDirectory = tempdir())
+		val config = unconfigured.load("/nonexistent/path.yml")
 		config.listen.host shouldBe "127.0.0.1"
 		config.listen.port shouldBe 18080
 		config.development.shouldBeFalse()
@@ -230,7 +232,8 @@ class ServerConfigLoaderTest : FunSpec({
 	}
 
 	test("load returns Kotlin defaults when called with no path and no CWD server.yml exists") {
-		val config = loader.load()
+		val unconfigured = ServerConfigLoader(processEnvironment = { null }, workingDirectory = tempdir())
+		val config = unconfigured.load()
 		config.listen.host shouldBe "127.0.0.1"
 		config.listen.port shouldBe 18080
 		config.development.shouldBeFalse()
@@ -240,6 +243,20 @@ class ServerConfigLoaderTest : FunSpec({
 		config.auth.shouldBeNull()
 		config.operations.allowed shouldContainExactlyInAnyOrder setOf(AllowedOperation.VALIDATE)
 		config.operations.certificateAliases.shouldBeNull()
+	}
+
+	test("load takes the path it is given, then the file OMNISIGN_SERVER_CONFIG names, then the CWD server.yml") {
+		val directory = tempdir()
+		directory.resolve("server.yml").writeText("listen:\n  port: 18083")
+		val named = tempdir().resolve("named.yml").apply { writeText("listen:\n  port: 18082") }
+		val given = tempdir().resolve("given.yml").apply { writeText("listen:\n  port: 18081") }
+		val environment = mapOf("OMNISIGN_SERVER_CONFIG" to named.path)
+		val configured = ServerConfigLoader(processEnvironment = environment::get, workingDirectory = directory)
+		val variableUnset = ServerConfigLoader(processEnvironment = { null }, workingDirectory = directory)
+
+		configured.load(given.path).listen.port shouldBe 18081
+		configured.load().listen.port shouldBe 18082
+		variableUnset.load().listen.port shouldBe 18083
 	}
 
 	test("load parses operations.allowed including SIGN") {

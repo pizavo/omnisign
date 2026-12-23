@@ -74,6 +74,7 @@ class TimestampTest : FunSpec({
 		)
 	)
 
+	/** A new empty file named [name] in the spec's temporary directory. */
 	fun tmpFile(name: String) = File(tmpDir, name).also { it.createNewFile() }
 
 	extension(
@@ -90,10 +91,6 @@ class TimestampTest : FunSpec({
 
 	beforeTest {
 		coEvery { configRepository.getCurrentConfig() } returns defaultConfig
-	}
-
-	test("timestamp command should be instantiable") {
-		Timestamp().shouldNotBeNull()
 	}
 
 	test("timestamp command name should be 'timestamp'") {

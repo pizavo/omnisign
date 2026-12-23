@@ -44,6 +44,7 @@ class MultipartLimitsTest : FunSpec({
 
 	val json = Json { ignoreUnknownKeys = true }
 
+	/** The configuration of a server that only validates and accepts files of at most [maxFileSize] bytes. */
 	fun config(maxFileSize: Long) = ServerConfig(
 		listen = ListenConfig(host = "127.0.0.1"),
 		operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
@@ -56,6 +57,7 @@ class MultipartLimitsTest : FunSpec({
 		repeat(OVERSIZED_FIELD_COUNT) { append("field$it", "b".repeat(LARGE_FIELD_CHARS)) }
 	})
 
+	/** Check that the response has [status] and carries an [ApiError] with the code [error]. */
 	suspend fun HttpResponse.shouldBeRejectedAs(status: HttpStatusCode, error: String) {
 		this.status shouldBe status
 		json.decodeFromString<ApiError>(bodyAsText()).error shouldBe error

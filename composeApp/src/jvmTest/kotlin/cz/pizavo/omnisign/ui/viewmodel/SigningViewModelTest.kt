@@ -82,10 +82,11 @@ class SigningViewModelTest : FunSpec({
 	val loadFileCertsUseCase = LoadFileCertificatesUseCase(signingRepository)
 	val testDispatcher = StandardTestDispatcher()
 
+	/** An opened document of one page, without content, read from [filePath], or from no file when it is `null`. */
 	fun sampleDoc(filePath: String? = "/tmp/test.pdf", name: String = "test.pdf"): PdfDocumentInfo =
 		PdfDocumentInfo(name = name, data = ByteArray(0), pageCount = 1, filePath = filePath)
 
-	// Destination the save dialog would return; signing writes the produced bytes here.
+	/** The destination the save dialog would return, where signing writes the bytes it produced. */
 	val signedPath = "/tmp/test-signed.pdf"
 
 	val sampleCert = AvailableCertificateInfo(

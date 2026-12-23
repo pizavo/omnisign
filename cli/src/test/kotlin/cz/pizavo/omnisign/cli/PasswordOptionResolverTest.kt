@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -14,6 +15,8 @@ import io.mockk.verify
 class PasswordOptionResolverTest : FunSpec({
 
 	val callback = mockk<PasswordCallback>()
+
+	beforeTest { clearMocks(callback) }
 
 	test("null raw value returns null without prompting") {
 		resolvePasswordOption(null, callback).shouldBeNull()

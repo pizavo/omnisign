@@ -77,7 +77,7 @@ class PkceServiceTest : FunSpec({
         store.entries["state-1"] shouldNotBe store.entries["state-2"]
     }
 
-    test("consume delegates to the store and returns the stored verifier") {
+    test("consume delegates to the store and returns the stored verifier, whose S256 digest is the challenge") {
         val store = InMemoryStore()
         val service = PkceService(store)
 
@@ -88,7 +88,6 @@ class PkceServiceTest : FunSpec({
             val consumed = service.consume("state-1")
             consumed shouldBe storedVerifier
 
-            // Round-trip sanity: sha256(consumed) base64url-encoded equals the challenge.
             val rebuilt = Base64.getUrlEncoder().withoutPadding().encodeToString(
                 MessageDigest.getInstance("SHA-256").digest(consumed!!.toByteArray(Charsets.US_ASCII)),
             )

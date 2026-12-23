@@ -14,6 +14,10 @@ import io.ktor.server.testing.*
  */
 class RequestLanguageTest : FunSpec({
 
+	/**
+	 * The language tag a route reads from a request with the header [acceptLanguage], or without the header
+	 * when it is `null`; `NULL` when the route reads none.
+	 */
 	suspend fun ApplicationTestBuilder.tagFor(acceptLanguage: String?): String {
 		application {
 			routing {

@@ -58,12 +58,17 @@ class ProfileShowTest : FunSpec({
 
 	beforeTest { clearMocks(manageProfile, getConfig) }
 
-	/** Run `config profile show` for [profile], with [active] as the configured active profile. */
+	/**
+	 * What `config profile show` prints for [profile], with [active] as the configured active profile. The
+	 * command has to succeed.
+	 */
 	suspend fun show(profile: ProfileConfig, active: String? = null, vararg args: String): String {
 		coEvery { getConfig() } returns AppConfig(global = GlobalConfig(), activeProfile = active).right()
 		coEvery { manageProfile.get(profile.name) } returns profile.right()
 
-		return Omnisign().test(listOf("config", "profile", "show", *args, profile.name)).stdout
+		val result = Omnisign().test(listOf("config", "profile", "show", *args, profile.name))
+		result.statusCode shouldBe 0
+		return result.stdout
 	}
 
 	test("reports every unset override as inherited from the global configuration") {
@@ -136,6 +141,7 @@ class ProfileShowTest : FunSpec({
 	test("leaves the marker off a profile that is not active") {
 		val output = show(ProfileConfig(name = "qualified"), active = "other")
 
+		output shouldContain "PROFILE: qualified"
 		output shouldNotContain "◀ active"
 	}
 

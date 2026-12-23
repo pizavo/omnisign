@@ -31,6 +31,7 @@ import kotlin.reflect.typeOf
  */
 class StatusPagesTest : FunSpec({
 
+	/** Install the error mapping, in [development] mode or not, in front of a route `/test` that runs [handler]. */
 	fun ApplicationTestBuilder.configureTestApp(
 		development: Boolean = false,
 		handler: suspend RoutingContext.() -> Unit,

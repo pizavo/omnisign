@@ -21,8 +21,9 @@ Kotest matchers** for asserting on `OperationResult`.
 
 Or `./gradlew build` for everything. Note the task names differ: the multiplatform modules (`shared`,
 `composeApp`) use `jvmTest`, while the JVM-only modules (`cli`, `server`) use `test`. Test sources sit
-in `src/jvmTest` and `src/test` respectively, plus `src/commonTest` for the platform-agnostic specs in
-`shared` — those run as part of `:shared:jvmTest`.
+in `src/jvmTest` and `src/test` respectively, plus `src/commonTest` for the platform-agnostic specs of
+`shared` and `composeApp` — those run as part of their module's `jvmTest` and again in its browser
+suite.
 
 `:konsistTest:test` runs no product code: it reads the sources of every module and checks them against
 the coding conventions. [How the conventions are checked](conventions.mdx#how-the-conventions-are-checked)

@@ -21,6 +21,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -38,6 +39,8 @@ import kotlin.coroutines.cancellation.CancellationException
 class RenewalJobAssignerTest : FunSpec({
 
 	val configRepository = mockk<ConfigRepository>()
+
+	beforeTest { clearMocks(configRepository) }
 
 	val isWindows = System.getProperty("os.name", "").startsWith("Windows")
 
@@ -302,6 +305,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val assigner = RenewalJobAssigner(configRepository)
 			assigner.assignToExistingJob("nonexistent", "/new/doc.pdf").shouldBeLeft() shouldBe
 				RenewalOfferError.JobNotFound("nonexistent")
+			coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 		}
 	}
 
@@ -334,6 +338,7 @@ class RenewalJobAssignerTest : FunSpec({
 			val result = assigner.createNewJob(RenewalJob(name = "dup", globs = listOf("/y/*.pdf")))
 
 			result.shouldBeLeft() shouldBe RenewalOfferError.JobAlreadyExists("dup")
+			coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 		}
 	}
 

@@ -35,6 +35,10 @@ import java.net.http.HttpResponse as JdkHttpResponse
  */
 class RequestBodyLimitTest : FunSpec({
 
+	/**
+	 * Install the limit of [LIMIT] bytes in front of a route `/length`, which answers with the length of the
+	 * body, and a route `/unread`, which answers without reading the body.
+	 */
 	fun ApplicationTestBuilder.limitedApp() {
 		application {
 			configureSerialization()
@@ -50,6 +54,7 @@ class RequestBodyLimitTest : FunSpec({
 		}
 	}
 
+	/** Check that the response is `413` and carries the code `PAYLOAD_TOO_LARGE`. */
 	suspend fun HttpResponse.shouldBePayloadTooLarge() {
 		status shouldBe HttpStatusCode.PayloadTooLarge
 		Json.decodeFromString<ApiError>(bodyAsText()).error shouldBe "PAYLOAD_TOO_LARGE"

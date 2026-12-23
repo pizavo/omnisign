@@ -26,6 +26,7 @@ import kotlin.time.Instant
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrustedCertStagingTest : FunSpec({
 
+    /** The CA certificate the store reports once it holds the added one. */
     fun storedCert() = TrustedCertificate(
         fingerprint = "sha256-new",
         subjectDN = "CN=new",
