@@ -185,6 +185,11 @@ around each jpackage run:
   to the administrator. On upgrade, the old DEB's `prerm` removes that link, and the new RPM's `%post`
   removes it if it still points at the CLI.
 
+The packages do not all carry the version of the release. An MSI takes three numbers and no
+pre-release suffix, as do the macOS packages, while a DEB or an RPM of the pre-release `1.5.0-pre.1`
+carries `1.5.0~pre.1`. Both forms come from `gradle/package-versions.gradle.kts`, for the CLI and the
+desktop app alike. [Pre-releases](releases.mdx#pre-releases) says how each package manager sorts them.
+
 The CLI's installers create no shortcuts and no menu or desktop entries. Its launcher is a console
 program, so a shortcut would open it in a console window that closes again as soon as it exits. The
 MSI puts the command on `PATH` instead, and the Linux packages ship `/usr/bin/omnisign`. The Linux

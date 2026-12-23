@@ -107,22 +107,38 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y rpm
 
+      # Builds the packages of a pre-release and of its final release from the app-image the first step
+      # made, and moves each pair aside, as the tasks empty their folders first.
       - name: Build Linux packages
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
-        run: ./gradlew :composeApp:packageDeb :composeApp:packageRpm
+        run: |
+          binaries=composeApp/build/compose/binaries/main
+          for version in 99.0.0-pre.1 99.0.0; do
+            ./gradlew :composeApp:packageDeb :composeApp:packageRpm "-PreleaseVersion=$version" \
+              -x :composeApp:createDistributable
+            mkdir -p "packages/$version"
+            mv "$binaries"/deb/*.deb "$binaries"/rpm/*.rpm "packages/$version"
+          done
 
       # Checks that the dependencies resolve on the oldest Ubuntu the DEB targets and on Fedora,
       # and that the RPM claims no directory Fedora's filesystem package owns. The maintainer
       # scripts are left out: they register the app with a desktop menu a bare container lacks.
+      # dpkg and dnf have to take the final release for a newer version than its pre-release.
       - name: Check the Linux packages install
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
         run: |
-          docker run --rm -v "$PWD/composeApp/build/compose/binaries/main/deb:/pkg:ro" ubuntu:22.04 sh -ec '
+          docker run --rm -v "$PWD/packages:/pkg:ro" ubuntu:22.04 sh -ec '
             apt-get update -q
-            apt-get install -s -q --no-install-recommends /pkg/*.deb
+            apt-get install -s -q --no-install-recommends /pkg/99.0.0/*.deb
+            older=$(dpkg-deb -f /pkg/99.0.0-pre.1/*.deb Version)
+            dpkg --compare-versions "$older" lt "$(dpkg-deb -f /pkg/99.0.0/*.deb Version)"
           '
-          docker run --rm -v "$PWD/composeApp/build/compose/binaries/main/rpm:/pkg:ro" fedora:latest sh -ec '
-            dnf install -y -q --setopt=install_weak_deps=False --setopt=tsflags=noscripts /pkg/*.rpm
+          docker run --rm -v "$PWD/packages:/pkg:ro" fedora:latest sh -ec '
+            install="dnf install -y -q --setopt=install_weak_deps=False --setopt=tsflags=noscripts"
+            $install /pkg/99.0.0-pre.1/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign)" = "99.0.0~pre.1"
+            $install /pkg/99.0.0/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign)" = 99.0.0
           '
 
       - name: Install WiX

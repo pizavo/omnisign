@@ -64,12 +64,14 @@ long as the slowest run has taken. Without that limit GitHub lets a job that han
 after a dependency update, run for six hours. Only a few macOS jobs run at once in the whole
 repository, so such jobs would keep every other pull request waiting for its checks.
 
-On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
-them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
-run with `omnisign --version`. The desktop's are only simulated on Ubuntu and installed without
-their scripts on Fedora, since those scripts register the app with a desktop menu a bare container
-lacks. A dependency that does not resolve, or a directory an RPM claims from Fedora's `filesystem`
-package, therefore fails the pull request instead of the release.
+On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages of a
+pre-release and of its final release and install them in `ubuntu:22.04` and `fedora:latest`
+containers. The CLI's are installed for real, one after the other, and the installed CLI is then
+run with `omnisign --version`. The desktop's are only simulated on Ubuntu, where `dpkg` compares
+their versions, and installed without their scripts on Fedora, since those scripts register the app
+with a desktop menu a bare container lacks. A dependency that does not resolve, a directory an RPM
+claims from Fedora's `filesystem` package, or a final release that does not upgrade its pre-release
+therefore fails the pull request instead of the release.
 
 On its Windows runner, `ci-desktop.yml` also builds three installers with the WiX version the
 release workflows use, all from the same app-image: the MSI of a pre-release, the EXE of its final
@@ -231,6 +233,17 @@ version `1.1.2`, as those of the final `1.1.2` do. Every build has a product cod
 installer replaces an app of its own version, so the final release installs over its pre-release. So
 does any other build of that version, an earlier pre-release too. The macOS packages carry `1.1.2`
 as well, and either one installs the final release over its pre-release all the same.
+
+The DEB and the RPM of `1.1.2-pre.1` carry `1.1.2~pre.1`. dpkg and rpm both sort a `~` before
+everything else, so `apt` and `dnf` take the pre-release for newer than every release before it, for
+older than `1.1.2~pre.2`, and for older than `1.1.2`, which upgrades it. Another `-` in the suffix
+becomes a `.`, since an RPM version must not hold one and dpkg would read a revision after it. A final
+release has no suffix, so its packages keep the version and the file names they always had. In the
+file names of a release, GitHub replaces the `~` with a `.`: the pre-release's DEB is called
+`omnisign_1.1.2.pre.1_amd64.deb` there. `gradle/package-versions.gradle.kts` holds the rule for the
+CLI and the desktop app, and `LinuxPackageVersionTest` compares versions as both programs do. Up to
+CLI 1.23.0 and desktop 1.17.0, a pre-release's packages carried `1.1.2` as well, and `apt` and `dnf`
+took the final release for installed already.
 
 :::danger[Immutable releases burn tag names permanently]
 This repository has GitHub's **immutable releases** enabled. Publishing a release reserves that tag

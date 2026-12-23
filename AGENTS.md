@@ -137,6 +137,8 @@ Requires **JDK 25+**. All JVM tasks need `--enable-native-access=ALL-UNNAMED` (a
 .\gradlew.bat regenerateTestPki                        # Regenerate the RSA-4096 e2e PKI fixtures
 ```
 
+`gradle/package-versions.gradle.kts` turns the version of a release into the one its packages carry, for `cli` and `composeApp` alike: the pre-release `1.5.0-pre.1` is `1.5.0` in an MSI, EXE, DMG or PKG and `1.5.0~pre.1` in a DEB or RPM, where the `~` sorts it below `1.5.0` (`LinuxPackageVersionTest`).
+
 ## Testing
 
 Framework: **Kotest 6** (FunSpec style) + **MockK** + **Arrow Kotest matchers** (`shouldBeLeft()` / `shouldBeRight()`). Tests live in `src/jvmTest` (shared, composeApp), `src/test` (cli, server), plus `src/commonTest` (`shared` has ~30 specs there, `composeApp` those of its UI state classes that need no JVM API; they run as part of the module's `jvmTest` and of its `wasmJsBrowserTest`). The web target's own specs live in `shared/src/wasmJsTest` and `composeApp/src/webTest` and run only in the two `wasmJsBrowserTest` tasks below, which no JVM task compiles: run them too after changing `wasmJsMain`, `webMain`, or common code the web app uses.

@@ -55,22 +55,6 @@ fun resolveCrashDir(): String {
 }
 
 /**
- * Normalizes a semver-like string to the three-component `MAJOR.MINOR.BUILD` format required by
- * Windows native installers (MSI/EXE). Pre-release suffixes (e.g. `-SNAPSHOT`) are stripped, and
- * missing components are padded with `0`.
- *
- * Examples: `"1"` → `"1.0.0"`, `"1.5"` → `"1.5.0"`, `"1.5.0-SNAPSHOT"` → `"1.5.0"`.
- */
-fun String.toNativeDistributionVersion(): String {
-    val parts = substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-    return listOf(
-        parts.getOrElse(0) { 0 },
-        parts.getOrElse(1) { 0 },
-        parts.getOrElse(2) { 0 },
-    ).joinToString(".")
-}
-
-/**
  * Generates the `version.properties` resource, from which `BuildConfig` reads the CLI's version.
  *
  * A release build sets the version with `-PreleaseVersion`. The file then holds it as
@@ -619,7 +603,19 @@ apply(from = rootDir.resolve("gradle/runtime-modules.gradle.kts"))
 val packagedRuntimeModules = extra["packagedRuntimeModules"] as List<String>
 
 /**
- * Common jpackage arguments shared by every package type.
+ * Adds `extra["nativePackageVersion"]` and `extra["linuxPackageVersion"]`, the versions the packages of this build
+ * carry; see `gradle/package-versions.gradle.kts`.
+ */
+apply(from = rootDir.resolve("gradle/package-versions.gradle.kts"))
+
+/** Version of the app-image and of the Windows and macOS packages: three numbers, without a pre-release suffix. */
+val nativePackageVersion = extra["nativePackageVersion"] as String
+
+/** Version of the DEB and the RPM, by which a pre-release is older than its final release. */
+val linuxPackageVersion = extra["linuxPackageVersion"] as String
+
+/**
+ * Common jpackage arguments shared by every package type, all but the version, which [registerJPackageTask] adds.
  *
  * `--vendor` matches the desktop app's, since every package format surfaces it as the publisher: the
  * Windows MSI's `Manufacturer` (the Publisher column of Installed apps, which a winget manifest's
@@ -627,7 +623,6 @@ val packagedRuntimeModules = extra["packagedRuntimeModules"] as List<String>
  */
 val commonJpackageArgsList: List<String> = listOf(
 	"--name", "omnisign",
-	"--app-version", project.version.toString().toNativeDistributionVersion(),
 	"--vendor", "Pizavo",
 	"--description", "Multiplatform digital signature verification, signing and re-timestamping tool",
 	"--copyright", "Copyright (C) 2026 Pizavo",
@@ -672,7 +667,8 @@ fun registerJPackageTask(
 		packageType.set(type)
 		destDir.set(layout.buildDirectory.dir("jpackage/$destSubdir"))
 		val effectiveCommon = if (type != "app-image") commonJpackageArgsList + installerOnlyArgsList else commonJpackageArgsList
-		commonArgs.set(effectiveCommon)
+		val appVersion = if (type == "deb" || type == "rpm") linuxPackageVersion else nativePackageVersion
+		commonArgs.set(listOf("--app-version", appVersion) + effectiveCommon)
 		if (iconFile != null) this.iconFile.set(iconFile)
 		extraArgs.set(extraArgsList)
 		if (resourceDirPath != null) resourceDir.set(file(resourceDirPath))

@@ -73,15 +73,24 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y rpm
 
+      # Builds the packages of a pre-release and of its final release, and moves each pair aside, as
+      # jpackage empties the folder it writes to.
       - name: Build Linux packages
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
-        run: ./gradlew :cli:jpackageDeb :cli:jpackageRpm
+        run: |
+          for version in 99.0.0-pre.1 99.0.0; do
+            ./gradlew :cli:jpackageDeb :cli:jpackageRpm "-PreleaseVersion=$version"
+            mkdir -p "packages/$version"
+            mv cli/build/jpackage/linux-deb/*.deb cli/build/jpackage/linux-rpm/*.rpm "packages/$version"
+          done
 
       # The DEB goes onto the oldest Ubuntu it targets, which predates the t64 package names, and
       # the RPM onto Fedora, whose filesystem package any wrongly claimed directory conflicts with.
-      # There the installed CLI makes an HTTP request, on the Java runtime its package brings: it
-      # signs a blank page with a timestamp server at an address where nothing listens, and must say
-      # that it cannot reach the server. If that runtime lacks a JDK module, the error is another one.
+      # The pre-release is installed first, and apt and dnf have to take the final release for a newer
+      # version and upgrade it. The installed CLI then makes an HTTP request, on the Java runtime its
+      # package brings: it signs a blank page with a timestamp server at an address where nothing
+      # listens, and must say that it cannot reach the server. If that runtime lacks a JDK module, the
+      # error is another one.
       - name: Install and try the Linux packages
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
         run: |
@@ -103,13 +112,20 @@ jobs:
           grep -q 'Timestamp server (http://127.0.0.1:9) could not be reached' sign.log
           EOF
           mounts="-v $RUNNER_TEMP/try-cli.sh:/try-cli.sh:ro -v $PWD/cli/src/test/resources/e2e:/e2e:ro"
-          docker run --rm -v "$PWD/cli/build/jpackage/linux-deb:/pkg:ro" $mounts -w /tmp ubuntu:22.04 sh -ec '
+          docker run --rm -v "$PWD/packages:/pkg:ro" $mounts -w /tmp ubuntu:22.04 sh -ec '
+            export DEBIAN_FRONTEND=noninteractive
             apt-get update -q
-            DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends /pkg/*.deb
+            apt-get install -y -q --no-install-recommends /pkg/99.0.0-pre.1/*.deb
+            test "$(dpkg-query -W -f "\${Version}" omnisign-cli)" = "99.0.0~pre.1"
+            apt-get install -y -q --no-install-recommends /pkg/99.0.0/*.deb
+            test "$(dpkg-query -W -f "\${Version}" omnisign-cli)" = 99.0.0
             . /try-cli.sh
           '
-          docker run --rm -v "$PWD/cli/build/jpackage/linux-rpm:/pkg:ro" $mounts -w /tmp fedora:latest sh -ec '
-            dnf install -y -q --setopt=install_weak_deps=False /pkg/*.rpm
+          docker run --rm -v "$PWD/packages:/pkg:ro" $mounts -w /tmp fedora:latest sh -ec '
+            dnf install -y -q --setopt=install_weak_deps=False /pkg/99.0.0-pre.1/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign-cli)" = "99.0.0~pre.1"
+            dnf install -y -q --setopt=install_weak_deps=False /pkg/99.0.0/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign-cli)" = 99.0.0
             . /try-cli.sh
           '
 

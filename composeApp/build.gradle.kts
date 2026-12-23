@@ -31,22 +31,6 @@ fun resolveCrashDir(): String {
 	return File(logDir, "crashes").absolutePath
 }
 
-/**
- * Normalizes a semver-like string to the three-component `MAJOR.MINOR.BUILD` format required by
- * Windows native installers (MSI/EXE). Pre-release suffixes (e.g. `-SNAPSHOT`) are stripped, and
- * missing components are padded with `0`.
- *
- * Examples: `"1"` → `"1.0.0"`, `"1.5"` → `"1.5.0"`, `"1.5.0-SNAPSHOT"` → `"1.5.0"`.
- */
-fun String.toNativeDistributionVersion(): String {
-    val parts = substringBefore("-").split(".").mapNotNull { it.toIntOrNull() }
-    return listOf(
-        parts.getOrElse(0) { 0 },
-        parts.getOrElse(1) { 0 },
-        parts.getOrElse(2) { 0 },
-    ).joinToString(".")
-}
-
 plugins {
 	alias(libs.plugins.kotlin.multiplatform)
 	alias(libs.plugins.kotlin.serialization)
@@ -363,6 +347,18 @@ apply(from = rootDir.resolve("gradle/runtime-modules.gradle.kts"))
 @Suppress("UNCHECKED_CAST")
 val packagedRuntimeModules = extra["packagedRuntimeModules"] as List<String>
 
+/**
+ * Adds `extra["nativePackageVersion"]` and `extra["linuxPackageVersion"]`, the versions the packages of this build
+ * carry; see `gradle/package-versions.gradle.kts`.
+ */
+apply(from = rootDir.resolve("gradle/package-versions.gradle.kts"))
+
+/** Version of the app-image and of the Windows and macOS packages: three numbers, without a pre-release suffix. */
+val nativePackageVersion = extra["nativePackageVersion"] as String
+
+/** Version of the DEB and the RPM, by which a pre-release is older than its final release. */
+val linuxPackageVersion = extra["linuxPackageVersion"] as String
+
 compose.desktop {
 	application {
 		mainClass = "cz.pizavo.omnisign.MainKt"
@@ -385,7 +381,7 @@ compose.desktop {
 				TargetFormat.AppImage
 			)
 			packageName = "OmniSign"
-			packageVersion = project.version.toString().toNativeDistributionVersion()
+			packageVersion = nativePackageVersion
 			description = appDescription
 			vendor = appVendor
 			copyright = appCopyright
@@ -714,7 +710,7 @@ abstract class InstallerTask @Inject constructor(private val execOps: ExecOperat
  * the installed app's comments, as the MSI's description and in the EXE's own `Installer of ...`.
  */
 val windowsJpackageArgs: List<String> = listOf(
-	"--app-version", project.version.toString().toNativeDistributionVersion(),
+	"--app-version", nativePackageVersion,
 	"--description", "OmniSign",
 	"--vendor", appVendor,
 	"--copyright", appCopyright,
@@ -731,7 +727,7 @@ val windowsJpackageArgs: List<String> = listOf(
 
 /** jpackage arguments both Linux package types share. */
 val linuxCommonJpackageArgs: List<String> = listOf(
-	"--app-version", project.version.toString().toNativeDistributionVersion(),
+	"--app-version", linuxPackageVersion,
 	"--description", appDescription,
 	"--vendor", appVendor,
 	"--copyright", appCopyright,
