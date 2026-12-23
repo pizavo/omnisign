@@ -373,17 +373,13 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = ProxyAuthDataLoader(loginGuard = trustedSources.proxyLoginGuard).apply {
-			applyTimeout(this, config.crl.timeout)
-			applyProxy(this, proxy)
-		}
-		val ocspLoader = ProxyAuthDataLoader(
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
+		val ocspLoader = RevocationDataLoader(
+			config.ocsp.timeout,
 			ProxyAuthDataLoader.OCSP_REQUEST,
-			loginGuard = trustedSources.proxyLoginGuard,
-		).apply {
-			applyTimeout(this, config.ocsp.timeout)
-			applyProxy(this, proxy)
-		}
+			trustedSources.proxyLoginGuard,
+		)
+		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
 		val alert = alertFactory()
 		cv.apply {
@@ -457,17 +453,13 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = ProxyAuthDataLoader(loginGuard = trustedSources.proxyLoginGuard).apply {
-			applyTimeout(this, config.crl.timeout)
-			applyProxy(this, proxy)
-		}
-		val ocspLoader = ProxyAuthDataLoader(
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
+		val ocspLoader = RevocationDataLoader(
+			config.ocsp.timeout,
 			ProxyAuthDataLoader.OCSP_REQUEST,
-			loginGuard = trustedSources.proxyLoginGuard,
-		).apply {
-			applyTimeout(this, config.ocsp.timeout)
-			applyProxy(this, proxy)
-		}
+			trustedSources.proxyLoginGuard,
+		)
+		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
 		val alert = alertFactory()
 		cv.apply {
