@@ -47,8 +47,13 @@ class RenewBatchTest : FunSpec({
 					ifLeft = { errors++ },
 					ifRight = { needs ->
 						if (needs.need != RenewalNeed.NEEDED) { skipped++; return@fold }
-						extend(ArchivingParameters(inputBytes = File(path).readBytes(), inputName = File(path).name))
-							.fold(ifLeft = { errors++ }, ifRight = { renewed++ })
+						extend(
+							ArchivingParameters(
+								inputBytes = File(path).readBytes(),
+								inputName = File(path).name,
+								targetLevel = SignatureLevel.PADES_BASELINE_LTA,
+							)
+						).fold(ifLeft = { errors++ }, ifRight = { renewed++ })
 					}
 				)
 			}
