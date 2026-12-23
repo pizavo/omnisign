@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.github.oshai.kotlinlogging.KotlinLogging
 import tools.jackson.databind.DeserializationFeature
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.ValueDeserializer
 import tools.jackson.databind.module.SimpleModule
@@ -41,6 +42,8 @@ private val logger = KotlinLogging.logger {}
  * can come from the environment; the dedicated operator secrets are read by [ServerSecrets]
  * instead. An `OMNISIGN_` name may also come from a file or a systemd credential, see
  * [placeholderResolver]. Missing referenced env vars cause load to fail with a clear error.
+ * An `auth.oauthStateSecret` written out in the file loads as well, with a warning, see
+ * [warnOfLiteralStateSecret].
  *
  * **Strict unknown-key parsing.** Jackson is configured with
  * [DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES] enabled so any YAML key that does
@@ -174,8 +177,27 @@ class ServerConfigLoader(
 			"$source holds no configuration: it is empty, or holds only comments, `---`, `~` or " +
 				"`null`. Write the server's configuration in it; server.example.yml shows one."
 		}
+		warnOfLiteralStateSecret(tree, source)
 		substituteTreeValues(tree, env)
 		return mapper.treeToValue(tree, ServerConfig::class.java)
+	}
+
+	/**
+	 * Warn when `auth.oauthStateSecret` in [tree], whose placeholders are not expanded yet, is the
+	 * key itself, or a part of it, rather than a `${NAME}` reference to it. The key signs the OAuth2 `state` parameter,
+	 * and in the file it travels with every copy and backup. Such a file still loads, so that a
+	 * server that has run with one goes on running. The warning is one line, without the key.
+	 *
+	 * @param source What [tree] was read from, named at the start of the warning.
+	 */
+	private fun warnOfLiteralStateSecret(tree: JsonNode, source: String) {
+		val key = tree.path("auth").path("oauthStateSecret").asString("")
+		if (!holdsLiteralText(key)) return
+		logger.warn {
+			"⚠️  $source holds all or part of the key of auth.oauthStateSecret in clear text, and so does every " +
+				"copy and backup of it. Generate a new key, set it in the OMNISIGN_OAUTH_NONCE_SECRET environment variable, and " +
+				"write oauthStateSecret: \"\${OMNISIGN_OAUTH_NONCE_SECRET}\" instead."
+		}
 	}
 
 	companion object {

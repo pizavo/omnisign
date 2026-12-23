@@ -76,6 +76,7 @@ development: false
 #                                                with non-alphanumerics → `_`)
 #   OMNISIGN_OAUTH_NONCE_SECRET               — OAuth2 `state` signing key; the one secret that
 #                                                YAML references, in auth.oauthStateSecret below
+#                                                (written out there, the key loads with a warning)
 # On Linux and macOS, any secret — these, the TLS and signing keystore passwords below,
 # and an OMNISIGN_ name referenced as ${...} — may instead be kept in a file: set the
 # variable's name followed by _FILE to its path (OMNISIGN_JWT_SECRET_FILE=/run/secrets/jwt),

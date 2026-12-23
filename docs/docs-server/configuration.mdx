@@ -54,7 +54,10 @@ variable to use instead, because a YAML file ends up in backups, logs, images, a
 Each secret `<NAME>` in the table below is read from the environment variable `<NAME>`, from the file
 that `<NAME>_FILE` names, or from the systemd credential `<NAME>` (see
 [Secrets in files](#secrets-in-files)). The one exception is `auth.oauthStateSecret`, which is a real
-YAML field that must carry a `${VAR}` reference rather than a literal.
+YAML field that should carry a `${VAR}` reference rather than a literal. A key written out there works
+too, but the server warns at every start, without repeating the key, that it stands in the file in
+clear text. When you move it out, set a newly generated key in the variable, since the old one stays
+in the backups of the file.
 
 | Environment variable                | Purpose                                                            |
 |-------------------------------------|--------------------------------------------------------------------|

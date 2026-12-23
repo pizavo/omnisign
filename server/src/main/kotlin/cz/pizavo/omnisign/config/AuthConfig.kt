@@ -15,7 +15,7 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * Example `server.yml` snippet. Note: secret-bearing fields (`session.secret`, OIDC
  * `clientSecret`) are resolved from environment variables — they cannot appear in YAML.
  * See [ServerSecrets] for the env-var names. The exception is [oauthStateSecret], a YAML
- * field that references its variable instead of holding the key.
+ * field that should reference its variable instead of holding the key.
  *
  * ```yaml
  * auth:
@@ -67,7 +67,8 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *   on the authorization-code callback, so that the callback accepts only a `state` this server
  *   issued (a login cookie ties it to the browser, see `configureAuthentication`). Must be at
  *   least 64 bytes (512 bits). Typically declared via env-var substitution:
- *   `oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"`. It is required whenever an OIDC
+ *   `oauthStateSecret: "${OMNISIGN_OAUTH_NONCE_SECRET}"`. A key written out in the file works too,
+ *   but [ServerConfigLoader] warns of it at every start. It is required whenever an OIDC
  *   provider is configured: the `NonceManager` binding resolves it with `requireNotNull` and
  *   startup fails when it is absent or too short. There is no ephemeral-key fallback, in
  *   development mode or otherwise — a generated-per-boot key would silently invalidate every
