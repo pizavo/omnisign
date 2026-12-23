@@ -84,7 +84,7 @@ class IslandLayoutPanelsTest : FunSpec({
 		coEvery { configRepository.loadConfig() } returns config.right()
 		val now = Clock.System.now()
 		val trustStore = mockk<TrustStore>()
-		every { trustStore.readOnly } returns true
+		every { trustStore.readOnly } returns false
 		coEvery { trustStore.list(ofType<TrustScope.Profile>()) } returns emptyList<TrustedCertificate>().right()
 		coEvery { trustStore.list(TrustScope.Global) } returns subjects.map { subject ->
 			TrustedCertificate(

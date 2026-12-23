@@ -15,25 +15,29 @@ import kotlinx.coroutines.launch
 /**
  * ViewModel for the read-only trusted certificates overview panel.
  *
- * The app-managed [TrustStore] is the source of truth for directly-trusted certificates.
+ * The [TrustStore] is the source of truth for directly-trusted certificates.
  * This ViewModel reads the active profile name from the configuration, then lists the
  * certificates referenced by the global scope and the active profile scope so the UI can
- * present them in separate, clearly labeled sections. The panel is view-only; adding and
- * removing certificates happens in the Settings dialog (global scope) and the profile editor
- * (profile scope), staged with the rest of those forms.
+ * present them in separate, clearly labeled sections. The panel is view-only; on the desktop,
+ * adding and removing certificates happens in the Settings dialog (global scope) and the profile
+ * editor (profile scope), staged with the rest of those forms.
  *
- * On targets without a [TrustStore] binding (web), [trustStore] is `null`; the panel state
- * is marked unavailable and rendered empty rather than crashing.
+ * On the web the store is the server's, read through a [read-only][TrustStore.readOnly] remote
+ * store, which the panel state passes on, as its certificates are changed on the server only. Where
+ * no [TrustStore] is bound, the panel state is marked unavailable and rendered empty.
  *
  * @param getConfigUseCase Use-case for reading the current application configuration.
- * @param trustStore App-managed trust store, or `null` when no backend is wired in (web).
+ * @param trustStore Trust store the panel lists: the desktop's app-managed one, or the web's
+ *   read-only view of the server's; `null` where neither is bound.
  */
 class TrustedCertsViewModel(
     private val getConfigUseCase: GetConfigUseCase,
     private val trustStore: TrustStore? = null,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(TrustedCertsPanelState(available = trustStore != null))
+    private val _state = MutableStateFlow(
+        TrustedCertsPanelState(available = trustStore != null, readOnly = trustStore?.readOnly == true),
+    )
 
     /** Observable panel state. */
     val state: StateFlow<TrustedCertsPanelState> = _state.asStateFlow()
@@ -72,6 +76,7 @@ class TrustedCertsViewModel(
                     profileCertificates = profileResult?.fold(ifLeft = { emptyList() }, ifRight = { it }).orEmpty(),
                     globalCertificates = globalResult.fold(ifLeft = { emptyList() }, ifRight = { it }),
                     available = true,
+                    readOnly = store.readOnly,
                     loading = false,
                     error = error,
                 )

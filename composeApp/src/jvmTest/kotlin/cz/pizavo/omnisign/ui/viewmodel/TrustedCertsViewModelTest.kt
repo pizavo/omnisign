@@ -21,6 +21,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,7 @@ class TrustedCertsViewModelTest : FunSpec({
 
     beforeTest {
         clearMocks(configRepository, trustStore)
+        every { trustStore.readOnly } returns false
         Dispatchers.setMain(testDispatcher)
     }
 
@@ -152,14 +154,51 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
+    test("a read-only store is marked read-only from the start, while its certificates load, and after") {
+        runTest(testDispatcher) {
+            every { trustStore.readOnly } returns true
+            coEvery { configRepository.loadConfig() } returns AppConfig().right()
+            coEvery { trustStore.list(TrustScope.Global) } returns listOf(cert("server-ca")).right()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.state.value.available shouldBe true
+            vm.state.value.readOnly shouldBe true
+
+            vm.refresh()
+            vm.state.value.loading shouldBe true
+            vm.state.value.readOnly shouldBe true
+
+            advanceUntilIdle()
+            vm.state.value.globalCertificates shouldHaveSize 1
+            vm.state.value.readOnly shouldBe true
+        }
+    }
+
+    test("a store the app can change is not marked read-only") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns AppConfig().right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.state.value.readOnly shouldBe false
+
+            vm.refresh()
+            advanceUntilIdle()
+            vm.state.value.readOnly shouldBe false
+        }
+    }
+
     test("refresh marks panel unavailable when no trust store is wired in") {
         runTest(testDispatcher) {
             val vm = TrustedCertsViewModel(getConfig, trustStore = null)
+            vm.state.value.available shouldBe false
+
             vm.refresh()
             advanceUntilIdle()
 
             val state = vm.state.value
             state.available shouldBe false
+            state.readOnly shouldBe false
             state.globalCertificates.shouldBeEmpty()
             state.loading shouldBe false
         }

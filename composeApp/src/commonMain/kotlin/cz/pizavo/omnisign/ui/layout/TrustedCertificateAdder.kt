@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  * layout root and consumed in dialogs.
  *
  * Provided where the trust store and the active profile are known (the island layout); absent
- * (`null`) on targets without a trust store (web), which hides the "add to trusted" action.
+ * (`null`) where the store is read-only, as the server's is on the web, or no store is bound, which
+ * hides the "add to trusted" action.
  *
  * Adding never takes a role away from a certificate. The role it already has in the target scope is
  * the type of that scope's reference to it or, in a profile scope without one, the type of the
@@ -108,7 +109,8 @@ class TrustedCertificateAdder(
 private const val ADDED_FROM = "validation report"
 
 /**
- * Provides the [TrustedCertificateAdder] to the certificate-details dialog; `null` when the platform
- * has no trust store, which hides the add-to-trusted control.
+ * Provides the [TrustedCertificateAdder] to the certificate-details dialog; `null` when the trust
+ * store is read-only, as the server's is on the web, or none is bound, which hides the add-to-trusted
+ * control.
  */
 val LocalTrustedCertificateAdder = compositionLocalOf<TrustedCertificateAdder?> { null }
