@@ -340,8 +340,8 @@ private fun SignaturesGroup(signatures: List<SignatureValidationResult>, alertIf
 
 /**
  * Collapsible section for a single signature. Contains the signature detail fields,
- * a nested collapsible "Certificate" section, and a nested collapsible "Timestamps"
- * section when the signature carries embedded timestamps.
+ * a nested collapsible "Certificate" section, and one nested collapsible section for each
+ * signature timestamp the signature carries.
  */
 @Composable
 private fun SignatureAccordion(
@@ -418,9 +418,9 @@ private fun SignatureAccordion(
                 RevocationAccordion(revocations = revocations, asOf = signature.signatureTime)
             }
 
-            signature.timestamps.firstOrNull()?.let { ts ->
+            signature.timestamps.forEachIndexed { index, ts ->
                 Spacer(modifier = Modifier.height(4.dp))
-                SignatureTimestampAccordion(timestamp = ts)
+                SignatureTimestampAccordion(index = index, total = signature.timestamps.size, timestamp = ts)
             }
         }
     }
@@ -566,16 +566,21 @@ private fun ViewFullCertificateAction(chain: List<CertificateChainLink>, trustRo
 }
 
 /**
- * Collapsible section for the single signature-level timestamp.
+ * Collapsible section for one of the [total] signature timestamps of a signature, whose title numbers
+ * it by its [index] when there is more than one, as the document timestamps are numbered.
  *
- * PAdES allows at most one signature timestamp per signature, so this renders
- * a flat accordion instead of a nested group. The shield icon reflects the
- * timestamp's indication as [shownIndication] gives it.
+ * It is a flat accordion instead of an entry in a nested group, as a signature seldom carries more than
+ * one. The shield icon reflects the timestamp's indication as [shownIndication] gives it.
  */
 @Composable
-private fun SignatureTimestampAccordion(timestamp: TimestampValidationResult) {
+private fun SignatureTimestampAccordion(index: Int, total: Int, timestamp: TimestampValidationResult) {
+    val name = stringResource(Res.string.label_signature_timestamp)
     SectionAccordion(
-        title = stringResource(Res.string.label_signature_timestamp),
+        title = if (total > 1) {
+            stringResource(Res.string.signature_timestamp_accordion_title, index + 1, total, name)
+        } else {
+            name
+        },
         indication = shownIndication(timestamp),
         initiallyExpanded = true,
         trailingIcon = if (timestamp.euLotlBacked) Res.drawable.icon_eu else null,

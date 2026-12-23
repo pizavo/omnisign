@@ -87,7 +87,8 @@ certificate** link <AppIcon name="certificate_2" label="View full certificate" /
 for the signing certificate, a nested **Revocation check** section follows — see
 [Revocation evidence](#revocation-evidence). When the signature carries a signature timestamp, it
 also has a nested **Signature timestamp** section (production time, qualification, and TSA), expanded
-by default.
+by default. A signature with more than one has a section for each, numbered as the document
+timestamps are, such as *Timestamp 1 of 2 — Signature timestamp*.
 
 A date the validation could not find shows as **Unknown**. The validity window does so when the
 signature carries no signing certificate to read it from.
