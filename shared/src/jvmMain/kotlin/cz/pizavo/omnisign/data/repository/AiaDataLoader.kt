@@ -115,8 +115,9 @@ class AiaDataLoader(
 	}
 
 	/**
-	 * The [CommonsDataLoader] that does the downloading for [AiaDataLoader]. It keeps DSS's own HTTP
-	 * client set-up (TLS, request configuration, redirects) and adds the limits: it replaces
+	 * The [ProxyAuthDataLoader] that does the downloading for [AiaDataLoader]. It keeps DSS's own HTTP
+	 * client set-up (TLS, request configuration, redirects) and the proxy authentication schemes of
+	 * [ProxyAuthDataLoader], and adds the limits: it replaces
 	 * [CommonsDataLoader.get] for single URLs and, when private addresses are not allowed, installs a
 	 * [PublicAddressDnsResolver] in the connection manager and a [PublicTargetRoutePlanner] in the
 	 * client. [CommonsDataLoader.get] for a list of URLs ends up in the replaced method for each one.
@@ -127,7 +128,7 @@ class AiaDataLoader(
 		private val maxResponseBytes: Int,
 		private val resolver: DnsResolver,
 		private val proxy: ProxyConfig?,
-	) : CommonsDataLoader() {
+	) : ProxyAuthDataLoader() {
 
 		init {
 			timeoutConnection = timeoutMillis

@@ -293,8 +293,9 @@ the machine and the proxy as the proxy's authentication scheme sends it, in clea
 
 `--proxy-bypass` names a host reached directly: a host name or IPv4 address, `*.example.com` for
 every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for
-every host. Each `--proxy-bypass` list replaces the stored one, and `--clear-proxy-bypass` removes
-it. No host is reached directly unless the list names it, not even `localhost`.
+every host. An IPv6 address is not supported there, so a request to one always goes through the
+proxy. Each `--proxy-bypass` list replaces the stored one, and `--clear-proxy-bypass` removes it. No
+host is reached directly unless the list names it, not even `localhost`.
 
 Without a proxy set this way, OmniSign follows the Java system properties that name a proxy. Give
 them in the `JAVA_TOOL_OPTIONS` environment variable, which both the installed command and the JAR
@@ -318,8 +319,31 @@ addresses are. `-Djava.net.useSystemProxies=true` instead follows the proxy sett
 operating system, as the desktop app does, where the properties above are not set.
 
 The JVM prints a line that begins `Picked up JAVA_TOOL_OPTIONS` on stderr each time it starts. The
-CLI does not read the `http_proxy` and `https_proxy` environment variables, and a proxy that asks
-for a username and password refuses requests sent this way: set such a proxy with `config set`.
+CLI does not read the `http_proxy` and `https_proxy` environment variables. A proxy named by these
+properties gets no username or password, so one that asks for them refuses the requests unless it
+takes a Kerberos login (`Negotiate`): set such a proxy with `config set`.
+
+### Proxy sign-in
+
+A proxy whose username and password you set gets them in the first of `NTLM`, `Digest` and `Basic`
+that it offers, and your Kerberos login (`Negotiate`) only when it offers none of the three. A proxy
+without a username and a password gets the Kerberos login alone. OmniSign answers in one scheme:
+when the proxy refuses that login, the request fails.
+
+- `Negotiate` needs no username or password: OmniSign uses the Kerberos login of the account the
+  command runs under. On Windows that is the domain account signed in to Windows; where Windows has
+  no Kerberos ticket for the proxy, OmniSign logs a warning. On Linux and macOS
+  it is the tickets `kinit` put in a ticket cache file: the one the `KRB5CCNAME` environment variable
+  names, or `/tmp/krb5cc_` followed by the user's number. A cache that a service keeps, such as KCM,
+  the kernel keyring or macOS's own, is not read; there, run `kinit -c FILE:/tmp/krb5cc_$(id -u)`.
+- `NTLM`, the Windows login without Kerberos, needs `--proxy-username`, written `DOMAIN\user` or
+  `user@domain`, and `--proxy-password`. OmniSign cannot sign in to such a proxy with the Windows
+  account alone.
+- `Digest` and `Basic` take the username as written and the password.
+
+Apache HttpClient, through which OmniSign goes online, has marked its `NTLM` and `Negotiate` support
+as deprecated since version 5.3 and no longer turns it on by itself. OmniSign turns it on; a later
+HttpClient may remove it.
 
 ## `config export`
 

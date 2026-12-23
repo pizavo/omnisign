@@ -673,7 +673,7 @@ class TrustedSourceRegistry(
 	 * Reading a local file costs next to nothing, and the copy still stands in, through the
 	 * offline loader, when the file cannot be read.
 	 *
-	 * The underlying [CommonsDataLoader] is given the augmented TL-transport trust
+	 * The underlying [ProxyAuthDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
 	 * (JetBrains Runtime on the desktop) still download; full path validation is
@@ -690,7 +690,7 @@ class TrustedSourceRegistry(
 		return FileCacheDataLoader().apply {
 			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
-				CommonsDataLoader().apply {
+				ProxyAuthDataLoader().apply {
 					DssServiceFactory.applyTimeout(this, fetchTimeoutMillis)
 					DssServiceFactory.applyProxy(this, proxy)
 					DssServiceFactory.configureTlTransportTrust(this)

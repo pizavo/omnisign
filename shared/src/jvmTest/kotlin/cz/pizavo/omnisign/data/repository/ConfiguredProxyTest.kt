@@ -21,10 +21,12 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainOnly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain as shouldContainText
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeSameInstanceAs
@@ -39,8 +41,9 @@ import kotlin.io.encoding.Base64
 /**
  * Verifies that the proxy the configuration sets ([HttpProxyConfig]) takes the place of the one the
  * JVM's proxy properties name for every loader [DssServiceFactory] and [TrustedSourceRegistry] build,
- * for `http` and `https` URLs alike, that it is sent its credentials, or a warning says once that
- * none is saved, and that the hosts it is bypassed for are reached directly.
+ * for `http` and `https` URLs alike, that it is sent its credentials and never those of another proxy,
+ * with one warning when none can be sent, and that the hosts it is bypassed for are reached directly.
+ * A [FakeAuthProxy] that takes only `NTLM` checks that every loader logs in to it as a domain user.
  *
  * The JVM's properties name one [FakeHttpProxy], [systemProxy], and the configuration another,
  * [configuredProxy], which asks for a username and password, both on the loopback interface. The
@@ -201,6 +204,39 @@ class ConfiguredProxyTest : FunSpec({
 
 		toSystem.shouldBeEmpty()
 		configuredProxy.authorizations.drop(authorized).shouldContainOnly(expectedAuthorization)
+	}
+
+	test("every loader logs in to a proxy that takes only NTLM as the domain user the configuration names") {
+		FakeAuthProxy(listOf("NTLM"), ntlmPassword = PASSWORD, body = BODY).use { ntlmProxy ->
+			val factory = newFactory()
+			val ntlm = config.copy(
+				proxy = HttpProxyConfig(
+					host = ntlmProxy.host,
+					port = ntlmProxy.port,
+					username = "CORP\\$USERNAME",
+					runtimePassword = Sensitive(PASSWORD),
+				),
+				validation = config.validation.copy(
+					customTrustedLists = listOf(CustomTrustedListConfig("ntlm-proxy-tl", "$target/ntlm-tl.xml", null)),
+				),
+			)
+			val verifier = factory.buildValidationCertificateVerifier(ntlm).verifier
+			val source = factory.buildTspSource(TimestampServerConfig(url = "$target/tsa", timeout = TIMEOUT_MS))
+
+			runCatching { verifier.ocspSource.getRevocationToken(leaf, issuer) }
+			runCatching { verifier.crlSource.getRevocationToken(leaf, issuer) }
+			runCatching { verifier.aiaSource.getCertificatesByAIA(leaf) }
+			runCatching { source.getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32)) }
+
+			ntlmProxy.requests shouldContainAll listOf(
+				"GET $target/ntlm-tl.xml HTTP/1.1",
+				"POST $target/ocsp HTTP/1.1",
+				"GET $target/ca.crl HTTP/1.1",
+				"GET $target/issuer.cer HTTP/1.1",
+				"POST $target/tsa HTTP/1.1",
+			)
+			ntlmProxy.ntlmLogins.map { it.user to it.domain }.toSet() shouldBe setOf(USERNAME to "CORP")
+		}
 	}
 
 	test("configureProxy hands the trusted lists the settings it returns, and null takes them back") {

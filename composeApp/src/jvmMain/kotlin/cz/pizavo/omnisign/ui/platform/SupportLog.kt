@@ -36,7 +36,9 @@ private const val KEY_EXTENDED = "extended"
  * `org.apache.hc.client5.http.wire` loggers keep their explicit INFO level the
  * same way: at DEBUG they write every request header, a timestamp server's
  * `Authorization: Basic` credentials included, into the log that **Export logs**
- * packages. `internal` for unit testing.
+ * packages. So does `org.apache.hc.client5.http.impl.auth.GGSSchemeBase`, which
+ * writes the Kerberos token of a proxy's `Negotiate` challenge. `internal` for
+ * unit testing.
  */
 internal val LIBRARY_BASELINE: Map<String, Level> = mapOf(
     "eu.europa.esig" to Level.ERROR,

@@ -315,13 +315,26 @@ docker run … \
 CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `https://` URLs, as most
 timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
 both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
-addresses are. The server does not read the `http_proxy` and `https_proxy` environment variables,
-and a proxy that asks for a username and password refuses requests sent this way; name such a proxy
-in `outboundProxy`.
+addresses are. The server does not read the `http_proxy` and `https_proxy` environment variables.
+A proxy named this way gets no username or password, so one that asks for them refuses the requests
+unless it takes a Kerberos login (`Negotiate`); name such a proxy in `outboundProxy`.
 
-While [`aia.allowPrivateAddresses`](configuration#aia) is off, the server still refuses an issuer
-download whose host has no public address before it asks the proxy for it, so the proxy may itself
-have an internal address. See [Security → Issuer downloads](security#aia).
+A proxy that signs the server in with Kerberos (`Negotiate`) gets the tickets of the account the
+server runs under, from the ticket cache file `KRB5CCNAME` names or `/tmp/krb5cc_` followed by the
+account's number, which a timer can keep fresh from a keytab with `kinit -k -t`. The server's Java
+reads only a cache kept in a file, not one in KCM or the kernel keyring. Under the unit above,
+`PrivateTmp=true` gives the service a `/tmp` of its own, so keep the cache elsewhere, such as in
+`/var/lib/omnisign`, and name it in `KRB5CCNAME`. In the Docker image, mount
+the cache and `/etc/krb5.conf` into the container and set `KRB5CCNAME` to the cache's path there. A
+proxy that takes `NTLM` gets the `username`, written `DOMAIN\user` or `user@domain`, and
+`OMNISIGN_PROXY_PASSWORD`.
+
+While [`aia.allowPrivateAddresses`](configuration#aia) is off, the server looks up the host of an
+issuer download itself before it asks the proxy for it, and refuses a host that has an internal
+address, even beside a public one, or is written in an unusual way, such as `http://012.0.0.1/`. The
+proxy itself may have an internal address. The proxy looks the host up again, perhaps with another
+DNS server, so block internal addresses in the proxy's own rules as well. See
+[Security → Issuer downloads](security#aia).
 
 ## Reverse proxy
 

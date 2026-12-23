@@ -189,7 +189,7 @@ class DssServiceFactory(
 		val password = tsConfig.runtimePassword?.value
 			?: tsConfig.credentialKey?.let { key -> storedTsaPassword(key) }
 		
-		val dataLoader = TimestampDataLoader().apply {
+		val dataLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.TIMESTAMP_QUERY).apply {
 			applyTimeout(this, tsConfig.timeout)
 			applyProxy(this, currentProxy)
 			httpClientResponseHandler = TimestampReplyResponseHandler()
@@ -369,11 +369,11 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply {
+		val crlLoader = ProxyAuthDataLoader().apply {
 			applyTimeout(this, config.crl.timeout)
 			applyProxy(this, proxy)
 		}
-		val ocspLoader = OCSPDataLoader().apply {
+		val ocspLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.OCSP_REQUEST).apply {
 			applyTimeout(this, config.ocsp.timeout)
 			applyProxy(this, proxy)
 		}
@@ -450,11 +450,11 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = CommonsDataLoader().apply {
+		val crlLoader = ProxyAuthDataLoader().apply {
 			applyTimeout(this, config.crl.timeout)
 			applyProxy(this, proxy)
 		}
-		val ocspLoader = OCSPDataLoader().apply {
+		val ocspLoader = ProxyAuthDataLoader(ProxyAuthDataLoader.OCSP_REQUEST).apply {
 			applyTimeout(this, config.ocsp.timeout)
 			applyProxy(this, proxy)
 		}
@@ -917,8 +917,9 @@ class DssServiceFactory(
 		 * DSS leaves a loader connecting directly, whatever the JVM is told, unless it is asked.
 		 * Every loader built here and by [TrustedSourceRegistry] is: those of the timestamp server,
 		 * the OCSP and CRL requests, the trusted lists and, through [AiaDataLoader], the issuer
-		 * downloads. The selector's proxies get no credentials, so a proxy the selector names that
-		 * asks for them refuses the request.
+		 * downloads. Each is a [ProxyAuthDataLoader], which answers a proxy's `Negotiate`, `NTLM`,
+		 * `Digest` or `Basic` challenge. The selector's proxies get no username or password, so one
+		 * the selector names answers only `Negotiate`, with the operating system's Kerberos login.
 		 */
 		internal fun applyProxy(loader: CommonsDataLoader, proxy: ProxyConfig?) {
 			loader.isUseSystemProperties = true

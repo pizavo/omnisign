@@ -248,6 +248,7 @@ fun main(args: Array<String>) {
 	useUtf8OutsideConsoles()
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
+	cz.pizavo.omnisign.data.util.allowSystemKerberosLogin()
 
 	val terminal = Terminal()
 	val subcommand = invokedSubcommand(args)

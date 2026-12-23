@@ -18,7 +18,8 @@ import kotlinx.serialization.Transient
  *
  * @property host The proxy's host name or IP address.
  * @property port The proxy's port.
- * @property username The username the proxy asks for, or `null` when it asks for none.
+ * @property username The username the proxy asks for, or `null` when it asks for none. A proxy that
+ *   takes a Windows login (`NTLM`) gets a domain user written `DOMAIN\user` or `user@domain`.
  * @property credentialKey The account, under [CREDENTIAL_SERVICE], of the keychain entry that holds
  *   the password, as [credentialKeyFor] makes it, or `null` when none is stored. Any other key is
  *   ignored (see [ownCredentialKey]).

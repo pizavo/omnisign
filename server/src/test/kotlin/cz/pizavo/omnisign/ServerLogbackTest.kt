@@ -16,8 +16,12 @@ import javax.xml.parsers.DocumentBuilderFactory
  */
 class ServerLogbackTest : FunSpec({
 
-	/** HttpClient's loggers that write every request header at DEBUG. */
-	val headerLoggers = listOf("org.apache.hc.client5.http.headers", "org.apache.hc.client5.http.wire")
+	/** HttpClient's loggers that write credentials at DEBUG: every request header, and a `Negotiate` token. */
+	val headerLoggers = listOf(
+		"org.apache.hc.client5.http.headers",
+		"org.apache.hc.client5.http.wire",
+		"org.apache.hc.client5.http.impl.auth.GGSSchemeBase",
+	)
 
 	/** Return the loggers the server's `logback.xml` gives a level, mapped to that level. */
 	fun configuredLevels(): Map<String, Level> {

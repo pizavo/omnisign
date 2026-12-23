@@ -96,8 +96,10 @@ out only through a proxy, it reaches them as the web browser does:
 - On Linux, it follows the proxy settings of GNOME. The settings of other desktops, and the
   `http_proxy` and `https_proxy` environment variables, are not followed.
 
-A proxy of the operating system that asks for a username and password refuses these requests. Set
-such a proxy, or any other that OmniSign should use instead of the operating system's, in
+A proxy of the operating system gets no username or password from OmniSign. One that signs you in
+with Kerberos (`Negotiate`) gets your Kerberos login, on Windows the domain account you signed in
+with; one that asks for a username and password, `NTLM` included, refuses these requests. Set such a
+proxy, or any other that OmniSign should use instead of the operating system's, in
 [Settings → Network → Proxy](guides/settings.mdx#proxy), which takes the username and password and
 overrides the operating system's settings. When timestamps, revocation data or trusted lists fail
 only on such a network, check the proxy set there, or the one the operating system is set to use.
