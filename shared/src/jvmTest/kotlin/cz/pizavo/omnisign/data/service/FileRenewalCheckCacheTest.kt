@@ -7,21 +7,47 @@ import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.serialization.json.JsonPrimitive
+import java.io.IOException
+import java.nio.file.Path
 import kotlin.io.path.createFile
 import kotlin.io.path.div
 import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.readLines
+import kotlin.io.path.readText
 import kotlin.io.path.writeText
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TestTimeSource
 
 /**
- * Verifies [FileRenewalCheckCache] persistence, round-tripping, and pruning of stale entries.
+ * Verifies [FileRenewalCheckCache]: what it stores is there for the next run, however many changes were written
+ * at once, it writes its file no more often than every ten seconds and at the end of a run, and neither a run that
+ * was killed, a damaged file nor a write that fails leaves anything worse than a document to be checked again.
+ *
+ * A new instance on the same file stands for the next run. Time is a [TestTimeSource] that the tests move.
  */
 class FileRenewalCheckCacheTest : FunSpec({
+
+	/** An entry for a document of [size] bytes. */
+	fun entry(size: Long = 1) = RenewalCheckCacheEntry(size, 2, Instant.parse("2030-01-01T00:00:00Z"))
+
+	/** The path of a new empty document [name] in this folder, as the cache takes it. */
+	fun Path.document(name: String): String = (this / name).createFile().toString()
+
+	/** A cache on [file] that adds to [writes] each text it writes there. */
+	fun notingCache(file: Path, time: TestTimeSource, writes: MutableList<String>) =
+		FileRenewalCheckCache(file, time) { target, text ->
+			writes += text
+			target.writeText(text)
+		}
 
 	test("get returns null when no entry exists") {
 		val cache = FileRenewalCheckCache(tempdir().toPath() / "cache.json")
@@ -31,57 +57,239 @@ class FileRenewalCheckCacheTest : FunSpec({
 	test("put then get round-trips and persists across instances") {
 		val dir = tempdir().toPath()
 		val cacheFile = dir / "cache.json"
-		val target = (dir / "doc.pdf").createFile()
+		val target = dir.document("doc.pdf")
 		val entry = RenewalCheckCacheEntry(
 			sizeBytes = 1234,
 			lastModifiedMillis = 1_700_000_000_000,
 			earliestRenewalAt = Instant.parse("2030-01-01T00:00:00Z"),
+			terminal = true,
+			profile = "corp",
+			profileRecorded = true,
 		)
+		val cache = FileRenewalCheckCache(cacheFile)
 
-		FileRenewalCheckCache(cacheFile).put(target.toString(), entry)
+		cache.put(target, entry)
+		cache.flush()
 
-		FileRenewalCheckCache(cacheFile).get(target.toString()) shouldBe entry
+		cache.get(target) shouldBe entry
+		FileRenewalCheckCache(cacheFile).get(target) shouldBe entry
 	}
 
-	test("remove drops the entry") {
+	test("remove drops the entry, for the next run too") {
 		val dir = tempdir().toPath()
 		val cacheFile = dir / "cache.json"
-		val target = (dir / "doc.pdf").createFile()
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
 		val cache = FileRenewalCheckCache(cacheFile)
-		cache.put(target.toString(), RenewalCheckCacheEntry(1, 2, Instant.parse("2030-01-01T00:00:00Z")))
 
-		cache.remove(target.toString())
+		cache.remove(target)
+		cache.flush()
 
-		cache.get(target.toString()).shouldBeNull()
+		cache.get(target).shouldBeNull()
+		FileRenewalCheckCache(cacheFile).get(target).shouldBeNull()
 	}
 
-	test("each change puts a new file in place of the cache, which a kill cannot leave cut short")
+	test("a write puts a new file in place of the cache, which a kill cannot leave cut short")
 		.config(enabled = tempdir().toPath().canMarkFiles()) {
 			val dir = tempdir().toPath()
 			val cacheFile = dir / "cache.json"
-			val target = (dir / "doc.pdf").createFile()
-			val entry = RenewalCheckCacheEntry(1, 2, Instant.parse("2030-01-01T00:00:00Z"))
+			val target = dir.document("doc.pdf")
 			val cache = FileRenewalCheckCache(cacheFile)
-			cache.put(target.toString(), entry)
+			cache.put(target, entry())
+			cache.flush()
 			cacheFile.mark()
 
-			cache.put(target.toString(), entry.copy(sizeBytes = 3))
+			cache.put(target, entry(size = 3))
+			cache.flush()
 
 			cacheFile.isMarked().shouldBeFalse()
-			FileRenewalCheckCache(cacheFile).get(target.toString()) shouldBe entry.copy(sizeBytes = 3)
-			dir.listDirectoryEntries() shouldContainExactlyInAnyOrder listOf(cacheFile, target)
+			FileRenewalCheckCache(cacheFile).get(target) shouldBe entry(size = 3)
+			dir.listDirectoryEntries() shouldContainExactlyInAnyOrder listOf(cacheFile, dir / "doc.pdf")
 		}
+
+	test("an entry put again as it is and the removal of one that is not there write nothing") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
+		val time = TestTimeSource()
+		val writes = mutableListOf<String>()
+		val cache = notingCache(cacheFile, time, writes)
+
+		repeat(3) {
+			cache.put(target, entry())
+			cache.remove("${target}x")
+			time += 60.seconds
+		}
+		cache.flush()
+
+		writes.shouldBeEmpty()
+	}
+
+	test("changes made within ten seconds are written once, when the run ends") {
+		val dir = tempdir().toPath()
+		val time = TestTimeSource()
+		val writes = mutableListOf<String>()
+		val cache = notingCache(dir / "cache.json", time, writes)
+		val documents = (1..100).map { dir.document("doc$it.pdf") }
+
+		documents.forEach { document ->
+			cache.put(document, entry())
+			time += 100.milliseconds
+		}
+		writes.shouldBeEmpty()
+		cache.flush()
+		cache.flush()
+
+		writes shouldHaveSize 1
+		val nextRun = FileRenewalCheckCache(dir / "cache.json")
+		documents.map { nextRun.get(it) } shouldBe documents.map { entry() }
+	}
+
+	test("a change made ten seconds after the oldest that the file lacks writes them all") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val time = TestTimeSource()
+		val writes = mutableListOf<String>()
+		val cache = notingCache(cacheFile, time, writes)
+		val (first, second, third) = listOf("a.pdf", "b.pdf", "c.pdf").map { dir.document(it) }
+
+		cache.put(first, entry())
+		time += 9_999.milliseconds
+		cache.put(second, entry())
+		writes shouldHaveSize 0
+		time += 1.milliseconds
+		cache.put(third, entry())
+
+		writes shouldHaveSize 1
+		FileRenewalCheckCache(cacheFile).let { next -> listOf(first, second, third).map { next.get(it) } } shouldBe
+			List(3) { entry() }
+
+		time += 60.seconds
+		cache.remove(first)
+		writes shouldHaveSize 1
+		time += 10.seconds
+		cache.remove(second)
+
+		writes shouldHaveSize 2
+		FileRenewalCheckCache(cacheFile).let { next -> listOf(first, second, third).map { next.get(it) } } shouldBe
+			listOf(null, null, entry())
+	}
+
+	test("a run killed before its end leaves the file of the last write, which lacks only the changes made since") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val time = TestTimeSource()
+		val cache = FileRenewalCheckCache(cacheFile, time)
+		val (kept, changed, removed, added) =
+			listOf("kept.pdf", "changed.pdf", "removed.pdf", "added.pdf").map { dir.document(it) }
+		listOf(kept, changed).forEach { cache.put(it, entry()) }
+		time += 10.seconds
+		cache.put(removed, entry())
+
+		cache.put(changed, entry(size = 3))
+		cache.remove(removed)
+		cache.put(added, entry())
+
+		val nextRun = FileRenewalCheckCache(cacheFile)
+		listOf(kept, changed, removed, added).map { nextRun.get(it) } shouldBe
+			listOf(entry(), entry(), entry(), null)
+	}
+
+	test("a file cut short counts as empty, and the next write puts a whole one in its place") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
+		cacheFile.writeText(cacheFile.readText().dropLast(5))
+		val cache = FileRenewalCheckCache(cacheFile)
+
+		cache.get(target).shouldBeNull()
+		cache.put(target, entry(size = 3))
+		cache.flush()
+
+		FileRenewalCheckCache(cacheFile).get(target) shouldBe entry(size = 3)
+	}
+
+	test("a write that fails is tried again after ten seconds and at the end of the run, and never thrown") {
+		listOf(IOException("disk full"), OutOfMemoryError("Java heap space")).forEach { failure ->
+			val dir = tempdir().toPath()
+			val time = TestTimeSource()
+			val writes = mutableListOf<String>()
+			var full = true
+			val cache = FileRenewalCheckCache(dir / "cache.json", time) { target, text ->
+				writes += text
+				if (full) throw failure
+				target.writeText(text)
+			}
+			val documents = (1..6).map { dir.document("doc$it.pdf") }
+
+			cache.put(documents[0], entry())
+			time += 10.seconds
+			cache.put(documents[1], entry())
+			writes shouldHaveSize 1
+			cache.put(documents[2], entry())
+			writes shouldHaveSize 1
+			time += 10.seconds
+			cache.put(documents[3], entry())
+			writes shouldHaveSize 2
+			cache.flush()
+			writes shouldHaveSize 3
+			documents.take(4).map { cache.get(it) } shouldBe List(4) { entry() }
+
+			full = false
+			cache.flush()
+
+			val nextRun = FileRenewalCheckCache(dir / "cache.json")
+			documents.map { nextRun.get(it) } shouldBe List(4) { entry() } + listOf(null, null)
+		}
+	}
+
+	test("the indented file of an earlier version is read, and a write leaves a compact one") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		cacheFile.writeText(
+			"""
+			{
+			    ${JsonPrimitive(target)}: {
+			        "sizeBytes": 1234,
+			        "lastModifiedMillis": 1700000000000,
+			        "earliestRenewalAt": "2030-01-01T00:00:00Z",
+			        "terminal": false,
+			        "profile": "corp",
+			        "profileRecorded": true
+			    }
+			}
+			""".trimIndent(),
+		)
+		val stored = RenewalCheckCacheEntry(
+			sizeBytes = 1234,
+			lastModifiedMillis = 1_700_000_000_000,
+			earliestRenewalAt = Instant.parse("2030-01-01T00:00:00Z"),
+			profile = "corp",
+			profileRecorded = true,
+		)
+		val cache = FileRenewalCheckCache(cacheFile)
+
+		cache.get(target) shouldBe stored
+		cache.put(dir.document("other.pdf"), entry())
+		cache.flush()
+
+		cacheFile.readLines() shouldHaveSize 1
+		FileRenewalCheckCache(cacheFile).get(target) shouldBe stored
+	}
 
 	test("an entry written before profiles were recorded loads as one that records none") {
 		val dir = tempdir().toPath()
 		val cacheFile = dir / "cache.json"
-		val target = (dir / "doc.pdf").createFile()
+		val target = dir.document("doc.pdf")
 		cacheFile.writeText(
-			"{${JsonPrimitive(target.toString())}:{\"sizeBytes\":1,\"lastModifiedMillis\":2," +
+			"{${JsonPrimitive(target)}:{\"sizeBytes\":1,\"lastModifiedMillis\":2," +
 				"\"earliestRenewalAt\":\"2030-01-01T00:00:00Z\",\"terminal\":true}}",
 		)
 
-		val entry = FileRenewalCheckCache(cacheFile).get(target.toString()).shouldNotBeNull()
+		val entry = FileRenewalCheckCache(cacheFile).get(target).shouldNotBeNull()
 
 		entry.terminal shouldBe true
 		entry.profileRecorded shouldBe false
@@ -90,12 +298,12 @@ class FileRenewalCheckCacheTest : FunSpec({
 	test("prunes entries for files that no longer exist on load") {
 		val dir = tempdir().toPath()
 		val cacheFile = dir / "cache.json"
-		val missing = dir / "deleted.pdf"
-		FileRenewalCheckCache(cacheFile).put(
-			missing.toString(),
-			RenewalCheckCacheEntry(1, 2, Instant.parse("2030-01-01T00:00:00Z")),
-		)
+		val (kept, missing) = listOf(dir.document("kept.pdf"), (dir / "deleted.pdf").toString())
+		FileRenewalCheckCache(cacheFile).apply { listOf(kept, missing).forEach { put(it, entry()) } }.flush()
 
-		FileRenewalCheckCache(cacheFile).get(missing.toString()).shouldBeNull()
+		val nextRun = FileRenewalCheckCache(cacheFile)
+
+		nextRun.get(missing).shouldBeNull()
+		nextRun.get(kept) shouldBe entry()
 	}
 })

@@ -161,7 +161,7 @@ val jvmRepositoryModule = module {
 	single<RenewalCheckCache> {
 		FileRenewalCheckCache(FileConfigRepository.getDefaultConfigPath().resolveSibling("renewal-check-cache.json"))
 	}
-	single { RenewBatchUseCase(get(), get(), get(), get(), get(), getOrNull()) }
+	single { RenewBatchUseCase(get(), get(), get(), get(), get(), getOrNull(), get()) }
 	single { RenewalNotifier(get()) } bind RenewalAlertSink::class
 	single { MigrateTrustedCertificatesUseCase(get(), get()) }
 	single { MigrateTsaCredentialKeysUseCase(get(), inject()) }

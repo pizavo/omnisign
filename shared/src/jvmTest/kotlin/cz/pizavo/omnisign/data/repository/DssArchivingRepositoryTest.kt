@@ -53,6 +53,7 @@ import org.apache.pdfbox.pdmodel.PDDocument
 import java.io.File
 import java.util.*
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
@@ -338,6 +339,31 @@ class DssArchivingRepositoryTest : FunSpec({
 
 		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(null)).shouldBeRight()
 			.need shouldBe RenewalNeed.NO_SIGNATURE
+	}
+
+	test("a verdict an earlier run left is replayed only while it is not due and the document is as it was") {
+		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
+		val trustStore = mockk<TrustStore>()
+		coEvery { trustStore.resolve(any()) } returns emptyList<ResolvedTrustAnchor>().right()
+		val pdf = createPlainPdf("cached-by-earlier-run.pdf")
+		val current = cachedNotNeeded(pdf, profile = "corp")
+
+		/** What a run finds for the document when the run before it left [entry] for it in the cache's file. */
+		suspend fun needAfter(entry: RenewalCheckCacheEntry): RenewalNeed {
+			val cacheFile = tempdir().toPath().resolve("cache.json")
+			FileRenewalCheckCache(cacheFile).apply { put(pdf.absolutePath, entry) }.flush()
+			val (repo, _) = inspectingRepository(trustStore, FileRenewalCheckCache(cacheFile))
+			return repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeRight()
+				.need
+		}
+
+		needAfter(current) shouldBe RenewalNeed.NOT_NEEDED
+		listOf(
+			current.copy(sizeBytes = current.sizeBytes - 1),
+			current.copy(lastModifiedMillis = current.lastModifiedMillis - 1),
+			current.copy(earliestRenewalAt = Clock.System.now() + 1.days),
+			current.copy(sizeBytes = current.sizeBytes - 1, terminal = true),
+		).map { needAfter(it) } shouldBe List(4) { RenewalNeed.NO_SIGNATURE }
 	}
 
 	test("a cached verdict replays without reading the trust store, so an unreadable one cannot spoil it") {

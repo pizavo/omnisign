@@ -251,8 +251,9 @@ the interface usable.
 `domain/port/` is a set of small interfaces (plus the `ConfigSerializerRegistry` dispatcher) rather than
 one `PlatformPort`. `RenewalCheckCache` and `RenewalRunRecordStore` both keep the state of renewals in
 a file, but they are separate ports with an implementation each (`FileRenewalCheckCache`,
-`FileRenewalRunRecordStore`), because nothing needs both: the first serves `DssArchivingRepository`
-alone, the second the batch renewal and whatever shows its last run.
+`FileRenewalRunRecordStore`), because they serve different callers: the first holds the verdicts of
+`DssArchivingRepository`, and the batch renewal only has it store them when a run ends, while the second
+serves the batch renewal and whatever shows its last run.
 
 Compare `SigningRepository`, which carries five methods — `signDocument` plus four that exist to
 enumerate or unlock client-side key material (`listAvailableCertificates`, `unlockToken`,

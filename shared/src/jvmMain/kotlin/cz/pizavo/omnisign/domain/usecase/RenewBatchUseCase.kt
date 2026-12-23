@@ -37,6 +37,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
+import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -214,6 +215,8 @@ private val logger = KotlinLogging.logger {}
  *   status (when it ran, whether it succeeded, and any failures since the last success).
  * @param alertSink Receives the one alert that cannot travel in the result, because the run carrying
  *   it is being killed. `null` where nothing can notify, leaving the condition recorded but silent.
+ * @param renewalCheckCache The cache in which [checkRenewalUseCase] keeps its verdicts. A run flushes it
+ *   when it ends, whichever way. `null` where the verdicts are not cached.
  */
 class RenewBatchUseCase(
     private val checkRenewalUseCase: CheckArchivalRenewalUseCase,
@@ -222,6 +225,7 @@ class RenewBatchUseCase(
     private val renewalLock: RenewalLock,
     private val runRecordStore: RenewalRunRecordStore,
     private val alertSink: RenewalAlertSink? = null,
+    private val renewalCheckCache: RenewalCheckCache? = null,
 ) {
 
     /**
@@ -247,6 +251,9 @@ class RenewBatchUseCase(
      * recorded as failed. Its result is marked [RenewBatchResult.dryRun] on every path, so that
      * nothing notifies of it: a dry-run that stamped the staleness alert as raised would hold off the
      * alert of the scheduled runs for a whole threshold window.
+     *
+     * Whether the run finishes, fails or is cancelled, and in a dry-run too, the verdicts it reached are
+     * stored in the [renewalCheckCache] before the lock is released, so that the next run can use them.
      *
      * @param jobName Optional name of a single job to execute. When `null`, all
      *   configured jobs are processed.
@@ -292,7 +299,11 @@ class RenewBatchUseCase(
                 run.result.copy(stalenessAlert = recordRun(run, emitStaleness = run.result.configError == null))
             }
         } finally {
-            lock.close()
+            try {
+                renewalCheckCache?.flush()
+            } finally {
+                lock.close()
+            }
         }
     }
 

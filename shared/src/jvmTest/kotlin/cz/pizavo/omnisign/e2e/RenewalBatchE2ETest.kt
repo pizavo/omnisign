@@ -205,10 +205,11 @@ class RenewalBatchE2ETest : FunSpec({
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
+	val checkCache = FileRenewalCheckCache(File(state, "renewal-cache.json").toPath())
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
 		RevocationErrorDetector(), DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()),
-		FileRenewalCheckCache(File(state, "renewal-cache.cbor").toPath()), SignatureSpaceErrorDetector(), DssLogCapture(),
+		checkCache, SignatureSpaceErrorDetector(), DssLogCapture(),
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
 
@@ -218,6 +219,7 @@ class RenewalBatchE2ETest : FunSpec({
 		configRepository,
 		FileRenewalLock(File(state, "renewal.lock").toPath()),
 		FileRenewalRunRecordStore(File(state, "renewal-run.json").toPath()),
+		renewalCheckCache = checkCache,
 	)
 
 	fun plainPdf(): ByteArray {
