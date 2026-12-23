@@ -59,8 +59,9 @@ Two consequences of how the changelog works:
 ## Pull requests
 
 1. Branch off `main`.
-2. Open a PR against `main`. CI (build and tests for the affected components) must pass, and the PR needs one approving review.
-3. Keep PRs focused, and reference any related issue.
+2. Sign every commit, with a GPG or an SSH key that your GitHub account knows. GitHub then shows it as **Verified**. A PR that holds an unsigned commit cannot be merged, whatever CI and the review say, since a merge keeps the commits as they are. See [GitHub's guide to signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+3. Open a PR against `main`. CI (build and tests for the affected components) must pass, and the PR needs one approving review.
+4. Keep PRs focused, and reference any related issue.
 
 ## Code style
 

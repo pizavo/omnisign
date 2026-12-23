@@ -12,7 +12,8 @@ Contributions are welcome. This page covers the process; the rules your code is 
 1. Branch off `main`.
 2. Make your change, with tests and KDoc.
 3. Run the tests for the module you touched — see [Testing](testing.mdx).
-4. Open a pull request against `main`.
+4. Sign your commits — see [Signed commits](#signed-commits).
+5. Open a pull request against `main`.
 
 CI builds and tests the affected components, and a pull request needs one approving review before it
 can merge. Keep pull requests focused, and reference any related issue — blank issues are disabled, so
@@ -24,6 +25,15 @@ By participating you agree to the
 security vulnerabilities privately, following the
 [security policy](https://github.com/pizavo/omnisign/blob/main/SECURITY.md), rather than opening a
 public issue.
+
+### Signed commits
+
+Every commit has to be signed, with a GPG or an SSH key that your GitHub account knows. GitHub then
+shows it as **Verified** in the pull request. A pull request that holds an unsigned commit cannot be
+merged, whatever CI and the review say, since a merge keeps the commits as they are.
+[GitHub's guide](https://docs.github.com/en/authentication/managing-commit-signature-verification)
+tells how to create a key, add it to your account and have Git sign with it. A commit you have already
+made has to be made again to get a signature: `git commit --amend --no-edit -S` signs the last one.
 
 ## Commit messages are the release notes
 
