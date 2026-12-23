@@ -1427,7 +1427,7 @@ components:
         licenseName:
           type: string
           description: Full licence name.
-          example: GNU Lesser General Public License v2.1 or later
+          example: GNU Lesser General Public License, version 2.1 or later
         licenseText:
           type: string
           description: File name of the licence's full text inside the `licenses/` directory shipped with the application.
