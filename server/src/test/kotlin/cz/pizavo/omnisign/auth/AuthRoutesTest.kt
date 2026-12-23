@@ -107,12 +107,11 @@ private fun testRefreshTokenStore(dbFile: File): ExposedRefreshTokenStore {
 }
 
 /**
- * Build a [ServerConfig] suitable for `/auth` integration tests: [auth] under test,
- * `operations.allowed` cleared to the empty set so the LOTL background warmup and PKCS#11
- * paths are skipped. Each individual `testApplication` boot drops from ~5s (LOTL XML
- * fetch + parse) to milliseconds. The auth tests do not exercise DSS, and the protected-
- * route tests assert only on the auth gate (`shouldNotBe Unauthorized`), which a `503`
- * from a disabled validate route satisfies equally well.
+ * Build a [ServerConfig] suitable for `/auth` integration tests: [auth] under test, on loopback,
+ * with `VALIDATE` the only operation allowed. Allowing it would start the trusted-list warmup at
+ * every `testApplication` boot; what skips the warmup is the `-Domnisign.backgroundServices=off`
+ * that the `test` task passes, not this configuration. The auth tests do not exercise DSS, and the
+ * test of a protected route asserts only on the auth gate (`shouldNotBe Unauthorized`).
  */
 private fun authTestConfig(auth: AuthConfig?): ServerConfig =
     ServerConfig(
