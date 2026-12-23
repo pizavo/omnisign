@@ -54,8 +54,7 @@ import kotlin.time.Duration.Companion.seconds
  * @param client A bare Ktor client anchored at the server base URL with JSON negotiation, no
  *   `Authorization` default, and `expectSuccess = false`.
  * @param authState The in-memory token holder this API keeps current.
- * @param requestTimeout How long [loginOptions], [refresh] and [logout] wait for each answer before
- *   giving up.
+ * @param requestTimeout How long each request waits for its answer before giving up.
  */
 class WebAuthApi(
     private val client: HttpClient,
@@ -130,16 +129,11 @@ class WebAuthApi(
      * @param code The hand-off code the server appended to the return URL.
      * @param verifier The PKCE verifier stashed before the redirect.
      * @return `true` and [authState] populated when `POST /auth/exchange` succeeds; `false`
-     *   otherwise (unknown/expired/mismatched code — the app should restart the login).
+     *   otherwise (unknown/expired/mismatched code, or no answer within `requestTimeout` — the app
+     *   should restart the login).
      */
     suspend fun exchange(code: String, verifier: String): Boolean {
-        val response = runCatching {
-            client.post("auth/exchange") {
-                withCookies()
-                contentType(ContentType.Application.Json)
-                setBody(ExchangeCodeRequest(code = code, codeVerifier = verifier))
-            }
-        }.getOrNull() ?: return false
+        val response = post("auth/exchange", ExchangeCodeRequest(code = code, codeVerifier = verifier)) ?: return false
         val tokens = readTokens(response) ?: return false
         store(tokens)
         return true
@@ -218,7 +212,7 @@ class WebAuthApi(
      */
     suspend fun logout(): Boolean = withContext(NonCancellable) {
         sessionLock.withLock {
-            val confirmed = postToken("auth/logout", authState.refreshToken)?.status == HttpStatusCode.NoContent
+            val confirmed = post("auth/logout", authState.refreshToken?.let(::RefreshTokenRequest))?.status == HttpStatusCode.NoContent
             if (confirmed) authState.clear()
             confirmed
         }
@@ -252,7 +246,7 @@ class WebAuthApi(
      *   without a body, since only then does it mean the server found no cookie either.
      */
     private suspend fun refreshOnce(token: String?, accept: (SessionResponse) -> Boolean): RefreshOutcome {
-        val response = postToken("auth/refresh", token) ?: return RefreshOutcome.TransientError
+        val response = post("auth/refresh", token?.let(::RefreshTokenRequest)) ?: return RefreshOutcome.TransientError
         return when (response.status) {
             HttpStatusCode.OK -> {
                 val tokens = readTokens(response) ?: return RefreshOutcome.TransientError
@@ -273,19 +267,19 @@ class WebAuthApi(
     }
 
     /**
-     * Post to [path] with [token] in the body, or with no body when it is `null`, giving up once
+     * Post [content] to [path] as JSON, or send no body when it is `null`, giving up once
      * `requestTimeout` has passed.
      *
      * @return The response, or `null` when the server could not be reached or did not answer in time.
      */
-    private suspend fun postToken(path: String, token: String?): HttpResponse? =
+    private suspend inline fun <reified T : Any> post(path: String, content: T?): HttpResponse? =
         try {
             withTimeoutOrNull(requestTimeout) {
                 client.post(path) {
                     withCookies()
-                    token?.let {
+                    content?.let {
                         contentType(ContentType.Application.Json)
-                        setBody(RefreshTokenRequest(it))
+                        setBody(it)
                     }
                 }
             }
@@ -338,9 +332,8 @@ class WebAuthApi(
         private const val AUTH_NOT_CONFIGURED = "AUTH_NOT_CONFIGURED"
 
         /**
-         * How long [loginOptions], [refresh] and [logout] wait for each answer by default. Generous,
-         * since an answer normally takes one round trip; it only bounds a server that has stopped
-         * answering.
+         * How long each request waits for its answer by default. Generous, since an answer normally
+         * takes one round trip; it only bounds a server that has stopped answering.
          */
         val DEFAULT_REQUEST_TIMEOUT: Duration = 30.seconds
     }

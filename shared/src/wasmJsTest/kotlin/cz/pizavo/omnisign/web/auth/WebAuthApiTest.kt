@@ -161,6 +161,18 @@ class WebAuthApiTest : FunSpec({
 		state.accessToken shouldBe null
 	}
 
+	test("gives up on a hand-off code the server does not answer in time, without touching the session") {
+		val state = WebAuthState()
+		val api = WebAuthApi(
+			mockApiClient(expectSuccess = false) { awaitCancellation() },
+			state,
+			requestTimeout = 5.milliseconds,
+		)
+
+		withTimeoutOrNull(5.seconds) { api.exchange(code = "code", verifier = "v") } shouldBe false
+		state.accessToken shouldBe null
+	}
+
 	test("refreshes mid-session by spending the held refresh token") {
 		val state = WebAuthState()
 		state.set(accessToken = "access-1", refreshToken = "refresh-1", user = sessionUser())
