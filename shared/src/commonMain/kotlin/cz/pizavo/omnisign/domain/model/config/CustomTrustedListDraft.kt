@@ -137,6 +137,13 @@ data class TrustServiceDraft(
     /**
      * Path to the PEM or DER certificate file that represents the service's digital identity.
      */
-    val certificatePath: String
+    val certificatePath: String,
+
+    /**
+     * When the service's status began, set when a list is first compiled with it and kept for every
+     * later one (see [withStatusStarts]). `null` until then, and in a draft saved or exported by a
+     * version that did not keep it, whose next compiled list begins the status.
+     */
+    val statusStart: TrustServiceStatusStart? = null
 )
 

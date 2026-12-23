@@ -158,6 +158,19 @@ signature and register the signed file under the same name with `config tl add -
 To change a registered list, edit its draft and compile it again to the same file: the next
 command that loads the list reads the new version from that file.
 
+The list states since when each service has had its status, and the check of a signature's
+qualification finds the service `granted` only from then on: it does not count for a certificate
+issued, or a signature made, before that date. Trust in the service's certificate does not depend on
+the date. It is the moment a list is first compiled with that status, because the standard allows no
+earlier one (clause 5.5.5). The draft keeps it, so compiling again to add another service does not move
+it, and neither does a renewed certificate with the same key and subject name, which the standard counts
+as the same service (clause 5.5.3). It starts anew when you compile the list with another status or type
+for the service, or with a certificate that has another key or subject name, even under the same file
+name. It also starts anew when the service is removed and added again, and when the draft is deleted and
+created again. Importing a configuration exported earlier brings back the drafts of that time with their
+dates. If the status of a service has changed since, remove that service and add it again before you
+compile such a draft, even if the status is the same again today.
+
 If the wizard cannot save a provider, `create` stops there with status 1 and keeps the draft with
 the providers saved before it; finish it with `tsp add` and `service add`.
 

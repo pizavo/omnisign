@@ -4,6 +4,8 @@ import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceStatusStart
+import cz.pizavo.omnisign.domain.model.config.withStatusStarts
 import eu.europa.esig.trustedlist.TrustedListFacade
 import eu.europa.esig.trustedlist.jaxb.tsl.AddressType
 import eu.europa.esig.trustedlist.jaxb.tsl.DigitalIdentityListType
@@ -24,11 +26,19 @@ import eu.europa.esig.trustedlist.jaxb.tsl.TSPServiceType
 import eu.europa.esig.trustedlist.jaxb.tsl.TSPType
 import eu.europa.esig.trustedlist.jaxb.tsl.TrustServiceProviderListType
 import eu.europa.esig.trustedlist.jaxb.tsl.TrustStatusListType
+import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.style.IETFUtils
 import java.io.File
 import java.math.BigInteger
+import java.security.MessageDigest
 import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.text.Normalizer
 import java.util.GregorianCalendar
+import javax.security.auth.x500.X500Principal
 import javax.xml.datatype.DatatypeFactory
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Compiles a [CustomTrustedListDraft] into ETSI TS 119612 XML using the JAXB object model from
@@ -44,19 +54,13 @@ class TrustedListCompiler {
     private val xmlCalendarFactory = DatatypeFactory.newInstance()
 
     /**
-     * Compile [draft] to an ETSI TS 119612 XML string.
+     * Compile [draft] to an ETSI TS 119612 XML string. The status of a service without a start of its
+     * own begins at the moment of compiling; see [withStatusStarts].
      *
      * @param draft The in-progress TL definition to compile.
      * @return The serialized XML as a [String].
      */
-    fun compile(draft: CustomTrustedListDraft): String {
-        requireCompilable(draft)
-        return try {
-            TrustedListFacade.newFacade().marshall(buildTrustStatusList(draft))
-        } catch (e: Exception) {
-            throw IllegalStateException("Failed to compile trusted list '${draft.name}': ${e.message}", e)
-        }
-    }
+    fun compile(draft: CustomTrustedListDraft): String = compileDated(draft).first
 
     /**
      * Reject a draft that is missing something ETSI TS 119612 requires, naming every gap at once.
@@ -114,22 +118,49 @@ class TrustedListCompiler {
      *
      * @param draft The draft to compile.
      * @param outputFile Destination file.
+     * @return [draft] with the start of each service's status as the list states it. Kept as the draft, it
+     *   makes every later list state the same start; see [withStatusStarts].
      */
-    fun compileTo(draft: CustomTrustedListDraft, outputFile: File) {
+    fun compileTo(draft: CustomTrustedListDraft, outputFile: File): CustomTrustedListDraft {
+        val (xml, dated) = compileDated(draft)
         outputFile.parentFile?.mkdirs()
-        outputFile.writeText(compile(draft))
+        outputFile.writeText(xml)
+        return dated
     }
 
     /**
-     * Build the root element of the list from [draft]: its tag, the scheme information and, unless
-     * the draft names no provider, the provider list.
+     * Compile [draft], and return the XML with [draft] as it says ([withStatusStarts]). Every certificate
+     * file is read once, so that the list holds the certificate of the very service it states a start for.
      */
-    private fun buildTrustStatusList(draft: CustomTrustedListDraft): TrustStatusListType {
+    private fun compileDated(draft: CustomTrustedListDraft): Pair<String, CustomTrustedListDraft> {
+        requireCompilable(draft)
+        return try {
+            val certificates = draft.trustServiceProviders.flatMap { it.services }
+                .map { it.certificatePath }
+                .distinct()
+                .associateWith(::readCertificate)
+            val dated = draft.withStatusStarts(Clock.System.now()) { identityOf(certificates.getValue(it)) }
+            TrustedListFacade.newFacade().marshall(buildTrustStatusList(dated, certificates)) to dated
+        } catch (e: Exception) {
+            throw IllegalStateException("Failed to compile trusted list '${draft.name}': ${e.message}", e)
+        }
+    }
+
+    /**
+     * Build the root element of the list from [draft], whose services all have a start: its tag, the
+     * scheme information and, unless the draft names no provider, the provider list.
+     *
+     * @param certificates The certificate in each file the draft names, by the file's path.
+     */
+    private fun buildTrustStatusList(
+        draft: CustomTrustedListDraft,
+        certificates: Map<String, X509Certificate>,
+    ): TrustStatusListType {
         val tsl = TrustStatusListType()
         tsl.setTSLTag(TSL_TAG_URI)
         tsl.setSchemeInformation(buildSchemeInformation(draft))
         if (draft.trustServiceProviders.isNotEmpty()) {
-            tsl.setTrustServiceProviderList(buildTspList(draft))
+            tsl.setTrustServiceProviderList(buildTspList(draft, certificates))
         }
         return tsl
     }
@@ -160,18 +191,24 @@ class TrustedListCompiler {
         return info
     }
 
-    /** Build the list of the trust service providers of [draft] (ETSI TS 119612 clause 5.3.18). */
-    private fun buildTspList(draft: CustomTrustedListDraft): TrustServiceProviderListType {
+    /**
+     * Build the list of the trust service providers of [draft] (ETSI TS 119612 clause 5.3.18), whose
+     * certificates [certificates] holds by the path of their files.
+     */
+    private fun buildTspList(
+        draft: CustomTrustedListDraft,
+        certificates: Map<String, X509Certificate>,
+    ): TrustServiceProviderListType {
         val list = TrustServiceProviderListType()
-        draft.trustServiceProviders.forEach { list.getTrustServiceProvider().add(buildTsp(it)) }
+        draft.trustServiceProviders.forEach { list.getTrustServiceProvider().add(buildTsp(it, certificates)) }
         return list
     }
 
     /**
      * Build the entry of one provider, [tsp]: who it is and where it is reached (ETSI TS 119612
-     * clause 5.4), then its services.
+     * clause 5.4), then its services, whose certificates [certificates] holds by the path of their files.
      */
-    private fun buildTsp(tsp: TrustServiceProviderDraft): TSPType {
+    private fun buildTsp(tsp: TrustServiceProviderDraft, certificates: Map<String, X509Certificate>): TSPType {
         val info = TSPInformationType()
         info.setTSPName(internationalNames(tsp.name))
         tsp.tradeName?.let { info.setTSPTradeName(internationalNames(it)) }
@@ -179,7 +216,9 @@ class TrustedListCompiler {
         info.setTSPInformationURI(multiLangUriList(tsp.infoUrl))
 
         val services = TSPServicesListType()
-        tsp.services.forEach { services.getTSPService().add(buildService(it)) }
+        tsp.services.forEach {
+            services.getTSPService().add(buildService(it, certificates.getValue(it.certificatePath)))
+        }
 
         val tspt = TSPType()
         tspt.setTSPInformation(info)
@@ -189,34 +228,71 @@ class TrustedListCompiler {
 
     /**
      * Build the entry of one trust service, [service] (ETSI TS 119612 clause 5.5): its type, name,
-     * certificate and current status, which starts at the moment the list is compiled.
+     * [certificate] and current status, with the start the draft gives it.
      */
-    private fun buildService(service: TrustServiceDraft): TSPServiceType {
-        val now = xmlCalendarFactory.newXMLGregorianCalendar(GregorianCalendar())
+    private fun buildService(service: TrustServiceDraft, certificate: X509Certificate): TSPServiceType {
+        val since = Instant.parse(requireNotNull(service.statusStart).since)
         val svcInfo = TSPServiceInformationType()
         svcInfo.setServiceTypeIdentifier(service.typeIdentifier)
         svcInfo.setServiceName(internationalNames(service.name))
-        svcInfo.setServiceDigitalIdentity(buildDigitalIdentity(service.certificatePath))
+        svcInfo.setServiceDigitalIdentity(buildDigitalIdentity(certificate))
         svcInfo.setServiceStatus(service.status)
-        svcInfo.setStatusStartingTime(now)
+        svcInfo.setStatusStartingTime(xmlCalendarFactory.newXMLGregorianCalendar(since.toString()))
 
         val svc = TSPServiceType()
         svc.setServiceInformation(svcInfo)
         return svc
     }
 
+    /** Read the PEM or DER certificate in the file at [path]. */
+    private fun readCertificate(path: String): X509Certificate = File(path).inputStream().use { stream ->
+        CertificateFactory.getInstance("X.509").generateCertificate(stream) as X509Certificate
+    }
+
     /**
-     * Load a PEM or DER certificate from [certPath] and wrap it in a
-     * [DigitalIdentityListType] containing one [DigitalIdentityType] with the raw DER bytes.
+     * What [certificate] identifies its service by ([TrustServiceStatusStart.identity]): the SHA-256 digest
+     * of its subject name, as [comparableText] writes it, and its public key. To ETSI TS 119612
+     * (clause 5.5.3), certificates that share both represent one service, and a new key makes a new one.
      */
-    private fun buildDigitalIdentity(certPath: String): DigitalIdentityListType {
-        val certBytes = File(certPath).inputStream().use { stream ->
-            CertificateFactory.getInstance("X.509")
-                .generateCertificate(stream)
-                .encoded
+    private fun identityOf(certificate: X509Certificate): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(comparableText(certificate.subjectX500Principal).encodeToByteArray())
+        digest.update(certificate.publicKey.encoded)
+        return "sha256-" + digest.digest().toHexString()
+    }
+
+    /**
+     * The text of [name] that the ways to write the same name share (RFC 5280 clause 7.1): the type and the
+     * value of each attribute, whatever string type encodes the value, the disused UniversalString excepted,
+     * and without regard to letter case, to how Unicode composes an accented letter, to repeated spaces and to
+     * the order of attributes that share one part of the name. [X500Principal.CANONICAL] keeps the encoding of
+     * every attribute Java has no keyword for, such as the organization identifier in the name of a qualified CA.
+     */
+    private fun comparableText(name: X500Principal): String =
+        X500Name.getInstance(name.encoded).rdNs.joinToString("\n") { rdn ->
+            rdn.typesAndValues
+                .map { "${it.type}=${foldCase(IETFUtils.canonicalString(it.value))}" }
+                .sorted()
+                .joinToString("+")
         }
+
+    /**
+     * [text] in the form in which two texts that differ only in letter case or in how Unicode writes a character
+     * are equal (RFC 4518 clause 2). Only a small `ß` has `SS` as its upper case, so the capital one is lowered
+     * first. Changing the case can take a character apart, hence the second [composed].
+     */
+    private fun foldCase(text: String): String = composed(composed(text).lowercase().uppercase().lowercase())
+
+    /** [text] with each character in its one compatible, composed form (Unicode's NFKC). */
+    private fun composed(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)
+
+    /**
+     * Wrap [certificate] in a [DigitalIdentityListType] containing one [DigitalIdentityType] with
+     * its DER bytes.
+     */
+    private fun buildDigitalIdentity(certificate: X509Certificate): DigitalIdentityListType {
         val identity = DigitalIdentityType()
-        identity.setX509Certificate(certBytes)
+        identity.setX509Certificate(certificate.encoded)
         val list = DigitalIdentityListType()
         list.getDigitalId().add(identity)
         return list

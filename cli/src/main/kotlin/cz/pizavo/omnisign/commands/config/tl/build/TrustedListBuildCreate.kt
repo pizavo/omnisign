@@ -230,10 +230,8 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 			?: defaultOut
 		val outputFile = File(outPath)
 		
-		runCatching { compiler.compileTo(draft, outputFile) }.fold(
-			onFailure = { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) },
-			onSuccess = { t.println("\n✅ Trusted list written to: ${outputFile.absolutePath}") }
-		)
+		compileDraft(draft, outputFile, compiler, manageTl)
+		t.println("\n✅ Trusted list written to: ${outputFile.absolutePath}")
 		
 		if (t.confirm("Register this file as a custom trusted list source?", default = true)) {
 			val scope = profile?.let { "profile '$it'" } ?: "global config"
