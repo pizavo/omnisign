@@ -48,26 +48,33 @@ jobs:
         if: steps.detect.outputs.relevant == 'true'
         run: ./gradlew :shared:wasmJsBrowserTest :composeApp:wasmJsBrowserTest :composeApp:wasmJsBrowserDistribution
 
-      # Serves the built bundle through composeApp/nginx.conf, as the web image does, and checks its
-      # caching: only the content-hashed .wasm modules may be kept, every file that keeps its name
-      # across releases is revalidated. A missing web-config.json is a 404, not the app's page, and so
-      # is everything under the server's /api/ and /auth/, which a reverse proxy has to pass on. Every
-      # answer carries the security headers, and as these include nosniff, with which a browser runs no
-      # script of a wrong media type, each script and style sheet has to come with its own.
-      - name: Check the nginx configuration
+      # Builds the web image from composeApp/Dockerfile, and so on the nginx version it names, around
+      # the built bundle, and checks its caching: only the content-hashed .wasm modules may be kept,
+      # every file that keeps its name across releases is revalidated. A missing web-config.json is a
+      # 404, not the app's page, and so is everything under the server's /api/ and /auth/, which a
+      # reverse proxy has to pass on. Every answer carries the security headers, and as these include
+      # nosniff, with which a browser runs no script of a wrong media type, each script and style sheet
+      # has to come with its own.
+      - name: Check the web image
         if: steps.detect.outputs.relevant == 'true'
         run: |
-          root=$(mktemp -d)
-          cp -r composeApp/build/dist/wasmJs/productionExecutable/. "$root"
-          echo '{}' > "$root/web-config.json"
-          echo stable > "$root/stable.wasm"
-          chmod -R a+rX "$root"
-          docker run -d --name web -p 8080:8080 \
-            -v "$PWD/composeApp/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
-            -v "$PWD/composeApp/nginx-security-headers.conf:/etc/nginx/security-headers.conf:ro" \
-            -v "$root:/usr/share/nginx/html:ro" nginxinc/nginx-unprivileged:alpine
-          for _ in $(seq 30); do curl -sf http://localhost:8080/healthz && break; sleep 1; done
-          curl -sf http://localhost:8080/healthz || { docker logs web; exit 1; }
+          bundle=composeApp/build/dist/wasmJs/productionExecutable
+          html=/usr/share/nginx/html
+          extra=$(mktemp -d)
+          echo '{}' > "$extra/web-config.json"
+          echo stable > "$extra/stable.wasm"
+          chmod -R a+rX "$extra"
+          docker build -f composeApp/Dockerfile -t omnisign-web .
+          serve() {
+            docker run -d --name "$1" -p "$2:8080" "${@:3}" omnisign-web
+            for _ in $(seq 30); do curl -sf "http://localhost:$2/healthz" && return; sleep 1; done
+            docker logs "$1"
+            exit 1
+          }
+          serve web 8080 -v "$extra/web-config.json:$html/web-config.json:ro" \
+            -v "$extra/stable.wasm:$html/stable.wasm:ro"
+          serve web-plain 8081
+          origin=http://localhost:8080
           security=(
             "X-Frame-Options: DENY"
             "Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
@@ -75,7 +82,7 @@ jobs:
             "Referrer-Policy: strict-origin-when-cross-origin"
           )
           check() {
-            headers=$(curl -s -o /dev/null -D - "http://localhost:8080$1" | tr -d '\r')
+            headers=$(curl -s -o /dev/null -D - "$origin$1" | tr -d '\r')
             for expected in "${security[@]}" "${@:2}"; do
               if ! grep -qiF -- "$expected" <<< "$headers"; then
                 printf '%s lacks "%s":\n%s\n' "$1" "$expected" "$headers"
@@ -83,11 +90,11 @@ jobs:
               fi
             done
           }
-          hashed=$(ls "$root" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
-          resource=$(cd "$root" && find composeResources -type f | head -1)
+          hashed=$(ls "$bundle" | grep -E '^[0-9a-f]{16,}\.wasm$' | head -1)
+          resource=$(cd "$bundle" && find composeResources -type f | head -1)
           test -n "$hashed" && test -n "$resource"
-          scripts=$(cd "$root" && find . -name '*.js' -o -name '*.mjs' | cut -c3-)
-          sheets=$(cd "$root" && find . -name '*.css' | cut -c3-)
+          scripts=$(cd "$bundle" && find . -name '*.js' -o -name '*.mjs' | cut -c3-)
+          sheets=$(cd "$bundle" && find . -name '*.css' | cut -c3-)
           test -n "$scripts"
           test -n "$sheets"
           for path in / /index.html /a/route /a/auth/route /composeApp.js "/$resource" /web-config.json; do
@@ -106,9 +113,9 @@ jobs:
           check "/$hashed" "HTTP/1.1 200" "Content-Type: application/wasm" \
             "Cache-Control: public, immutable"
           check /stable.wasm "HTTP/1.1 200" "Content-Type: application/wasm" "Cache-Control: no-cache"
-          rm "$root/web-config.json"
+          origin=http://localhost:8081
           check /web-config.json "HTTP/1.1 404"
-          docker rm -f web
+          docker rm -f web web-plain
 
       - name: Upload Wasm test reports
         if: failure()

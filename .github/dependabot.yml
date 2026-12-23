@@ -53,6 +53,29 @@ updates:
           - minor
           - patch
 
+  # Every server release publishes the image of server/Dockerfile, so an update of the Java image
+  # it starts from belongs in the server's release notes, as build(deps).
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+      include: scope
+
+  # No release contains the web image, so an update of its nginx is a plain build: commit, which
+  # stays out of the release notes and releases neither the desktop nor the web app.
+  - package-ecosystem: docker
+    directory: /composeApp
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: build
+
   - package-ecosystem: github-actions
     directories:
       - /

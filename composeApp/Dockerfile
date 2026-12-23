@@ -16,8 +16,11 @@
 # API origin before building this image.
 #
 # The unprivileged nginx image runs as a non-root user (uid 101) and listens on
-# 8080, matching the non-root security posture of server/Dockerfile.
-FROM nginxinc/nginx-unprivileged:alpine
+# 8080, matching the non-root security posture of server/Dockerfile. The tag names
+# nginx's minor version, so a rebuild cannot move the image to another one unseen.
+# Dependabot proposes each new minor version; the patch releases come with a
+# rebuild that looks for a newer base image: docker build --pull.
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 
 # Server block tuned for a Wasm single-page app: forces the application/wasm media
 # type, enables gzip, and sets cache headers. Dropped into conf.d, which the base
