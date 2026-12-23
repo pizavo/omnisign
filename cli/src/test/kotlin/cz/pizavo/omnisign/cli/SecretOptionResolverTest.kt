@@ -43,7 +43,7 @@ class SecretOptionResolverTest : FunSpec({
 
 	/** Resolve the test secret from [commandLineValue] and an environment that holds only [variables]. */
 	fun resolve(commandLineValue: String?, vararg variables: Pair<String, String>) = resolveSecretOption(
-		commandLineValue = commandLineValue,
+		commandLineValue = commandLineValue?.sensitive(),
 		variable = variable,
 		environment = mapOf(*variables)::get,
 		secretReader = secretReader,

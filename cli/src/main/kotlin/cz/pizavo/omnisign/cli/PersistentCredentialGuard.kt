@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import cz.pizavo.omnisign.data.secret.SecretSource
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 
 /**
@@ -19,7 +20,10 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
  * @throws ProgramResult with status 1, after printing why and what to do instead, when the
  *   password cannot be kept.
  */
-fun CliktCommand.requirePersistentCredentialStore(rawPassword: String?, credentialStore: CredentialStore) {
+fun CliktCommand.requirePersistentCredentialStore(
+	rawPassword: Sensitive<String>?,
+	credentialStore: CredentialStore,
+) {
 	if (rawPassword == null || credentialStore.isPersistent) return
 	echo(
 		"❌ Cannot store the timestamp server password: no keyring is available, so it would be lost " +

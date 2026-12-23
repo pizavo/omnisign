@@ -13,6 +13,7 @@ import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.ProxyOptions
+import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
@@ -103,7 +104,7 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val timestampPassword by option(
 		"--timestamp-password",
 		help = "Default timestamp server HTTP Basic password (stored in OS keychain; use '-' to prompt with hidden input)"
-	)
+	).asSensitive()
 	
 	private val timestampTimeout by option(
 		"--timestamp-timeout",

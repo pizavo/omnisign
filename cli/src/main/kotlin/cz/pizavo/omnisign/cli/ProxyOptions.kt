@@ -51,7 +51,7 @@ class ProxyOptions : OptionGroup(
 	val password by option(
 		"--proxy-password",
 		help = "Password the proxy asks for (stored in OS keychain; use '-' to prompt with hidden input)"
-	)
+	).asSensitive()
 
 	/** The hosts reached directly, which replace the stored list. */
 	val bypass by option(

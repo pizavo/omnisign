@@ -29,7 +29,7 @@ import cz.pizavo.omnisign.platform.PasswordCallback
  *   environment.
  */
 fun resolveSecretOption(
-	commandLineValue: String?,
+	commandLineValue: Sensitive<String>?,
 	variable: String,
 	environment: (String) -> String?,
 	secretReader: EnvironmentSecretReader,

@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
+import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
@@ -73,7 +74,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	private val timestampPassword by option(
 		"--timestamp-password",
 		help = "Timestamp server HTTP Basic password (stored in OS keychain; use '-' to prompt with hidden input)"
-	)
+	).asSensitive()
 	private val timestampTimeout by option(
 		"--timestamp-timeout",
 		help = "Timestamp server request timeout in milliseconds"

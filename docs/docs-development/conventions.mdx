@@ -189,7 +189,9 @@ looks at the text in place, to see whether it is empty, or the `-` that asks the
 | `tlsConnector`, `loadKeyStore` in the server | its TLS keystore and private key |
 
 A Compose text field needs the text while the user types. The composable that draws the field keeps it
-there, and wraps it as it hands it on, as `PasswordDialog` does for the desktop's password prompt.
+there, and wraps it as it hands it on, as `PasswordDialog` does for the desktop's password prompt. A CLI
+option that takes a password is declared with `asSensitive()`, because Clikt prints the value of each
+option in a command's `toString()`.
 
 An empty password is a password: `null`, not `Sensitive("")`, says that there is none.
 

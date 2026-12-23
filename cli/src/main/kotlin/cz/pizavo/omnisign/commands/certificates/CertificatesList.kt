@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OutputConfig
+import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.commandLineOnly
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonCertificateList
@@ -75,7 +76,7 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 				"input; omit to be prompted only when the keystore is password-protected. Also read from " +
 				"${Sign.KEYSTORE_PASSWORD_ENVVAR}, or from the file " +
 				"${Sign.KEYSTORE_PASSWORD_ENVVAR}${SecretSource.FILE_SUFFIX} names.",
-	).commandLineOnly()
+	).asSensitive().commandLineOnly()
 
 	override fun help(context: Context): String =
 		"List the certificates available for signing, or with --keystore those of a PKCS#12 file"
