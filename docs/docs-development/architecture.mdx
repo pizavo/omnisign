@@ -76,11 +76,11 @@ direction: it maps DSS's own `SignatureQualification` down to the domain's `Sign
 `composeApp` produces the desktop app and the browser client from the same Compose source, using three
 source sets and Kotlin's `expect`/`actual` mechanism.
 
-| Source set   | Contents                                                                                                                                                    |
-|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `commonMain` | `App.kt`, the Lumo design system, the Island shell and dialogs, the MVVM ViewModels, and `expect` declarations for anything platform-bound                  |
-| `jvmMain`    | Desktop `actual`s — a PDFBox renderer, the dialog-backed `ComposePasswordCallback`, the JBR custom title bar, AWT file export, window and theme persistence |
-| `webMain`    | Browser `actual`s — a **MuPDF WebAssembly** renderer, browser file export, `localStorage` theme persistence                                                 |
+| Source set   | Contents                                                                                                                                                                              |
+|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `commonMain` | `App.kt`, the Lumo design system, the Island shell and dialogs, the MVVM ViewModels, and `expect` declarations for anything platform-bound                                            |
+| `jvmMain`    | Desktop `actual`s — a PDFBox renderer, the dialog-backed `ComposePasswordCallback`, the JBR custom title bar, file export through FileKit's save dialog, window and theme persistence |
+| `webMain`    | Browser `actual`s — a **MuPDF WebAssembly** renderer, browser file export, `localStorage` theme persistence                                                                           |
 
 The renderer split is worth calling out: the desktop draws pages with **Apache PDFBox**, while the
 browser uses **MuPDF compiled to WebAssembly**, wrapped in a small JavaScript shim and drawn through
