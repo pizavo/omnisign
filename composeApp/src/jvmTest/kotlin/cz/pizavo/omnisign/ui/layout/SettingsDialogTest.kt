@@ -22,10 +22,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.GlobalConfigEditState
+import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import io.kotest.core.spec.style.FunSpec
@@ -54,6 +57,7 @@ import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
 import omnisign.composeapp.generated.resources.settingscat_config_backup_server
 import omnisign.composeapp.generated.resources.settingscat_network
+import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -66,7 +70,9 @@ import kotlin.time.Instant
  * web app shows it, says that the server refreshes its trusted lists rather than that they were never
  * refreshed, and its Backup panel is named for, describes and offers the export alone. The app's own
  * configuration names the trusted lists the last refresh could not download below the time of that
- * refresh, and offers the proxy settings, which a configuration the server owns leaves out.
+ * refresh, and offers the proxy settings, which a configuration the server owns leaves out. Undoing the
+ * staged removal of a certificate keeps the certificate as it was, so its staged addition in another role
+ * is dropped too.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -142,6 +148,53 @@ class SettingsDialogTest : FunSpec({
 		}
 
 		staged.customTrustedLists shouldBe listOf(kept, built)
+	}
+
+	test("undoing a global certificate's removal drops its staged addition in another role") {
+		val undo = getString(Res.string.trustedcerts_cd_undo_removal, "CN=Kept CA")
+		val validUntil = Instant.parse("2030-01-01T00:00:00Z")
+		val kept = TrustedCertificate(
+			fingerprint = "sha256-kept",
+			subjectDN = "CN=Kept CA",
+			notBefore = Instant.parse("2024-01-01T00:00:00Z"),
+			notAfter = validUntil,
+			type = TrustedCertificateType.CA,
+		)
+		val readded = PendingTrustedCert(
+			"kept.pem", TrustedCertificateType.TSA, byteArrayOf(1), "sha256-kept", "CN=Kept CA", validUntil,
+		)
+		val other = PendingTrustedCert(
+			"other.pem", TrustedCertificateType.CA, byteArrayOf(2), "sha256-other", "CN=Other CA", validUntil,
+		)
+		var staged = GlobalConfigEditState(
+			trustedCertificates = listOf(kept),
+			pendingTrustedCertAdds = listOf(readded, other),
+			pendingTrustedCertRemovals = setOf("sha256-kept"),
+		)
+
+		runComposeUiTest {
+			setContent {
+				LumoTheme {
+					var state by remember { mutableStateOf(staged) }
+					SettingsDialog(
+						state = state,
+						hasChanges = false,
+						onFieldChange = { transform ->
+							state = transform(state)
+							staged = state
+						},
+						onSave = {},
+						onDismiss = {},
+						initialCategory = SettingsCategory.TrustedCertificates,
+					)
+				}
+			}
+			onNodeWithContentDescription(undo).performScrollTo().performClick()
+			waitForIdle()
+		}
+
+		staged.pendingTrustedCertRemovals.shouldBeEmpty()
+		staged.pendingTrustedCertAdds shouldBe listOf(other)
 	}
 
 	test("while the configuration is read, no toggle of the form can be changed") {

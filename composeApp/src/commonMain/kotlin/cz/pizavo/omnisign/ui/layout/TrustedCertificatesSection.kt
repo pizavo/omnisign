@@ -97,7 +97,8 @@ fun TrustedCertificateList(certificates: List<TrustedCertificate>) {
  * @param onStageAddition Called with the picked certificate file bytes, the selected type, and the
  *   source path (the picked file path or the typed path) to stage an addition.
  * @param onStageRemoval Called with the fingerprint of a baseline certificate to stage its removal.
- * @param onUnstageRemoval Called with the fingerprint of a certificate whose staged removal is undone.
+ * @param onUnstageRemoval Called with the fingerprint of a certificate whose staged removal is undone, which
+ *   also drops a staged addition of the same certificate.
  * @param onUnstageAddition Called with the index (into [pendingAdditions]) of a staged addition to drop.
  * @param addError Human-readable error from the last failed Add attempt, or `null`.
  * @param onClearError Called to clear [addError] when the user starts a new interaction.

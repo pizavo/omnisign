@@ -49,6 +49,7 @@ import cz.pizavo.omnisign.ui.platform.formattedDateTime
 import cz.pizavo.omnisign.ui.platform.openInFileExplorer
 import cz.pizavo.omnisign.ui.platform.platformFilePath
 import cz.pizavo.omnisign.ui.platform.resolvePkcs11DropDirectory
+import cz.pizavo.omnisign.ui.viewmodel.undoStagedTrustedCertRemoval
 import io.github.vinceglb.filekit.PlatformFile
 import kotlin.time.Instant
 import io.github.vinceglb.filekit.dialogs.FileKitType
@@ -1407,7 +1408,15 @@ private fun TrustedCertificatesSettingsSection(
 			onFieldChange { it.copy(pendingTrustedCertRemovals = it.pendingTrustedCertRemovals + fingerprint) }
 		},
 		onUnstageRemoval = { fingerprint ->
-			onFieldChange { it.copy(pendingTrustedCertRemovals = it.pendingTrustedCertRemovals - fingerprint) }
+			onFieldChange { current ->
+				undoStagedTrustedCertRemoval(
+					fingerprint = fingerprint,
+					additions = current.pendingTrustedCertAdds,
+					removals = current.pendingTrustedCertRemovals,
+				) { additions, removals ->
+					current.copy(pendingTrustedCertAdds = additions, pendingTrustedCertRemovals = removals)
+				}
+			}
 		},
 		onUnstageAddition = { index ->
 			onFieldChange {

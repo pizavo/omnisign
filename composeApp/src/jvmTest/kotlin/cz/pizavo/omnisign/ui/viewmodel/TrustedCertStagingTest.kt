@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -20,7 +21,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.time.Instant
 
 /**
- * Unit tests for [applyStagedTrustedCertChanges].
+ * Unit tests for [applyStagedTrustedCertChanges] and [undoStagedTrustedCertRemoval].
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrustedCertStagingTest : FunSpec({
@@ -32,6 +33,28 @@ class TrustedCertStagingTest : FunSpec({
         notAfter = Instant.parse("2030-01-01T00:00:00Z"),
         type = TrustedCertificateType.CA,
     )
+
+    fun stagedAdd(name: String, type: TrustedCertificateType) = PendingTrustedCert(
+        source = "$name.pem",
+        type = type,
+        bytes = byteArrayOf(1),
+        fingerprint = "sha256-$name",
+        subjectDN = "CN=$name",
+        notAfter = Instant.parse("2030-01-01T00:00:00Z"),
+    )
+
+    test("undoing a removal drops the staged addition of the same certificate and keeps every other change") {
+        val readded = stagedAdd("kept", TrustedCertificateType.TSA)
+        val other = stagedAdd("other", TrustedCertificateType.CA)
+
+        val staged = undoStagedTrustedCertRemoval(
+            fingerprint = "sha256-kept",
+            additions = listOf(readded, other),
+            removals = setOf("sha256-kept", "sha256-gone"),
+        ) { additions, removals -> additions to removals }
+
+        staged shouldBe (listOf(other) to setOf("sha256-gone"))
+    }
 
     test("applies removals and additions and returns null on success") {
         runTest {
