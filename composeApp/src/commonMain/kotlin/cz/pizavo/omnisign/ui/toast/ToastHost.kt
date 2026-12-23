@@ -13,10 +13,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Text
 import cz.pizavo.omnisign.lumo.components.snackbar.Snackbar
 import cz.pizavo.omnisign.lumo.components.snackbar.SnackbarDefaults
+import cz.pizavo.omnisign.ui.model.localized
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -111,8 +113,12 @@ private fun ToastText.resolve(): String = when (this) {
 	is ToastText.Raw -> value
 	is ToastText.Resource ->
 		if (args.isEmpty()) stringResource(resource)
-		else stringResource(resource, *args.toTypedArray())
+		else stringResource(resource, *args.resolve().toTypedArray())
 	is ToastText.Plural ->
 		if (args.isEmpty()) pluralStringResource(resource, quantity)
-		else pluralStringResource(resource, quantity, *args.toTypedArray())
+		else pluralStringResource(resource, quantity, *args.resolve().toTypedArray())
 }
+
+/** These format arguments with each [LocalizableText] among them in the active locale. */
+@Composable
+private fun List<Any>.resolve(): List<Any> = map { if (it is LocalizableText) it.localized() else it }

@@ -35,8 +35,8 @@ sealed interface TrustedCertificateAddOutcome {
 }
 
 /**
- * The toast that reports this outcome. A trust store failure is reported with its English message, as
- * the toast takes only text it can show as it is.
+ * The toast that reports this outcome. A trust store failure is reported with its message, which the toast's
+ * host shows in the user's language.
  */
 fun TrustedCertificateAddOutcome.toToastText(): ToastText = when (this) {
 	TrustedCertificateAddOutcome.Added -> ToastText.Resource(Res.string.certdetails_trust_success)
@@ -46,6 +46,6 @@ fun TrustedCertificateAddOutcome.toToastText(): ToastText = when (this) {
 		TrustedCertAddError.AlreadyTrusted -> ToastText.Resource(Res.string.settings_certadd_already_trusted)
 		TrustedCertAddError.AlreadyTrustedInProfile -> ToastText.Resource(Res.string.profile_certadd_already_trusted)
 		is TrustedCertAddError.Domain ->
-			ToastText.Resource(Res.string.certdetails_trust_failed, listOf(reason.text.english()))
+			ToastText.Resource(Res.string.certdetails_trust_failed, listOf(reason.text))
 	}
 }

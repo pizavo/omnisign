@@ -147,6 +147,10 @@ of the English count phrase the sanitizer baked into the first argument and re-r
 locale-correct plural, so a Czech sentence reads "2 certifikáty" rather than "2 certificates", wherever
 the warning is shown. `localizedMessages()` resolves a list of texts the same way.
 
+A toast is described as data too, by `ToastText`, and resolved by `ToastHost`. To name an error inside a
+toast's sentence, pass the error's `LocalizableText` among the arguments, not its `english()`: the host
+resolves it along with the sentence.
+
 The errors about an algorithm that one configuration layer selects and another disables name those
 layers, and an argument is a string. So `ConfigLayer.phrase()` writes the layers in English, such as
 "global config and profile config", which the CLI prints as it is. `localizedLayers()` reads them back

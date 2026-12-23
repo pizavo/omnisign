@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.model
 
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.ui.toast.ToastText
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -14,7 +15,8 @@ import omnisign.composeapp.generated.resources.settings_certadd_already_trusted
 
 /**
  * Unit tests for [toToastText]: each outcome of adding a certificate from the certificate-details dialog is reported
- * with a toast of its own, so a certificate already trusted is never reported as added.
+ * with a toast of its own, so a certificate already trusted is never reported as added, and a trust store failure with
+ * its message still to translate.
  */
 class TrustedCertificateAddOutcomeTest : FunSpec({
 
@@ -27,7 +29,8 @@ class TrustedCertificateAddOutcomeTest : FunSpec({
 			ToastText.Resource(Res.string.settings_certadd_already_trusted)
 		TrustedCertificateAddOutcome.NotAdded(TrustedCertAddError.AlreadyTrustedInProfile).toToastText() shouldBe
 			ToastText.Resource(Res.string.profile_certadd_already_trusted)
-		TrustedCertificateAddOutcome.NotAdded(TrustedCertAddError.Domain(LocalizableText.Literal("Disk full")))
-			.toToastText() shouldBe ToastText.Resource(Res.string.certdetails_trust_failed, listOf("Disk full"))
+		val failure = LocalizableText.of(MessageKey.TRUSTSTORE_STORE_FAILED)
+		TrustedCertificateAddOutcome.NotAdded(TrustedCertAddError.Domain(failure)).toToastText() shouldBe
+			ToastText.Resource(Res.string.certdetails_trust_failed, listOf(failure))
 	}
 })
