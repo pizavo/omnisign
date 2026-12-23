@@ -1,42 +1,25 @@
 package cz.pizavo.omnisign.web.auth
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
-import cz.pizavo.omnisign.lumo.LumoTheme
-import cz.pizavo.omnisign.lumo.components.Button
-import cz.pizavo.omnisign.lumo.components.Text
-import cz.pizavo.omnisign.lumo.components.progressindicators.CircularProgressIndicator
-import cz.pizavo.omnisign.web.GatePage
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.web.GateTheme
 import kotlinx.coroutines.launch
-import omnisign.composeapp.generated.resources.Res
-import omnisign.composeapp.generated.resources.login_failed
-import omnisign.composeapp.generated.resources.login_heading
-import omnisign.composeapp.generated.resources.login_no_providers
-import omnisign.composeapp.generated.resources.login_prompt
-import org.jetbrains.compose.resources.stringResource
 
 /**
  * The full-screen sign-in gate shown, before the app renders, whenever the server requires
  * authentication and no session could be established at boot.
  *
- * Lists the server's OIDC providers (fetched once on composition) as buttons; clicking one starts
- * the PKCE hand-off via [startLogin], which navigates away to the identity provider. Only
- * browser-drivable providers are shown (the `type` filter) — a provider the server advertises but
- * that a click cannot start has no button to offer here. While the provider list loads a spinner
- * shows; if the server exposes no interactive provider, that is said plainly rather than leaving an
- * empty panel.
+ * It asks the server for its sign-in providers as it opens, and again when the user retries after that
+ * failed, and shows them as [LoginPage]. Clicking one starts the PKCE hand-off via [startLogin], which
+ * navigates away to the identity provider.
  *
  * It provides [GateTheme] itself, because it renders outside [cz.pizavo.omnisign.App], which is where
  * the in-app theme state normally lives.
@@ -55,53 +38,21 @@ fun LoginScreen(
     organizationName: String?,
     loginFailed: Boolean,
 ) {
+    val scope = rememberCoroutineScope()
+    var options by remember { mutableStateOf<OperationResult<List<LoginOptionsResponse.ProviderInfo>>?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(attempt) {
+        options = null
+        options = authApi.loginOptions()
+    }
+
     GateTheme {
-        val scope = rememberCoroutineScope()
-        var providers by remember { mutableStateOf<List<LoginOptionsResponse.ProviderInfo>?>(null) }
-        LaunchedEffect(Unit) {
-            providers = authApi.loginOptions().filter { it.type == OIDC_PROVIDER_TYPE }
-        }
-
-        GatePage(organizationName = organizationName, heading = stringResource(Res.string.login_heading)) {
-            Text(
-                text = stringResource(Res.string.login_prompt),
-                color = LumoTheme.colors.textSecondary,
-                style = LumoTheme.typography.body2,
-                textAlign = TextAlign.Center,
-            )
-            if (loginFailed) {
-                Text(
-                    text = stringResource(Res.string.login_failed),
-                    color = LumoTheme.colors.error,
-                    style = LumoTheme.typography.body3,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            when (val current = providers) {
-                null -> CircularProgressIndicator(modifier = Modifier.size(SPINNER_SIZE_DP.dp))
-                else -> if (current.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.login_no_providers),
-                        color = LumoTheme.colors.textSecondary,
-                        style = LumoTheme.typography.body3,
-                        textAlign = TextAlign.Center,
-                    )
-                } else {
-                    current.forEach { provider ->
-                        Button(
-                            text = provider.displayName,
-                            onClick = { scope.launch { startLogin(serverBaseUrl, provider) } },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-        }
+        LoginPage(
+            organizationName = organizationName,
+            loginFailed = loginFailed,
+            options = options,
+            onLogin = { provider -> scope.launch { startLogin(serverBaseUrl, provider) } },
+            onRetry = { attempt++ },
+        )
     }
 }
-
-/** `type` value in [LoginOptionsResponse.ProviderInfo] for the OIDC providers this screen drives. */
-private const val OIDC_PROVIDER_TYPE = "oidc"
-
-private const val SPINNER_SIZE_DP = 32

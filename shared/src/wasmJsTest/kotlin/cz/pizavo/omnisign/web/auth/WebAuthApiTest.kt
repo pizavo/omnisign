@@ -1,14 +1,18 @@
 package cz.pizavo.omnisign.web.auth
 
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.testing.bodyText
 import cz.pizavo.omnisign.testing.mockApiClient
 import cz.pizavo.omnisign.testing.sessionUser
 import cz.pizavo.omnisign.testing.tokenResponseJson
+import io.kotest.assertions.arrow.core.shouldBeLeft
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.js.Js
 import io.ktor.client.engine.mock.respond
@@ -34,7 +38,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [WebAuthApi] reads the `/auth` endpoints as *values* rather than exceptions — the reason
- * it runs on a bare client — and in particular that it tells the three refresh outcomes apart, since
+ * it runs on a bare client — and in particular that it tells a list of providers that could not be
+ * read from a server without any, and the three refresh outcomes apart, since
  * conflating an unreachable server with a dead session would sign users out on a network blip. It
  * also checks that a tab whose refresh token another tab has spent carries on with the cookie's, but
  * only as the same user, that a refresh which outlives a silent server leaves nothing behind, and
@@ -58,39 +63,62 @@ class WebAuthApiTest : FunSpec({
 			state,
 		)
 
-		val providers = api.loginOptions()
+		val providers = api.loginOptions().shouldBeRight()
 
 		providers.map { it.name } shouldBe listOf("corp")
 		providers.single().loginUrl shouldBe "/auth/login/corp"
 	}
 
-	test("reports no providers when auth is not configured") {
+	test("lists no providers when the server says that authentication is not configured") {
 		val api = WebAuthApi(
 			mockApiClient(expectSuccess = false) {
-				respond(content = "", status = HttpStatusCode.ServiceUnavailable)
+				respond(
+					content = """{"error":"AUTH_NOT_CONFIGURED","message":"Authentication is not configured"}""",
+					status = HttpStatusCode.ServiceUnavailable,
+					headers = jsonHeaders,
+				)
 			},
 			WebAuthState(),
 		)
 
-		api.loginOptions() shouldBe emptyList()
+		api.loginOptions().shouldBeRight().shouldBeEmpty()
 	}
 
-	test("reports no providers when the server is unreachable") {
-		val api = WebAuthApi(
+	test("reports a refused request for the providers, and an answer that lists none, as an error") {
+		val rateLimited = """{"error":"RATE_LIMITED","message":"Too many requests"}"""
+		val htmlHeaders = headersOf(HttpHeaders.ContentType, ContentType.Text.Html.toString())
+		listOf(
+			Triple(HttpStatusCode.TooManyRequests, rateLimited, jsonHeaders),
+			Triple(HttpStatusCode.ServiceUnavailable, rateLimited, jsonHeaders),
+			Triple(HttpStatusCode.ServiceUnavailable, "<html/>", htmlHeaders),
+			Triple(HttpStatusCode.BadGateway, "<html/>", htmlHeaders),
+			Triple(HttpStatusCode.OK, "<html/>", htmlHeaders),
+			Triple(HttpStatusCode.OK, "<html/>", jsonHeaders),
+		).forEach { (status, body, headers) ->
+			withClue("$status with $body") {
+				val api = WebAuthApi(
+					mockApiClient(expectSuccess = false) { respond(body, status, headers) },
+					WebAuthState(),
+				)
+
+				api.loginOptions().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+			}
+		}
+	}
+
+	test("reports the providers of a server that cannot be reached, or never answers, as an error") {
+		val unreachable = WebAuthApi(
 			mockApiClient(expectSuccess = false) { throw RuntimeException("connection refused") },
 			WebAuthState(),
 		)
-
-		api.loginOptions() shouldBe emptyList()
-	}
-
-	test("reports no providers when the body cannot be read") {
-		val api = WebAuthApi(
-			mockApiClient(expectSuccess = false) { respond(content = "<html/>", headers = jsonHeaders) },
+		val silent = WebAuthApi(
+			mockApiClient(expectSuccess = false) { awaitCancellation() },
 			WebAuthState(),
+			requestTimeout = 5.milliseconds,
 		)
 
-		api.loginOptions() shouldBe emptyList()
+		unreachable.loginOptions().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		silent.loginOptions().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
 	}
 
 	test("exchanges a hand-off code and its verifier for a session") {

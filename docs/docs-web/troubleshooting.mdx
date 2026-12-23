@@ -22,6 +22,11 @@ only once the server has answered; after three requests without a usable answer 
 instead. **Try again** asks the server anew, without losing a sign-in you were in the middle of, as long
 as you do so at once: the code you returned from the identity provider with is valid for 30 seconds.
 
+The sign-in screen likewise says that the sign-in methods could not be loaded, and offers
+**Try again**, when the server stops answering before it has listed them, or refuses because too many
+requests came from your network address. When it says that the server has no interactive sign-in method
+configured, the server has answered, and only its operator can change that.
+
 If trying again does not help, the server is down, the address the app uses is wrong, or CORS is
 blocking the request, as [listed below](#remote-signing-failed--remote-validation-failed).
 
