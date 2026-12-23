@@ -83,12 +83,12 @@ fun TrustedCertificateList(certificates: List<TrustedCertificate>) {
 /**
  * Reusable editor section for staging additions and removals of directly trusted certificates within a scope.
  *
- * Displays the baseline [certificates] currently in the scope (minus any staged for removal), then the
- * staged [pendingAdditions], followed by an inline form for adding a certificate via a file picker or
- * manual path entry. Removing a baseline certificate or unstaging a pending one only changes the staged
- * set; nothing is written to the trust store until the host form is saved, so Cancel discards an
- * accidental removal. The component is agnostic of storage scope; callers wire it into the Settings
- * dialog for the global scope or the profile editor for a profile scope.
+ * Displays the baseline [certificates] currently in the scope, then the staged [pendingAdditions],
+ * followed by an inline form for adding a certificate via a file picker or manual path entry. Removing
+ * a baseline certificate or unstaging a pending one only changes the staged set; nothing is written to
+ * the trust store until the host form is saved, so Cancel discards an accidental removal. The component
+ * is agnostic of storage scope; callers wire it into the Settings dialog for the global scope or the
+ * profile editor for a profile scope.
  *
  * Certificates staged for removal stay visible, marked "Removing" with an undo button, so the user
  * can review exactly which certificate they are about to remove before saving — mirroring how a
@@ -231,9 +231,9 @@ private fun TrustedCertificateRow(
 /**
  * Single row for a certificate staged for addition but not yet saved.
  *
- * Shows the source path and the chosen trust type with a "Pending" badge, and a remove button that
- * drops the staged addition. Parsed details (subject, expiry, fingerprint) are not shown because the
- * certificate is only parsed when the addition is applied to the store on save.
+ * Shows the certificate's subject, expiry and shortened fingerprint, which were parsed when it was
+ * staged, with the chosen trust type and a "Pending" badge, as [TrustedCertificateRow] shows a
+ * certificate already in the scope, and a remove button that drops the staged addition.
  *
  * @param pending The staged addition to display.
  * @param onRemove Callback invoked when the user drops this staged addition.

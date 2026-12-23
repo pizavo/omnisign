@@ -44,8 +44,8 @@ import cz.pizavo.omnisign.lumo.components.TriToggleState
  * @property disabledEncryptionAlgorithms Encryption algorithms disabled by this profile.
  * @property customTrustedLists Custom trusted list sources scoped to this profile.
  * @property trustedCertificates Certificates currently in this profile's app-managed trust scope
- *   (the baseline loaded when editing started). Display subtracts [pendingTrustedCertRemovals]
- *   and adds [pendingTrustedCertAdds] on top of this.
+ *   (the baseline loaded when editing started). The form lists them all, those in
+ *   [pendingTrustedCertRemovals] marked as being removed, and then [pendingTrustedCertAdds].
  * @property pendingTrustedCertAdds Certificates staged to be added to this profile's scope on save.
  * @property pendingTrustedCertRemovals Fingerprints of baseline certificates staged for removal on save.
  * @property trustedCertsAvailable Whether a trust store is bound. On the web it is the server's
