@@ -29,7 +29,7 @@
 	<string name="signing_cert_not_qualified_tooltip">The certificate does not carry QCStatements indicating eIDAS qualification.</string>
 	<string name="signing_no_tokens_detected">No tokens detected.</string>
 	<string name="signing_no_tokens_hint_smartcard">Insert a smart card to load its certificates, or use the import button to load a PKCS#12 file.</string>
-	<string name="signing_no_tokens_hint_library">If your PKCS#11 token isn't picked up automatically, add its library path under Global Settings → PKCS#11 Libraries.</string>
+	<string name="signing_no_tokens_hint_library">If your PKCS#11 token isn't picked up automatically, add its library path under Settings → Tokens → PKCS#11 Libraries.</string>
 	<string name="signing_no_server_certificates">The server offers no signing certificate.</string>
 	<string name="signing_no_server_certificates_hint">Ask the server administrator to add one.</string>
 	<string name="signing_show_diagnostic_info">Show diagnostic info</string>

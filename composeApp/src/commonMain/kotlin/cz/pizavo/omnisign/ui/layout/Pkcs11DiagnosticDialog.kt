@@ -22,8 +22,8 @@ import org.jetbrains.compose.resources.stringResource
  * Shown when the user clicks "Show diagnostic info" in the sign dialog's empty-state banner.
  * The content is intentionally read-only and explanatory — the goal is to bridge the gap
  * between "my token isn't showing up" and the concrete action the user can take (add the
- * path via Global Settings, drop the library into the drop directory, plug in the reader,
- * etc.) without forcing them to read source code or run a CLI command.
+ * path in Settings → Tokens → PKCS#11 Libraries, drop the library into the drop directory, plug in
+ * the reader, etc.) without forcing them to read source code or run a CLI command.
  *
  * Three sections, each can render an empty state:
  *
@@ -38,7 +38,7 @@ import org.jetbrains.compose.resources.stringResource
  * @param snapshot The current diagnostic snapshot to render.
  * @param onDismiss Called when the user dismisses the dialog.
  * @param onOpenPkcs11Settings Optional callback invoked when the user activates the
- *   inline "Global Settings → PKCS#11 Libraries" link in the candidate-libraries
+ *   inline "Settings → Tokens → PKCS#11 Libraries" link in the candidate-libraries
  *   empty-state hint.  When `null`, the phrase is rendered as plain text.
  * @param onOpenDropDirectory Optional callback invoked when the user activates the
  *   inline "the drop directory" link in the candidate-libraries empty-state hint
@@ -195,7 +195,7 @@ private fun EmptySectionText(text: String) {
  * Two phrases can independently be rendered as clickable links depending on
  * which callbacks are wired:
  *
- * - "Global Settings → PKCS#11 Libraries" — driven by [onOpenPkcs11Settings],
+ * - "Settings → Tokens → PKCS#11 Libraries" — driven by [onOpenPkcs11Settings],
  *   typically used to open the settings dialog at the PKCS#11 Libraries
  *   category.
  * - "the drop directory" — driven by [onOpenDropDirectory], typically used to

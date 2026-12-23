@@ -26,8 +26,8 @@ import org.jetbrains.compose.resources.stringResource
  * The trust store is the source of truth. The panel shows the global scope and, when a profile is
  * active, the active profile scope in separate labeled sections — for viewing only. A hint above
  * them says where the certificates are changed: on the desktop where each scope's configuration
- * lives, the global scope in Settings → Trusted Certificates and a profile scope in the profile
- * editor, and on the web, whose [read-only][TrustedCertsPanelState.readOnly] store lists the
+ * lives, the global scope in Settings → Validation → Trusted Certificates and a profile scope in the
+ * profile editor, and on the web, whose [read-only][TrustedCertsPanelState.readOnly] store lists the
  * server's certificates, by the server's operator.
  *
  * Where no trust store is bound, the panel shows an explanatory message instead.

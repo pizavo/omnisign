@@ -16,9 +16,9 @@ import kotlinx.coroutines.withContext
  * Reports whether scheduled renewal needs the user's attention, so the toolbar can mark the settings
  * entry without the user having to open it.
  *
- * The same status is already shown in Settings > Scheduler, but only to someone who goes looking. A
- * scheduler that has been failing for weeks is exactly the case nobody thinks to check, so the one
- * bit that says "go and look" is surfaced where it is visible by default.
+ * The same status is already shown in Settings → Archiving → Scheduler, but only to someone who goes
+ * looking. A scheduler that has been failing for weeks is exactly the case nobody thinks to check, so
+ * the one bit that says "go and look" is surfaced where it is visible by default.
  *
  * Reading the record here rather than through [SettingsViewModel] keeps startup cheap: that view
  * model's `load()` also queries the OS scheduler, which spawns a process.

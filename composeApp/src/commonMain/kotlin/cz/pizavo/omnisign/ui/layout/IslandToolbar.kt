@@ -67,7 +67,8 @@ private val CompactButtonPadding = PaddingValues(2.dp)
  *   on desktop) hides the button entirely; the web target supplies it only when the server has auth
  *   enabled, so the button's presence and the sign-out action are one and the same signal.
  * @param renewalNeedsAttention Whether scheduled renewal is failing, which marks the settings button
- *   with a badge. The detail lives in Settings > Scheduler; this only says that it is worth opening.
+ *   with a badge. The detail lives in Settings → Archiving → Scheduler; this only says that it is
+ *   worth opening.
  * @param modifier Optional [Modifier] applied to the toolbar root.
  */
 @Composable

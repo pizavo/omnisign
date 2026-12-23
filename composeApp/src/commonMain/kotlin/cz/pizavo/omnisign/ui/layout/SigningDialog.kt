@@ -1032,7 +1032,7 @@ private fun TokenWarningRow(message: LocalizableText) {
  * yet.  This banner makes the next steps explicit:
  *  1. Insert a smart card (auto-refresh picks it up via PC/SC).
  *  2. Use the import button below to load a PKCS#12 file directly.
- *  3. Add the middleware path under Global Settings → PKCS#11 Libraries when the OS
+ *  3. Add the middleware path under Settings → Tokens → PKCS#11 Libraries when the OS
  *     doesn't advertise it (e.g. SafeNet Authentication Client on Windows registers
  *     CSP / minidriver entries but doesn't expose a `Pkcs11Lib` value in the Calais
  *     registry, so PC/SC enumeration alone cannot find it).
