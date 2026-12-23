@@ -194,6 +194,15 @@ list whose content could not be read as a trusted list, too, for instance becaus
 serves another XML document. The validation goes on without such a list, so a signature whose trust
 rests on it can come out `INDETERMINATE`.
 
+### Trust tier
+
+A `Trust tier:` line says that the signing certificate is qualified under eIDAS: `Qualified` when its
+private key is held on a Qualified Signature/Seal Creation Device (QSCD), `Recognized` when that could
+not be confirmed. The line under the report's header gives the highest tier among the signatures of a
+`VALID` document. Neither line is printed for a certificate that is not qualified. The JSON output
+gives the tiers as `QUALIFIED_QSCD`, `QUALIFIED` and `NOT_QUALIFIED`, in each signature's `trustTier`,
+and in `overallTrustTier`, which is `null` when no signature is qualified.
+
 ### EU LOTL membership
 
 A signature or timestamp whose trust anchor is on the **EU List of Trusted Lists** (the LOTL, or a

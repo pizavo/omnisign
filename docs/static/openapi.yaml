@@ -1721,6 +1721,11 @@ components:
 
     SignatureTrustTier:
       type: string
+      description: >
+        What the signing certificate is under eIDAS: `QUALIFIED_QSCD`, a qualified certificate whose
+        private key is held on a qualified signature or seal creation device, which the apps show as
+        "Qualified"; `QUALIFIED`, a qualified certificate for which that could not be confirmed, which
+        they show as "Recognized"; `NOT_QUALIFIED` for any other.
       enum: [QUALIFIED_QSCD, QUALIFIED, NOT_QUALIFIED]
 
     SignatureValidationResult:
