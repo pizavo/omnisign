@@ -24,6 +24,10 @@ FROM nginxinc/nginx-unprivileged:alpine
 # image's nginx.conf includes inside its http block.
 COPY composeApp/nginx.conf /etc/nginx/conf.d/default.conf
 
+# The security headers the server block includes: no framing by other sites, no guessing of
+# media types.
+COPY composeApp/nginx-security-headers.conf /etc/nginx/security-headers.conf
+
 # The pre-built Wasm distribution: index.html, composeApp.js, hashed *.wasm,
 # composeResources/, mupdf-shim.js, styles.css, omnisign-logo.png.
 COPY composeApp/build/dist/wasmJs/productionExecutable/ /usr/share/nginx/html/

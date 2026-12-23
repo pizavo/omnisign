@@ -76,6 +76,33 @@ A web server may answer an address the bundle has no file for with `index.html`,
   reaches the web server only when the reverse proxy in front of it does not pass the prefix through.
   A 404 shows that at once, while a page with a 200 looks like an answer from the server.
 
+### Security headers
+
+Send these headers with every response. The image does, from `composeApp/nginx-security-headers.conf`:
+
+```text
+X-Frame-Options: DENY
+Content-Security-Policy: frame-ancestors 'none'; base-uri 'self'; object-src 'none'
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+```
+
+The first two keep other sites from showing the app in a frame, where they could lay decoys over its
+buttons and have a user sign unawares. A page cannot forbid that by itself, so it is up to the web
+server.
+
+With `nosniff`, a browser runs a script only when it comes with a JavaScript media type. Check that your
+web server sends `.js` files as `text/javascript` or `application/javascript`, and `.css` files as
+`text/css`.
+
+To show the app in a frame of a site of yours, name that site after `frame-ancestors` in place of
+`'none'`, and leave `X-Frame-Options` out, since it cannot name a site. For the image, make the change
+in a copy of `composeApp/nginx-security-headers.conf` and mount the copy over
+`/etc/nginx/security-headers.conf`.
+
+If you extend the policy, a `script-src` has to allow at least `'self'`, `'wasm-unsafe-eval'` and the
+hash of the inline script in `index.html`, and a `connect-src` the origin of the API.
+
 ## Connecting to a server
 
 The bundle is static, so the API it talks to is chosen at **deploy time**, not compiled in. On startup
