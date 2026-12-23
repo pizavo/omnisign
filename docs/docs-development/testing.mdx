@@ -45,7 +45,7 @@ Chromium-based browser, such as Brave or Edge, set `CHROME_BIN` to its executabl
 | Source set | What it covers |
 | --- | --- |
 | `shared/src/wasmJsTest` | The `Remote*` classes, `ServerErrorMapping`, `WebAuthApi`, `signInApi`, the `AuthRefreshPlugin`, the auth and session state holders, and the web Koin graph |
-| `composeApp/src/webTest` | The browser `actual` implementations — PKCE generation, OAuth callback navigation, and the `localStorage`-backed profile and preference stores |
+| `composeApp/src/webTest` | The boot of the app — the runtime configuration, the wait for the server, the session gate, PKCE generation and OAuth callback navigation — and the browser `actual` implementations: the MuPDF page renderer, downloads, opening links, and the `localStorage`-backed profile and preference stores |
 
 :::warning[The two modules use different directory names]
 `shared` keeps its browser code in `wasmJsMain`/`wasmJsTest`, `composeApp` in `webMain`/`webTest`.

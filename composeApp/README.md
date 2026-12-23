@@ -17,7 +17,7 @@ its HTTP API behind an OIDC sign-in.
 | Validate signed PDFs (PAdES B–LTA)               |       ✅       | via server ¹  |
 | Extend signatures (timestamp / archival)         |       ✅       | via server ¹  |
 | Export validation report (TXT/JSON/XML)          |       ✅       |       ✅        |
-| Automatic renewal job offers after LTA signing   |       ✅       |       —        |
+| Renewal job offer after signing or extending     |       ✅       |       —        |
 | Configuration profiles                           |   ✅ (CRUD)    | select only ² |
 | Global settings (algorithms, services, tokens)   |       ✅       | read-only ²   |
 | Trusted certificate management                   |       ✅       | read-only ²   |
@@ -81,8 +81,8 @@ A local development server starts and opens the app in the default browser.
 The web target is a *client* of the OmniSign server, so it needs one to talk to. Point the build at
 a running server with the `OMNISIGN_SERVER_URL` environment variable, which is baked into
 `BuildConfig.SERVER_URL`; leaving it unset means "same origin", which is correct when the server
-hosts both the bundle and the `/api/v1` routes. Without a reachable server the app still opens and
-renders PDFs, but `CapabilitiesViewModel` hides every server-backed operation.
+hosts both the bundle and the `/api/v1` routes. Without a reachable server the app does not open: it
+shows a **Server unavailable** page with a **Try again** button.
 
 ### Web (Wasm) — production build
 

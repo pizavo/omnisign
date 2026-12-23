@@ -215,7 +215,7 @@ See the [Server README](server/README.md) for configuration, authentication, and
 A local development server starts and opens the app in the default browser. The web target is a
 *client* of the OmniSign server, so point it at a running one with the `OMNISIGN_SERVER_URL`
 environment variable at build time (unset means "same origin"). Without a reachable server the app
-still opens and renders PDFs, but every server-backed operation stays hidden.
+does not open: it shows a **Server unavailable** page with a **Try again** button.
 
 ### Testing
 

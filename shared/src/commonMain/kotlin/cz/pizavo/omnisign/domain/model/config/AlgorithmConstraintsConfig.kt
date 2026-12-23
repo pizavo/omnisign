@@ -35,9 +35,11 @@ import kotlinx.serialization.Serializable
  * **Policy update date**
  *
  * [policyUpdateDate] is managed automatically — stamped with the current date whenever
- * any constraint is changed via [stampedToday].  When null the DSS built-in default
+ * any constraint is changed via [stampedToday]. When null, the date of the layer below applies.
+ * When no layer has one, validation keeps the validation policy's own date, and the pre-signing
+ * check uses the DSS built-in default
  * ([cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker.DEFAULT_UPDATE_DATE],
- * `2026-02-01` in DSS 6.5.1) is used.
+ * `2026-02-01` in DSS 6.5.1).
  *
  * **Dates**
  *
@@ -53,7 +55,8 @@ import kotlinx.serialization.Serializable
  *   [policyUpdateDate].  Null means inherit from the layer below, and in the bottom layer the
  *   validation policy's own level.
  * @property policyUpdateDate ISO-8601 date string stamped automatically on every change.
- *   Null defers to the DSS built-in default.
+ *   Null means inherit from the layer below, and in the bottom layer the default described under
+ *   "Policy update date".
  * @property expirationDateOverrides Per-algorithm expiration date overrides, from a key to an
  *   ISO-8601 date. The key is an algorithm name, or `NAME:SIZE` for one key-size entry of an
  *   algorithm the validation policy dates by key size, such as `RSA:1900`. A bare name of such an

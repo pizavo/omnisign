@@ -14,14 +14,14 @@ flowchart TB
 
   subgraph CORE["APPLICATION CORE - shared/commonMain (pure Kotlin: no DSS, no platform I/O)"]
     direction TB
-    UC["Use Cases (16 in commonMain)<br/>SignDocument, ValidateDocument, ExtendDocument,<br/>ListCertificates, ManageTrustedLists, ..."]
+    UC["Use Cases<br/>SignDocument, ValidateDocument, ExtendDocument,<br/>ListCertificates, ManageTrustedLists, ..."]
     PORTS["PORTS (interfaces)<br/>SigningRepository, ValidationRepository, ArchivingRepository,<br/>ConfigRepository, TrustStore, CapabilitiesRepository, ServerCreditsRepository,<br/>TokenService, CredentialStore, SchedulerPort, ConfigSerializer,<br/>ConfigArchivePort, PasswordCallback, ..."]
     DOMAIN["Domain model / Entities<br/>config, parameters, results, validation, signature,<br/>trust, sealed OperationError, Sensitive credential wrapper"]
     UC -->|owns and depends on| PORTS
     UC -->|operates on| DOMAIN
   end
 
-  JVMUC["JVM-only use cases - shared/jvmMain<br/>ConfigArchiveUseCase, RenewBatchUseCase, MigrateTrustedCertificatesUseCase<br/>(need DSS or the filesystem directly; wired in jvmRepositoryModule, not appModule)"]
+  JVMUC["JVM-only use cases - shared/jvmMain<br/>ConfigArchiveUseCase, RenewBatchUseCase,<br/>MigrateTrustedCertificatesUseCase, MigrateTsaCredentialKeysUseCase<br/>(need DSS, the filesystem or the credential store; wired in jvmRepositoryModule, not appModule)"]
 
   subgraph SECONDARY["DRIVEN / SECONDARY ADAPTERS - shared/jvmMain (DSS), shared/wasmJsMain (HTTP), and the per-module PasswordCallback"]
     direction LR
