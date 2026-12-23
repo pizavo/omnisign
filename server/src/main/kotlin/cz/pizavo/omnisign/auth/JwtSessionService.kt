@@ -133,7 +133,8 @@ class JwtSessionService(
          *
          * Preserved verbatim across `/auth/refresh` cycles so the refresh route can bound
          * the overall session lifetime via [SessionConfig.maxSessionSeconds]. Defined in
-         * OpenID Connect Core 1.0 §2 and JWT RFC 7519 §5.
+         * OpenID Connect Core 1.0 §2 and listed in the IANA JSON Web Token Claims registry, which
+         * RFC 7519 §10.1 created; RFC 7519 itself defines no such claim.
          */
         const val CLAIM_AUTH_TIME = "auth_time"
 

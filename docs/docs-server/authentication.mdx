@@ -30,7 +30,7 @@ auth:
     issuer: omnisign
     audience: omnisign-api
     tokenExpirySeconds: 300          # default: 5 min; raise only for clients that cannot refresh
-    refreshTokenLifetimeSeconds: 2592000   # default: 30 days
+    refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
     maxSessionSeconds: 28800         # default: 8 h from the original SSO login
   providers:
     - type: oidc
@@ -203,13 +203,22 @@ completes the login as for any other provider. A user who hides their address si
    (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
    UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
-   `POST /auth/refresh`, bounded by `maxSessionSeconds`). A plain callback returns both as JSON.
+   `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
+   the sign-in. A plain callback returns both as JSON.
    The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
    `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
+   A used refresh token that comes back is refused with `401 INVALID_REFRESH_TOKEN`. When that
+   happens more than ten seconds after its use, the token may have been stolen, so OmniSign also
+   removes every refresh token of that login and logs a warning naming the user and the provider,
+   and the user signs in again. Only a browser whose refresh cookie still holds the newest token of
+   the same login keeps its session, since its tabs share the cookie but each has its own copy of
+   the token. The same warning appears when the answer with a new token got lost and the client
+   later sends the used one again. `POST /auth/logout` removes every refresh token of the login, too.
 5. A browser app that passed `?returnTo=…&handoffChallenge=…` to `/auth/redirect/{provider}` instead
    gets a `302` back to `returnTo` carrying a single-use, PKCE-bound hand-off code valid for
    **30 seconds**, which it trades for tokens at `POST /auth/exchange`. `returnTo` must appear
-   verbatim in `auth.allowedRedirectUris` or the login is refused with `400 REDIRECT_URI_NOT_ALLOWED`.
+   verbatim in `auth.allowedRedirectUris`; otherwise `/auth/redirect/{provider}` refuses the login
+   with `400 REDIRECT_URI_NOT_ALLOWED` before the user is sent to the IdP.
 6. When the login fails, because the user cancels it at the IdP or a check above refuses it, such an
    app gets the browser back too: a `302` to the same `returnTo`, under the same rule, with
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
@@ -219,6 +228,9 @@ completes the login as for any other provider. A user who hides their address si
    `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.
+
+All these answers, errors included, carry `Cache-Control: no-store`, so neither a browser nor a proxy
+keeps a copy of a token or a hand-off code.
 
 Set **`OMNISIGN_EXTERNAL_URL`** to your public base URL so the OAuth2 redirect URIs are built
 correctly behind a proxy. The redirect URI you register at the IdP is

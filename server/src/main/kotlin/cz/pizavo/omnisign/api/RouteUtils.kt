@@ -1,5 +1,8 @@
 package cz.pizavo.omnisign.api
 
+import arrow.core.Either
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.api.exception.FileTooLargeException
 import cz.pizavo.omnisign.api.exception.FormFieldsTooLargeException
 import cz.pizavo.omnisign.api.exception.MalformedMultipartException
@@ -187,6 +190,36 @@ suspend fun RoutingCall.requireNoQueryProfile(): Boolean {
  */
 fun extractTextField(parts: List<Any>, name: String): String? =
 	parts.filterIsInstance<FormFieldData>().firstOrNull { it.name == name }?.value
+
+/**
+ * Read a multipart field that names one of [entries], as [parseEnumSetField] reads a list of them:
+ * the value is trimmed and matched case-insensitively by enum name.
+ *
+ * A missing or blank field names nothing, so the caller's default applies. An unknown name is an
+ * error to answer with `400 BadRequest`, and never counts as missing: the default could be a lower
+ * signature level or another hash algorithm than the caller meant to ask for.
+ *
+ * @param parts Collected multipart parts from [receiveParts].
+ * @param fieldName Form field name to read.
+ * @param entries Allowed enum values, typically `MyEnum.entries`.
+ * @param errorCode [ApiError.error] code to use for an unknown name.
+ * @return The named entry, `null` when the field names nothing, or the error to answer with.
+ */
+fun <E : Enum<E>> parseEnumField(
+	parts: List<Any>,
+	fieldName: String,
+	entries: List<E>,
+	errorCode: String,
+): Either<ApiError, E?> {
+	val name = extractTextField(parts, fieldName)?.trim().orEmpty()
+	if (name.isEmpty()) return null.right()
+	return entries.firstOrNull { it.name.equals(name, ignoreCase = true) }?.right()
+		?: ApiError(
+			error = errorCode,
+			message = "Unknown value for field '$fieldName': $name. " +
+				"Valid values: ${entries.joinToString { it.name }}.",
+		).left()
+}
 
 /**
  * The most unknown values that [parseEnumSetField] names in its error.

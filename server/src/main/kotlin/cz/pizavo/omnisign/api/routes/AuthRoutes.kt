@@ -10,9 +10,14 @@ import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import cz.pizavo.omnisign.auth.*
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.plugins.NoStore
+import cz.pizavo.omnisign.plugins.loginReturnFilter
+import cz.pizavo.omnisign.plugins.refuseReturnTo
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
+import io.ktor.server.application.install
 import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -42,7 +47,9 @@ private val logger = KotlinLogging.logger {}
  *
  *   A browser app additionally passes `?returnTo=…&handoffChallenge=…` here to ask for the
  *   hand-off described below; [cz.pizavo.omnisign.plugins.configureAuthentication] parks them
- *   against this flow's `state`.
+ *   against this flow's `state`. A `returnTo` that `auth.allowedRedirectUris` does not list is
+ *   refused here already, with the callback's `400 REDIRECT_URI_NOT_ALLOWED` (see
+ *   [loginReturnFilter]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
  *   Ktor answers `401` before this handler runs, without exchanging the code, when the `state`
@@ -77,10 +84,10 @@ private val logger = KotlinLogging.logger {}
  *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
  *   nobody knows whose login it is.
  *
- *   The OIDC callback sits inside the **same** `authenticate("oidc-{provider}") { }` block as
- *   its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than stylistic:
- *   Ktor runs the OAuth token exchange only for routes enclosed by that block, so a callback
- *   mounted outside it would always observe a `null`
+ *   The OIDC callback sits inside an `authenticate("oidc-{provider}") { }` block of the same
+ *   provider as its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than
+ *   stylistic: Ktor runs the OAuth token exchange only for routes enclosed by such a block, so a
+ *   callback mounted outside it would always observe a `null`
  *   [OAuthAccessTokenResponse.OAuth2][io.ktor.server.auth.OAuthAccessTokenResponse.OAuth2]
  *   principal and reject every login with `401 OAUTH_FAILED`.
  *
@@ -94,15 +101,22 @@ private val logger = KotlinLogging.logger {}
  * - `GET /auth/session` — returns [SessionResponse] for the caller identified by a valid
  *   JWT Bearer token, or `401 Unauthorized` when no valid token is present.
  *
- * - `POST /auth/refresh` — atomically consumes the refresh token (single-use rotation) and
- *   mints a fresh access-token + refresh-token pair preserving the original `auth_time`. The
+ * - `POST /auth/refresh` — atomically exchanges the refresh token for its successor (single-use
+ *   rotation) and mints a fresh access token, preserving the original `auth_time`. The
  *   token is taken from a [RefreshTokenRequest] body when present, otherwise from the
  *   [REFRESH_TOKEN_COOKIE] cookie: an API client has only the body, and a browser app that
  *   has just been reloaded has only the cookie, since its in-memory copy died with the page.
- *   Rejects with `401 SESSION_EXPIRED` when the total session age exceeds
- *   [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds], `401 INVALID_REFRESH_TOKEN`
- *   when the token is unknown / expired / already-consumed, `400 MISSING_REFRESH_TOKEN` when
- *   neither channel carries one, `503 AUTH_NOT_CONFIGURED` when authentication is off.
+ *   A used token that comes back ends its whole login, with the exceptions
+ *   [RefreshTokenStore.rotate] describes; the answer is the same either way. It leaves the cookie
+ *   alone: another tab may have refreshed in the same moment, and the browser would then drop the
+ *   cookie that tab has just been given. After a login that is over, the browser therefore keeps a
+ *   cookie that opens nothing, until the next sign-in replaces it or the browser is closed.
+ *   Rejects with `401 INVALID_REFRESH_TOKEN` when the token is unknown / expired /
+ *   already used, which includes every token of a session older than
+ *   [SessionConfig.maxSessionSeconds], `401 SESSION_EXPIRED` when such a session's token was
+ *   issued to outlive it (see [respondWithTokens]), which also clears the cookie if the token came
+ *   from it, `400 MISSING_REFRESH_TOKEN` when neither channel carries one, `503 AUTH_NOT_CONFIGURED`
+ *   when authentication is off.
  *
  * `POST /auth/logout` is mounted by [logoutRoute] instead, so that the routing can count it against
  * another rate-limit zone.
@@ -116,6 +130,8 @@ private val logger = KotlinLogging.logger {}
  * no JWT secret and can issue no session, so no provider's redirect or callback is mounted, and
  * `/auth/login`, `/auth/refresh` and `/auth/exchange` answer `503 AUTH_NOT_CONFIGURED` before
  * reading the request, which leaves a refresh token or hand-off code sent to them unspent.
+ *
+ * Every answer of these routes, errors included, is sent with `Cache-Control: no-store` (see [NoStore]).
  *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none.
@@ -132,6 +148,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
     val handoffCodeStore by inject<HandoffCodeStore>()
 
     route("/auth") {
+        install(NoStore)
+
         get("/login") {
             if (config == null || !config.enabled || config.providers.isEmpty()) {
                 call.respond(
@@ -158,166 +176,159 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
         config?.takeIf { it.enabled }?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
             val oidcAuthName = "${JwtSessionService.AUTH_NAME_OIDC_PREFIX}${provider.name}"
 
-            authenticate(oidcAuthName) {
-                get("/redirect/${provider.name}") {
-                }
+            route("/redirect/${provider.name}") {
+                install(loginReturnFilter(config.allowedRedirectUris))
+                authenticate(oidcAuthName) { get { } }
+            }
 
-                get("/callback/${provider.name}") {
-                    val loginRequest = call.takeLoginRequest(loginRequestStore)
-                    val oauthPrincipal = call.principal<OAuthAccessTokenResponse.OAuth2>()
-                    if (oauthPrincipal == null) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.OAUTH_FAILED,
-                            "OAuth2 authorization failed for provider '${provider.name}'",
-                        )
-                        return@get
-                    }
-
-                    val shouldVerifyIdToken =
-                        provider.verifyIdToken && provider.preset?.requiresManualUrls != true
-                    val verifiedIdToken: VerifiedIdToken? = if (shouldVerifyIdToken) {
-                        val idTokenString = oauthPrincipal.extraParameters["id_token"]
-                        if (idTokenString.isNullOrBlank()) {
+            route("/callback/${provider.name}") {
+                install(loginReturnFilter(config.allowedRedirectUris))
+                authenticate(oidcAuthName) {
+                    get {
+                        val loginRequest = call.takeLoginRequest(loginRequestStore)
+                        val oauthPrincipal = call.principal<OAuthAccessTokenResponse.OAuth2>()
+                        if (oauthPrincipal == null) {
                             call.refuseLogin(
                                 loginRequest,
                                 config,
                                 HttpStatusCode.Unauthorized,
-                                LoginRefusal.ID_TOKEN_MISSING,
-                                "Provider '${provider.name}' did not return an id_token. " +
-                                    "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
-                                    "set verifyIdToken: false in server.yml for non-OIDC providers.",
+                                LoginRefusal.OAUTH_FAILED,
+                                "OAuth2 authorization failed for provider '${provider.name}'",
                             )
                             return@get
                         }
-                        try {
-                            idTokenVerifier.verify(provider, idTokenString)
-                        } catch (e: IdTokenVerificationException) {
-                            logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
+
+                        val shouldVerifyIdToken =
+                            provider.verifyIdToken && provider.preset?.requiresManualUrls != true
+                        val verifiedIdToken: VerifiedIdToken? = if (shouldVerifyIdToken) {
+                            val idTokenString = oauthPrincipal.extraParameters["id_token"]
+                            if (idTokenString.isNullOrBlank()) {
+                                call.refuseLogin(
+                                    loginRequest,
+                                    config,
+                                    HttpStatusCode.Unauthorized,
+                                    LoginRefusal.ID_TOKEN_MISSING,
+                                    "Provider '${provider.name}' did not return an id_token. " +
+                                        "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
+                                        "set verifyIdToken: false in server.yml for non-OIDC providers.",
+                                )
+                                return@get
+                            }
+                            try {
+                                idTokenVerifier.verify(provider, idTokenString)
+                            } catch (e: IdTokenVerificationException) {
+                                logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
+                                call.refuseLogin(
+                                    loginRequest,
+                                    config,
+                                    HttpStatusCode.Unauthorized,
+                                    LoginRefusal.ID_TOKEN_INVALID,
+                                    "id_token from provider '${provider.name}' failed verification: ${e.message}",
+                                )
+                                return@get
+                            }
+                        } else {
+                            null
+                        }
+
+                        val result = resolvePrincipalFromOidc(
+                            provider = provider,
+                            oauthToken = oauthPrincipal,
+                            verifiedIdToken = verifiedIdToken,
+                            discoveryService = discoveryService,
+                            userInfoService = userInfoService,
+                        )
+
+                        if (result == null) {
                             call.refuseLogin(
                                 loginRequest,
                                 config,
                                 HttpStatusCode.Unauthorized,
-                                LoginRefusal.ID_TOKEN_INVALID,
-                                "id_token from provider '${provider.name}' failed verification: ${e.message}",
+                                LoginRefusal.USERINFO_FAILED,
+                                "Could not resolve user identity from provider '${provider.name}'",
                             )
                             return@get
                         }
-                    } else {
-                        null
-                    }
 
-                    val result = resolvePrincipalFromOidc(
-                        provider = provider,
-                        oauthToken = oauthPrincipal,
-                        verifiedIdToken = verifiedIdToken,
-                        discoveryService = discoveryService,
-                        userInfoService = userInfoService,
-                    )
-
-                    if (result == null) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.USERINFO_FAILED,
-                            "Could not resolve user identity from provider '${provider.name}'",
-                        )
-                        return@get
-                    }
-
-                    if (verifiedIdToken != null && verifiedIdToken.subject != result.principal.userId) {
-                        logger.warn {
-                            "id_token sub ('${verifiedIdToken.subject}') does not match UserInfo sub " +
-                                "('${result.principal.userId}') for provider '${provider.name}' — possible " +
-                                "UserInfo substitution or IdP misconfiguration"
+                        if (verifiedIdToken != null && verifiedIdToken.subject != result.principal.userId) {
+                            logger.warn {
+                                "id_token sub ('${verifiedIdToken.subject}') does not match UserInfo sub " +
+                                    "('${result.principal.userId}') for provider '${provider.name}' — possible " +
+                                    "UserInfo substitution or IdP misconfiguration"
+                            }
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Unauthorized,
+                                LoginRefusal.ID_TOKEN_SUB_MISMATCH,
+                                "id_token subject does not match UserInfo subject; " +
+                                    "rejecting the login to avoid trusting a substituted identity.",
+                            )
+                            return@get
                         }
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.ID_TOKEN_SUB_MISMATCH,
-                            "id_token subject does not match UserInfo subject; " +
-                                "rejecting the login to avoid trusting a substituted identity.",
-                        )
-                        return@get
-                    }
 
-                    val identity = result.withIdToken(verifiedIdToken)
+                        val identity = result.withIdToken(verifiedIdToken)
 
-                    if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.DOMAIN_NOT_ALLOWED,
-                            "Your account domain is not permitted to access this server.",
-                        )
-                        return@get
-                    }
-
-                    if (!isEmailVerificationAccepted(
-                            identity.emailVerified,
-                            provider.allowedEmailDomains,
-                            provider.assumeEmailVerified,
-                        )
-                    ) {
-                        logger.warn { unverifiedEmailHint(provider, identity.emailVerified) }
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.EMAIL_NOT_VERIFIED,
-                            "Your identity provider has not verified your email address, which this server requires.",
-                        )
-                        return@get
-                    }
-
-                    if (!areRequiredClaimsSatisfied(identity.claims, provider.requiredClaims)) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.CLAIMS_NOT_SATISFIED,
-                            "Your account does not satisfy the required claim constraints for this server.",
-                        )
-                        return@get
-                    }
-
-                    if (loginRequest == null) {
-                        respondWithTokens(
-                            call, identity.principal, jwtService, refreshTokenStore,
-                            config.session, refreshCookie = false, secureCookies = secureCookies,
-                        )
-                        return@get
-                    }
-
-                    if (!isRedirectUriAllowed(loginRequest.returnTo, config.allowedRedirectUris)) {
-                        logger.warn {
-                            "Refused a login hand-off to '${loginRequest.returnTo}' — not listed in " +
-                                "auth.allowedRedirectUris. Either the front-end is configured with the " +
-                                "wrong URL, or someone is trying to have a hand-off code delivered to a " +
-                                "page they control."
+                        if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.DOMAIN_NOT_ALLOWED,
+                                "Your account domain is not permitted to access this server.",
+                            )
+                            return@get
                         }
-                        call.respond(
-                            HttpStatusCode.BadRequest,
-                            ApiError(
-                                error = "REDIRECT_URI_NOT_ALLOWED",
-                                message = "This server will not return a login to that address. Add it to " +
-                                    "auth.allowedRedirectUris in server.yml if it is your front-end.",
-                            ),
-                        )
-                        return@get
-                    }
 
-                    val handoffCode = handoffCodeStore.issue(
-                        principal = identity.principal,
-                        handoffChallenge = loginRequest.handoffChallenge,
-                        ttl = HANDOFF_CODE_TTL,
-                    )
-                    call.respondRedirect(appendHandoffCode(loginRequest.returnTo, handoffCode))
+                        if (!isEmailVerificationAccepted(
+                                identity.emailVerified,
+                                provider.allowedEmailDomains,
+                                provider.assumeEmailVerified,
+                            )
+                        ) {
+                            logger.warn { unverifiedEmailHint(provider, identity.emailVerified) }
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.EMAIL_NOT_VERIFIED,
+                                "Your identity provider has not verified your email address, " +
+                                    "which this server requires.",
+                            )
+                            return@get
+                        }
+
+                        if (!areRequiredClaimsSatisfied(identity.claims, provider.requiredClaims)) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.CLAIMS_NOT_SATISFIED,
+                                "Your account does not satisfy the required claim constraints for this server.",
+                            )
+                            return@get
+                        }
+
+                        if (loginRequest == null) {
+                            respondWithTokens(
+                                call, identity.principal, jwtService, refreshTokenStore,
+                                config.session, refreshCookie = false, secureCookies = secureCookies,
+                            )
+                            return@get
+                        }
+
+                        if (!isRedirectUriAllowed(loginRequest.returnTo, config.allowedRedirectUris)) {
+                            call.refuseReturnTo(loginRequest.returnTo)
+                            return@get
+                        }
+
+                        val handoffCode = handoffCodeStore.issue(
+                            principal = identity.principal,
+                            handoffChallenge = loginRequest.handoffChallenge,
+                            ttl = HANDOFF_CODE_TTL,
+                        )
+                        call.respondRedirect(appendHandoffCode(loginRequest.returnTo, handoffCode))
+                    }
                 }
             }
         }
@@ -358,7 +369,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             val bodyToken = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
                 ?.refreshToken?.takeIf { it.isNotBlank() }
-            val presentedToken = bodyToken ?: call.refreshCookie()
+            val cookieToken = call.refreshCookie()
+            val presentedToken = bodyToken ?: cookieToken
             if (presentedToken == null) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -371,11 +383,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val principal = refreshTokenStore.consume(presentedToken)
-            if (principal == null) {
-                if (bodyToken == null) {
-                    call.response.clearRefreshCookie(secureCookies)
-                }
+            val rotated = refreshTokenStore.rotate(presentedToken, cookieToken) { principal ->
+                config.session.refreshTokenTtl(principal).takeIf { it.isPositive() }
+            }
+            if (rotated == null) {
                 call.respond(
                     HttpStatusCode.Unauthorized,
                     ApiError(
@@ -386,9 +397,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
-            val sessionAge = Clock.System.now().epochSeconds - principal.authTime.epochSeconds
-            if (sessionAge > config.session.maxSessionSeconds) {
-                call.response.clearRefreshCookie(secureCookies)
+            if (rotated.successor == null) {
+                if (bodyToken == null) {
+                    call.response.clearRefreshCookie(secureCookies)
+                }
                 call.respond(
                     HttpStatusCode.Unauthorized,
                     ApiError(
@@ -402,8 +414,8 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
             }
 
             respondWithTokens(
-                call, principal, jwtService, refreshTokenStore, config.session,
-                refreshCookie = true, secureCookies = secureCookies,
+                call, rotated.principal, jwtService, refreshTokenStore, config.session,
+                refreshCookie = true, secureCookies = secureCookies, successor = rotated.successor,
             )
         }
 
@@ -457,17 +469,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  * Mount `POST /auth/logout`, which [authRoutes] leaves out so that the routing can count it against
  * the `api` rate-limit zone rather than `auth`.
  *
- * Accepts a [RefreshTokenRequest] body, deletes that token from the store, and clears the refresh
- * cookie. Idempotent — always returns `204 No Content`. Takes the token from the body, not the
- * cookie: the cookie is scoped to `/auth/refresh`, so the browser does not send it here. A client
- * still holding its refresh token — an API client, or a browser tab that has not been reloaded since
- * its last issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded
- * since its last refresh has lost the in-memory token and can only clear its own cookie; that
- * session's refresh-token row then lingers until it expires or
- * [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds] elapses. Closing that gap is a client
- * concern (refresh first, then log out with the fresh token), not a server one — widening the
- * cookie's path to reach `/auth/logout` would hand the credential to more endpoints than need it,
- * which is the opposite of what the scope is for.
+ * Accepts a [RefreshTokenRequest] body, deletes every refresh token of that token's login from the
+ * store, and clears the refresh cookie. The token may be one that has been used, such as the copy a
+ * browser tab holds after another tab has refreshed. Idempotent — always returns `204 No Content`.
+ * Takes the token from the body, not the cookie: the cookie is scoped to `/auth/refresh`, so the
+ * browser does not send it here. A client still holding its refresh token — an API client, or a
+ * browser tab that has not been reloaded since its last issue/refresh — revokes server-side and
+ * clears its cookie in one call. A browser reloaded since its last refresh has lost the in-memory
+ * token and can only clear its own cookie; that login's refresh tokens then linger until they
+ * expire. Closing that gap is a client concern (refresh first, then log out with the fresh token),
+ * not a server one — widening the cookie's path to reach `/auth/logout` would hand the credential
+ * to more endpoints than need it, which is the opposite of what the scope is for.
  *
  * No JWT is required, so that a client whose access token has expired can still end its session.
  * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
@@ -480,13 +492,17 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 fun Route.logoutRoute(secureCookies: Boolean = false) {
     val refreshTokenStore by inject<RefreshTokenStore>()
 
-    post("/auth/logout") {
-        val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-        if (request != null && request.refreshToken.isNotBlank()) {
-            refreshTokenStore.delete(request.refreshToken)
+    route("/auth/logout") {
+        install(NoStore)
+
+        post {
+            val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
+            if (request != null && request.refreshToken.isNotBlank()) {
+                refreshTokenStore.deleteLogin(request.refreshToken)
+            }
+            call.response.clearRefreshCookie(secureCookies)
+            call.respond(HttpStatusCode.NoContent)
         }
-        call.response.clearRefreshCookie(secureCookies)
-        call.respond(HttpStatusCode.NoContent)
     }
 }
 
@@ -625,16 +641,19 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
 }
 
 /**
- * Mint a fresh access + refresh token pair for [principal], set the refresh cookie when
- * [refreshCookie] asks for it, and write a [TokenResponse] JSON body to [call].
+ * Mint an access token for [principal], and the refresh token of a new login unless [successor]
+ * continues one, set the refresh cookie when [refreshCookie] asks for it, and write a
+ * [TokenResponse] JSON body to [call].
  *
- * The refresh token is persisted in [refreshTokenStore] with TTL
- * [cz.pizavo.omnisign.config.SessionConfig.refreshTokenLifetimeSeconds]; the access token
- * is a signed JWT with TTL [cz.pizavo.omnisign.config.SessionConfig.tokenExpirySeconds].
+ * The refresh token is persisted in [refreshTokenStore] for as long as [refreshTokenTtl] says,
+ * so it never outlives the session; the access token is a signed JWT with TTL
+ * [SessionConfig.tokenExpirySeconds]. A token issued before [SessionConfig.maxSessionSeconds]
+ * was lowered, or by a version that gave every token its full lifetime, may outlive its session,
+ * so `/auth/refresh` still checks the session's age itself.
  * Every route that starts or continues a session funnels through here — the login callbacks,
- * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal returned by
- * [RefreshTokenStore.consume], whose `authTime` is the original SSO authentication instant
- * (preserved across rotation).
+ * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal and the successor
+ * returned by [RefreshTokenStore.rotate], the principal's `authTime` being the original SSO
+ * authentication instant (preserved across rotation).
  *
  * Wherever a browser app may be the caller, the refresh token goes out through **both**
  * channels, and that is load-bearing rather than belt-and-braces. The two channels serve
@@ -647,12 +666,14 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  *   returning user resume a session instead of bouncing through the identity provider again.
  *
  * Because refresh rotates the token, the two copies would diverge the moment only one of them
- * were updated: a browser that refreshed from memory would leave a consumed token in its cookie
+ * were updated: a browser that refreshed from memory would leave a used token in its cookie
  * and get logged out on its next reload, for no reason it could see. Writing both on every
  * issue keeps them the same value for the client that refreshed. A browser's tabs share the one
  * cookie but each keeps its own copy in memory, so a tab that resumes from the cookie spends the
  * copy held by the tab that refreshed last. That tab's web client then refreshes once more without
- * a body, so this route reads the cookie (see `WebAuthApi.refresh` in the web client).
+ * a body, so this route reads the cookie (see `WebAuthApi.refresh` in the web client). Its first
+ * try, with the used token, leaves the login alone because the cookie sent along with it holds the
+ * valid successor (see [RefreshTokenStore.rotate]).
  *
  * The callback's JSON answer is the exception and carries the body alone. No browser app reads
  * it, since the app logs in through the hand-off, and a session cookie set on an address a
@@ -662,18 +683,21 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  *   and `/auth/refresh`, which the app calls with script, and `false` for the callback's JSON
  *   answer.
  * @param secureCookies Whether the refresh cookie carries `Secure` — see [setRefreshCookie].
+ * @param successor The refresh token to hand out, when `/auth/refresh` has rotated one, or `null`
+ *   to start a new login with a new one.
  */
 private suspend fun respondWithTokens(
     call: RoutingCall,
     principal: AuthenticatedPrincipal,
     jwtService: JwtSessionService,
     refreshTokenStore: RefreshTokenStore,
-    sessionConfig: cz.pizavo.omnisign.config.SessionConfig,
+    sessionConfig: SessionConfig,
     refreshCookie: Boolean,
     secureCookies: Boolean,
+    successor: RefreshToken? = null,
 ) {
     val jwt = jwtService.issue(principal)
-    val refresh = refreshTokenStore.issue(principal, sessionConfig.refreshTokenLifetimeSeconds.seconds)
+    val refresh = successor ?: refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
     if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(
@@ -689,6 +713,19 @@ private suspend fun respondWithTokens(
         ),
     )
 }
+
+/**
+ * How long a refresh token issued to [principal] now is valid: [SessionConfig.refreshTokenLifetimeSeconds],
+ * or what is left of [SessionConfig.maxSessionSeconds] since the SSO login when that is less.
+ *
+ * A token that outlived its session could never be redeemed, and would only keep the user's e-mail
+ * address and name in the store.
+ *
+ * @param principal The signed-in user, whose `authTime` starts the session.
+ * @return The time to live, which is negative when the session is over already.
+ */
+private fun SessionConfig.refreshTokenTtl(principal: AuthenticatedPrincipal): Duration =
+    minOf(refreshTokenLifetimeSeconds.seconds, principal.authTime + maxSessionSeconds.seconds - Clock.System.now())
 
 /**
  * Append the hand-off [code] to [returnTo] as a query parameter, preserving anything already

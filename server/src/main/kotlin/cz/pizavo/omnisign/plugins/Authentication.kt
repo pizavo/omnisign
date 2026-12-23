@@ -311,7 +311,8 @@ private fun ApplicationCall.spendLoginFlowCookie(state: String, providerName: St
  * omission visible: the login completes and the callback replies with token JSON instead of
  * redirecting, so a client that forgets the challenge lands on a page of JSON rather than
  * silently receiving an unbound hand-off code. There is no configuration under which half a
- * hand-off is a thing to honour.
+ * hand-off is a thing to honour. The `returnTo` is one of `auth.allowedRedirectUris`, since
+ * [loginReturnFilter] has refused any other before the login starts.
  *
  * Read whenever Ktor starts a login, which in practice is the redirect leg: the identity
  * provider's callback carries `code` and `state` and nothing this server sent it.
@@ -352,8 +353,8 @@ const val HANDOFF_CHALLENGE_PARAMETER: String = "handoffChallenge"
 
 /**
  * Upper bound on the `returnTo` a hand-off request may carry, matching the `login_requests`
- * `return_to` column. A legitimate value is one of the configured (short) redirect URIs;
- * anything longer cannot match the allowlist anyway, so it is dropped before storage.
+ * `return_to` column. The value is one of the configured (short) redirect URIs, so only an entry
+ * of `auth.allowedRedirectUris` longer than the column itself is dropped here.
  */
 private const val MAX_RETURN_TO_LENGTH = 2048
 

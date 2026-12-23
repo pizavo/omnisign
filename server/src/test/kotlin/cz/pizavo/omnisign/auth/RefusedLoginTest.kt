@@ -210,15 +210,29 @@ class RefusedLoginTest : FunSpec({
 		install(HttpCookies)
 	}
 
-	/** Start a login from [browser], to be returned to [returnTo] unless it is `null`, and return its `state`. */
+	/** Have the database hold the request to return the login with [state] to [returnTo]. */
+	suspend fun park(state: String, returnTo: String) {
+		val database = Database.connect("jdbc:sqlite:${sessionsDb.absolutePath}", driver = "org.sqlite.JDBC")
+		val logins = ExposedLoginRequestStore(database).apply { initSchema() }
+		logins.put(state, LoginRequest(returnTo, "challenge-value"), LOGIN_FLOW_TTL)
+	}
+
+	/**
+	 * Start a login from [browser], to be returned to [returnTo] unless it is `null`, and return its `state`.
+	 *
+	 * The server starts no login that is to return to a page its list lacks, so the request to return to one is put
+	 * into the database, where it stands when the page was taken off the list while the user signed in.
+	 */
 	suspend fun start(browser: HttpClient, returnTo: String?): String {
 		val redirect = browser.get("/auth/redirect/idp") {
-			returnTo?.let {
-				url.parameters.append("returnTo", it)
+			if (returnTo == app) {
+				url.parameters.append("returnTo", returnTo)
 				url.parameters.append("handoffChallenge", "challenge-value")
 			}
 		}
-		return Url(redirect.headers[HttpHeaders.Location].shouldNotBeNull()).parameters["state"].shouldNotBeNull()
+		val state = Url(redirect.headers[HttpHeaders.Location].shouldNotBeNull()).parameters["state"].shouldNotBeNull()
+		if (returnTo != null && returnTo != app) park(state, returnTo)
+		return state
 	}
 
 	/** Return to the callback from [browser] with [state] and [answer], what the identity provider adds to it. */
@@ -347,13 +361,7 @@ class RefusedLoginTest : FunSpec({
 			val other = browser().also { start(it, returnTo = null) }
 			val expired = agedOAuthState(stateSecret, LOGIN_FLOW_TTL + 1.seconds)
 			val forged = agedOAuthState("another-secret".repeat(5).sensitive(), 1.seconds)
-			val logins = ExposedLoginRequestStore(
-				Database.connect(
-					"jdbc:sqlite:${sessionsDb.absolutePath}",
-					driver = "org.sqlite.JDBC",
-				),
-			)
-			listOf(expired, forged).forEach { logins.put(it, LoginRequest(app, "challenge-value"), LOGIN_FLOW_TTL) }
+			listOf(expired, forged).forEach { park(it, returnTo = app) }
 
 			answers.forEach { answer ->
 				val callbacks = mapOf(

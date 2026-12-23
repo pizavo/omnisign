@@ -13,6 +13,7 @@ import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import java.io.File
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -24,6 +25,9 @@ import kotlin.time.Duration.Companion.seconds
  * empty databases, defeating the store's persistence semantics. An on-disk temp file is
  * shared across connections and gives the tests the same durability behavior as
  * production. The journal sidecar (`<file>-journal`) is cleaned up alongside.
+ *
+ * [RefreshTokenReuseTest] covers what the store does with a token that comes back after its use,
+ * and [RefreshTokenUpgradeTest] what it does with the table of an earlier version.
  */
 class ExposedRefreshTokenStoreTest : FunSpec({
 
@@ -68,42 +72,45 @@ class ExposedRefreshTokenStoreTest : FunSpec({
         }
     }
 
-    test("consume returns the bound principal and atomically deletes the row") {
+    test("rotate returns the bound principal and a new token, once") {
         withStore { store ->
             val issued = store.issue(samplePrincipal, 1.days)
 
-            val firstConsume = store.consume(issued.token)
-            firstConsume.shouldNotBeNull()
-            firstConsume.userId shouldBe samplePrincipal.userId
-            firstConsume.email shouldBe samplePrincipal.email
-            firstConsume.displayName shouldBe samplePrincipal.displayName
-            firstConsume.providerName shouldBe samplePrincipal.providerName
-            firstConsume.authTime.epochSeconds shouldBe samplePrincipal.authTime.epochSeconds
+            val rotated = store.rotate(issued.token) { 2.days }.shouldNotBeNull()
+            rotated.principal.userId shouldBe samplePrincipal.userId
+            rotated.principal.email shouldBe samplePrincipal.email
+            rotated.principal.displayName shouldBe samplePrincipal.displayName
+            rotated.principal.providerName shouldBe samplePrincipal.providerName
+            rotated.principal.authTime.epochSeconds shouldBe samplePrincipal.authTime.epochSeconds
+            val successor = rotated.successor.shouldNotBeNull()
+            successor.token shouldNotBe issued.token
+            (successor.expiresAt - issued.expiresAt > 23.hours) shouldBe true
 
-            store.consume(issued.token).shouldBeNull()
+            store.rotate(issued.token) { 1.days }.shouldBeNull()
+            store.rotate(successor.token) { 1.days }.shouldNotBeNull()
         }
     }
 
-    test("consume returns null for an unknown token") {
+    test("rotate returns null for an unknown token") {
         withStore { store ->
-            store.consume("nope-never-issued").shouldBeNull()
+            store.rotate("nope-never-issued") { 1.days }.shouldBeNull()
         }
     }
 
-    test("consume returns null and deletes the row for an expired token") {
+    test("rotate returns null for an expired token") {
         withStore { store ->
-            val issued = store.issue(samplePrincipal, (-1).seconds)
-            store.consume(issued.token).shouldBeNull()
-            store.consume(issued.token).shouldBeNull()
+            val issued = store.issue(samplePrincipal, (-2).seconds)
+            store.rotate(issued.token) { 1.days }.shouldBeNull()
+            store.rotate(issued.token) { 1.days }.shouldBeNull()
         }
     }
 
-    test("delete returns true on hit, false on miss; idempotent") {
+    test("deleteLogin returns true on hit, false on miss; idempotent") {
         withStore { store ->
             val issued = store.issue(samplePrincipal, 1.days)
-            store.delete(issued.token) shouldBe true
-            store.delete(issued.token) shouldBe false
-            store.delete("never-issued") shouldBe false
+            store.deleteLogin(issued.token) shouldBe true
+            store.deleteLogin(issued.token) shouldBe false
+            store.deleteLogin("never-issued") shouldBe false
         }
     }
 
@@ -127,8 +134,8 @@ class ExposedRefreshTokenStoreTest : FunSpec({
             val stale = store.issue(samplePrincipal.copy(userId = "u-stale"), (-1).seconds)
 
             store.pruneExpired() shouldBe 1
-            store.consume(fresh.token).shouldNotBeNull()
-            store.consume(stale.token).shouldBeNull()
+            store.rotate(fresh.token) { 1.days }.shouldNotBeNull()
+            store.rotate(stale.token) { 1.days }.shouldBeNull()
         }
     }
 
@@ -152,7 +159,7 @@ class ExposedRefreshTokenStoreTest : FunSpec({
 
     /**
      * The plaintext-era `refresh_tokens` table must not survive a boot under the hashed
-     * schema. Its rows are already unusable — [ExposedRefreshTokenStore.consume] matches on
+     * schema. Its rows are already unusable — [ExposedRefreshTokenStore.rotate] matches on
      * a digest, which no plaintext value can equal — so the only property they retain is
      * being replayable credentials at rest, which is precisely what hashing removes.
      */

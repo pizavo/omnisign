@@ -111,7 +111,7 @@ development: false
 #     # token. Raise this only for an API client that cannot refresh: a stolen access token
 #     # stays usable until it expires.
 #     tokenExpirySeconds: 300                # default
-#     refreshTokenLifetimeSeconds: 2592000   # default: 30 days
+#     refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
 #     maxSessionSeconds: 28800               # default: 8 hours from the sign-in at the identity provider
 #     # HMAC signing secret resolved from OMNISIGN_JWT_SECRET (required when auth.enabled: true).
 #

@@ -53,7 +53,8 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  *
  *   Populate it with the page the OmniSign web app is served from
  *   (e.g. `["https://omnisign.example.com/"]`) to let the app sign users in. The app asks to be
- *   returned to one of these; anything not on the list is refused at the callback.
+ *   returned to one of these; a login that asks for anything else is refused before it starts,
+ *   and the callback checks the address again.
  *
  *   Matching is exact — not a prefix, not a host comparison — and that is the whole point of the
  *   field. A prefix match on `https://omnisign.example.com` would also accept

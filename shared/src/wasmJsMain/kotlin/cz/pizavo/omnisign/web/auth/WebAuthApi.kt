@@ -157,9 +157,8 @@ class WebAuthApi(
      * token before it names the user; the cookie then holds its successor, which that user's tab
      * picks up through its own second try. A token the server has refused is not offered again: a
      * later refresh still holding it asks the cookie straight away. Two tabs refreshing within one
-     * round trip of each other can still race for the cookie. The one that loses is signed out,
-     * and when its answer arrives last it also clears the cookie, so a reload starts at the login
-     * screen until the winner refreshes again.
+     * round trip of each other can still race for the cookie. The one that loses is signed out;
+     * the winner's token is in the cookie then, so a reload resumes the session.
      *
      * The refresh runs to the end even when the calling coroutine is cancelled: once the server
      * has rotated the token, dropping its answer would leave this tab holding a spent one. Each

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.api.routes
 
+import arrow.core.getOrElse
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
 import cz.pizavo.omnisign.api.deleteFileParts
@@ -8,6 +9,7 @@ import cz.pizavo.omnisign.api.extractTextField
 import cz.pizavo.omnisign.api.model.FilePartData
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.TimestampResultMeta
+import cz.pizavo.omnisign.api.parseEnumField
 import cz.pizavo.omnisign.api.parseEnumSetField
 import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
@@ -35,7 +37,8 @@ import org.koin.ktor.ext.inject
  *
  * `POST /api/v1/timestamp` accepts a `multipart/form-data` request with:
  * - `file` — the signed PDF to extend (required).
- * - `targetLevel` — target PAdES level name (optional, defaults to `PADES_BASELINE_LTA`).
+ * - `targetLevel` — target PAdES level name (optional, defaults to `PADES_BASELINE_LTA`). A name
+ *   [SignatureLevel] does not have is refused with `400 INVALID_SIGNATURE_LEVEL`.
  * - `profile` — named configuration profile (optional). When omitted, global defaults apply.
  *   No server-side active profile is used as a fallback. A name the server has no profile for is
  *   refused with `404 PROFILE_NOT_FOUND`. The profile is taken from this field only: a `profile`
@@ -105,6 +108,12 @@ fun Route.timestampRoutes() {
 			val disabledEncryptionAlgorithms = call.parseEnumSetField(
 				parts, "disableEncryptionAlgorithm", EncryptionAlgorithm.entries, "INVALID_ALGORITHM",
 			) ?: return@post
+			val targetLevel = parseEnumField(
+				parts, "targetLevel", SignatureLevel.entries, "INVALID_SIGNATURE_LEVEL",
+			).getOrElse { error ->
+				call.respond(HttpStatusCode.BadRequest, error)
+				return@post
+			} ?: SignatureLevel.PADES_BASELINE_LTA
 
 			val profileName = extractTextField(parts, "profile")
 			val appConfig = configRepository.getCurrentConfig()
@@ -127,10 +136,6 @@ fun Route.timestampRoutes() {
 					},
 					ifRight = { it },
 				)
-
-			val targetLevel = extractTextField(parts, "targetLevel")
-				?.let { name -> SignatureLevel.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
-				?: SignatureLevel.PADES_BASELINE_LTA
 
 			val outcome = operationLimiter.execute {
 				extendUseCase(
