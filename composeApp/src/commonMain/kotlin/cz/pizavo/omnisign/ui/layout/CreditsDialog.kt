@@ -51,9 +51,12 @@ private const val CreditsResourcePath = "files/third-party-credits.json"
 /** Lenient reader, so a future field added by the generator cannot break the dialog. */
 private val CreditsJson = Json { ignoreUnknownKeys = true }
 
-/** Surface tag identifying the package this build ships in, used to filter the credits. */
+/** Surface tag identifying the package this build ships in, used to filter and count the credits. */
 private val currentSurface: String
     get() = if (isWebPlatform()) "web" else "desktop"
+
+/** Surface tag of the server's package, used to count the artifacts of the components a server credits. */
+private const val ServerSurface = "server"
 
 /**
  * Dialog listing every third-party component distributed with OmniSign, grouped by licence.
@@ -62,7 +65,8 @@ private val currentSurface: String
  * `:generateThirdPartyNotices` task generates, so the dialog cannot drift from what the build
  * actually ships. Desktop and web share that one file but ship very different dependency sets — the
  * web bundle contains none of the JVM signing stack and instead carries npm packages the desktop
- * build never sees — so entries are filtered to the surface this build actually runs on.
+ * build never sees — so entries are filtered to the surface this build actually runs on, and each
+ * counts only the artifacts that surface contains.
  *
  * On the web target a **second section** credits the connected server, fetched through
  * [CreditsViewModel]. It exists because filtering by surface, while truthful, otherwise leaves a
@@ -198,7 +202,7 @@ private fun CreditsMessage(text: String) {
  * @param modifier Modifier applied to the scrolling container.
  */
 @Composable
-private fun CreditsList(
+internal fun CreditsList(
     components: List<ThirdPartyComponent>,
     serverCredits: ServerCreditsState,
     modifier: Modifier = Modifier,
@@ -221,7 +225,7 @@ private fun CreditsList(
                 note = stringResource(Res.string.credits_section_bundled_note),
             )
         }
-        CreditsLicenseGroups(components)
+        CreditsLicenseGroups(components, currentSurface)
 
         if (serverCredits != ServerCreditsState.NotApplicable) {
             CreditsSectionHeader(
@@ -256,9 +260,10 @@ private fun ColumnScope.CreditsSectionHeader(title: String, note: String) {
  * One licence heading per distinct licence, each followed by the components used under it.
  *
  * @param components Components to group and render.
+ * @param surface Surface tag of the package they ship in, whose artifacts each row counts.
  */
 @Composable
-private fun ColumnScope.CreditsLicenseGroups(components: List<ThirdPartyComponent>) {
+private fun ColumnScope.CreditsLicenseGroups(components: List<ThirdPartyComponent>, surface: String) {
     val grouped: List<Pair<String, List<ThirdPartyComponent>>> = remember(components) {
         components.groupBy { it.licenseName }
             .map { (licenseName, entries) -> licenseName to entries }
@@ -278,7 +283,7 @@ private fun ColumnScope.CreditsLicenseGroups(components: List<ThirdPartyComponen
                 color = LumoTheme.colors.textSecondary,
             )
         }
-        entries.forEach { component -> CreditsRow(component) }
+        entries.forEach { component -> CreditsRow(component, surface) }
     }
 }
 
@@ -311,7 +316,7 @@ private fun ColumnScope.CreditsServerBody(state: ServerCreditsState) {
         )
 
         is ServerCreditsState.Loaded -> {
-            CreditsLicenseGroups(state.components)
+            CreditsLicenseGroups(state.components, ServerSurface)
             Column(modifier = Modifier.padding(top = 12.dp)) {
                 Text(
                     text = stringResource(Res.string.credits_server_license, state.license),
@@ -330,10 +335,15 @@ private fun ColumnScope.CreditsServerBody(state: ServerCreditsState) {
 /**
  * One component: its name, artifact count, copyright line and homepage link.
  *
+ * The count is of the artifacts the package named by [surface] contains, not of all the component
+ * contributes to OmniSign's packages. A server that predates the counts sends none, and the row then
+ * shows none rather than the total.
+ *
  * @param component The component to render.
+ * @param surface Surface tag of the package the component is listed for.
  */
 @Composable
-private fun CreditsRow(component: ThirdPartyComponent) {
+private fun CreditsRow(component: ThirdPartyComponent, surface: String) {
     Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -345,15 +355,13 @@ private fun CreditsRow(component: ThirdPartyComponent) {
                 style = LumoTheme.typography.body2,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = pluralStringResource(
-                    Res.plurals.credits_artifact_count,
-                    component.artifacts,
-                    component.artifacts,
-                ),
-                style = LumoTheme.typography.body3,
-                color = LumoTheme.colors.textSecondary,
-            )
+            component.artifactsBySurface[surface]?.let { count ->
+                Text(
+                    text = pluralStringResource(Res.plurals.credits_artifact_count, count, count),
+                    style = LumoTheme.typography.body3,
+                    color = LumoTheme.colors.textSecondary,
+                )
+            }
         }
         component.copyright?.let {
             Text(text = it, style = LumoTheme.typography.body3, color = LumoTheme.colors.textSecondary)

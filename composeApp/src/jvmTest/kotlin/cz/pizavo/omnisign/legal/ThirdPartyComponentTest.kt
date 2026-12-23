@@ -5,6 +5,8 @@ import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.ints.shouldBeGreaterThan
+import io.kotest.matchers.ints.shouldBeInRange
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -69,6 +71,21 @@ class ThirdPartyComponentTest : FunSpec({
             component.surfaces.shouldNotBeEmpty()
             component.surfaces.forEach { it shouldBeIn known }
         }
+    }
+
+    test("every component counts its artifacts on each surface that contains it, and on no other") {
+        loadComponents().forEach { component ->
+            component.artifactsBySurface.keys shouldBe component.surfaces.toSet()
+            component.artifactsBySurface.values.forEach { it shouldBeInRange 1..component.artifacts }
+            component.artifacts shouldBeInRange 1..component.artifactsBySurface.values.sum()
+        }
+    }
+
+    test("a component of which the desktop and web contain a part counts that part, not the total") {
+        val compose = loadComponents().single { it.name == "Compose Multiplatform" }
+
+        compose.artifactsBySurface.getValue("desktop") shouldBeLessThan compose.artifacts
+        compose.artifactsBySurface.getValue("web") shouldBeLessThan compose.artifacts
     }
 
     test("the desktop and web surfaces select genuinely different sets") {
