@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -17,10 +18,10 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.clearMocks
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -53,6 +54,7 @@ class TrustedCertsViewModelTest : FunSpec({
 
     beforeTest {
         clearMocks(configRepository, trustStore)
+        every { trustStore.readOnly } returns false
         Dispatchers.setMain(testDispatcher)
     }
 
@@ -120,19 +122,37 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
-    test("refresh surfaces error when store listing fails") {
+    test("a store that cannot be read leaves its error for the panel to show in the user's language") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns AppConfig().right()
             coEvery { trustStore.list(TrustScope.Global) } returns
-                    TrustStoreError.StorageFailed(LocalizableText.Literal("disk error")).left()
+                    TrustStoreError.operationFailed(details = "disk error").left()
 
             val vm = TrustedCertsViewModel(getConfig, trustStore)
             vm.refresh()
             advanceUntilIdle()
 
             val state = vm.state.value
-            state.error.shouldNotBeNull()
+            state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
             state.loading shouldBe false
+        }
+    }
+
+    test("a profile scope that cannot be read is reported beside the global certificates") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns
+                    AppConfig(profiles = mapOf("dev" to ProfileConfig(name = "dev")), activeProfile = "dev").right()
+            coEvery { trustStore.list(TrustScope.Global) } returns listOf(cert("global-ca")).right()
+            coEvery { trustStore.list(TrustScope.Profile("dev")) } returns TrustStoreError.operationFailed().left()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.refresh()
+            advanceUntilIdle()
+
+            val state = vm.state.value
+            state.error shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+            state.globalCertificates shouldHaveSize 1
+            state.profileCertificates.shouldBeEmpty()
         }
     }
 
@@ -152,14 +172,51 @@ class TrustedCertsViewModelTest : FunSpec({
         }
     }
 
+    test("a read-only store is marked read-only from the start, while its certificates load, and after") {
+        runTest(testDispatcher) {
+            every { trustStore.readOnly } returns true
+            coEvery { configRepository.loadConfig() } returns AppConfig().right()
+            coEvery { trustStore.list(TrustScope.Global) } returns listOf(cert("server-ca")).right()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.state.value.available shouldBe true
+            vm.state.value.readOnly shouldBe true
+
+            vm.refresh()
+            vm.state.value.loading shouldBe true
+            vm.state.value.readOnly shouldBe true
+
+            advanceUntilIdle()
+            vm.state.value.globalCertificates shouldHaveSize 1
+            vm.state.value.readOnly shouldBe true
+        }
+    }
+
+    test("a store the app can change is not marked read-only") {
+        runTest(testDispatcher) {
+            coEvery { configRepository.loadConfig() } returns AppConfig().right()
+            coEvery { trustStore.list(TrustScope.Global) } returns emptyList<TrustedCertificate>().right()
+
+            val vm = TrustedCertsViewModel(getConfig, trustStore)
+            vm.state.value.readOnly shouldBe false
+
+            vm.refresh()
+            advanceUntilIdle()
+            vm.state.value.readOnly shouldBe false
+        }
+    }
+
     test("refresh marks panel unavailable when no trust store is wired in") {
         runTest(testDispatcher) {
             val vm = TrustedCertsViewModel(getConfig, trustStore = null)
+            vm.state.value.available shouldBe false
+
             vm.refresh()
             advanceUntilIdle()
 
             val state = vm.state.value
             state.available shouldBe false
+            state.readOnly shouldBe false
             state.globalCertificates.shouldBeEmpty()
             state.loading shouldBe false
         }

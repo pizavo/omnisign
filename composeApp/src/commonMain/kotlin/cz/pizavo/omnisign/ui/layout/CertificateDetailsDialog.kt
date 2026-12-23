@@ -581,7 +581,7 @@ private fun localizedCertLabel(label: String): String {
  * a profile selected it opens a small menu to choose Global or that profile. A toast says what was
  * done: added, left as it was because the certificate is already trusted there, or made trusted for
  * any role because it was trusted for the other one; or why it failed. Hidden entirely when no
- * [TrustedCertificateAdder] is provided (e.g. platforms without a trust store).
+ * [TrustedCertificateAdder] is provided (on the web, where the trust store is the server's and read-only).
  */
 @Composable
 private fun CertificateTrustButton(

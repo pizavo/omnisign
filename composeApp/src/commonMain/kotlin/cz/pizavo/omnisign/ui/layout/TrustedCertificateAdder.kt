@@ -21,7 +21,8 @@ import kotlinx.coroutines.withContext
  * layout root and consumed in dialogs.
  *
  * Provided where the trust store and the active profile are known (the island layout); absent
- * (`null`) on targets without a trust store (web), which hides the "add to trusted" action.
+ * (`null`) where the store is read-only, as the server's is on the web, or no store is bound, which
+ * hides the "add to trusted" action.
  *
  * Adding never takes a role away from a certificate. The role it already has in the target scope is
  * the type of that scope's reference to it or, in a profile scope without one, the type of the
@@ -36,11 +37,15 @@ import kotlinx.coroutines.withContext
  *   selected — in which case only the global scope is offered.
  * @param store The trust store to add to; the layout provides no adder over a read-only one.
  * @param ioDispatcher Dispatcher the trust store is called on.
+ * @param onChanged Called after each write, so that a list of the trusted certificates shown beside
+ *   the dialog can be reloaded, and not when nothing was written. It runs on [ioDispatcher] before
+ *   [add] returns, so it is called even when the dialog that asked for the write has closed meanwhile.
  */
 class TrustedCertificateAdder(
     val activeProfileName: String?,
     private val store: TrustStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val onChanged: () -> Unit = {},
 ) {
     /**
      * Trust [der] in the role [type] in the active profile's scope when [toActiveProfile] is `true`
@@ -53,7 +58,9 @@ class TrustedCertificateAdder(
         toActiveProfile: Boolean,
         type: TrustedCertificateType,
     ): TrustedCertificateAddOutcome = withContext(ioDispatcher) {
-        addTo(TrustScope.of(if (toActiveProfile) activeProfileName else null), der, type)
+        addTo(TrustScope.of(if (toActiveProfile) activeProfileName else null), der, type).also { outcome ->
+            if (outcome !is TrustedCertificateAddOutcome.NotAdded) onChanged()
+        }
     }
 
     /**
@@ -108,7 +115,8 @@ class TrustedCertificateAdder(
 private const val ADDED_FROM = "validation report"
 
 /**
- * Provides the [TrustedCertificateAdder] to the certificate-details dialog; `null` when the platform
- * has no trust store, which hides the add-to-trusted control.
+ * Provides the [TrustedCertificateAdder] to the certificate-details dialog; `null` when the trust
+ * store is read-only, as the server's is on the web, or none is bound, which hides the add-to-trusted
+ * control.
  */
 val LocalTrustedCertificateAdder = compositionLocalOf<TrustedCertificateAdder?> { null }

@@ -43,3 +43,24 @@ internal suspend fun applyStagedTrustedCertChanges(
     }
     return null
 }
+
+/**
+ * Undo the removal of the certificate with [fingerprint] that an edit form stages, so that saving the
+ * form leaves the certificate in its scope as it was.
+ *
+ * A certificate staged for removal can be added again, which is how its trust role is changed. That
+ * staged addition is dropped together with the removal, since it would otherwise be applied on save
+ * and replace the role of the certificate the user has just kept.
+ *
+ * @param fingerprint Fingerprint of the certificate whose removal is undone.
+ * @param additions Certificates the form stages for addition.
+ * @param removals Fingerprints the form stages for removal.
+ * @param restage Builds the form's new state from the additions and removals that stay staged.
+ * @return The form's new state.
+ */
+internal fun <S> undoStagedTrustedCertRemoval(
+    fingerprint: String,
+    additions: List<PendingTrustedCert>,
+    removals: Set<String>,
+    restage: (additions: List<PendingTrustedCert>, removals: Set<String>) -> S,
+): S = restage(additions.filter { it.fingerprint != fingerprint }, removals - fingerprint)

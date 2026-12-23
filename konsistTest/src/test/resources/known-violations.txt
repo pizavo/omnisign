@@ -34,7 +34,6 @@ function-without-kdoc shared/src/jvmMain/kotlin/cz/pizavo/omnisign/legal/ThirdPa
 
 # Files with more than one top-level type.
 # Predate the rule.
-several-top-level-types composeApp/src/commonMain/kotlin/cz/pizavo/omnisign/ui/model/PdfViewerState.kt PdfDocumentInfo,PdfViewerState
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/auth/RefreshTokenStore.kt RefreshToken,RefreshTokenStore
 several-top-level-types server/src/main/kotlin/cz/pizavo/omnisign/config/SigningConfigLoader.kt SigningConfigLoader,TimestampServerConfigMixin
 several-top-level-types server/src/test/kotlin/cz/pizavo/omnisign/auth/OidcDiscoveryServiceTest.kt FixedClock,OidcDiscoveryServiceTest

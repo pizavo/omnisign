@@ -57,6 +57,7 @@ import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.ProfileEditState
 import cz.pizavo.omnisign.ui.model.TrustedCertAddError
 import cz.pizavo.omnisign.ui.model.resolve
+import cz.pizavo.omnisign.ui.viewmodel.undoStagedTrustedCertRemoval
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -275,8 +276,14 @@ fun ProfileEditPanel(
                         }
                     },
                     onUnstageRemoval = { fingerprint ->
-                        onFieldChange {
-                            it.copy(pendingTrustedCertRemovals = it.pendingTrustedCertRemovals - fingerprint)
+                        onFieldChange { current ->
+                            undoStagedTrustedCertRemoval(
+                                fingerprint = fingerprint,
+                                additions = current.pendingTrustedCertAdds,
+                                removals = current.pendingTrustedCertRemovals,
+                            ) { additions, removals ->
+                                current.copy(pendingTrustedCertAdds = additions, pendingTrustedCertRemovals = removals)
+                            }
                         }
                     },
                     onUnstageAddition = { index ->

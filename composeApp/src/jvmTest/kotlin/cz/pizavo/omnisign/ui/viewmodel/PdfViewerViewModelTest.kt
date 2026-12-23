@@ -34,17 +34,6 @@ class PdfViewerViewModelTest : FunSpec({
         state.currentPage shouldBe 0
     }
 
-    test("onDocumentLoaded with null keeps existing document") {
-        val vm = PdfViewerViewModel()
-        val pdf = PdfDocumentInfo(name = "test.pdf", data = byteArrayOf(1), pageCount = 3)
-        vm.onDocumentLoaded(pdf)
-
-        vm.onDocumentLoaded(null)
-
-        val doc = vm.state.value.document.shouldNotBeNull()
-        doc.name shouldBe "test.pdf"
-    }
-
     test("nextPage and previousPage navigate within bounds") {
         val vm = PdfViewerViewModel()
         val pdf = PdfDocumentInfo(name = "doc.pdf", data = byteArrayOf(0), pageCount = 3)
@@ -83,6 +72,20 @@ class PdfViewerViewModelTest : FunSpec({
         vm.state.value.currentPage shouldBe 4
 
         vm.goToPage(-5)
+        vm.state.value.currentPage shouldBe 0
+    }
+
+    test("a document without pages stays at page 0 wherever it is navigated") {
+        val vm = PdfViewerViewModel()
+        vm.onDocumentLoaded(PdfDocumentInfo(name = "empty.pdf", data = byteArrayOf(0), pageCount = 0))
+
+        vm.goToPage(2)
+        vm.state.value.currentPage shouldBe 0
+
+        vm.nextPage()
+        vm.state.value.currentPage shouldBe 0
+
+        vm.previousPage()
         vm.state.value.currentPage shouldBe 0
     }
 

@@ -18,14 +18,18 @@ import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.time.Instant
 
 /**
  * Unit tests for [TrustedCertificateAdder]: adding a certificate from the certificate-details dialog never takes a role
  * away from it. A certificate trusted where it is added, as ANY or in the role asked for, is left as it is and reported
  * as already trusted; one trusted there in the other role becomes trusted as ANY; and in a profile without a reference
- * to it, the role the global scope gives it counts as the role it has.
+ * to it, the role the global scope gives it counts as the role it has. Each write is reported as a change, for a list
+ * of the trusted certificates to reload, and nothing else is.
  */
 class TrustedCertificateAdderTest : FunSpec({
 
@@ -149,6 +153,53 @@ class TrustedCertificateAdderTest : FunSpec({
 		val refusingType = storeWith(global = TSA).also { coEvery { it.setType(any(), any(), any()) } returns failure }
 		addThrough(refusingType, CA) shouldBe failed
 	}
+
+	test("each write reports one change, whether the certificate was added or given both roles") {
+		for ((store, toProfile) in listOf(
+			storeWith() to false,
+			storeWith(global = TSA) to false,
+			storeWith(global = TSA) to true,
+			storeWith(inProfile = TSA) to true,
+		)) {
+			var changes = 0
+
+			addThrough(store, CA, toProfile) { changes++ }
+
+			changes shouldBe 1
+		}
+	}
+
+	test("a certificate left as it is and a trust store failure report no change") {
+		val failure = TrustStoreError.operationFailed().left()
+		for (store in listOf(
+			storeWith(global = ANY),
+			storeWith(global = CA),
+			storeWith().also { coEvery { it.inspect(any()) } returns failure },
+			storeWith().also { coEvery { it.add(any(), any(), any(), any()) } returns failure },
+			storeWith(global = TSA).also { coEvery { it.setType(any(), any(), any()) } returns failure },
+		)) {
+			var changes = 0
+
+			addThrough(store, CA) { changes++ }
+
+			changes shouldBe 0
+		}
+	}
+
+	test("a write reports its change even when the dialog that asked for it has closed meanwhile") {
+		var changes = 0
+		val dialog = Job()
+		val store = storeWith().also {
+			coEvery { it.add(any(), any(), any(), any()) } answers {
+				dialog.cancel()
+				certificate(CA).right()
+			}
+		}
+
+		CoroutineScope(dialog + Dispatchers.Default).launch { addThrough(store, CA) { changes++ } }.join()
+
+		changes shouldBe 1
+	}
 })
 
 /** The DER bytes of the certificate these specs add; the mocked store never parses them. */
@@ -186,8 +237,16 @@ private fun storeWith(global: TrustedCertificateType? = null, inProfile: Trusted
 
 /**
  * Add [DER] in the role [type] through an adder over [store] whose active profile is [PROFILE], to that profile when
- * [toProfile] is `true` and to the global scope otherwise.
+ * [toProfile] is `true` and to the global scope otherwise, with [onChanged] told of each write.
  */
-private suspend fun addThrough(store: TrustStore, type: TrustedCertificateType, toProfile: Boolean = false) =
-	TrustedCertificateAdder(activeProfileName = PROFILE.name, store = store, ioDispatcher = Dispatchers.Unconfined)
-		.add(DER, toActiveProfile = toProfile, type = type)
+private suspend fun addThrough(
+	store: TrustStore,
+	type: TrustedCertificateType,
+	toProfile: Boolean = false,
+	onChanged: () -> Unit = {},
+) = TrustedCertificateAdder(
+	activeProfileName = PROFILE.name,
+	store = store,
+	ioDispatcher = Dispatchers.Unconfined,
+	onChanged = onChanged,
+).add(DER, toActiveProfile = toProfile, type = type)

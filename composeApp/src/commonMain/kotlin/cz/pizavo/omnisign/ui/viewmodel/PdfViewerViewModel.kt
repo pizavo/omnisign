@@ -29,23 +29,22 @@ class PdfViewerViewModel : ViewModel() {
     /**
      * Replaces the currently displayed document and resets the page and zoom level.
      *
-     * @param document The newly loaded PDF, or `null` to clear the viewer.
+     * @param document The newly loaded PDF.
      */
-    fun onDocumentLoaded(document: PdfDocumentInfo?) {
+    fun onDocumentLoaded(document: PdfDocumentInfo) {
         _state.update { current ->
-            if (document != null) {
-                current.copy(document = document, currentPage = 0, zoomLevel = DEFAULT_ZOOM)
-            } else {
-                current
-            }
+            current.copy(document = document, currentPage = 0, zoomLevel = DEFAULT_ZOOM)
         }
     }
 
-    /** Navigates to the given zero-based [page], clamped to valid bounds. */
+    /**
+     * Navigates to the given zero-based [page], clamped to valid bounds. A document without pages has
+     * none, and stays at 0.
+     */
     fun goToPage(page: Int) {
         _state.update { current ->
             val doc = current.document ?: return@update current
-            current.copy(currentPage = page.coerceIn(0, doc.pageCount - 1))
+            current.copy(currentPage = page.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)))
         }
     }
 

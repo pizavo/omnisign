@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.lumo.components.Icon
 import cz.pizavo.omnisign.lumo.components.SelectableContent
 import cz.pizavo.omnisign.lumo.components.Text
 import cz.pizavo.omnisign.ui.model.TrustedCertsPanelState
+import cz.pizavo.omnisign.ui.model.localized
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -22,13 +23,14 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Read-only overview panel for directly trusted certificates in the current context.
  *
- * The app-managed trust store is the source of truth. The panel shows the global scope and,
- * when a profile is active, the active profile scope in separate labeled sections — for viewing
- * only. Adding and removing certificates happens where each scope's configuration lives: the
- * global scope in Settings → Trusted Certificates, and a profile scope in the profile editor.
+ * The trust store is the source of truth. The panel shows the global scope and, when a profile is
+ * active, the active profile scope in separate labeled sections — for viewing only. A hint above
+ * them says where the certificates are changed: on the desktop where each scope's configuration
+ * lives, the global scope in Settings → Trusted Certificates and a profile scope in the profile
+ * editor, and on the web, whose [read-only][TrustedCertsPanelState.readOnly] store lists the
+ * server's certificates, by the server's operator.
  *
- * On the web target the trust store has no backend; the panel renders an explanatory message
- * rather than crashing.
+ * Where no trust store is bound, the panel shows an explanatory message instead.
  *
  * @param state Current [TrustedCertsPanelState] from [cz.pizavo.omnisign.ui.viewmodel.TrustedCertsViewModel].
  */
@@ -42,7 +44,7 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
     if (state.error != null) {
         SelectableContent {
             Text(
-                text = state.error,
+                text = state.error.localized(),
                 style = LumoTheme.typography.body2,
                 color = LumoTheme.colors.error,
             )
@@ -60,7 +62,10 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
     }
 
     Text(
-        text = stringResource(Res.string.trustedcertspanel_view_only_hint),
+        text = stringResource(
+            if (state.readOnly) Res.string.trustedcertspanel_server_managed_hint
+            else Res.string.trustedcertspanel_view_only_hint,
+        ),
         style = LumoTheme.typography.body2,
         color = LumoTheme.colors.textSecondary,
     )

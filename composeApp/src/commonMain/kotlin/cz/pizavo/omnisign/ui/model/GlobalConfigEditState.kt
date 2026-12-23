@@ -56,8 +56,8 @@ import kotlinx.datetime.LocalDate
  * @property algoExpirationLevelAfterUpdate Severity when an algorithm expired after the policy update date.
  * @property customTrustedLists Registered external trusted list sources.
  * @property trustedCertificates Global-scope directly-trusted certificates currently in the
- *   app-managed trust store (the baseline loaded when the dialog opened). Display subtracts
- *   [pendingTrustedCertRemovals] and adds [pendingTrustedCertAdds] on top of this.
+ *   app-managed trust store (the baseline loaded when the dialog opened). The form lists them all,
+ *   those in [pendingTrustedCertRemovals] marked as being removed, and then [pendingTrustedCertAdds].
  * @property pendingTrustedCertAdds Certificates staged to be added to the global scope on save.
  * @property pendingTrustedCertRemovals Fingerprints of baseline certificates staged for removal on save.
  * @property trustedCertsAvailable Whether a trust store is bound: the desktop's own, or on the web
