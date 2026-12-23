@@ -411,6 +411,38 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 			?.services?.first()?.certificatePath shouldBe "/new.pem"
 	}
 
+	test("upsertService keeps the start of a service's status when the service is added again with another status") {
+		val start = service("svc-1").run {
+			TrustServiceStatusStart(typeIdentifier, "sha256-ca", status, "2026-01-10T08:30:15Z")
+		}
+		val other = service("svc-0").copy(statusStart = start.copy(since = "2025-01-10T08:30:15Z"))
+		val stored = listOf(other, service("svc-1").copy(statusStart = start))
+		coEvery { configRepository.getCurrentConfig() } returns
+			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a", stored)))))
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+		val withdrawn = service("svc-1").copy(status = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn")
+
+		useCase.upsertService("d1", "tsp-a", withdrawn).shouldBeRight()
+
+		saved.captured.tlDrafts.getValue("d1").trustServiceProviders.single().services shouldBe
+			listOf(other, withdrawn.copy(statusStart = start))
+	}
+
+	test("upsertService drops the start a service brings along when it replaces none") {
+		val start = service("svc-1").run {
+			TrustServiceStatusStart(typeIdentifier, "sha256-ca", status, "2026-01-10T08:30:15Z")
+		}
+		coEvery { configRepository.getCurrentConfig() } returns
+			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a")))))
+		val saved = slot<AppConfig>()
+		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+
+		useCase.upsertService("d1", "tsp-a", service("svc-1").copy(statusStart = start)).shouldBeRight()
+
+		saved.captured.tlDrafts.getValue("d1").trustServiceProviders.single().services shouldBe listOf(service("svc-1"))
+	}
+
 	test("upsertService returns error for unknown TSP") {
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1"))

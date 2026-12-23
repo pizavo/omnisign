@@ -12,16 +12,24 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.DERBMPString
+import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.X500NameBuilder
+import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
 import java.math.BigInteger
+import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.cert.X509Certificate
 import java.util.Base64
 import java.util.Date
+import kotlin.time.Clock
+import kotlin.time.Instant
 
 /**
  * Verifies [TrustedListCompiler] emits an ETSI TS 119612 document that says what the draft said.
@@ -31,6 +39,10 @@ import java.util.Date
  * the way in. That makes each case a round-trip — a document DSS would reject never reaches an
  * assertion — and it means a malformed list fails here rather than silently at load time in a
  * `TLSource`.
+ *
+ * It also verifies that every list compiled from a draft states the start the draft keeps for the status
+ * of a service, and the moment of compiling for a status that has none yet, and that the service stays the same
+ * one with a renewed certificate, but not with one of another key or subject name, even in the same file.
  */
 class TrustedListCompilerTest : FunSpec({
 
@@ -40,22 +52,26 @@ class TrustedListCompilerTest : FunSpec({
 	val serviceType = "http://uri.etsi.org/TrstSvc/Svctype/CA/QC"
 	val granted = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/granted"
 
-	/** A throwaway self-signed certificate to stand in for a trust anchor. */
-	fun selfSigned(cn: String): X509Certificate {
-		val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-		val name = X500Name("CN=$cn,O=OmniSign Test")
+	/** A new RSA key pair. */
+	fun newKeyPair(): KeyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+
+	/** A certificate of [name] that [keyPair]'s private key signs itself, valid for [days] from now. */
+	fun selfSigned(name: X500Name, keyPair: KeyPair, days: Long = 365): X509Certificate {
 		val now = System.currentTimeMillis()
 		val builder = JcaX509v3CertificateBuilder(
 			name,
 			BigInteger.valueOf(now),
 			Date(now - 1000L),
-			Date(now + 365L * 24 * 60 * 60 * 1000),
+			Date(now + days * 24 * 60 * 60 * 1000),
 			name,
 			keyPair.public,
 		)
 		val signer = JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.private)
 		return JcaX509CertificateConverter().getCertificate(builder.build(signer))
 	}
+
+	/** A self-signed certificate of a new key pair, whose common name is [cn]. */
+	fun selfSigned(cn: String): X509Certificate = selfSigned(X500Name("CN=$cn,O=OmniSign Test"), newKeyPair())
 
 	/** Write [certificate] to a DER file and return its absolute path. */
 	fun derPath(fileName: String, certificate: X509Certificate): String =
@@ -267,6 +283,96 @@ class TrustedListCompilerTest : FunSpec({
 		svcInfo.serviceStatus shouldBe granted
 		svcInfo.serviceName.name.single().value shouldBe "Qualified CA"
 		svcInfo.statusStartingTime.shouldNotBeNull()
+	}
+
+	/** When the status of each service of its only provider began, as the compiled list [xml] says. */
+	fun startsStatedIn(xml: String): List<Instant> = parse(xml)
+		.trustServiceProviderList.trustServiceProvider.single()
+		.tspServices.tspService
+		.map { it.serviceInformation.statusStartingTime.toGregorianCalendar().timeInMillis }
+		.map { Instant.fromEpochMilliseconds(it) }
+
+	val january = Instant.parse("2026-01-10T08:30:15Z")
+
+	/** [service] as the draft keeps it once a list has been compiled with it, had that been in January. */
+	fun startedInJanuary(service: TrustServiceDraft): TrustServiceDraft =
+		compiler.compileTo(draftWith(providerWith(service)), File(tmpDir, "january.xml"))
+			.trustServiceProviders.single().services.single()
+			.let { it.copy(statusStart = it.statusStart.shouldNotBeNull().copy(since = january.toString())) }
+
+	/** Whether this is a moment since [before], in whole seconds, as a start stated by a list compiled since is. */
+	fun Instant.isSince(before: Instant): Boolean =
+		this in Instant.fromEpochSeconds(before.epochSeconds)..Clock.System.now()
+
+	test("states the start the draft keeps for a service's status, and the moment of compiling where it keeps none") {
+		val certPath = derPath("start.der", selfSigned("Start CA"))
+		val kept = startedInJanuary(serviceDraft(certPath, name = "Kept CA"))
+		val changed = kept.copy(name = "Changed CA", status = granted.replace("granted", "withdrawn"))
+		val before = Clock.System.now()
+
+		val (keptSince, changedSince, addedSince) = startsStatedIn(
+			compiler.compile(draftWith(providerWith(kept, changed, serviceDraft(certPath, name = "Added CA")))),
+		)
+
+		keptSince shouldBe january
+		changedSince.isSince(before) shouldBe true
+		addedSince.isSince(before) shouldBe true
+	}
+
+	test("keeps a service's start with a renewed certificate, and not with one of another key or name in its file") {
+		/**
+		 * The name of a qualified CA of [organization] with the identifier [identifier], each value in [encode].
+		 * The two share one part of the name, in which a certificate lists them in an order that differs with
+		 * the string type.
+		 */
+		fun caName(
+			organization: String = "Úřad Maß",
+			identifier: String = "NTRCZ-12345678",
+			encode: (String) -> ASN1Encodable = { DERUTF8String(it) },
+		): X500Name = X500NameBuilder()
+			.addMultiValuedRDN(
+				arrayOf(BCStyle.O, BCStyle.ORGANIZATION_IDENTIFIER),
+				arrayOf(encode(organization), encode(identifier)),
+			)
+			.addRDN(BCStyle.CN, encode("Renewed CA"))
+			.build()
+		val keyPair = newKeyPair()
+		val service = startedInJanuary(serviceDraft(derPath("renewed.der", selfSigned(caName(), keyPair))))
+		val before = Clock.System.now()
+
+		/** The start a list states for [service] once its certificate's file holds [certificate]. */
+		fun startWith(certificate: X509Certificate): Instant {
+			derPath("renewed.der", certificate) shouldBe service.certificatePath
+			return startsStatedIn(compiler.compile(draftWith(providerWith(service)))).single()
+		}
+
+		startWith(selfSigned(caName(), keyPair, days = 730)) shouldBe january
+		startWith(selfSigned(caName(encode = { DERBMPString(it) }), keyPair)) shouldBe january
+		startWith(selfSigned(caName(organization = "ÚŘAD  mass"), keyPair)) shouldBe january
+		startWith(selfSigned(caName(organization = "ÚŘAD MA\u1E9E"), keyPair)) shouldBe january
+		startWith(selfSigned(caName(organization = "U\u0301r\u030Cad Maß"), keyPair)) shouldBe january
+		startWith(selfSigned(caName(), newKeyPair())).isSince(before) shouldBe true
+		startWith(selfSigned(caName(identifier = "NTRCZ-87654321"), keyPair)).isSince(before) shouldBe true
+		startWith(selfSigned(caName(organization = "NTRCZ-12345678", identifier = "Úřad Maß"), keyPair))
+			.isSince(before) shouldBe true
+	}
+
+	test("returns the draft it wrote a list from, with the starts that list states") {
+		val draft = draftWith(
+			providerWith(
+				startedInJanuary(serviceDraft(derPath("first.der", selfSigned("First CA")), name = "First CA")),
+				serviceDraft(derPath("second.der", selfSigned("Second CA")), name = "Second CA"),
+			),
+		)
+		val target = File(tmpDir, "returned.xml")
+
+		val dated = compiler.compileTo(draft, target)
+
+		val (first, second) = dated.trustServiceProviders.single().services
+		first shouldBe draft.trustServiceProviders.single().services.first()
+		listOf(first, second).map { Instant.parse(it.statusStart.shouldNotBeNull().since) } shouldBe
+			startsStatedIn(target.readText())
+		compiler.compileTo(dated, target) shouldBe dated
 	}
 
 	test("carries the trade name only when the draft sets one") {

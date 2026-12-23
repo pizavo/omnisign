@@ -98,6 +98,7 @@ class JsonReportSerializationTest : FunSpec({
             )
         ),
         tlWarnings = listOf(LocalizableText.Literal("TL refresh failed")),
+        notices = listOf(LocalizableText.Literal("Trust store unreadable")),
     )
 
     test("toJsonReport maps all top-level fields") {
@@ -108,6 +109,7 @@ class JsonReportSerializationTest : FunSpec({
         dto.signatures.size shouldBe 1
         dto.timestamps.size shouldBe 1
         dto.tlWarnings shouldBe listOf("TL refresh failed")
+        dto.notices shouldBe listOf("Trust store unreadable")
     }
 
     test("toJsonReport maps signature fields") {
@@ -379,6 +381,7 @@ class JsonReportSerializationTest : FunSpec({
         )
         val report = json.jsonObject
         report["tlWarnings"] shouldBe JsonArray(emptyList())
+        report["notices"] shouldBe JsonArray(emptyList())
         report["timestamps"] shouldBe JsonArray(emptyList())
         report["overallTrustTier"] shouldBe JsonNull
         report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)

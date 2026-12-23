@@ -23,6 +23,7 @@ import eu.europa.esig.dss.model.job.DownloadInfoRecord
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.model.tsl.LOTLInfo
 import eu.europa.esig.dss.model.tsl.TLInfo
+import eu.europa.esig.dss.model.tsl.TLParsingInfoRecord
 import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
@@ -531,21 +532,39 @@ class DssServiceFactoryTest : FunSpec({
 		every { isResultExist } returns downloaded
 	}
 
-	/** A trusted list at [address] that was [downloaded], or that could not be. */
-	fun trustedList(address: String, downloaded: Boolean = true): TLInfo {
+	/** A record of a list that DSS [read] as a trusted list, or could not. */
+	fun parsingRecord(read: Boolean): TLParsingInfoRecord = mockk { every { isResultExist } returns read }
+
+	/**
+	 * A trusted list at [address] that was [downloaded], or that could not be, and whose content DSS [read] as
+	 * a trusted list, or could not, or has not tried to read when that is `null`.
+	 */
+	fun trustedList(address: String, downloaded: Boolean = true, read: Boolean? = true): TLInfo {
 		val record = downloadRecord(downloaded)
+		val content = read?.let { parsingRecord(it) }
 		return mockk {
 			every { url } returns address
 			every { downloadCacheInfo } returns record
+			every { parsingCacheInfo } returns content
 		}
 	}
 
-	/** A list of trusted lists at [address] that points to [members] and was [downloaded], or that could not be. */
-	fun listOfTrustedLists(address: String, vararg members: TLInfo, downloaded: Boolean = true): LOTLInfo {
+	/**
+	 * A list of trusted lists at [address] that points to [members], was [downloaded], or could not be, and whose
+	 * content DSS [read], or could not.
+	 */
+	fun listOfTrustedLists(
+		address: String,
+		vararg members: TLInfo,
+		downloaded: Boolean = true,
+		read: Boolean = true,
+	): LOTLInfo {
 		val record = downloadRecord(downloaded)
+		val content = parsingRecord(read)
 		return mockk {
 			every { url } returns address
 			every { downloadCacheInfo } returns record
+			every { parsingCacheInfo } returns content
 			every { tlInfos } returns members.toList()
 		}
 	}
@@ -665,6 +684,44 @@ class DssServiceFactoryTest : FunSpec({
 				MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
 				"2 trusted lists",
 				"forged-a.omnisign.test, forged-b.omnisign.test",
+			),
+		)
+	}
+
+	test("collectTlWarnings names the lists in use whose content could not be read, and no other for that reason") {
+		val summary = summaryOf(
+			lotls = listOf(
+				listOfTrustedLists(
+					"https://lotl.omnisign.test/lotl.xml",
+					trustedList("https://garbled-member.omnisign.test/tl.xml", read = false),
+					trustedList("https://sound-member.omnisign.test/tl.xml"),
+				),
+				listOfTrustedLists("https://garbled-lotl.omnisign.test/lotl.xml", read = false),
+			),
+			others = listOf(
+				trustedList("https://garbled.omnisign.test/tl.xml", read = false),
+				trustedList("https://unread.omnisign.test/tl.xml", read = null),
+				trustedList("https://offline.omnisign.test/tl.xml", downloaded = false, read = false),
+				trustedList("https://forged.omnisign.test/tl.xml", read = false),
+				trustedList("https://sound.omnisign.test/tl.xml"),
+			),
+		)
+
+		DssServiceFactory.collectTlWarnings(summary, rejecting("https://forged.omnisign.test/tl.xml")) shouldBe listOf(
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
+				"1 trusted list",
+				"offline.omnisign.test",
+			),
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
+				"1 trusted list",
+				"forged.omnisign.test",
+			),
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+				"4 trusted lists",
+				"garbled-lotl.omnisign.test, garbled-member.omnisign.test, garbled.omnisign.test, unread.omnisign.test",
 			),
 		)
 	}

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.Either
 import arrow.core.getOrElse
 import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
@@ -14,10 +15,10 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
-import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -27,6 +28,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.validation.*
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
@@ -34,6 +36,7 @@ import eu.europa.esig.dss.detailedreport.DetailedReport
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.Indication
 import eu.europa.esig.dss.enumerations.SignatureQualification
 import eu.europa.esig.dss.enumerations.SubIndication
@@ -50,11 +53,13 @@ import eu.europa.esig.dss.spi.validation.executor.DefaultValidationContextExecut
 import eu.europa.esig.dss.spi.validation.executor.ValidationContextExecutor
 import eu.europa.esig.dss.validation.SignedDocumentValidator
 import eu.europa.esig.dss.validation.reports.Reports
-import java.io.File
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.Locale
 import kotlin.io.path.Path
 import kotlin.io.path.isReadable
 import kotlin.io.path.isRegularFile
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * DSS sub-indications ([SubIndication.toString], i.e. the enum name our report stores) that mean the
@@ -108,6 +113,10 @@ internal fun euLotlUnavailableWarranted(
  * against is a store anchor trusted only for the other role, and no trusted list trusts that
  * anchor at the validation time (see [managedAnchorType] and [isDowngradedByPolicy]).
  *
+ * A trust store that cannot be read never stops the validation: it goes on without any of the store's
+ * certificates, and so without the roles the store limits them to, and the report says so in
+ * [ValidationReport.notices].
+ *
  * Revocation data that predates the time it has to cover is reported as a warning without changing
  * the indication, because it does not make the signature invalid — it makes it under-evidenced (see
  * [annotateRevocationCoverage]).
@@ -119,6 +128,20 @@ class DssValidationRepository(
 ) : ValidationRepository {
 	
 	private val adeSPolicy = AdESPolicy()
+	
+	/**
+	 * What the trust store gives one validation, read in one go.
+	 *
+	 * @property anchors The directly trusted certificates of the active scope.
+	 * @property globalFingerprints The fingerprints of the certificates in the global scope.
+	 * @property profileFingerprints The fingerprints of the certificates in the active profile's scope,
+	 *   or none without a profile.
+	 */
+	private class StoredTrust(
+		val anchors: List<ResolvedTrustAnchor> = emptyList(),
+		val globalFingerprints: Set<String> = emptySet(),
+		val profileFingerprints: Set<String> = emptySet(),
+	)
 	
 	/**
 	 * Runs DSS's [CompleteValidationContextExecutor], which evaluates the verifier alerts that
@@ -174,10 +197,12 @@ class DssValidationRepository(
 			val document = InMemoryDocument(parameters.inputBytes, parameters.inputName)
 
 			val statusAlert = CollectingStatusAlert()
-			val directAnchors = trustStore.resolve(TrustScope.of(parameters.resolvedConfig?.profileName))
-				.getOrElse { emptyList() }
+			val profileName = parameters.resolvedConfig?.profileName
+			val readTrust = readStoredTrust(profileName)
+				.onLeft { logger.warn { "Validating without the trust store: ${it.message} (${it.details})" } }
+			val storedTrust = readTrust.getOrElse { StoredTrust() }
 			val (cv, tlWarnings) = dssServiceFactory.buildValidationCertificateVerifier(
-				parameters.resolvedConfig, directAnchors
+				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			val validator = SignedDocumentValidator.fromDocument(document)
 				.apply {
@@ -194,24 +219,15 @@ class DssValidationRepository(
 
 			val reports = validator.validateDocument(policy)
 
-			parameters.rawReportOutputPath?.let { outPath ->
-				writeRawReport(reports, outPath, parameters.rawReportFormat)
+			val verifierMessages = statusAlert.drain()
+			val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
+				warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
 			}
-
-			val verifierWarnings = warningSanitizer
-				.sanitize(statusAlert.drain(), certificateNamesById(reports))
-				.annotatedSummaries
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
 
-			val profileName = parameters.resolvedConfig?.profileName
-			val globalTrustedFingerprints = trustStore.list(TrustScope.Global)
-				.getOrElse { emptyList() }.map { it.fingerprint }.toSet()
-			val profileTrustedFingerprints = profileName
-				?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { emptyList() }.map { it.fingerprint }.toSet() }
-				?: emptySet()
 			val trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource> = { cert ->
-				trustSourcesFor(cert, globalTrustedFingerprints, profileTrustedFingerprints, profileName)
+				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
 			val validationTime = reports.diagnosticData.validationDate
 			val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
@@ -221,12 +237,12 @@ class DssValidationRepository(
 			}
 
 			val report = convertReports(
-				reports, parameters.inputName, anchorTypeByDssId(directAnchors), trustSourcesOf, trustedByList,
+				reports, parameters.inputName, anchorTypeByDssId(storedTrust.anchors), trustSourcesOf, trustedByList,
 			)
 			val annotatedSignatures = report.signatures.map { sig ->
 				annotateRevocationCoverage(
 					annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
-					verifierWarnings,
+					summariesConcerning,
 					reports,
 				)
 			}
@@ -241,12 +257,17 @@ class DssValidationRepository(
 			report.copy(
 				signatures = annotatedSignatures,
 				timestamps = report.timestamps.map {
-					annotateRevocationCoverage(it, verifierWarnings, reports)
+					annotateRevocationCoverage(it, summariesConcerning, reports)
 				},
 				tlWarnings = euLotlWarning +
 					tlWarnings +
-					unattributableSummaries(verifierWarnings, reports),
+					unattributableSummaries(summariesConcerning, reports),
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
+				notices = if (readTrust.isLeft()) {
+					listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+				} else {
+					emptyList()
+				},
 			)
 		}.mapLeft { exception ->
 			ValidationError.validationFailed(
@@ -256,6 +277,24 @@ class DssValidationRepository(
 		}
 	}
 	
+	/**
+	 * Read what the trust store holds for the global scope and for [profileName]'s, or return the first
+	 * error. When any of these reads fails, the store counts as unreadable as a whole, so that a report never
+	 * rests on some of its certificates while it says that none was used. A single certificate whose file is
+	 * missing or damaged is no such error: the store logs it, leaves it out and gives the others.
+	 */
+	private suspend fun readStoredTrust(profileName: String?): OperationResult<StoredTrust> {
+		val anchors = trustStore.resolve(TrustScope.of(profileName)).getOrElse { return it.left() }
+		val global = trustStore.list(TrustScope.Global).getOrElse { return it.left() }
+		val profile = profileName
+			?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { return it.left() } }
+			.orEmpty()
+		return StoredTrust(anchors, global.fingerprints(), profile.fingerprints()).right()
+	}
+
+	/** The fingerprints of these certificates. */
+	private fun List<TrustedCertificate>.fingerprints(): Set<String> = map { it.fingerprint }.toSet()
+
 	/**
 	 * The [ValidationPolicy] to validate under: the file at [customPolicyPath] when one is given,
 	 * otherwise the file [config] names when its policy type is [ValidationPolicyType.CUSTOM_FILE],
@@ -447,7 +486,7 @@ class DssValidationRepository(
 		val qualification = try {
 			detailedReport.getTimestampQualification(id)
 				?.takeIf { it != TimestampQualification.NA }
-				?.name?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.uppercase() }
+				?.readable
 		} catch (_: Exception) {
 			null
 		}
@@ -729,8 +768,13 @@ class DssValidationRepository(
 	 * This serves as a safety net on top of the DSS policy patching performed in
 	 * [AdESPolicy.load]: even when a custom policy file is loaded (which may not
 	 * reflect the disabled sets), the user always sees an explicit warning.
+	 *
+	 * [SignatureValidationResult.hashAlgorithm] and [SignatureValidationResult.encryptionAlgorithm]
+	 * hold the names of DSS's enum constants, such as `SHA3_256` and `RSASSA_PSS`, which are not
+	 * always spelled as the `dssName` of the domain enums, so each disabled algorithm is compared
+	 * by the constant DSS maps it to.
 	 */
-	private fun annotateDisabledAlgorithms(
+	internal fun annotateDisabledAlgorithms(
 		sig: SignatureValidationResult,
 		disabledHash: Set<HashAlgorithm>,
 		disabledEncryption: Set<EncryptionAlgorithm>,
@@ -738,19 +782,13 @@ class DssValidationRepository(
 		val extra = mutableListOf<LocalizableText>()
 
 		val sigHashName = sig.hashAlgorithm
-		if (sigHashName != null) {
-			val matched = disabledHash.find { it.dssName.equals(sigHashName, ignoreCase = true) }
-			if (matched != null) {
-				extra += LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, sigHashName)
-			}
+		if (sigHashName != null && disabledHash.any { DigestAlgorithm.forName(it.dssName).name == sigHashName }) {
+			extra += LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, sigHashName)
 		}
 
 		val sigEncName = sig.encryptionAlgorithm
-		if (sigEncName != null) {
-			val matched = disabledEncryption.find { it.dssName.equals(sigEncName, ignoreCase = true) }
-			if (matched != null) {
-				extra += LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, sigEncName)
-			}
+		if (sigEncName != null && disabledEncryption.any { it.toDss().name == sigEncName }) {
+			extra += LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, sigEncName)
 		}
 		
 		return if (extra.isEmpty()) sig
@@ -764,17 +802,22 @@ class DssValidationRepository(
 	 * DSS raises these against the validation context as a whole while naming the certificates they
 	 * concern, so a document carrying several signatures would otherwise see one signature's gap
 	 * repeated on all of them. Each warning is placed where it belongs: one naming the signing chain
-	 * goes to the signature, one naming a timestamp's own chain goes to that timestamp.
+	 * goes to the signature, one naming a timestamp's own chain goes to that timestamp. Where one
+	 * names certificates of several of them, each is told of its own alone: how many of its
+	 * certificates are concerned, and the time by which newer revocation data is due for those.
 	 *
 	 * The indication is deliberately left untouched. Revocation data issued before the time it has
 	 * to cover does not make a signature invalid — the ETSI process reaches PASSED without it, since
 	 * DSS's default policy sets revocation freshness to `IGNORE` — but it does leave the signature
 	 * resting on evidence that could not have recorded a revocation happening after that evidence
 	 * was issued. That is a warning, not a failure.
+	 *
+	 * @param summariesConcerning The summaries of the verifier's warnings about the objects whose DSS
+	 *   identifiers the predicate accepts, those alone (see [DssWarningSanitizer.sanitize]).
 	 */
 	private fun annotateRevocationCoverage(
 		sig: SignatureValidationResult,
-		warnings: List<AnnotatedWarning>,
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
 		reports: Reports,
 	): SignatureValidationResult {
 		val chainIds = reports.diagnosticData.getSignatureById(sig.signatureId)
@@ -783,8 +826,8 @@ class DssValidationRepository(
 			?.toSet()
 			?: emptySet()
 		return sig.copy(
-			warnings = sig.warnings + summariesNaming(warnings, chainIds),
-			timestamps = sig.timestamps.map { annotateRevocationCoverage(it, warnings, reports) },
+			warnings = sig.warnings + summariesConcerning { it in chainIds },
+			timestamps = sig.timestamps.map { annotateRevocationCoverage(it, summariesConcerning, reports) },
 		)
 	}
 
@@ -792,37 +835,33 @@ class DssValidationRepository(
 	 * Attach the revocation-coverage warnings naming [timestamp] itself or a certificate of its
 	 * chain — the proof-of-existence gap DSS reports when a timestamp's TSA chain has no revocation
 	 * data issued after the timestamp it has to cover.
+	 *
+	 * @param summariesConcerning As in the overload for a signature.
 	 */
 	private fun annotateRevocationCoverage(
 		timestamp: TimestampValidationResult,
-		warnings: List<AnnotatedWarning>,
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
 		reports: Reports,
 	): TimestampValidationResult {
 		val ownedIds = reports.diagnosticData.getTimestampList()
 			.find { it.id == timestamp.timestampId }
 			?.let { tsw -> tsw.certificateChain.map { it.id }.toSet() + tsw.id }
 			?: emptySet()
-		return timestamp.copy(warnings = timestamp.warnings + summariesNaming(warnings, ownedIds))
+		return timestamp.copy(warnings = timestamp.warnings + summariesConcerning { it in ownedIds })
 	}
 
 	/**
-	 * The summaries of the [warnings] naming at least one of [ownedIds].
+	 * The summaries of what [annotateRevocationCoverage] cannot place on a signature or a timestamp of
+	 * the document: a warning DSS raised without naming its objects at all, and, of one that names
+	 * some, the objects that belong to no chain. Reported at document level so that a warning is
+	 * never silently dropped.
 	 */
-	private fun summariesNaming(warnings: List<AnnotatedWarning>, ownedIds: Set<String>): List<LocalizableText> =
-		if (ownedIds.isEmpty()) emptyList()
-		else warnings.filter { warning -> warning.affectedIds.any { it in ownedIds } }.map { it.summary }
-
-	/**
-	 * The summaries of the [warnings] naming no signature and no timestamp of the document, which
-	 * [annotateRevocationCoverage] therefore cannot place: one DSS raised without naming its objects
-	 * at all, or one naming an object belonging to no chain. Reported at document level so that a
-	 * warning is never silently dropped.
-	 */
-	private fun unattributableSummaries(warnings: List<AnnotatedWarning>, reports: Reports): List<LocalizableText> {
+	private fun unattributableSummaries(
+		summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText>,
+		reports: Reports,
+	): List<LocalizableText> {
 		val attributable = attributableDssIds(reports)
-		return warnings
-			.filter { warning -> warning.affectedIds.none { it in attributable } }
-			.map { it.summary }
+		return summariesConcerning { it !in attributable }
 	}
 
 	/**
@@ -843,67 +882,35 @@ class DssValidationRepository(
 	}
 
 	/**
-	 * Map every certificate DSS saw in a signing or a timestamp chain to its readable distinguished
-	 * name, so that [DssWarningSanitizer] can name the certificates a warning is about rather than
-	 * only counting them.
-	 */
-	private fun certificateNamesById(reports: Reports): Map<String, String> {
-		val diagnosticData = reports.diagnosticData
-		val signatureChains = reports.simpleReport.signatureIdList
-			.mapNotNull { diagnosticData.getSignatureById(it) }
-			.flatMap { it.certificateChain }
-		val timestampChains = diagnosticData.getTimestampList().flatMap { it.certificateChain }
-		return (signatureChains + timestampChains)
-			.mapNotNull { cert -> cert.getCertificateDN()?.let { cert.id to readableDistinguishedName(it) } }
-			.toMap()
-	}
-
-	/**
 	 * Marshal the raw DSS report XML strings the caller actually requested via
 	 * [ValidationParameters.rawReportFormats] so they can be carried on the domain
 	 * [ValidationReport] for later export.
 	 *
 	 * Each `reports.xml*` getter triggers a JAXB marshalling pass (the diagnostic-data
 	 * report in particular can be large), so formats absent from [formats] are never
-	 * marshaled. An empty [formats] set — the default for the CLI and server, which do
-	 * not expose raw-report export — skips marshalling entirely.
+	 * marshaled, and an empty [formats] set, the default, skips marshalling entirely. The
+	 * strings are the ones DSS writes itself, with no round-trip through the domain model.
+	 *
+	 * A report DSS cannot marshal is left out and logged: the validation is complete by then,
+	 * so its verdict must not be lost with the raw report.
 	 */
-	private fun extractRawReports(
+	internal fun extractRawReports(
 		reports: Reports,
 		formats: Set<RawReportFormat>,
-	): Map<RawReportFormat, String> {
-		if (formats.isEmpty()) return emptyMap()
-		return buildMap {
-			if (RawReportFormat.XML_DETAILED in formats) {
-				reports.xmlDetailedReport?.let { put(RawReportFormat.XML_DETAILED, it) }
+	): Map<RawReportFormat, String> = buildMap {
+		for (format in formats) {
+			runCatching {
+				when (format) {
+					RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport
+					RawReportFormat.XML_SIMPLE -> reports.xmlSimpleReport
+					RawReportFormat.XML_DIAGNOSTIC -> reports.xmlDiagnosticData
+					RawReportFormat.XML_ETSI -> reports.xmlValidationReport
+				}
 			}
-			if (RawReportFormat.XML_SIMPLE in formats) {
-				reports.xmlSimpleReport?.let { put(RawReportFormat.XML_SIMPLE, it) }
-			}
-			if (RawReportFormat.XML_DIAGNOSTIC in formats) {
-				reports.xmlDiagnosticData?.let { put(RawReportFormat.XML_DIAGNOSTIC, it) }
-			}
-			if (RawReportFormat.XML_ETSI in formats) {
-				reports.xmlValidationReport?.let { put(RawReportFormat.XML_ETSI, it) }
-			}
+				.onFailure { logger.warn(it) { "DSS could not write its ${format.name} report" } }
+				.getOrNull()
+				?.let { put(format, it) }
 		}
-	}
-
-	/**
-	 * Write the native DSS report in the requested [format] to [outputPath].
-	 *
-	 * Uses the pre-marshaled XML strings that [Reports] caches internally, so the
-	 * output is identical to what the DSS webapp produces — no round-trip through the
-	 * domain model.
-	 */
-	private fun writeRawReport(reports: Reports, outputPath: String, format: RawReportFormat) {
-		val xml = when (format) {
-			RawReportFormat.XML_DETAILED -> reports.xmlDetailedReport
-			RawReportFormat.XML_SIMPLE -> reports.xmlSimpleReport
-			RawReportFormat.XML_DIAGNOSTIC -> reports.xmlDiagnosticData
-			RawReportFormat.XML_ETSI -> reports.xmlValidationReport
-		}
-		File(outputPath).also { it.parentFile?.mkdirs() }.writeText(xml)
 	}
 
 	/**

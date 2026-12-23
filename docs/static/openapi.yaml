@@ -1551,7 +1551,15 @@ components:
       description: >
         Validation report for the uploaded PDF, localized per the `Accept-Language` header. Every
         field is always present in the response; fields documented as nullable may carry `null`.
-      required: [documentName, validationTime, overallResult, signatures, timestamps, tlWarnings, rawReports]
+      required:
+        - documentName
+        - validationTime
+        - overallResult
+        - signatures
+        - timestamps
+        - tlWarnings
+        - rawReports
+        - notices
       properties:
         documentName:
           type: string
@@ -1576,11 +1584,20 @@ components:
             $ref: '#/components/schemas/LocalizableText'
         rawReports:
           type: object
-          description: Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`.
+          description: >
+            Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`. A
+            requested format DSS could not produce is missing, while the rest of the report stands.
           additionalProperties:
             type: string
           propertyNames:
             enum: [XML_DETAILED, XML_SIMPLE, XML_DIAGNOSTIC, XML_ETSI]
+        notices:
+          type: array
+          description: >
+            What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
+            could not read its trust store and validated without the certificates it holds. Usually empty.
+          items:
+            $ref: '#/components/schemas/LocalizableText'
 
     ValidationResult:
       type: string
@@ -1702,6 +1719,9 @@ components:
           description: When the timestamp was produced; `null` when it is unknown.
         qualification:
           type: [string, 'null']
+          description: >
+            Whether the timestamp is a qualified one, by DSS's short name: `QTSA` when it is, `TSA` when
+            it is not, and `null` when DSS could not tell.
         tsaSubjectDN:
           type: [string, 'null']
         euLotlBacked:

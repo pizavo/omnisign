@@ -97,6 +97,10 @@ fun ValidationReport.toPlainText(
 		appendLine("Trust tier:      ${overallTrustTier.label().english()}")
 	}
 	appendLine()
+	if (notices.isNotEmpty()) {
+		notices.forEach { appendLine("⚠ ${it.english().shown()}") }
+		appendLine()
+	}
 
 	if (signatures.isEmpty()) {
 		appendLine("No signatures found in the document.")

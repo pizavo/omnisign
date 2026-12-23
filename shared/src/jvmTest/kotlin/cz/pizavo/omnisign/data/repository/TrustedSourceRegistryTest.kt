@@ -34,6 +34,7 @@ import eu.europa.esig.dss.tsl.source.LOTLSource
 import eu.europa.esig.dss.tsl.source.TLSource
 import eu.europa.esig.dss.xades.XAdESSignatureParameters
 import eu.europa.esig.dss.xades.signature.XAdESService
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
@@ -41,6 +42,7 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -83,7 +85,8 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  *
  * It verifies that a custom list configured with a signing certificate supplies trust only while
  * its signature verifies against that certificate, that the warning and the log say so when it
- * does not, and that a list configured without one is used whatever its signature. A list left out
+ * does not, and that a list configured without one is used whatever its signature, unless its content
+ * is no trusted list at all, which the warning and the log say too. A list left out
  * supplies trust again once the reason is gone, even when its copy has not changed, and after a hard
  * refresh the scheduled refresh carries on from the copies the hard refresh loaded, reading them
  * from the cache again. A hard refresh that downloads no list keeps the job that loaded the list;
@@ -447,6 +450,56 @@ class TrustedSourceRegistryTest : FunSpec({
 
 		warnings.shouldBeEmpty()
 		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+	}
+
+	/** The warning that the list at [url] is not used because its content is no trusted list. */
+	fun unreadableContentWarning(url: String) =
+		LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE, "1 trusted list", url)
+
+	test("a list without a signing certificate whose content is no trusted list supplies no trust, and says so") {
+		/** Expect the list that holds [content] to supply no trust, with a warning of [key] alone. */
+		fun expectWarning(key: MessageKey, content: String) {
+			val url = listUrl("no-list.xml", content)
+			val cv = CommonCertificateVerifier()
+
+			withClue(content) {
+				isolatedRegistry().composeInto(cv, customListConfig("no-list-tl", url, null)) shouldBe
+					listOf(LocalizableText.of(key, "1 trusted list", url))
+				cv.trustedCertSources.numberOfCertificates shouldBe 0
+			}
+		}
+
+		expectWarning(MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE, "<html><body>Moved</body></html>")
+		expectWarning(MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE, "<Error><Code>NoSuchKey</Code></Error>")
+		expectWarning(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "<html><body>Moved<br></body></html>")
+		expectWarning(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "not XML at all")
+	}
+
+	test("a list whose content breaks loses its trust with a warning, logged once, until it is a trusted list again") {
+		val listed = generateSelfSignedCert()
+		val xml = compiledList(listed)
+		val url = listUrl("breaking.xml", xml)
+		val config = customListConfig("breaking-tl", url, null)
+		val registry = isolatedRegistry()
+		registry.composeInto(CommonCertificateVerifier(), config).shouldBeEmpty()
+
+		listUrl("breaking.xml", "<html/>")
+		val events = eventsLoggedDuring {
+			registry.refreshAll()
+			registry.forceRefreshAll().shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name shouldBe
+				"breaking-tl"
+		}
+		val broken = CommonCertificateVerifier()
+		registry.composeInto(broken, config) shouldBe listOf(unreadableContentWarning(url))
+		broken.trustedCertSources.numberOfCertificates shouldBe 0
+		events.filter { it.formattedMessage.contains("could not be read as a trusted list") }
+			.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG)
+
+		listUrl("breaking.xml", xml)
+		registry.forceRefreshAll().shouldBeNull()
+		val mended = CommonCertificateVerifier()
+		registry.composeInto(mended, config).shouldBeEmpty()
+		mended.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
 	}
 
 	test("a hard refresh drops the trust of a list whose listed certificate was swapped after it was signed") {

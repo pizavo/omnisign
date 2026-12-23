@@ -14,7 +14,8 @@ import kotlin.time.Instant
  * @property subIndication Optional sub-indication providing additional detail.
  * @property productionTime Point in time at which the timestamp was produced, or `null` when DSS gives
  *   none. A timestamp without one proves no date at which the document existed.
- * @property qualification Optional qualification level (e.g. QTSA).
+ * @property qualification Whether the timestamp is a qualified one, by the short name DSS gives it: `QTSA` when
+ *   it is and `TSA` when it is not, or `null` when DSS could not tell.
  * @property tsaSubjectDN Distinguished name of the Timestamp Authority's certificate subject.
  * @property euLotlBacked True when the TSA's trust anchor is on the EU LOTL (or a national trusted
  *   list that is a member of it), as opposed to a commercial or user-added custom-trusted TSA.

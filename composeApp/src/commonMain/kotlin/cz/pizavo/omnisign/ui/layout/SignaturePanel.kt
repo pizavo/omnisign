@@ -179,6 +179,7 @@ private fun ReportDetails(report: ValidationReport, alertIfNotEuLotl: Boolean) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         OverallResultBadge(report = report, alertIfNotEuLotl = alertIfNotEuLotl)
+        report.notices.forEach { NoticeRow(it) }
 
         Spacer(modifier = Modifier.height(4.dp))
 
@@ -211,25 +212,32 @@ private fun ReportDetails(report: ValidationReport, alertIfNotEuLotl: Boolean) {
             HorizontalDivider()
             Spacer(modifier = Modifier.height(4.dp))
             Text(text = stringResource(Res.string.signature_trusted_list_warnings), style = LumoTheme.typography.h4)
-            report.tlWarnings.forEach { warning ->
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        painter = painterResource(Res.drawable.icon_alert_warning),
-                        contentDescription = null,
-                        modifier = Modifier.padding(top = 3.dp).size(14.dp),
-                        tint = LumoTheme.colors.warning,
-                    )
-                    Text(
-                        text = warning.localized(),
-                        style = LumoTheme.typography.body2,
-                        color = LumoTheme.colors.warning,
-                    )
-                }
-            }
+            report.tlWarnings.forEach { NoticeRow(it) }
         }
+    }
+}
+
+/**
+ * A row for [notice], a warning about the report rather than about one signature or timestamp, behind a
+ * warning icon.
+ */
+@Composable
+private fun NoticeRow(notice: LocalizableText) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            painter = painterResource(Res.drawable.icon_alert_warning),
+            contentDescription = null,
+            modifier = Modifier.padding(top = 3.dp).size(14.dp),
+            tint = LumoTheme.colors.warning,
+        )
+        Text(
+            text = notice.localized(),
+            style = LumoTheme.typography.body2,
+            color = LumoTheme.colors.warning,
+        )
     }
 }
 

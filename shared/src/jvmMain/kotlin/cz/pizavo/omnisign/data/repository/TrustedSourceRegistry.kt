@@ -95,8 +95,9 @@ class TrustedSourceRegistry(
 	 * The registry reads [signingCertPath] itself and hands the certificate to [buildJob] (see
 	 * [buildJobFor]), so [job] stays `null` while the file cannot be read, and
 	 * [signingCertificateFailure] holds the reason it last could not, so that reason is logged
-	 * once rather than on every attempt. [unverifiedWarning] does the same for the warning about
-	 * lists whose signature could not be verified (see [recordWarnings]).
+	 * once rather than on every attempt. [unusableWarnings] does the same for the warnings about
+	 * lists whose signature could not be verified or whose content could not be read (see
+	 * [recordWarnings]).
 	 */
 	private class RetainedTl(
 		val id: TrustedSourceId,
@@ -175,7 +176,7 @@ class TrustedSourceRegistry(
 		var signingCertificateFailure: String? = null
 
 		@Volatile
-		var unverifiedWarning: LocalizableText? = null
+		var unusableWarnings: List<LocalizableText> = emptyList()
 	}
 
 	/**
@@ -827,28 +828,33 @@ class TrustedSourceRegistry(
 	 * Replace the warnings of [entry] with those of [job]'s last refresh, and its
 	 * [RetainedTl.undownloadedHosts] with the lists that refresh could not download.
 	 *
-	 * A warning about lists left out because their signature could not be verified is logged
-	 * too, so that `config tl refresh`, which reports such a list only as not refreshed, says
-	 * why. Like [recordUnreadableSigningCertificate], it is logged at WARN when it is new and at
-	 * DEBUG while it stays the same.
+	 * A warning about lists left out because their signature could not be verified, or their
+	 * content could not be read as a trusted list, is logged too, so that `config tl refresh`,
+	 * which reports such a list only as not refreshed, says why. Like
+	 * [recordUnreadableSigningCertificate], it is logged at WARN when it is new and at DEBUG while it
+	 * stays the same.
 	 */
 	private fun recordWarnings(entry: RetainedTl, job: TLValidationJob) {
 		val summary = job.summary
 		entry.undownloadedHosts = DssServiceFactory.undownloadedListHosts(summary, entry.synchronizationStrategy)
 		val warnings = DssServiceFactory.collectTlWarnings(summary, entry.synchronizationStrategy)
-		val unverified = warnings.firstOrNull {
-			(it as? LocalizableText.Keyed)?.key == MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED
+		val unusable = warnings.filter { (it as? LocalizableText.Keyed)?.key in UNUSABLE_LIST_KEYS }
+		unusable.forEach { warning ->
+			if (warning in entry.unusableWarnings) logger.debug { warning.english() }
+			else logger.warn { warning.english() }
 		}
-		if (unverified != null) {
-			if (unverified == entry.unverifiedWarning) logger.debug { unverified.english() }
-			else logger.warn { unverified.english() }
-		}
-		entry.unverifiedWarning = unverified
+		entry.unusableWarnings = unusable
 		entry.warnings = warnings
 	}
 
 	/** Registry constants, the lists the EU LOTL's source loads, and the addresses read from local files. */
 	internal companion object {
+		/** The warnings about lists that were downloaded but supply no trust. */
+		private val UNUSABLE_LIST_KEYS = setOf(
+			MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
+			MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+		)
+
 		/**
 		 * Cache-expiration value that forces [FileCacheDataLoader] to treat every
 		 * cached file as expired (`now - lastModified >= 0` always holds), so a

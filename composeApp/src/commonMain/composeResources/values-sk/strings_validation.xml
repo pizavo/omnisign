@@ -52,4 +52,5 @@
 	<string name="validation_hash_disabled">Hašovací algoritmus %1$s je vo vašej konfigurácii zakázaný</string>
 	<string name="validation_encryption_disabled">Šifrovací algoritmus %1$s je vo vašej konfigurácii zakázaný</string>
 	<string name="validation_eu_lotl_unavailable">Nepodarilo sa stiahnuť zoznam dôveryhodných zoznamov EÚ (LOTL), takže podpis alebo časovú pečiatku nebolo možné overiť voči dôvere EÚ. Obnovte pripojenie, aktualizujte dôveryhodné zoznamy a overte znova.</string>
+	<string name="validation_trust_store_unreadable">Úložisko dôvery nemožno prečítať, preto táto správa vznikla bez dôveryhodných certifikátov, ktoré sú v ňom uložené. Podpis alebo časová pečiatka, ktorá sa o niektorý z nich opiera, sa tu považuje za nedôveryhodnú.</string>
 </resources>

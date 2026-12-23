@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
  * In-progress trusted list definition built interactively through the CLI builder.
  *
  * A draft collects [TrustServiceProviderDraft] entries and is eventually compiled
- * into a standards-conformant ETSI TS 119612 XML document by the platform-specific
- * `TrustedListCompiler`.
+ * into ETSI TS 119612 XML by the platform-specific `TrustedListCompiler`, valid against the
+ * standard's schema but without the signature the standard requires.
  */
 @Serializable
 data class CustomTrustedListDraft(
@@ -137,6 +137,13 @@ data class TrustServiceDraft(
     /**
      * Path to the PEM or DER certificate file that represents the service's digital identity.
      */
-    val certificatePath: String
+    val certificatePath: String,
+
+    /**
+     * When the service's status began, set when a list is first compiled with it and kept for every
+     * later one (see [withStatusStarts]). `null` until then, and in a draft saved or exported by a
+     * version that did not keep it, whose next compiled list begins the status.
+     */
+    val statusStart: TrustServiceStatusStart? = null
 )
 

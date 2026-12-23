@@ -28,7 +28,8 @@ With `--signing-cert`, the list supplies trust only while its signature verifies
 certificate. A list that is unsigned, signed with another key or changed after it was signed is not
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
-refreshed. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
+refreshed. The same goes, with or without `--signing-cert`, for a list whose content cannot be read as
+a trusted list. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
 stderr that it will not be verified, and, for an `http://` source, that the list arrives
 unencrypted, so anyone on the network path can change the certificates it lists. An `http://`
 source with `--signing-cert` gets no such warning: a list changed on the way no longer verifies and
@@ -114,8 +115,9 @@ commands still use the copy in the cache:
 ```
 
 A list whose signing certificate cannot be read is reported the same way, after a warning that names
-the file, and so is a list whose signature could not be verified, after a warning that names its
-address. The command also exits with status 1, saying why, when the refresh cannot run at all.
+the file, and so is a list whose signature could not be verified, or whose content could not be read
+as a trusted list, after a warning that names its address. The command also exits with status 1,
+saying why, when the refresh cannot run at all.
 
 A member-state list the EU LOTL points to is not reported that way. When the command refreshes the
 EU LOTL but cannot download some of the lists it points to, it names each by its host in a warning
@@ -132,7 +134,7 @@ such a list, if there is one, and name it among their
 
 ## `config tl build` — Build custom trusted lists
 
-The TL builder lets you create your own ETSI TS 119612-compliant Trusted List XML,
+The TL builder lets you create your own Trusted List XML in the format of ETSI TS 119612,
 useful for organisations that need to trust internal CAs.
 
 | Subcommand                                                         | Description                                                |
@@ -150,13 +152,26 @@ useful for organisations that need to trust internal CAs.
 Both `create` and `compile` accept `-p, --profile <name>` to register the compiled list into a
 profile's validation config instead of the global config.
 
-The compiled list is not signed, so `create` and `compile` register it without a signing
-certificate, and it is used whatever it says. Both say so after registering it, and how to have it
-verified: sign the file with an enveloped XAdES signature and register the signed file under the
-same name with `config tl add --signing-cert`.
+The compiled list is not signed, although the standard requires a signature (clause 5.7), so
+`create` and `compile` register it without a signing certificate, and it is used whatever it says.
+Both say so after registering it, and how to have it verified: sign the file with an enveloped XAdES
+signature and register the signed file under the same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
 command that loads the list reads the new version from that file.
+
+The list states since when each service has had its status, and the check of a signature's
+qualification finds the service `granted` only from then on: it does not count for a certificate
+issued, or a signature made, before that date. Trust in the service's certificate does not depend on
+the date. It is the moment a list is first compiled with that status, because the standard allows no
+earlier one (clause 5.5.5). The draft keeps it, so compiling again to add another service does not move
+it, and neither does a renewed certificate with the same key and subject name, which the standard counts
+as the same service (clause 5.5.3). It starts anew when you compile the list with another status or type
+for the service, or with a certificate that has another key or subject name, even under the same file
+name. It also starts anew when the service is removed and added again, and when the draft is deleted and
+created again. Importing a configuration exported earlier brings back the drafts of that time with their
+dates. If the status of a service has changed since, remove that service and add it again before you
+compile such a draft, even if the status is the same again today.
 
 If the wizard cannot save a provider, `create` stops there with status 1 and keeps the draft with
 the providers saved before it; finish it with `tsp add` and `service add`.

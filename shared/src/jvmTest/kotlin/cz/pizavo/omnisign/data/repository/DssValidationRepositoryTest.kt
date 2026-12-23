@@ -1,31 +1,50 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.left
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.EncryptionAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
+import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
+import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.e2e.TestPki
+import eu.europa.esig.dss.alert.StatusAlert
+import eu.europa.esig.dss.alert.status.ObjectStatus
+import eu.europa.esig.dss.detailedreport.jaxb.XmlTimestamp
+import eu.europa.esig.dss.detailedreport.jaxb.XmlValidationTimestampQualification
+import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
+import eu.europa.esig.dss.enumerations.TimestampQualification
 import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.model.TimestampBinary
+import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
@@ -40,12 +59,15 @@ import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import eu.europa.esig.dss.validation.reports.Reports
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.inspectors.forAll
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -67,6 +89,7 @@ import org.bouncycastle.cms.jcajce.JcaSimpleSignerInfoGeneratorBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
 import org.bouncycastle.tsp.TimeStampTokenGenerator
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.math.BigInteger
 import java.security.KeyStore
@@ -76,6 +99,7 @@ import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.Locale
 import java.util.Properties
+import kotlin.io.path.writeText
 
 /**
  * Verifies the critical invariants of [DssServiceFactory] and [DssValidationRepository]
@@ -105,6 +129,20 @@ import java.util.Properties
  *
  * A date DSS does not give, such as the validity of a signing certificate the signature does not carry,
  * is unknown in the report rather than a made-up date.
+ *
+ * A signature made with a disabled hash or encryption algorithm says so in a warning, whichever algorithm
+ * it is and whatever policy the document is validated under.
+ *
+ * A verifier's warning about certificates or timestamps of the document counts and dates, on each signature and
+ * timestamp, one inside a signature included, that one's own alone, and at document level what belongs to none.
+ *
+ * A certificate the trust store anchors names each scope of the store that holds it. A trust store that
+ * cannot be read, or gives only a part of what it holds, vouches for nothing, and the report says so once,
+ * in its notices.
+ *
+ * A timestamp's qualification is the short name DSS gives it, and missing when DSS could not tell.
+ *
+ * A raw report DSS cannot write is missing from the report, which keeps its verdict, and logged.
  */
 class DssValidationRepositoryTest : FunSpec({
 
@@ -253,21 +291,29 @@ class DssValidationRepositoryTest : FunSpec({
 
 	// ── Report language ──────────────────────────────────────────────────────
 
-	fun signedPdf(): ByteArray {
+	/** A PDF signed with the committed test signer's RSA key, padded as [encryption] says. */
+	fun signedPdf(
+		encryption: DssEncryptionAlgorithm = DssEncryptionAlgorithm.RSA,
+		timestamps: TSPSource? = null,
+	): ByteArray {
 		val p12 = DssValidationRepositoryTest::class.java.getResourceAsStream("/e2e/signer.test.p12")?.readBytes()
 			?: error("Missing test fixture /e2e/signer.test.p12")
 		return Pkcs12SignatureToken(p12, KeyStore.PasswordProtection("test1234".toCharArray())).use { token ->
 			val key = token.keys.first()
 			val parameters = PAdESSignatureParameters().apply {
-				signatureLevel = DssSignatureLevel.PAdES_BASELINE_B
+				signatureLevel =
+					if (timestamps == null) DssSignatureLevel.PAdES_BASELINE_B else DssSignatureLevel.PAdES_BASELINE_T
+				contentSize = 2 * contentSize
 				signingCertificate = key.certificate
 				certificateChain = key.certificateChain.toList()
+				encryptionAlgorithm = encryption
 			}
 			val service = PAdESService(CommonCertificateVerifier(true)).apply {
 				setPdfObjFactory(PdfBoxNativeObjectFactory())
+				timestamps?.let(::setTspSource)
 			}
 			val document = InMemoryDocument(unsignedPdf("to-sign.pdf").readBytes())
-			val signature = token.sign(service.getDataToSign(document, parameters), parameters.digestAlgorithm, key)
+			val signature = token.sign(service.getDataToSign(document, parameters), parameters.signatureAlgorithm, key)
 			service.signDocument(document, parameters, signature).openStream().use { it.readBytes() }
 		}
 	}
@@ -518,14 +564,13 @@ class DssValidationRepositoryTest : FunSpec({
 		TimestampBinary(generator.generate(request, BigInteger.ONE, Date()).encoded)
 	}
 
-	/** An unsigned PDF with a document timestamp from [offlineTsp] over it. */
-	fun timestampedPdf(): ByteArray {
+	/** [pdf], unsigned unless given, with a document timestamp from [offlineTsp] over it. */
+	fun timestampedPdf(pdf: ByteArray = unsignedPdf("to-timestamp.pdf").readBytes()): ByteArray {
 		val service = PAdESService(CommonCertificateVerifier(true)).apply {
 			setPdfObjFactory(PdfBoxNativeObjectFactory())
 			setTspSource(offlineTsp)
 		}
-		val document = InMemoryDocument(unsignedPdf("to-timestamp.pdf").readBytes())
-		return service.timestamp(document, PAdESTimestampParameters()).openStream().use { it.readBytes() }
+		return service.timestamp(InMemoryDocument(pdf), PAdESTimestampParameters()).openStream().use { it.readBytes() }
 	}
 
 	/** [pdf] with the version digit of its `%PDF-1.x` header changed, a byte every signature and timestamp covers. */
@@ -545,7 +590,7 @@ class DssValidationRepositoryTest : FunSpec({
 	 * factory builds them, and reads the test CA's revocation list offline, so that the revocation status of
 	 * a chain the store anchors is settled.
 	 */
-	fun storeRepository(store: FileTrustStore): DssValidationRepository {
+	fun storeRepository(store: TrustStore): DssValidationRepository {
 		val factory = mockk<DssServiceFactory>(relaxed = true)
 		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
 		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
@@ -557,6 +602,27 @@ class DssValidationRepositoryTest : FunSpec({
 			CertificateVerifierResult(verifier)
 		}
 		return DssValidationRepository(factory, store, DssWarningSanitizer())
+	}
+
+	/**
+	 * A repository whose verifier has no trust anchor and raises [statuses] through the alert the repository
+	 * collects its warnings with, as DSS raises them while it gathers the validation data.
+	 */
+	fun alertingRepository(vararg statuses: ObjectStatus): DssValidationRepository {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.buildPdfObjectFactory() } returns PdfBoxNativeObjectFactory()
+		every { factory.buildValidationCertificateVerifier(any(), any(), any()) } answers {
+			val alert = thirdArg<() -> StatusAlert>()()
+			statuses.forEach(alert::alert)
+			CertificateVerifierResult(offlineVerifier())
+		}
+		return DssValidationRepository(factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer())
+	}
+
+	/** DSS's status [message] about the objects of [details], each given with what DSS says of it. */
+	fun statusOf(message: String, vararg details: Pair<String, String>): ObjectStatus = ObjectStatus().apply {
+		setMessage(message)
+		details.forEach { (id, detail) -> addRelatedObjectIdentifierAndErrorMessage(id, detail) }
 	}
 
 	/** Validate [pdf] with [repository] and return the report. */
@@ -604,6 +670,79 @@ class DssValidationRepositoryTest : FunSpec({
 			ValidationIndication.INDETERMINATE
 	}
 
+	/** The DSS identifier of the certificate the key store fixture [name] signs with. */
+	fun dssIdOfSignerIn(name: String): String = fixtureKeyStore(name).let { store ->
+		CertificateToken(store.getCertificate(store.aliases().nextElement()) as X509Certificate).dssIdAsString
+	}
+
+	/** What DSS says of a certificate whose newer revocation data is due on [date]. */
+	fun due(date: String) = "No revocation data found after the best signature time [2026-07-09T09:21:41Z]! " +
+		"The nextUpdate available after : [${date}T00:00:00Z]"
+
+	/** The report's warning that newer revocation data for [count] is due on [date]. */
+	fun staleUntil(count: String, date: String) =
+		LocalizableText.of(MessageKey.WARNING_REVOCATION_POE_STALE_BY_TIME, count, "${date}T00:00:00Z")
+
+	test("a warning naming certificates of a signature and of the timestamp inside it tells each of its own alone") {
+		val report = reportOf(
+			alertingRepository(
+				statusOf(
+					"Revocation data is missing for one or more POE(s).",
+					dssIdOfSignerIn("signer.test.p12") to due("2026-07-16"),
+					dssIdOfSignerIn("tsa.test.p12") to due("2026-07-23"),
+				),
+			),
+			signedPdf(timestamps = offlineTsp),
+		)
+
+		val signature = report.signatures.single()
+		signature.warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("1 certificate", "2026-07-16"))
+		signature.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("1 certificate", "2026-07-23"))
+		report.tlWarnings.shouldBeEmpty()
+	}
+
+	test("a warning naming certificates of a signature, of a timestamp and of neither tells each of its own alone") {
+		val pdf = timestampedPdf(signedPdf())
+		val report = reportOf(
+			alertingRepository(
+				statusOf(
+					"Revocation data is missing for one or more POE(s).",
+					CertificateToken(caCert).dssIdAsString to due("2026-07-20"),
+					dssIdOfSignerIn("signer.test.p12") to due("2026-07-16"),
+					dssIdOfSignerIn("tsa.test.p12") to due("2026-07-23"),
+					"C-FEED0001" to due("2026-08-01"),
+				),
+			),
+			pdf,
+		)
+
+		report.signatures.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("2 certificates", "2026-07-20"))
+		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(staleUntil("2 certificates", "2026-07-23"))
+		report.tlWarnings shouldBe listOf(staleUntil("1 certificate", "2026-08-01"))
+	}
+
+	test("a warning naming a timestamp goes to that timestamp, and one naming nothing to the document") {
+		val pdf = timestampedPdf(signedPdf())
+		val timestampId = reportOf(offlineRepository, pdf).timestamps.single().timestampId
+
+		val report = reportOf(
+			alertingRepository(
+				statusOf("Broken timestamp(s) detected.", timestampId to "Signature is not intact!"),
+				statusOf("Something DSS says of the document as a whole."),
+			),
+			pdf,
+		)
+
+		report.signatures.single().warnings.filterIsInstance<LocalizableText.Keyed>().shouldBeEmpty()
+		report.timestamps.single().warnings.filterIsInstance<LocalizableText.Keyed>() shouldBe
+			listOf(LocalizableText.of(MessageKey.WARNING_TIMESTAMP_BROKEN, "1 timestamp"))
+		report.tlWarnings shouldBe listOf(LocalizableText.Literal("Something DSS says of the document as a whole."))
+	}
+
 	test("the validity of a signing certificate the signature does not carry is unknown, not a made-up date") {
 		val signature = reportOf(offlineRepository, pdfSignedWithoutCertificate()).signatures.single()
 
@@ -627,6 +766,186 @@ class DssValidationRepositoryTest : FunSpec({
 		trustSourcesOf = { emptyList() },
 		trustedByList = { false },
 	)
+
+	test("a timestamp's qualification is the name DSS gives it, and none when DSS could not tell") {
+		val reports = dssReports(timestampedPdf())
+		val inDetailedReport = reports.detailedReportJaxb.signatureOrTimestampOrEvidenceRecord
+			.filterIsInstance<XmlTimestamp>().single()
+
+		fun shownFor(qualification: TimestampQualification?): String? {
+			inDetailedReport.validationTimestampQualification =
+				XmlValidationTimestampQualification().apply { timestampQualification = qualification }
+			return converted(reports).timestamps.single().qualification
+		}
+
+		shownFor(TimestampQualification.QTSA) shouldBe "QTSA"
+		shownFor(TimestampQualification.TSA) shouldBe "TSA"
+		shownFor(TimestampQualification.NA).shouldBeNull()
+		shownFor(null).shouldBeNull()
+	}
+
+	/** The lines [DssValidationRepository] logs while [action] runs. */
+	suspend fun logged(action: suspend () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.data.repository.DssValidationRepository") as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		try {
+			action()
+		} finally {
+			logger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.map { it.formattedMessage }
+	}
+
+	/** Validate a signed document with [store] as the trust store, under the profile `corp`. */
+	suspend fun corpReport(store: TrustStore): ValidationReport = storeRepository(store).validateDocument(
+		ValidationParameters(
+			inputBytes = signedPdf(),
+			inputName = "signed.pdf",
+			resolvedConfig = policyConfig(ValidationPolicyType.DEFAULT_ETSI, null).copy(profileName = "corp"),
+		)
+	).shouldBeRight()
+
+	test("a certificate of the trust store names each scope that holds it as the source of its trust") {
+		suspend fun sourcesWith(vararg scopes: TrustScope): List<CertificateTrustSource> {
+			val store = FileTrustStore(tempdir().toPath())
+			scopes.forEach { store.add(it, caCert.encoded, TrustedCertificateType.CA).shouldBeRight() }
+			return corpReport(store).signatures.single().certificate.chain.flatMap { it.trustedVia }
+		}
+
+		val corp = TrustScope.Profile("corp")
+		sourcesWith(TrustScope.Global) shouldBe listOf(CertificateTrustSource.GlobalStore)
+		sourcesWith(corp) shouldBe listOf(CertificateTrustSource.ProfileStore("corp"))
+		sourcesWith(TrustScope.Global, corp) shouldBe
+			listOf(CertificateTrustSource.GlobalStore, CertificateTrustSource.ProfileStore("corp"))
+	}
+
+	test("a trust store that cannot be read is named once in the notices, and vouches for nothing") {
+		val directory = tempdir().toPath()
+		FileTrustStore(directory).add(TrustScope.Global, caCert.encoded, TrustedCertificateType.CA).shouldBeRight()
+
+		val readable = corpReport(FileTrustStore(directory))
+		directory.resolve("contents.cbor").writeText("damaged")
+		lateinit var unreadable: ValidationReport
+		val log = logged { unreadable = corpReport(FileTrustStore(directory)) }
+
+		readable.notices.shouldBeEmpty()
+		readable.signatures.single().indication shouldBe ValidationIndication.TOTAL_PASSED
+		unreadable.notices shouldBe listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+		unreadable.tlWarnings.shouldBeEmpty()
+		unreadable.overallResult shouldBe ValidationResult.INDETERMINATE
+		unreadable.signatures.single().certificate.chain.flatMap { it.trustedVia }.shouldBeEmpty()
+		log.single { it.startsWith("Validating without the trust store: ") } shouldContain "contents.cbor"
+	}
+
+	test("a trust store that gives only a part of what it holds vouches for nothing either") {
+		val whole = storeWith(caCert to TrustedCertificateType.CA)
+		val failure = TrustStoreError.storageFailed(details = "locked").left()
+		val partial = listOf<TrustStore>(
+			object : TrustStore by whole {
+				override suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> = failure
+			},
+			object : TrustStore by whole {
+				override suspend fun list(scope: TrustScope): OperationResult<List<TrustedCertificate>> =
+					if (scope == TrustScope.Global) failure else whole.list(scope)
+			},
+			object : TrustStore by whole {
+				override suspend fun list(scope: TrustScope): OperationResult<List<TrustedCertificate>> =
+					if (scope == TrustScope.Global) whole.list(scope) else failure
+			},
+		)
+
+		corpReport(whole).overallResult shouldBe ValidationResult.VALID
+		partial.map { corpReport(it) }.forAll { report ->
+			report.notices shouldBe listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
+			report.overallResult shouldBe ValidationResult.INDETERMINATE
+			report.signatures.single().certificate.chain.flatMap { it.trustedVia }.shouldBeEmpty()
+		}
+	}
+
+	test("a raw report DSS cannot write is left out and logged, and each of the others asked for is DSS's own") {
+		val reports = mockk<Reports> {
+			every { xmlDetailedReport } returns "<DetailedReport/>"
+			every { xmlSimpleReport } throws IllegalStateException("cannot be marshalled")
+			every { xmlDiagnosticData } returns "<DiagnosticData/>"
+			every { xmlValidationReport } throws NoClassDefFoundError("missing/from/the/runtime")
+		}
+
+		logged {
+			offlineRepository.extractRawReports(reports, RawReportFormat.entries.toSet()) shouldBe mapOf(
+				RawReportFormat.XML_DETAILED to "<DetailedReport/>",
+				RawReportFormat.XML_DIAGNOSTIC to "<DiagnosticData/>",
+			)
+		} shouldBe listOf(
+			"DSS could not write its XML_SIMPLE report",
+			"DSS could not write its XML_ETSI report",
+		)
+		offlineRepository.extractRawReports(reports, setOf(RawReportFormat.XML_DIAGNOSTIC)).keys shouldBe
+			setOf(RawReportFormat.XML_DIAGNOSTIC)
+	}
+
+	test("a disabled hash algorithm is warned of on a signature that uses it, whichever algorithm it is") {
+		val reports = dssReports(signedPdf())
+		val inDiagnosticData = reports.diagnosticDataJaxb.signatures.single().basicSignature
+
+		for (hash in HashAlgorithm.entries) {
+			inDiagnosticData.digestAlgoUsedToSignThisToken = DigestAlgorithm.forName(hash.dssName)
+			val signature = converted(reports).signatures.single()
+			val warning =
+				LocalizableText.of(MessageKey.VALIDATION_HASH_DISABLED, signature.hashAlgorithm.shouldNotBeNull())
+			val others = HashAlgorithm.entries.toSet() - hash
+
+			withClue(hash) {
+				offlineRepository.annotateDisabledAlgorithms(signature, setOf(hash), emptySet()).warnings shouldBe
+					signature.warnings + warning
+				offlineRepository.annotateDisabledAlgorithms(signature, others, emptySet()) shouldBe signature
+			}
+		}
+	}
+
+	test("a disabled encryption algorithm is warned of on a signature that uses it, whichever algorithm it is") {
+		val reports = dssReports(signedPdf())
+		val inDiagnosticData = reports.diagnosticDataJaxb.signatures.single().basicSignature
+
+		for (encryption in EncryptionAlgorithm.entries) {
+			inDiagnosticData.encryptionAlgoUsedToSignThisToken = encryption.toDss()
+			val signature = converted(reports).signatures.single()
+			val warning =
+				LocalizableText.of(
+					MessageKey.VALIDATION_ENCRYPTION_DISABLED,
+					signature.encryptionAlgorithm.shouldNotBeNull(),
+				)
+			val others = EncryptionAlgorithm.entries.toSet() - encryption
+
+			withClue(encryption) {
+				offlineRepository.annotateDisabledAlgorithms(signature, emptySet(), setOf(encryption)).warnings shouldBe
+					signature.warnings + warning
+				offlineRepository.annotateDisabledAlgorithms(signature, emptySet(), others) shouldBe signature
+			}
+		}
+	}
+
+	test("an RSASSA-PSS signature is warned of when that algorithm is disabled, under a custom policy too") {
+		val signed = signedPdf(DssEncryptionAlgorithm.RSASSA_PSS)
+		val policy = renamedDefaultPolicy("Policy without RSASSA-PSS")
+
+		suspend fun warningsWith(disabled: Set<EncryptionAlgorithm>): List<LocalizableText> =
+			offlineRepository.validateDocument(
+				ValidationParameters(
+					inputBytes = signed,
+					inputName = "signed.pdf",
+					resolvedConfig = policyConfig(ValidationPolicyType.CUSTOM_FILE, policy.path)
+						.copy(disabledEncryptionAlgorithms = disabled),
+				)
+			).shouldBeRight().signatures.single().warnings
+
+		val warning = LocalizableText.of(MessageKey.VALIDATION_ENCRYPTION_DISABLED, "RSASSA_PSS")
+		warningsWith(setOf(EncryptionAlgorithm.RSA_SSA_PSS)) shouldContain warning
+		warningsWith(setOf(EncryptionAlgorithm.RSA)) shouldNotContain warning
+	}
 
 	test("a signature's time that DSS does not give is unknown, not a made-up date") {
 		val reports = dssReports(signedPdf())

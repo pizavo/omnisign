@@ -30,8 +30,9 @@ The store keeps an index, `contents.cbor`, in the `trusted-certs` directory besi
 configuration file. When the index cannot be read, because it is damaged or a newer version of
 OmniSign wrote it, every subcommand fails with an error that names it, and nothing in the
 directory is changed or deleted. Validation and signing meanwhile run without the directly
-trusted certificates. Restore the file from a backup, use the newer version if one wrote it, or
-move the whole `trusted-certs` directory elsewhere to start over with no trusted certificates.
+trusted certificates, and each validation report says so [at its top](../commands/validate#notices).
+Restore the file from a backup, use the newer version if one wrote it, or move the whole
+`trusted-certs` directory elsewhere to start over with no trusted certificates.
 Move the directory rather than the index alone: certificate files left behind without their index
 are deleted once a new index has been written.
 

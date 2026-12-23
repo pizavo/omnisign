@@ -287,7 +287,8 @@ strongly recommended for non-EU lists. With one, the list supplies trust only wh
 verifies against that certificate; without one, the list is used whatever its signature. If that
 certificate file cannot be read, or the list is unsigned, signed with another key or changed after
 it was signed, the list is not loaded: validations go on without it and name it under their
-**Trusted List Warnings**, and refreshing the lists reports it as failed.
+**Trusted List Warnings**, and refreshing the lists reports it as failed. The same happens, with or
+without a signing certificate, when the content cannot be read as a trusted list.
 
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no
