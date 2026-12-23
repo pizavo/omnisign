@@ -60,7 +60,7 @@ body:
     id: logs
     attributes:
       label: Relevant logs or output
-      description: For the CLI, --debug and --log-file help. Rendered as code, so no backticks needed.
+      description: For the CLI, --debug and --log-file help. For the desktop app, save the log archive with Export logs in the Help panel and drag it into the "What happened?" field above, as this one takes text only. Rendered as code, so no backticks needed.
       render: shell
     validations:
       required: false

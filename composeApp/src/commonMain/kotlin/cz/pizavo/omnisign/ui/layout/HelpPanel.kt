@@ -54,13 +54,15 @@ private const val HelpRepositoryUrl = "https://github.com/pizavo/omnisign"
 private const val HelpDocumentationUrl = "https://pizavo.github.io/omnisign/"
 
 /**
- * Prefilled GitHub "new issue" URL: pre-selects the `bug` and `desktop` labels
- * (they must already exist in the repository for GitHub to apply them) and
- * seeds a body asking the reporter to attach the exported log archive — GitHub
- * has no URL parameter to attach files automatically.
+ * GitHub "new issue" URL that opens the bug report form, `.github/ISSUE_TEMPLATE/bug_report.yml`, with
+ * this app's version filled into its `version` field.
+ *
+ * GitHub applies the form's own label for every reporter, where a `labels` parameter works only for
+ * those who may label issues, and drops a `body` parameter, as the repository allows no blank issues.
+ * The platform is left to the reporter: GitHub documents such parameters for text fields only, not for
+ * a dropdown. Nor can a link attach files, so the form itself says where the exported log archive goes.
  */
-private const val HelpIssueUrl =
-    "https://github.com/pizavo/omnisign/issues/new?labels=bug%2Cdesktop&body=Describe%20the%20issue%20here.%0A%0APlease%20attach%20the%20exported%20log%20archive."
+internal const val HelpIssueUrl = "$HelpRepositoryUrl/issues/new?template=bug_report.yml&version=${BuildConfig.VERSION}"
 
 /** Canonical text of the license under which OmniSign is distributed. */
 private const val HelpLicenseUrl = "https://www.gnu.org/licenses/agpl-3.0.html"
