@@ -159,10 +159,12 @@ class SigningPipelineE2ETest : FunSpec({
 	).let { LocalTestTsa.start(it.p12, pass) }
 	afterSpec { addresslessTsa.close() }
 
-	// A CA-signed CRL with no revoked entries, generated fresh (so it never fails a freshness check),
-	// supplied to DSS as an offline source so B-LT/B-LTA extension can embed revocation data without
-	// any network: the distribution point the test certificates name lies under the reserved
-	// `.invalid` domain, so DSS could not fetch it otherwise.
+	/**
+	 * A CA-signed CRL with no revoked entries, generated fresh (so it never fails a freshness check),
+	 * supplied to DSS as an offline source so B-LT/B-LTA extension can embed revocation data without
+	 * any network: the distribution point the test certificates name lies under the reserved
+	 * `.invalid` domain, so DSS could not fetch it otherwise.
+	 */
 	val crl: X509CRL = run {
 		val now = Date()
 		val builder = X509v2CRLBuilder(JcaX509CertificateHolder(caCert).subject, Date(now.time - 86_400_000L))

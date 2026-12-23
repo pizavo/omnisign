@@ -55,7 +55,7 @@ class Pkcs11CrashBlacklistTest : FunSpec({
 		blacklist.isCrashed("/lib.so").shouldBeTrue()
 	}
 
-	test("isCrashed decays once the window elapses and accepts new probes") {
+	test("isCrashed forgets a crash once the window elapses, so that the next probe runs") {
 		val clock = FakeClock(Instant.fromEpochMilliseconds(0))
 		val blacklist = Pkcs11CrashBlacklist(
 			crashWindow = 5.minutes,
@@ -68,11 +68,10 @@ class Pkcs11CrashBlacklistTest : FunSpec({
 
 		clock.advanceBy(5.minutes + 1.seconds)
 
-		// Reading after the window prunes the stale record so the next probe runs fresh.
 		blacklist.isCrashed("/lib.so").shouldBeFalse()
 	}
 
-	test("registerCrashed restarts the window when called after the previous record decayed") {
+	test("registerCrashed counts from one again when the window of the crash before has elapsed") {
 		val clock = FakeClock(Instant.fromEpochMilliseconds(0))
 		val blacklist = Pkcs11CrashBlacklist(
 			crashWindow = 5.minutes,
@@ -84,7 +83,6 @@ class Pkcs11CrashBlacklistTest : FunSpec({
 		clock.advanceBy(6.minutes)
 		blacklist.registerCrashed("/lib.so")
 
-		// Previous crash decayed; the new register opens a fresh window with count = 1.
 		blacklist.isCrashed("/lib.so").shouldBeFalse()
 
 		blacklist.registerCrashed("/lib.so")

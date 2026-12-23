@@ -40,7 +40,7 @@ sudo dnf install temurin-25-jdk
 </TabItem>
 <TabItem value="macos" label="macOS">
 
-A Java runtime is bundled with the DMG installer. To run the fat JAR, install
+A Java runtime is bundled with the PKG and DMG installers. To run the fat JAR, install
 **Java 25** or newer via Homebrew:
 
 ```bash
@@ -107,7 +107,18 @@ still points at the `omnisign.exe` in the old folder. Run `omnisign schedule ins
 the upgrade, repeating any `--hour`, `--minute` or `--log-file` you gave it before.
 :::
 
-**Option B — Fat JAR**
+**Option B — Portable ZIP**
+
+`omnisign-cli-x.y.z-win-portable.zip`, on the same page, holds the CLI with its Java runtime. Unpack
+it anywhere and run `omnisign.exe` in its `omnisign` folder. Nothing is installed, and your `PATH`
+stays as it is:
+
+```powershell
+Expand-Archive omnisign-cli-x.y.z-win-portable.zip -DestinationPath .
+.\omnisign\omnisign.exe --help
+```
+
+**Option C — Fat JAR**
 
 ```powershell
 java -jar omnisign-x.y.z.jar --help
@@ -132,7 +143,17 @@ Both install the CLI to `/opt/omnisign-cli` and put the `omnisign` command on yo
 `/usr/bin/omnisign`. Installing through `apt` or `dnf`, rather than `dpkg -i` or `rpm -i`, also
 installs the libraries the package needs.
 
-**Option C — Fat JAR**
+**Option C — Portable archive**
+
+`omnisign-cli-x.y.z-linux-portable.tar.gz` holds the CLI with its Java runtime, for distributions
+that take neither package. Nothing is installed, and your `PATH` stays as it is:
+
+```bash
+tar -xzf omnisign-cli-x.y.z-linux-portable.tar.gz
+./omnisign/bin/omnisign --help
+```
+
+**Option D — Fat JAR**
 
 ```bash
 java -jar omnisign-x.y.z.jar --help

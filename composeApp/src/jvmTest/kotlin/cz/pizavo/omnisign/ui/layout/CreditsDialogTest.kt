@@ -9,13 +9,22 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.BuildConfig
 import cz.pizavo.omnisign.legal.ThirdPartyComponent
 import cz.pizavo.omnisign.ui.model.ServerCreditsState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
 import io.kotest.core.spec.style.FunSpec
-import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.mockk.every
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import kotlinx.coroutines.runBlocking
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.credits_full_notices
+import org.jetbrains.compose.resources.getString
 import java.util.Locale
 
 /**
@@ -23,6 +32,9 @@ import java.util.Locale
  * component is listed for, this app's or the connected server's, and none where a server sends none. It takes the
  * plural form its number needs in English, Czech and Slovak, so a component of one artifact reads `1 modul` in Czech,
  * not `1 modulů`.
+ *
+ * The link to the full notices leads to those of the release the app is, whose version is a constant of the build,
+ * mocked here to be a release or none.
  */
 @OptIn(ExperimentalTestApi::class)
 class CreditsDialogTest : FunSpec({
@@ -37,14 +49,19 @@ class CreditsDialogTest : FunSpec({
 
 	/**
 	 * What [read] finds once [content] is shown under the language [tag]. A link handler that records the links it is
-	 * asked to open stands in for the app's, and the JVM's default locale, which the desktop's [LocalAppLocale] sets,
-	 * is restored afterwards.
+	 * asked to open, which have to be [opens], stands in for the app's, and the JVM's default locale, which the
+	 * desktop's [LocalAppLocale] sets, is restored afterwards.
 	 */
-	fun <T> shownIn(tag: String, content: @Composable () -> Unit, read: ComposeUiTest.() -> T): T {
+	fun <T> shownIn(
+		tag: String,
+		content: @Composable () -> Unit,
+		opens: List<String> = emptyList(),
+		read: ComposeUiTest.() -> T,
+	): T {
 		val locale = Locale.getDefault()
 		val opened = mutableListOf<String>()
 		val uriHandler = object : UriHandler {
-			/** Record [uri] instead of opening it: the test opens no link. */
+			/** Record [uri] instead of opening it: no test opens a link for real. */
 			override fun openUri(uri: String) {
 				opened += uri
 			}
@@ -64,7 +81,7 @@ class CreditsDialogTest : FunSpec({
 		} finally {
 			Locale.setDefault(locale)
 		}
-		opened.shouldBeEmpty()
+		opened shouldBe opens
 		return found.single()
 	}
 
@@ -101,6 +118,21 @@ class CreditsDialogTest : FunSpec({
 		read = { shownCounts() },
 	)
 
+	/** Click the dialog's link to the full notices in an app released as [version], which has to open [url]. */
+	fun checkNoticesLink(version: String?, url: String) {
+		mockkObject(BuildConfig)
+		try {
+			every { BuildConfig.RELEASE_VERSION } returns version
+			shownIn(tag = "en", content = { CreditsDialog(onDismiss = {}) }, opens = listOf(url)) {
+				val link = runBlocking { getString(Res.string.credits_full_notices) }
+				onNodeWithText(link).performClick()
+				waitForIdle()
+			}
+		} finally {
+			unmockkObject(BuildConfig)
+		}
+	}
+
 	/** The plural form of [number] modules in the language [tag], by the CLDR plural rules of that language. */
 	fun pluralForm(tag: String, number: Int): String = "$number " + when (tag) {
 		"en" -> if (number == 1) "module" else "modules"
@@ -116,6 +148,17 @@ class CreditsDialogTest : FunSpec({
 
 	test("a component of a server that sends no counts of its own shows none, not the total of every package") {
 		countsOf(bundled = component(mapOf("desktop" to 1)), served = component(emptyMap())) shouldBe listOf("1 module")
+	}
+
+	test("a released app links to the full notices under its own tag") {
+		checkNoticesLink(
+			version = "1.18.0",
+			url = "https://github.com/pizavo/omnisign/blob/desktop/v1.18.0/THIRD-PARTY.md",
+		)
+	}
+
+	test("an app built without a release version links to the full notices of the main branch") {
+		checkNoticesLink(version = null, url = "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md")
 	}
 
 	test("every artifact count takes the plural form of its number in English, Czech and Slovak") {

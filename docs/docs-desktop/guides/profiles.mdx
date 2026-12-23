@@ -45,62 +45,64 @@ you click **Save**, including changes the CLI made to them while the editor was 
 
 ### Signature level (tri-state toggles)
 
-The signature level is controlled by two **tri-state toggles** instead of a dropdown.
-Each toggle has three positions:
+The signature level is controlled by two **tri-state toggles** instead of a dropdown, under
+**Timestamp level overrides**. Each toggle has three positions, named by their tooltips:
 
-| Position     | Meaning                                                              |
-|--------------|----------------------------------------------------------------------|
-| **Inherit**  | Use the global default setting (no profile override).                |
-| **Enabled**  | Force this timestamp type on for all operations using this profile.  |
-| **Disabled** | Force this timestamp type off for all operations using this profile. |
+| Position        | Meaning                                                              |
+|-----------------|----------------------------------------------------------------------|
+| **Disable** (✕) | Force this timestamp type off for all operations using this profile. |
+| **Inherit** (/) | Use the global default setting (no profile override).                |
+| **Enable** (✓)  | Force this timestamp type on for all operations using this profile.  |
 
 The two toggles are:
 
-- **Signature timestamp & revocation data** (B-LT).
-- **Archival document timestamp** (B-LTA) — enabling this automatically implies the
-  signature timestamp.
+- **Signature timestamp** — a signature timestamp and revocation data (B-LT).
+- **Archival timestamp** — an archival document timestamp (B-LTA); enabling this automatically
+  implies the signature timestamp.
 
-The effective signature level is derived from the combination:
+Hover over the **?** beside a name to see the level it leads to: *Produces PAdES BASELINE B-LT* or
+*Produces PAdES BASELINE B-LTA*. The effective signature level is derived from the combination:
 
-| Signature TS | Archival TS |   Result   |
-|:------------:|:-----------:|:----------:|
-|   Disabled   |  Disabled   |    B-B     |
-|   Enabled    |  Disabled   |    B-LT    |
-|   Enabled    |   Enabled   |   B-LTA    |
-|   Inherit    |   Inherit   | *(global)* |
+| Signature timestamp | Archival timestamp |   Result   |
+|:-------------------:|:------------------:|:----------:|
+|       Disable       |      Disable       |    B-B     |
+|       Enable        |      Disable       |    B-LT    |
+|       Enable        |       Enable       |   B-LTA    |
+|       Inherit       |      Inherit       | *(global)* |
 
 A toggle left on **Inherit** while the other one is set takes its part of the global level as it
 is when you click **Save**: the archival timestamp is on if the global level is B-LTA, and the
 signature timestamp follows the global level, off under B-B, B-T under B-T, and B-LT under B-LT or
 B-LTA. The profile keeps that level if the global level changes later. A B-T level set with the
-CLI shows the signature timestamp as Enabled, like B-LT, and saving keeps it at B-T until you
+CLI shows the signature timestamp on **Enable**, like B-LT, and saving keeps it at B-T until you
 change one of the toggles.
 
 ![Profile signature-level tri-state toggles](/img/desktop/profile-tristate-toggles.avif)
 
 ### Expired certificates
 
-**Allow signing with an expired certificate** is a tri-state toggle (inherit / on / off) that
-overrides the global [signing default](settings.mdx#defaults) for operations using this profile.
-**Inherit** uses the global value; **on** lets a signature be produced even when the signing
-certificate has expired; **off** forbids it even when allowed globally. Such signatures **fail
+**Allow signing with an expired certificate** is a tri-state toggle that overrides the global
+[signing default](settings.mdx#defaults) for operations using this profile. **Inherit** uses the
+global value; **Enable** lets a signature be produced even when the signing
+certificate has expired; **Disable** forbids it even when allowed globally. Such signatures **fail
 validation**, so reserve this for narrow cases. The flag follows the same operation → profile → global
 merge as every other setting.
 
 ### Timestamp server
 
-Override the global TSA for operations using this profile:
+Override the global TSA for operations using this profile. The fields appear once **Timestamp server**
+is switched on:
 
 | Setting  | Description                                                        |
 |----------|--------------------------------------------------------------------|
-| TSA URL  | HTTPS endpoint of the timestamp authority.                         |
+| URL      | HTTPS endpoint of the timestamp authority (TSA).                   |
 | Username | HTTP Basic authentication username (if required).                  |
 | Password | HTTP Basic authentication password.                                |
-| Timeout  | Request timeout in milliseconds (default: 30,000).                 |
+| Timeout (ms) | Request timeout in milliseconds (default: 30,000).             |
 | Timestamp hash algorithm | Hash algorithm of the request sent to the server (default: SHA-512). See [Algorithms](../algorithms.mdx#timestamp-requests). |
 
 As in [Settings](settings), a warning below the username says that the password crosses the network
-in clear text while the TSA URL starts with `http://` and a username is set. The profile is saved all
+in clear text while the URL starts with `http://` and a username is set. The profile is saved all
 the same; use the server's `https://` URL where it has one.
 
 :::note
@@ -123,10 +125,10 @@ cannot be selected when this profile is active, even if they are allowed globall
 
 ### Validation overrides
 
-**Alert if not on EU LOTL** is a tri-state toggle (inherit / on / off) that overrides the global
+**Alert if not on EU LOTL** is a tri-state toggle that overrides the global
 [Alert if not on EU LOTL](settings.mdx#policy--trust) validation setting for operations using this
-profile. **Inherit** uses the global value; **on** flags off-LOTL signatures with the red crossed
-EU emblem; **off** suppresses the alert even when it is on globally. The flag follows the same
+profile. **Inherit** uses the global value; **Enable** flags off-LOTL signatures with the red crossed
+EU emblem; **Disable** suppresses the alert even when it is on globally. The flag follows the same
 operation → profile → global merge as every other setting. See
 [Validating Signatures → EU LOTL membership](validation.mdx#eu-lotl-membership) for what the emblem
 means.
@@ -134,7 +136,7 @@ means.
 ### Trusted certificates
 
 Add CA and TSA certificates scoped to this profile. Choose a **trust role** for each — **CA**,
-**TSA**, or **Any** (trusted for both) — then pick a `.pem` / `.der` / `.crt` / `.cer` file or
+**TSA**, or **ANY** (trusted for both) — then pick a `.pem` / `.der` / `.crt` / `.cer` file or
 type its path. Additions and removals are **staged**: a new certificate shows a **Pending** badge, 
 and a removed one stays visible marked **Removing** (with an undo button) until you **Save** the
 profile; closing without saving discards the staged changes. To change a certificate's role,

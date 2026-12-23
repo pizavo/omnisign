@@ -35,7 +35,7 @@ class TrustedListBuildTspAdd : CliktCommand(name = "add"), KoinComponent {
 		help = "Optional trade/brand name of the TSP; an empty value clears it",
 	)
 	private val infoUrl by option("--info-url", help = "URL pointing to the TSP's information page or registration")
-	private val street by option("--street", help = "TSP street address (ETSI TS 119612 clause 5.4.4)")
+	private val street by option("--street", help = "TSP street address (ETSI TS 119612 clause 5.4.3)")
 	private val locality by option("--locality", help = "TSP town or city")
 	private val country by option("--country", help = "TSP country name or ISO 3166-1 code")
 	private val stateOrProvince by option("--state", help = "Optional TSP state or province; an empty value clears it")

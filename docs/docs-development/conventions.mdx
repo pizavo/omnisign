@@ -69,7 +69,7 @@ signing is delegated to the server, so nothing in `webDataModule` ever asks for 
 
 ## Where a use case may live
 
-Most use cases live in `commonMain` and are registered in `appModule`. Four are exceptions:
+Most use cases live in `commonMain` and are registered in `appModule`. These are the exceptions:
 
 | Use case | Where it lives | Why |
 | --- | --- | --- |
@@ -77,6 +77,7 @@ Most use cases live in `commonMain` and are registered in `appModule`. Four are 
 | `ConfigArchiveUseCase` | `jvmMain` | Reads and writes ZIP archives |
 | `RenewBatchUseCase` | `jvmMain` | Walks the filesystem and takes a host-wide `RenewalLock` (a `jvmMain`-only port) |
 | `MigrateTrustedCertificatesUseCase` | `jvmMain` | Moves inline certificates into the file-backed trust store |
+| `MigrateTsaCredentialKeysUseCase` | `jvmMain` | Moves timestamp server passwords in the credential store, which a browser has none of, to keys that name the server |
 
 The distinction matters: a use case in `commonMain` compiles for the browser, so it must not reach for
 a JVM API even indirectly.

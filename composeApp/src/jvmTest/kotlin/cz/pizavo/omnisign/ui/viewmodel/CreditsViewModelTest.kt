@@ -68,6 +68,8 @@ class CreditsViewModelTest : FunSpec({
             val repo = mockk<ServerCreditsRepository>()
             coEvery { repo.get() } returns CreditsResponse(
                 components = listOf(component("EU DSS (Digital Signature Services)")),
+                source = "https://github.com/pizavo/omnisign/tree/server/v2.2.0",
+                notices = "https://github.com/pizavo/omnisign/blob/server/v2.2.0/THIRD-PARTY.md",
             ).right()
 
             val vm = CreditsViewModel(repo, testDispatcher)
@@ -76,7 +78,7 @@ class CreditsViewModelTest : FunSpec({
             val state = vm.serverCredits.value.shouldBeInstanceOf<ServerCreditsState.Loaded>()
             state.components.single().name shouldBe "EU DSS (Digital Signature Services)"
             state.license shouldBe "AGPL-3.0-or-later"
-            state.source shouldBe "https://github.com/pizavo/omnisign"
+            state.source shouldBe "https://github.com/pizavo/omnisign/tree/server/v2.2.0"
         }
     }
 
@@ -95,7 +97,7 @@ class CreditsViewModelTest : FunSpec({
     test("a server answering with no components is treated as unavailable, not as an empty list") {
         runTest(testDispatcher) {
             val repo = mockk<ServerCreditsRepository>()
-            coEvery { repo.get() } returns CreditsResponse(components = emptyList()).right()
+            coEvery { repo.get() } returns CreditsResponse(components = emptyList(), source = "", notices = "").right()
 
             val vm = CreditsViewModel(repo, testDispatcher)
             advanceUntilIdle()

@@ -39,10 +39,11 @@ a JVM library. A single DSS import in `commonMain` breaks the browser build.
 
 So `shared` splits along that line:
 
-- **`commonMain`** holds the platform-agnostic domain — configuration models, the sixteen
-platform-agnostic use cases (three more — `ConfigArchiveUseCase`, `RenewBatchUseCase`,
-`MigrateTrustedCertificatesUseCase` — are JVM-only and live in `jvmMain`), repository and port
-*interfaces*, the sealed error hierarchy, and the `PasswordCallback` boundary.
+- **`commonMain`** holds the platform-agnostic domain — configuration models, the platform-agnostic
+use cases (the others — `ConfigArchiveUseCase`, `RenewBatchUseCase`,
+`MigrateTrustedCertificatesUseCase` and `MigrateTsaCredentialKeysUseCase` — are JVM-only and live in
+`jvmMain`), repository and port *interfaces*, the sealed error hierarchy, and the `PasswordCallback`
+boundary.
 - **`jvmMain`** holds the DSS-backed *implementations*: `DssSigningRepository`,
 `DssValidationRepository`, `DssArchivingRepository`, the Jackson config serializers, OS schedulers,
 PKCS#11 discovery, and the content-addressed `FileTrustStore`.

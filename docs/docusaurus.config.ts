@@ -181,7 +181,8 @@ const config: Config = {
   ],
 
   themeConfig: {
-    image: 'img/docusaurus-social-card.jpg',
+    image: 'img/logo.png',
+    metadata: [{name: 'twitter:card', content: 'summary'}],
     languageTabs: [
       {language: 'kotlin'},
       {language: 'curl'},
@@ -318,7 +319,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} OmniSign. Built with Docusaurus.`,
+      copyright: 'Copyright © 2026 Pizavo. Built with Docusaurus.',
     },
     prism: {
       theme: prismThemes.github,

@@ -153,9 +153,10 @@ with [`signingKeystorePath`](configuration#operations), to use them. Left unset,
 algorithm signs. The CLI's [algorithms](/cli/commands/algorithms) page says more.
 
 **`PADES_BASELINE_T` cannot be configured** — neither as `global.defaultSignatureLevel` nor as a
-profile's `signatureLevel`. The server rejects it at startup and points you to `PADES_BASELINE_LT`.
-B-T is only ever a *runtime fallback*, applied automatically when a B-LT sign cannot obtain revocation
-data; configuring it as a target would silently produce B-B.
+profile's `signatureLevel`. The server rejects it at startup and points you to `PADES_BASELINE_LT`,
+whose signatures carry the same timestamp. A signature whose revocation data cannot be obtained comes
+back at B-T with a warning, so B-T is a *fallback* rather than a setting. A single request may still
+ask for it in its `signatureLevel` field and is then signed at B-T.
 
 ### Trusted certificates
 
@@ -224,6 +225,7 @@ under the default policy. The trusted certificates themselves travel in the arch
 directory.
 
 The web app's settings show the policy as well, which it reads from the other `/api/v1/config`
-endpoints. Those leave out `customPkcs11Libraries` and name every other file without its directory:
-`customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`. The `source` of a trusted list
-that is downloaded is shown as it is.
+endpoints. Those leave out `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds` and
+`trustedListRefreshIntervalHours`, as well as the proxy that `server.yml` sets, and name every other
+file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`.
+The `source` of a trusted list that is downloaded is shown as it is.

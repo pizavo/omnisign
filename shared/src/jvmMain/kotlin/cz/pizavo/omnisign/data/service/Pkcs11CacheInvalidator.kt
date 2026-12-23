@@ -203,9 +203,10 @@ class Pkcs11CacheInvalidator(
 	 *
 	 * Re-reads user libraries and the probe timeout on every call because the user may edit
 	 * [cz.pizavo.omnisign.domain.model.config.GlobalConfig.customPkcs11Libraries] or
-	 * `pkcs11ProbeTimeoutSeconds` mid-session via Global Settings.  Failures are logged but
-	 * never propagated — a failed background cycle simply leaves the cache empty, and as a dialog
-	 * open only reads the cache, the tokens stay unlisted until the next event or rescan.
+	 * `pkcs11ProbeTimeoutSeconds` mid-session, under Settings → Tokens → PKCS#11 Libraries in the
+	 * desktop app. Failures are logged but never propagated — a failed background cycle simply leaves
+	 * the cache empty, and as a dialog open only reads the cache, the tokens stay unlisted until the
+	 * next event or rescan.
 	 */
 	private suspend fun runRediscovery() {
 		try {

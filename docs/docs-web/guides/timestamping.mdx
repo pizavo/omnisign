@@ -39,11 +39,14 @@ The dropdown offers up to two operations, labelled for what they will actually d
 |------------------------------------|-----------------------------------------------------------------|----------|
 | **Add timestamp & revocation data** | The document is at B-B                                         | B-LT     |
 | **Add revocation data**             | The document is at B-T (it already has a signature timestamp)  | B-LT     |
-| **Refresh revocation data**         | The document is already at B-LT or above                       | B-LT     |
+| **Refresh revocation data**         | The document is at B-LT                                        | B-LT     |
 | **Add archival timestamp**          | Add the first archival (document) timestamp                    | B-LTA    |
 | **Renew archival timestamp**        | The document is already at B-LTA; add a fresh archival timestamp | B-LTA  |
 
-Options that cannot apply to the loaded document are not offered.
+Options that cannot apply to the loaded document are not offered. Once it has a document timestamp, as
+at B-LTA, its revocation data can no longer be refreshed on its own, and only the archival option is
+left: **Renew archival timestamp** at B-LTA, or **Add archival timestamp** for a B-T document that
+carries a document timestamp.
 
 There is no **Add to renewal job** checkbox — renewal jobs scan a local filesystem, which a browser
 does not have. Schedule automatic renewal from the

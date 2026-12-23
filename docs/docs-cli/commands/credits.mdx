@@ -28,27 +28,33 @@ CLI discharges that.
 ## What it prints
 
 Components are grouped by licence, and each group names the file in `licenses/` holding that
-licence's full text:
+licence's full text. An excerpt, in which `<n>` stands for a number that depends on the release and
+`…` for the other groups:
 
 ```text
 ═══════════════════════════════════════════════════════════════
-  THIRD-PARTY COMPONENTS (37)
+  THIRD-PARTY COMPONENTS (<n>)
 ═══════════════════════════════════════════════════════════════
 
   OmniSign is distributed under the GNU Affero General Public License
   v3.0 or later. The components below are licensed by their own authors
   under their own terms, separately from OmniSign.
 
-  GNU Lesser General Public License v2.1 or later
+  …
+
+  GNU Lesser General Public License, version 2.1 or later
   └─ full text in licenses/LGPL-2.1.txt
 
-     EU DSS (Digital Signature Services) (40 artifacts)
+     EU DSS (Digital Signature Services) (<n> artifacts)
        Copyright © 2015 European Commission, provided under the CEF programme
        https://github.com/esig/dss
+
+  …
 ```
 
 The listing closes with where to find the licence texts on disk, the full notices, and OmniSign's
-own source.
+own source. Both links lead to the release you run, such as `cli/v1.24.0`; a CLI you built yourself
+links to the `main` branch.
 
 The list is filtered to what this package really ships. The server's and the desktop application's
 dependency sets are recorded in the same generated file but are never printed here — see the
@@ -70,18 +76,18 @@ omnisign --json credits | jq '.components[] | select(.licenseId | startswith("LG
     {
       "name": "EU DSS (Digital Signature Services)",
       "licenseId": "LGPL-2.1-or-later",
-      "licenseName": "GNU Lesser General Public License v2.1 or later",
+      "licenseName": "GNU Lesser General Public License, version 2.1 or later",
       "licenseText": "LGPL-2.1.txt",
       "copyright": "Copyright © 2015 European Commission, provided under the CEF programme",
       "homepage": "https://github.com/esig/dss",
       "surfaces": ["cli", "server", "desktop"],
-      "artifacts": 40,
-      "artifactsBySurface": { "cli": 40, "server": 40, "desktop": 40 }
+      "artifacts": <n>,
+      "artifactsBySurface": { "cli": <n>, "server": <n>, "desktop": <n> }
     }
   ],
   "license": "AGPL-3.0-or-later",
-  "source": "https://github.com/pizavo/omnisign",
-  "notices": "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md",
+  "source": "https://github.com/pizavo/omnisign/tree/cli/v1.24.0",
+  "notices": "https://github.com/pizavo/omnisign/blob/cli/v1.24.0/THIRD-PARTY.md",
   "poweredBy": "OmniSign"
 }
 ```

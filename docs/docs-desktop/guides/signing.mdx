@@ -66,10 +66,11 @@ such a certificate straight away — the PIN is requested later, when you [sign]
 
 ### Locked tokens
 
-A token appears in a separate **Locked tokens** section only when it will **not** reveal its
-certificates without a login. Each locked token has an **Unlock** button that opens a secure PIN
-dialog; after unlocking, that token's certificates are added to the dropdown. The unlocked session is
-reused for signing, so you are **not** prompted for the PIN a second time when you sign with a
+A token appears in a separate section, headed by the number of such tokens, for example **1 locked
+token**, only when it will **not** reveal its certificates without a login. Each locked token has an
+**Unlock** button <AppIcon name="lock_open" label="Unlock" /> that opens a secure PIN dialog; after
+unlocking, that token's certificates are added to the dropdown. The unlocked session is reused for
+signing, so you are **not** prompted for the PIN a second time when you sign with a
 certificate from a token you already unlocked. While the session is open, the signing dialog lists
 the token's certificates each time you open it, and the token is not shown as locked again. The
 token signs without its PIN while the session is open, so OmniSign closes it once it has gone
@@ -112,8 +113,8 @@ the next signature with one of them asks for its PIN again.
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/signing-rescan.avif')} alt="Rescanning for tokens" />
 
-The refresh is **silent** — a newly detected PIN-required token appears in the
-**Locked tokens** section rather than opening a PIN dialog (unlocking stays an explicit
+The refresh is **silent** — a newly detected PIN-required token appears among the
+[locked tokens](#locked-tokens) rather than opening a PIN dialog (unlocking stays an explicit
 per-token action). When the rescan settles, a toast confirms the outcome:
 
 - *Rescan complete — N PKCS#11 entries detected* — a brief confirmation.
@@ -146,13 +147,15 @@ actionable — even if you close the dialog before it disappears.
 
 The signature level is controlled by two checkboxes rather than a dropdown:
 
-| Checkbox                                                                       | Effective level |
-|--------------------------------------------------------------------------------|-----------------|
-| Neither checked                                                                | **B-B** (basic) |
-| ☑ Include signature timestamp & revocation data                                | **B-LT**        |
-| ☑ Include signature timestamp & revocation data + ☑ Include archival timestamp | **B-LTA**       |
+| Checkbox                                     | Effective level |
+|----------------------------------------------|-----------------|
+| Neither checked                              | **B-B** (basic) |
+| ☑ Signature timestamp                        | **B-LT**        |
+| ☑ Signature timestamp + ☑ Archival timestamp | **B-LTA**       |
 
-Checking the archival timestamp automatically enables the signature timestamp.
+Hover over the **?** beside a checkbox to see the level it leads to: *Produces PAdES BASELINE B-LT* or
+*Produces PAdES BASELINE B-LTA*. Checking the archival timestamp automatically enables the signature
+timestamp.
 
 :::note
 The signing dialog does not offer **B-T** as a standalone option. Ticking the signature
@@ -161,9 +164,8 @@ as a fallback when B-LT is requested, but revocation data cannot be obtained —
 [timestamping dialog](timestamping.mdx) can later add the revocation data to the resulting B-T
 document as a separate operation.
 
-A **B-T** level the configuration sets, as the CLI or a server profile can, opens the dialog with
-the signature timestamp ticked, like B-LT, and the document is signed at B-T until you change one
-of the checkboxes.
+A **B-T** level set in the configuration with the CLI opens the dialog with the signature timestamp
+ticked, like B-LT, and the document is signed at B-T until you change one of the checkboxes.
 :::
 
 ### Hash algorithm

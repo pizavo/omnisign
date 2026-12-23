@@ -95,6 +95,19 @@ tasks.withType<Test> {
 }
 
 /**
+ * Passes the OpenAPI description of the API to the tests, so that `OpenApiSchemasTest` can compare its schemas
+ * with the classes the server serializes, and runs the tests again whenever it changes.
+ *
+ * The path is relative to the project directory, which the tests run in, and the file is tracked by its
+ * relative path, so neither puts the location of the checkout into the task's build cache key.
+ */
+tasks.named<Test>("test") {
+    val openApiSpec = "../docs/static/openapi.yaml"
+    inputs.file(openApiSpec).withPropertyName("openApiSpec").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("omnisign.test.openApiSpec", openApiSpec)
+}
+
+/**
  * Dokka configuration for the server module API documentation.
  */
 dokka {
@@ -114,6 +127,43 @@ dependencies {
 	constraints {
 		dokkaHtmlGeneratorRuntime(libs.jackson2.bom)
 	}
+}
+
+/**
+ * Generates the `server-release.properties` resource, from which `serverReleaseVersion` reads the
+ * version of a release, so that `GET /api/v1/credits` can link to the source under the release's tag.
+ *
+ * A release build sets the version with `-PreleaseVersion`. In any other build the project's version
+ * is a placeholder, and the file stays empty.
+ */
+val generateReleaseProperties = tasks.register("generateReleaseProperties") {
+    group = "build"
+    description = "Generates a server-release.properties resource file containing the version of a release."
+    val releaseVersionLine = project.findProperty("releaseVersion")?.toString()
+        ?.takeIf { it.isNotBlank() }?.let { "releaseVersion=$it\n" }.orEmpty()
+    val outputDir = layout.buildDirectory.dir("generated/release")
+    inputs.property("releaseVersionLine", releaseVersionLine)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().asFile.resolve("server-release.properties")
+        file.parentFile.mkdirs()
+        file.writeText(releaseVersionLine)
+    }
+}
+
+sourceSets.main {
+    resources.srcDir(generateReleaseProperties)
+}
+
+/**
+ * Leaves a developer's own `server.yml` and `signing.yml` out of the resources, and so out of every JAR.
+ *
+ * Both lie beside their examples in the resources folder, ignored by git, where the `run` task finds
+ * `server.yml`. The server reads neither from the classpath, so packaging them would only hand the
+ * configuration of the machine that built the JAR, with its hosts and paths, to everyone who gets it.
+ */
+tasks.processResources {
+    exclude("server.yml", "signing.yml")
 }
 
 /**

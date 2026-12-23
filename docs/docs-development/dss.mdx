@@ -33,10 +33,11 @@ the domain. The rest of this page is about those two steps.
 
 ## The factory that owns the expensive things
 
-`DssServiceFactory` centralises everything costly or shared: TSP sources, certificate verifiers, and —
-via the `TrustedSourceRegistry` it delegates to — one retained `TLValidationJob` per distinct trust
-source. It is a Koin `single`, injected into all three DSS repositories (`DssSigningRepository`,
-`DssValidationRepository`, `DssArchivingRepository`) and into `TrustedListRefreshScheduler`.
+`DssServiceFactory` centralises everything costly or shared: timestamp sources (`OnlineTSPSource`),
+certificate verifiers, and — via the `TrustedSourceRegistry` it delegates to — one retained
+`TLValidationJob` per distinct trust source. It is a Koin `single`, injected into all three DSS
+repositories (`DssSigningRepository`, `DssValidationRepository`, `DssArchivingRepository`) and into
+`TrustedListRefreshScheduler`.
 
 It builds a **different certificate verifier for each of the three operations**, and the difference is
 not cosmetic — they barely overlap:
@@ -293,7 +294,7 @@ trips the renewal breaker, since every later request to that server with that al
 too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list and the
 expiration dates, as the signature's is held.
 
-A TSP failure can be non-fatal: DSS may retry and succeed, in which case the failure survives only as
+A timestamp failure can be non-fatal: DSS may retry and succeed, in which case it survives only as
 a logged warning that `DssLogCapture` picks up. That is why `TSP_FAILURE` exists as a warning category
 *and* as a dedicated error — the operation's outcome decides which one the user sees.
 

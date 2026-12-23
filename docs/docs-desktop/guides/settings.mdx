@@ -64,10 +64,10 @@ Configure the RFC 3161 timestamp server (TSA) used for B-T, B-LT, and B-LTA sign
 | Setting                 | Description                                                                                                                                     |
 |-------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
 | Enable timestamp server | Use a timestamp server. The fields below appear only while it is on; saving with it off, or with no URL, leaves the global settings without one |
-| TSA URL                 | HTTPS endpoint of the timestamp authority                                                                                                       |
+| URL                     | HTTPS endpoint of the timestamp authority (TSA)                                                                                                 |
 | Username                | HTTP Basic authentication username (if required)                                                                                                |
 | Password                | HTTP Basic authentication password                                                                                                              |
-| Timeout                 | Request timeout in milliseconds (default: 30,000)                                                                                               |
+| Timeout (ms)            | Request timeout in milliseconds (default: 30,000)                                                                                               |
 | Timestamp hash algorithm | Hash algorithm of the request sent to the server (default: SHA-512). Set SHA-256 for a server that refuses SHA-512 with the RFC 3161 failure `badAlg`. See [Algorithms](../algorithms.mdx#timestamp-requests) |
 
 The password goes to the server with every request, by HTTP Basic authentication. While the TSA URL
@@ -267,7 +267,7 @@ requiring a full ETSI Trusted List XML document. They are wired into DSS alongsi
 trusted lists and apply to the **global** scope; profile-scoped certificates are managed in the
 [profile editor](profiles.mdx#trusted-certificates).
 
-For each certificate, choose a **trust role** — **CA**, **TSA**, or **Any** (trusted for both) —
+For each certificate, choose a **trust role** — **CA**, **TSA**, or **ANY** (trusted for both) —
 then pick a `.pem` / `.der` / `.crt` / `.cer` file (or type its path). Additions and removals are
 **staged**: a new certificate shows a **Pending** badge and a removed one stays visible marked
 **Removing** (with an undo button) until you click **Save**; closing the dialog without saving

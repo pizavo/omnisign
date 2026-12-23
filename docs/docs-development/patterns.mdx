@@ -154,20 +154,20 @@ Neither is a bug. Both are places where the code does something other than what 
 a reader who notices deserves an explanation rather than silence.
 
 :::note[Not every "UseCase" is an interactor]
-Eleven of the sixteen use cases in `commonMain` are single-action interactors exposing one
-`operator fun invoke`. The remaining five are multi-method facades over a subsystem:
+Most of the use cases in `commonMain` are single-action interactors exposing one
+`operator fun invoke`. The others are multi-method facades over a subsystem:
 
-| Use case | Public functions |
+| Use case | Subsystem |
 | --- | --- |
-| `ManageTrustedListsUseCase` | 11 |
-| `ExportImportConfigUseCase` | 6 |
-| `ManageProfileUseCase` | 6 |
-| `ManageRenewalJobsUseCase` | 4 |
-| `ManagePkcs11LibrariesUseCase` | 3 |
+| `ManageTrustedListsUseCase` | Custom trusted lists and the drafts of the trusted list builder |
+| `ExportImportConfigUseCase` | The configuration and its profiles as text, in every supported format |
+| `ManageProfileUseCase` | The named profiles and which of them is active |
+| `ManageRenewalJobsUseCase` | The renewal jobs |
+| `ManagePkcs11LibrariesUseCase` | The registered PKCS#11 libraries |
 
 These are **Facades**, not Use Cases, and they are grouped that way because their operations share
-state and a repository. Splitting `ManageTrustedListsUseCase` into eleven classes would spread one
-cohesive concern across eleven files without making any of them independently useful.
+state and a repository. Splitting `ManageTrustedListsUseCase` into a class for each function would
+spread one cohesive concern across many files without making any of them independently useful.
 :::
 
 :::warning[Koin is used two ways, and only one of them is dependency injection]
@@ -197,8 +197,8 @@ Each principle, where it is enforced, and the concrete thing that would break.
 ### Single responsibility
 
 Enforced structurally: **one top-level declaration per file**, named after it. A use case is one verb.
-The five `Manage*` facades above are the deliberate exception, and they are cohesive by shared state
-rather than by shared name.
+The [facades above](#two-deviations-worth-knowing-about) are the deliberate exception, and they are
+cohesive by shared state rather than by shared name.
 
 ### Open/closed
 

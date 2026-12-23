@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'docs/static/openapi.yaml'
       - 'shared/**'
       - 'gradle/**'
       - '*.gradle.kts'
@@ -27,10 +28,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Server
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,6 +46,8 @@ jobs:
         uses: ./.github/actions/detect-changes
         with:
           module-path: server
+          # OpenApiSchemasTest compares its schemas with the classes the server serializes.
+          extra-paths: docs/static/openapi.yaml
 
       - uses: ./.github/actions/setup-gradle
         if: steps.detect.outputs.relevant == 'true'
@@ -58,6 +66,29 @@ jobs:
             echo "::error::The manifest of server-all.jar carries no Implementation-Version."
             exit 1
           fi
+
+      # Developers keep a server.yml and a signing.yml beside the examples in the resources folder.
+      # Packaged, they would hand the configuration of the machine that built the JAR to its users.
+      - name: Check that the fat JAR leaves out a developer's configuration
+        if: steps.detect.outputs.relevant == 'true'
+        run: |
+          resources=server/src/main/resources
+          echo '# made up for this check' | tee "$resources/server.yml" > "$resources/signing.yml"
+          ./gradlew :server:buildFatJar
+          rm "$resources/server.yml" "$resources/signing.yml"
+          entries=$(unzip -Z1 server/build/libs/server-all.jar)
+          for name in server.yml signing.yml; do
+            if grep -qxF "$name" <<< "$entries"; then
+              echo "::error::server-all.jar contains $name."
+              exit 1
+            fi
+          done
+          for name in server.example.yml signing.example.yml; do
+            if ! grep -qxF "$name" <<< "$entries"; then
+              echo "::error::server-all.jar lacks $name."
+              exit 1
+            fi
+          done
 
       - name: Verify third-party notices
         if: steps.detect.outputs.relevant == 'true'

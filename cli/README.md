@@ -202,10 +202,11 @@ stderr. Other commands print as usual, and `--json` output stays complete. A com
 | `validate`     | Validate a signed PDF document                                                            |
 | `sign`         | Sign a PDF document with a PAdES digital signature                                        |
 | `timestamp`    | Extend a signed PDF to a higher PAdES level                                               |
-| `renew`        | Execute configured renewal jobs (re-timestamp expiring B-LTA PDFs)                        |
+| `renew`        | Run configured renewal jobs (bring PDFs up to B-LTA and re-timestamp expiring ones)       |
 | `algorithms`   | List supported cryptographic algorithms                                                   |
 | `certificates` | Discover and inspect available signing certificates                                       |
 | `config`       | Manage application configuration (profiles, trusted lists, trusted certificates, PKCS#11) |
+| `credits`      | List the third-party components this package distributes, with their licences             |
 | `diagnose`     | Run read-only diagnostic probes over OmniSign subsystems (e.g. PKCS#11 discovery)         |
 | `schedule`     | Manage the automatic re-timestamping scheduler and renewal jobs                           |
 
@@ -240,76 +241,65 @@ omnisign validate -f contract.pdf --profile university --validation-policy CUSTO
 **Sample output:**
 
 ```
-═══════════════════════════════════════════════════════════════
-                    VALIDATION REPORT
-═══════════════════════════════════════════════════════════════
-Document:      thesis-signed.pdf
-Validated at:  2026-03-22T13:59:25.046040200Z
-Overall:       ✅ VALID
-═══════════════════════════════════════════════════════════════
+OmniSign — Validation Report
+════════════════════════════════════════
+Document:        thesis-signed.pdf
+Validation time: Sun, 22 March 2026, 14:59:25 (+01:00)
+Overall result:  VALID
 
-⚠️ 1 trusted list could not be refreshed (eidas.gov.ie). Qualification assessment
-   for certificates from these sources may be incomplete.
+── Signature 1 of 1 ──
+  Indication:     TOTAL_PASSED
+  Signed by:      John Doe
+  Level:          PAdES-BASELINE-T
+  Time:           Sat, 21 March 2026, 21:43:08 (+01:00)
+  Hash algorithm: SHA512
+  Encryption:     RSA
+  Warnings:
+    • The signing certificate does not have an expected key-usage!
+  Qualification Errors:
+    • Unable to build a certificate chain up to a trusted list!
 
-┌─ Signature 1 of 1
-│
-│  Indication:       ✅ PASSED
-│  Signed by:        John Doe
-│  Signature level:  PAdES-BASELINE-LTA
-│  Signature time:   Sat Mar 21 20:43:08 CET 2026
-│  Algorithms:       SHA512 / RSA
-│
-│  Certificate:
-│    Subject:        CN=John Doe, O=Example University, C=CZ
-│    Issuer:         CN=CA RSA 1, O=Example CA, C=GR
-│    Serial:         73660465370300728244807694835464941913
-│    Valid from:     Fri Sep 12 00:27:09 CEST 2025
-│    Valid to:       Sun Sep 12 00:27:09 CEST 2027
-│    Qualified:      No
-│
-│  ❌ Errors:
-│     ℹ️ Unable to build a certificate chain up to a trusted list!
-│
-│  ⚠️ Warnings:
-│     ℹ️ The signing certificate does not have an expected key-usage!
-│
-│  ℹ️ Information:
-│     ℹ️ The certificate is not qualified.
-│
-└───────────────────────────────────────────────────────────────
+  Certificate:
+    Subject:      C=CZ,O=Example University,CN=John Doe
+    Issuer:       C=GR,O=Example CA,CN=CA RSA 1
+    Serial:       73660465370300728244807694835464941913
+    Valid from:   Fri, 12 September 2025
+    Valid to:     Sun, 12 September 2027
+    Key usages:   DIGITAL_SIGNATURE
+    Public key:   RSA
+    SHA-256:      9F:86:D0:81:88:4C:7D:65:9A:2F:EA:A0:C5:5A:D0:15:A3:BF:4F:1B:2B:0B:82:2C:D1:5D:6C:15:B0:F0:0A:08
+  Certificate chain:
+    Certificate Authority: CA RSA 1 [trusted via Global trust store]
+    Signing certificate: John Doe
 
-┌─ Timestamps (2)
-│
-│  1. Signature timestamp
-│     Indication:    ✅ PASSED
-│     Produced:      Sat Mar 21 20:43:08 CET 2026
-│     TSA:           CN=tsa.example.com, O=TSA Provider
-│
-│  2. Document timestamp
-│     Indication:    ✅ PASSED
-│     Produced:      Sat Mar 21 20:43:09 CET 2026
-│     TSA:           CN=tsa.example.com, O=TSA Provider
-│
-└───────────────────────────────────────────────────────────────
+  Timestamps (1):
+    1. Signature timestamp
+      Indication:      TOTAL_PASSED
+      Production time: Sat, 21 March 2026, 21:43:08 (+01:00)
+      TSA:             C=CZ,O=TSA Provider,CN=tsa.example.com
+      EU LOTL:         Yes
+      Certificate chain:
+        Certificate Authority: Example TSA CA [trusted via EU LOTL]
+        Timestamp certificate: tsa.example.com
 
-═══════════════════════════════════════════════════════════════
-Summary: 1 passed (1 total)
-═══════════════════════════════════════════════════════════════
+── Trusted List Warnings ──
+  ⚠ Could not refresh 1 trusted list (eidas.gov.ie). Qualification assessment for certificates from these sources may be incomplete.
 ```
 
 **Output notes**
 
 *Errors, warnings, and information:* Each signature and timestamp may contain
-`❌ Errors`, `⚠️ Warnings`, and `ℹ️ Information` sections. These are individual
+`Errors`, `Warnings`, and `Information` sections, and a signature has three more for its
+eIDAS qualification, such as `Qualification Errors`. These are individual
 constraint check results reported by the DSS validation engine (ETSI EN 319 102-1)
 and do not necessarily indicate a problem with the signature itself:
 
 - **Errors** — Constraint checks that failed according to the active validation policy.
-  For example, *"Unable to build a certificate chain up to a trusted list!"* means the
-  signing certificate is not issued by any CA present in the EU LOTL or a registered
-  custom trusted list. This is expected for certificates outside the eIDAS trust framework
-  (e.g., institutional or self-signed certificates). The overall `✅ PASSED` indication
-  remains the authoritative result.
+  For example, the qualification error *"Unable to build a certificate chain up to a trusted
+  list!"* means the signing certificate is not issued by any CA present in the EU LOTL or a
+  registered custom trusted list. This is expected for certificates outside the eIDAS trust
+  framework (e.g., institutional or self-signed certificates). The overall `VALID` result
+  remains the authoritative one.
 - **Warnings** — Non-critical findings. For example, *"The signing certificate does not
   have an expected key-usage!"* is reported when the certificate lacks a `nonRepudiation`
   key usage — common for S/MIME or general-purpose certificates.
@@ -318,7 +308,7 @@ and do not necessarily indicate a problem with the signature itself:
 
 *Trusted list notices:* If one or more EU member-state trusted lists cannot be reached at
 validation time (e.g., due to a network error or an untrusted server certificate on the remote
-host), a notice is printed below the report header. This does not affect the cryptographic
+host), a notice is printed at the end of the report. This does not affect the cryptographic
 validity of the signature itself. Only the eIDAS qualification assessment (e.g. `AdESig-QC`)
 for signing certificates issued by the affected member state may be unavailable. When using
 `--json`, the equivalent information is available in the `tlWarnings` array of the validation
@@ -329,8 +319,8 @@ document it is normal for both the signature timestamp and the archive (document
 show `INDETERMINATE`. DSS validates each timestamp token in isolation (ETSI EN 319 102-1) before
 aggregating the results into the overall indication, so the TSA certificate's revocation status
 cannot always be proven at the exact timestamp production time. PDF readers (e.g., Adobe Acrobat)
-use a simpler PKIX chain check and report both timestamps as valid. The `✅ VALID` overall
-indication is the authoritative result. Renew the archive timestamp periodically
+use a simpler PKIX chain check and report both timestamps as valid. The `VALID` overall
+result is the authoritative one. Renew the archive timestamp periodically
 (`omnisign timestamp --level PADES_BASELINE_LTA`) to maintain long-term cryptographic
 provability (digital continuity / re-archiving).
 
@@ -339,14 +329,14 @@ provability (digital continuity / re-archiving).
 ### `sign` — Sign a PDF document
 
 ```
-omnisign sign -f <input> -o <output> [options]
+omnisign sign -f <input> -o <output> (-c <alias> | --keystore <file>) [options]
 ```
 
 | Option                        | Description                                                                                  |
 |-------------------------------|----------------------------------------------------------------------------------------------|
 | `-f, --file <path>`           | **(Required)** Path to the input PDF                                                         |
 | `-o, --output <path>`         | **(Required)** Path for the signed output PDF; it may be the input PDF, but not the keystore or the image file |
-| `-c, --certificate <alias>`   | Certificate alias to sign with (see `certificates list`); with `--keystore`, needed only when it holds more than one key |
+| `-c, --certificate <alias>`   | Certificate alias to sign with (see `certificates list`). Required unless `--keystore` is given, and with it for a keystore that holds more than one key |
 | `-k, --keystore <path>`       | Sign with a PKCS#12 (`.p12`/`.pfx`) keystore file instead of a discovered token              |
 | `--keystore-password <pass>`  | Password for `--keystore` (in-memory only); `-` prompts, or set `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |
 | `-r, --reason <text>`         | Reason for signing (embedded in the signature)                                               |
@@ -369,8 +359,8 @@ Supports all [config overrides](#config-overrides).
 **Examples:**
 
 ```shell
-# Sign at the configured default level (B-B out of the box) using the first available certificate
-omnisign sign -f thesis.pdf -o thesis-signed.pdf
+# Sign at the configured default level (B-B out of the box) with a token certificate
+omnisign sign -f thesis.pdf -o thesis-signed.pdf -c "My Qualified Certificate"
 
 # Sign at B-LTA level with a specific certificate and a visible signature
 omnisign sign -f thesis.pdf -o thesis-signed.pdf \
@@ -384,7 +374,7 @@ omnisign sign -f thesis.pdf -o thesis-signed.pdf \
 omnisign sign -f thesis.pdf -o thesis-signed.pdf --keystore my-cert.p12 --keystore-password -
 
 # Sign without a timestamp, at B-B
-omnisign sign -f doc.pdf -o doc-signed.pdf --no-timestamp
+omnisign sign -f doc.pdf -o doc-signed.pdf -c "My Qualified Certificate" --no-timestamp
 ```
 
 ---
@@ -428,8 +418,9 @@ omnisign timestamp -f signed-lt.pdf -o signed-lta.pdf --level PADES_BASELINE_LTA
 omnisign renew [options]
 ```
 
-Checks each B-LTA PDF tracked by the configured renewal jobs and re-timestamps
-in-place any file whose archival timestamp is nearing expiry.
+Checks each PDF the configured renewal jobs match and updates in place those that need it: a file
+at B-LTA is re-timestamped when its archival timestamp is nearing expiry, and one below B-LTA is
+brought up to it. A job added with `--no-promote` leaves B-B and B-T files as they are.
 Intended to be invoked daily by the OS scheduler registered via `schedule install`,
 but can also be run manually at any time.
 
@@ -495,6 +486,12 @@ omnisign certificates list
 omnisign certificates list --keystore signer.p12
 ```
 
+| Option                       | Description                                                                                                                       |
+|------------------------------|-----------------------------------------------------------------------------------------------------------------------------------|
+| `--no-prompt`                | Ask for no PIN and report a locked token as locked; with `--keystore`, ask for no password. For scripts and CI                    |
+| `-k, --keystore <path>`      | List the certificates of this PKCS#12 (`.p12`/`.pfx`) file instead of those of the discovered tokens                              |
+| `--keystore-password <pass>` | Password for `--keystore` (in-memory only); `-` prompts, or set `OMNISIGN_KEYSTORE_PASSWORD` or `OMNISIGN_KEYSTORE_PASSWORD_FILE` |
+
 ---
 
 ### `config` — Manage configuration
@@ -552,6 +549,7 @@ omnisign config set [options]
 | `--timestamp-username <user>`                  | Default TSA HTTP Basic username                                                   |
 | `--timestamp-password <pass>`                  | Default TSA HTTP Basic password (stored in OS keychain)                           |
 | `--timestamp-timeout <ms>`                     | Default TSA request timeout in milliseconds                                       |
+| `--timestamp-hash-algorithm <alg>`             | Hash algorithm of timestamp requests (default `SHA512`); set `SHA256` for a server that refuses `SHA512` with `badAlg` |
 | `--validation-policy <type>`                   | Default validation policy (`DEFAULT_ETSI`, `CUSTOM_FILE`)                           |
 | `--validation-policy-file <file>`              | Policy file of `CUSTOM_FILE`, which it selects; stored as an absolute path        |
 | `--check-revocation <bool>`                    | Enable/disable certificate revocation checking                                    |
@@ -565,11 +563,18 @@ omnisign config set [options]
 | `--enable-encryption-algorithm <alg>`          | Re-enable a globally disabled encryption algorithm. Repeatable.                   |
 | `--pkcs11-probe-timeout <sec>`                 | Max seconds to wait for a single PKCS#11 library probe (1–120)                    |
 | `--trusted-list-refresh-interval <hours>`      | Hours a downloaded trusted list (EU LOTL / custom) is cached before re-fetch (min 1) |
+| `--proxy-host <host>`                          | HTTP proxy of online requests, without a scheme or a port                         |
+| `--proxy-port <1-65535>`                       | Port of the HTTP proxy                                                            |
+| `--proxy-username <user>`                      | Username the proxy asks for; an empty one removes the username and the password   |
+| `--proxy-password <pass>`                      | Proxy password (stored in OS keychain; use `-` to prompt)                         |
+| `--proxy-bypass <host>`                        | Host reached without the proxy. Repeatable; replaces the stored list              |
 | `--clear-encryption-algorithm`                 | Remove the default encryption algorithm, so the signing key's is used             |
 | `--clear-timestamp`                            | Remove the entire default timestamp server configuration                          |
 | `--clear-algo-constraints`                     | Remove both expiration levels, every date override and the policy update date     |
 | `--clear-algo-expiry-overrides`                | Remove every per-algorithm expiration date override                               |
 | `--remove-algo-expiry-override <ALG[:SIZE]>`   | Remove one expiration date override, named as `config show` lists it. Repeatable. |
+| `--clear-proxy`                                | Remove the proxy                                                                  |
+| `--clear-proxy-bypass`                         | Remove every host the proxy is bypassed for                                       |
 
 A `--clear-*` or `--remove-*` flag given with an option that sets what it removes stops the command,
 and nothing is saved.
@@ -617,12 +622,12 @@ active profile; while a profile saved so by an earlier version exists, `use none
 | `config profile edit <name> [options]`   | Update specific fields of an existing profile                   |
 | `config profile use <name>`              | Set a profile as the default active profile; `none` clears it   |
 | `config profile remove <name>`           | Delete a profile                                                |
-| `config profile export <name> <file>`    | Export a profile to a file                                      |
-| `config profile import <file> [options]` | Import a profile from a file                                    |
+| `config profile export <name> <file>`    | Export a profile and its trusted certificates to a ZIP archive  |
+| `config profile import <file> [options]` | Import a profile from a ZIP archive or a legacy plain file      |
 
 `create` accepts `--description`, `--hash-algorithm`, `--encryption-algorithm`, `--signature-level`,
 `--timestamp-url`, `--timestamp-username`, `--timestamp-password`, `--timestamp-timeout`,
-`--validation-policy`, `--validation-policy-file`, `--algo-expiration-level`,
+`--timestamp-hash-algorithm`, `--validation-policy`, `--validation-policy-file`, `--algo-expiration-level`,
 `--algo-expiration-level-after-update`, `--algo-expiry-override` (repeatable),
 `--disable-hash-algorithm` (repeatable), and `--disable-encryption-algorithm` (repeatable).
 
@@ -648,19 +653,19 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 
 `export` options:
 
-| Option               | Description                                                                       |
-|----------------------|-----------------------------------------------------------------------------------|
-| `<name>`             | **(Required)** Name of the profile to export                                      |
-| `<output-file>`      | **(Required)** Destination file path                                              |
-| `-f, --format <fmt>` | Export format (`JSON`, `XML`, `YAML`). Inferred from file extension when omitted. |
+| Option               | Description                                                                                                                 |
+|----------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `<name>`             | **(Required)** Name of the profile to export                                                                                |
+| `<output-file>`      | **(Required)** Destination archive path (a ZIP, conventionally `.zip`)                                                      |
+| `-f, --format <fmt>` | Format of the configuration inside the archive (`JSON`, `XML`, `YAML`). Inferred from the output extension, otherwise JSON. |
 
 `import` options:
 
-| Option               | Description                                                                               |
-|----------------------|-------------------------------------------------------------------------------------------|
-| `<input-file>`       | **(Required)** Source file path                                                           |
-| `-f, --format <fmt>` | Import format (`JSON`, `XML`, `YAML`). Inferred from file extension when omitted.         |
-| `-n, --name <name>`  | Override the profile name from the file. Uses the name embedded in the file when omitted. |
+| Option               | Description                                                                                                                        |
+|----------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| `<input-file>`       | **(Required)** Source file path: a ZIP archive or a legacy plain profile file                                                      |
+| `-f, --format <fmt>` | Format of a legacy plain profile file (`JSON`, `XML`, `YAML`). Inferred from its extension when omitted; ignored for ZIP archives. |
+| `-n, --name <name>`  | Override the profile name from the file. Uses the name embedded in the file when omitted.                                          |
 
 **Examples:**
 
@@ -682,7 +687,7 @@ omnisign config profile show
 omnisign config profile show university
 
 # Sign using the profile explicitly
-omnisign sign -f thesis.pdf -o thesis-signed.pdf --profile university
+omnisign sign -f thesis.pdf -o thesis-signed.pdf -c "My Qualified Certificate" --profile university
 
 # Update the TSA URL in an existing profile
 omnisign config profile edit university --timestamp-url https://new-tsa.example.com/tsr
@@ -691,58 +696,58 @@ omnisign config profile edit university --timestamp-url https://new-tsa.example.
 omnisign config profile edit university --clear-timestamp
 
 # Export a profile to share it
-omnisign config profile export university university.json
+omnisign config profile export university university.zip
 
 # Import a profile on another machine
-omnisign config profile import university.json
+omnisign config profile import university.zip
 
 # Import and rename
-omnisign config profile import university.json --name university-backup
+omnisign config profile import university.zip --name university-backup
 ```
 
 #### `config export`
 
-Export the global configuration section (or the full application configuration) to a file.
-The format is inferred from the output file extension when `--format` is omitted.
+Export the global configuration section (or the full application configuration), together with the
+trusted certificates it references, to a ZIP archive.
 
 ```
 omnisign config export <output-file> [options]
 ```
 
-| Option               | Description                                                                       |
-|----------------------|-----------------------------------------------------------------------------------|
-| `<output-file>`      | **(Required)** Destination file path                                              |
-| `-f, --format <fmt>` | Export format (`JSON`, `XML`, `YAML`). Inferred from file extension when omitted. |
-| `-a, --all`          | Export the full application configuration instead of only the global section.     |
+| Option               | Description                                                                                                                 |
+|----------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| `<output-file>`      | **(Required)** Destination archive path (a ZIP, conventionally `.zip`)                                                      |
+| `-f, --format <fmt>` | Format of the configuration inside the archive (`JSON`, `XML`, `YAML`). Inferred from the output extension, otherwise JSON. |
+| `-a, --all`          | Export the full application configuration instead of only the global section.                                               |
 
 **Examples:**
 
 ```shell
-omnisign config export global.json
-omnisign config export global.yaml --format YAML
-omnisign config export backup.json --all
+omnisign config export global.zip
+omnisign config export global.zip --format YAML
+omnisign config export backup.zip --all
 ```
 
 #### `config import`
 
-Import a global configuration section (or the full application configuration) from a file,
-replacing the corresponding stored values.
+Import a global configuration section (or the full application configuration) from a ZIP archive or a
+legacy plain configuration file, replacing the corresponding stored values.
 
 ```
 omnisign config import <input-file> [options]
 ```
 
-| Option               | Description                                                                       |
-|----------------------|-----------------------------------------------------------------------------------|
-| `<input-file>`       | **(Required)** Source file path                                                   |
-| `-f, --format <fmt>` | Import format (`JSON`, `XML`, `YAML`). Inferred from file extension when omitted. |
-| `-a, --all`          | Import as a full application configuration, replacing all sections.               |
+| Option               | Description                                                                                                                |
+|----------------------|----------------------------------------------------------------------------------------------------------------------------|
+| `<input-file>`       | **(Required)** Source file path: a ZIP archive or a legacy plain configuration file                                        |
+| `-f, --format <fmt>` | Format of a legacy plain file (`JSON`, `XML`, `YAML`). Inferred from its extension when omitted; ignored for ZIP archives. |
+| `-a, --all`          | Import as a full application configuration, replacing all sections.                                                        |
 
 **Examples:**
 
 ```shell
-omnisign config import global.json
-omnisign config import backup.json --all
+omnisign config import global.zip
+omnisign config import backup.zip --all
 ```
 
 #### `config tl` — Manage custom trusted lists
@@ -766,6 +771,8 @@ Register custom ETSI Trusted List sources for signature validation.
 | `--signing-cert <path>`   | PEM/DER certificate to verify the TL's XML signature (strongly recommended) |
 | `-p, --profile <name>`    | Store in the given profile instead of the global config                     |
 
+`config tl list` and `config tl remove` take `-p, --profile <name>` too, for the lists of that profile.
+
 **`config tl build` subcommands:**
 
 | Subcommand                                                           | Description                                                      |
@@ -773,12 +780,18 @@ Register custom ETSI Trusted List sources for signature validation.
 | `config tl build create <name>`                                      | Guided interactive wizard to build a complete trusted list draft |
 | `config tl build list`                                               | List all stored TL builder drafts                                |
 | `config tl build show <name>`                                        | Show the contents of an existing draft                           |
-| `config tl build tsp add <draft> <tsp-name>`                         | Add a Trust Service Provider to a draft, or update one           |
+| `config tl build tsp add <draft> --name <tsp-name> [options]`        | Add a Trust Service Provider to a draft, or update one           |
 | `config tl build tsp remove <draft> <tsp-name>`                      | Remove a TSP from a draft                                        |
-| `config tl build service add <draft> <tsp-name>`                     | Add a trust service to a TSP in a draft                          |
+| `config tl build service add <draft> <tsp-name> [options]`           | Add a trust service to a TSP in a draft                          |
 | `config tl build service remove <draft> <tsp-name> <service-name>`   | Remove a service from a TSP                                      |
 | `config tl build compile <draft>`                                    | Compile a draft to a TL XML and optionally register it           |
 | `config tl build delete <draft>`                                     | Delete a draft                                                   |
+
+`tsp add` also takes `--trade-name`, `--info-url`, `--street`, `--locality`, `--country`, `--state`,
+`--postal-code` and `--electronic-address`. `service add` requires `--name`, `--type-id`, `--status`
+and `--cert`: the service's name, its ETSI type and status URIs, and its PEM or DER certificate.
+`compile` writes `<draft>.xml`, or the file `-o, --out` names, and `--register` registers it as a
+custom trusted list, in the profile `-p, --profile` names where it is given.
 
 #### `config trust` — Manage directly trusted certificates
 
@@ -803,7 +816,8 @@ name is required.
 | `-p, --profile <name>` | Store in the given profile instead of the global scope                                                                      |
 
 `config trust list` prints each certificate's subject, type, expiry, and SHA-256 fingerprint.
-`config trust remove` takes the **fingerprint** as a positional argument and accepts a unique prefix.
+`config trust remove` takes the **fingerprint** as a positional argument, as the list prints it, and accepts a
+unique prefix, with or without its leading `sha256-`.
 Both accept `-p, --profile <name>` to target a profile scope instead of the global one.
 
 **Examples:**
@@ -822,7 +836,7 @@ omnisign config trust list
 omnisign config trust list --profile university
 
 # Remove a trusted certificate by fingerprint prefix
-omnisign config trust remove a1b2c3d4
+omnisign config trust remove sha256-a1b2c3d4
 ```
 
 ---
@@ -951,6 +965,7 @@ with which settings (TSA profile, buffer window, notification behavior).
 | `--profile <name>`      | Named configuration profile to use for TSA and revocation settings                                       |
 | `--log-file <path>`     | Absolute path to an append-only log file for this job's renewal output                                   |
 | `--no-notify`           | Disable OS desktop notifications for this job (recommended for headless deployments)                     |
+| `--no-promote`          | Leave documents without long-term validation material (B-B, B-T) as they are, reported as skipped by policy |
 
 **Examples:**
 
@@ -987,6 +1002,7 @@ TSA credentials supplied here are held in memory only and are never written to d
 | `--timestamp-username <user>`           | TSA HTTP Basic username override                                         |
 | `--timestamp-password <pass>`           | TSA HTTP Basic password override (in-memory only); `-` prompts, or set `OMNISIGN_TIMESTAMP_PASSWORD` or `OMNISIGN_TIMESTAMP_PASSWORD_FILE` |
 | `--timestamp-timeout <ms>`              | TSA request timeout override in milliseconds                             |
+| `--timestamp-hash-algorithm <alg>`      | Override of the hash algorithm of the timestamp request                  |
 | `--validation-policy <type>`            | Validation policy type override                                          |
 | `--no-global-tls`                       | Exclude global trusted lists; use only profile-level TLs                 |
 | `--disable-hash-algorithm <alg>`        | Disable a hash algorithm for this operation only. Repeatable.            |

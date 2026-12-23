@@ -18,18 +18,21 @@ Click the **certificate icon** <AppIcon name="certificate" label="Trusted Certif
 
 ## Sections
 
-The panel is divided into two sections, separated by labeled headers:
+The panel lists the certificates in up to two sections, each under a header. A note above them says
+that the panel is view only, and where certificates are added and removed: the global ones in
+Settings, those of a profile in the profile editor.
 
 ### Profile certificates
 
-Shown only when a profile is active. Displays certificates scoped to the current profile,
-with the profile name displayed as a chip badge. These certificates are configured in the
-profile editor under the Trusted Certificates section.
+Shown only when a profile is active, above the global section, under a header that names the profile,
+such as **Profile — Archive**. These certificates are scoped to that profile and configured in the
+[profile editor](profiles.mdx#trusted-certificates), under **Trusted Certificates**.
 
 ### Global certificates
 
-Certificates registered in the global configuration via Settings → Validation → Trusted
-Certificates. These are always shown regardless of whether a profile is active.
+The section under the header **Global** lists the certificates registered in the global configuration
+via Settings → Validation → Trusted Certificates. It is always shown, whether or not a profile is
+active.
 
 ## Certificate details
 
@@ -37,7 +40,7 @@ Each certificate entry shows:
 
 - **Subject DN** — the distinguished name of the certificate subject.
 - **Trust role** — a badge showing whether the certificate is trusted as **CA**, **TSA**, or
-  **Any** (both).
+  **ANY** (both).
 - **Expiry** — the certificate's *not-after* date.
 - **Fingerprint** — a shortened SHA-256 fingerprint (e.g. `sha256-1a2b3c…7d8e9f`).
 
@@ -49,28 +52,28 @@ editor. In the **Signature** panel, open a signature's or timestamp's
 **shield icon** <AppIcon name="shield_plus" label="Add to trusted certificates" />. With no profile
 active it goes to the **global** store; with a profile active, you choose **Global** or the active
 profile. The trust role is taken from context — **CA** from a signature's chain, **TSA** from a
-timestamp's. A certificate keeps any role it already has there: one trusted as **Any** or in the
+timestamp's. A certificate keeps any role it already has there: one trusted as **ANY** or in the
 same role is left as it is, with a message saying it is already trusted, and one trusted in the
-other role becomes **Any**. In a profile, the role the global store gives a certificate counts as
+other role becomes **ANY**. In a profile, the role the global store gives a certificate counts as
 a role it has. Unlike the profile editor and Settings, this commits immediately (there is no
 staging), and this panel, when it is open, lists the change at once.
 
-## Empty state
+## When a section is empty
 
-When no trusted certificates are configured, the panel shows a prompt directing you to
-**Settings → Validation → Trusted Certificates** to add them.
+A section without certificates reads *No trusted certificates registered.* Add global certificates in
+**Settings → Validation → Trusted Certificates**, and those of a profile in the profile editor.
 
 ## When the store cannot be read
 
 The trusted certificates are kept in a `trusted-certs` directory beside the configuration file,
 with an index, `contents.cbor`. When the index cannot be read, because it is damaged or a newer
-version of OmniSign wrote it, the panel shows an error that names the file and lists no
-certificates, and nothing in the directory is changed or deleted. Validation and signing
-meanwhile run without the directly trusted certificates, and a warning at the top of each validation
-report says so. Restore the file from a backup, use the newer version if one wrote it, or move the
-whole `trusted-certs` directory elsewhere to start over with no trusted certificates. Move the
-directory rather than the index alone: certificate files left behind without their index are deleted
-once a new index has been written.
+version of OmniSign wrote it, the panel shows an error that names the file, its sections read as
+empty, and nothing in the directory is changed or deleted. Validation and signing meanwhile run
+without the directly trusted certificates, and a warning at the top of each validation report says so.
+Restore the file from a backup, use the newer version if one wrote it, or move the whole
+`trusted-certs` directory elsewhere to start over with no trusted certificates. Move the directory
+rather than the index alone: certificate files left behind without their index are deleted once a new
+index has been written.
 
 :::tip
 To quickly check which CAs are trusted for a signing or validation operation, open this

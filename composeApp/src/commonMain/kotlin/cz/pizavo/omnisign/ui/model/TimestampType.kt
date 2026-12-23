@@ -19,7 +19,7 @@ enum class TimestampType(val targetLevel: SignatureLevel) {
 	 * Extend the document to PAdES BASELINE-LT (long-term validation material).
 	 *
 	 * The concrete change depends on the document's current level: from B-B this adds both a
-	 * signature timestamp and revocation data; from B-T it adds only revocation data; from B-LT it
+	 * document timestamp and revocation data; from B-T it adds only revocation data; from B-LT it
 	 * refreshes the revocation data. The dropdown wording reflects this — see [label]. If revocation
 	 * data cannot be obtained, the user may be offered a fallback to BASELINE-T.
 	 */

@@ -50,10 +50,10 @@ the dropdown.
 so with its own credentials. For the same reason, the browser offers no **Import PKCS#12 file**
 button, no **Rescan tokens** action, and no PKCS#11 diagnostics — there is nothing local to scan.
 
-A token the server could not open is named under **Locked tokens**, with a note that the server has no
-valid PIN for it. The browser cannot unlock it: the PIN is missing from the server, or the token
-refused it, and only the server's administrator can set it. See
-[Server → Other hardening](/server/security#other-hardening).
+A token the server could not open is listed separately, under a heading that counts such tokens, for
+example **1 locked token**, with a note that the server has no valid PIN for it. The browser cannot
+unlock it: the PIN is missing from the server, or the token refused it, and only the server's
+administrator can set it. See [Server → Other hardening](/server/security#other-hardening).
 
 :::warning["The server offers no signing certificate"]
 If the dialog reports that the server offers no signing certificate, its keystore is empty, no token

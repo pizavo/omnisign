@@ -48,7 +48,7 @@ type(scope): short summary
 - **Shown in release notes:** `feat`, `fix`, `perf`, `revert`, and `build(deps)` under *Dependencies*.
 - **Hidden from release notes** (still welcome): `docs`, `test`, `refactor`, `chore`, `build` with any other scope, `ci`, `style`.
 - **Dependencies:** a change to a dependency the apps ship is `build(deps): ...`, and releases them as a patch; one only the tests use is `test(deps): ...`, which stays out of the notes.
-- **Breaking changes:** append `!` (`feat(cli)!: ...`) or add a `BREAKING CHANGE:` footer — always highlighted.
+- **Breaking changes:** append `!` (`feat(cli)!: ...`), which alone puts the commit under *Breaking Changes*, the first section of the notes. A `BREAKING CHANGE:` footer without the `!` does not. Add the footer as well when the subject does not say what breaks: the notes quote its text.
 - **Scope** is optional, lowercase, naming the area you touched (`pkcs11`, `dss`, `cli`, etc.).
 
 Two consequences of how the changelog works:
@@ -59,8 +59,9 @@ Two consequences of how the changelog works:
 ## Pull requests
 
 1. Branch off `main`.
-2. Open a PR against `main`. CI (build and tests for the affected components) must pass, and the PR needs one approving review.
-3. Keep PRs focused, and reference any related issue.
+2. Sign every commit, with a GPG or an SSH key that your GitHub account knows. GitHub then shows it as **Verified**. A PR that holds an unsigned commit cannot be merged, whatever CI and the review say, since a merge keeps the commits as they are. See [GitHub's guide to signing commits](https://docs.github.com/en/authentication/managing-commit-signature-verification).
+3. Open a PR against `main`. CI (build and tests for the affected components) must pass, and the PR needs one approving review.
+4. Keep PRs focused, and reference any related issue.
 
 ## Code style
 

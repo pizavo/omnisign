@@ -83,9 +83,12 @@ val generateBuildConfig = tasks.register("generateBuildConfig") {
 	group = "build"
 	description = "Generates BuildConfig.kt containing the project version and server URL."
 	val versionValue = project.version.toString()
+	val releaseVersionLiteral = project.findProperty("releaseVersion")?.toString()
+		?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "null"
 	val serverUrlValue = System.getenv("OMNISIGN_SERVER_URL") ?: ""
 	val outputDir = layout.buildDirectory.dir("generated/buildConfig/commonMain/kotlin")
 	inputs.property("version", versionValue)
+	inputs.property("releaseVersionLiteral", releaseVersionLiteral)
 	inputs.property("serverUrl", serverUrlValue)
 	outputs.dir(outputDir)
 	doLast {
@@ -104,6 +107,12 @@ val generateBuildConfig = tasks.register("generateBuildConfig") {
 				internal object BuildConfig {
 				    /** Application version, sourced from the Gradle `releaseVersion` project property. */
 				    const val VERSION: String = "$versionValue"
+
+				    /**
+				     * The version this app was released as, from the same property, or null when it was
+				     * built without one, as for development, where [VERSION] is only a placeholder.
+				     */
+				    val RELEASE_VERSION: String? = $releaseVersionLiteral
 
 				    /**
 				     * Base URL for HTTP requests issued by the web target to the OmniSign server.

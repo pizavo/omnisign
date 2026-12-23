@@ -161,8 +161,6 @@ class DssValidationRepositoryTest : FunSpec({
 
 	fun tmpFile(name: String): File = File(tmpDir, name).also { it.createNewFile() }
 
-	// ── OJ keystore regression ────────────────────────────────────────────────
-
 	test("OJ keystore resource exists on the classpath") {
 		val stream = DssServiceFactory::class.java
 			.getResourceAsStream(DssServiceFactory.OJ_KEYSTORE_RESOURCE)
@@ -180,8 +178,6 @@ class DssValidationRepositoryTest : FunSpec({
 		)
 		source.certificates.shouldNotBeEmpty()
 	}
-
-	// ── TL cache regression ───────────────────────────────────────────────────
 
 	test("TL cache expiration is strictly positive (not zero or negative)") {
 		DssServiceFactory.TL_CACHE_EXPIRATION_MS shouldBeGreaterThan 0L
@@ -227,8 +223,6 @@ class DssValidationRepositoryTest : FunSpec({
 		val isUnderExpectedRoot = expectedRoots.any { cacheDirCanonical.startsWith(it) }
 		isUnderExpectedRoot shouldBe true
 	}
-
-	// ── validateDocument error handling ──────────────────────────────────────
 
 	fun repositoryOver(factory: DssServiceFactory) = DssValidationRepository(
 		factory, FileTrustStore(tempdir().toPath()), DssWarningSanitizer(), DocumentInputErrorDetector(),
@@ -357,8 +351,6 @@ class DssValidationRepositoryTest : FunSpec({
 			)
 		).shouldBeRight().overallResult shouldBe ValidationResult.NO_SIGNATURES
 	}
-
-	// ── Report language ──────────────────────────────────────────────────────
 
 	/** A PDF signed with the committed test signer's RSA key, padded as [encryption] says. */
 	fun signedPdf(

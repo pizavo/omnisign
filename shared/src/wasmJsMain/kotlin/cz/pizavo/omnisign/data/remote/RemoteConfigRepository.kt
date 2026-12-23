@@ -34,7 +34,7 @@ import kotlinx.coroutines.sync.withLock
  *
  * The rebuilt [AppConfig] reflects what the server is willing to share: JVM-only
  * fields ([GlobalConfig.customPkcs11Libraries], `pkcs11ProbeTimeoutSeconds`,
- * `trustedListRefreshIntervalHours`) keep their domain defaults, the timestamp
+ * `trustedListRefreshIntervalHours`, `proxy`) keep their domain defaults, the timestamp
  * server is stripped of credential material via
  * [cz.pizavo.omnisign.api.model.responses.TimestampServerSummary.toConfig], and
  * the AppConfig-level fields that have no server-side analogue

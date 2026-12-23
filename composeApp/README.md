@@ -13,11 +13,11 @@ its HTTP API behind an OIDC sign-in.
 |--------------------------------------------------|:-------------:|:--------------:|
 | Open and view PDF documents                      |       ✅       |       ✅        |
 | Page navigation and zoom                         |       ✅       |       ✅        |
-| Sign PDFs (PAdES B/B-T/B-LT/B-LTA)               |       ✅       | via server ¹  |
+| Sign PDFs (PAdES B/B-LT/B-LTA; B-T as fallback)  |       ✅       | via server ¹  |
 | Validate signed PDFs (PAdES B–LTA)               |       ✅       | via server ¹  |
 | Extend signatures (timestamp / archival)         |       ✅       | via server ¹  |
-| Export validation report (JSON/XML/HTML)         |       ✅       |       ✅        |
-| Automatic renewal job offers after LTA signing   |       ✅       |       —        |
+| Export validation report (TXT/JSON/XML)          |       ✅       |       ✅        |
+| Renewal job offer after signing or extending     |       ✅       |       —        |
 | Configuration profiles                           |   ✅ (CRUD)    | select only ² |
 | Global settings (algorithms, services, tokens)   |       ✅       | read-only ²   |
 | Trusted certificate management                   |       ✅       | read-only ²   |
@@ -25,7 +25,7 @@ its HTTP API behind an OIDC sign-in.
 | Custom Trusted List builder (ETSI TS 119 612)    |       ✅       |       —        |
 | OS-level archival renewal scheduler              |       ✅       |       —        |
 | PKCS#11 hardware token / smart card support      |       ✅       |       —        |
-| File-based certificate loading (PKCS#12, JKS)    |       ✅       |       —        |
+| File-based certificate loading (PKCS#12)         |       ✅       |       —        |
 | PDF file associations (open with OmniSign)       |       ✅       |       —        |
 | SSO sign-in (OIDC)                               |       —       |       ✅        |
 | Language / region switch (English/Czech/Slovak)  |       ✅       |       ✅        |
@@ -81,8 +81,8 @@ A local development server starts and opens the app in the default browser.
 The web target is a *client* of the OmniSign server, so it needs one to talk to. Point the build at
 a running server with the `OMNISIGN_SERVER_URL` environment variable, which is baked into
 `BuildConfig.SERVER_URL`; leaving it unset means "same origin", which is correct when the server
-hosts both the bundle and the `/api/v1` routes. Without a reachable server the app still opens and
-renders PDFs, but `CapabilitiesViewModel` hides every server-backed operation.
+hosts both the bundle and the `/api/v1` routes. Without a reachable server the app does not open: it
+shows a **Server unavailable** page with a **Try again** button.
 
 ### Web (Wasm) — production build
 
@@ -114,11 +114,15 @@ The Compose Desktop Gradle plugin packages the application into platform-native 
 
 ### Supported formats
 
-| OS      | Formats              |
-|---------|----------------------|
-| Windows | MSI, EXE             |
-| macOS   | DMG, PKG             |
-| Linux   | DEB, RPM, AppImage   |
+| OS      | Installers | In a release                      |
+|---------|------------|-----------------------------------|
+| Windows | MSI, EXE   | MSI, EXE and a portable `.zip`    |
+| macOS   | DMG, PKG   | DMG and a portable `.tar.gz`      |
+| Linux   | DEB, RPM   | DEB, RPM and a portable `.tar.gz` |
+
+On every OS the build also produces the app-image, a directory that holds the application with its
+Java runtime and runs without being installed. The portable archives of a release hold it. It is
+not a Linux `.AppImage` file.
 
 Individual formats can be built with dedicated tasks:
 
@@ -126,6 +130,7 @@ Individual formats can be built with dedicated tasks:
 .\gradlew.bat :composeApp:packageMsi
 .\gradlew.bat :composeApp:packageExe
 ./gradlew :composeApp:packageDmg
+./gradlew :composeApp:packagePkg
 ./gradlew :composeApp:packageDeb
 ./gradlew :composeApp:packageRpm
 ./gradlew :composeApp:packageAppImage
@@ -145,7 +150,8 @@ The macOS packages are currently unsigned. On first launch macOS may show an
 xattr -cr /Applications/OmniSign.app
 ```
 
-Or by right-clicking the application and choosing **Open**.
+Or allow it under **System Settings → Privacy & Security → Open Anyway**; since macOS 15,
+right-clicking the application and choosing **Open** no longer offers that bypass.
 
 ## Testing
 

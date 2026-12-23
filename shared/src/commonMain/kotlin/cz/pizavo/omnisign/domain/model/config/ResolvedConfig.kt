@@ -302,8 +302,8 @@ data class ResolvedConfig(
 		 * the default ETSI policy the one in [AlgorithmConstraintsConfig.DEFAULT]. The pre-signing
 		 * check reads such a severity as the one in [AlgorithmConstraintsConfig.DEFAULT].
 		 *
-		 * [AlgorithmConstraintsConfig.policyUpdateDate] uses highest-priority-wins (the most
-		 * recently updated layer's stamp takes effect).
+		 * [AlgorithmConstraintsConfig.policyUpdateDate] is taken from the highest layer that sets
+		 * one, even when a lower layer was stamped more recently.
 		 *
 		 * [AlgorithmConstraintsConfig.expirationDateOverrides] is merged additively — global
 		 * entries are the base, profile entries override them, operation entries override those.
