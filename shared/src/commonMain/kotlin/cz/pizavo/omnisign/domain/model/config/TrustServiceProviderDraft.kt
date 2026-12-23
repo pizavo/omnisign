@@ -20,14 +20,14 @@ data class TrustServiceProviderDraft(
     /**
      * Postal and electronic address of this provider.
      *
-     * Mandatory for compilation (ETSI TS 119612 clause 5.4.4), nullable here for the same reason
+     * Mandatory for compilation (ETSI TS 119612 clause 5.4.3), nullable here for the same reason
      * [CustomTrustedListDraft.schemeOperatorAddress] is: a draft may be mid-authoring.
      */
     val address: TrustedListAddress? = null,
 
     /**
      * URL pointing to the TSP's information page or registration. Mandatory for compilation
-     * (clause 5.4.5) — the schema has no way to express "this provider publishes nothing".
+     * (clause 5.4.4) — the schema has no way to express "this provider publishes nothing".
      */
     val infoUrl: String = "",
 

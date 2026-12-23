@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
  * Postal and electronic address of a party named in a [CustomTrustedListDraft].
  *
  * ETSI TS 119612 demands both halves of this address twice over: once for the scheme operator
- * (clause 5.3.5) and once for every trust service provider listed (clause 5.4.4). The schema
+ * (clause 5.3.5) and once for every trust service provider listed (clause 5.4.3). The schema
  * enforces it, so a list missing either is rejected at marshalling rather than merely reading as
  * incomplete.
  *

@@ -8,8 +8,8 @@ import kotlin.uuid.Uuid
  * @property name Official name of the TSP.
  * @property tradeName Optional trade/brand name.
  * @property address Postal and electronic address of this provider, required by ETSI TS 119612
- *   clause 5.4.4.
- * @property infoUrl URL pointing to the TSP's information page. Required by clause 5.4.5.
+ *   clause 5.4.3.
+ * @property infoUrl URL pointing to the TSP's information page. Required by clause 5.4.4.
  * @property services Services provided by this TSP.
  * @property expanded Whether the TSP card is currently expanded in the UI.
  * @property id Tells this provider's card from the others while the form is open, so that the card keeps

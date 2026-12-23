@@ -47,7 +47,7 @@ data class CustomTrustedListDraft(
     val schemeInformationUri: String = "",
 
     /**
-     * URI naming how the operator determines the status of the services it lists (clause 5.3.9).
+     * URI naming how the operator determines the status of the services it lists (clause 5.3.8).
      * Defaults to the generic ETSI approach, which is the appropriate one for a list published
      * outside an EU member-state supervisory scheme.
      */
@@ -67,7 +67,7 @@ data class CustomTrustedListDraft(
     companion object {
         /**
          * Status-determination approach for a list published outside an EU member-state supervisory
-         * scheme (ETSI TS 119612 clause 5.3.9). The EU-specific approaches assert supervision this
+         * scheme (ETSI TS 119612 clause 5.3.8). The EU-specific approaches assert supervision this
          * list does not carry, so the generic one is the honest default for a self-published trust
          * anchor list.
          */
