@@ -217,7 +217,8 @@ completes the login as for any other provider. A user who hides their address si
 5. A browser app that passed `?returnTo=…&handoffChallenge=…` to `/auth/redirect/{provider}` instead
    gets a `302` back to `returnTo` carrying a single-use, PKCE-bound hand-off code valid for
    **30 seconds**, which it trades for tokens at `POST /auth/exchange`. `returnTo` must appear
-   verbatim in `auth.allowedRedirectUris` or the login is refused with `400 REDIRECT_URI_NOT_ALLOWED`.
+   verbatim in `auth.allowedRedirectUris`; otherwise `/auth/redirect/{provider}` refuses the login
+   with `400 REDIRECT_URI_NOT_ALLOWED` before the user is sent to the IdP.
 6. When the login fails, because the user cancels it at the IdP or a check above refuses it, such an
    app gets the browser back too: a `302` to the same `returnTo`, under the same rule, with
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as

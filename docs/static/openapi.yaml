@@ -840,7 +840,9 @@ paths:
           required: false
           schema:
             type: string
-          description: Front-end URL to hand the login back to. Must match `auth.allowedRedirectUris` exactly.
+          description: >-
+            Front-end URL to hand the login back to. Must match an entry of `auth.allowedRedirectUris`
+            exactly; any other value is refused with `400`, and a blank one counts as absent.
         - name: handoffChallenge
           in: query
           required: false
@@ -850,6 +852,12 @@ paths:
       responses:
         '302':
           description: Redirect to the identity provider.
+        '400':
+          description: The `returnTo` is not in `auth.allowedRedirectUris` (`REDIRECT_URI_NOT_ALLOWED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '404':
           description: No OIDC provider of that name is set up, or authentication is off.
         '429':
@@ -889,7 +897,9 @@ paths:
         '302':
           description: Redirect back to `returnTo` with a hand-off `code`, or with an `error` code (browser flow).
         '400':
-          description: The `returnTo` is not in `auth.allowedRedirectUris`.
+          description: |
+            The `returnTo` the login began with is no longer in `auth.allowedRedirectUris`. One that
+            never was is refused at `/auth/redirect`.
           content:
             application/json:
               schema:

@@ -12,8 +12,11 @@ import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.plugins.loginReturnFilter
+import cz.pizavo.omnisign.plugins.refuseReturnTo
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
+import io.ktor.server.application.install
 import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.server.response.*
@@ -43,7 +46,9 @@ private val logger = KotlinLogging.logger {}
  *
  *   A browser app additionally passes `?returnTo=…&handoffChallenge=…` here to ask for the
  *   hand-off described below; [cz.pizavo.omnisign.plugins.configureAuthentication] parks them
- *   against this flow's `state`.
+ *   against this flow's `state`. A `returnTo` that `auth.allowedRedirectUris` does not list is
+ *   refused here already, with the callback's `400 REDIRECT_URI_NOT_ALLOWED` (see
+ *   [loginReturnFilter]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
  *   Ktor answers `401` before this handler runs, without exchanging the code, when the `state`
@@ -78,10 +83,10 @@ private val logger = KotlinLogging.logger {}
  *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
  *   nobody knows whose login it is.
  *
- *   The OIDC callback sits inside the **same** `authenticate("oidc-{provider}") { }` block as
- *   its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than stylistic:
- *   Ktor runs the OAuth token exchange only for routes enclosed by that block, so a callback
- *   mounted outside it would always observe a `null`
+ *   The OIDC callback sits inside an `authenticate("oidc-{provider}") { }` block of the same
+ *   provider as its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than
+ *   stylistic: Ktor runs the OAuth token exchange only for routes enclosed by such a block, so a
+ *   callback mounted outside it would always observe a `null`
  *   [OAuthAccessTokenResponse.OAuth2][io.ktor.server.auth.OAuthAccessTokenResponse.OAuth2]
  *   principal and reject every login with `401 OAUTH_FAILED`.
  *
@@ -166,166 +171,159 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
         config?.takeIf { it.enabled }?.providers?.filterIsInstance<OidcProviderConfig>()?.forEach { provider ->
             val oidcAuthName = "${JwtSessionService.AUTH_NAME_OIDC_PREFIX}${provider.name}"
 
-            authenticate(oidcAuthName) {
-                get("/redirect/${provider.name}") {
-                }
+            route("/redirect/${provider.name}") {
+                install(loginReturnFilter(config.allowedRedirectUris))
+                authenticate(oidcAuthName) { get { } }
+            }
 
-                get("/callback/${provider.name}") {
-                    val loginRequest = call.takeLoginRequest(loginRequestStore)
-                    val oauthPrincipal = call.principal<OAuthAccessTokenResponse.OAuth2>()
-                    if (oauthPrincipal == null) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.OAUTH_FAILED,
-                            "OAuth2 authorization failed for provider '${provider.name}'",
-                        )
-                        return@get
-                    }
-
-                    val shouldVerifyIdToken =
-                        provider.verifyIdToken && provider.preset?.requiresManualUrls != true
-                    val verifiedIdToken: VerifiedIdToken? = if (shouldVerifyIdToken) {
-                        val idTokenString = oauthPrincipal.extraParameters["id_token"]
-                        if (idTokenString.isNullOrBlank()) {
+            route("/callback/${provider.name}") {
+                install(loginReturnFilter(config.allowedRedirectUris))
+                authenticate(oidcAuthName) {
+                    get {
+                        val loginRequest = call.takeLoginRequest(loginRequestStore)
+                        val oauthPrincipal = call.principal<OAuthAccessTokenResponse.OAuth2>()
+                        if (oauthPrincipal == null) {
                             call.refuseLogin(
                                 loginRequest,
                                 config,
                                 HttpStatusCode.Unauthorized,
-                                LoginRefusal.ID_TOKEN_MISSING,
-                                "Provider '${provider.name}' did not return an id_token. " +
-                                    "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
-                                    "set verifyIdToken: false in server.yml for non-OIDC providers.",
+                                LoginRefusal.OAUTH_FAILED,
+                                "OAuth2 authorization failed for provider '${provider.name}'",
                             )
                             return@get
                         }
-                        try {
-                            idTokenVerifier.verify(provider, idTokenString)
-                        } catch (e: IdTokenVerificationException) {
-                            logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
+
+                        val shouldVerifyIdToken =
+                            provider.verifyIdToken && provider.preset?.requiresManualUrls != true
+                        val verifiedIdToken: VerifiedIdToken? = if (shouldVerifyIdToken) {
+                            val idTokenString = oauthPrincipal.extraParameters["id_token"]
+                            if (idTokenString.isNullOrBlank()) {
+                                call.refuseLogin(
+                                    loginRequest,
+                                    config,
+                                    HttpStatusCode.Unauthorized,
+                                    LoginRefusal.ID_TOKEN_MISSING,
+                                    "Provider '${provider.name}' did not return an id_token. " +
+                                        "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
+                                        "set verifyIdToken: false in server.yml for non-OIDC providers.",
+                                )
+                                return@get
+                            }
+                            try {
+                                idTokenVerifier.verify(provider, idTokenString)
+                            } catch (e: IdTokenVerificationException) {
+                                logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
+                                call.refuseLogin(
+                                    loginRequest,
+                                    config,
+                                    HttpStatusCode.Unauthorized,
+                                    LoginRefusal.ID_TOKEN_INVALID,
+                                    "id_token from provider '${provider.name}' failed verification: ${e.message}",
+                                )
+                                return@get
+                            }
+                        } else {
+                            null
+                        }
+
+                        val result = resolvePrincipalFromOidc(
+                            provider = provider,
+                            oauthToken = oauthPrincipal,
+                            verifiedIdToken = verifiedIdToken,
+                            discoveryService = discoveryService,
+                            userInfoService = userInfoService,
+                        )
+
+                        if (result == null) {
                             call.refuseLogin(
                                 loginRequest,
                                 config,
                                 HttpStatusCode.Unauthorized,
-                                LoginRefusal.ID_TOKEN_INVALID,
-                                "id_token from provider '${provider.name}' failed verification: ${e.message}",
+                                LoginRefusal.USERINFO_FAILED,
+                                "Could not resolve user identity from provider '${provider.name}'",
                             )
                             return@get
                         }
-                    } else {
-                        null
-                    }
 
-                    val result = resolvePrincipalFromOidc(
-                        provider = provider,
-                        oauthToken = oauthPrincipal,
-                        verifiedIdToken = verifiedIdToken,
-                        discoveryService = discoveryService,
-                        userInfoService = userInfoService,
-                    )
-
-                    if (result == null) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.USERINFO_FAILED,
-                            "Could not resolve user identity from provider '${provider.name}'",
-                        )
-                        return@get
-                    }
-
-                    if (verifiedIdToken != null && verifiedIdToken.subject != result.principal.userId) {
-                        logger.warn {
-                            "id_token sub ('${verifiedIdToken.subject}') does not match UserInfo sub " +
-                                "('${result.principal.userId}') for provider '${provider.name}' — possible " +
-                                "UserInfo substitution or IdP misconfiguration"
+                        if (verifiedIdToken != null && verifiedIdToken.subject != result.principal.userId) {
+                            logger.warn {
+                                "id_token sub ('${verifiedIdToken.subject}') does not match UserInfo sub " +
+                                    "('${result.principal.userId}') for provider '${provider.name}' — possible " +
+                                    "UserInfo substitution or IdP misconfiguration"
+                            }
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Unauthorized,
+                                LoginRefusal.ID_TOKEN_SUB_MISMATCH,
+                                "id_token subject does not match UserInfo subject; " +
+                                    "rejecting the login to avoid trusting a substituted identity.",
+                            )
+                            return@get
                         }
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Unauthorized,
-                            LoginRefusal.ID_TOKEN_SUB_MISMATCH,
-                            "id_token subject does not match UserInfo subject; " +
-                                "rejecting the login to avoid trusting a substituted identity.",
-                        )
-                        return@get
-                    }
 
-                    val identity = result.withIdToken(verifiedIdToken)
+                        val identity = result.withIdToken(verifiedIdToken)
 
-                    if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.DOMAIN_NOT_ALLOWED,
-                            "Your account domain is not permitted to access this server.",
-                        )
-                        return@get
-                    }
-
-                    if (!isEmailVerificationAccepted(
-                            identity.emailVerified,
-                            provider.allowedEmailDomains,
-                            provider.assumeEmailVerified,
-                        )
-                    ) {
-                        logger.warn { unverifiedEmailHint(provider, identity.emailVerified) }
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.EMAIL_NOT_VERIFIED,
-                            "Your identity provider has not verified your email address, which this server requires.",
-                        )
-                        return@get
-                    }
-
-                    if (!areRequiredClaimsSatisfied(identity.claims, provider.requiredClaims)) {
-                        call.refuseLogin(
-                            loginRequest,
-                            config,
-                            HttpStatusCode.Forbidden,
-                            LoginRefusal.CLAIMS_NOT_SATISFIED,
-                            "Your account does not satisfy the required claim constraints for this server.",
-                        )
-                        return@get
-                    }
-
-                    if (loginRequest == null) {
-                        respondWithTokens(
-                            call, identity.principal, jwtService, refreshTokenStore,
-                            config.session, refreshCookie = false, secureCookies = secureCookies,
-                        )
-                        return@get
-                    }
-
-                    if (!isRedirectUriAllowed(loginRequest.returnTo, config.allowedRedirectUris)) {
-                        logger.warn {
-                            "Refused a login hand-off to '${loginRequest.returnTo}' — not listed in " +
-                                "auth.allowedRedirectUris. Either the front-end is configured with the " +
-                                "wrong URL, or someone is trying to have a hand-off code delivered to a " +
-                                "page they control."
+                        if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.DOMAIN_NOT_ALLOWED,
+                                "Your account domain is not permitted to access this server.",
+                            )
+                            return@get
                         }
-                        call.respond(
-                            HttpStatusCode.BadRequest,
-                            ApiError(
-                                error = "REDIRECT_URI_NOT_ALLOWED",
-                                message = "This server will not return a login to that address. Add it to " +
-                                    "auth.allowedRedirectUris in server.yml if it is your front-end.",
-                            ),
-                        )
-                        return@get
-                    }
 
-                    val handoffCode = handoffCodeStore.issue(
-                        principal = identity.principal,
-                        handoffChallenge = loginRequest.handoffChallenge,
-                        ttl = HANDOFF_CODE_TTL,
-                    )
-                    call.respondRedirect(appendHandoffCode(loginRequest.returnTo, handoffCode))
+                        if (!isEmailVerificationAccepted(
+                                identity.emailVerified,
+                                provider.allowedEmailDomains,
+                                provider.assumeEmailVerified,
+                            )
+                        ) {
+                            logger.warn { unverifiedEmailHint(provider, identity.emailVerified) }
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.EMAIL_NOT_VERIFIED,
+                                "Your identity provider has not verified your email address, " +
+                                    "which this server requires.",
+                            )
+                            return@get
+                        }
+
+                        if (!areRequiredClaimsSatisfied(identity.claims, provider.requiredClaims)) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Forbidden,
+                                LoginRefusal.CLAIMS_NOT_SATISFIED,
+                                "Your account does not satisfy the required claim constraints for this server.",
+                            )
+                            return@get
+                        }
+
+                        if (loginRequest == null) {
+                            respondWithTokens(
+                                call, identity.principal, jwtService, refreshTokenStore,
+                                config.session, refreshCookie = false, secureCookies = secureCookies,
+                            )
+                            return@get
+                        }
+
+                        if (!isRedirectUriAllowed(loginRequest.returnTo, config.allowedRedirectUris)) {
+                            call.refuseReturnTo(loginRequest.returnTo)
+                            return@get
+                        }
+
+                        val handoffCode = handoffCodeStore.issue(
+                            principal = identity.principal,
+                            handoffChallenge = loginRequest.handoffChallenge,
+                            ttl = HANDOFF_CODE_TTL,
+                        )
+                        call.respondRedirect(appendHandoffCode(loginRequest.returnTo, handoffCode))
+                    }
                 }
             }
         }

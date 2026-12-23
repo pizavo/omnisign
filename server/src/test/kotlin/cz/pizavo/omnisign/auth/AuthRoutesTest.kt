@@ -1092,7 +1092,7 @@ class AuthRoutesTest : FunSpec({
 			}
 		}
 
-	test("OIDC callback refuses a hand-off to a returnTo missing from allowedRedirectUris and issues no code") {
+	test("OIDC callback refuses a parked returnTo missing from allowedRedirectUris and issues no code") {
 		withTempSessionsDb { tempDb ->
 			val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
 			val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
@@ -1107,14 +1107,12 @@ class AuthRoutesTest : FunSpec({
 				}
 				val noRedirect = browser()
 
-				val redirect = noRedirect.get("/auth/redirect/github") {
-					url {
-						parameters.append("returnTo", "https://attacker.example/")
-						parameters.append("handoffChallenge", "challenge-value")
-					}
-				}
+				val redirect = noRedirect.get("/auth/redirect/github")
 				val state = Url(redirect.headers["Location"]!!).parameters["state"]
 				state.shouldNotBeNull()
+				ExposedLoginRequestStore(database).also { it.initSchema() }.put(
+					state, LoginRequest("https://attacker.example/", "challenge-value"), LOGIN_FLOW_TTL,
+				)
 
 				val callback = noRedirect.get("/auth/callback/github") {
 					url {
@@ -1164,19 +1162,19 @@ class AuthRoutesTest : FunSpec({
 	}
 
 	/**
-	 * Start a login at `/auth/redirect/github` from [client] and return the `state` it was issued.
+	 * Start a login at `/auth/redirect/` and [provider] from [client] and return the `state` it was issued.
 	 */
-	suspend fun startLogin(client: HttpClient): String {
-		val state = Url(client.get("/auth/redirect/github").headers["Location"]!!).parameters["state"]
+	suspend fun startLogin(client: HttpClient, provider: String = "github"): String {
+		val state = Url(client.get("/auth/redirect/$provider").headers["Location"]!!).parameters["state"]
 		state.shouldNotBeNull()
 		return state
 	}
 
 	/**
-	 * Return to `/auth/callback/github` from [client] with [state] and a code the mocked IdP accepts.
+	 * Return to `/auth/callback/` and [provider] from [client] with [state] and a code the mocked IdP accepts.
 	 */
-	suspend fun finishLogin(client: HttpClient, state: String): HttpResponse =
-		client.get("/auth/callback/github") {
+	suspend fun finishLogin(client: HttpClient, state: String, provider: String = "github"): HttpResponse =
+		client.get("/auth/callback/$provider") {
 			url {
 				parameters.append("code", "authorization-code-from-idp")
 				parameters.append("state", state)
@@ -1294,6 +1292,35 @@ class AuthRoutesTest : FunSpec({
 				cleared shouldContain "Max-Age=0"
 				cleared shouldContain "Secure"
 				cleared shouldContain Regex("(^|; )Path=/(;|$)")
+			}
+		}
+	}
+
+	test("each of two providers completes its own logins, with its own client") {
+		withTempSessionsDb {
+			testApplication {
+				val tokenRequests = mutableListOf<Parameters>()
+				val first = callbackAuthConfig().providers.filterIsInstance<OidcProviderConfig>().single()
+				application {
+					module(
+						authTestConfig(
+							callbackAuthConfig().copy(
+								providers = listOf(first, first.copy(name = "staff", clientId = "staff-client-id")),
+							),
+						),
+						authTestSecrets(mapOf("github" to githubClientSecret, "staff" to "staff-secret".sensitive())),
+						githubIdpMockEngine(OCTOCAT_USER_INFO, tokenRequests),
+					)
+				}
+
+				listOf("github", "staff").forEach { provider ->
+					val browser = browser()
+					withClue(provider) {
+						finishLogin(browser, startLogin(browser, provider), provider).status shouldBe HttpStatusCode.OK
+					}
+				}
+
+				tokenRequests.map { it["client_id"] } shouldBe listOf("test-client-id", "staff-client-id")
 			}
 		}
 	}
