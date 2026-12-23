@@ -14,6 +14,7 @@ import kotlin.time.Instant
  */
 class OidcAuthResultTest : FunSpec({
 
+    /** What the UserInfo endpoint says about a user with the address [email] and the flag [emailVerified]. */
     fun userInfoResult(email: String?, emailVerified: Boolean?) = OidcAuthResult(
         principal = AuthenticatedPrincipal(
             userId = "user-123",
@@ -26,6 +27,7 @@ class OidcAuthResultTest : FunSpec({
         emailVerified = emailVerified,
     )
 
+    /** A verified id_token of the same user with the address [email] and the flag [emailVerified]. */
     fun idToken(email: String?, emailVerified: Boolean?) = VerifiedIdToken(
         subject = "user-123",
         email = email,

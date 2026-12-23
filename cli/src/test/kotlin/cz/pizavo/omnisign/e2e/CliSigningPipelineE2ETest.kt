@@ -58,6 +58,7 @@ class CliSigningPipelineE2ETest : FunSpec({
 	val tmp = tempdir()
 	val pass = "test1234"
 
+	/** A copy of the test resource `/e2e/[name]` in the spec's temporary directory. */
 	fun fixture(name: String): File {
 		val bytes = CliSigningPipelineE2ETest::class.java.getResourceAsStream("/e2e/$name")?.readBytes()
 			?: error("Missing test fixture /e2e/$name")
@@ -137,6 +138,7 @@ class CliSigningPipelineE2ETest : FunSpec({
 		),
 	)
 
+	/** The bytes of an unsigned PDF of one empty page. */
 	fun plainPdf(): ByteArray {
 		val out = ByteArrayOutputStream()
 		org.apache.pdfbox.pdmodel.PDDocument().use { doc ->
@@ -146,11 +148,13 @@ class CliSigningPipelineE2ETest : FunSpec({
 		return out.toByteArray()
 	}
 
+	/** What DSS reads from the signatures and timestamps of [file], without any trusted source. */
 	fun diagnosticOf(file: File) =
 		PDFDocumentValidator(InMemoryDocument(file.readBytes()))
 			.apply { setCertificateVerifier(CommonCertificateVerifier()) }
 			.validateDocument().diagnosticData
 
+	/** Sign a new PDF with the key of the test keystore and without a timestamp, writing it to [output]. */
 	fun signWithKeystore(output: File) {
 		val input = File(tmp, "input-${output.nameWithoutExtension}.pdf").also { it.writeBytes(plainPdf()) }
 		Omnisign().test(

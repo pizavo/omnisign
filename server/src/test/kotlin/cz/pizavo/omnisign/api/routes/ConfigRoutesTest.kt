@@ -198,9 +198,8 @@ class ConfigRoutesTest : FunSpec({
 			response.status shouldBe HttpStatusCode.OK
 			response.contentType()?.withoutParameters() shouldBe ContentType.Application.Zip
 			(response.headers[HttpHeaders.ContentDisposition]?.contains("omnisign-config.zip") == true) shouldBe true
-			val bytes = response.readRawBytes()
-			// ZIP local-file-header magic "PK"
-			(bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte()) shouldBe true
+			val zipFileHeader = "PK\u0003\u0004".encodeToByteArray().toList()
+			response.readRawBytes().take(zipFileHeader.size) shouldBe zipFileHeader
 		}
 	}
 })

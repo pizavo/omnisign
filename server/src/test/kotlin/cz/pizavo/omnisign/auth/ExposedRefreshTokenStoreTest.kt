@@ -27,6 +27,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ExposedRefreshTokenStoreTest : FunSpec({
 
+    /** Run [block] with a database in a new SQLite file and that file, which is deleted afterwards. */
     fun withDatabase(block: suspend (Database, File) -> Unit) {
         val tempDb = File.createTempFile("exposed-store-test-", ".db").also { it.delete() }
         try {
@@ -41,6 +42,7 @@ class ExposedRefreshTokenStoreTest : FunSpec({
         }
     }
 
+    /** Run [block] on a store in a database of its own ([withDatabase]). */
     fun withStore(block: suspend (ExposedRefreshTokenStore) -> Unit) {
         withDatabase { database, _ ->
             block(ExposedRefreshTokenStore(database).also { it.initSchema() })

@@ -76,6 +76,7 @@ class ProfileViewModelTest : FunSpec({
     val testDispatcher = StandardTestDispatcher()
     val configDir = tempdir()
 
+    /** A profile that overrides nothing. */
     fun profile(name: String, description: String? = null) = ProfileConfig(
         name = name,
         description = description,

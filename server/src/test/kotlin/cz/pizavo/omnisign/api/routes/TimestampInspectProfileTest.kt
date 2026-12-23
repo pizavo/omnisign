@@ -95,6 +95,7 @@ class TimestampInspectProfileTest : FunSpec({
 		check(response)
 	}
 
+	/** A repository that finds neither a document timestamp nor long-term data in any document. */
 	fun inspectingRepository(): ArchivingRepository = mockk {
 		coEvery { getDocumentTimestampInfo(any(), any()) } returns
 			DocumentTimestampInfo(hasDocumentTimestamp = false, containsLtData = false).right()

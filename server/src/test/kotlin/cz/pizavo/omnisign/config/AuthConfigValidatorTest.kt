@@ -10,6 +10,7 @@ import io.kotest.matchers.string.shouldContain
  */
 class AuthConfigValidatorTest : FunSpec({
 
+    /** A provider named [name] that signs in users of [allowedEmailDomains] who carry [requiredClaims]. */
     fun oidc(
         name: String,
         allowedEmailDomains: List<String>,

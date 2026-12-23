@@ -19,6 +19,7 @@ import kotlin.time.Duration.Companion.seconds
  */
 class ExposedPkceVerifierStoreTest : FunSpec({
 
+    /** Run [block] on a store in a new SQLite file, which is deleted afterwards. */
     fun withStore(block: suspend (ExposedPkceVerifierStore) -> Unit) {
         val tempDb = File.createTempFile("exposed-pkce-test-", ".db").also { it.delete() }
         try {

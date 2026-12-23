@@ -20,6 +20,7 @@ import kotlin.io.path.readText
  */
 class CliFileLoggingTest : FunSpec({
 
+    /** Take the log file's appender off the root logger and stop it, if one is attached. */
     fun detachAppender() {
         val context = LoggerFactory.getILoggerFactory() as LoggerContext
         val root = context.getLogger(Logger.ROOT_LOGGER_NAME)

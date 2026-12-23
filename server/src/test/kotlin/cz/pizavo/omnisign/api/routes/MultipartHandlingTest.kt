@@ -30,6 +30,7 @@ class MultipartHandlingTest : FunSpec({
 
     val json = Json { ignoreUnknownKeys = true }
 
+    /** The configuration of a server that only validates, with the default limits. */
     fun testConfig() = ServerConfig(
         listen = ListenConfig(host = "127.0.0.1"),
         operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),

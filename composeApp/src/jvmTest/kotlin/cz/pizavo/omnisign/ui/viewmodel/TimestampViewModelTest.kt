@@ -89,12 +89,14 @@ class TimestampViewModelTest : FunSpec({
 		Dispatchers.resetMain()
 	}
 
+	/** An opened document of one page, without content, read from [filePath], or from no file when it is `null`. */
 	fun sampleDoc(filePath: String? = "/tmp/signed.pdf", name: String = "signed.pdf"): PdfDocumentInfo =
 		PdfDocumentInfo(name = name, data = ByteArray(0), pageCount = 1, filePath = filePath)
 
-	// Destination the save dialog would return; extension writes the produced bytes here.
+	/** The destination the save dialog would return, where the extension writes the bytes it produced. */
 	val extendedPath = "/tmp/signed-extended.pdf"
 
+	/** A ViewModel on the mocked repositories, which with [prefetchInspection] inspects a document once opened. */
 	fun buildVm(prefetchInspection: Boolean = true) = TimestampViewModel(
 		extendUseCase,
 		getTimestampInfoUseCase,

@@ -67,6 +67,7 @@ class SignatureViewModelTest : FunSpec({
     val useCase = ValidateDocumentUseCase(validationRepository)
     val testDispatcher = StandardTestDispatcher()
 
+    /** An opened document of one page, without content, read from [filePath]. */
     fun samplePdfDoc(filePath: String, name: String = "doc.pdf"): PdfDocumentInfo =
         PdfDocumentInfo(name = name, data = ByteArray(0), pageCount = 1, filePath = filePath)
 

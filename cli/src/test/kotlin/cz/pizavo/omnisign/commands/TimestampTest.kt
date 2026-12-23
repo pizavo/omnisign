@@ -74,6 +74,7 @@ class TimestampTest : FunSpec({
 		)
 	)
 
+	/** A new empty file named [name] in the spec's temporary directory. */
 	fun tmpFile(name: String) = File(tmpDir, name).also { it.createNewFile() }
 
 	extension(

@@ -43,6 +43,7 @@ class TrustedCertsViewModelTest : FunSpec({
     val getConfig = GetConfigUseCase(configRepository)
     val testDispatcher = StandardTestDispatcher()
 
+    /** A stored certificate whose fingerprint and subject carry [fingerprint], trusted as [type]. */
     fun cert(fingerprint: String, type: TrustedCertificateType = TrustedCertificateType.CA) =
         TrustedCertificate(
             fingerprint = "sha256-$fingerprint",

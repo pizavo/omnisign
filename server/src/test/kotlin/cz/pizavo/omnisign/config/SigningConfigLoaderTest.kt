@@ -35,6 +35,7 @@ class SigningConfigLoaderTest : FunSpec({
 	/** A new empty directory for the files of a policy, deleted after the spec. */
 	fun newDir(): File = tempdir("signing-loader-test-")
 
+	/** Write [content] to the file [name] below this directory, creating the directories on its way. */
 	fun File.put(name: String, content: String): File =
 		resolve(name).apply { parentFile.mkdirs(); writeText(content) }
 

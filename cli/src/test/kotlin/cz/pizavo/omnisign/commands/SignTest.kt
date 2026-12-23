@@ -82,6 +82,7 @@ class SignTest : FunSpec({
 		)
 	)
 
+	/** A new empty file named [name] in the spec's temporary directory. */
 	fun tmpFile(name: String) = File(tmpDir, name).also { it.createNewFile() }
 
 	/** Arguments that sign a new input with a new keystore file, both named after [name]. */

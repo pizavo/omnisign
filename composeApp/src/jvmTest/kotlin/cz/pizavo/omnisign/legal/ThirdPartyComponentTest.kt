@@ -40,6 +40,7 @@ class ThirdPartyComponentTest : FunSpec({
 
     val json = Json { ignoreUnknownKeys = true }
 
+    /** The components listed in the credits resource the build generates. */
     fun loadComponents(): List<ThirdPartyComponent> {
         val stream = checkNotNull(
             ThirdPartyComponentTest::class.java.classLoader.getResourceAsStream(resourcePath),

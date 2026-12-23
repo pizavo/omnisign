@@ -37,6 +37,7 @@ class TrustedListBuildListTest : FunSpec({
 
 	val configRepository: ConfigRepository = mockk()
 
+	/** A trusted list draft named [name] with [tsps] trust service providers. */
 	fun draft(name: String, territory: String = "CZ", operator: String = "Test Org", tsps: Int = 0) =
 		CustomTrustedListDraft(
 			name = name,

@@ -51,6 +51,7 @@ class MultipartFormReaderTest : FunSpec({
 
 	beforeTest { createdFiles.clear() }
 
+	/** A reader of [body] with the given limits, whose temporary files go into [directory] and [createdFiles]. */
 	fun reader(
 		body: ByteReadChannel,
 		maxFileSize: Long = MAX_FILE_SIZE,
@@ -61,6 +62,7 @@ class MultipartFormReaderTest : FunSpec({
 		File.createTempFile("reader-test-", ".pdf", directory).also { createdFiles += it }
 	}
 
+	/** The parts a [reader] with the given limits reads from [body]. */
 	suspend fun read(
 		body: ByteArray,
 		maxFileSize: Long = MAX_FILE_SIZE,
@@ -212,6 +214,7 @@ class MultipartFormReaderTest : FunSpec({
 	}
 
 	test("refuses a header line longer than 8192 bytes, the Content-Disposition included") {
+		/** A body of one form field whose part headers start with [line]. */
 		fun partWithHeaderLine(line: String) = ascii(
 			"--$BOUNDARY\r\n$line\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue\r\n--$BOUNDARY--",
 		)

@@ -30,6 +30,7 @@ class RenewalStatusViewModelTest : FunSpec({
 
 	afterTest { Dispatchers.resetMain() }
 
+	/** The record of a renewal run that ended at [ranAt], the time of the last success too. */
 	fun record(
 		outcome: RenewalRunOutcome = RenewalRunOutcome.SUCCESS,
 		failuresSinceSuccess: Int = 0,
@@ -42,6 +43,7 @@ class RenewalStatusViewModelTest : FunSpec({
 		runStartedAt = runStartedAt,
 	)
 
+	/** A ViewModel that finds [stored] as the last run's record, while a run is going on when [runInFlight]. */
 	fun viewModelFor(
 		stored: RenewalRunRecord?,
 		runInFlight: Boolean = false,

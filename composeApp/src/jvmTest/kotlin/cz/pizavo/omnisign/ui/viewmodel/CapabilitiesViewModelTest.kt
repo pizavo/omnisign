@@ -25,6 +25,7 @@ class CapabilitiesViewModelTest : FunSpec({
     beforeEach { Dispatchers.setMain(testDispatcher) }
     afterEach { Dispatchers.resetMain() }
 
+    /** The capabilities of a server without authentication that allows [operations]. */
     fun response(operations: List<String>) = CapabilitiesResponse(
         allowedOperations = operations,
         profiles = emptyList(),

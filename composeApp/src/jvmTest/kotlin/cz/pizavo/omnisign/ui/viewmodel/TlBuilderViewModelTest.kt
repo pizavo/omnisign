@@ -42,7 +42,7 @@ class TlBuilderViewModelTest : FunSpec({
 	val compilerPort: TrustedListCompilerPort = mockk()
 	val testDispatcher = StandardTestDispatcher()
 
-	// Destination the save dialog would return; compilation writes the XML here.
+	/** The destination the save dialog would return, where the compilation writes the XML. */
 	val outPath = "/output/test.xml"
 	val writtenUri = "file:///output/test.xml"
 

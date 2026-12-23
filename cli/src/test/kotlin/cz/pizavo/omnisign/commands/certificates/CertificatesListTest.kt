@@ -77,6 +77,7 @@ class CertificatesListTest : FunSpec({
 
 	beforeTest { clearMocks(signingRepository, passwordCallback) }
 
+	/** A signing certificate from a file, listed under [alias], which its subject names too. */
 	fun cert(alias: String) = AvailableCertificateInfo(
 		alias = alias,
 		subjectDN = "CN=$alias",

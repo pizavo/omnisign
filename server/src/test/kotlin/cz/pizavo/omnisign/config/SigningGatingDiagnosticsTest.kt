@@ -20,6 +20,7 @@ import io.kotest.matchers.string.shouldContain
  */
 class SigningGatingDiagnosticsTest : FunSpec({
 
+    /** The operations block of a server that allows [allowed]. */
     fun ops(vararg allowed: AllowedOperation) = OperationsConfig(allowed = allowed.toSet())
 
     test("empty when SIGN is not enabled even though the global default needs a timestamp") {
