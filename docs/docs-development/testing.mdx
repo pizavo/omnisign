@@ -87,19 +87,26 @@ matchers unwrap it:
 
 ```kotlin
 class SignDocumentUseCaseTest : FunSpec({
-    test("returns a signing error when the token is locked") {
-        val repository = mockk<SigningRepository>()
-        coEvery { repository.sign(any()) } returns SigningError.TokenLocked.left()
+    val signingRepository: SigningRepository = mockk()
+    val useCase = SignDocumentUseCase(signingRepository)
+    val params = SigningParameters(inputBytes = ByteArray(0), inputName = "input.pdf")
 
-        val result = SignDocumentUseCase(repository).invoke(parameters)
+    test("propagates token access error from repository") {
+        coEvery { signingRepository.signDocument(params) } returns SigningError.TokenAccessError(
+            text = LocalizableText.Literal("PKCS#11 unavailable"),
+            details = "libpkcs11.so not found",
+        ).left()
 
-        result.shouldBeLeft() shouldBe SigningError.TokenLocked
+        val error = useCase(params).shouldBeLeft()
+            .shouldBeInstanceOf<SigningError.TokenAccessError>()
+        error.details shouldBe "libpkcs11.so not found"
     }
 })
 ```
 
 `shouldBeLeft()` and `shouldBeRight()` both assert *and* return the wrapped value, so you can chain
-straight into an assertion on it.
+straight into an assertion on it. The sample is a shortened copy of
+`shared/src/jvmTest/.../domain/usecase/SignDocumentUseCaseTest.kt`.
 
 ## Prefer MockK over hand-written fakes
 
