@@ -44,6 +44,9 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import java.io.ByteArrayOutputStream
@@ -52,6 +55,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Date
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Runs the PKCS#11 paths against real tokens: SoftHSM2 with three tokens, two of which hold the same key and
@@ -59,8 +63,9 @@ import kotlin.time.Duration.Companion.days
  *
  * The mock-based specs fake the module; this one covers what they cannot: the out-of-process probe and the
  * no-login certificate listing against a real module, logins with right and wrong PINs, and PAdES signatures made
- * by a key that never leaves its token, both through a token opened for the signature and through the session of one
- * unlocked beforehand, which signs once its PIN has been wiped. The tests run only where [SoftHsm.locate] finds
+ * by a key that never leaves its token, two at the same time included, both through a token opened for the signature
+ * and through the session of one unlocked beforehand, which signs once its PIN has been wiped. The tests run only
+ * where [SoftHsm.locate] finds
  * SoftHSM2, OpenSC and the configuration file the `jvmTest` task sets aside, such as on the Linux CI runner; elsewhere
  * they are reported as skipped. Where the environment variable `OMNISIGN_SOFTHSM2_REQUIRED` is `true`, as on that
  * runner, a missing SoftHSM2 fails the spec instead, so the tests cannot be skipped there unnoticed.
@@ -97,12 +102,14 @@ class SoftHsmPkcs11Test : FunSpec({
 		}
 	}
 	val probeCache = Pkcs11ProbeCache()
-	val sessionCache = Pkcs11SessionCache()
+	val tokenLocks = Pkcs11TokenLocks()
+	val sessionCache = Pkcs11SessionCache(tokenLocks = tokenLocks)
 	val tokenService = DssTokenService(
 		passwordCallback,
 		pkcs11Discoverer = Pkcs11Discoverer(probeCache = probeCache),
 		probeCache = probeCache,
 		sessionCache = sessionCache,
+		tokenLocks = tokenLocks,
 	)
 
 	val configRepository = mockk<ConfigRepository> { coEvery { getCurrentConfig() } returns AppConfig() }
@@ -118,7 +125,7 @@ class SoftHsmPkcs11Test : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(),
 		DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks,
 	)
 
 	lateinit var tokens: Map<String, TokenInfo>
@@ -221,6 +228,20 @@ class SoftHsmPkcs11Test : FunSpec({
 		signature.isSignatureValid shouldBe true
 		signature.signingCertificate.binaries shouldBe leaf.certificate.encoded
 	}
+
+	test("two signatures with the key of one token at the same time both succeed, neither logged out by the other")
+		.config(enabledIf = { softHsm != null }, timeout = 2.minutes) {
+			val token = tokens.getValue("omnisign-b")
+
+			repeat(5) {
+				val signatures = List(2) { async(Dispatchers.IO) { signatureOf(signBlankPdf(token)) } }.awaitAll()
+
+				signatures.forEach { signature ->
+					signature.isSignatureIntact shouldBe true
+					signature.isSignatureValid shouldBe true
+				}
+			}
+		}
 
 	test("a token unlocked beforehand signs from the session it holds, with its PIN wiped and none asked for")
 		.config(enabledIf = { softHsm != null }) {

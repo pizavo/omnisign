@@ -119,6 +119,10 @@ out of the certificate list until the server restarts, unless a card or reader i
 after the server has served a signing or certificate request, which probes the libraries again. For
 middleware that is slow to load, raise the timeout and restart the server.
 
+Sign requests that use the same PKCS#11 token take turns: each waits until the key has signed for the
+one before it, but not for that one's timestamp. Requests for different tokens, and those signed from a
+keystore file, do not wait for each other.
+
 With `policyType: CUSTOM_FILE`, the server validates under the DSS validation policy file that
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file
 is missing, unreadable or not a validation policy, every validation request fails with

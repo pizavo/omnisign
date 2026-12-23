@@ -273,7 +273,8 @@ which hold the same key and certificate, and checks what a fake module cannot sh
 - a token lists only its own certificate without a login, although another token holds the same one;
 - a wrong PIN is refused, and the right one opens the token afterwards;
 - signing by certificate alias logs in only to the token the alias names, and makes a valid PAdES
-signature with the key that token holds.
+signature with the key that token holds;
+- two signatures with one token at the same time both succeed, neither logged out by the other.
 
 The spec needs SoftHSM2 and OpenSC's `pkcs11-tool`, which imports the certificates. On Debian and
 Ubuntu:

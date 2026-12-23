@@ -7,6 +7,7 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
 import cz.pizavo.omnisign.data.service.DssTokenService
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -116,7 +117,7 @@ class CliSigningPipelineE2ETest : FunSpec({
 		tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),

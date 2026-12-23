@@ -17,6 +17,7 @@ import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.KeyStoreSpi
 import java.security.Provider
+import java.security.ProviderException
 import java.security.Signature
 import java.security.cert.Certificate
 import java.security.cert.X509Certificate
@@ -25,6 +26,7 @@ import java.util.Date
 import java.util.Enumeration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.security.auth.Subject
 import javax.security.auth.callback.CallbackHandler
 import javax.security.auth.callback.PasswordCallback
@@ -38,7 +40,9 @@ import kotlin.time.Duration.Companion.days
  * that logs in as `P11KeyStore` and `SunPKCS11` do in JDK 25, so a spec sees each `C_Login` the token would be sent
  * and the exceptions in which the JDK and DSS wrap what stops one. No library is loaded.
  *
- * A login asks the callback for the PIN only when the token has no PIN pad of its own.
+ * A login asks the callback for the PIN only when the token has no PIN pad of its own. It counts for every
+ * connection to the token, as a login does for the whole process: another connection then reads the keys without one,
+ * and the first of them to close logs the token out, after which the keys read before sign no more.
  *
  * @property pin The PIN that the token accepts.
  * @property ownPinPad Whether the token reports `CKF_PROTECTED_AUTHENTICATION_PATH`, taking its PIN on its own pad.
@@ -76,14 +80,26 @@ class FakePkcs11Token(
 	/** What happens when a login asks for the PIN, before the callback is asked for it. */
 	var atPinRequest: () -> Unit = {}
 
+	/** What happens when a key of the token is asked to sign, before it does. */
+	var atSign: () -> Unit = {}
+
+	/** What happens when an open connection to the token is closed, before that logs the token out. */
+	var atClose: () -> Unit = {}
+
+	/** The login the token is in, a new object for each, or null while it is logged out. */
+	private val currentLogin = AtomicReference<Any?>()
+
 	/** A DSS connection to the token that logs in with the PIN of [callback] when its keys are read. */
 	fun connect(callback: PasswordInputCallback): AbstractSignatureTokenConnection = Connection(callback)
 
 	/** Send the token a `C_Login` with [entered], or let it ask on its own pad when that is null. */
 	private fun login(entered: String?) {
 		logins += entered
-		if (entered == null) return atPinPad()
-		if (entered != pin) throw FailedLoginException().apply { initCause(Exception("CKR_PIN_INCORRECT")) }
+		if (entered == null) atPinPad()
+		if (entered != null && entered != pin) {
+			throw FailedLoginException().apply { initCause(Exception("CKR_PIN_INCORRECT")) }
+		}
+		currentLogin.set(Any())
 	}
 
 	/**
@@ -93,29 +109,39 @@ class FakePkcs11Token(
 		Pkcs11SignatureToken("fake-pkcs11", callback, 0, -1, null) {
 		private var provider: Provider? = null
 
+		/** The login this connection read its keys in, which they sign in only while the token stays in it. */
+		var keysLogin: Any? = null
+
 		override fun getProvider(): Provider =
-			provider ?: TokenProvider().also {
+			provider ?: TokenProvider(this).also {
 				provider = it
 				openConnections.incrementAndGet()
 			}
 
-		override fun getSignatureInstance(javaSignatureAlgorithm: String): Signature =
-			Signature.getInstance(javaSignatureAlgorithm)
+		override fun getSignatureInstance(javaSignatureAlgorithm: String): Signature {
+			atSign()
+			if (keysLogin == null || keysLogin !== currentLogin.get()) throw ProviderException("CKR_USER_NOT_LOGGED_IN")
+			return Signature.getInstance(javaSignatureAlgorithm)
+		}
 
 		override fun close() {
-			if (provider != null) openConnections.decrementAndGet()
+			if (provider == null) return
+			atClose()
+			currentLogin.set(null)
+			openConnections.decrementAndGet()
 			provider = null
 		}
 	}
 
 	/**
-	 * A provider that offers the token's key store, as SunPKCS11 does.
+	 * A provider that offers the token's key store to [connection], as SunPKCS11 does.
 	 */
-	private inner class TokenProvider : AuthProvider("FakePkcs11", "1.0", "Reads the keys of a fake token") {
+	private inner class TokenProvider(connection: Connection) :
+		AuthProvider("FakePkcs11", "1.0", "Reads the keys of a fake token") {
 		init {
 			putService(
 				object : Service(this, "KeyStore", "PKCS11", TokenKeyStore::class.java.name, null, null) {
-					override fun newInstance(constructorParameter: Any?): Any = TokenKeyStore()
+					override fun newInstance(constructorParameter: Any?): Any = TokenKeyStore(connection)
 				},
 			)
 		}
@@ -126,17 +152,19 @@ class FakePkcs11Token(
 	}
 
 	/**
-	 * The token's key store, which logs in when it is loaded and then holds the token's key as `signer`.
+	 * The token's key store as [connection] reads it, which logs in when it is loaded, unless the token is logged in
+	 * already, and then holds the token's key as `signer`.
 	 */
-	private inner class TokenKeyStore : KeyStoreSpi() {
+	private inner class TokenKeyStore(private val connection: Connection) : KeyStoreSpi() {
 
 		override fun engineLoad(parameter: KeyStore.LoadStoreParameter?) {
 			val handler = (parameter?.protectionParameter as KeyStore.CallbackHandlerProtection).callbackHandler
 			try {
-				login(if (ownPinPad) null else pinFrom(handler))
+				if (currentLogin.get() == null) login(if (ownPinPad) null else pinFrom(handler))
 			} catch (e: LoginException) {
 				throw IOException("load failed", e)
 			}
+			connection.keysLogin = currentLogin.get()
 		}
 
 		/** The PIN [handler] gives, asked for as `SunPKCS11.login` asks. */

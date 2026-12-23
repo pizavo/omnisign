@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.data.repository.*
 import cz.pizavo.omnisign.data.service.FileRenewalLock
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -348,7 +349,7 @@ class TrustAnchoredLevelE2ETest : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(),
 		SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),

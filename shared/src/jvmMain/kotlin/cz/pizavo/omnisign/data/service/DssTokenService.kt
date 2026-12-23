@@ -21,8 +21,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1Primitive
 import org.bouncycastle.asn1.ASN1Sequence
@@ -30,7 +28,6 @@ import org.bouncycastle.asn1.DEROctetString
 import java.io.File
 import java.security.KeyStore
 import java.security.cert.X509Certificate
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -53,6 +50,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * [Pkcs11CacheInvalidator] on PC/SC reader-state events.  A caller cancelled while it waits ends
  * cancelled, rather than with a failed discovery.
  *
+ * @property tokenLocks The lock of each PKCS#11 token, which the signing repository that opens tokens through this
+ *   service must share: held here while a listing or an unlock has a connection to the token open.
  * @property probeTimeout Process-global probe-timeout holder ([Pkcs11ProbeTimeout]); read when
  *   [listCertificatesNoLogin] spawns its probe, so that probe honours the configured
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
@@ -70,18 +69,13 @@ class DssTokenService(
 	private val pcscMonitorService: PcscMonitorService? = null,
 	private val configRepository: ConfigRepository? = null,
 	private val sessionCache: Pkcs11SessionCache = Pkcs11SessionCache(),
+	private val tokenLocks: Pkcs11TokenLocks = Pkcs11TokenLocks(),
 	private val probeTimeout: Pkcs11ProbeTimeout = Pkcs11ProbeTimeout(),
 	private val openPkcs11Token: (TokenInfo, PasswordInputCallback) -> AbstractSignatureTokenConnection =
 		{ tokenInfo, callback -> pkcs11Token(tokenInfo, callback) },
 ) : TokenService {
 
 	override val discoveryRunning: StateFlow<Boolean> = pkcs11Discoverer.discoveryRunning
-
-	/**
-	 * One lock per token id, held while [loadCertificatesUnlocking] looks for an unlocked session of
-	 * the token and, when it holds none, unlocks the token.
-	 */
-	private val unlockLocks = ConcurrentHashMap<String, Mutex>()
 
 	override suspend fun getDiagnosticSnapshot(): Pkcs11DiagnosticSnapshot {
 		val readers = pcscMonitorService?.currentReaders()?.map { reader ->
@@ -282,11 +276,10 @@ class DssTokenService(
 	 * listing never opens a session: [listCertificatesNoLogin] lists the certificates of one only
 	 * while it is already open.
 	 *
-	 * The unlocks of one token take turns ([unlockLocks]), so that a second unlock that arrives
-	 * while the first still logs in, as on a PIN pad, waits for it and is then served from its
-	 * session. Opening a second session instead would replace the first in the cache, which closes
-	 * it, and closing any session logs the token out for every session this process holds with it,
-	 * the one kept included.
+	 * It holds the token's lock ([Pkcs11TokenLocks]), so an unlock waits for a signature or a listing that uses
+	 * the token, whose connection would log the token out as it closes, the session kept here included. A
+	 * second unlock that arrives while the first still logs in, as on a PIN pad, waits for it and is then
+	 * served from its session.
 	 *
 	 * A caller cancelled while it waits for its turn, or while it looks for a kept session, ends
 	 * cancelled rather than with a failed listing, and leaves a session kept for the token as it is.
@@ -297,7 +290,7 @@ class DssTokenService(
 	private suspend fun loadCertificatesUnlocking(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
-	): OperationResult<List<CertificateEntry>> = unlockLocks.computeIfAbsent(tokenInfo.id) { Mutex() }.withLock {
+	): OperationResult<List<CertificateEntry>> = tokenLocks.withLock(tokenInfo.id) {
 		try {
 			val session = sessionCache.get(tokenInfo.id) ?: unlock(tokenInfo, password)
 			session.keys.map { buildCertificateEntry(it.certificate.certificate, tokenInfo) }.right()
@@ -323,9 +316,8 @@ class DssTokenService(
 	 * of its idle time: no one else would log it out any more.
 	 *
 	 * The token's [Pkcs11SessionCache.generation] is read before it logs in, so that a session whose
-	 * token is logged out before it is stored, as when a signature closes a connection it opened to
-	 * the token meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are
-	 * returned all the same.
+	 * token is logged out before it is stored, as when a card is removed or the user rescans for tokens
+	 * meanwhile, is closed rather than kept ([Pkcs11SessionCache.put]). Its keys are returned all the same.
 	 *
 	 * Without a [password], the token asks for the PIN on its own pad, or, when it has none, its keys
 	 * cannot be read ([MissingTokenPinException]).
@@ -359,26 +351,28 @@ class DssTokenService(
 	 *
 	 * A PKCS#11 token unlocked earlier whose session is still open is listed from that session
 	 * ([unlockedCertificates]) rather than opened again, as closing the connection opened for the
-	 * listing would log the token out, and the session kept for its signatures with it. A PKCS#11
-	 * token opened for the listing is counted as logged out once it has closed
-	 * ([Pkcs11SessionCache.invalidate]), however the listing ended, so that a session stored by an
-	 * unlock that ran meanwhile is not kept logged out.
+	 * listing would log the token out, and the session kept for its signatures with it. Another one is
+	 * opened with the token's lock held ([Pkcs11TokenLocks]), so the listing waits for a signature or an
+	 * unlock that uses the token, and then reads the session the unlock kept. A PKCS#11 token opened for
+	 * the listing is counted as logged out once it has closed ([Pkcs11SessionCache.invalidate]), however the
+	 * listing ended, so that the cache keeps no session that this has logged out.
 	 */
 	override suspend fun loadCertificatesSilent(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,
 	): OperationResult<List<CertificateEntry>> {
 		unlockedCertificates(tokenInfo)?.let { return it.right() }
-		if (tokenInfo.type == TokenType.PKCS11 && password?.value.isNullOrEmpty()) {
+		if (tokenInfo.type != TokenType.PKCS11) return loadCertificatesInternal(tokenInfo, password)
+		if (password?.value.isNullOrEmpty()) {
 			return SigningError.loadCertificatesFromTokenFailed(
 				tokenInfo.name,
 				details = "PIN required for PKCS#11 token '${tokenInfo.name}'",
 			).left()
 		}
-		return try {
-			loadCertificatesInternal(tokenInfo, password)
-		} finally {
-			if (tokenInfo.type == TokenType.PKCS11) {
+		return tokenLocks.withLock(tokenInfo.id) {
+			unlockedCertificates(tokenInfo)?.right() ?: try {
+				loadCertificatesInternal(tokenInfo, password)
+			} finally {
 				sessionCache.invalidate(tokenInfo.id)
 			}
 		}
@@ -455,6 +449,12 @@ class DssTokenService(
 		password: Sensitive<String>,
 	): OperationResult<SigningToken> = openSigningToken(certificateEntry.tokenInfo, password)
 
+	/**
+	 * Open a signing token as [TokenService.openSigningToken] describes.
+	 *
+	 * The caller holds the lock of a PKCS#11 token ([Pkcs11TokenLocks]) from before this call until it has
+	 * closed the connection, as the lock could not outlast this call if it were taken here.
+	 */
 	override suspend fun openSigningToken(
 		tokenInfo: TokenInfo,
 		password: Sensitive<String>?,

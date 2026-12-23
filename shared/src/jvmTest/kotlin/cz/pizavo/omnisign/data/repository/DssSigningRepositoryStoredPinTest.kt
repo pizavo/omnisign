@@ -7,6 +7,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -90,7 +91,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			tokenService, configRepository, credentialStore, mockk(relaxed = true),
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 		)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
 			global = GlobalConfig(

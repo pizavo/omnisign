@@ -43,6 +43,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -63,10 +64,11 @@ import kotlin.time.Duration.Companion.days
  * the logged-in session in the [Pkcs11SessionCache], lists the token again from that session without asking for a
  * PIN, and wipes its copy of the PIN once the keys are read; a token that refuses the PIN is closed, and no session
  * is held for it, nor for one whose certificates a JVM error keeps from being listed. A token whose session cannot
- * be stored is closed as well, as nothing would log it out any more. While a session is held, no
- * other connection to the token is opened, as closing one would log the token out for the held session too: a
- * listing without prompting reads the session, and a second unlock that arrives while the first one still logs in
- * waits for it and is served from its session. An unlock cancelled while it waits for that turn, or while it looks
+ * be stored is closed as well, as nothing would log it out any more, and so is one that is logged out while it is
+ * being unlocked, as by a rescan. While a session is held, no other connection to the token is opened, as closing one
+ * would log the token out for the held session too: a listing without prompting reads the session, and a second unlock
+ * that arrives while the first one still logs in waits for it and is served from its session. An unlock cancelled
+ * while it waits for that turn, or while it looks
  * for a kept session, ends cancelled and drops no session, and one cancelled before its PIN is asked for neither asks
  * for it nor lets the token ask on its own PIN pad. One cancelled while the user enters the PIN sends the token none.
  * One whose login fails once it was cancelled ends cancelled as well, with the token closed as after any failed
@@ -374,6 +376,21 @@ class DssTokenServiceUnlockTest : FunSpec({
 		} finally {
 			firstMayFinish.countDown()
 		}
+	}
+
+	test("an unlock keeps no session when every session is dropped while it logs in, as when a card is removed") {
+		val key = keyOf("Card Holder")
+		val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+		val cache = Pkcs11SessionCache()
+		every { token.keys } answers {
+			runBlocking { cache.invalidateAll() }
+			listOf(key)
+		}
+
+		service(token, cache, mutableListOf()).loadCertificates(card, "1234".sensitive()).shouldBeRight()
+
+		verify(exactly = 1) { token.close() }
+		cache.get(card.id).shouldBeNull()
 	}
 
 	test("a token that refuses the PIN is closed, holds no session, and its PIN is wiped") {

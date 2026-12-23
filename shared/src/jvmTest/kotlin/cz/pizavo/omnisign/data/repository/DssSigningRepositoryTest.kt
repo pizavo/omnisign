@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -70,7 +71,7 @@ class DssSigningRepositoryTest : FunSpec({
 		tokenService, configRepository, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), cache, SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 
 	val repository = repositoryWith(sessionCache)
@@ -1183,7 +1184,7 @@ class DssSigningRepositoryTest : FunSpec({
 		tokens, config, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 	)
 
 	/** The cancellation of the calling coroutine, raised where an operation suspends. */

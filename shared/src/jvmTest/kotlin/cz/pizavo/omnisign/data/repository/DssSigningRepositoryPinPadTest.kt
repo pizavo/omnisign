@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.data.service.FakePkcs11Token
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11CandidateCollector
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -93,7 +94,8 @@ class DssSigningRepositoryPinPadTest : FunSpec({
 	 */
 	fun repository(token: FakePkcs11Token, dialog: PasswordCallback, storedPin: String? = null): DssSigningRepository {
 		val configRepository = mockk<ConfigRepository> { coEvery { getCurrentConfig() } returns config }
-		val sessionCache = Pkcs11SessionCache()
+		val tokenLocks = Pkcs11TokenLocks()
+		val sessionCache = Pkcs11SessionCache(tokenLocks = tokenLocks)
 		val dssTokenService = DssTokenService(
 			dialog,
 			pkcs11Discoverer = mockk { every { discoveryRunning } returns MutableStateFlow(false) },
@@ -102,6 +104,7 @@ class DssSigningRepositoryPinPadTest : FunSpec({
 			prober = mockk(relaxed = true),
 			configRepository = configRepository,
 			sessionCache = sessionCache,
+			tokenLocks = tokenLocks,
 			openPkcs11Token = { _, callback -> token.connect(callback) },
 		)
 		val tokenService = object : TokenService by dssTokenService {
@@ -112,7 +115,7 @@ class DssSigningRepositoryPinPadTest : FunSpec({
 			mockk<CredentialStore> { every { getPassword(any(), any()) } returns storedPin?.sensitive() },
 			dssServiceFactory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks,
 		)
 	}
 

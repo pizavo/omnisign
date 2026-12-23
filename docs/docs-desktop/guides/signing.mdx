@@ -79,12 +79,14 @@ is removed. It also closes it when you [rescan for tokens](#rescanning-for-token
 signing with it fails, as it does after a USB token that is not a smart card was unplugged and
 plugged back in, which OmniSign does not see, and when you sign with a certificate of the token
 that the session does not hold, for which OmniSign opens the token again and so logs it out; that
-signature asks for the PIN, unless one is stored for the token. If such a signature finishes while
-you unlock the same token, the unlock lists the token's certificates but keeps no session. The next
-signature then asks for the PIN again, on the token's own pad where it has one and its library is set
-to **Has its own PIN pad**. The PIN itself is not kept once the token is unlocked. Quitting OmniSign
+signature asks for the PIN, unless one is stored for the token. Once the session is closed, the next
+signature asks for the PIN again, on the token's own pad where it has one and its library is set to
+**Has its own PIN pad**. The PIN itself is not kept once the token is unlocked. Quitting OmniSign
 closes the session too, which logs the token out; a token that does not answer within a few seconds,
 as one that was unplugged, does not hold the app up as it quits.
+
+Whatever uses a token takes turns with it: a signature, an unlock or a listing that logs in to the
+token waits until the one before it has finished with it.
 
 ### Discovery warnings
 

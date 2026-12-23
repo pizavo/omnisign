@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.e2e
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.*
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
 import cz.pizavo.omnisign.data.service.pkcs11CertAlias
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -167,7 +168,7 @@ class VisibleSignatureE2ETest : FunSpec({
 			tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(), trustStore,
 			DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 		)
 		val level = SignatureLevel.PADES_BASELINE_B
 		return repository.signDocument(

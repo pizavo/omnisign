@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -70,6 +71,12 @@ import kotlin.time.toJavaDuration
  * drops the session it finds as well ([dropSessions]). That may drop one that logged in only after the
  * close, which costs another PIN prompt, where one kept logged out would fail the next signature.
  *
+ * A signature, a listing and an unlock use a token with its lock held ([Pkcs11TokenLocks]), and so does the
+ * countdown while it closes a session that has gone unused, so none of them logs the token out for another.
+ * Everything else that drops a session, such as a removed card or a rescan, does not wait for the lock, as
+ * whoever holds it may be waiting for that very card, and neither does [close], so that a signature under way
+ * cannot hold up the process as it ends.
+ *
  * Thread-safety: the sessions, their idle countdowns, the generations, the threads that close sessions and
  * whether the cache is closed are guarded by [mutex], and a countdown is only ever stopped with it held, so
  * a countdown that has run out closes its session only while it is still the session's current one. A
@@ -82,6 +89,8 @@ import kotlin.time.toJavaDuration
  *   or less, and it does not wait.
  * @param startThread Starts the thread that runs one logout, and returns it. The thread must not keep the
  *   process alive.
+ * @param tokenLocks The lock of each token, which those who use the tokens must share. One is waited for
+ *   without [mutex] held, as their holders call this cache.
  */
 class Pkcs11SessionCache(
 	private val idleTimeout: Duration = DEFAULT_IDLE_TIMEOUT,
@@ -90,6 +99,7 @@ class Pkcs11SessionCache(
 	private val startThread: (() -> Unit) -> Thread = { logout ->
 		thread(isDaemon = true, name = "omnisign-pkcs11-logout", block = logout)
 	},
+	private val tokenLocks: Pkcs11TokenLocks = Pkcs11TokenLocks(),
 ) : AutoCloseable {
 
 	private val mutex = Mutex()
@@ -311,21 +321,33 @@ class Pkcs11SessionCache(
 	/**
 	 * Stop the idle countdown of [held], the session of [tokenId], and start a new one unless a
 	 * signature borrows the session. Called with [mutex] held.
+	 *
+	 * The countdown closes the session with the token's lock held ([Pkcs11TokenLocks]), and waits for whoever
+	 * uses the token by then. One stopped while it waits, as when the session is used again, closes nothing.
 	 */
 	private fun restartCountdown(tokenId: String, held: HeldSession) {
 		held.stopCountdown()
 		if (held.borrowers > 0) return
 		held.countdown = scope.launch {
 			delay(idleTimeout)
-			val closing = mutex.withLock {
-				ensureActive()
-				if (sessions.remove(tokenId, held)) startClosing(listOf(held.session)) else null
-			}
-			if (closing != null) {
-				logger.debug { "Closing the PKCS#11 session of '$tokenId', unused for $idleTimeout" }
-				awaitClosed(closing)
-				dropSessions { it == tokenId }
-			}
+			tokenLocks.withLock(tokenId) { closeIdle(tokenId, held) }
+		}
+	}
+
+	/**
+	 * Close [held], the session of [tokenId] whose idle countdown has run out, and count the token as logged
+	 * out. Nothing happens when the session is no longer the one kept for the token, or when the calling
+	 * countdown has been stopped. Called with the token's lock held ([Pkcs11TokenLocks]).
+	 */
+	private suspend fun closeIdle(tokenId: String, held: HeldSession) {
+		val closing = mutex.withLock {
+			currentCoroutineContext().ensureActive()
+			if (sessions.remove(tokenId, held)) startClosing(listOf(held.session)) else null
+		}
+		if (closing != null) {
+			logger.debug { "Closing the PKCS#11 session of '$tokenId', unused for $idleTimeout" }
+			awaitClosed(closing)
+			dropSessions { it == tokenId }
 		}
 	}
 
