@@ -1299,7 +1299,7 @@ components:
 
     HealthResponse:
       type: object
-      required: [status, version, poweredBy]
+      required: [status, version, organizationName, poweredBy]
       properties:
         status:
           type: string
@@ -1320,7 +1320,14 @@ components:
 
     CapabilitiesResponse:
       type: object
-      required: [allowedOperations, profiles, maxFileSize, authEnabled, poweredBy]
+      required:
+        - allowedOperations
+        - profiles
+        - maxFileSize
+        - authEnabled
+        - organizationName
+        - poweredBy
+        - corsAllowsCredentials
       properties:
         allowedOperations:
           type: array
@@ -1345,7 +1352,6 @@ components:
           example: OmniSign
         corsAllowsCredentials:
           type: boolean
-          default: false
           description: |
             Whether the CORS settings let a browser app on another origin send cookies and read the
             answers (`cors.allowCredentials`). Only then does the web app send its requests to
@@ -1390,7 +1396,16 @@ components:
 
     ThirdPartyComponent:
       type: object
-      required: [name, licenseId, licenseName, licenseText, surfaces, artifacts, artifactsBySurface]
+      required:
+        - name
+        - licenseId
+        - licenseName
+        - licenseText
+        - copyright
+        - homepage
+        - surfaces
+        - artifacts
+        - artifactsBySurface
       properties:
         name:
           type: string
@@ -1410,7 +1425,7 @@ components:
           example: LGPL-2.1.txt
         copyright:
           type: [string, 'null']
-          description: Copyright line, absent when the component states none. Where the component's binaries contain other libraries, it goes on to say so and links to the upstream list of them.
+          description: Copyright line, `null` when the component states none. Where the component's binaries contain other libraries, it goes on to say so and links to the upstream list of them.
         homepage:
           type: [string, 'null']
           format: uri
@@ -1441,6 +1456,7 @@ components:
     SigningResultMeta:
       type: object
       description: JSON carried in the `X-OmniSign-Result` response header of a successful sign.
+      required: [signatureId, signatureLevel, annotatedWarnings, hasRevocationWarnings]
       properties:
         signatureId:
           type: string
@@ -1463,6 +1479,7 @@ components:
     TimestampResultMeta:
       type: object
       description: JSON carried in the `X-OmniSign-Result` response header of a successful timestamp.
+      required: [newLevel, annotatedWarnings, revocationDataMissing, revocationNotRefreshed, achievedLevelUnknown]
       properties:
         newLevel:
           $ref: '#/components/schemas/SignatureLevel'
@@ -1485,24 +1502,41 @@ components:
           type: boolean
           description: >
             Whether the level the returned document reached could not be read back from it, so
-            that `newLevel` only repeats the requested level. Absent, it reads as false.
+            that `newLevel` only repeats the requested level.
 
     DocumentTimestampInfo:
       type: object
-      required: [hasDocumentTimestamp, containsLtData, hasSignatureTimestamp]
+      required: [hasDocumentTimestamp, containsLtData, hasSignatureTimestamp, level, ltMaterialUsable]
       properties:
         hasDocumentTimestamp:
           type: boolean
           description: Whether the PDF already carries a document timestamp.
         containsLtData:
           type: boolean
-          description: Whether long-term validation data is already embedded.
+          description: >
+            Whether the document is at B-LT or higher, judged by its `level`: validation data that is
+            embedded without raising the level that far does not count.
         hasSignatureTimestamp:
           type: boolean
           description: Whether at least one signature carries a signature timestamp (B-T or higher).
+        level:
+          description: >
+            The PAdES level the document is at, as a validation of it would state; `null` when it could
+            not be established, as for a document without a signature.
+          oneOf:
+            - $ref: '#/components/schemas/SignatureLevel'
+            - type: 'null'
+        ltMaterialUsable:
+          type: boolean
+          description: >
+            Whether a validator can use the revocation data embedded for the signing certificates.
+            `false` only when `containsLtData` is `true`: the data was issued after a signing
+            certificate had expired, so it does not vouch for the certificate, though the document
+            keeps its level. Newer data helps only where the issuer covers expired certificates.
 
     TrustedCertificateResponse:
       type: object
+      required: [fingerprint, subjectDN, notBefore, notAfter, type]
       properties:
         fingerprint:
           type: string
@@ -1515,11 +1549,11 @@ components:
           type: string
           format: date-time
         type:
-          type: string
-          enum: [ANY, CA, TSA]
+          $ref: '#/components/schemas/TrustedCertificateType'
 
     SessionResponse:
       type: object
+      required: [userId, email, displayName, providerName]
       properties:
         userId:
           type: string
@@ -1533,6 +1567,7 @@ components:
     TokenResponse:
       type: object
       description: The minted session returned by the callbacks, `/auth/refresh`, and `/auth/exchange`.
+      required: [token, refreshToken, expiresIn, user]
       properties:
         token:
           type: string
@@ -1552,6 +1587,7 @@ components:
 
     LoginOptionsResponse:
       type: object
+      required: [providers]
       properties:
         providers:
           type: array
@@ -1560,11 +1596,13 @@ components:
 
     ProviderInfo:
       type: object
+      required: [name, displayName, type, loginUrl]
       properties:
         name:
           type: string
         displayName:
-          type: [string, 'null']
+          type: string
+          description: Label of the sign-in button; the provider's `name` when its configuration sets none.
         type:
           type: string
           example: oidc
@@ -1681,6 +1719,7 @@ components:
       required:
         - signatureId
         - indication
+        - subIndication
         - errors
         - warnings
         - infos
@@ -1691,8 +1730,11 @@ components:
         - signatureLevel
         - signatureTime
         - certificate
+        - signatureQualification
         - trustTier
         - euLotlBacked
+        - hashAlgorithm
+        - encryptionAlgorithm
         - timestamps
         - policyUntrusted
         - revocations
@@ -1763,7 +1805,20 @@ components:
 
     TimestampValidationResult:
       type: object
-      required: [timestampId, type, indication, productionTime, euLotlBacked, errors, warnings, infos, policyUntrusted, chain]
+      required:
+        - timestampId
+        - type
+        - indication
+        - subIndication
+        - productionTime
+        - qualification
+        - tsaSubjectDN
+        - euLotlBacked
+        - errors
+        - warnings
+        - infos
+        - policyUntrusted
+        - chain
       properties:
         timestampId:
           type: string
@@ -1808,7 +1863,20 @@ components:
 
     RevocationInfo:
       type: object
-      required: [method, status, revoked, embedded, sealedByTimestamp, origin]
+      required:
+        - method
+        - status
+        - revoked
+        - embedded
+        - sealedByTimestamp
+        - origin
+        - sourceUrl
+        - producedAt
+        - thisUpdate
+        - nextUpdate
+        - revocationDate
+        - reason
+        - accepted
       properties:
         method:
           type: string
@@ -1846,7 +1914,17 @@ components:
 
     CertificateInfo:
       type: object
-      required: [subjectDN, issuerDN, serialNumber, validFrom, validTo, keyUsages, isQualified, chain]
+      required:
+        - subjectDN
+        - issuerDN
+        - serialNumber
+        - validFrom
+        - validTo
+        - keyUsages
+        - isQualified
+        - publicKeyAlgorithm
+        - sha256Fingerprint
+        - chain
       properties:
         subjectDN:
           type: string
@@ -1880,7 +1958,7 @@ components:
 
     CertificateChainLink:
       type: object
-      required: [subjectDN, selfSigned, trustedVia, details, der]
+      required: [commonName, subjectDN, selfSigned, trustedVia, details, der]
       properties:
         commonName:
           type: [string, 'null']
@@ -1933,7 +2011,7 @@ components:
         fully-qualified variant name.
       oneOf:
         - type: object
-          required: [type]
+          required: [type, name]
           properties:
             type:
               type: string
@@ -2008,7 +2086,18 @@ components:
 
     AvailableCertificateInfo:
       type: object
-      required: [alias, subjectDN, issuerDN, validFrom, validTo, tokenType, tokenName, keyUsages]
+      required:
+        - alias
+        - subjectDN
+        - issuerDN
+        - validFrom
+        - validTo
+        - tokenType
+        - tokenName
+        - keyUsages
+        - isQualified
+        - isQscd
+        - pkcs11SlotId
       properties:
         alias:
           type: string
@@ -2049,7 +2138,7 @@ components:
 
     TokenDiscoveryWarning:
       type: object
-      required: [tokenId, tokenName, message]
+      required: [tokenId, tokenName, message, details]
       properties:
         tokenId:
           type: string
@@ -2077,7 +2166,16 @@ components:
         Sanitized global configuration. Left out are the TSA credentials and what only describes the
         server itself: `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`,
         `trustedListRefreshIntervalHours` and the proxy of its online requests.
-      required: [defaultHashAlgorithm, defaultSignatureLevel, disabledHashAlgorithms, disabledEncryptionAlgorithms, ocsp, crl, validation]
+      required:
+        - defaultHashAlgorithm
+        - defaultEncryptionAlgorithm
+        - defaultSignatureLevel
+        - disabledHashAlgorithms
+        - disabledEncryptionAlgorithms
+        - timestampServer
+        - ocsp
+        - crl
+        - validation
       properties:
         defaultHashAlgorithm:
           $ref: '#/components/schemas/HashAlgorithm'
@@ -2109,7 +2207,18 @@ components:
     ProfileConfigResponse:
       type: object
       description: Sanitized profile configuration. Override fields are `null` when inherited from global.
-      required: [name, disabledHashAlgorithms, disabledEncryptionAlgorithms]
+      required:
+        - name
+        - description
+        - hashAlgorithm
+        - encryptionAlgorithm
+        - disabledHashAlgorithms
+        - disabledEncryptionAlgorithms
+        - signatureLevel
+        - timestampServer
+        - ocsp
+        - crl
+        - validation
       properties:
         name:
           type: string
@@ -2155,7 +2264,17 @@ components:
     ResolvedConfigResponse:
       type: object
       description: Effective configuration after the global → profile → operation merge.
-      required: [hashAlgorithm, signatureLevel, ocsp, crl, validation, disabledHashAlgorithms, disabledEncryptionAlgorithms]
+      required:
+        - resolvedProfileName
+        - hashAlgorithm
+        - encryptionAlgorithm
+        - signatureLevel
+        - timestampServer
+        - ocsp
+        - crl
+        - validation
+        - disabledHashAlgorithms
+        - disabledEncryptionAlgorithms
       properties:
         resolvedProfileName:
           type: [string, 'null']
@@ -2210,7 +2329,7 @@ components:
     TimestampServerSummary:
       type: object
       description: TSA summary with credential material stripped.
-      required: [url, hasCredentials, timeout, hashAlgorithm]
+      required: [url, username, hasCredentials, timeout, hashAlgorithm]
       properties:
         url:
           type: string
@@ -2250,7 +2369,13 @@ components:
         unset: a profile's unset setting inherits the global one, and an unset global one means
         `DEFAULT_ETSI`, `true` and `true`. A resolved configuration always carries all three.
         A file on the server is named without its directory.
-      required: [customTrustedLists, trustedCertificates, algorithmConstraints]
+      required:
+        - customPolicyPath
+        - alertIfNotEuLotl
+        - customTrustedLists
+        - trustedCertificates
+        - algorithmConstraints
+        - allowExpiredCertificate
       properties:
         policyType:
           $ref: '#/components/schemas/ValidationPolicyType'
@@ -2278,7 +2403,7 @@ components:
 
     CustomTrustedListConfig:
       type: object
-      required: [name, source]
+      required: [name, source, signingCertPath]
       properties:
         name:
           type: string
@@ -2291,7 +2416,7 @@ components:
 
     TrustedCertificateRef:
       type: object
-      required: [type]
+      required: [path, inline, type, fingerprint]
       properties:
         path:
           type: [string, 'null']
@@ -2306,7 +2431,7 @@ components:
 
     AlgorithmConstraintsConfig:
       type: object
-      required: [expirationDateOverrides]
+      required: [expirationLevel, expirationLevelAfterUpdate, policyUpdateDate, expirationDateOverrides]
       properties:
         expirationLevel:
           description: Null inherits from the layer below, and where no layer sets it leaves the validation policy's own level, FAIL in the default ETSI policy.

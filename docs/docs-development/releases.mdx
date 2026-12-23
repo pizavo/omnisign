@@ -17,7 +17,7 @@ the docs have two:
 |----------------------|--------------------------------------------------------------------------------|
 | `ci-cli.yml`         | `cli/**` and the common paths below                                            |
 | `ci-desktop.yml`     | `composeApp/**` and the common paths below                                     |
-| `ci-server.yml`      | `server/**` and the common paths below                                         |
+| `ci-server.yml`      | `server/**`, `docs/static/openapi.yaml` and the common paths below             |
 | `ci-web.yml`         | `composeApp/**` and the common paths below                                     |
 | `ci-conventions.yml` | any `.kt` file, `konsistTest/**`, the Gradle build and wrapper, `setup-gradle` |
 | `ci-docs.yml`        | `docs/**`, the app's drawables, `setup-docs`, in pull requests                 |
@@ -45,6 +45,7 @@ all six. `ci-docs.yml` has no push trigger, since `deploy-docs.yml` builds the s
 A composite action, `detect-changes`, checks the same paths at the job level, so a workflow that is
 triggered can still skip its build when nothing relevant moved. `workflow_dispatch` is always relevant.
 A component workflow gives the action its module, and the action adds the common paths.
+`ci-server.yml` adds the API description through `extra-paths`, since a server spec reads it.
 `ci-conventions.yml` and `ci-docs.yml` pass their own lists through the action's `paths` input
 instead, since neither builds a component. The docs' list includes
 `composeApp/src/commonMain/composeResources/drawable/`, whose SVGs `docs/scripts/generate-icons.mjs`

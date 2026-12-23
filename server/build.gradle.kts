@@ -95,6 +95,19 @@ tasks.withType<Test> {
 }
 
 /**
+ * Passes the OpenAPI description of the API to the tests, so that `OpenApiSchemasTest` can compare its schemas
+ * with the classes the server serializes, and runs the tests again whenever it changes.
+ *
+ * The path is relative to the project directory, which the tests run in, and the file is tracked by its
+ * relative path, so neither puts the location of the checkout into the task's build cache key.
+ */
+tasks.named<Test>("test") {
+    val openApiSpec = "../docs/static/openapi.yaml"
+    inputs.file(openApiSpec).withPropertyName("openApiSpec").withPathSensitivity(PathSensitivity.RELATIVE)
+    systemProperty("omnisign.test.openApiSpec", openApiSpec)
+}
+
+/**
  * Dokka configuration for the server module API documentation.
  */
 dokka {

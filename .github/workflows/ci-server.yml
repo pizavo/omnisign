@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'server/**'
+      - 'docs/static/openapi.yaml'
       - 'shared/**'
       - 'gradle/**'
       - '*.gradle.kts'
@@ -40,6 +41,8 @@ jobs:
         uses: ./.github/actions/detect-changes
         with:
           module-path: server
+          # OpenApiSchemasTest compares its schemas with the classes the server serializes.
+          extra-paths: docs/static/openapi.yaml
 
       - uses: ./.github/actions/setup-gradle
         if: steps.detect.outputs.relevant == 'true'
