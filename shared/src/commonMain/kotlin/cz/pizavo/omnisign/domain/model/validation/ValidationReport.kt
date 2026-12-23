@@ -18,9 +18,11 @@ import kotlin.time.Instant
  *   [LocalizableText.Keyed].
  * @property tlWarnings User-readable notices about trusted list loading issues encountered during validation.
  * @property rawReports Pre-marshaled DSS report XML strings keyed by [RawReportFormat].
- *   Populated on JVM after validation only for the formats the caller requested via
- *   [cz.pizavo.omnisign.domain.model.parameters.ValidationParameters.rawReportFormats],
- *   so the desktop UI can export them without re-running validation. A format DSS could
+ *   Populated on every platform for the formats the caller requested via
+ *   [cz.pizavo.omnisign.domain.model.parameters.ValidationParameters.rawReportFormats]:
+ *   on the JVM by the validation itself, and in the web app by the server, asked for them
+ *   through the request's `formats` multipart field. The desktop and web apps request them
+ *   all, so that they can export them without validating again. A format DSS could
  *   not produce is missing. Empty when no formats were requested (the CLI without
  *   `--report-out`; the server when its `formats` multipart field is absent).
  */
