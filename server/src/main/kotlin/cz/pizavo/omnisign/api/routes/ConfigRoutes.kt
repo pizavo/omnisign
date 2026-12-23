@@ -18,9 +18,10 @@ import org.koin.ktor.ext.inject
  * Mount configuration read-only routes under `/api/v1/config`.
  *
  * All six endpoints expose only what the Wasm frontend needs, without credentials and without
- * the server's internals: none names the PKCS#11 libraries it loads or a directory on its file
- * system. A file the settings refer to, such as a custom validation policy, is named without its
- * directory, and the export leaves it out. The endpoints are grouped under the operational
+ * the server's internals: none names the PKCS#11 libraries it loads, the proxy of its online
+ * requests or a directory on its file system. A file the settings refer to, such as a custom
+ * validation policy, is named without its directory, and the export leaves it out. The endpoints
+ * are grouped under the operational
  * `authenticate` block in [configureRouting][cz.pizavo.omnisign.plugins.configureRouting], so when
  * [AuthConfig.enabled][cz.pizavo.omnisign.config.AuthConfig.enabled] is `true` a valid JWT is required.
  *

@@ -12,9 +12,11 @@ import kotlinx.serialization.Serializable
 /**
  * Sanitized API representation of [GlobalConfig].
  *
- * [GlobalConfig.customPkcs11Libraries] is left out, because it only describes the server's host, and
- * [validation] names the server's files without their directories (see [withServerFileNames]).
- * The timestamp server is replaced with [TimestampServerSummary] to strip credential material.
+ * The settings that only describe the server's host and how it runs are left out:
+ * [GlobalConfig.customPkcs11Libraries], [GlobalConfig.pkcs11ProbeTimeoutSeconds],
+ * [GlobalConfig.trustedListRefreshIntervalHours] and [GlobalConfig.proxy]. [validation] names the
+ * server's files without their directories (see [withServerFileNames]). The timestamp server is
+ * replaced with [TimestampServerSummary] to strip credential material.
  *
  * @property defaultHashAlgorithm Default hash algorithm for signing.
  * @property defaultEncryptionAlgorithm Default encryption algorithm override, or `null` for DSS inference.
@@ -58,8 +60,8 @@ fun GlobalConfig.toResponse() = GlobalConfigResponse(
  * Reverse-map a [GlobalConfigResponse] back into a [GlobalConfig].
  *
  * The fields the server intentionally omits from its sanitized response —
- * `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`, and
- * `trustedListRefreshIntervalHours` — are reconstructed with their domain defaults
+ * `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`,
+ * `trustedListRefreshIntervalHours`, and `proxy` — are reconstructed with their domain defaults
  * since they only describe internal server state, and the files `validation` names are the server's,
  * without their directories. The resulting `GlobalConfig` is
  * suitable for read-only consumption (UI surface, [cz.pizavo.omnisign.domain.model.config.ResolvedConfig.resolve]

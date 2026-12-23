@@ -224,6 +224,7 @@ under the default policy. The trusted certificates themselves travel in the arch
 directory.
 
 The web app's settings show the policy as well, which it reads from the other `/api/v1/config`
-endpoints. Those leave out `customPkcs11Libraries` and name every other file without its directory:
-`customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`. The `source` of a trusted list
-that is downloaded is shown as it is.
+endpoints. Those leave out `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds` and
+`trustedListRefreshIntervalHours`, as well as the proxy that `server.yml` sets, and name every other
+file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`.
+The `source` of a trusted list that is downloaded is shown as it is.

@@ -2066,7 +2066,10 @@ components:
 
     GlobalConfigResponse:
       type: object
-      description: Sanitized global configuration (TSA credentials and local-only fields stripped).
+      description: >
+        Sanitized global configuration. Left out are the TSA credentials and what only describes the
+        server itself: `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`,
+        `trustedListRefreshIntervalHours` and the proxy of its online requests.
       required: [defaultHashAlgorithm, defaultSignatureLevel, disabledHashAlgorithms, disabledEncryptionAlgorithms, ocsp, crl, validation]
       properties:
         defaultHashAlgorithm:
