@@ -34,10 +34,11 @@ import org.slf4j.LoggerFactory
  * Each test runs the migration against a configuration repository and a credential store that are mocks backed by a
  * configuration and a map of entries, and reads what the migration saved and stored. A password moves, and its old
  * entry is deleted, only once a saved configuration names the new key and none names the old, which one with no
- * username, left on the old key, still does; a key that
- * configurations on different servers share, whatever its form, is named by none of them any more, with no credential
- * store opened, and a warning lists them; an entry the migration did not move is never deleted; and the credential
- * store is opened only when there is a password to move.
+ * username, left on the old key, still does; a key that configurations on different servers share is named only by
+ * those on the server it names, and by none of them when it names no server, with no credential store opened, and a
+ * warning lists those that lost it; a key that names a server is never moved, not even when it is the username; an
+ * entry the migration did not move is never deleted; and the credential store is opened only when there is a
+ * password to move.
  */
 class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 
@@ -257,6 +258,69 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		host.entries shouldBe mapOf("old" to "pw")
 		host.storeOpened shouldBe 0
 		logged.single().second shouldContain "shared the password stored for 'old'"
+	}
+
+	test("leaves a key that names its server with those on it, and takes it from those on another, saying so") {
+		val key = "u@$tsa"
+		val config = AppConfig(
+			global = GlobalConfig(timestampServer = server(tsa, key = key)),
+			profiles = mapOf(
+				"evil" to ProfileConfig(name = "evil", timestampServer = server(otherServer, key = key)),
+				"renamed" to ProfileConfig(name = "renamed", timestampServer = server(sameServer, "v", key)),
+				"worse" to ProfileConfig(name = "worse", timestampServer = server(otherServer, key, key)),
+			),
+		)
+		val migrations = listOf<suspend (Host) -> Unit>(
+			{ it.migrate().shouldBeRight() },
+			{ it.unshare().shouldBeRight() },
+		)
+
+		migrations.forEach { migration ->
+			val host = Host(config, mutableMapOf(key to "pw"))
+
+			val logged = loggedDuring { migration(host) }
+
+			host.config.global shouldBe config.global
+			host.config.profiles.mapValues { it.value.timestampServer?.credentialKey } shouldBe
+				mapOf("evil" to null, "renamed" to key, "worse" to null)
+			host.entries shouldBe mapOf(key to "pw")
+			host.storeOpened shouldBe 0
+			val (level, message) = logged.single()
+			level shouldBe Level.WARN
+			message shouldBe "The timestamp server password stored for '$key' belongs to another server than those " +
+				"of profile 'evil' ($otherServer), profile 'worse' ($otherServer), so they no longer name it; enter " +
+				"each one's password again."
+		}
+	}
+
+	test("takes a key that names a server from every configuration on different servers when none is on that one") {
+		val key = "u@https://third.example.com"
+		val host = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(tsa, key = key)),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", timestampServer = server(otherServer, key = key)),
+				),
+			),
+		)
+
+		host.migrate().shouldBeRight() shouldBe 0
+
+		host.config.global.timestampServer?.credentialKey.shouldBeNull()
+		host.config.profiles.getValue("work").timestampServer?.credentialKey.shouldBeNull()
+	}
+
+	test("moves no password whose key names a server, though the key is the username, or holds a NUL") {
+		listOf("u@$otherServer", "u\u0000").forEach { key ->
+			val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa, username = key)))
+			val host = Host(config, mutableMapOf(key to "pw"))
+
+			host.migrate().shouldBeRight() shouldBe 0
+
+			host.config shouldBe config
+			host.entries shouldBe mapOf(key to "pw")
+			host.storeOpened shouldBe 0
+		}
 	}
 
 	test("names a password shared across servers in none of them while the store keeps passwords in memory only") {

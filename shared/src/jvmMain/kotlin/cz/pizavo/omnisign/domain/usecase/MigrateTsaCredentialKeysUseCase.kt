@@ -19,10 +19,12 @@ private val logger = KotlinLogging.logger {}
  * saving the one replaced the other's, which was then sent to the wrong server. A password is now stored under
  * [TimestampServerConfig.credentialKeyFor], the server's URL and the username together.
  *
- * A key that configurations on different servers ([TimestampServerConfig.sameServer]) name, whatever its form,
- * names a password that some of them would send to a server it was not stored for: none of them names it any more,
- * so that it is sent to none, and a warning lists them, as each needs its password entered again. Its entry stays in
- * the credential store. This needs no credential store, so it is done even while the store keeps passwords in memory
+ * A key that configurations on different servers ([TimestampServerConfig.sameServer]) name is the key of a password
+ * that belongs to one of them at most. When the key names its server, the configurations on that server keep it and
+ * the others no longer name it. When it names none, as one of an earlier version
+ * ([TimestampServerConfig.isUsernameAlone]), nothing tells whose it is, so none of them names it any more. A warning
+ * lists the configurations that lost their key, as each needs its password entered again. The entry stays in the
+ * credential store. This needs no credential store, so it is done even while the store keeps passwords in memory
  * only, and [unshare] does it alone.
  *
  * Every other password that a configuration, the global one or a profile's, names by its own username, the key
@@ -30,7 +32,8 @@ private val logger = KotlinLogging.logger {}
  * Another configuration that names the same key, as one whose username changed after its password was stored, moves
  * with it, to the key of its own username; one with no username keeps the old key, whose entry then stays. A key that
  * no configuration on its server has as its username, as one written by hand, is left as it is, as nothing tells
- * which user its password was stored for.
+ * which user its password was stored for. So is one that names a server, even when it is the username too: its
+ * password was stored for that server, and must not move to the key of another.
  *
  * The credential store, which may wait for a keyring to be unlocked, is opened only when there is such a password to
  * move, and nothing is moved while it keeps passwords in memory only, as it then holds none from earlier runs. A
@@ -47,8 +50,8 @@ class MigrateTsaCredentialKeysUseCase(
 	private val credentialStore: Lazy<CredentialStore>,
 ) {
 	/**
-	 * Name no password by configurations on different servers, and move every other timestamp server password
-	 * named by a username alone to the key of its server and username.
+	 * Take the keys that configurations on different servers share from those the password does not belong to, and
+	 * move every other timestamp server password named by a username alone to the key of its server and username.
 	 *
 	 * @return The number of configurations that now name their password by its new key, or the
 	 *   [cz.pizavo.omnisign.domain.model.error.ConfigurationError] of a save that failed, which leaves every
@@ -57,16 +60,17 @@ class MigrateTsaCredentialKeysUseCase(
 	suspend operator fun invoke(): OperationResult<Int> = migrate(movingPasswords = true)
 
 	/**
-	 * Name no password by configurations on different servers, as [invoke] does, and leave every other key as it
-	 * is, so that the credential store is not opened.
+	 * Take the keys that configurations on different servers share from those the password does not belong to, as
+	 * [invoke] does, and leave every other key as it is, so that the credential store is not opened.
 	 *
 	 * @return [Unit], or the [cz.pizavo.omnisign.domain.model.error.ConfigurationError] of a save that failed.
 	 */
 	suspend fun unshare(): OperationResult<Unit> = migrate(movingPasswords = false).map { }
 
 	/**
-	 * Name no password by configurations on different servers, and, when [movingPasswords] is set, move every
-	 * other timestamp server password named by a username alone to the key of its server and username.
+	 * Take the keys that configurations on different servers share from those the password does not belong to, and,
+	 * when [movingPasswords] is set, move every other timestamp server password named by a username alone to the key
+	 * of its server and username.
 	 *
 	 * @return The number of configurations that now name their password by its new key, or the
 	 *   [cz.pizavo.omnisign.domain.model.error.ConfigurationError] of a save that failed.
@@ -78,9 +82,10 @@ class MigrateTsaCredentialKeysUseCase(
 		for ((key, sharing) in servers.groupBy { it.server.credentialKey }) {
 			if (key == null) continue
 			val firstUrl = sharing.first().server.url
+			val usernameAlone = TimestampServerConfig.isUsernameAlone(key)
 			if (sharing.any { !TimestampServerConfig.sameServer(it.server.url, firstUrl) }) {
-				sharing.forEach { changes[it] = null }
-			} else if (movingPasswords && sharing.any { it.server.username == key }) {
+				sharing.filter { usernameAlone || it.server.ownCredentialKey() == null }.forEach { changes[it] = null }
+			} else if (movingPasswords && usernameAlone && sharing.any { it.server.username == key }) {
 				toMove[key] = sharing
 			}
 		}
@@ -141,14 +146,21 @@ class MigrateTsaCredentialKeysUseCase(
 
 	/**
 	 * Warn that each configuration in [cleared] no longer names the password it shared with configurations on other
-	 * servers, and needs its own entered again.
+	 * servers, and needs its own entered again: because it cannot be told whose the password is, or because its key
+	 * names another server, whose configurations keep it.
 	 */
 	private fun warnAboutShared(cleared: Set<NamedServer>) {
 		cleared.groupBy { it.server.credentialKey }.forEach { (key, group) ->
+			val names = group.joinToString { it.label }
 			logger.warn {
-				"Configurations on different timestamp servers shared the password stored for '$key': " +
-					group.joinToString { it.label } + ". As it cannot be told whose it is, none of them uses it " +
-					"any more; enter each one's password again."
+				if (key != null && TimestampServerConfig.isUsernameAlone(key)) {
+					"Configurations on different timestamp servers shared the password stored for '$key': $names. " +
+						"As it cannot be told whose it is, none of them uses it any more; enter each one's password " +
+						"again."
+				} else {
+					"The timestamp server password stored for '$key' belongs to another server than those of $names, " +
+						"so they no longer name it; enter each one's password again."
+				}
 			}
 		}
 	}

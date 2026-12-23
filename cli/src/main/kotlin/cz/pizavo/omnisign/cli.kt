@@ -79,9 +79,10 @@ internal fun movesTsaPasswordsFirst(args: Array<String>): Boolean =
  * alone move to the key of their server before those [movesTsaPasswordsFirst] accepts.
  *
  * Before a `config` subcommand, a password that configurations on different servers share is named
- * by none of them any more ([MigrateTsaCredentialKeysUseCase.unshare]), which needs no credential
- * store. Run first, the subcommand could leave only one of them naming it, and a later move would
- * then keep the shared password, which may be another's, for that one's server.
+ * only by those on the server its key names, and by none when it names none
+ * ([MigrateTsaCredentialKeysUseCase.unshare]), which needs no credential store. Run first, the
+ * subcommand could leave only one of them naming a password stored for a username alone, and a later
+ * move would then keep that password, which may be another's, for that one's server.
  *
  * A migration that fails is logged, and the subcommand runs all the same.
  *
