@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.readDocument
 import cz.pizavo.omnisign.cli.writeFailureOf
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
@@ -123,7 +124,7 @@ class Validate : CliktCommand(
 		refuseReportOver(mapOf(CONFIGURED_POLICY to configuredPolicyFile(resolvedConfig)))
 
 		val parameters = ValidationParameters(
-			inputBytes = file.toFile().readBytes(),
+			inputBytes = file.readDocument(),
 			inputName = file.fileName.toString(),
 			customPolicyPath = policy?.toAbsolutePath()?.toString(),
 			resolvedConfig = resolvedConfig,

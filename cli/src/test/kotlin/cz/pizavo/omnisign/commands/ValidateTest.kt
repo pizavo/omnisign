@@ -31,6 +31,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.ValidationRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
@@ -39,6 +40,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -57,6 +59,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
+import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -971,5 +974,20 @@ class ValidateTest : FunSpec({
 
 		trustedListsOfRun() shouldBe listOf("global-test-tl", "university-tl")
 		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
+	}
+
+	test("a document that is gone when it is read ends the command with its path and why") {
+		val input = tmpFile("gone.pdf")
+		coEvery { configRepository.getCurrentConfig() } answers {
+			input.delete()
+			defaultConfig
+		}
+
+		val failure = shouldThrow<IOException> {
+			Omnisign().test(listOf("validate", "-f", input.absolutePath))
+		}
+
+		failure.message.orEmpty() shouldStartWith input.absolutePath
+		failure.message.orEmpty().removePrefix(input.absolutePath) shouldContain "file"
 	}
 })

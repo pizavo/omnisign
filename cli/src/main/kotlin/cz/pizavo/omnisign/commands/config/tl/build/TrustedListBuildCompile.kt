@@ -15,7 +15,7 @@ import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import java.io.File
+import kotlin.io.path.absolute
 
 /**
  * Compile a TL builder draft into an ETSI TS 119612 XML file and optionally
@@ -50,13 +50,13 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 		manageTl.getDraft(draftName).fold(
 			ifLeft = { failWith(it) },
 			ifRight = { draft ->
-				val outputFile = out?.toFile() ?: File("$draftName.xml")
+				val outputFile = out ?: compiledListPath("$draftName.xml")
 				compileDraft(draft, outputFile, compiler, manageTl)
-				if (!output.quiet) echo("✅ Trusted list written to: ${outputFile.absolutePath}")
+				if (!output.quiet) echo("✅ Trusted list written to: ${outputFile.absolute()}")
 				if (register) {
 					val scope = profile?.let { "profile '$it'" } ?: "global config"
 					manageTl.addTrustedList(
-						CustomTrustedListConfig(draftName, outputFile.toURI().toString()),
+						CustomTrustedListConfig(draftName, outputFile.toFile().toURI().toString()),
 						profile
 					).fold(
 						ifLeft = { failWith(it, "Failed to register") },
@@ -66,7 +66,7 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 						}
 					)
 				} else if (!output.quiet) {
-					echo("   To register it: config tl add --name $draftName --source ${outputFile.absolutePath}")
+					echo("   To register it: config tl add --name $draftName --source ${outputFile.absolute()}")
 				}
 			}
 		)

@@ -25,6 +25,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.koin.KoinExtension
@@ -35,6 +36,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import io.mockk.CapturingSlot
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -47,6 +49,7 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.koin.dsl.module
 import java.io.File
+import java.io.IOException
 import kotlin.io.path.fileSize
 
 /**
@@ -191,6 +194,25 @@ class SignTest : FunSpec({
 		result.stderr shouldContain "Details: No PKCS#11 token available"
 	}
 	
+	test("a document that is gone when it is read ends the command with its path and why") {
+		val input = tmpFile("gone.pdf")
+		coEvery { configRepository.getCurrentConfig() } answers {
+			input.delete()
+			defaultConfig
+		}
+
+		val failure = shouldThrow<IOException> {
+			Omnisign().test(
+				listOf(
+					"sign", "-c", "my-cert", "-f", input.absolutePath, "-o", tmpFile("gone-signed.pdf").absolutePath,
+				),
+			)
+		}
+
+		failure.message.orEmpty() shouldStartWith input.absolutePath
+		failure.message.orEmpty().removePrefix(input.absolutePath) shouldContain "file"
+	}
+
 	test("sign with --json outputs JSON on success") {
 		val input = tmpFile("input3.pdf")
 		val output = tmpFile("output3.pdf")

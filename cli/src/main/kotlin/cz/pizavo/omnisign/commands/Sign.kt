@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.readDocument
 import cz.pizavo.omnisign.cli.resolveSecretOption
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.writeOutputFile
@@ -206,7 +207,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			).getOrElse { failWithConfigurationError(it) }
 		}
 		val parameters = SigningParameters(
-			inputBytes = inputFile.toFile().readBytes(),
+			inputBytes = inputFile.readDocument(),
 			inputName = inputFile.fileName.toString(),
 			certificateAlias = certificate,
 			keystoreFile = keystore?.toAbsolutePath()?.toString(),
