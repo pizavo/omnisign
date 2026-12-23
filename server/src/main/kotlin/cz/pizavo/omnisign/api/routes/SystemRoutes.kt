@@ -4,10 +4,13 @@ import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
 import cz.pizavo.omnisign.api.model.responses.HealthResponse
 import cz.pizavo.omnisign.auth.AuthenticatedPrincipal
+import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.legal.ThirdPartyCreditsReader
-import io.ktor.server.auth.*
+import io.ktor.http.HttpHeaders
+import io.ktor.http.auth.AuthScheme
+import io.ktor.server.request.*
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import org.koin.ktor.ext.inject
@@ -35,9 +38,8 @@ internal const val HEALTH_PATH: String = "/api/v1/health"
  *   profile names to unauthenticated callers. Authenticated callers receive the full list.
  *   The `authEnabled` field signals the frontend to redirect to login, and
  *   `corsAllowsCredentials` ([cz.pizavo.omnisign.config.CorsConfig.allowCredentials]) tells the
- *   web app whether it may send its sign-in requests with the browser's cookies. This route is
- *   wrapped in an optional `authenticate` scope so the principal is available when a valid
- *   token is supplied, but requests without a token are not rejected.
+ *   web app whether it may send its sign-in requests with the browser's cookies. The route checks
+ *   the token itself (see [bearerPrincipal]), and a header it cannot use counts as none.
  * - `GET /api/v1/credits` — returns [CreditsResponse] listing every third-party component this
  *   server distributes, with OmniSign's own licence and source location. The desktop and web
  *   apps show that list in a dialog; a server has no interface to show it in, so this endpoint
@@ -60,6 +62,7 @@ fun Route.systemRoutes() {
 	val serverConfig by inject<ServerConfig>()
 	val configRepository by inject<ConfigRepository>()
 	val creditsReader by inject<ThirdPartyCreditsReader>()
+	val jwtService by inject<JwtSessionService>()
 	val organizationName = serverConfig.organizationName?.takeIf { it.isNotBlank() }
 	val version = HealthResponse::class.java.`package`?.implementationVersion ?: "dev"
 
@@ -74,7 +77,7 @@ fun Route.systemRoutes() {
 
 	get("/api/v1/capabilities") {
 		val authEnabled = serverConfig.auth?.enabled == true
-		val isAuthenticated = call.principal<AuthenticatedPrincipal>() != null
+		val isAuthenticated = call.request.bearerPrincipal(jwtService) != null
 		val appConfig = configRepository.getCurrentConfig()
 		call.respond(
 			CapabilitiesResponse(
@@ -92,4 +95,20 @@ fun Route.systemRoutes() {
 		call.respond(CreditsResponse(components = creditsReader.read(SERVER_SURFACE)))
 	}
 }
+
+/**
+ * The caller whose session token this request carries.
+ *
+ * @param jwtService Checks the token.
+ * @return The caller, or `null` when the request carries no token the server can use: no `Authorization` header, one
+ *   of another scheme, such as the `Basic` credentials of a proxy in front, or a token that is malformed, expired or
+ *   not this server's, as every token is while authentication is off.
+ */
+private fun ApplicationRequest.bearerPrincipal(jwtService: JwtSessionService): AuthenticatedPrincipal? =
+	headers[HttpHeaders.Authorization]
+		?.takeIf { it.startsWith(BEARER_PREFIX, ignoreCase = true) }
+		?.let { jwtService.verify(it.drop(BEARER_PREFIX.length).trim()) }
+
+/** What precedes the token in an `Authorization` header; the scheme's name is not case-sensitive. */
+private const val BEARER_PREFIX = "${AuthScheme.Bearer} "
 

@@ -1,10 +1,17 @@
 package cz.pizavo.omnisign.web.auth
 
+import arrow.core.Either
+import arrow.core.flatMap
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.api.model.requests.ExchangeCodeRequest
 import cz.pizavo.omnisign.api.model.requests.RefreshTokenRequest
+import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
 import cz.pizavo.omnisign.api.model.responses.SessionResponse
 import cz.pizavo.omnisign.api.model.responses.TokenResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.fetchOptions
@@ -47,7 +54,7 @@ import kotlin.time.Duration.Companion.seconds
  * @param client A bare Ktor client anchored at the server base URL with JSON negotiation, no
  *   `Authorization` default, and `expectSuccess = false`.
  * @param authState The in-memory token holder this API keeps current.
- * @param requestTimeout How long [refresh] and [logout] wait for each answer before giving up.
+ * @param requestTimeout How long each request waits for its answer before giving up.
  */
 class WebAuthApi(
     private val client: HttpClient,
@@ -78,15 +85,43 @@ class WebAuthApi(
     /**
      * List the identity providers the server offers for login.
      *
-     * @return The providers from `GET /auth/login`, or an empty list when auth is not configured
-     *   (`503`) or the request fails — the login screen then simply shows nothing to click, which
-     *   is the honest reflection of a server that cannot log anyone in.
+     * @return The providers from `GET /auth/login`, none when the server answers that authentication
+     *   is not configured, which only its operator can change; or a [ConfigurationError.LoadFailed]
+     *   when the server cannot be reached, answers too late, refuses the request, as its rate limiter
+     *   does, or answers with something else, all of which may pass.
      */
-    suspend fun loginOptions(): List<LoginOptionsResponse.ProviderInfo> {
-        val response = runCatching { client.get("auth/login") }.getOrNull() ?: return emptyList()
-        if (response.status != HttpStatusCode.OK) return emptyList()
-        return runCatching { response.body<LoginOptionsResponse>().providers }.getOrDefault(emptyList())
-    }
+    suspend fun loginOptions(): OperationResult<List<LoginOptionsResponse.ProviderInfo>> =
+        Either.catch { withTimeoutOrNull(requestTimeout) { readLoginOptions(client.get("auth/login")) } }
+            .mapLeft { exception -> loginOptionsFailed(exception) }
+            .flatMap { providers -> providers?.right() ?: loginOptionsFailed().left() }
+
+    /**
+     * Read the providers `GET /auth/login` answered with.
+     *
+     * @return The providers, none for a server without authentication, or `null` for any other
+     *   refusal.
+     */
+    private suspend fun readLoginOptions(response: HttpResponse): List<LoginOptionsResponse.ProviderInfo>? =
+        when (response.status) {
+            HttpStatusCode.OK -> response.body<LoginOptionsResponse>().providers
+            HttpStatusCode.ServiceUnavailable ->
+                emptyList<LoginOptionsResponse.ProviderInfo>()
+                    .takeIf { response.body<ApiError>().error == AUTH_NOT_CONFIGURED }
+
+            else -> null
+        }
+
+    /**
+     * The error for a list of providers that could not be read.
+     *
+     * @param cause What the request failed with, or `null` when the server refused it or did not
+     *   answer in time.
+     */
+    private fun loginOptionsFailed(cause: Throwable? = null): ConfigurationError.LoadFailed =
+        ConfigurationError.loadFromServerFailed(
+            details = "The server's sign-in methods could not be read",
+            cause = cause,
+        )
 
     /**
      * Mint a session from a hand-off [code] and its [verifier] (the return leg of a login).
@@ -94,16 +129,11 @@ class WebAuthApi(
      * @param code The hand-off code the server appended to the return URL.
      * @param verifier The PKCE verifier stashed before the redirect.
      * @return `true` and [authState] populated when `POST /auth/exchange` succeeds; `false`
-     *   otherwise (unknown/expired/mismatched code — the app should restart the login).
+     *   otherwise (unknown/expired/mismatched code, or no answer within `requestTimeout` — the app
+     *   should restart the login).
      */
     suspend fun exchange(code: String, verifier: String): Boolean {
-        val response = runCatching {
-            client.post("auth/exchange") {
-                withCookies()
-                contentType(ContentType.Application.Json)
-                setBody(ExchangeCodeRequest(code = code, codeVerifier = verifier))
-            }
-        }.getOrNull() ?: return false
+        val response = post("auth/exchange", ExchangeCodeRequest(code = code, codeVerifier = verifier)) ?: return false
         val tokens = readTokens(response) ?: return false
         store(tokens)
         return true
@@ -182,7 +212,7 @@ class WebAuthApi(
      */
     suspend fun logout(): Boolean = withContext(NonCancellable) {
         sessionLock.withLock {
-            val confirmed = postToken("auth/logout", authState.refreshToken)?.status == HttpStatusCode.NoContent
+            val confirmed = post("auth/logout", authState.refreshToken?.let(::RefreshTokenRequest))?.status == HttpStatusCode.NoContent
             if (confirmed) authState.clear()
             confirmed
         }
@@ -216,7 +246,7 @@ class WebAuthApi(
      *   without a body, since only then does it mean the server found no cookie either.
      */
     private suspend fun refreshOnce(token: String?, accept: (SessionResponse) -> Boolean): RefreshOutcome {
-        val response = postToken("auth/refresh", token) ?: return RefreshOutcome.TransientError
+        val response = post("auth/refresh", token?.let(::RefreshTokenRequest)) ?: return RefreshOutcome.TransientError
         return when (response.status) {
             HttpStatusCode.OK -> {
                 val tokens = readTokens(response) ?: return RefreshOutcome.TransientError
@@ -237,19 +267,19 @@ class WebAuthApi(
     }
 
     /**
-     * Post to [path] with [token] in the body, or with no body when it is `null`, giving up once
+     * Post [content] to [path] as JSON, or send no body when it is `null`, giving up once
      * `requestTimeout` has passed.
      *
      * @return The response, or `null` when the server could not be reached or did not answer in time.
      */
-    private suspend fun postToken(path: String, token: String?): HttpResponse? =
+    private suspend inline fun <reified T : Any> post(path: String, content: T?): HttpResponse? =
         try {
             withTimeoutOrNull(requestTimeout) {
                 client.post(path) {
                     withCookies()
-                    token?.let {
+                    content?.let {
                         contentType(ContentType.Application.Json)
-                        setBody(RefreshTokenRequest(it))
+                        setBody(it)
                     }
                 }
             }
@@ -298,9 +328,12 @@ class WebAuthApi(
         userId == other.userId && providerName == other.providerName
 
     companion object {
+        /** The error code with which the server says that it has no authentication configured. */
+        private const val AUTH_NOT_CONFIGURED = "AUTH_NOT_CONFIGURED"
+
         /**
-         * How long [refresh] and [logout] wait for each answer by default. Generous, since an
-         * answer normally takes one round trip; it only bounds a server that has stopped answering.
+         * How long each request waits for its answer by default. Generous, since an answer normally
+         * takes one round trip; it only bounds a server that has stopped answering.
          */
         val DEFAULT_REQUEST_TIMEOUT: Duration = 30.seconds
     }

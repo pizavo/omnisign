@@ -1,6 +1,9 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -51,7 +54,7 @@ class CapabilitiesViewModelTest : FunSpec({
                 profiles = emptyList(),
                 maxFileSize = 1024,
                 authEnabled = true,
-            )
+            ).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -63,7 +66,7 @@ class CapabilitiesViewModelTest : FunSpec({
     test("maps allowedOperations to the matching flags") {
         runTest(testDispatcher) {
             val repo = mockk<CapabilitiesRepository>()
-            coEvery { repo.get() } returns response(listOf("VALIDATE", "SIGN"))
+            coEvery { repo.get() } returns response(listOf("VALIDATE", "SIGN")).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -78,7 +81,7 @@ class CapabilitiesViewModelTest : FunSpec({
     test("empty allowedOperations disables every operation") {
         runTest(testDispatcher) {
             val repo = mockk<CapabilitiesRepository>()
-            coEvery { repo.get() } returns response(emptyList())
+            coEvery { repo.get() } returns response(emptyList()).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -93,7 +96,7 @@ class CapabilitiesViewModelTest : FunSpec({
     test("operation names are matched case-insensitively") {
         runTest(testDispatcher) {
             val repo = mockk<CapabilitiesRepository>()
-            coEvery { repo.get() } returns response(listOf("timestamp"))
+            coEvery { repo.get() } returns response(listOf("timestamp")).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -107,7 +110,7 @@ class CapabilitiesViewModelTest : FunSpec({
     test("fetch failure denies every operation (pessimistic, fails closed)") {
         runTest(testDispatcher) {
             val repo = mockk<CapabilitiesRepository>()
-            coEvery { repo.get() } throws RuntimeException("network down")
+            coEvery { repo.get() } returns ConfigurationError.loadFromServerFailed().left()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -128,7 +131,7 @@ class CapabilitiesViewModelTest : FunSpec({
                 maxFileSize = 1024,
                 authEnabled = false,
                 organizationName = "Microsoft",
-            )
+            ).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -146,7 +149,7 @@ class CapabilitiesViewModelTest : FunSpec({
                 maxFileSize = 1024,
                 authEnabled = false,
                 organizationName = "   ",
-            )
+            ).right()
 
             val vm = CapabilitiesViewModel(repo, testDispatcher)
             advanceUntilIdle()

@@ -106,7 +106,7 @@ class RemoteSigningRepository(
                 rawWarnings = meta.annotatedWarnings.map { it.summary.english() },
                 hasRevocationWarnings = meta.hasRevocationWarnings,
             )
-        }.mapLeftSuspend { exception -> signingError(exception, parameters.profileName) }
+        }.mapLeft { exception -> signingError(exception, parameters.profileName) }
 
     override suspend fun listAvailableCertificates(
         promptForLocked: Boolean,

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.repository
 
 import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 
 /**
  * Repository for retrieving the server's published capabilities.
@@ -20,7 +21,8 @@ interface CapabilitiesRepository {
      *
      * @return The server's [CapabilitiesResponse] describing allowed
      *   operations, available profiles, the upload size limit, and whether
-     *   authentication is required.
+     *   authentication is required, or the error when the server cannot be
+     *   reached or does not answer with them.
      */
-    suspend fun get(): CapabilitiesResponse
+    suspend fun get(): OperationResult<CapabilitiesResponse>
 }

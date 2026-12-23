@@ -1,0 +1,481 @@
+package cz.pizavo.omnisign.auth
+
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import cz.pizavo.omnisign.api.model.responses.ApiError
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
+import cz.pizavo.omnisign.config.AllowedOperation
+import cz.pizavo.omnisign.config.AuthConfig
+import cz.pizavo.omnisign.config.CorsConfig
+import cz.pizavo.omnisign.config.ListenConfig
+import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.OperationsConfig
+import cz.pizavo.omnisign.config.ServerConfig
+import cz.pizavo.omnisign.config.ServerSecrets
+import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.module
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.cookies.HttpCookies
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
+import io.ktor.http.contentType
+import io.ktor.http.formUrlEncode
+import io.ktor.http.headersOf
+import io.ktor.http.setCookie
+import io.ktor.server.testing.ApplicationTestBuilder
+import io.ktor.server.testing.testApplication
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.serialization.json.Json
+import org.jetbrains.exposed.v1.jdbc.Database
+import org.koin.dsl.module
+import org.koin.ktor.ext.getKoin
+import org.slf4j.LoggerFactory
+import java.io.File
+import java.sql.DriverManager
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Verifies where the browser of a refused login ends: back at the app that started the login, with the refusal's code
+ * and nothing else, when `auth.allowedRedirectUris` lists the app and this browser started the login; and at the
+ * server's own answer, sent nowhere, in every other case.
+ *
+ * The identity provider is a mock engine, and the logins are kept in a temporary database.
+ */
+class RefusedLoginTest : FunSpec({
+
+	val app = "https://app.example.com/"
+	val idp = "https://idp.example"
+	val stateSecret = "oauth-state-secret-padded-to-at-least-64-bytes-for-hmac-nonce-key!".sensitive()
+	val secrets = ServerSecrets(
+		jwtSecret = "test-jwt-secret-padded-to-at-least-64-bytes-for-hs512-compatibility!!".sensitive(),
+		tlsKeystorePassword = null,
+		tlsPrivateKeyPassword = null,
+		signingKeystorePassword = null,
+		oidcClientSecrets = mapOf("idp" to "client-secret".sensitive()),
+	)
+	val octocat = """{"sub":"u1","email":"octocat@example.com","email_verified":true}"""
+	lateinit var sessionsDb: File
+
+	beforeTest {
+		sessionsDb = File.createTempFile("refused-login-", ".db").also { it.delete() }
+		System.setProperty(SESSIONS_DB_FILE_PROPERTY, sessionsDb.absolutePath)
+	}
+
+	afterTest {
+		System.clearProperty(SESSIONS_DB_FILE_PROPERTY)
+		sessionsDb.delete()
+		File("${sessionsDb.absolutePath}-journal").delete()
+	}
+
+	/** The provider the logins go through. */
+	fun provider(
+		preset: SsoProviderPreset? = null,
+		verifyIdToken: Boolean = false,
+		allowedEmailDomains: List<String> = listOf("*"),
+		requiredClaims: Map<String, List<String>> = emptyMap(),
+	) = OidcProviderConfig(
+		name = "idp",
+		preset = preset,
+		clientId = "client-id",
+		scopes = listOf("openid", "email"),
+		discoveryUrl = if (preset == null) "$idp/.well-known/openid-configuration" else null,
+		allowedEmailDomains = allowedEmailDomains,
+		requiredClaims = requiredClaims,
+		verifyIdToken = verifyIdToken,
+	)
+
+	/**
+	 * A login the server refuses with [refusal], and with [status] when it answers the browser itself.
+	 *
+	 * @property token The identity provider's answer to the code, or `null` when it does not redeem it.
+	 * @property userInfo Its answer about the user, or `null` when it fails.
+	 * @property verified What the id_token says, or `null` for the server's own verifier, which refuses the one in
+	 *   [token].
+	 */
+	class Refused(
+		val refusal: LoginRefusal,
+		val status: HttpStatusCode,
+		val provider: OidcProviderConfig,
+		val token: String? = """{"access_token":"t","token_type":"Bearer","id_token":"not-a-jwt"}""",
+		val userInfo: String? = octocat,
+		val verified: VerifiedIdToken? = null,
+	)
+
+	val refusedLogins = listOf(
+		Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.Unauthorized, provider(), token = null),
+		Refused(
+			LoginRefusal.ID_TOKEN_MISSING,
+			HttpStatusCode.Unauthorized,
+			provider(verifyIdToken = true),
+			token = """{"access_token":"t","token_type":"Bearer"}""",
+		),
+		Refused(LoginRefusal.ID_TOKEN_INVALID, HttpStatusCode.Unauthorized, provider(verifyIdToken = true)),
+		Refused(
+			LoginRefusal.ID_TOKEN_SUB_MISMATCH,
+			HttpStatusCode.Unauthorized,
+			provider(verifyIdToken = true),
+			verified = VerifiedIdToken(subject = "someone-else", email = null, issuer = idp),
+		),
+		Refused(LoginRefusal.USERINFO_FAILED, HttpStatusCode.Unauthorized, provider(), userInfo = null),
+		Refused(
+			LoginRefusal.DOMAIN_NOT_ALLOWED,
+			HttpStatusCode.Forbidden,
+			provider(allowedEmailDomains = listOf("other.example")),
+		),
+		Refused(
+			LoginRefusal.EMAIL_NOT_VERIFIED,
+			HttpStatusCode.Forbidden,
+			provider(allowedEmailDomains = listOf("example.com")),
+			userInfo = """{"sub":"u1","email":"octocat@example.com","email_verified":false}""",
+		),
+		Refused(
+			LoginRefusal.CLAIMS_NOT_SATISFIED,
+			HttpStatusCode.Forbidden,
+			provider(requiredClaims = mapOf("role" to listOf("signer"))),
+		),
+	)
+
+	/** Answers as the identity provider of [login], whose discovery document is served at [discoveryUrl]. */
+	fun identityProvider(login: Refused, discoveryUrl: String) = MockEngine { request ->
+		val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+		when (request.url.toString()) {
+			discoveryUrl -> respond(
+				"""
+				{"issuer":"$idp","authorization_endpoint":"$idp/authorize","token_endpoint":"$idp/token",
+				 "userinfo_endpoint":"$idp/userinfo","jwks_uri":"$idp/jwks"}
+				""".trimIndent(),
+				headers = json,
+			)
+
+			"$idp/token" -> login.token?.let { respond(it, headers = json) }
+				?: respond("""{"error":"invalid_client"}""", HttpStatusCode.BadRequest, json)
+
+			"$idp/userinfo" -> login.userInfo?.let { respond(it, headers = json) }
+				?: respond("no such user", HttpStatusCode.InternalServerError)
+
+			else -> respond("unexpected request: ${request.url}", HttpStatusCode.InternalServerError)
+		}
+	}
+
+	/** Run a server that signs users in through [login]'s provider and returns them to [app] alone. */
+	fun serve(login: Refused, block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+		val discoveryUrl = (login.provider.discoveryUrl ?: login.provider.preset?.discoveryUrl).shouldNotBeNull()
+		application {
+			module(
+				ServerConfig(
+					listen = ListenConfig(host = "127.0.0.1"),
+					auth = AuthConfig(
+						enabled = true,
+						providers = listOf(login.provider),
+						oauthStateSecret = stateSecret,
+						allowedRedirectUris = listOf(app),
+					),
+					operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+					cors = CorsConfig(allowedOrigins = listOf("https://app.example.com")),
+				),
+				secrets,
+				identityProvider(login, discoveryUrl),
+			)
+			login.verified?.let { verified ->
+				val verifier = mockk<IdTokenVerifier> { coEvery { verify(any(), any()) } returns verified }
+				getKoin().loadModules(listOf(module { single<IdTokenVerifier> { verifier } }))
+			}
+		}
+		block()
+	}
+
+	/** A client that follows no redirects and keeps the cookies the server sets, as a browser does. */
+	fun ApplicationTestBuilder.browser() = createClient {
+		followRedirects = false
+		install(HttpCookies)
+	}
+
+	/** Start a login from [browser], to be returned to [returnTo] unless it is `null`, and return its `state`. */
+	suspend fun start(browser: HttpClient, returnTo: String?): String {
+		val redirect = browser.get("/auth/redirect/idp") {
+			returnTo?.let {
+				url.parameters.append("returnTo", it)
+				url.parameters.append("handoffChallenge", "challenge-value")
+			}
+		}
+		return Url(redirect.headers[HttpHeaders.Location].shouldNotBeNull()).parameters["state"].shouldNotBeNull()
+	}
+
+	/** Return to the callback from [browser] with [state] and [answer], what the identity provider adds to it. */
+	suspend fun callBack(
+		browser: HttpClient,
+		state: String,
+		vararg answer: Pair<String, String> = arrayOf("code" to "authorization-code"),
+		cookie: String? = null,
+	): HttpResponse = browser.get("/auth/callback/idp") {
+		answer.forEach { (name, value) -> url.parameters.append(name, value) }
+		url.parameters.append("state", state)
+		cookie?.let { header(HttpHeaders.Cookie, "$it=1") }
+	}
+
+	/** The `state` of each login the database still holds a request to return for. */
+	fun parkedLogins(): List<String> =
+		DriverManager.getConnection("jdbc:sqlite:${sessionsDb.absolutePath}").use { connection ->
+			connection.createStatement().use { statement ->
+				statement.executeQuery("SELECT state FROM login_requests").use { rows ->
+					generateSequence { if (rows.next()) rows.getString(1) else null }.toList()
+				}
+			}
+		}
+
+	/** Check that the server answered [response] itself as it refuses [login], and sent the browser nowhere. */
+	suspend fun shouldBeTheServersOwnAnswer(response: HttpResponse, login: Refused) {
+		response.status shouldBe login.status
+		response.headers[HttpHeaders.Location].shouldBeNull()
+		if (login.refusal != LoginRefusal.OAUTH_FAILED) {
+			Json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe login.refusal.name
+		}
+	}
+
+	test("the logins below cover every refusal, but for the one of a cancelled login") {
+		refusedLogins.map { it.refusal } + LoginRefusal.ACCESS_DENIED shouldContainExactlyInAnyOrder
+			LoginRefusal.entries
+	}
+
+	test("returns the browser to the app that started the login, with the refusal's code and nothing else") {
+		refusedLogins.forEach { login ->
+			withClue(login.refusal) {
+				serve(login) {
+					val browser = browser()
+
+					val callback = callBack(browser, start(browser, returnTo = app))
+
+					callback.status shouldBe HttpStatusCode.Found
+					callback.headers[HttpHeaders.Location] shouldBe "$app?error=${login.refusal.name}"
+					callback.bodyAsText() shouldBe ""
+					parkedLogins() shouldBe emptyList()
+				}
+			}
+		}
+	}
+
+	test("answers a login that began without a hand-off itself") {
+		refusedLogins.forEach { login ->
+			withClue(login.refusal) {
+				serve(login) {
+					val browser = browser()
+
+					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
+				}
+			}
+		}
+	}
+
+	test("never returns a browser to a page the server's list lacks, and uses its request up") {
+		val lookalikes = listOf(
+			"https://attacker.example/",
+			"https://app.example.com",
+			"https://app.example.com/?next=1",
+			"https://app.example.com/@attacker.example/",
+			"https://app.example.com.attacker.example/",
+			"http://app.example.com/",
+			"//app.example.com/",
+			"/",
+		)
+		refusedLogins.forEach { login ->
+			serve(login) {
+				val browser = browser()
+				lookalikes.forEach { returnTo ->
+					withClue("${login.refusal} to $returnTo") {
+						shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo)), login)
+						parkedLogins() shouldBe emptyList()
+					}
+				}
+			}
+		}
+	}
+
+	test("returns a login the user cancelled, or the identity provider refused, without a word of the provider's") {
+		val answers = mapOf(
+			"access_denied" to LoginRefusal.ACCESS_DENIED,
+			"user_cancelled_authorize" to LoginRefusal.ACCESS_DENIED,
+			"server_error" to LoginRefusal.OAUTH_FAILED,
+			"DOMAIN_NOT_ALLOWED&code=forged" to LoginRefusal.OAUTH_FAILED,
+		)
+		serve(refusedLogins.first()) {
+			val browser = browser()
+			answers.forEach { (error, refusal) ->
+				withClue(error) {
+					val answer = arrayOf("error" to error, "error_description" to "Call +1 555 0100 to unlock")
+
+					val returned = callBack(browser, start(browser, returnTo = app), *answer)
+					returned.status shouldBe HttpStatusCode.Found
+					returned.headers[HttpHeaders.Location] shouldBe "$app?error=${refusal.name}"
+					parkedLogins() shouldBe emptyList()
+
+					listOf(null, "https://attacker.example/").forEach { returnTo ->
+						val answered = callBack(browser, start(browser, returnTo), *answer)
+						answered.status shouldBe HttpStatusCode.Unauthorized
+						answered.headers[HttpHeaders.Location].shouldBeNull()
+						parkedLogins() shouldBe emptyList()
+					}
+				}
+			}
+		}
+	}
+
+	test("returns nobody without a state this server issued and the cookie of the browser it issued it to") {
+		val answers = listOf("code" to "authorization-code", "error" to "access_denied")
+		serve(refusedLogins.first { it.refusal == LoginRefusal.DOMAIN_NOT_ALLOWED }) {
+			val owner = browser()
+			val state = start(owner, returnTo = app)
+			val other = browser().also { start(it, returnTo = null) }
+			val expired = agedOAuthState(stateSecret, LOGIN_FLOW_TTL + 1.seconds)
+			val forged = agedOAuthState("another-secret".repeat(5).sensitive(), 1.seconds)
+			val logins = ExposedLoginRequestStore(
+				Database.connect(
+					"jdbc:sqlite:${sessionsDb.absolutePath}",
+					driver = "org.sqlite.JDBC",
+				),
+			)
+			listOf(expired, forged).forEach { logins.put(it, LoginRequest(app, "challenge-value"), LOGIN_FLOW_TTL) }
+
+			answers.forEach { answer ->
+				val callbacks = mapOf(
+					"no cookie" to callBack(browser(), state, answer),
+					"another login's cookie" to callBack(other, state, answer),
+					"an expired state" to
+						callBack(browser(), expired, answer, cookie = loginFlowCookieName(expired, secure = false)),
+					"a forged state" to
+						callBack(browser(), forged, answer, cookie = loginFlowCookieName(forged, secure = false)),
+					"a page named at the callback" to callBack(
+						browser(),
+						state,
+						answer,
+						"returnTo" to app,
+						"handoffChallenge" to "challenge-value",
+					),
+				)
+				callbacks.forEach { (case, response) ->
+					withClue("$case, ${answer.first}") {
+						response.status shouldBe HttpStatusCode.Unauthorized
+						response.headers[HttpHeaders.Location].shouldBeNull()
+					}
+				}
+			}
+
+			parkedLogins() shouldContainExactlyInAnyOrder listOf(state, expired, forged)
+			callBack(owner, state).headers[HttpHeaders.Location] shouldBe "$app?error=DOMAIN_NOT_ALLOWED"
+		}
+	}
+
+	test("returns the browser of a refused login once") {
+		serve(refusedLogins.first { it.refusal == LoginRefusal.DOMAIN_NOT_ALLOWED }) {
+			val browser = browser()
+			val state = start(browser, returnTo = app)
+			callBack(browser, state, "error" to "access_denied").status shouldBe HttpStatusCode.Found
+
+			listOf("code" to "authorization-code", "error" to "access_denied").forEach { answer ->
+				val cookie = loginFlowCookieName(state, secure = false)
+				val replayed = callBack(createClient { followRedirects = false }, state, answer, cookie = cookie)
+				withClue(answer.first) { replayed.headers[HttpHeaders.Location].shouldBeNull() }
+			}
+		}
+	}
+
+	test("completes no login with the state of a cancelled one") {
+		listOf(app, null).forEach { returnTo ->
+			serve(refusedLogins.first { it.refusal == LoginRefusal.DOMAIN_NOT_ALLOWED }) {
+				val browser = browser()
+				val state = start(browser, returnTo)
+				val cookie = loginFlowCookieName(state, secure = false)
+
+				val cancelled = callBack(browser, state, "error" to "access_denied")
+				val again = callBack(browser, state)
+				val withTheCookieKept = callBack(createClient { followRedirects = false }, state, cookie = cookie)
+
+				withClue("returnTo $returnTo") {
+					cancelled.setCookie().single { it.name == cookie }.maxAge shouldBe 0
+					again.status shouldBe HttpStatusCode.Unauthorized
+					withTheCookieKept.status shouldBe HttpStatusCode.Unauthorized
+				}
+			}
+		}
+	}
+
+	test("returns a login cancelled at a provider that comes back with a form post") {
+		val apple = provider(preset = SsoProviderPreset.APPLE, verifyIdToken = true)
+		serve(Refused(LoginRefusal.ACCESS_DENIED, HttpStatusCode.Unauthorized, apple)) {
+			val browser = browser()
+			val state = start(browser, returnTo = app)
+
+			val posted = browser.post("/auth/callback/idp") {
+				header(HttpHeaders.Origin, "https://appleid.apple.com")
+				contentType(ContentType.Application.FormUrlEncoded)
+				setBody(listOf("state" to state, "error" to "user_cancelled_authorize").formUrlEncode())
+			}
+			posted.status shouldBe HttpStatusCode.SeeOther
+			val callback = browser.get(Url(posted.headers[HttpHeaders.Location].shouldNotBeNull()).encodedPathAndQuery)
+
+			callback.headers[HttpHeaders.Location] shouldBe "$app?error=ACCESS_DENIED"
+		}
+	}
+
+	test("logs what the app is not told, for the operator") {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val routes = LoggerFactory.getLogger("cz.pizavo.omnisign.api.routes") as Logger
+		routes.addAppender(appender)
+		try {
+			serve(refusedLogins.first { it.refusal == LoginRefusal.ID_TOKEN_MISSING }) {
+				val browser = browser()
+				callBack(browser, start(browser, returnTo = app)).status shouldBe HttpStatusCode.Found
+			}
+		} finally {
+			routes.detachAppender(appender)
+		}
+
+		appender.list.map { it.formattedMessage }.single { "ID_TOKEN_MISSING" in it } shouldContain
+			"set verifyIdToken: false in server.yml"
+	}
+
+	test("logs a cancelled login it returned to the app, and nothing of what the callback said") {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val plugins = LoggerFactory.getLogger("cz.pizavo.omnisign.plugins") as Logger
+		plugins.addAppender(appender)
+		try {
+			serve(refusedLogins.first()) {
+				val browser = browser()
+				listOf(app, null).forEach { returnTo ->
+					callBack(
+						browser,
+						start(browser, returnTo),
+						"error" to "access_denied",
+						"error_description" to "Call +1 555 0100 to unlock",
+					)
+				}
+			}
+		} finally {
+			plugins.detachAppender(appender)
+		}
+
+		val logged = appender.list.map { it.formattedMessage }
+		logged.filter { "before it was completed" in it } shouldBe
+			listOf("A login through provider 'idp' failed with ACCESS_DENIED before it was completed")
+		logged.filter { "555 0100" in it } shouldBe emptyList()
+	}
+})

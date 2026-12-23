@@ -17,7 +17,9 @@ on a network-reachable interface would expose JWT bearer tokens, OIDC callback p
 tokens to any on-path observer.
 
 `development: true` is likewise refused on a non-loopback host: dev mode echoes internal exception
-details to clients. Keep it `false` everywhere except local debugging on `127.0.0.1`.
+details to clients. Keep it `false` everywhere except local debugging on `127.0.0.1`. With it off, an
+answer with a 5xx status says what failed but not why, with `details: null`; the server's log names the
+reason.
 
 ## TLS & HSTS
 

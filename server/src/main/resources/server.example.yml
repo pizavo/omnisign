@@ -21,7 +21,7 @@ listen:
   port: 18080
 
 # When true, Ktor development mode is activated (auto-reload, verbose errors,
-# internal exception messages echoed to clients via the catch-all error handler).
+# internal exception messages echoed to clients in answers with a 5xx status).
 # Refuses to start when combined with a non-loopback host — set it to true only
 # when binding to 127.0.0.1 or ::1 during local development. Must be false in
 # production and any deployment reachable from the network.

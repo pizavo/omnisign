@@ -17,10 +17,13 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.module
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
@@ -200,6 +203,63 @@ class ConfigRoutesTest : FunSpec({
 			(response.headers[HttpHeaders.ContentDisposition]?.contains("omnisign-config.zip") == true) shouldBe true
 			val zipFileHeader = "PK\u0003\u0004".encodeToByteArray().toList()
 			response.readRawBytes().take(zipFileHeader.size) shouldBe zipFileHeader
+		}
+	}
+
+	test("the settings name the server's files without the directories that hold them") {
+		val signingFile = tempdir().toPath().resolve("signing.yml")
+		signingFile.writeText(
+			"""
+			global:
+			  validation:
+			    policyType: CUSTOM_FILE
+			    customPolicyPath: /srv/internal/global-policy.xml
+			    customTrustedLists:
+			      - name: local-list
+			        source: file:///srv/internal/local-list.xml
+			      - name: pinned-list
+			        source: https://tl.example.org/lists/pinned-list.xml
+			        signingCertPath: /srv/internal/pinned-signer.pem
+			profiles:
+			  inline:
+			    - name: archival
+			      validation:
+			        customPolicyPath: /srv/internal/archival-policy.xml
+			""".trimIndent(),
+		)
+		val trustedLists = listOf(
+			"\"local-list.xml\"",
+			"\"pinned-signer.pem\"",
+			"\"https://tl.example.org/lists/pinned-list.xml\"",
+		)
+		testApplication {
+			application {
+				module(
+					ServerConfig(
+						listen = ListenConfig(host = "127.0.0.1"),
+						operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+						cors = CorsConfig(allowedOrigins = listOf("*")),
+						signingConfigFile = signingFile.toString(),
+						trustStoreDir = tempdir().toString(),
+					),
+				)
+			}
+
+			mapOf(
+				"global" to trustedLists + "\"global-policy.xml\"",
+				"profiles" to listOf("\"archival-policy.xml\""),
+				"profiles/archival" to listOf("\"archival-policy.xml\""),
+				"resolved" to trustedLists + "\"global-policy.xml\"",
+				"resolved?profile=archival" to trustedLists + "\"archival-policy.xml\"",
+			).forEach { (path, names) ->
+				withClue(path) {
+					val response = client.get("/api/v1/config/$path")
+					response.status shouldBe HttpStatusCode.OK
+					val body = response.bodyAsText()
+					body shouldNotContain "internal"
+					names.forEach { body shouldContain it }
+				}
+			}
 		}
 	}
 })

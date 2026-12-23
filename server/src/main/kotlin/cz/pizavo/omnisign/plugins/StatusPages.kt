@@ -8,6 +8,8 @@ import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.exception.TooManyPartsException
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.domain.model.error.*
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -25,6 +27,13 @@ internal const val SERVER_POLICY_UNUSABLE =
 	"The server's validation policy cannot be used. The server's log says which file it is and why."
 
 /**
+ * The message an error about a missing signing keystore is answered with, in place of its own, which
+ * gives the path of the server's keystore.
+ */
+internal const val SERVER_KEYSTORE_MISSING =
+	"The server's signing keystore does not exist. The server's log says which file it is."
+
+/**
  * Install Ktor [StatusPages] plugin that maps domain [OperationError] subtypes and
  * common exceptions to structured JSON error responses with appropriate HTTP status codes.
  *
@@ -38,14 +47,16 @@ internal const val SERVER_POLICY_UNUSABLE =
  * [PayloadTooLargeException] — are answered with the 4xx status Ktor's engine gives them when
  * no handler claims them (see [io.ktor.server.engine.defaultExceptionStatusCode]). Without
  * handlers of their own, the catch-all [Throwable] handler would answer them with 500, for
- * instance a request to an upload route whose body is not `multipart/form-data`.
+ * instance a request to an upload route whose body is not `multipart/form-data`. A route that
+ * finds a field of the request wrong answers it itself or throws [BadRequestException]: any other
+ * exception, an [IllegalArgumentException] included, counts as a fault of the server.
  *
- * @param development When `true` the catch-all [Throwable] handler echoes `cause.message`
- *   into the response body's `details` field, easing local debugging. When `false`
- *   (production / non-development deployments) the field is omitted to avoid leaking
- *   internal exception messages (JVM stack frames, file paths, library internals, etc.)
- *   to clients. The unhandled exception is always logged in full server-side at ERROR
- *   level regardless of this flag.
+ * @param development When `true`, an answer with a 5xx status carries the reason of the fault in
+ *   its `details` field, easing local debugging: the exception's message, or the details of the
+ *   [OperationError]. When `false` (production / non-development deployments) the field is `null`
+ *   there, to avoid leaking internal exception messages (file paths, token names, library
+ *   internals, etc.) to clients. The server's log has the reason and the cause regardless of this
+ *   flag, of an unhandled exception at ERROR level and of an [OperationError] at WARN level.
  */
 fun Application.configureStatusPages(development: Boolean = false) {
 	install(StatusPages) {
@@ -59,7 +70,7 @@ fun Application.configureStatusPages(development: Boolean = false) {
 			)
 		}
 		exception<OperationException> { call, cause ->
-			call.respondOperationError(cause.operationError)
+			call.respondOperationError(cause.operationError, development)
 		}
 		exception<FileTooLargeException> { call, cause ->
 			logger.warn { "File too large: ${cause.message}" }
@@ -111,16 +122,6 @@ fun Application.configureStatusPages(development: Boolean = false) {
 				),
 			)
 		}
-		exception<IllegalArgumentException> { call, cause ->
-			logger.warn(cause) { "Bad request: ${cause.message}" }
-			call.respond(
-				HttpStatusCode.BadRequest,
-				ApiError(
-					error = "BAD_REQUEST",
-					message = cause.message ?: "Invalid request",
-				),
-			)
-		}
 		exception<BadRequestException> { call, cause ->
 			call.respondRequestError(HttpStatusCode.BadRequest, "BAD_REQUEST", cause)
 		}
@@ -162,12 +163,19 @@ private suspend fun ApplicationCall.respondRequestError(status: HttpStatusCode, 
 /**
  * Map a domain [OperationError] to the appropriate HTTP status code and [ApiError] body.
  *
+ * The details of an error with a 4xx status tell the caller what to change, so the answer carries
+ * them. Those of an error with a 5xx status are often the message of an exception that names the
+ * server's files, tokens or libraries, and no caller can act on them. They are logged at WARN level
+ * with the error and its cause, and sent only in [development] mode.
+ *
  * A [ValidationError.InvalidPolicy] can only be about the policy file that the server's own
  * `signing.yml` names, since no request can name one, so no caller can do anything about it. It is
  * answered with 500 and [SERVER_POLICY_UNUSABLE] alone, without DSS's reason, and logged at ERROR
- * level with the file, the reason and the cause, for the operator who has to fix the file.
+ * level with the file, the reason and the cause, for the operator who has to fix the file. Nor can a
+ * request name the keystore the server signs with, so an error that says it is missing is answered with
+ * [SERVER_KEYSTORE_MISSING], while the log gives its path.
  */
-private suspend fun ApplicationCall.respondOperationError(error: OperationError) {
+private suspend fun ApplicationCall.respondOperationError(error: OperationError, development: Boolean) {
 	val (status, errorType) = when (error) {
 		is SigningError.InvalidParameters -> HttpStatusCode.BadRequest to "INVALID_PARAMETERS"
 		is SigningError.TokenAccessError -> HttpStatusCode.ServiceUnavailable to "TOKEN_ACCESS_ERROR"
@@ -199,20 +207,30 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError)
 		is TrustStoreError.StorageFailed -> HttpStatusCode.InternalServerError to "TRUST_STORE_FAILED"
 	}
 
+	val explained = "$errorType: ${error.message}${error.details?.let { ": $it" }.orEmpty()}"
 	if (error is ValidationError.InvalidPolicy) {
-		logger.error(error.cause) { "$errorType: ${error.message}${error.details?.let { ": $it" }.orEmpty()}" }
+		logger.error(error.cause) { explained }
 		respond(status, ApiError(error = errorType, message = SERVER_POLICY_UNUSABLE))
 		return
 	}
-	logger.warn { "$errorType: ${error.message}" }
+	val serverFault = status.value >= HttpStatusCode.InternalServerError.value
+	if (serverFault) {
+		logger.warn(error.cause) { explained }
+	} else {
+		logger.warn { "$errorType: ${error.message}" }
+	}
 	respond(
 		status,
 		ApiError(
 			error = errorType,
-			message = error.message,
-			details = error.details,
+			message = if (error.isMissingKeystore()) SERVER_KEYSTORE_MISSING else error.message,
+			details = error.details.takeIf { development || !serverFault },
 		),
 	)
 }
 
-
+/**
+ * Whether this error says that a signing keystore does not exist, which it does by its path.
+ */
+private fun OperationError.isMissingKeystore(): Boolean =
+	((this as? LocalizableError)?.text as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_FILE_NOT_FOUND

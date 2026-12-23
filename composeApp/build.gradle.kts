@@ -117,7 +117,7 @@ val generateBuildConfig = tasks.register("generateBuildConfig") {
 				     * This is the build-time fallback. At runtime the web target first consults an
 				     * optional web-config.json served next to the bundle and uses this constant only
 				     * when that file is absent or leaves the URL unset, so an operator can retarget a
-				     * pre-built bundle without recompiling. See cz.pizavo.omnisign.web.resolveServerBaseUrl.
+				     * pre-built bundle without recompiling. See cz.pizavo.omnisign.web.resolveWebRuntimeConfig.
 				     */
 				    const val SERVER_URL: String = "$serverUrlValue"
 				}
@@ -195,6 +195,11 @@ kotlin {
 			implementation(libs.compose.ui.test)
 			implementation(libs.compose.ui.test.junit4)
 			implementation(libs.roborazzi.compose.desktop)
+		}
+		webTest.dependencies {
+			implementation(libs.ktor.client.mock)
+			implementation(libs.ktor.client.content.negotiation)
+			implementation(libs.ktor.serialization.json)
 		}
 		jvmMain.dependencies {
 			implementation(compose.desktop.currentOs)

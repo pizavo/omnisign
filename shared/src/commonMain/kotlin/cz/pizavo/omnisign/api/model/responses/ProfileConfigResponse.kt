@@ -13,6 +13,7 @@ import kotlinx.serialization.Serializable
  * Sanitized API representation of [ProfileConfig].
  *
  * The timestamp server is replaced with [TimestampServerSummary] to strip credential material.
+ * [validation] names the server's files without their directories (see [withServerFileNames]).
  * All other fields mirror [ProfileConfig] exactly.
  *
  * @property name Profile name.
@@ -25,7 +26,8 @@ import kotlinx.serialization.Serializable
  * @property timestampServer Sanitized TSA override, or `null` to inherit.
  * @property ocsp OCSP override, or `null` to inherit.
  * @property crl CRL override, or `null` to inherit.
- * @property validation Validation config override, or `null` to inherit.
+ * @property validation Validation config override, its files named without their directories, or
+ *   `null` to inherit.
  */
 @Serializable
 data class ProfileConfigResponse(
@@ -56,7 +58,7 @@ fun ProfileConfig.toResponse() = ProfileConfigResponse(
 	timestampServer = timestampServer?.toSummary(),
 	ocsp = ocsp,
 	crl = crl,
-	validation = validation,
+	validation = validation?.withServerFileNames(),
 )
 
 /**

@@ -77,7 +77,7 @@ class RemoteValidationRepository(
                     }
                 },
             ).body<ValidationReport>()
-        }.mapLeftSuspend { exception -> validationError(exception, parameters.profileName) }
+        }.mapLeft { exception -> validationError(exception, parameters.profileName) }
 
     /**
      * Map a failed [validateDocument] request to a localizable [ValidationError]: a keyed message for a

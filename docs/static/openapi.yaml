@@ -98,7 +98,8 @@ paths:
       description: |
         Describes enabled operations, available profiles, and upload limits. Always public, but
         when auth is enabled the `profiles` list is empty for unauthenticated callers to avoid
-        leaking internal profile names.
+        leaking internal profile names. A token the server cannot use, such as an expired one,
+        counts as none and is not refused.
       operationId: getCapabilities
       security:
         - bearerAuth: []
@@ -321,7 +322,7 @@ paths:
                 timestampServerUnreachable:
                   value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) could not be reached. Check the network connection and that the server is accepting requests." }
                 timestampServerRefused:
-                  value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: "Unable to process POST call for url [https://tsa.example.com/tsr]. Reason : [Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)]" }
+                  value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
 
   /api/v1/validate:
     post:
@@ -504,7 +505,7 @@ paths:
                 timestampServerUnreachable:
                   value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) could not be reached. Check the network connection and that the server is accepting requests." }
                 timestampServerRefused:
-                  value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: "Unable to process POST call for url [https://tsa.example.com/tsr]. Reason : [Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)]" }
+                  value: { error: TIMESTAMP_FAILED, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
                 revocationInfo:
                   value: { error: REVOCATION_INFO_ERROR, message: "Failed to obtain revocation information" }
 
@@ -867,6 +868,13 @@ paths:
         cookie; a hit that began with `returnTo` is answered with a `302` back to that page carrying
         a single-use hand-off code (redeemed at `/auth/exchange`). Mounted, like `/auth/redirect`,
         only for the OIDC providers of an `auth` block with `enabled: true`.
+
+        A refused login that began with a `returnTo` in `auth.allowedRedirectUris` goes back there too,
+        with the query parameter `error` in place of the code: `ACCESS_DENIED` when the user cancelled
+        the login or the identity provider refused it, `OAUTH_FAILED`, `ID_TOKEN_MISSING`,
+        `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`, `DOMAIN_NOT_ALLOWED`,
+        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. Any other refused login gets the status below.
+        So does every callback whose `state` or cookie is refused, which is never sent back.
       operationId: oidcCallback
       security: []
       parameters:
@@ -879,7 +887,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '302':
-          description: Redirect back to `returnTo` with a hand-off code (browser flow).
+          description: Redirect back to `returnTo` with a hand-off `code`, or with an `error` code (browser flow).
         '400':
           description: The `returnTo` is not in `auth.allowedRedirectUris`.
           content:
@@ -1244,8 +1252,8 @@ components:
           type: [string, 'null']
           description: >
             Optional extra diagnostic text. Always present on the wire, but `null` unless the
-            underlying domain error carried one — or, for `INTERNAL_ERROR`, unless the server runs
-            with `development: true`.
+            underlying domain error carried one. In an answer with a 5xx status it is `null` unless
+            the server runs with `development: true`; the server's log has the text instead.
 
     SignatureLevel:
       type: string
@@ -2188,12 +2196,14 @@ components:
         Validation settings. `policyType`, `checkRevocation` and `useEuLotl` are left out while
         unset: a profile's unset setting inherits the global one, and an unset global one means
         `DEFAULT_ETSI`, `true` and `true`. A resolved configuration always carries all three.
+        A file on the server is named without its directory.
       required: [customTrustedLists, trustedCertificates, algorithmConstraints]
       properties:
         policyType:
           $ref: '#/components/schemas/ValidationPolicyType'
         customPolicyPath:
           type: [string, 'null']
+          description: File name of the server's custom validation policy.
         checkRevocation:
           type: boolean
         useEuLotl:
@@ -2221,8 +2231,10 @@ components:
           type: string
         source:
           type: string
+          description: URL the list is downloaded from, or the file name of a list the server reads from a file.
         signingCertPath:
           type: [string, 'null']
+          description: File name of the certificate the list's signature is verified against.
 
     TrustedCertificateRef:
       type: object
@@ -2230,6 +2242,7 @@ components:
       properties:
         path:
           type: [string, 'null']
+          description: File name of the certificate.
         inline:
           type: [string, 'null']
           description: Base64-encoded DER.

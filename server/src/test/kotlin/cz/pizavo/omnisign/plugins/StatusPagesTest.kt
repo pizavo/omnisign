@@ -169,18 +169,6 @@ class StatusPagesTest : FunSpec({
 		logged.throwableProxy.shouldNotBeNull().message shouldBe "unmarshalling failed"
 	}
 
-	test("IllegalArgumentException returns 400") {
-		testApplication {
-			configureTestApp {
-				throw IllegalArgumentException("oops")
-			}
-			val response = client.get("/test")
-			response.status shouldBe HttpStatusCode.BadRequest
-			val body = Json.decodeFromString<ApiError>(response.bodyAsText())
-			body.error shouldBe "BAD_REQUEST"
-		}
-	}
-
 	test("BadRequestException returns 400") {
 		testApplication {
 			configureTestApp {

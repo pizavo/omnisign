@@ -1,8 +1,21 @@
 <resources>
+	<string name="server_unreachable_heading">Server nie je dostupný</string>
+	<string name="server_unreachable_text">Aplikácii sa nepodarilo spojiť so serverom alebo server neodpovedal podľa očakávania. Skontrolujte pripojenie a skúste to znova. Ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
+	<string name="gate_retry">Skúsiť znova</string>
 	<string name="login_heading">Prihlásenie</string>
 	<string name="login_prompt">Vyberte spôsob prihlásenia.</string>
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žiadny spôsob interaktívneho prihlásenia. Obráťte sa na prevádzkovateľa.</string>
+	<string name="login_providers_failed">Spôsoby prihlásenia sa nepodarilo načítať zo servera. Skúste to o chvíľu znova.</string>
 	<string name="login_failed">Prihlásenie sa nepodarilo dokončiť. Skúste to znova.</string>
+	<string name="login_refused_access_denied">Prihlásenie bolo zrušené alebo ho poskytovateľ identity odmietol. Môžete to skúsiť znova.</string>
+	<string name="login_refused_oauth_failed">Prihlásenie u poskytovateľa identity sa nepodarilo. Skúste to znova, a ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
+	<string name="login_refused_id_token_missing">Poskytovateľ identity neposlal doklad o vašej totožnosti, ktorý tento server vyžaduje. Obráťte sa na prevádzkovateľa.</string>
+	<string name="login_refused_id_token_invalid">Serveru sa nepodarilo overiť doklad poskytovateľa identity o vašej totožnosti. Skúste to znova, a ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
+	<string name="login_refused_id_token_sub_mismatch">Poskytovateľ identity oznámil serveru o vašej totožnosti dva rôzne údaje, preto vás server neprihlásil. Obráťte sa na prevádzkovateľa.</string>
+	<string name="login_refused_userinfo_failed">Serveru sa nepodarilo od poskytovateľa identity zistiť, kto ste. Skúste to znova, a ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
+	<string name="login_refused_domain_not_allowed">Tento server neprijíma účty z domény vašej e-mailovej adresy. Prihláste sa iným účtom alebo sa obráťte na prevádzkovateľa.</string>
+	<string name="login_refused_email_not_verified">Váš poskytovateľ identity neoveril vašu e-mailovú adresu, čo tento server vyžaduje. Overte ju uňho a skúste to znova.</string>
+	<string name="login_refused_claims_not_satisfied">Váš účet nespĺňa požiadavky tohto servera na prihlásenie. Prihláste sa iným účtom alebo sa obráťte na prevádzkovateľa.</string>
 	<string name="logout_button">Odhlásiť sa</string>
 	<string name="logout_in_progress">Odhlasovanie…</string>
 	<string name="logout_failed_title">Odhlásenie sa nepodarilo</string>

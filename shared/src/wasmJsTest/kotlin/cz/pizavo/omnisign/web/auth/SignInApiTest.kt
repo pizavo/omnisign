@@ -55,16 +55,4 @@ class SignInApiTest : FunSpec({
 		api.shouldBeNull()
 		asked shouldBe false
 	}
-
-	test("gives no API, and asks for none, when the boot could not read the capabilities") {
-		var asked = false
-
-		val api = signInApi(null) {
-			asked = true
-			authApi()
-		}
-
-		api.shouldBeNull()
-		asked shouldBe false
-	}
 })

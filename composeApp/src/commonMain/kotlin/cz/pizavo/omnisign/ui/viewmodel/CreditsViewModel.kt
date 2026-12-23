@@ -47,8 +47,9 @@ class CreditsViewModel(
         if (repository != null) {
             viewModelScope.launch {
                 withContext(ioDispatcher) {
-                    _serverCredits.value = runCatching { repository.get() }.fold(
-                        onSuccess = { response ->
+                    _serverCredits.value = repository.get().fold(
+                        ifLeft = { ServerCreditsState.Unavailable },
+                        ifRight = { response ->
                             if (response.components.isEmpty()) {
                                 ServerCreditsState.Unavailable
                             } else {
@@ -59,7 +60,6 @@ class CreditsViewModel(
                                 )
                             }
                         },
-                        onFailure = { ServerCreditsState.Unavailable },
                     )
                 }
             }

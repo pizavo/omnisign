@@ -8,6 +8,8 @@ When `auth.enabled` is `true`, every operational API route requires a valid **JW
 `/api/v1/health`, `/api/v1/capabilities`, and the `/auth/*` routes stay public — with one exception:
 `GET /auth/session` requires a valid Bearer JWT. When auth is enabled, `/api/v1/capabilities` still
 answers unauthenticated callers but returns `profiles: []` so internal profile names are not leaked.
+A header the server cannot use, such as an expired token or the `Basic` credentials of a proxy in
+front, counts as none on the public `/api/v1` routes rather than being refused.
 Users obtain a token by signing in through a configured SSO provider. Without an `auth:` block, or
 with `enabled: false`, the server installs no authentication (suitable only for a trusted private
 network or a `VALIDATE`-only deployment): it contacts none of the providers listed, reads neither
@@ -205,6 +207,15 @@ completes the login as for any other provider. A user who hides their address si
    gets a `302` back to `returnTo` carrying a single-use, PKCE-bound hand-off code valid for
    **30 seconds**, which it trades for tokens at `POST /auth/exchange`. `returnTo` must appear
    verbatim in `auth.allowedRedirectUris` or the login is refused with `400 REDIRECT_URI_NOT_ALLOWED`.
+6. When the login fails, because the user cancels it at the IdP or a check above refuses it, such an
+   app gets the browser back too: a `302` to the same `returnTo`, under the same rule, with
+   `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
+   `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
+   not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
+   wrote goes along with it, and the server logs the reason for you. A login that began without
+   `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
+   A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
+   knows whose login it is.
 
 Set **`OMNISIGN_EXTERNAL_URL`** to your public base URL so the OAuth2 redirect URIs are built
 correctly behind a proxy. The redirect URI you register at the IdP is

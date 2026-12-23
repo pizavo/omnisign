@@ -1,6 +1,9 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
+import arrow.core.left
+import arrow.core.right
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.repository.ServerCreditsRepository
 import cz.pizavo.omnisign.legal.ThirdPartyComponent
 import cz.pizavo.omnisign.ui.model.ServerCreditsState
@@ -11,6 +14,7 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -52,6 +56,7 @@ class CreditsViewModelTest : FunSpec({
 
     test("starts in Loading while a server is being asked") {
         val repo = mockk<ServerCreditsRepository>()
+        coEvery { repo.get() } coAnswers { awaitCancellation() }
 
         val vm = CreditsViewModel(repo, testDispatcher)
 
@@ -63,7 +68,7 @@ class CreditsViewModelTest : FunSpec({
             val repo = mockk<ServerCreditsRepository>()
             coEvery { repo.get() } returns CreditsResponse(
                 components = listOf(component("EU DSS (Digital Signature Services)")),
-            )
+            ).right()
 
             val vm = CreditsViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -78,7 +83,7 @@ class CreditsViewModelTest : FunSpec({
     test("an unreachable or outdated server degrades to Unavailable") {
         runTest(testDispatcher) {
             val repo = mockk<ServerCreditsRepository>()
-            coEvery { repo.get() } throws IllegalStateException("404 Not Found")
+            coEvery { repo.get() } returns ConfigurationError.loadFromServerFailed().left()
 
             val vm = CreditsViewModel(repo, testDispatcher)
             advanceUntilIdle()
@@ -90,7 +95,7 @@ class CreditsViewModelTest : FunSpec({
     test("a server answering with no components is treated as unavailable, not as an empty list") {
         runTest(testDispatcher) {
             val repo = mockk<ServerCreditsRepository>()
-            coEvery { repo.get() } returns CreditsResponse(components = emptyList())
+            coEvery { repo.get() } returns CreditsResponse(components = emptyList()).right()
 
             val vm = CreditsViewModel(repo, testDispatcher)
             advanceUntilIdle()

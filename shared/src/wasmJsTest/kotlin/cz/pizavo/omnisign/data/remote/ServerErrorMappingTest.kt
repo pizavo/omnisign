@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.data.remote
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
@@ -19,9 +21,9 @@ import io.ktor.http.headersOf
 
 /**
  * Verifies the shared server-error plumbing every `Remote*Repository` maps its failures through:
- * reading the server's error code off a failed request, keying the codes a user can act on, naming
+ * reading the server's error code off a failed request, keying the codes a user can act on, and naming
  * the server's upload limit, read from its capabilities, when it refuses a document as larger than
- * that, and the suspending `mapLeft` the mapping needs because reading a response body suspends.
+ * that.
  */
 class ServerErrorMappingTest : FunSpec({
 
@@ -92,14 +94,14 @@ class ServerErrorMappingTest : FunSpec({
 	test("uploadLimitFor reads the server's capabilities for an upload larger than it accepts, and for nothing else") {
 		var reads = 0
 		val capabilities = object : CapabilitiesRepository {
-			override suspend fun get(): CapabilitiesResponse {
+			override suspend fun get(): OperationResult<CapabilitiesResponse> {
 				reads++
 				return CapabilitiesResponse(
 					allowedOperations = listOf("VALIDATE"),
 					profiles = emptyList(),
 					maxFileSize = 50L shl 20,
 					authEnabled = false,
-				)
+				).right()
 			}
 		}
 
@@ -112,7 +114,8 @@ class ServerErrorMappingTest : FunSpec({
 
 	test("uploadLimitFor leaves the limit unknown when the server's capabilities cannot be read") {
 		val capabilities = object : CapabilitiesRepository {
-			override suspend fun get(): CapabilitiesResponse = error("the server cannot be reached")
+			override suspend fun get(): OperationResult<CapabilitiesResponse> =
+				ConfigurationError.loadFromServerFailed().left()
 		}
 
 		capabilities.uploadLimitFor("FILE_TOO_LARGE").shouldBeNull()
@@ -133,14 +136,6 @@ class ServerErrorMappingTest : FunSpec({
 		serverErrorText("ENCRYPTED_DOCUMENT").shouldBeNull()
 		serverErrorText("TIMESTAMP_ERROR").shouldBeNull()
 		serverErrorText("REVOCATION_INFO_ERROR").shouldBeNull()
-	}
-
-	test("mapLeftSuspend transforms a Left through a suspending transform") {
-		"boom".left().mapLeftSuspend { it.length } shouldBe 4.left()
-	}
-
-	test("mapLeftSuspend passes a Right through untouched") {
-		42.right().mapLeftSuspend { "unused" } shouldBe 42.right()
 	}
 })
 

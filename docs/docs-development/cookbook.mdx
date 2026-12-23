@@ -164,10 +164,12 @@ usability affordance, not access control. Every route enforces its own gate on e
 :::
 
 If the route should be reachable without authentication, add it to `systemRoutes()`, which `Routing.kt`
-mounts in an `authenticate(jwt-api, optional = true)` scope — the principal is available when a token
-is supplied, but a missing token is not rejected. Currently only `/api/v1/health`,
-`/api/v1/capabilities`, and `/auth/**` sit outside the mandatory block. (When `auth.enabled` is
-`false`, the mandatory block is skipped for every route.)
+mounts outside the `authenticate` block, so that no `Authorization` header, usable or not, turns a
+caller away. An `authenticate(jwt-api, optional = true)` scope would not do: Ktor lets a missing token
+through there but answers `401` to an expired one and to another scheme. A public route that shows a
+signed-in caller more checks the token itself, as `/api/v1/capabilities` does. Currently only
+`/api/v1/health`, `/api/v1/capabilities`, `/api/v1/credits`, and `/auth/**` sit outside the mandatory
+block. (When `auth.enabled` is `false`, the mandatory block is skipped for every route.)
 
 ## A new configuration option
 

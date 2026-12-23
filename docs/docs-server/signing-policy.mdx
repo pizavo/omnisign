@@ -217,3 +217,8 @@ more. A `policyType: CUSTOM_FILE` is kept
 without its file, so a desktop app validates under it only once a policy file is set there, never
 under the default policy. The trusted certificates themselves travel in the archive, from the trust
 directory.
+
+The web app's settings show the policy as well, which it reads from the other `/api/v1/config`
+endpoints. Those leave out `customPkcs11Libraries` and name every other file without its directory:
+`customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`. The `source` of a trusted list
+that is downloaded is shown as it is.

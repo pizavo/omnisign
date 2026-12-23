@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.api.model.requests.ExchangeCodeRequest
 import cz.pizavo.omnisign.api.model.requests.RefreshTokenRequest
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.api.model.responses.SessionResponse
 import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import cz.pizavo.omnisign.auth.*
@@ -68,6 +69,13 @@ private val logger = KotlinLogging.logger {}
  *   the app kept, and the app trades it at `/auth/exchange`. `returnTo` must match
  *   `auth.allowedRedirectUris` exactly or the login is refused with
  *   `400 REDIRECT_URI_NOT_ALLOWED` — see [isRedirectUriAllowed] for why nothing looser will do.
+ *
+ *   A refused login is answered the same two ways. When it began with a `returnTo` the list
+ *   holds, the browser goes back there with the refusal's code in the query parameter
+ *   [LoginRefusal.PARAMETER], and no hand-off code; otherwise the answer is an [ApiError] with
+ *   the statuses named above, `401` for every other refusal. The parked login is used up either
+ *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
+ *   nobody knows whose login it is.
  *
  *   The OIDC callback sits inside the **same** `authenticate("oidc-{provider}") { }` block as
  *   its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than stylistic:
@@ -155,11 +163,15 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 }
 
                 get("/callback/${provider.name}") {
+                    val loginRequest = call.takeLoginRequest(loginRequestStore)
                     val oauthPrincipal = call.principal<OAuthAccessTokenResponse.OAuth2>()
                     if (oauthPrincipal == null) {
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Unauthorized,
-                            ApiError(error = "OAUTH_FAILED", message = "OAuth2 authorization failed for provider '${provider.name}'"),
+                            LoginRefusal.OAUTH_FAILED,
+                            "OAuth2 authorization failed for provider '${provider.name}'",
                         )
                         return@get
                     }
@@ -169,14 +181,14 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     val verifiedIdToken: VerifiedIdToken? = if (shouldVerifyIdToken) {
                         val idTokenString = oauthPrincipal.extraParameters["id_token"]
                         if (idTokenString.isNullOrBlank()) {
-                            call.respond(
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
                                 HttpStatusCode.Unauthorized,
-                                ApiError(
-                                    error = "ID_TOKEN_MISSING",
-                                    message = "Provider '${provider.name}' did not return an id_token. " +
-                                        "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
-                                        "set verifyIdToken: false in server.yml for non-OIDC providers.",
-                                ),
+                                LoginRefusal.ID_TOKEN_MISSING,
+                                "Provider '${provider.name}' did not return an id_token. " +
+                                    "Either the IdP is not OIDC-compliant or the `openid` scope was rejected; " +
+                                    "set verifyIdToken: false in server.yml for non-OIDC providers.",
                             )
                             return@get
                         }
@@ -184,13 +196,12 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                             idTokenVerifier.verify(provider, idTokenString)
                         } catch (e: IdTokenVerificationException) {
                             logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
-                            call.respond(
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
                                 HttpStatusCode.Unauthorized,
-                                ApiError(
-                                    error = "ID_TOKEN_INVALID",
-                                    message = "id_token from provider '${provider.name}' failed verification: " +
-                                        "${e.message}",
-                                ),
+                                LoginRefusal.ID_TOKEN_INVALID,
+                                "id_token from provider '${provider.name}' failed verification: ${e.message}",
                             )
                             return@get
                         }
@@ -207,9 +218,12 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     )
 
                     if (result == null) {
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Unauthorized,
-                            ApiError(error = "USERINFO_FAILED", message = "Could not resolve user identity from provider '${provider.name}'"),
+                            LoginRefusal.USERINFO_FAILED,
+                            "Could not resolve user identity from provider '${provider.name}'",
                         )
                         return@get
                     }
@@ -220,13 +234,13 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                                 "('${result.principal.userId}') for provider '${provider.name}' — possible " +
                                 "UserInfo substitution or IdP misconfiguration"
                         }
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Unauthorized,
-                            ApiError(
-                                error = "ID_TOKEN_SUB_MISMATCH",
-                                message = "id_token subject does not match UserInfo subject; " +
-                                    "rejecting the login to avoid trusting a substituted identity.",
-                            ),
+                            LoginRefusal.ID_TOKEN_SUB_MISMATCH,
+                            "id_token subject does not match UserInfo subject; " +
+                                "rejecting the login to avoid trusting a substituted identity.",
                         )
                         return@get
                     }
@@ -234,12 +248,12 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     val identity = result.withIdToken(verifiedIdToken)
 
                     if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Forbidden,
-                            ApiError(
-                                error = "DOMAIN_NOT_ALLOWED",
-                                message = "Your account domain is not permitted to access this server.",
-                            ),
+                            LoginRefusal.DOMAIN_NOT_ALLOWED,
+                            "Your account domain is not permitted to access this server.",
                         )
                         return@get
                     }
@@ -251,30 +265,27 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                         )
                     ) {
                         logger.warn { unverifiedEmailHint(provider, identity.emailVerified) }
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Forbidden,
-                            ApiError(
-                                error = "EMAIL_NOT_VERIFIED",
-                                message = "Your identity provider has not verified your email address, " +
-                                    "which this server requires.",
-                            ),
+                            LoginRefusal.EMAIL_NOT_VERIFIED,
+                            "Your identity provider has not verified your email address, which this server requires.",
                         )
                         return@get
                     }
 
                     if (!areRequiredClaimsSatisfied(identity.claims, provider.requiredClaims)) {
-                        call.respond(
+                        call.refuseLogin(
+                            loginRequest,
+                            config,
                             HttpStatusCode.Forbidden,
-                            ApiError(
-                                error = "CLAIMS_NOT_SATISFIED",
-                                message = "Your account does not satisfy the required claim constraints for this server.",
-                            ),
+                            LoginRefusal.CLAIMS_NOT_SATISFIED,
+                            "Your account does not satisfy the required claim constraints for this server.",
                         )
                         return@get
                     }
 
-                    val loginRequest = call.request.queryParameters["state"]
-                        ?.let { loginRequestStore.consume(it) }
                     if (loginRequest == null) {
                         respondWithTokens(
                             call, identity.principal, jwtService, refreshTokenStore,
@@ -476,6 +487,33 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
         }
         call.response.clearRefreshCookie(secureCookies)
         call.respond(HttpStatusCode.NoContent)
+    }
+}
+
+/**
+ * Refuse a login at the callback: send the browser back to the app that started it with [refusal]'s code (see
+ * [returnRefusedLogin]), or answer with an [ApiError] when there is no such app or the server may not return to it.
+ *
+ * [message] often tells the operator what to change, so when the browser goes back to the app without it, it goes to
+ * the log instead.
+ *
+ * @param loginRequest What the app asked for when it started the login, or `null` for a login without a hand-off.
+ * @param config Names the pages a login may return to.
+ * @param status The status of the [ApiError].
+ * @param refusal Why the login is refused.
+ * @param message The message of the [ApiError].
+ */
+private suspend fun RoutingCall.refuseLogin(
+    loginRequest: LoginRequest?,
+    config: AuthConfig,
+    status: HttpStatusCode,
+    refusal: LoginRefusal,
+    message: String,
+) {
+    if (returnRefusedLogin(loginRequest, refusal, config.allowedRedirectUris)) {
+        logger.info { "Refused a login with ${refusal.name}: $message" }
+    } else {
+        respond(status, ApiError(error = refusal.name, message = message))
     }
 }
 

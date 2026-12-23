@@ -12,8 +12,8 @@ import kotlinx.serialization.Serializable
 /**
  * Sanitized API representation of [GlobalConfig].
  *
- * [GlobalConfig.customPkcs11Libraries] is intentionally omitted because it exposes
- * filesystem paths that are an internal server concern.
+ * [GlobalConfig.customPkcs11Libraries] is left out, because it only describes the server's host, and
+ * [validation] names the server's files without their directories (see [withServerFileNames]).
  * The timestamp server is replaced with [TimestampServerSummary] to strip credential material.
  *
  * @property defaultHashAlgorithm Default hash algorithm for signing.
@@ -24,7 +24,7 @@ import kotlinx.serialization.Serializable
  * @property timestampServer Sanitized TSA configuration, or `null` when not configured.
  * @property ocsp OCSP configuration.
  * @property crl CRL configuration.
- * @property validation Validation configuration.
+ * @property validation Validation configuration, its files named without their directories.
  */
 @Serializable
 data class GlobalConfigResponse(
@@ -51,7 +51,7 @@ fun GlobalConfig.toResponse() = GlobalConfigResponse(
 	timestampServer = timestampServer?.toSummary(),
 	ocsp = ocsp,
 	crl = crl,
-	validation = validation,
+	validation = validation.withServerFileNames(),
 )
 
 /**
@@ -60,7 +60,8 @@ fun GlobalConfig.toResponse() = GlobalConfigResponse(
  * The fields the server intentionally omits from its sanitized response —
  * `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`, and
  * `trustedListRefreshIntervalHours` — are reconstructed with their domain defaults
- * since they only describe internal server state. The resulting `GlobalConfig` is
+ * since they only describe internal server state, and the files `validation` names are the server's,
+ * without their directories. The resulting `GlobalConfig` is
  * suitable for read-only consumption (UI surface, [cz.pizavo.omnisign.domain.model.config.ResolvedConfig.resolve]
  * downstream of a remote fetch) but not for round-tripping back into a server save.
  */

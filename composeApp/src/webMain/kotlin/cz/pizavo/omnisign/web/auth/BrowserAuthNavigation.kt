@@ -2,6 +2,7 @@
 
 package cz.pizavo.omnisign.web.auth
 
+import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlinx.browser.window
@@ -21,16 +22,27 @@ private const val VERIFIER_STORAGE_KEY = "omnisign_pkce_verifier"
  *
  * @return The `code` query parameter, or `null` when absent or blank.
  */
-fun handoffCodeFromUrl(): String? = readCodeParam().toString().takeIf { it.isNotBlank() }
+fun handoffCodeFromUrl(): String? = queryParameter("code")
 
 /**
- * Remove the `code` (and any other query/hash) from the address bar without reloading, so a
- * refresh or a shared URL does not carry a spent hand-off code.
+ * The code with which the server returned a sign-in it refused, or `null` when this page load is no
+ * return from one.
  *
- * Uses `history.replaceState` against the origin+path, dropping the query string entirely — the
- * code is the only thing the login flow puts there.
+ * Anyone can write one into a link, so it is only ever looked up among the codes the app knows (see
+ * [LoginRefusal.ofCode]) and never shown.
+ *
+ * @return The query parameter [LoginRefusal.PARAMETER], or `null` when absent or blank.
  */
-fun clearHandoffCodeFromUrl() {
+fun loginRefusalFromUrl(): String? = queryParameter(LoginRefusal.PARAMETER)
+
+/**
+ * Remove what a return from login put into the address bar, the hand-off code or the refusal, without
+ * reloading, so a refresh or a shared URL carries neither.
+ *
+ * Uses `history.replaceState` against the origin+path, dropping the query string and the hash
+ * entirely — the login flow is the only thing that puts anything there.
+ */
+fun clearLoginReturnFromUrl() {
     replaceUrl(originAndPath().toString())
 }
 
@@ -84,8 +96,12 @@ fun encodeUriComponent(value: String): String = encodeUriComponentJs(value).toSt
 
 private fun encodeUriComponentJs(value: String): JsString = js("encodeURIComponent(value)")
 
-private fun readCodeParam(): JsString =
-    js("(new URLSearchParams(window.location.search).get('code') || '')")
+/** The value of the query parameter [name] of the page's address, or `null` when absent or blank. */
+private fun queryParameter(name: String): String? = readQueryParameter(name).toString().takeIf { it.isNotBlank() }
+
+/** The value of the query parameter [name] of the page's address, or an empty string when absent. */
+private fun readQueryParameter(name: String): JsString =
+    js("(new URLSearchParams(window.location.search).get(name) || '')")
 
 private fun originAndPath(): JsString =
     js("(window.location.origin + window.location.pathname)")

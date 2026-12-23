@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.repository
 
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
+import cz.pizavo.omnisign.domain.model.result.OperationResult
 
 /**
  * Repository for retrieving the third-party credits of the server a client is talking to.
@@ -21,7 +22,8 @@ interface ServerCreditsRepository {
      * Fetches the credits published by the connected server.
      *
      * @return The server's [CreditsResponse]: the components that deployment distributes, plus
-     *   OmniSign's own licence and source location.
+     *   OmniSign's own licence and source location, or the error when the server cannot be reached
+     *   or does not answer with them, as one older than the endpoint does not.
      */
-    suspend fun get(): CreditsResponse
+    suspend fun get(): OperationResult<CreditsResponse>
 }
