@@ -181,7 +181,8 @@ const config: Config = {
   ],
 
   themeConfig: {
-    image: 'img/docusaurus-social-card.jpg',
+    image: 'img/logo.png',
+    metadata: [{name: 'twitter:card', content: 'summary'}],
     languageTabs: [
       {language: 'kotlin'},
       {language: 'curl'},
