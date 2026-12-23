@@ -90,6 +90,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -113,6 +115,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CapabilitiesResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -143,6 +147,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CreditsResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -249,7 +255,7 @@ paths:
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`),
             `noTimestamp` at a level that carries a timestamp (`LEVEL_REQUIRES_TIMESTAMP`), or a
-            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            `Content-Type` that cannot be parsed or a malformed `%` in the URL (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -392,7 +398,7 @@ paths:
             (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is not
             well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
-            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            `Content-Type` that cannot be parsed or a malformed `%` in the URL (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -486,7 +492,7 @@ paths:
             file part (`TOO_MANY_FILES`), more than 32 parts (`TOO_MANY_PARTS`), a body that is
             not well-formed multipart or has a part header line longer than 8 KiB
             (`MALFORMED_MULTIPART`), a profile named in the query string (`PROFILE_IN_QUERY`), or a
-            `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            `Content-Type` that cannot be parsed or a malformed `%` in the URL (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -578,7 +584,8 @@ paths:
             Missing file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
             longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
-            (`PROFILE_IN_QUERY`), or a `Content-Type` that cannot be parsed (`BAD_REQUEST`).
+            (`PROFILE_IN_QUERY`), or a `Content-Type` that cannot be parsed or a malformed `%` in the
+            URL (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -625,6 +632,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/CertificateDiscoveryResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -649,6 +658,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GlobalConfigResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -673,6 +684,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ProfileConfigResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -702,6 +715,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProfileConfigResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -734,6 +749,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResolvedConfigResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -769,6 +786,8 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/TrustedCertificateResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '404':
@@ -808,6 +827,8 @@ paths:
               schema:
                 type: string
                 format: binary
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -829,6 +850,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/LoginOptionsResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -875,7 +898,9 @@ paths:
         '302':
           description: Redirect to the identity provider.
         '400':
-          description: The `returnTo` is not in `auth.allowedRedirectUris` (`REDIRECT_URI_NOT_ALLOWED`).
+          description: >
+            The `returnTo` is not in `auth.allowedRedirectUris` (`REDIRECT_URI_NOT_ALLOWED`), or the URL
+            has a malformed `%` in it (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -920,8 +945,10 @@ paths:
           description: Redirect back to `returnTo` with a hand-off `code`, or with an `error` code (browser flow).
         '400':
           description: |
-            The `returnTo` the login began with is no longer in `auth.allowedRedirectUris`. One that
-            never was is refused at `/auth/redirect`.
+            The `returnTo` the login began with is no longer in `auth.allowedRedirectUris`
+            (`REDIRECT_URI_NOT_ALLOWED`); one that never was is refused at `/auth/redirect`. Or the URL
+            has a malformed `%` in it, or so does the cookie of a login that was cancelled
+            (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -997,6 +1024,12 @@ paths:
             Location:
               schema:
                 type: string
+        '400':
+          description: The form has a malformed `%` in it (`BAD_REQUEST`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '413':
           description: The form is longer than 16 KiB.
           content:
@@ -1019,6 +1052,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/SessionResponse'
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '429':
@@ -1055,7 +1090,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '400':
-          description: No refresh token supplied via body or cookie.
+          description: >
+            No refresh token supplied via body or cookie (`MISSING_REFRESH_TOKEN`), or a malformed `%`
+            in the cookie or the URL (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -1110,7 +1147,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/TokenResponse'
         '400':
-          description: Malformed body (missing `code` or `codeVerifier`).
+          description: >
+            Malformed body (missing `code` or `codeVerifier`), or a malformed `%` in the URL
+            (`BAD_REQUEST`).
           content:
             application/json:
               schema:
@@ -1153,6 +1192,8 @@ paths:
       responses:
         '204':
           description: Logged out (always, whether or not a valid token was supplied).
+        '400':
+          $ref: '#/components/responses/MalformedUrl'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1196,6 +1237,15 @@ components:
       description: Preferred language for the localized validation report (e.g. `cs`, `sk`).
 
   responses:
+    MalformedUrl:
+      description: >
+        A `%` in the path or the query is not followed by two hexadecimal digits. The answer does not
+        repeat the URL.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+          example: { error: BAD_REQUEST, message: "The URL of the request is not encoded correctly: each % in it has to be followed by two hexadecimal digits", details: null }
     OperationNotAllowed:
       description: The required operation is disabled on this server.
       content:

@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -43,6 +44,19 @@ class StatusPagesTest : FunSpec({
 				get("/test") { handler() }
 			}
 		}
+	}
+
+	/** What the plugins log while [block] runs in a test application. */
+	suspend fun logOf(block: suspend ApplicationTestBuilder.() -> Unit): List<ILoggingEvent> {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val plugins = LoggerFactory.getLogger("cz.pizavo.omnisign.plugins") as Logger
+		plugins.addAppender(appender)
+		try {
+			testApplication { block() }
+		} finally {
+			plugins.detachAppender(appender)
+		}
+		return appender.list.toList()
 	}
 
 	test("OperationException with SigningError.InvalidParameters returns 400") {
@@ -180,6 +194,34 @@ class StatusPagesTest : FunSpec({
 			body.error shouldBe "BAD_REQUEST"
 			body.message shouldBe "Request parameter profile is missing"
 		}
+	}
+
+	test("a request that Ktor refuses for another mistake is answered and logged in Ktor's words, not the cause's") {
+		val cause = NumberFormatException("For input string: \"abc\"")
+		val logged = logOf {
+			configureTestApp { throw BadRequestException("Request parameter page could not be converted", cause) }
+			val response = client.get("/test")
+			response.status shouldBe HttpStatusCode.BadRequest
+			Json.decodeFromString<ApiError>(response.bodyAsText()) shouldBe
+				ApiError(error = "BAD_REQUEST", message = "Request parameter page could not be converted")
+		}
+
+		logged.map { it.formattedMessage } shouldBe listOf("BAD_REQUEST: Request parameter page could not be converted")
+		logged.single().throwableProxy.shouldBeNull()
+	}
+
+	test("text the server itself cannot decode, such as an identity provider's answer, stays a fault of the server") {
+		val cause = URLDecodeException("Wrong HEX escape: %zz, in access_token=%zz, at 13")
+		val logged = logOf {
+			configureTestApp { throw cause }
+			val response = client.get("/test")
+			response.status shouldBe HttpStatusCode.InternalServerError
+			Json.decodeFromString<ApiError>(response.bodyAsText()) shouldBe
+				ApiError(error = "INTERNAL_ERROR", message = "An unexpected error occurred")
+		}
+
+		logged.single().level shouldBe Level.ERROR
+		logged.single().throwableProxy.shouldNotBeNull().message shouldBe cause.message
 	}
 
 	test("NotFoundException returns 404") {

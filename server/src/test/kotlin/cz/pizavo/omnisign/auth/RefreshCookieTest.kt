@@ -1,6 +1,8 @@
 package cz.pizavo.omnisign.auth
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -8,6 +10,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
+import io.ktor.server.plugins.BadRequestException
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.testing.*
@@ -142,6 +145,26 @@ class RefreshCookieTest : FunSpec({
 			}.bodyAsText()
 
 			body shouldBe "abcXYZ089-_token"
+		}
+	}
+
+	test("refuses a cookie with a malformed % as a mistake of the request, without repeating it") {
+		testApplication {
+			lateinit var refusal: BadRequestException
+			application {
+				routing {
+					get("/read") {
+						refusal = shouldThrow<BadRequestException> { call.refreshCookie() }
+						call.respondText("refused")
+					}
+				}
+			}
+
+			client.get("/read") { header(HttpHeaders.Cookie, "$REFRESH_TOKEN_COOKIE=token%zz") }.bodyAsText() shouldBe
+				"refused"
+
+			refusal.message shouldBe "A cookie of the request is not URL-encoded correctly"
+			refusal.cause.shouldBeNull()
 		}
 	}
 
