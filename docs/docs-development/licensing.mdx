@@ -76,6 +76,12 @@ is unreachable, or older than the endpoint, degrades to one explanatory line and
 bundled list.
 :::
 
+All four link to `THIRD-PARTY.md`, and the CLI and the server to OmniSign's source, through
+`legal/LicenseReferences.kt` in `shared`. A released package links to both under its own release tag,
+such as `server/v2.2.0`, since `main` moves on while the package stays in use. A build without the
+`releaseVersion` property links to `main`:
+[Releases](releases.mdx#versions-come-from-tags-not-from-files) tells how the version gets into each.
+
 All four read the same generated list, filtered to their own surface. The desktop and web apps read
 it as a Compose resource, the only form the Wasm target can load; the CLI and server read a
 byte-identical copy from `shared`'s JVM resources, which puts it on their classpath with no

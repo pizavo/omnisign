@@ -48,7 +48,8 @@ licence's full text:
 ```
 
 The listing closes with where to find the licence texts on disk, the full notices, and OmniSign's
-own source.
+own source. Both links lead to the release you run, such as `cli/v1.24.0`; a CLI you built yourself
+links to the `main` branch.
 
 The list is filtered to what this package really ships. The server's and the desktop application's
 dependency sets are recorded in the same generated file but are never printed here — see the
@@ -80,8 +81,8 @@ omnisign --json credits | jq '.components[] | select(.licenseId | startswith("LG
     }
   ],
   "license": "AGPL-3.0-or-later",
-  "source": "https://github.com/pizavo/omnisign",
-  "notices": "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md",
+  "source": "https://github.com/pizavo/omnisign/tree/cli/v1.24.0",
+  "notices": "https://github.com/pizavo/omnisign/blob/cli/v1.24.0/THIRD-PARTY.md",
   "poweredBy": "OmniSign"
 }
 ```

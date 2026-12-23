@@ -24,9 +24,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.rememberViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import cz.pizavo.omnisign.BuildConfig
 import cz.pizavo.omnisign.domain.repository.ServerCreditsRepository
-import cz.pizavo.omnisign.legal.THIRD_PARTY_NOTICES_URL
 import cz.pizavo.omnisign.legal.ThirdPartyComponent
+import cz.pizavo.omnisign.legal.thirdPartyNoticesUrl
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Dialog
 import cz.pizavo.omnisign.lumo.components.HorizontalDivider
@@ -87,8 +88,10 @@ private const val ServerSurface = "server"
  * them, and point the user at the licence text. Each entry therefore shows the component's
  * copyright and the file holding the licence's full text. The intro and the footer say where those
  * files are: installed alongside the desktop application, or served beside the web app's page, with
- * those of the server's components in the server's source. The server section additionally carries
- * that deployment's offer of source, which the GNU AGPL extends to whoever interacts with it over a
+ * those of the server's components in the server's source. The link to the full notices leads to those of the release this app is, see
+ * [thirdPartyNoticesUrl]. The server section additionally carries
+ * that deployment's offer of source,
+ * which the GNU AGPL extends to whoever interacts with it over a
  * network.
  *
  * @param onDismiss Invoked to close the dialog.
@@ -148,7 +151,7 @@ fun CreditsDialog(onDismiss: () -> Unit, servedToBrowser: Boolean = isWebPlatfor
                 )
                 ExternalLink(
                     text = stringResource(Res.string.credits_full_notices),
-                    url = THIRD_PARTY_NOTICES_URL,
+                    url = thirdPartyNoticesUrl(appSurface(servedToBrowser), BuildConfig.RELEASE_VERSION),
                 )
             }
         }

@@ -117,6 +117,32 @@ dependencies {
 }
 
 /**
+ * Generates the `server-release.properties` resource, from which `serverReleaseVersion` reads the
+ * version of a release, so that `GET /api/v1/credits` can link to the source under the release's tag.
+ *
+ * A release build sets the version with `-PreleaseVersion`. In any other build the project's version
+ * is a placeholder, and the file stays empty.
+ */
+val generateReleaseProperties = tasks.register("generateReleaseProperties") {
+    group = "build"
+    description = "Generates a server-release.properties resource file containing the version of a release."
+    val releaseVersionLine = project.findProperty("releaseVersion")?.toString()
+        ?.takeIf { it.isNotBlank() }?.let { "releaseVersion=$it\n" }.orEmpty()
+    val outputDir = layout.buildDirectory.dir("generated/release")
+    inputs.property("releaseVersionLine", releaseVersionLine)
+    outputs.dir(outputDir)
+    doLast {
+        val file = outputDir.get().asFile.resolve("server-release.properties")
+        file.parentFile.mkdirs()
+        file.writeText(releaseVersionLine)
+    }
+}
+
+sourceSets.main {
+    resources.srcDir(generateReleaseProperties)
+}
+
+/**
  * Legal files bundled into the server fat JAR under `META-INF/legal/`.
  *
  * The server ships as a single merged archive inside a container image, which collapses

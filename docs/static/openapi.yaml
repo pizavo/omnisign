@@ -1371,15 +1371,19 @@ components:
         source:
           type: string
           format: uri
-          description: Where OmniSign's corresponding source can be obtained.
-          example: https://github.com/pizavo/omnisign
+          description: |
+            Where OmniSign's corresponding source can be obtained. A released server gives the source of
+            its own release, under its release tag, and one built without a release version the
+            repository.
+          example: https://github.com/pizavo/omnisign/tree/server/v2.2.0
         notices:
           type: string
           format: uri
           description: |
             Where the full notices live, including the verbatim attribution text the shipped
-            artifacts carry and the full text of every licence named here.
-          example: https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md
+            artifacts carry and the full text of every licence named here. Like `source`, a released
+            server gives those of its own release.
+          example: https://github.com/pizavo/omnisign/blob/server/v2.2.0/THIRD-PARTY.md
         poweredBy:
           type: string
           example: OmniSign

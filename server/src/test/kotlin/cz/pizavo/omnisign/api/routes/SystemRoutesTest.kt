@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
+import cz.pizavo.omnisign.serverReleaseVersion
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -35,6 +36,9 @@ import io.ktor.client.request.*
 import io.ktor.client.statement.*
 import io.ktor.http.*
 import io.ktor.server.testing.*
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.serialization.json.Json
 import kotlin.io.path.writeText
 import kotlin.time.Clock
@@ -423,16 +427,41 @@ class SystemRoutesTest : FunSpec({
         }
     }
 
-    test("GET /api/v1/credits carries OmniSign's own licence, source and attribution") {
-        testApplication {
-            application { module(ServerConfig(listen = ListenConfig(host = "127.0.0.1"), operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)), cors = CorsConfig(allowedOrigins = listOf("*")))) }
-            val body = json.decodeFromString<CreditsResponse>(client.get("/api/v1/credits").bodyAsText())
-
-            body.license shouldBe "AGPL-3.0-or-later"
-            body.source shouldBe "https://github.com/pizavo/omnisign"
-            body.notices shouldBe "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md"
-            body.poweredBy shouldBe "OmniSign"
+    /** What `GET /api/v1/credits` answers on a server released as [version], or as none where it is `null`. */
+    suspend fun creditsOfServerReleasedAs(version: String?): CreditsResponse {
+        val config = ServerConfig(
+            listen = ListenConfig(host = "127.0.0.1"),
+            operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)),
+            cors = CorsConfig(allowedOrigins = listOf("*")),
+        )
+        var credits: CreditsResponse? = null
+        mockkStatic("cz.pizavo.omnisign.ServerReleaseVersionKt")
+        try {
+            every { serverReleaseVersion(any()) } returns version
+            testApplication {
+                application { module(config) }
+                credits = json.decodeFromString<CreditsResponse>(client.get("/api/v1/credits").bodyAsText())
+            }
+        } finally {
+            unmockkStatic("cz.pizavo.omnisign.ServerReleaseVersionKt")
         }
+        return credits.shouldNotBeNull()
+    }
+
+    test("GET /api/v1/credits carries OmniSign's own licence, source and attribution") {
+        val body = creditsOfServerReleasedAs(null)
+
+        body.license shouldBe "AGPL-3.0-or-later"
+        body.source shouldBe "https://github.com/pizavo/omnisign"
+        body.notices shouldBe "https://github.com/pizavo/omnisign/blob/main/THIRD-PARTY.md"
+        body.poweredBy shouldBe "OmniSign"
+    }
+
+    test("GET /api/v1/credits of a released server links to the source and the notices under its own tag") {
+        val body = creditsOfServerReleasedAs("2.2.0")
+
+        body.source shouldBe "https://github.com/pizavo/omnisign/tree/server/v2.2.0"
+        body.notices shouldBe "https://github.com/pizavo/omnisign/blob/server/v2.2.0/THIRD-PARTY.md"
     }
 
     val directTls = ServerConfig(

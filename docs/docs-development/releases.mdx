@@ -91,6 +91,13 @@ variable, which Gradle reads as the `releaseVersion` property, just as it would
 `-PreleaseVersion=<computed>`. A version is never written into a step's script. Nothing in the
 repository records the current released version; the tag series is the source of truth.
 
+Since the hardcoded default looks like a release that exists, each application is also told whether
+the property was set: the CLI by a `releaseVersion` line in `version.properties`, the server by the one
+in `server-release.properties`, and the desktop and web app by `BuildConfig.RELEASE_VERSION`, which is
+`null` without it. From that version, the credits each application shows link to the source and to
+`THIRD-PARTY.md` under the tag of the release, which they build as `<prefix>/v<version>`. The prefix is
+the surface tag the application reads its credits by, so a tag prefix must not change without it.
+
 Tags are namespaced per component, in the form `<prefix>/v<semver>`:
 
 | Component | Tag prefix | Module path  | Example tag                                            |

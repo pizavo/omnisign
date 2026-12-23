@@ -3,11 +3,13 @@ package cz.pizavo.omnisign.api.routes
 import cz.pizavo.omnisign.api.model.responses.CapabilitiesResponse
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
 import cz.pizavo.omnisign.api.model.responses.HealthResponse
+import cz.pizavo.omnisign.api.model.responses.creditsResponse
 import cz.pizavo.omnisign.auth.AuthenticatedPrincipal
 import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.legal.ThirdPartyCreditsReader
+import cz.pizavo.omnisign.serverReleaseVersion
 import io.ktor.http.HttpHeaders
 import io.ktor.http.auth.AuthScheme
 import io.ktor.server.request.*
@@ -46,7 +48,8 @@ internal const val HEALTH_PATH: String = "/api/v1/health"
  *   is how a network user obtains the attributions the weak-copyleft licences require to travel
  *   with the work, and the offer of source the GNU AGPL extends to them. Deliberately not gated
  *   behind authentication, since a duty owed to whoever interacts with the deployment cannot be
- *   conditioned on having an account.
+ *   conditioned on having an account. A released server links to the source and the notices under
+ *   its own release tag, which [serverReleaseVersion] knows.
  *
  * The health and capability responses also carry the deploy-time branding: the operator's optional
  * `organizationName` (from [ServerConfig.organizationName]) and the fixed `poweredBy` OmniSign
@@ -92,7 +95,7 @@ fun Route.systemRoutes() {
 	}
 
 	get("/api/v1/credits") {
-		call.respond(CreditsResponse(components = creditsReader.read(SERVER_SURFACE)))
+		call.respond(creditsResponse(SERVER_SURFACE, serverReleaseVersion(), creditsReader.read(SERVER_SURFACE)))
 	}
 }
 

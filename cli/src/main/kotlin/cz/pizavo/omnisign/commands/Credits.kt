@@ -5,11 +5,10 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.requireObject
 import cz.pizavo.omnisign.api.model.responses.CreditsResponse
+import cz.pizavo.omnisign.api.model.responses.creditsResponse
+import cz.pizavo.omnisign.cli.BuildConfig
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.json.cliJson
-import cz.pizavo.omnisign.legal.OMNISIGN_SOURCE_URL
-import cz.pizavo.omnisign.legal.THIRD_PARTY_NOTICES_URL
-import cz.pizavo.omnisign.legal.ThirdPartyComponent
 import cz.pizavo.omnisign.legal.ThirdPartyCreditsReader
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -36,6 +35,9 @@ private const val RULE_WIDTH = 63
  *
  * With `--json` the output is the [CreditsResponse] document the server's `GET /api/v1/credits`
  * returns, so both headless surfaces speak one format.
+ *
+ * Both forms link to OmniSign's source and full notices as this CLI was released with them, see
+ * [BuildConfig.RELEASE_VERSION].
  */
 class Credits : CliktCommand(name = "credits"), KoinComponent {
 	private val creditsReader: ThirdPartyCreditsReader by inject()
@@ -46,11 +48,12 @@ class Credits : CliktCommand(name = "credits"), KoinComponent {
 
 	override fun run() {
 		val components = creditsReader.read(CLI_SURFACE)
+		val credits = creditsResponse(CLI_SURFACE, BuildConfig.RELEASE_VERSION, components)
 
 		if (output.json) {
-			echo(cliJson.encodeToString(CreditsResponse(components = components)))
+			echo(cliJson.encodeToString(credits))
 		} else if (components.isNotEmpty()) {
-			printCredits(components)
+			printCredits(credits)
 		}
 
 		if (components.isEmpty()) {
@@ -67,7 +70,8 @@ class Credits : CliktCommand(name = "credits"), KoinComponent {
 	 * Print the components grouped by licence, so a reader sees at a glance which terms apply and
 	 * which file holds each licence's full text.
 	 */
-	private fun printCredits(components: List<ThirdPartyComponent>) {
+	private fun printCredits(credits: CreditsResponse) {
+		val components = credits.components
 		val rule = "═".repeat(RULE_WIDTH)
 
 		echo(rule)
@@ -95,8 +99,8 @@ class Credits : CliktCommand(name = "credits"), KoinComponent {
 		echo(rule)
 		echo("  Licence texts : legal/licenses/ beside the executable, or")
 		echo("                  META-INF/legal/licenses/ inside the JAR")
-		echo("  Full notices  : $THIRD_PARTY_NOTICES_URL")
-		echo("  Source        : $OMNISIGN_SOURCE_URL")
+		echo("  Full notices  : ${credits.notices}")
+		echo("  Source        : ${credits.source}")
 		echo(rule)
 	}
 }

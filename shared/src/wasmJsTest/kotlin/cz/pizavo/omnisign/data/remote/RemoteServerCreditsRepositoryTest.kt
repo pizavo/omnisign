@@ -48,6 +48,8 @@ class RemoteServerCreditsRepositoryTest : FunSpec({
 									artifacts = 40,
 								),
 							),
+							source = "https://github.com/pizavo/omnisign/tree/server/v2.2.0",
+							notices = "https://github.com/pizavo/omnisign/blob/server/v2.2.0/THIRD-PARTY.md",
 						),
 					),
 					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
@@ -62,7 +64,8 @@ class RemoteServerCreditsRepositoryTest : FunSpec({
 		credits.components.single().name shouldBe "EU DSS (Digital Signature Services)"
 		credits.components.single().licenseId shouldBe "LGPL-2.1-or-later"
 		credits.license shouldBe "AGPL-3.0-or-later"
-		credits.source shouldBe "https://github.com/pizavo/omnisign"
+		credits.source shouldBe "https://github.com/pizavo/omnisign/tree/server/v2.2.0"
+		credits.notices shouldBe "https://github.com/pizavo/omnisign/blob/server/v2.2.0/THIRD-PARTY.md"
 		credits.poweredBy shouldBe "OmniSign"
 	}
 

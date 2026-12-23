@@ -70,17 +70,27 @@ fun String.toNativeDistributionVersion(): String {
     ).joinToString(".")
 }
 
+/**
+ * Generates the `version.properties` resource, from which `BuildConfig` reads the CLI's version.
+ *
+ * A release build sets the version with `-PreleaseVersion`. The file then holds it as
+ * `releaseVersion` too, so that `omnisign credits` can link to the source under the release's tag;
+ * in any other build the version is a placeholder, and the line is left out.
+ */
 val generateVersionProperties = tasks.register("generateVersionProperties") {
 	group = "build"
 	description = "Generates a version.properties resource file containing the project version."
 	val versionValue = project.version.toString()
+	val releaseVersionLine = project.findProperty("releaseVersion")?.toString()
+		?.takeIf { it.isNotBlank() }?.let { "releaseVersion=$it\n" }.orEmpty()
 	val outputDir = layout.buildDirectory.dir("generated/resources")
 	inputs.property("version", versionValue)
+	inputs.property("releaseVersionLine", releaseVersionLine)
 	outputs.dir(outputDir)
 	doLast {
 		val file = outputDir.get().asFile.resolve("version.properties")
 		file.parentFile.mkdirs()
-		file.writeText("version=$versionValue\n")
+		file.writeText("version=$versionValue\n$releaseVersionLine")
 	}
 }
 
