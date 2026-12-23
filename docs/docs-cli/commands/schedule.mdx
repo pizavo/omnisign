@@ -116,7 +116,7 @@ be asked, as without a user session, the job shows as installed while its timer 
 Running `schedule install` again turns it back on.
 
 Renewal runs in a separate process started by the OS scheduler, so this is where you find out what it
-did. Three lines are worth knowing:
+did. Four lines are worth knowing:
 
 - **Last successful run** — when a run of every job last completed cleanly: the clock the staleness
   warning measures against. A run of one job among several ([`renew --job`](renew#options)) shows as
@@ -128,10 +128,13 @@ did. Three lines are worth knowing:
 - **Last run** — its outcome and counts. `interrupted` means the run began and was killed before it
   could finish, which is what a restart landing on the scheduled time does. `none has finished yet`
   means the first run on this installation is still under way, or was killed before it finished.
-- **A renewal run has been in progress since …** — shown while a run is executing. If it appears when
-  nothing is running, the run that set it was killed and the next run will record it as interrupted. A
-  run that could not start, as when the renewal lock file cannot be opened, leaves that to the one
-  after it.
+- **A renewal run has been in progress since …** — a run is executing right now. The line appears only
+  while a run holds the renewal lock, which the operating system releases when the run ends, also when
+  it is killed.
+- **⚠ The renewal run started … never finished — it was interrupted.** — a run began at that time and
+  was killed before it could report anything. The next run records it as interrupted and counts it as
+  unsuccessful, and the line is gone. A run that could not start, as when the renewal lock file cannot
+  be opened, leaves that to the one after it.
 
 :::note[Why an interrupted run only shows up here and in the desktop app]
 A killed process writes no run record, fires no notification and logs nothing, so the run that
