@@ -22,9 +22,9 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * Modal dialog for assigning a newly created B-LTA document to a renewal job.
+ * Modal dialog for assigning a newly signed or timestamped document to a renewal job.
  *
- * Shown after a successful LTA signing or timestamping when the user opted in
+ * Shown once the document is saved, at whatever signature level it is, when the user opted in
  * via the "Add to renewal job" checkbox. The dialog lets the user either:
  * - Select an existing renewal job to add the file to, or
  * - Create a new renewal job with the file as its initial glob pattern.
@@ -32,8 +32,9 @@ import org.jetbrains.compose.resources.stringResource
  * Either way the file's path becomes a glob that names that file alone ([literalRenewalGlob]), so
  * that a `[` or `{` in it is not read as a wildcard.
  *
- * When an existing job already covers the file (a glob pattern matches the
- * output path), an informational message is shown instead of the assignment form.
+ * The dialog is not shown for a file that one of the jobs read when the Sign or Timestamp dialog
+ * opened already covers (a glob pattern matches the output path). When a job added since then
+ * covers it, an informational message is shown instead of the assignment form.
  *
  * @param state Current [RenewalJobOfferState] with available jobs, profiles, and coverage info.
  * @param onAssignExisting Called with the job name when the user assigns to an existing job.

@@ -3,8 +3,8 @@ package cz.pizavo.omnisign.ui.model
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 
 /**
- * State for the renewal job offer shown on the success screen after an LTA-level
- * signing or timestamping operation.
+ * State for the renewal job offer shown over the success screen after a signing or timestamping
+ * operation, whatever signature level the saved document is at.
  *
  * @property outputFile Absolute path to the output file that should be covered by a renewal job.
  * @property existingJobs All currently configured renewal jobs.
