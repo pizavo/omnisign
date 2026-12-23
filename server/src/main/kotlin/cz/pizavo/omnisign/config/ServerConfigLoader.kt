@@ -59,8 +59,18 @@ private val logger = KotlinLogging.logger {}
  * fail-open in the same way as a typo: a second `auth:` block further down, meant to add
  * `allowedRedirectUris`, would replace the first block whole, and with it `enabled: true`. Every
  * load reads the document into a tree first, which is where the feature applies.
+ *
+ * @param env Returns the value a `${NAME}` placeholder stands for, or `null` when it is set nowhere.
+ * @param processEnvironment Returns the value of a variable, from which `OMNISIGN_SERVER_CONFIG` is
+ *   read; the process environment by default.
+ * @param workingDirectory The directory `server.yml` is looked for in; by default the empty path,
+ *   which stands for the working directory of the process.
  */
-class ServerConfigLoader(private val env: (String) -> String? = placeholderResolver()) {
+class ServerConfigLoader(
+	private val env: (String) -> String? = placeholderResolver(),
+	private val processEnvironment: (String) -> String? = System::getenv,
+	private val workingDirectory: File = File(""),
+) {
 
 	/**
 	 * The strict mapper behind [load] and [loadFromString]. It refuses to write a [Sensitive], so the
@@ -123,14 +133,14 @@ class ServerConfigLoader(private val env: (String) -> String? = placeholderResol
 			logger.warn { "Explicit config path $explicitPath does not exist — falling back" }
 		}
 
-		val envPath = System.getenv(ENV_VAR)
+		val envPath = processEnvironment(ENV_VAR)
 		if (!envPath.isNullOrBlank()) {
 			val f = File(envPath)
 			if (f.isFile) return f
 			logger.warn { "$ENV_VAR=$envPath does not exist — falling back" }
 		}
 
-		val cwd = File(DEFAULT_FILE_NAME)
+		val cwd = workingDirectory.resolve(DEFAULT_FILE_NAME)
 		if (cwd.isFile) return cwd
 
 		return null

@@ -24,7 +24,7 @@ class ServerConfigLoaderEnvSubstitutionTest : FunSpec({
 
 	test("loadFromString expands an environment variable in a value") {
 		val ref = "\${OMNISIGN_TEST_HOST}"
-		val loader = ServerConfigLoader { if (it == "OMNISIGN_TEST_HOST") "10.0.0.5" else null }
+		val loader = ServerConfigLoader(env = { if (it == "OMNISIGN_TEST_HOST") "10.0.0.5" else null })
 		val config = loader.loadFromString("""
 listen:
   host: "$ref"
@@ -34,7 +34,7 @@ listen:
 
 	test("loadFromString does not expand an environment variable in a comment") {
 		val ref = "\${OMNISIGN_UNSET}"
-		val loader = ServerConfigLoader { null }
+		val loader = ServerConfigLoader(env = { null })
 		val config = loader.loadFromString("""
 # host: "$ref"
 development: false
@@ -44,7 +44,7 @@ development: false
 
 	test("loadFromString fails fast when a value references an unset variable") {
 		val ref = "\${OMNISIGN_UNSET}"
-		val loader = ServerConfigLoader { null }
+		val loader = ServerConfigLoader(env = { null })
 		val ex = shouldThrow<IllegalStateException> {
 			loader.loadFromString("""
 listen:
