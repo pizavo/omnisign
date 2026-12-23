@@ -21,6 +21,8 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -28,6 +30,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
 import org.slf4j.LoggerFactory
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.util.concurrent.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -49,8 +53,9 @@ import kotlin.time.Duration.Companion.seconds
  * configuration is refreshed once every interval, and trust that stays incomplete every five
  * minutes until the fast retries run out; a lowered or raised interval moves the next refresh, the
  * lists a changed configuration uses are warmed up, and trust that becomes incomplete meanwhile is
- * retried, within five minutes, without a restart; a check of the configuration that fails is
- * logged and leaves the cycle on the interval it had; and only the start logs the warm-up at INFO.
+ * retried, within five minutes, without a restart; a first warm-up, a check of the configuration or
+ * a refresh that fails is logged and the cycle goes on, with the next try after five minutes; only a
+ * cancelled cycle shuts the downloads' executor down; and only the start logs the warm-up at INFO.
  * The start and each manual refresh apply the configured proxy, and the checks while the cycle
  * waits apply it only when its setting changed.
  */
@@ -377,6 +382,187 @@ class TrustedListRefreshSchedulerTest : FunSpec({
 		warning.throwableProxy shouldBe null
 		events.filter { it.throwableProxy != null }.map { it.level to it.formattedMessage }.distinct() shouldBe
 			listOf(Level.DEBUG to "Stack trace of the failed trusted-list configuration check")
+	}
+
+	test("a first warm-up that fails is logged in one line and tried again after five minutes") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.warmUpTrustedSources(any(), any()) } throws FileNotFoundException("signer.cer") andThen Unit
+		val scheduler = schedulerOver(factory, intervalHours = 6)
+
+		val events = eventsLoggedDuring {
+			runTest {
+				backgroundScope.launch { scheduler.run() }
+				runCurrent()
+				verify(exactly = 1) { factory.warmUpTrustedSources(any(), any()) }
+
+				advanceTimeBy(5.minutes + 1.seconds)
+
+				verify(exactly = 2) { factory.warmUpTrustedSources(any(), any()) }
+				verify(exactly = 0) { factory.shutdownTrustedSources() }
+			}
+		}
+
+		val warning = events.single { it.level == Level.WARN }
+		warning.formattedMessage shouldBe
+			"The trusted-list warmup failed; the refresh cycle goes on: java.io.FileNotFoundException: signer.cer"
+		warning.throwableProxy shouldBe null
+		events.single { it.throwableProxy != null }.level shouldBe Level.DEBUG
+	}
+
+	test("a warm-up that keeps failing leaves the cycle on the configured interval") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.warmUpTrustedSources(any(), any()) } throws FileNotFoundException("signer.cer")
+		var intervalHours = 6L
+		val scheduler = schedulerReading(factory) { configWith(intervalHours) }
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(6.hours - 1.seconds)
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+
+			intervalHours = 2
+			advanceTimeBy(2.hours)
+			verify(exactly = 2) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a configuration that cannot be read leaves the cycle on the default interval until it can be") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		var readable = false
+		val scheduler = schedulerReading(factory) {
+			if (readable) configWith(intervalHours = 1) else throw IOException("config.json")
+		}
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(GlobalConfig().trustedListRefreshIntervalHours.hours - 1.seconds)
+			verify(exactly = 0) { factory.refreshTrustedSources() }
+			advanceTimeBy(2.seconds)
+			verify(exactly = 1) { factory.refreshTrustedSources() }
+
+			readable = true
+			advanceTimeBy(1.hours)
+			verify(exactly = 2) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a refresh that fails is logged and tried every five minutes, six times in all, then every interval") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.refreshTrustedSources() } throws IOException("offline")
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		val events = eventsLoggedDuring {
+			runTest {
+				backgroundScope.launch { scheduler.run() }
+
+				advanceTimeBy(4.hours + 1.seconds)
+				verify(exactly = 1) { factory.refreshTrustedSources() }
+				advanceTimeBy(25.minutes)
+				verify(exactly = 6) { factory.refreshTrustedSources() }
+				advanceTimeBy(4.hours - 2.seconds)
+				verify(exactly = 6) { factory.refreshTrustedSources() }
+				advanceTimeBy(2.seconds)
+				verify(exactly = 7) { factory.refreshTrustedSources() }
+				verify(exactly = 0) { factory.shutdownTrustedSources() }
+			}
+		}
+
+		val warnings = events.filter { it.level == Level.WARN }
+		warnings.map { it.formattedMessage } shouldBe
+			List(7) { "The trusted-list refresh failed; the refresh cycle goes on: java.io.IOException: offline" }
+		warnings.mapNotNull { it.throwableProxy } shouldBe emptyList()
+		events.filter { it.throwableProxy != null }.map { it.level to it.formattedMessage }.distinct() shouldBe
+			listOf(Level.DEBUG to "Stack trace of the failed trusted-list refresh")
+	}
+
+	test("a refresh that runs through again puts the cycle back on its interval, with every retry left") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		var offline = true
+		every { factory.refreshTrustedSources() } answers { if (offline) throw IOException("offline") }
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(4.hours + 15.minutes + 1.seconds)
+			verify(exactly = 4) { factory.refreshTrustedSources() }
+			offline = false
+			advanceTimeBy(5.minutes)
+			verify(exactly = 5) { factory.refreshTrustedSources() }
+			advanceTimeBy(4.hours - 2.seconds)
+			verify(exactly = 5) { factory.refreshTrustedSources() }
+
+			offline = true
+			advanceTimeBy(2.seconds)
+			verify(exactly = 6) { factory.refreshTrustedSources() }
+			advanceTimeBy(25.minutes)
+			verify(exactly = 11) { factory.refreshTrustedSources() }
+		}
+	}
+
+	test("a download that was cancelled is a failed refresh, not the end of the cycle") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.refreshTrustedSources() } throws CancellationException("download cancelled") andThen Unit
+		val scheduler = schedulerOver(factory, intervalHours = 4)
+
+		runTest {
+			backgroundScope.launch { scheduler.run() }
+
+			advanceTimeBy(4.hours + 5.minutes + 1.seconds)
+
+			verify(exactly = 2) { factory.refreshTrustedSources() }
+			verify(exactly = 0) { factory.shutdownTrustedSources() }
+		}
+	}
+
+	test("a cancelled cycle shuts the downloads' executor down") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory)
+
+		runTest {
+			val cycle = launch { scheduler.run() }
+			runCurrent()
+			verify(exactly = 0) { factory.shutdownTrustedSources() }
+
+			cycle.cancelAndJoin()
+
+			verify(exactly = 1) { factory.shutdownTrustedSources() }
+		}
+	}
+
+	test("a cycle cancelled during a refresh that then fails ends quietly") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		val scheduler = schedulerOver(factory)
+		lateinit var cycle: Job
+		every { factory.refreshTrustedSources() } answers {
+			cycle.cancel()
+			throw IOException("executor shut down")
+		}
+
+		val events = eventsLoggedDuring {
+			runTest {
+				cycle = launch { scheduler.run() }
+				cycle.join()
+			}
+		}
+
+		verify(exactly = 1) { factory.refreshTrustedSources() }
+		verify(exactly = 1) { factory.shutdownTrustedSources() }
+		events.filter { it.level == Level.WARN } shouldBe emptyList()
+	}
+
+	test("a cycle that an error ends leaves the executor to the downloads still to come") {
+		val factory = mockk<DssServiceFactory>(relaxed = true)
+		every { factory.refreshTrustedSources() } throws NoClassDefFoundError("javax/xml/crypto/Missing")
+		val scheduler = schedulerOver(factory)
+
+		runTest { shouldThrow<NoClassDefFoundError> { scheduler.run() } }
+
+		verify(exactly = 0) { factory.shutdownTrustedSources() }
 	}
 
 	test("only the start logs the warm-up at INFO; reading the configuration again logs it at DEBUG") {

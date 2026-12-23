@@ -347,7 +347,10 @@ fun main(args: Array<String> = emptyArray()) {
 				logger.info { "Launching trusted-list background warmup and refresh cycle" }
 				trustedListScheduler.run()
 			} catch (e: Exception) {
-				logger.warn(e) { "Trusted-list refresh cycle stopped — validation will fall back to offline-first loading" }
+				logger.warn(e) {
+					"Trusted-list refresh cycle stopped — the trusted lists are refreshed only by hand until the " +
+							"app restarts; one not loaded yet is still loaded when it is first needed"
+				}
 			}
 		}
 

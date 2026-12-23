@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.data.repository.DssServiceFactory
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
@@ -10,8 +11,8 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.coroutineContext
 import kotlin.time.Duration.Companion.hours
 
@@ -65,14 +66,21 @@ class TrustedListRefreshScheduler(
 	 * the configuration is read and primed again, so that a change saved meanwhile applies within
 	 * minutes, without a restart: a new interval shortens or lengthens the wait under way, counted
 	 * from the last refresh, and the sources the configuration uses are acquired and the ones it
-	 * dropped let go of. A check that fails leaves the cycle as it was (see [primeAgain]).
+	 * dropped let go of.
 	 *
-	 * Suspends for the lifetime of the host; launch it in a background scope. The
-	 * shared refresh executor is released when the coroutine completes.
+	 * No failure ends the cycle ([attempt]). A warmup that fails, the first one included, is made up
+	 * for by the next of those checks, and a refresh that fails is retried as one that left a source
+	 * incomplete is. Until the configuration could be read once, the cycle runs on the default interval.
+	 *
+	 * Suspends for the lifetime of the host; launch it in a background scope. The shared refresh
+	 * executor is released when the coroutine is cancelled, and only then: whatever else ended the
+	 * cycle, the host goes on, and needs the executor to load a list on first use and to refresh by hand.
 	 */
 	suspend fun run() {
 		try {
-			var configuredInterval = prime()
+			var configuredInterval = GlobalConfig().trustedListRefreshIntervalHours.hours.inWholeMilliseconds
+			attempt("trusted-list warmup") { prime { configuredInterval = it } }
+			var refreshFailed = false
 			var fastRetries = 0
 			var incompleteTrust = factory.hasIncompleteTrustedSources()
 			var waited = 0L
@@ -82,20 +90,45 @@ class TrustedListRefreshScheduler(
 					val step = remaining.coerceAtMost(CONFIGURATION_CHECK_INTERVAL_MS)
 					delay(step)
 					waited += step
-					configuredInterval = primeAgain(configuredInterval)
-					incompleteTrust = factory.hasIncompleteTrustedSources()
+					attempt("trusted-list configuration check") {
+						prime(announce = false) { configuredInterval = it }
+					}
+					incompleteTrust = refreshFailed || factory.hasIncompleteTrustedSources()
 					continue
 				}
 				coroutineContext.ensureActive()
-				factory.refreshTrustedSources()
+				refreshFailed = !attempt("trusted-list refresh") { factory.refreshTrustedSources() }
 				waited = 0
-				incompleteTrust = factory.hasIncompleteTrustedSources()
+				incompleteTrust = refreshFailed || factory.hasIncompleteTrustedSources()
 				fastRetries = if (incompleteTrust) fastRetries + 1 else 0
 			}
 		} finally {
-			factory.shutdownTrustedSources()
+			if (!coroutineContext.isActive) factory.shutdownTrustedSources()
 		}
 	}
+
+	/**
+	 * Run [block], a step of the cycle, and return whether it ran through. A step that fails, as when
+	 * a trusted source cannot be warmed up, is logged in one WARN line, with its stack trace at DEBUG,
+	 * and the cycle goes on.
+	 *
+	 * The failure is thrown on only when the cycle itself was cancelled. A
+	 * [CancellationException][kotlin.coroutines.cancellation.CancellationException] thrown while the
+	 * cycle is active, as by a cancelled download, is a failure like any other.
+	 *
+	 * @param step What the step is, for the log.
+	 * @param block The step.
+	 */
+	private suspend fun attempt(step: String, block: suspend () -> Unit): Boolean =
+		try {
+			block()
+			true
+		} catch (e: Exception) {
+			coroutineContext.ensureActive()
+			logger.warn { "The $step failed; the refresh cycle goes on: $e" }
+			logger.debug(e) { "Stack trace of the failed $step" }
+			false
+		}
 
 	/**
 	 * The delay before the next refresh: a short [RETRY_INTERVAL_MS] (never longer
@@ -105,7 +138,7 @@ class TrustedListRefreshScheduler(
 	 * not hammered.
 	 *
 	 * @param incompleteTrust Whether a retained source currently holds no trust (failed to load), or
-	 *   goes on with an older copy of a list it could not download.
+	 *   goes on with an older copy of a list it could not download, or the last refresh failed.
 	 * @param fastRetries How many consecutive fast retries have already run without recovering.
 	 * @param configuredInterval The normal refresh interval, in milliseconds.
 	 */
@@ -166,13 +199,15 @@ class TrustedListRefreshScheduler(
 	 * @param announce Whether to log what is warmed at INFO, as the start and [refreshNow] do; the
 	 *   checks [run] makes while it waits log it at DEBUG, so as not to fill the log, and apply the
 	 *   proxy only when it changed.
-	 * @return the resolved refresh interval in milliseconds.
+	 * @param onInterval Receives the resolved refresh interval, in milliseconds, before the sources
+	 *   are acquired, so that a source that cannot be does not keep the interval from applying.
 	 */
-	private suspend fun prime(announce: Boolean = true): Long {
+	private suspend fun prime(announce: Boolean = true, onInterval: (Long) -> Unit = {}) {
 		val appConfig = configRepository.getCurrentConfig()
 		val intervalHours = appConfig.global.trustedListRefreshIntervalHours.coerceAtLeast(MIN_INTERVAL_HOURS)
 		val intervalMillis = intervalHours.hours.inWholeMilliseconds
 		factory.configureTrustedListRefreshInterval(intervalMillis)
+		onInterval(intervalMillis)
 		val proxy = appConfig.global.proxy
 		if (announce || proxy != appliedProxy.get()) {
 			factory.configureProxy(proxy)
@@ -184,29 +219,7 @@ class TrustedListRefreshScheduler(
 				"refresh every ${intervalHours}h"
 		if (announce) logger.info { warming } else logger.debug { warming }
 		factory.warmUpTrustedSources(useEuLotl, customTls)
-		return intervalMillis
 	}
-
-	/**
-	 * [prime] again, as [run] does while it waits for the next refresh. A check that fails, as when
-	 * a trusted source cannot be warmed up, is logged in one WARN line, with its stack trace at
-	 * DEBUG, and leaves the cycle on [configuredInterval] instead of ending it, so the scheduled
-	 * refreshes go on and the next check tries again.
-	 *
-	 * @param configuredInterval The refresh interval the cycle runs on, in milliseconds.
-	 * @return the refresh interval the configuration now sets, in milliseconds, or
-	 *   [configuredInterval] when the check failed.
-	 */
-	private suspend fun primeAgain(configuredInterval: Long): Long =
-		try {
-			prime(announce = false)
-		} catch (e: CancellationException) {
-			throw e
-		} catch (e: Exception) {
-			logger.warn { "Checking the trusted-list configuration failed; the refresh cycle goes on: $e" }
-			logger.debug(e) { "Stack trace of the failed trusted-list configuration check" }
-			configuredInterval
-		}
 
 	/**
 	 * Resolve the no-profile context and every named profile, returning whether

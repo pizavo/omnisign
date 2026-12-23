@@ -463,8 +463,9 @@ private fun Application.launchPkcs11WarmupIfNeeded(serverConfig: ServerConfig) {
  * Skipped when neither `VALIDATE` nor `SIGN` is allowed (a `TIMESTAMP`-only server
  * never builds a trust chain), mirroring [launchPkcs11WarmupIfNeeded]'s gating.
  *
- * The cycle runs until the server stops, whose cancellation ends it quietly; only a cycle that
- * fails is logged as a warning ([runBackgroundStep]).
+ * The cycle runs until the server stops, whose cancellation ends it quietly. It goes on after a
+ * warmup or a refresh that fails; should it stop all the same, that is logged as a warning
+ * ([runBackgroundStep]), and a list not loaded yet is still loaded on first use.
  *
  * @param serverConfig Current server configuration.
  */
@@ -481,7 +482,8 @@ private fun Application.launchTrustedListRefreshIfNeeded(serverConfig: ServerCon
 		runBackgroundStep(
 			onFailure = { e ->
 				logger.warn(e) {
-					"Trusted-list refresh cycle stopped — validation will fall back to offline-first loading"
+					"Trusted-list refresh cycle stopped — the trusted lists are not refreshed again until the " +
+							"server restarts; one not loaded yet is still loaded when it is first needed"
 				}
 			},
 		) {
