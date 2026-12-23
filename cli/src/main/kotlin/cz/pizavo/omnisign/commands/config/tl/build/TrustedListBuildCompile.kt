@@ -2,7 +2,6 @@ package cz.pizavo.omnisign.commands.config.tl.build
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.requireObject
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
@@ -52,8 +51,7 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 			ifLeft = { failWith(it) },
 			ifRight = { draft ->
 				val outputFile = out?.toFile() ?: File("$draftName.xml")
-				runCatching { compiler.compileTo(draft, outputFile) }
-					.onFailure { e -> echo("❌ Compilation failed: ${e.message}", err = true); throw ProgramResult(1) }
+				compileDraft(draft, outputFile, compiler, manageTl)
 				if (!output.quiet) echo("✅ Trusted list written to: ${outputFile.absolutePath}")
 				if (register) {
 					val scope = profile?.let { "profile '$it'" } ?: "global config"

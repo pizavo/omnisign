@@ -1056,9 +1056,12 @@ class DssServiceFactory(
 		 * either are named with it. [MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED] names
 		 * those of the downloaded lists that [strategy] keeps out of the trust because their
 		 * signature could not be verified. A list of trusted lists kept out is named alone, since
-		 * none of the lists it points to is used then. The first argument of each warning is the
-		 * English count phrase so a localizing frontend can re-render it in the target language's
-		 * plural.
+		 * none of the lists it points to is used then. [MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE]
+		 * names the other downloaded lists that DSS could not read as a trusted list, such as a custom
+		 * list without a signing certificate whose address serves another XML document: DSS takes no
+		 * certificate from those and only logs it. What is no XML at all counts as not downloaded. The
+		 * first argument of each warning is the English count phrase so a localizing frontend can
+		 * re-render it in the target language's plural.
 		 *
 		 * Partial parse failures (e.g., old certificate entries inside an otherwise intact TL) are
 		 * treated as non-actionable noise and omitted intentionally.
@@ -1069,8 +1072,10 @@ class DssServiceFactory(
 			summary: TLValidationJobSummary,
 			strategy: SynchronizationStrategy<TLInfo, LOTLInfo>,
 		): List<LocalizableText> {
-			val keptOut = summary.lotlInfos.filter { it.isDownloaded() && !strategy.canBeSynchronized(it) } +
-				listsInUse(summary, strategy).filter { it.isDownloaded() && !strategy.canBeSynchronized(it) }
+			val (lotls, keptOutLotls) = summary.lotlInfos.filter { it.isDownloaded() }
+				.partition { strategy.canBeSynchronized(it) }
+			val (lists, keptOutLists) = listsInUse(summary, strategy).filter { it.isDownloaded() }
+				.partition { strategy.canBeSynchronized(it) }
 
 			return listOfNotNull(
 				trustedListWarning(
@@ -1079,7 +1084,11 @@ class DssServiceFactory(
 				),
 				trustedListWarning(
 					MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED,
-					keptOut.map { extractTlHost(it.url) },
+					(keptOutLotls + keptOutLists).map { extractTlHost(it.url) },
+				),
+				trustedListWarning(
+					MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+					(lotls + lists).filter { it.parsingCacheInfo?.isResultExist != true }.map { extractTlHost(it.url) },
 				),
 			)
 		}

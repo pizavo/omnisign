@@ -13,7 +13,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 
 /** What a command that could not write its result says of a file it left as it was, after the reason. */
-private const val NOTHING_WRITTEN: String = "Nothing was written there, and a file that was there is unchanged."
+internal const val NOTHING_WRITTEN: String = "Nothing was written there, and a file that was there is unchanged."
 
 /** What a command says of a file it was writing in place when the write failed, after the reason. */
 private const val PARTLY_WRITTEN: String = "It was being written in place, so what is there now may be incomplete."
@@ -36,18 +36,31 @@ fun CliktCommand.writeOutputFile(
 	json: Boolean = false,
 	jsonFailure: ((JsonError) -> String)? = null,
 ) {
+	val error = writeFailureOf(path, bytes) ?: return
+	if (json && jsonFailure != null) echo(jsonFailure(error)) else echoWriteFailure(error)
+	throw ProgramResult(1)
+}
+
+/**
+ * Write [bytes] to the file at [path] ([replaceFileContents]).
+ *
+ * @return `null` once they are written, or, when they cannot be, why, with what became of the file there
+ *   ([whatWasLeft]) as the details.
+ */
+internal fun writeFailureOf(path: Path, bytes: ByteArray): JsonError? =
 	try {
 		replaceFileContents(path, bytes)
+		null
 	} catch (e: IOException) {
-		val error = JsonError(message = "Could not write $path: ${e.failureReason()}", details = e.whatWasLeft())
-		if (json && jsonFailure != null) {
-			echo(jsonFailure(error))
-		} else {
-			echo("❌ ${error.message}", err = true)
-			echo(error.details, err = true)
-		}
-		throw ProgramResult(1)
+		JsonError(message = "Could not write $path: ${e.failureReason()}", details = e.whatWasLeft())
 	}
+
+/**
+ * Say on stderr why a file could not be written, and what became of the file there, as [error] words it.
+ */
+internal fun CliktCommand.echoWriteFailure(error: JsonError) {
+	echo("❌ ${error.message}", err = true)
+	echo(error.details, err = true)
 }
 
 /**

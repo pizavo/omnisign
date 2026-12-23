@@ -12,8 +12,10 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.NOTHING_WRITTEN
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
+import cz.pizavo.omnisign.cli.echoWriteFailure
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonValidationResult
@@ -22,6 +24,7 @@ import cz.pizavo.omnisign.cli.json.toJsonError
 import cz.pizavo.omnisign.cli.json.toJsonResult
 import cz.pizavo.omnisign.cli.overwrittenInput
 import cz.pizavo.omnisign.cli.profileForRun
+import cz.pizavo.omnisign.cli.writeFailureOf
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
@@ -44,9 +47,11 @@ import kotlin.io.path.Path
  *
  * The exit status gives the verdict, so a script can act on it without reading the report: 0 when
  * every signature is valid, 2 when one is not, 3 when the result could not be determined, and 4
- * when the document has no signatures. Status 1 means the document could not be validated at all.
- * With `--quiet` the report is left out and only such a failure is printed, while `--json` output
- * stays complete.
+ * when the document has no signatures. Status 1 means the command could not do all it was asked: the
+ * document could not be validated at all, or it was, and its verdict is printed, but the raw report
+ * `--report-out` asks for could not be written, which stderr then says together with the verdict. With
+ * `--quiet` the report is left out and only such a failure is printed, while `--json` output stays
+ * complete.
  */
 class Validate : CliktCommand(
 	name = "validate",
@@ -80,7 +85,8 @@ class Validate : CliktCommand(
 
 	private val reportOut by option(
 		"--report-out",
-		help = "Write the raw DSS report to this file path (XML format chosen by --report-format)"
+		help = "Write the raw DSS report to this file path (XML format chosen by --report-format). If it cannot be " +
+				"written, the verdict is still printed, and the command ends with status 1"
 	).path(canBeDir = false)
 
 	private val reportFormat by option(
@@ -121,8 +127,7 @@ class Validate : CliktCommand(
 			inputName = file.fileName.toString(),
 			customPolicyPath = policy?.toAbsolutePath()?.toString(),
 			resolvedConfig = resolvedConfig,
-			rawReportOutputPath = reportOut?.toAbsolutePath()?.toString(),
-			rawReportFormat = reportFormat,
+			rawReportFormats = if (reportOut == null) emptySet() else setOf(reportFormat),
 		)
 
 		validateUseCase(parameters).fold(
@@ -137,18 +142,39 @@ class Validate : CliktCommand(
 				failWith(error, "Validation Error")
 			},
 			ifRight = { report ->
-				val rawPath = reportOut?.toAbsolutePath()?.toString()
+				val writeFailure = reportOut?.let { writeRawReport(report, it) }
+				val written = reportOut?.toAbsolutePath()?.takeIf { writeFailure == null }
 				if (output.json) {
-					echo(cliJson.encodeToString(report.toJsonResult(rawReportPath = rawPath)))
+					echo(cliJson.encodeToString(report.toJsonResult(rawReportPath = written?.toString())))
 				} else if (!output.quiet) {
 					printValidationReport(report, parameters, resolvedConfig)
-					reportOut?.let {
-						echo("\n📄 Raw report (${reportFormat.name}) written to: ${it.toAbsolutePath()}")
-					}
+					written?.let { echo("\n📄 Raw report (${reportFormat.name}) written to: $it") }
+				}
+				if (writeFailure != null) {
+					echoWriteFailure(writeFailure)
+					echo(
+						"The document was validated all the same, with the result ${report.overallResult}.",
+						err = true
+					)
+					throw ProgramResult(1)
 				}
 				exitStatusOf(report).takeIf { it != 0 }?.let { throw ProgramResult(it) }
 			}
 		)
+	}
+
+	/**
+	 * Write the raw DSS report [report] carries in the format --report-format asks for to the file at [path].
+	 *
+	 * @return `null` once it is written, or why it could not be, for the command to say after the verdict, which a
+	 *   missing file must not hide.
+	 */
+	private fun writeRawReport(report: ValidationReport, path: Path): JsonError? {
+		val xml = report.rawReports[reportFormat] ?: return JsonError(
+			message = "Could not write $path: the validation could not produce the ${reportFormat.name} report",
+			details = NOTHING_WRITTEN,
+		)
+		return writeFailureOf(path, xml.encodeToByteArray())
 	}
 
 	/**

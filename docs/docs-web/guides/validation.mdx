@@ -44,6 +44,10 @@ The report is rendered exactly as in the desktop app: an overall badge (**VALID*
 validation times, then an accordion per signature and per document timestamp, followed by any trusted
 list warnings.
 
+When the server could not read its trust store, a warning right below the badge says so: a signature or
+timestamp that relies on a certificate in that store is then not trusted. Only the server's
+administrator can correct that.
+
 Everything you need to interpret it is in the desktop guide, and applies verbatim here:
 
 - [Signatures](/desktop/guides/validation#signatures) — indication, sub-indication, level, trust

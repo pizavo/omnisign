@@ -51,21 +51,26 @@ class DssWarningSanitizer {
 	 *   classified messages, so a condition DSS does not always report produces the same single
 	 *   summary whichever side noticed it. They add nothing to [SanitizedWarnings.raw], which stays
 	 *   what DSS said.
+	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
+	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
+	 *   of each summary then cover the reported objects alone, and a category left without any is not
+	 *   reported at all. Every object is, unless the caller sorts one document's warnings by the
+	 *   signature or timestamp they belong to, as [DssValidationRepository] does.
 	 */
 	fun sanitize(
 		rawWarnings: List<String>,
 		certIdNames: Map<String, String> = emptyMap(),
 		suppressedCategories: Set<WarningCategory> = emptySet(),
 		findings: Map<WarningCategory, Set<String>> = emptyMap(),
+		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty()) return SanitizedWarnings(emptyList(), emptyList())
 
-		val buckets = mutableMapOf<WarningCategory, MutableSet<String>>()
-		val dueDates = mutableMapOf<WarningCategory, Instant>()
+		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
 
 		for ((category, ids) in findings) {
-			buckets.getOrPut(category) { mutableSetOf() } += ids.ifEmpty { setOf(PLACEHOLDER_ID) }
+			buckets.record(category, ids.ifEmpty { setOf(PLACEHOLDER_ID) }, due = null, concerns)
 		}
 
 		for (raw in rawWarnings) {
@@ -77,24 +82,21 @@ class DssWarningSanitizer {
 					unclassified += text
 					continue
 				}
-				buckets.getOrPut(match.first) { mutableSetOf() } += match.second
-				val due = extractNextUpdate(raw)
-				val current = dueDates[match.first]
-				if (due != null && (current == null || due > current)) dueDates[match.first] = due
+				buckets.record(match.first, match.second, extractNextUpdate(text), concerns)
 			}
-			unmatched += if (unclassified.size == texts.size) listOf(raw) else unclassified
+			if (concerns(null)) unmatched += if (unclassified.size == texts.size) listOf(raw) else unclassified
 		}
 
 		val annotated = mutableListOf<AnnotatedWarning>()
 		for (category in WarningCategory.entries) {
-			val ids = buckets[category] ?: continue
+			val dueDates = buckets[category] ?: continue
 			if (category in suppressedCategories) continue
-			val filteredIds = ids.filter { it != PLACEHOLDER_ID }.sorted()
+			val filteredIds = dueDates.keys.filter { it != PLACEHOLDER_ID }.sorted()
 			val names = filteredIds
 				.mapNotNull { id -> certIdNames[id]?.let { id to it } }
 				.toMap()
 			annotated += AnnotatedWarning(
-				summary = category.toSummary(ids, dueDates[category]),
+				summary = category.toSummary(dueDates.keys, dueDates.values.filterNotNull().maxOrNull()),
 				affectedIds = filteredIds,
 				idNames = names,
 			)
@@ -111,6 +113,23 @@ class DssWarningSanitizer {
 		)
 	}
 	
+	/**
+	 * Put the objects of [ids] that [concerns] accepts into the bucket of [category], each with the
+	 * latest time by which newer revocation data is [due] for it, or `null` while no message gave one.
+	 * No bucket is made for a category none of whose objects are accepted.
+	 */
+	private fun MutableMap<WarningCategory, MutableMap<String, Instant?>>.record(
+		category: WarningCategory,
+		ids: Set<String>,
+		due: Instant?,
+		concerns: (String?) -> Boolean,
+	) {
+		val accepted = ids.filter { id -> concerns(id.takeUnless { it == PLACEHOLDER_ID }) }
+		if (accepted.isEmpty()) return
+		val dueDates = getOrPut(category) { mutableMapOf() }
+		for (id in accepted) dueDates[id] = listOfNotNull(dueDates[id], due).maxOrNull()
+	}
+
 	/**
 	 * The texts [classify] is given for [message]: one per object a compound status names, or
 	 * [message] alone when it is not a compound status.
@@ -585,65 +604,3 @@ class DssWarningSanitizer {
 		}
 	}
 }
-
-/**
- * Result of [DssWarningSanitizer.sanitize].
- *
- * @property annotatedSummaries Grouped, user-friendly warnings with affected entity IDs preserved.
- * @property raw The original raw warning strings for JSON / verbose output.
- * @property categories The set of [DssWarningSanitizer.WarningCategory] buckets that had at least one
- *   match, including the buckets the caller asked to suppress.
- * @property suppressed The categories the caller asked to hide, as passed to [DssWarningSanitizer.sanitize].
- */
-data class SanitizedWarnings(
-	val annotatedSummaries: List<AnnotatedWarning>,
-	val raw: List<String>,
-	val categories: Set<DssWarningSanitizer.WarningCategory> = emptySet(),
-	val suppressed: Set<DssWarningSanitizer.WarningCategory> = emptySet(),
-) {
-	/**
-	 * Plain-text English summaries derived from [annotatedSummaries] for backward-compatible
-	 * consumers (CLI, JSON, verbose output). Frontends that localize render [annotatedSummaries]
-	 * directly instead.
-	 */
-	val summaries: List<String>
-		get() = annotatedSummaries.map { it.summary.english() }
-	
-	/**
-	 * Whether any category reported to the user relates to missing or failed revocation data.
-	 *
-	 * [suppressed] categories are excluded: a warning the caller deliberately hides must not
-	 * trigger the revocation confirmation prompt either, or the prompt would appear with nothing
-	 * in the warning list to justify it.
-	 */
-	val hasRevocationWarnings: Boolean
-		get() = categories.any { it.isRevocationRelated && it !in suppressed }
-
-	/**
-	 * Whether any category reported to the user means the augmentation could not embed the long-term
-	 * validation material the requested level needs (see
-	 * [DssWarningSanitizer.WarningCategory.blocksLongTermMaterial]).
-	 *
-	 * Drives the archiving path: an extension that raises this produced a document below its target
-	 * level, so the desktop asks before saving it and the scheduler refuses to overwrite the original
-	 * with it. [suppressed] categories are excluded for the same reason as in [hasRevocationWarnings].
-	 */
-	val longTermMaterialMissing: Boolean
-		get() = categories.any { it.blocksLongTermMaterial && it !in suppressed }
-
-	/**
-	 * Whether the operation embedded revocation data that still does not cover the time it has to —
-	 * which, on an augmentation whose whole purpose was to refresh it, means nothing newer could be
-	 * obtained (see [DssWarningSanitizer.WarningCategory.FRESH_REVOCATION_MISSING]).
-	 *
-	 * Deliberately separate from [longTermMaterialMissing]: the output is not deficient, it is
-	 * unchanged in the respect the user asked about. The document keeps its level and is worth saving;
-	 * what the caller owes the user is the fact that repeating the operation now will achieve just as
-	 * little, and the time after which it will not. The warning itself carries that time.
-	 */
-	val revocationNotRefreshed: Boolean
-		get() = DssWarningSanitizer.WarningCategory.FRESH_REVOCATION_MISSING.let {
-			it in categories && it !in suppressed
-		}
-}
-

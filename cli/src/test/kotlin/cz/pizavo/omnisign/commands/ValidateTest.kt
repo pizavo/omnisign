@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.error.ValidationError
+import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection
@@ -102,6 +103,10 @@ class ValidateTest : FunSpec({
 		overallResult = ValidationResult.INVALID,
 		signatures = listOf(sampleReport.signatures.first().copy(indication = ValidationIndication.TOTAL_FAILED)),
 	)
+
+	/** [report] with the raw report the validation makes when --report-out asks for one in the default format. */
+	fun withRawReport(report: ValidationReport): ValidationReport =
+		report.copy(rawReports = mapOf(RawReportFormat.XML_DETAILED to "<DetailedReport/>"))
 
 	fun tmpFile(name: String) = File(tmpDir, name).also { it.createNewFile() }
 	
@@ -218,7 +223,7 @@ class ValidateTest : FunSpec({
 			val input = tmpFile("quiet-${report.overallResult}.pdf")
 			val reportOut = File(tmpDir, "quiet-${report.overallResult}.xml").absolutePath
 			val parameters = slot<ValidationParameters>()
-			coEvery { validationRepository.validateDocument(capture(parameters)) } returns report.right()
+			coEvery { validationRepository.validateDocument(capture(parameters)) } returns withRawReport(report).right()
 
 			val result = Omnisign().test(
 				listOf("--quiet", "validate", "-f", input.absolutePath, "--detailed", "--report-out", reportOut)
@@ -226,8 +231,84 @@ class ValidateTest : FunSpec({
 
 			result.output shouldBe ""
 			result.statusCode shouldBe status
-			parameters.captured.rawReportOutputPath shouldBe reportOut
+			parameters.captured.rawReportFormats shouldBe setOf(RawReportFormat.XML_DETAILED)
+			File(reportOut).readText() shouldBe "<DetailedReport/>"
 		}
+	}
+
+	test("--report-out writes the raw report in the format asked for, and none is asked of the validation without it") {
+		val input = tmpFile("raw.pdf")
+		val reportOut = File(tmpDir, "new-folder/raw.xml")
+		val parameters = slot<ValidationParameters>()
+		coEvery { validationRepository.validateDocument(capture(parameters)) } returns
+			sampleReport.copy(rawReports = mapOf(RawReportFormat.XML_SIMPLE to "<Name>Jiří</Name>")).right()
+		val validation = listOf("validate", "-f", input.absolutePath)
+		val reportOptions = listOf("--report-out", reportOut.absolutePath, "--report-format", "XML_SIMPLE")
+
+		val text = Omnisign().test(validation + reportOptions)
+
+		text.stdout shouldContain "Raw report (XML_SIMPLE) written to: ${reportOut.absolutePath}"
+		text.statusCode shouldBe 0
+		parameters.captured.rawReportFormats shouldBe setOf(RawReportFormat.XML_SIMPLE)
+		reportOut.readText() shouldBe "<Name>Jiří</Name>"
+
+		val json = Omnisign().test(listOf("--json") + validation + reportOptions).stdout
+			.let { Json.parseToJsonElement(it).jsonObject }
+		json["rawReportPath"] shouldBe JsonPrimitive(reportOut.absolutePath)
+
+		Omnisign().test(validation).output shouldNotContain "Raw report"
+		parameters.captured.rawReportFormats shouldBe emptySet()
+	}
+
+	test("a raw report that cannot be written leaves the verdict printed, is named on stderr, and gives status 1") {
+		val input = tmpFile("raw-unwritable.pdf")
+		val target = File(tmpFile("not-a-folder"), "raw.xml").absolutePath
+
+		for (report in listOf(sampleReport, invalidReport)) {
+			coEvery { validationRepository.validateDocument(any()) } returns withRawReport(report).right()
+			val arguments = listOf("validate", "-f", input.absolutePath, "--report-out", target)
+
+			val text = Omnisign().test(arguments)
+			val json = Omnisign().test(listOf("--json") + arguments)
+			val quiet = Omnisign().test(listOf("--quiet") + arguments)
+
+			text.stdout shouldContain "Overall result:  ${report.overallResult}"
+			text.stdout shouldNotContain "Raw report"
+			Json.parseToJsonElement(json.stdout).jsonObject.let {
+				it["success"] shouldBe JsonPrimitive(true)
+				it.getValue("report").jsonObject["overallResult"] shouldBe JsonPrimitive(report.overallResult.name)
+				it["rawReportPath"] shouldBe JsonNull
+				it["error"] shouldBe JsonNull
+			}
+			quiet.stdout shouldBe ""
+			for (result in listOf(text, json, quiet)) {
+				result.stderr shouldContain "❌ Could not write $target: "
+				result.stderr shouldContain "Nothing was written there, and a file that was there is unchanged."
+				result.stderr shouldContain
+					"The document was validated all the same, with the result ${report.overallResult}."
+				result.stderr shouldNotContain "Validation Error"
+				result.statusCode shouldBe 1
+			}
+		}
+	}
+
+	test("a raw report the validation could not produce leaves the verdict printed and the file there unchanged") {
+		val input = tmpFile("raw-missing.pdf")
+		val target = tmpFile("raw-missing.xml").apply { writeText("an earlier report") }
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+		val result = Omnisign().test(
+			listOf("validate", "-f", input.absolutePath) +
+				listOf("--report-out", target.absolutePath, "--report-format", "XML_ETSI")
+		)
+
+		result.stdout shouldContain "Overall result:  VALID"
+		result.stdout shouldNotContain "Raw report"
+		result.stderr shouldContain
+			"❌ Could not write ${target.absolutePath}: the validation could not produce the XML_ETSI report"
+		result.stderr shouldContain "Nothing was written there, and a file that was there is unchanged."
+		result.statusCode shouldBe 1
+		target.readText() shouldBe "an earlier report"
 	}
 
 	test("validate --quiet still prints why a document could not be validated") {
@@ -291,6 +372,7 @@ class ValidateTest : FunSpec({
 		output["error"] shouldBe JsonNull
 		val report = output.getValue("report").jsonObject
 		report["tlWarnings"] shouldBe JsonArray(emptyList())
+		report["notices"] shouldBe JsonArray(emptyList())
 		report["timestamps"] shouldBe JsonArray(emptyList())
 		report["overallTrustTier"] shouldBe JsonNull
 		report["overallEuLotlBacked"] shouldBe JsonPrimitive(false)
@@ -420,7 +502,7 @@ class ValidateTest : FunSpec({
 		val document = tmpFile("report-over-unread.pdf").apply { writeText("signed") }
 		val configured = tmpFile("report-over-unread.xml").apply { writeText("policy") }
 		val other = tmpFile("report-over-unread-other.xml").apply { writeText("other") }
-		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		coEvery { validationRepository.validateDocument(any()) } returns withRawReport(sampleReport).right()
 		val runs = mapOf(
 			ValidationPolicyType.CUSTOM_FILE to listOf("-p", other.absolutePath),
 			ValidationPolicyType.DEFAULT_ETSI to emptyList(),
@@ -452,7 +534,7 @@ class ValidateTest : FunSpec({
 				),
 			),
 		)
-		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+		coEvery { validationRepository.validateDocument(any()) } returns withRawReport(sampleReport).right()
 		val report = tmpFile("configured-invalid-path.xml")
 
 		val result = Omnisign().test(
@@ -665,7 +747,7 @@ class ValidateTest : FunSpec({
 			productionTime = Instant.parse("2026-03-14T09:00:00Z"),
 		)
 		coEvery { validationRepository.validateDocument(any()) } returns
-			sampleReport.copy(timestamps = listOf(indeterminateTimestamp)).right()
+			withRawReport(sampleReport.copy(timestamps = listOf(indeterminateTimestamp))).right()
 
 		val lines = Omnisign().test(
 			listOf("validate", "-f", input.absolutePath, "--detailed", "--report-out", reportOut)

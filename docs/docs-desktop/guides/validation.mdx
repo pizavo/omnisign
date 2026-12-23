@@ -51,6 +51,12 @@ rosette when the signatures are qualified and an [EU-LOTL emblem](#eu-lotl-membe
 whether their trust anchors are on the EU List of Trusted Lists. Below the badge are the
 **document name** and **validation time**, followed by collapsible sections.
 
+When the trust store could not be read, a warning right below the badge says so: your own trusted
+certificates were not used, so a signature or timestamp that relies on one of them is not trusted.
+Repair the store, as [When the store cannot be
+read](trusted-certificates.mdx#when-the-store-cannot-be-read) explains, and validate the document
+again.
+
 :::tip[Selecting and copying]
 The whole report is selectable — drag to highlight any part and press `Ctrl/Cmd+C`, or
 right-click and choose **Copy**. Label–value rows copy as a single `label: value` line so a
@@ -214,9 +220,11 @@ inspected and, if you choose, trusted as a **TSA**.
 
 If validation surfaces any trusted-list issues, a **Trusted List Warnings** section appears at the
 bottom of the report. It names the trusted lists that could not be downloaded, a custom list whose
-signing certificate cannot be read, and any list whose signature could not be verified — the EU
-LOTL, a member-state list, or a custom list registered with a signing certificate. The validation
-goes on without such a list, so a signature whose trust rests on it can come out `INDETERMINATE`.
+signing certificate cannot be read, any list whose signature could not be verified — the EU
+LOTL, a member-state list, or a custom list registered with a signing certificate — and any list
+whose content could not be read as a trusted list, for instance because its address now serves
+another XML document. The validation goes on without such a list, so a signature whose trust rests
+on it can come out `INDETERMINATE`.
 
 ## 4. Export a validation report
 

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.DateFormat
 import io.kotest.assertions.assertSoftly
 import io.kotest.core.spec.style.FunSpec
@@ -225,6 +226,14 @@ class ValidationReportTextTest : FunSpec({
 			"because the time of the signature is unknown."
 	}
 
+	test("a notice about the whole report stands between the header and the first signature") {
+		val notice = LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE)
+		val text = report.copy(notices = listOf(notice)).toPlainText()
+
+		text shouldContain "Overall result:  VALID\n\n⚠ ${notice.english()}\n\n── Signature 1 of 1 ──"
+		report.toPlainText() shouldContain "Overall result:  VALID\n\n── Signature 1 of 1 ──"
+	}
+
 	test("keeps a blank line between the notice of no signatures and the section after it") {
 		val unsigned = report.copy(overallResult = ValidationResult.NO_SIGNATURES, signatures = emptyList())
 		val tlWarningsOnly = unsigned.copy(
@@ -412,6 +421,7 @@ class ValidationReportTextTest : FunSpec({
 			signatures = listOf(forgedSignature),
 			timestamps = listOf(forgedTimestamp),
 			tlWarnings = listOf(LocalizableText.Literal(forge)),
+			notices = listOf(LocalizableText.Literal(forge)),
 		)
 
 		val text = forged.toPlainText(detailed = true)

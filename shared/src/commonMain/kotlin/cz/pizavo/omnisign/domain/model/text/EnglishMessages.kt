@@ -450,6 +450,9 @@ internal object EnglishMessages {
 		MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED ->
 			"Could not use %1\$s (%2\$s): the signature could not be verified, so none of the " +
 				"certificates listed there is trusted."
+		MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE ->
+			"Could not use %1\$s (%2\$s): the content could not be read as a trusted list, so none of the " +
+				"certificates listed there is trusted."
 		MessageKey.VALIDATION_SIGNATURE_POLICY_UNTRUSTED ->
 			"Signature distrusted by policy: its trust anchor is trusted for timestamping only, " +
 				"not for signing"
@@ -463,5 +466,8 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_EU_LOTL_UNAVAILABLE ->
 			"The EU list of trusted lists (LOTL) could not be downloaded, so a signature or timestamp " +
 				"could not be checked against EU trust. Reconnect and refresh the trusted lists, then re-validate."
+		MessageKey.VALIDATION_TRUST_STORE_UNREADABLE ->
+			"The trust store could not be read, so this report was made without the trusted certificates it " +
+				"holds. A signature or timestamp that relies on one of them counts as not trusted here."
 	}
 }

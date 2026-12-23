@@ -10,6 +10,9 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
+import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.config.TrustServiceStatusStart
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -282,6 +285,34 @@ class ConfigSerializerTest : FunSpec({
 			withClue(serializer.format) {
 				val text = serializer.serializeApp(config).shouldBeRight()
 				serializer.deserializeApp(text).shouldBeRight() shouldBe config
+			}
+		}
+	}
+
+	test("every format round-trips the start of a service's status, and reads a draft exported without one") {
+		fun configWith(start: TrustServiceStatusStart?) = AppConfig(
+			tlDrafts = mapOf(
+				"internal" to CustomTrustedListDraft(
+					name = "internal",
+					trustServiceProviders = listOf(
+						TrustServiceProviderDraft(
+							name = "TSP",
+							services = listOf(TrustServiceDraft("CA", "CA/QC", "granted", "/certs/ca.pem", start)),
+						),
+					),
+				),
+			),
+		)
+		val dated = configWith(TrustServiceStatusStart("CA/QC", "sha256-0123", "granted", "2026-01-10T08:30:15Z"))
+		for (serializer in serializers) {
+			withClue(serializer.format) {
+				val text = serializer.serializeApp(dated).shouldBeRight()
+				text shouldContain "2026-01-10T08:30:15Z"
+				serializer.deserializeApp(text).shouldBeRight() shouldBe dated
+
+				val older = serializer.serializeApp(configWith(null)).shouldBeRight()
+				older shouldNotContain "statusStart"
+				serializer.deserializeApp(older).shouldBeRight() shouldBe configWith(null)
 			}
 		}
 	}

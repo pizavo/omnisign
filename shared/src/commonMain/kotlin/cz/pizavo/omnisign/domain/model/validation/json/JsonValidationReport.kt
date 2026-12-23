@@ -19,6 +19,8 @@ import kotlinx.serialization.Serializable
  * @property timestamps Document-level timestamp results.
  * @property summary Counters of passed / failed / indeterminate signatures.
  * @property tlWarnings Trusted-list loading warnings, if any.
+ * @property notices What limits the report as a whole, if anything; see
+ *   [cz.pizavo.omnisign.domain.model.validation.ValidationReport.notices].
  */
 @Serializable
 data class JsonValidationReport(
@@ -31,4 +33,5 @@ data class JsonValidationReport(
     val timestamps: List<JsonTimestampReport>,
     val summary: JsonValidationSummary?,
     val tlWarnings: List<String>,
+    val notices: List<String>,
 )

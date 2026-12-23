@@ -218,7 +218,10 @@ class ManageTrustedListsUseCase(
 	
 	/**
 	 * Add or replace a [TrustServiceDraft] under a TSP inside a draft.
-	 * If a service with the same [TrustServiceDraft.name] already exists it is replaced.
+	 * If a service with the same [TrustServiceDraft.name] already exists it is replaced, and [service]
+	 * takes over the start of its status, so that adding a service again does not move it. The start says
+	 * itself which service and status it belongs to ([TrustServiceStatusStart]). A start that [service]
+	 * brings along is dropped, as no list compiled from the draft has stated it.
 	 *
 	 * @param draftName Name of the parent draft.
 	 * @param tspName Name of the parent TSP.
@@ -236,7 +239,10 @@ class ManageTrustedListsUseCase(
 					?: return ConfigurationError.tspNotFound(tspName, draftName).left()
 
 				tsp
-					.run { services.filter { it.name != service.name } + service }
+					.run {
+						val (replaced, others) = services.partition { it.name == service.name }
+						others + service.copy(statusStart = replaced.firstOrNull()?.statusStart)
+					}
 					.let {
 						draft.trustServiceProviders.map { t ->
 							if (t.name == tspName) t.copy(services = it) else t
