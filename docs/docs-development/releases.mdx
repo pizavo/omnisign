@@ -64,24 +64,32 @@ long as the slowest run has taken. Without that limit GitHub lets a job that han
 after a dependency update, run for six hours. Only a few macOS jobs run at once in the whole
 repository, so such jobs would keep every other pull request waiting for its checks.
 
-On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages and install
-them in `ubuntu:22.04` and `fedora:latest` containers. The CLI's are installed for real and then
-run with `omnisign --version`. The desktop's are only simulated on Ubuntu and installed without
-their scripts on Fedora, since those scripts register the app with a desktop menu a bare container
-lacks. A dependency that does not resolve, or a directory an RPM claims from Fedora's `filesystem`
-package, therefore fails the pull request instead of the release.
+On their Ubuntu runner, `ci-cli.yml` and `ci-desktop.yml` also build the Linux packages of a
+pre-release and of its final release and install them in `ubuntu:22.04` and `fedora:latest`
+containers. The CLI's are installed for real, one after the other, and the installed CLI is then
+run with `omnisign --version`. The desktop's are only simulated on Ubuntu, where `dpkg` compares
+their versions, and installed without their scripts on Fedora, since those scripts register the app
+with a desktop menu a bare container lacks. A dependency that does not resolve, a directory an RPM
+claims from Fedora's `filesystem` package, or a final release that does not upgrade its pre-release
+therefore fails the pull request instead of the release.
 
-On its Windows runner, `ci-desktop.yml` also builds the desktop MSI with the WiX version the release
-workflows use, installs it for the current user and uninstalls it again. The app has to land in
-`%LOCALAPPDATA%\Programs\OmniSign`, and the uninstall, which deletes that folder with everything in
-it, has to leave the logs and the trusted-list cache in `%LOCALAPPDATA%\omnisign` alone, and a file
-the step puts in another program's folder under `%LOCALAPPDATA%\Programs` as well. Up to desktop
-1.16.0, the app was installed in that data folder, so every uninstall and upgrade deleted them.
-Before it installs the MSI, the job checks that Compose did not ask the jpackage run that built it
-for a folder chooser (`--win-dir-chooser`), which Compose does unless the `windows` block of
-`composeApp/build.gradle.kts` sets `dirChooser = false`. The chooser installed the app straight into the folder picked, without
-an OmniSign folder inside it, so the uninstall deleted that folder with everything in it.
-`WindowsInstallerFolderChooserTest` checks the setting itself on every runner.
+On its Windows runner, `ci-desktop.yml` also builds three installers with the WiX version the
+release workflows use, all from the same app-image: the MSI of a pre-release, the EXE of its final
+release and the MSI of an older version. It installs a published version, the one
+`PUBLISHED_VERSION` in the workflow names, for the current user and then runs them in that order.
+The pre-release has to replace the published version, keep its shortcuts and still open PDF files,
+the final release has to replace the pre-release, and the older version has to be refused and leave
+the app as it is. The app has to land in `%LOCALAPPDATA%\Programs\OmniSign`, and the uninstall at
+the end, which deletes that folder with everything in it, has to leave the logs and the trusted-list
+cache in `%LOCALAPPDATA%\omnisign` alone, and a file the step puts in another program's folder under
+`%LOCALAPPDATA%\Programs` as well. Up to desktop 1.16.0, the app was installed in that data folder,
+so every uninstall and upgrade deleted them.
+
+`WindowsInstallerOptionsTest` checks the options the build gives jpackage for these installers on
+every runner, among them the upgrade code, without which a new version would be installed beside the
+old one, and that there is no folder chooser (`--win-dir-chooser`). The chooser installed the app
+straight into the folder picked, without an OmniSign folder inside it, so the uninstall deleted that
+folder with everything in it.
 
 ## Versions come from tags, not from files
 
@@ -219,6 +227,23 @@ after them, which fails on a tag that exists, could not undo the image tags they
 A pre-release series bumps from the last **stable** tag and appends a counter: `1.1.2-pre.1`,
 `1.1.2-pre.2`, and so on. The action finds the highest existing counter for that target version and
 increments it.
+
+Windows Installer compares three numbers only, so the MSI and the EXE of `1.1.2-pre.1` carry the
+version `1.1.2`, as those of the final `1.1.2` do. Every build has a product code of its own, and an
+installer replaces an app of its own version, so the final release installs over its pre-release. So
+does any other build of that version, an earlier pre-release too. The macOS packages carry `1.1.2`
+as well, and either one installs the final release over its pre-release all the same.
+
+The DEB and the RPM of `1.1.2-pre.1` carry `1.1.2~pre.1`. dpkg and rpm both sort a `~` before
+everything else, so `apt` and `dnf` take the pre-release for newer than every release before it, for
+older than `1.1.2~pre.2`, and for older than `1.1.2`, which upgrades it. Another `-` in the suffix
+becomes a `.`, since an RPM version must not hold one and dpkg would read a revision after it. A final
+release has no suffix, so its packages keep the version and the file names they always had. In the
+file names of a release, GitHub replaces the `~` with a `.`: the pre-release's DEB is called
+`omnisign_1.1.2.pre.1_amd64.deb` there. `gradle/package-versions.gradle.kts` holds the rule for the
+CLI and the desktop app, and `LinuxPackageVersionTest` compares versions as both programs do. Up to
+CLI 1.23.0 and desktop 1.17.0, a pre-release's packages carried `1.1.2` as well, and `apt` and `dnf`
+took the final release for installed already.
 
 :::danger[Immutable releases burn tag names permanently]
 This repository has GitHub's **immutable releases** enabled. Publishing a release reserves that tag

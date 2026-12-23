@@ -66,6 +66,12 @@ uninstall OmniSign. The newer version then runs from `%LOCALAPPDATA%\Programs\Om
 the taskbar again, and see the next note for the renewal job.
 :::
 
+The installer of a newer version, or another build of the same one, replaces the OmniSign you have
+installed; your settings and profiles in `%APPDATA%\omnisign` stay as they are. An installer later
+than 1.17.0 refuses to install over a newer version and stops with an error, while one up to 1.17.0
+replaces the newer version. To go back to an older version, uninstall OmniSign first, in **Settings →
+Apps → Installed apps**, and then run the older installer.
+
 :::warning[Upgrading from 1.16.0 or earlier]
 Up to 1.16.0, the installer put OmniSign in `%LOCALAPPDATA%\OmniSign`, which Windows takes for the
 same folder as `%LOCALAPPDATA%\omnisign`. Upgrading uninstalls the old version first, and its

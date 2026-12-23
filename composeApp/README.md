@@ -105,7 +105,7 @@ build the image and how to mount a `web-config.json` into it, and
 
 ## Native Distribution (Desktop)
 
-The Compose Desktop Gradle plugin packages the application into platform-native installers.
+The build packages the application into platform-native installers with jpackage.
 
 ```shell
 # Build all configured formats for the current OS
@@ -136,10 +136,11 @@ Individual formats can be built with dedicated tasks:
 ./gradlew :composeApp:packageAppImage
 ```
 
-`packageDeb` and `packageRpm` are declared by this build rather than by the Compose plugin, because
-the plugin cannot pass the `--resource-dir` that applies the desktop-entry and packaging-script
-overrides in `packaging/linux/`. They package the app-image `createDistributable` builds, so run
-on a Linux host only.
+`packageMsi`, `packageExe`, `packageDeb` and `packageRpm` are declared by this build rather than by
+the Compose plugin, because the plugin cannot pass the `--resource-dir` that applies the files in
+`packaging/windows/` and `packaging/linux/`: the rules for installing over another version, and the
+desktop entry and packaging scripts. They package the app-image `createDistributable` builds, each on
+its own operating system only.
 
 ### macOS Gatekeeper note
 

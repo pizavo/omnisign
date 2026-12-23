@@ -118,6 +118,7 @@ Running the production task once regenerates a consistent pair and unblocks the 
 | CLI fat JAR | `:cli:shadowJar` | `cli/build/libs/omnisign-*.jar` |
 | CLI installer | `:cli:jpackage` | Windows: MSI + app-image; Linux: DEB + RPM + app-image; macOS: DMG + PKG — all under `cli/build/jpackage/` |
 | Desktop installer | `:composeApp:packageDistributionForCurrentOS` | MSI + EXE (Windows), DMG + PKG (macOS), DEB + RPM (Linux), plus the jpackage app-image directory on every OS |
+| Desktop Windows installers | `:composeApp:packageMsi`, `:composeApp:packageExe` | `composeApp/build/compose/binaries/main/msi/` and `.../exe/` |
 | Desktop Linux packages | `:composeApp:packageDeb`, `:composeApp:packageRpm` | `composeApp/build/compose/binaries/main/deb/` and `.../rpm/` |
 | Server fat JAR | `:server:buildFatJar` | `server/build/libs/server-all.jar` |
 | Server dist | `:server:installDist` | `server/build/install/server/bin/server` |
@@ -128,16 +129,30 @@ Both packaging tasks also expose one task per format, which is what the release 
 each runner produces only what it can: `:composeApp:packageMsi`, `:composeApp:packageDmg`, and
 their `:cli:jpackage*` counterparts.
 
-The desktop DEB and RPM are the exception. `:composeApp:packageDeb` and `:composeApp:packageRpm`
-keep the names the plugin would have used, but the build declares them itself and they call
-jpackage directly on the app-image that `:composeApp:createDistributable` produces. The plugin appends
-its own `--resource-dir` after any argument the build adds, and jpackage keeps only the last
-occurrence of a repeated option, so the desktop-entry and packaging-script overrides in
-`composeApp/packaging/linux/` can only be applied by invoking jpackage ourselves. Those overrides
-are what give the launcher its `%f` field code (without which the shell cannot hand a PDF to the
-app), its `StartupWMClass`, and the AppStream metainfo and hicolor icon the maintainer scripts
-install. The field code is `%f` rather than `%U` because GIO expands `%U` to `file://` URIs, and
-the app accepts only a path.
+Of the desktop packages, the Compose plugin builds only the macOS ones. `:composeApp:packageMsi`,
+`:composeApp:packageExe`, `:composeApp:packageDeb` and `:composeApp:packageRpm` keep the names the
+plugin would have used, but the build declares them itself and they call jpackage directly on the
+app-image that `:composeApp:createDistributable` produces. The plugin appends its own
+`--resource-dir` after any argument the build adds, and jpackage keeps only the last occurrence of a
+repeated option, so files that override jpackage's own can only be applied by invoking jpackage
+ourselves. They are in `composeApp/packaging/`:
+
+- **`windows/`** decides what an installer does where the app is installed already. jpackage derives
+  the MSI's product code from the vendor, the name and the version, so a second build of the same
+  version, the final release of a pre-release among them, was refused with Windows Installer error
+  1638, and an older installer replaced a newer app. `overrides.wxi` gives every build a product code
+  of its own, replaces the same version and refuses to replace a newer one, as the CLI's MSI does.
+  jpackage's `main.wxs` includes that file, and stays in use. WiX links the rules in only because
+  `os-condition.wxf`, jpackage's own file with one line added, refers to them. The EXE holds an MSI
+  built by the same rules. `WindowsInstallerDowngradeTest` applies both files to the `main.wxs` of the
+  JDK it runs on, and fails when an upgrade of the JDK changes the rest of `os-condition.wxf`.
+- **`linux/`** holds the desktop entry and the packaging scripts. They give the launcher its `%f`
+  field code (without which the shell cannot hand a PDF to the app), its `StartupWMClass`, and the
+  AppStream metainfo and hicolor icon the maintainer scripts install. The field code is `%f` rather
+  than `%U` because GIO expands `%U` to `file://` URIs, and the app accepts only a path.
+
+For the Windows installers, jpackage takes WiX 4 or newer from the `PATH`, and otherwise the WiX 3 the
+Compose plugin downloads.
 
 jpackage builds the Linux packages on an Ubuntu runner, and that leaves gaps that the build closes
 around each jpackage run:
@@ -169,6 +184,11 @@ around each jpackage run:
   `/usr/local/bin/omnisign` instead, which Debian Policy §9.1.2 forbids, since `/usr/local` belongs
   to the administrator. On upgrade, the old DEB's `prerm` removes that link, and the new RPM's `%post`
   removes it if it still points at the CLI.
+
+The packages do not all carry the version of the release. An MSI takes three numbers and no
+pre-release suffix, as do the macOS packages, while a DEB or an RPM of the pre-release `1.5.0-pre.1`
+carries `1.5.0~pre.1`. Both forms come from `gradle/package-versions.gradle.kts`, for the CLI and the
+desktop app alike. [Pre-releases](releases.mdx#pre-releases) says how each package manager sorts them.
 
 The CLI's installers create no shortcuts and no menu or desktop entries. Its launcher is a console
 program, so a shortcut would open it in a console window that closes again as soon as it exits. The

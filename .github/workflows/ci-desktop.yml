@@ -107,22 +107,38 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y rpm
 
+      # Builds the packages of a pre-release and of its final release from the app-image the first step
+      # made, and moves each pair aside, as the tasks empty their folders first.
       - name: Build Linux packages
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
-        run: ./gradlew :composeApp:packageDeb :composeApp:packageRpm
+        run: |
+          binaries=composeApp/build/compose/binaries/main
+          for version in 99.0.0-pre.1 99.0.0; do
+            ./gradlew :composeApp:packageDeb :composeApp:packageRpm "-PreleaseVersion=$version" \
+              -x :composeApp:createDistributable
+            mkdir -p "packages/$version"
+            mv "$binaries"/deb/*.deb "$binaries"/rpm/*.rpm "packages/$version"
+          done
 
       # Checks that the dependencies resolve on the oldest Ubuntu the DEB targets and on Fedora,
       # and that the RPM claims no directory Fedora's filesystem package owns. The maintainer
       # scripts are left out: they register the app with a desktop menu a bare container lacks.
+      # dpkg and dnf have to take the final release for a newer version than its pre-release.
       - name: Check the Linux packages install
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'ubuntu-latest'
         run: |
-          docker run --rm -v "$PWD/composeApp/build/compose/binaries/main/deb:/pkg:ro" ubuntu:22.04 sh -ec '
+          docker run --rm -v "$PWD/packages:/pkg:ro" ubuntu:22.04 sh -ec '
             apt-get update -q
-            apt-get install -s -q --no-install-recommends /pkg/*.deb
+            apt-get install -s -q --no-install-recommends /pkg/99.0.0/*.deb
+            older=$(dpkg-deb -f /pkg/99.0.0-pre.1/*.deb Version)
+            dpkg --compare-versions "$older" lt "$(dpkg-deb -f /pkg/99.0.0/*.deb Version)"
           '
-          docker run --rm -v "$PWD/composeApp/build/compose/binaries/main/rpm:/pkg:ro" fedora:latest sh -ec '
-            dnf install -y -q --setopt=install_weak_deps=False --setopt=tsflags=noscripts /pkg/*.rpm
+          docker run --rm -v "$PWD/packages:/pkg:ro" fedora:latest sh -ec '
+            install="dnf install -y -q --setopt=install_weak_deps=False --setopt=tsflags=noscripts"
+            $install /pkg/99.0.0-pre.1/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign)" = "99.0.0~pre.1"
+            $install /pkg/99.0.0/*.rpm
+            test "$(rpm -q --qf "%{VERSION}" omnisign)" = 99.0.0
           '
 
       - name: Install WiX
@@ -132,54 +148,105 @@ jobs:
           wix extension add --global WixToolset.UI.wixext/${{ env.WIX_VERSION }}
           wix extension add --global WixToolset.Util.wixext/${{ env.WIX_VERSION }}
 
-      - name: Build the MSI
-        if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
-        run: ./gradlew :composeApp:packageMsi
-
-      # Reads the options Compose gave the jpackage run that built the MSI. Unless the build script's
-      # windows block sets dirChooser = false, Compose asks for a folder chooser, which installs the app
-      # straight into the folder picked, and every uninstall and upgrade deletes that folder with
-      # everything in it.
-      - name: Check the MSI asks for no folder
+      # Builds a pre-release, its final release and an older version from the app-image the first step
+      # made, so only the installers differ. The final release is the EXE, which holds an MSI that
+      # jpackage builds by the same rules. Each is moved aside, as the tasks empty their folders first.
+      - name: Build the Windows installers
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
         shell: bash
         run: |
-          arguments=composeApp/build/compose/tmp/packageMsi.args.txt
-          grep -qx -e '--win-per-user-install' "$arguments"
-          if grep -qx -e '--win-dir-chooser' "$arguments"; then
-            echo "::error::Compose asked jpackage for a folder chooser"
-            exit 1
-          fi
+          mkdir installers
+          build() {
+            ./gradlew ":composeApp:$1" "-PreleaseVersion=$3" -x :composeApp:createDistributable
+            mv "composeApp/build/compose/binaries/main/$2/OmniSign-${3%%-*}.$2" "installers/$3.$2"
+          }
+          build packageMsi msi 99.0.0-pre.1
+          build packageExe exe 99.0.0
+          build packageMsi msi 1.0.0
 
-      # Installs the MSI for the current user and uninstalls it again, as a user would. The app must
-      # land in a folder of its own under %LOCALAPPDATA%\Programs, and the uninstall, which deletes
-      # that folder with everything in it, must leave the logs, the trusted-list cache and the other
-      # programs in %LOCALAPPDATA%\Programs alone.
-      - name: Check the MSI installs the app apart from its data
+      # Runs the installers for the current user, one after another, as a user would. The pre-release
+      # has to replace the last published version, keep its shortcuts and still open PDF files, and the
+      # final release has to replace the pre-release, which has the same version number for Windows
+      # Installer. The older version has to be refused and leave the app as it is. The app must land in
+      # a folder of its own under %LOCALAPPDATA%\Programs, and the uninstall, which deletes that folder
+      # with everything in it, must leave the logs, the trusted-list cache and the other programs in
+      # %LOCALAPPDATA%\Programs alone.
+      - name: Check the Windows installers upgrade, refuse and uninstall
         if: steps.detect.outputs.relevant == 'true' && matrix.os == 'windows-latest'
         shell: pwsh
+        env:
+          PUBLISHED_VERSION: '1.17.0'
         run: |
-          $msi = (Get-ChildItem composeApp/build/compose/binaries/main/msi/*.msi).FullName
+          $published = $env:PUBLISHED_VERSION
+          $program = Join-Path $env:LOCALAPPDATA Programs/OmniSign
           $kept = 'omnisign/logs/omnisign.log', 'omnisign/tl-cache/kept.xml', 'Programs/OtherApp/keep.txt'
           foreach ($file in $kept) {
             New-Item -ItemType File -Force -Path (Join-Path $env:LOCALAPPDATA $file) -Value kept | Out-Null
           }
-          function Invoke-Msiexec($action, $name) {
-            $log = Join-Path $env:RUNNER_TEMP $name
-            $arguments = $action, "`"$msi`"", '/qn', '/l*v', "`"$log`""
-            $run = Start-Process msiexec -Wait -PassThru -ArgumentList $arguments
-            if ($run.ExitCode -ne 0) {
-              Get-Content $log -Tail 60
-              throw "msiexec $action failed with exit code $($run.ExitCode)"
+          function Invoke-Installer($file, $arguments, $name, $expected = 0) {
+            $log = Join-Path $env:RUNNER_TEMP "$name.log"
+            $all = @($arguments) + @('/qn', '/l*v', "`"$log`"")
+            $run = Start-Process $file -Wait -PassThru -ArgumentList $all
+            if ($run.ExitCode -ne $expected) {
+              Get-Content $log -Tail 60 | Out-Host
+              throw "$name ended with exit code $($run.ExitCode) instead of $expected"
             }
           }
-          Invoke-Msiexec /i install.log
-          $program = Join-Path $env:LOCALAPPDATA Programs/OmniSign
-          if (-not (Test-Path (Join-Path $program OmniSign.exe))) {
-            Get-ChildItem $env:LOCALAPPDATA -Directory | Select-Object -ExpandProperty Name
-            throw "the MSI did not install OmniSign.exe into $program"
+          function Install-Msi($version, $expected = 0) {
+            $msi = (Resolve-Path "installers/$version.msi").Path
+            Invoke-Installer msiexec @('/i', "`"$msi`"") "install-$version" $expected
           }
-          Invoke-Msiexec /x uninstall.log
+          function Get-ProductCode($version) {
+            $keys = 'HKCU:', 'HKLM:' | ForEach-Object { "$_\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" }
+            $apps = @(Get-ItemProperty $keys -ErrorAction Ignore | Where-Object DisplayName -eq OmniSign)
+            if ($apps.Count -ne 1 -or $apps[0].DisplayVersion -ne $version) {
+              throw "expected only OmniSign $version to be installed, found '$($apps.DisplayVersion -join ', ')'"
+            }
+            if (-not (Test-Path (Join-Path $program OmniSign.exe))) {
+              Get-ChildItem $env:LOCALAPPDATA -Directory | Select-Object -ExpandProperty Name | Out-Host
+              throw "OmniSign $version is not in $program"
+            }
+            $apps[0].PSChildName
+          }
+          function Get-Shortcut {
+            $folders = 'Desktop', 'Programs' | ForEach-Object { [Environment]::GetFolderPath($_) }
+            (Get-ChildItem $folders -Recurse -Filter OmniSign*.lnk).FullName -join ', '
+          }
+          function Get-PdfCommand {
+            $classes = 'HKEY_CURRENT_USER\Software\Classes'
+            $type = [Microsoft.Win32.Registry]::GetValue("$classes\.pdf", '', $null)
+            [Microsoft.Win32.Registry]::GetValue("$classes\$type\shell\open\command", '', $null)
+          }
+
+          $release = "https://github.com/pizavo/omnisign/releases/download/desktop%2Fv$published"
+          Invoke-WebRequest "$release/OmniSign-$published.msi" -OutFile "installers/$published.msi"
+          Install-Msi $published
+          Get-ProductCode $published | Out-Null
+          $shortcuts = Get-Shortcut
+          if (-not $shortcuts) { throw "OmniSign $published has no shortcuts to compare with" }
+          $pdfCommand = Get-PdfCommand
+          if ($pdfCommand -notlike "*$(Split-Path $program -Leaf)*") {
+            throw "OmniSign $published does not open PDF files, but '$pdfCommand' does"
+          }
+
+          Install-Msi '99.0.0-pre.1'
+          $preRelease = Get-ProductCode '99.0.0'
+          if ((Get-Shortcut) -ne $shortcuts) { throw "expected the shortcuts $shortcuts, found $(Get-Shortcut)" }
+          if ((Get-PdfCommand) -ne $pdfCommand) { throw "PDF files open with '$(Get-PdfCommand)', not '$pdfCommand'" }
+
+          Invoke-Installer (Resolve-Path installers/99.0.0.exe).Path @() install-99.0.0
+          $final = Get-ProductCode '99.0.0'
+          if ($final -eq $preRelease) { throw 'the final release did not replace its pre-release' }
+
+          Install-Msi '1.0.0' 1603
+          $log = Join-Path $env:RUNNER_TEMP install-1.0.0.log
+          if (-not (Select-String 'A higher version of OmniSign is already installed' $log -Quiet)) {
+            Get-Content $log -Tail 60 | Out-Host
+            throw 'the older version failed for another reason than being older'
+          }
+          if ((Get-ProductCode '99.0.0') -ne $final) { throw 'the older version touched the newer one' }
+
+          Invoke-Installer msiexec @('/x', $final) uninstall
           if (Test-Path $program) { throw "the uninstall left $program behind" }
           foreach ($file in $kept) {
             if (-not (Test-Path (Join-Path $env:LOCALAPPDATA $file))) {
