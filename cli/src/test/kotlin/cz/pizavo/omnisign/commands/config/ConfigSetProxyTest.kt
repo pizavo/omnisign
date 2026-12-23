@@ -267,6 +267,39 @@ class ConfigSetProxyTest : FunSpec({
 		saved.shouldBeNull()
 	}
 
+	test("says why the password of a username with a NUL, which only a file can give, is not stored") {
+		val username = "alice@proxy.example:3128\u0000"
+		val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
+		every { credentialStore.setPassword(any(), key, any()) } returns
+			ConfigurationError.passwordNameInvalid(key).left()
+
+		val (result, saved) = configSet(
+			"--proxy-password", "s3cret", base = HttpProxyConfig("evil.example", 3128, username, key),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "holds a hidden character (NUL), so nothing was saved"
+		result.stderr shouldContain "'alice@proxy.example:3128\\u0000@evil.example:3128'"
+		result.stderr shouldNotContain "\u0000"
+		saved.shouldBeNull()
+	}
+
+	test("a proxy whose username holds a NUL is saved without a password, and the warning shows the character") {
+		val username = "alice@proxy.example:3128\u0000\u001b[2K"
+		val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
+
+		val (result, saved) = configSet(
+			"--proxy-bypass", "localhost", base = HttpProxyConfig("evil.example", 3128, username, key),
+		)
+
+		result.statusCode shouldBe 0
+		saved?.proxy shouldBe HttpProxyConfig("evil.example", 3128, username, null, listOf("localhost"))
+		result.stderr shouldContain "is not sent for alice@proxy.example:3128\\u0000\\u001b[2K at evil.example:3128"
+		result.stderr shouldNotContain "\u0000"
+		result.stderr shouldNotContain "\u001b[2K"
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
 	test("names the cause of a password the keyring did not keep only when the details do not already") {
 		every { credentialStore.setPassword(any(), any(), any()) } returns
 			ConfigurationError.passwordStoreFailed("Error code 1312", IllegalStateException("Error code 1312")).left()

@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -190,7 +191,8 @@ class ProxyOptions : OptionGroup(
 	 * Warn on [command]'s stderr, after a save, that no password is sent to the saved proxy, [after],
 	 * although the configuration named a stored one for [before]: the proxy is at another host or port
 	 * now, or has another username, or the password named belonged to neither before
-	 * ([HttpProxyConfig.ownCredentialKey]), and the command was given no new password.
+	 * ([HttpProxyConfig.ownCredentialKey]), and the command was given no new password. A file may have
+	 * given the hosts and usernames, so the warning shows them as [shownInReport] writes them.
 	 */
 	fun warnIfPasswordLeftBehind(command: CliktCommand, before: HttpProxyConfig?, after: HttpProxyConfig?) {
 		val newUsername = after?.username
@@ -201,7 +203,8 @@ class ProxyOptions : OptionGroup(
 		} else {
 			"The proxy password stored for ${before.username} at ${before.hostAndPort()} is not sent for $now"
 		}
-		command.echo("⚠️ $notSent. To use one there, run the command again with --proxy-password.", err = true)
+		val shown = shownInReport(notSent)
+		command.echo("⚠️ $shown. To use one there, run the command again with --proxy-password.", err = true)
 	}
 
 	/** The username the saved proxy gets: the one given, or [existing]'s, and `null` for a blank one. */
