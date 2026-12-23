@@ -70,11 +70,20 @@ class TlBuilderViewModel(
 	/**
 	 * Apply a field-level transform to the current [TlBuilderDialogState.Editing] state.
 	 *
+	 * A change to the form clears the reason the last Compile & Save refused it, which may no longer
+	 * apply. Opening or closing a provider's card changes nothing the user filled in and keeps it, as
+	 * the user may be looking for the field it names.
+	 *
 	 * @param transform Function receiving the current editing state and returning the updated one.
 	 */
 	fun updateState(transform: (TlBuilderDialogState.Editing) -> TlBuilderDialogState.Editing) {
 		_state.update { current ->
-			if (current is TlBuilderDialogState.Editing) transform(current) else current
+			if (current is TlBuilderDialogState.Editing) {
+				val updated = transform(current)
+				if (updated.contentEquals(current)) updated else updated.copy(error = null)
+			} else {
+				current
+			}
 		}
 	}
 

@@ -28,7 +28,8 @@ sealed interface TlBuilderDialogState {
 	 * @property tsps Edit states of the Trust Service Providers the list will carry.
 	 * @property outputDirectory Initial directory for the save dialog; the file name defaults to [name].
 	 * @property registerAfterCompile Whether to register the compiled file as a custom TL source.
-	 * @property error The current form validation error, or `null` when the form is valid.
+	 * @property error Why the last Compile & Save refused the form, or `null` when none did or the form
+	 *   has changed since.
 	 */
 	data class Editing(
 		val name: String = "",
@@ -41,7 +42,20 @@ sealed interface TlBuilderDialogState {
 		val outputDirectory: String = "",
 		val registerAfterCompile: Boolean = true,
 		val error: TlValidationError? = null,
-	) : TlBuilderDialogState
+	) : TlBuilderDialogState {
+
+		/**
+		 * Whether this form is filled in as [other] is, whatever [error] either shows and whichever of the
+		 * providers' cards are open.
+		 */
+		fun contentEquals(other: Editing): Boolean = content() == other.content()
+
+		/**
+		 * This form with [error] and the providers' [TspEditState.expanded] at one value, so that two forms
+		 * differ only in what the user filled in.
+		 */
+		private fun content(): Editing = copy(error = null, tsps = tsps.map { it.copy(expanded = true) })
+	}
 
 	/**
 	 * The trusted list is being compiled.

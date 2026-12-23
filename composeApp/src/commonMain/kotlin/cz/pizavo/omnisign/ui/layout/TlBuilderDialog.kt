@@ -167,7 +167,7 @@ private fun TlBuilderFormContent(
 		) {
 			UnderlinedTextField(
 				value = state.name,
-				onValueChange = { v -> onFieldChange { it.copy(name = v, error = null) } },
+				onValueChange = { v -> onFieldChange { it.copy(name = v) } },
 				label = { Text(stringResource(Res.string.tlbuilder_field_name)) },
 				placeholder = { Text(stringResource(Res.string.tlbuilder_field_name_placeholder)) },
 				singleLine = true,
@@ -175,7 +175,7 @@ private fun TlBuilderFormContent(
 			)
 			UnderlinedTextField(
 				value = state.territory,
-				onValueChange = { v -> onFieldChange { it.copy(territory = v.take(2).uppercase(), error = null) } },
+				onValueChange = { v -> onFieldChange { it.copy(territory = v.take(2).uppercase()) } },
 				label = { Text(stringResource(Res.string.tlbuilder_field_territory)) },
 				placeholder = { Text(stringResource(Res.string.tlbuilder_field_territory_placeholder)) },
 				singleLine = true,
@@ -187,7 +187,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeOperatorName,
-			onValueChange = { v -> onFieldChange { it.copy(schemeOperatorName = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeOperatorName = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_operator_name)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_operator_name_placeholder)) },
 			singleLine = true,
@@ -198,7 +198,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeName,
-			onValueChange = { v -> onFieldChange { it.copy(schemeName = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeName = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_name)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_name_placeholder)) },
 			singleLine = true,
@@ -209,7 +209,7 @@ private fun TlBuilderFormContent(
 
 		UnderlinedTextField(
 			value = state.schemeInformationUri,
-			onValueChange = { v -> onFieldChange { it.copy(schemeInformationUri = v, error = null) } },
+			onValueChange = { v -> onFieldChange { it.copy(schemeInformationUri = v) } },
 			label = { Text(stringResource(Res.string.tlbuilder_field_scheme_info_uri)) },
 			placeholder = { Text(stringResource(Res.string.tlbuilder_field_scheme_info_uri_placeholder)) },
 			singleLine = true,
@@ -228,7 +228,7 @@ private fun TlBuilderFormContent(
 		AddressFields(
 			address = state.schemeOperatorAddress,
 			onAddressChange = { update ->
-				onFieldChange { it.copy(schemeOperatorAddress = update(it.schemeOperatorAddress), error = null) }
+				onFieldChange { it.copy(schemeOperatorAddress = update(it.schemeOperatorAddress)) }
 			},
 		)
 
@@ -380,7 +380,6 @@ private fun TspCard(
 								tsps = editing.tsps.mapIndexed { i, t ->
 									if (i == tspIndex) t.copy(name = v) else t
 								},
-								error = null,
 							)
 						}
 					},
@@ -537,7 +536,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -560,7 +558,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -583,7 +580,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},
@@ -606,7 +602,6 @@ private fun ServiceRow(
 									}
 								) else tsp
 							},
-							error = null,
 						)
 					}
 				},

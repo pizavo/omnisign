@@ -177,6 +177,56 @@ class TlBuilderViewModelTest : FunSpec({
 			TlValidationError.TspInfoUrlRequired("TSP One")
 	}
 
+	/** The form of [vm], which has to be open for editing. */
+	fun formOf(vm: TlBuilderViewModel): TlBuilderDialogState.Editing =
+		vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Editing>()
+
+	/** A view model whose form Compile & Save has just refused, because its only provider has no information URL. */
+	fun refusedForm(): TlBuilderViewModel {
+		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+		vm.open {}
+		val form = validEditingState()
+		vm.updateState { form.copy(tsps = form.tsps.map { it.copy(infoUrl = "") }) }
+		vm.compile(outPath)
+		formOf(vm).error shouldBe TlValidationError.TspInfoUrlRequired("TSP One")
+		return vm
+	}
+
+	test("any change to the form clears why Compile & Save refused it") {
+		/** Applies [change] to the form's only provider. */
+		fun TlBuilderViewModel.updateTsp(change: (TspEditState) -> TspEditState) =
+			updateState { form -> form.copy(tsps = form.tsps.map(change)) }
+
+		val changes = mapOf<String, TlBuilderViewModel.() -> Unit>(
+			"list name" to { updateState { it.copy(name = "other") } },
+			"operator address" to {
+				updateState { it.copy(schemeOperatorAddress = testAddress.copy(street = "Other")) }
+			},
+			"registration" to { updateState { it.copy(registerAfterCompile = !it.registerAfterCompile) } },
+			"trade name" to { updateTsp { it.copy(tradeName = "Brand") } },
+			"information URL" to { updateTsp { it.copy(infoUrl = "https://tsp.omnisign.test") } },
+			"provider address" to { updateTsp { it.copy(address = testAddress.copy(street = "Other")) } },
+			"added provider" to { addTsp() },
+			"removed provider" to { removeTsp(0) },
+			"added service" to { addService(0) },
+			"removed service" to { removeService(0, 0) },
+		)
+
+		changes.filter { (_, change) -> formOf(refusedForm().apply(change)).error != null }.keys.shouldBeEmpty()
+	}
+
+	test("opening and closing a provider's card keeps why Compile & Save refused the form") {
+		val vm = refusedForm()
+
+		repeat(2) {
+			val wasOpen = formOf(vm).tsps.single().expanded
+			vm.updateState { form -> form.copy(tsps = form.tsps.map { it.copy(expanded = !it.expanded) }) }
+
+			formOf(vm).tsps.single().expanded shouldBe !wasOpen
+			formOf(vm).error shouldBe TlValidationError.TspInfoUrlRequired("TSP One")
+		}
+	}
+
 	test("compile with an incomplete provider address names the provider") {
 		val vm = TlBuilderViewModel(compilerPort, testDispatcher)
 		vm.open {}
