@@ -15,8 +15,9 @@ import kotlinx.serialization.Serializable
  * The settings that only describe the server's host and how it runs are left out:
  * [GlobalConfig.customPkcs11Libraries], [GlobalConfig.pkcs11ProbeTimeoutSeconds],
  * [GlobalConfig.trustedListRefreshIntervalHours] and [GlobalConfig.proxy]. [validation] names the
- * server's files without their directories (see [withServerFileNames]). The timestamp server is
- * replaced with [TimestampServerSummary] to strip credential material.
+ * server's files without their directories and shows the URLs of trusted lists without credentials
+ * (see [withServerFileNames]). The timestamp server is replaced with [TimestampServerSummary] to
+ * strip credential material.
  *
  * @property defaultHashAlgorithm Default hash algorithm for signing.
  * @property defaultEncryptionAlgorithm Default encryption algorithm override, or `null` for DSS inference.
@@ -26,7 +27,8 @@ import kotlinx.serialization.Serializable
  * @property timestampServer Sanitized TSA configuration, or `null` when not configured.
  * @property ocsp OCSP configuration.
  * @property crl CRL configuration.
- * @property validation Validation configuration, its files named without their directories.
+ * @property validation Validation configuration, its files named without their directories and its
+ *   URLs shown without credentials.
  */
 @Serializable
 data class GlobalConfigResponse(
@@ -63,7 +65,7 @@ fun GlobalConfig.toResponse() = GlobalConfigResponse(
  * `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds`,
  * `trustedListRefreshIntervalHours`, and `proxy` — are reconstructed with their domain defaults
  * since they only describe internal server state, and the files `validation` names are the server's,
- * without their directories. The resulting `GlobalConfig` is
+ * without their directories, as its URLs are without credentials. The resulting `GlobalConfig` is
  * suitable for read-only consumption (UI surface, [cz.pizavo.omnisign.domain.model.config.ResolvedConfig.resolve]
  * downstream of a remote fetch) but not for round-tripping back into a server save.
  */

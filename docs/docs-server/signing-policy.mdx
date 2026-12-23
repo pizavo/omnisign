@@ -225,8 +225,9 @@ profile per request.
 
 The web app's **Export**, `GET /api/v1/config/export`, hands this policy out as a ZIP that a desktop
 app can import. It leaves out what only describes the server: `customPkcs11Libraries`, every
-`customPolicyPath`, each `customTrustedLists` entry whose `source` is not an `http` or `https` URL or
-that names a `signingCertPath`, and each `trustedCertificates` entry given by `path`. Trusted lists
+`customPolicyPath`, each `customTrustedLists` entry whose `source` is not an `http` or `https` URL,
+whose `source` may hold [credentials](#credentials-in-a-url), or that names a `signingCertPath`, and
+each `trustedCertificates` entry given by `path`. Trusted lists
 of one name replace each other, so every list whose name such a list uses, global or in any profile,
 is left out too: the global settings and each profile then trust less than on the server, never
 more. A `policyType: CUSTOM_FILE` is kept
@@ -238,4 +239,32 @@ The web app's settings show the policy as well, which it reads from the other `/
 endpoints. Those leave out `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds` and
 `trustedListRefreshIntervalHours`, as well as the proxy that `server.yml` sets, and name every other
 file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`.
-The `source` of a trusted list that is downloaded is shown as it is.
+
+### Credentials in a URL
+
+A client is shown a URL of this policy without the parts that usually hold credentials: the one before
+an `@` in front of the host, and everything from the `?` or `#` on, as a query often carries an access
+key.
+`https://user:secret@tl.example.gov/tl.xml?token=abc` is shown as
+`https://...@tl.example.gov/tl.xml?...`, in the web app's settings, in the errors and warnings that
+name a TSA or a trusted list, and in the raw reports of a validation. The server itself uses the whole
+URL, and its own log may hold it.
+
+Where an `@` further on may end a password that holds a `/`, `?` or `#`, as in
+`https://user:12/34@tl.example.gov/tl.xml`, only `https://...` is shown. That also hides a harmless URL
+with an `@` inside a part of its path, as in `https://tl.example.gov/lists@2026/tl.xml`. An `@` directly
+after a `/`, as in `https://tl.example.gov/@lists/tl.xml`, hides nothing.
+
+A trusted list whose `source` is shown shortened is left out of the exported configuration, since
+without the missing part another list could be downloaded in its place. A TSA stays in the export with
+the shortened URL, so write the missing part into the URL in the app that imported it.
+
+Two kinds of secrets cannot always be told from the rest of the URL, so a client may be shown them:
+
+- one that is part of the path, as in `https://tl.example.gov/key-abc/tl.xml`
+- a password with a `/` in it that ends in a `/`, or that has a `?` or `#` after the `/`, of which the
+  part before that sign is shown
+
+Write each `/`, `?`, `#` and `@` in a user name or password as `%2F`, `%3F`, `%23` and `%40`, and both
+are always left out. The server refuses to send a request to an `http` or `https` URL with a user name
+in it, so give a TSA's login as `username` and `password`.

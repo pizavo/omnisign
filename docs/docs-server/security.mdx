@@ -19,7 +19,9 @@ tokens to any on-path observer.
 `development: true` is likewise refused on a non-loopback host: dev mode echoes internal exception
 details to clients. Keep it `false` everywhere except local debugging on `127.0.0.1`. With it off, an
 answer with a 5xx status says what failed but not why, with `details: null`; the server's log names the
-reason.
+reason. The warnings of [`GET /api/v1/certificates`](/server/api/list-certificates) are treated the same
+way: each names the token whose certificates could not be listed, and the log says why, once for each
+request.
 
 ## TLS & HSTS
 

@@ -9,13 +9,14 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 
 /**
  * Verifies that the configuration the server answers with names its files without the directories
- * that hold them, see [withServerFileNames].
+ * that hold them, and shows its URLs without the credentials they hold, see [withServerFileNames].
  */
 class ServerFileNamesTest : FunSpec({
 
@@ -74,6 +75,15 @@ class ServerFileNamesTest : FunSpec({
 		shownPolicy("\\\\files\\omnisign\\policy.xml") shouldBe "policy.xml"
 		shownPolicy("/etc/omnisign/policies/") shouldBe "policies"
 		shownPolicy("policy.xml") shouldBe "policy.xml"
+		shownPolicy("""\\?\C:\OmniSign\policy.xml""") shouldBe "policy.xml"
+		shownPolicy("/etc/omnisign/policy@2026#1.xml") shouldBe "policy@2026#1.xml"
+		shownPolicy("/etc/a:b@omnisign/policy.xml") shouldBe "policy.xml"
+		shownPolicy("/srv/C#/lists/policy.xml") shouldBe "policy.xml"
+		shownPolicy("/srv/a.b#1/lists/policy.xml") shouldBe "policy.xml"
+		shownPolicy("C#/lists/policy.xml") shouldBe "policy.xml"
+		shownPolicy("../C#1/policy.xml") shouldBe "policy.xml"
+		shownPolicy("conf.d/C#/policy.xml") shouldBe "policy.xml"
+		shownPolicy("policy.v2#1.xml") shouldBe "policy.v2#1.xml"
 		shownPolicy(null).shouldBeNull()
 	}
 
@@ -89,12 +99,42 @@ class ServerFileNamesTest : FunSpec({
 		).forEach { shownSource(it) shouldBe "list.xml" }
 	}
 
-	test("a trusted list that is downloaded keeps its URL") {
+	test("a trusted list that is downloaded keeps its URL when that holds no credentials and no query") {
 		listOf(
 			"https://tl.example.org/lists/list.xml",
-			"HTTP://tl.example.org/lists/list.xml?country=CZ",
+			"HTTP://tl.example.org:8080/lists/@2026/list.xml",
 			"ftp://tl.example.org/lists/list.xml",
 			"ldap://tl.example.org/cn=list,o=example",
 		).forEach { shownSource(it) shouldBe it }
+	}
+
+	test("a trusted list that is downloaded is shown without the credentials and the query of its URL") {
+		mapOf(
+			"https://user:secret@tl.example.org/lists/list.xml" to "https://...@tl.example.org/lists/list.xml",
+			"FTP://secret@tl.example.org/lists/list.xml" to "FTP://...@tl.example.org/lists/list.xml",
+			"https://tl.example.org/lists/list.xml?token=secret/1" to "https://tl.example.org/lists/list.xml?...",
+			" https://user:secret@tl.example.org/list.xml?token=secret" to " https://...@tl.example.org/list.xml?...",
+			"https:/user:secret@tl.example.org/list.xml" to "...",
+			"https:/tl.example.org/list.xml?token=secret/1" to "https:/tl.example.org/list.xml?...",
+		).forEach { (source, shown) -> withClue(source) { shownSource(source) shouldBe shown } }
+	}
+
+	test("a URL written where a path belongs shows none of its credentials") {
+		mapOf(
+			"tl.example.org/list.xml?token=se/cret" to "list.xml?...",
+			"tl.example.org/list.xml#AA/ZZ" to "list.xml#...",
+			"tl.example.org:8443/lists/list.xml#secret" to "list.xml#...",
+			"user:secret@tl.example.org/list.xml" to "list.xml",
+			"user:secret@tl.example.org" to "...",
+			"//user:secret@tl.example.org/" to "...",
+			"file:///srv/omnisign/list.xml?token=se/cret" to "list.xml?...",
+		).forEach { (source, shown) -> withClue(source) { shownSource(source) shouldBe shown } }
+		mapOf(
+			"https://user:secret@tl.example.org/policy.xml" to "policy.xml",
+			"https://user:secret@tl.example.org" to "...@tl.example.org",
+			"https://user:se/cret@tl.example.org" to "...",
+			"https://tl.example.org/policy.xml?token=se/cret" to "policy.xml?...",
+			"https://tl.example.org/policy.xml#se/cret" to "policy.xml#...",
+		).forEach { (path, shown) -> withClue(path) { shownPolicy(path) shouldBe shown } }
 	}
 })

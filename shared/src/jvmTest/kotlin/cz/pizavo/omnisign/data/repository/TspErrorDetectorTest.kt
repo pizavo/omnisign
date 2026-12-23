@@ -1,14 +1,18 @@
 package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.client.http.DataLoader
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.every
 import io.mockk.mockk
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
@@ -25,6 +29,7 @@ import org.bouncycastle.asn1.tsp.TimeStampResp
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 
 /**
@@ -220,6 +225,93 @@ class TspErrorDetectorTest : FunSpec({
 				LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, tsa, badAlg, "SHA512")
 		detector.userMessage(refusal(0), tsa, HashAlgorithm.SHA256) shouldBe
 				LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, tsa, badAlg)
+	}
+
+	test("each message names a server whose URL holds credentials without them, and still tells the failures apart") {
+		val url = "https://bob:secret@tsa.example.com/timestamp?key=secret"
+		val shown = "https://...@tsa.example.com/timestamp?..."
+		val unreachable = DSSExternalResourceException(
+			"Unable to process POST call for url [$url]. Reason : [Connect timed out]",
+			SocketTimeoutException("Connect timed out"),
+		)
+		val badAlg = "badAlg — unrecognized or unsupported algorithm"
+
+		detector.userMessage(unreachable, url) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, shown)
+		detector.userMessage(RuntimeException("malformed timestamp response: bad data"), url) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, shown)
+		detector.userMessage(RuntimeException("No timestamp token has been retrieved"), url) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, shown)
+		detector.userMessage(refusal(0), url) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_REJECTED, shown, badAlg)
+		detector.userMessage(refusal(0), url, HashAlgorithm.SHA256) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_SHA256_REJECTED, shown, badAlg)
+		detector.userMessage(refusal(0), url, HashAlgorithm.SHA512) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_HASH_REJECTED, shown, badAlg, "SHA512")
+	}
+
+	test("the details name the server without the credentials in its URL, in whatever case, and change nothing else") {
+		val url = "https://Bob:secret@tsa.example.com/timestamp?key=secret"
+		val failed = "Unable to process POST call for url"
+
+		detector.details(RuntimeException("$failed [$url]. Reason : [401]"), url) shouldBe
+			"$failed [https://...@tsa.example.com/timestamp?...]. Reason : [401]"
+		detector.details(RuntimeException("$failed [${url.lowercase()}]. Reason : [401]"), url) shouldBe
+			"$failed [https://...@tsa.example.com/timestamp?...]. Reason : [401]"
+		detector.details(RuntimeException("$failed [$tsa]. Reason : [401]"), tsa) shouldBe
+			"$failed [$tsa]. Reason : [401]"
+		detector.details(RuntimeException(), url).shouldBeNull()
+	}
+
+	test("the details end with the URL when it is unclear what in it is secret, as the reason may name its host") {
+		val url = "https://AAAA/ZZZZ==@tsa.example.com/timestamp"
+		val failed = "Unable to process POST call for url"
+
+		detector.details(RuntimeException("$failed [$url]. Reason : [AAAA: unknown host]"), url) shouldBe
+			"$failed [https://..."
+		detector.details(RuntimeException("The PIN is wrong"), url) shouldBe "The PIN is wrong"
+	}
+
+	test("a URL that is no URI fails as the timestamp server's error, and any other address does not") {
+		val url = " https://user:p^SECRET@tsa.example.com/timestamp "
+		val noUri = shouldThrow<IllegalArgumentException> { URI.create(url.trim()) }
+
+		detector.isTimestampRequestFailure(noUri, url) shouldBe true
+		detector.isTimestampRequestFailure(RuntimeException("wrapped", noUri), url) shouldBe true
+		detector.userMessage(noUri, url) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, " https://...@tsa.example.com/timestamp ")
+		detector.classify(noUri, url) shouldBe TimestampFailureKind.REJECTED
+		detector.details(noUri, url) shouldBe
+			"Illegal character in authority at index 14: https://...@tsa.example.com/timestamp"
+		detector.isTimestampRequestFailure(noUri, tsa) shouldBe false
+		detector.isTimestampRequestFailure(noUri, null) shouldBe false
+	}
+
+	test("no error DSS raises for a URL with credentials in it leaves one of them in the details") {
+		listOf(
+			"https://user:p^SECRET@127.0.0.1:1/tsr",
+			" https://user:p^SECRET@127.0.0.1:1/tsr ",
+			"https://user:SECRET@127.0.0.1:1/tsr",
+			"https://user:SECRET@127.0.0.1:1",
+			"https://127.0.0.1:1/tsr?key=SEC^RET",
+			"https://127.0.0.1:1/tsr?key=SECRET",
+			"http://127.0.0.1:1/SECRET==@tsa.example.com/tsr",
+			"http://127.0.0.1:1?SECRET@tsa.example.com",
+			"http://127.0.0.1:1/SEC^RET@tsa.example.com",
+		).forEach { url ->
+			withClue(url) {
+				val error = shouldThrow<Exception> {
+					OnlineTSPSource(url).apply { setDataLoader(CommonsDataLoader()) }
+						.getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32))
+				}
+
+				detector.isTimestampRequestFailure(error, url) shouldBe true
+				val details = detector.details(error, url).shouldNotBeNull()
+				details shouldNotContain "SEC"
+				details shouldNotContain "user:"
+				if ("@tsa" in url) details shouldNotContain "127.0.0.1"
+			}
+		}
 	}
 
 	test("userMessage with no PKIFailureInfo gives generic message") {

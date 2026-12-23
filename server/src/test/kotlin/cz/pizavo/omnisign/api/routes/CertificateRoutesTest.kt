@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
@@ -44,7 +45,7 @@ class CertificateRoutesTest : FunSpec({
 	val warning = TokenDiscoveryWarning(
 		tokenId = "pkcs11-reader",
 		tokenName = "Reader",
-		message = LocalizableText.Literal("The token could not be read."),
+		message = LocalizableText.of(MessageKey.SIGNING_LOAD_CERTS_FROM_TOKEN_FAILED, "Reader"),
 	)
 	val locked = LockedTokenInfo(tokenId = "pkcs11-card", tokenName = "Card", tokenTypeName = "PKCS#11")
 

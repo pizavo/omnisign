@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
+import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
@@ -32,16 +33,19 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
+import java.net.URI
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -1137,6 +1141,76 @@ class DssSigningRepositoryTest : FunSpec({
 			).shouldBeLeft().shouldBeInstanceOf<SigningError.SigningFailed>()
 
 			error.details shouldBe "No timestamp token has been retrieved"
+		}
+	}
+
+	/** How signing fails when it is stopped by [exception] while the timestamp server is configured at [url]. */
+	suspend fun TestScope.failureOf(exception: Exception, url: String): SigningError {
+		val cache = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
+		val card = TokenInfo(
+			id = "pkcs11-TSAURL", name = "Card", type = TokenType.PKCS11,
+			path = "/lib/opensc.so", requiresPin = true, pkcs11SlotId = 1L,
+		)
+		val failing = mockk<eu.europa.esig.dss.token.DSSPrivateKeyEntry> { every { certificate } throws exception }
+		val cachedToken = mockk<eu.europa.esig.dss.token.AbstractSignatureTokenConnection>(relaxed = true)
+		cache.put(card.id, Pkcs11SessionCache.CachedSession(cachedToken, listOf(failing)))
+		coEvery { configRepository.getCurrentConfig() } returns
+			AppConfig(global = defaultConfig().global.copy(timestampServer = TimestampServerConfig(url = url)))
+		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
+		coEvery { tokenService.probeTokenPresent(card) } returns true
+
+		return repositoryWith(cache).signDocument(
+			SigningParameters(
+				inputBytes = tmpFile("tsa-url.pdf").readBytes(),
+				inputName = "tsa-url.pdf",
+				certificateAlias = "User-7@pkcs11-TSAURL",
+				addTimestamp = false,
+			)
+		).shouldBeLeft().shouldBeInstanceOf<SigningError>()
+	}
+
+	test("a failed timestamp request is reported without the credentials in the timestamp server's URL") {
+		runTest {
+			val url = "https://bob:secret@tsa.example.com/tsr?key=secret"
+			val error = failureOf(
+				IllegalStateException("Unable to process POST call for url [$url]. Reason : [HTTP 401]"),
+				url,
+			).shouldBeInstanceOf<SigningError.TimestampError>()
+
+			error.message shouldContain "https://...@tsa.example.com/tsr?..."
+			error.message shouldNotContain "secret"
+			error.details shouldBe
+				"Unable to process POST call for url [https://...@tsa.example.com/tsr?...]. Reason : [HTTP 401]"
+		}
+	}
+
+	test("a timestamp server's URL that is no URI is reported as its error, without the credentials in it") {
+		runTest {
+			val url = "https://user:p^SECRET@example.org"
+			val error = failureOf(shouldThrow<IllegalArgumentException> { URI.create(url) }, url)
+				.shouldBeInstanceOf<SigningError.TimestampError>()
+
+			error.message shouldBe "Timestamp server (https://...@example.org) failed to produce a timestamp token"
+			error.details shouldBe "Illegal character in authority at index 14: https://...@example.org"
+		}
+	}
+
+	test("whatever stops a signature, its details name the timestamp server without the credentials in its URL") {
+		runTest {
+			val url = "https://bob:secret@tsa.example.com/tsr"
+			listOf(
+				ProtectedDocumentException("Failed at $url"),
+				SignatureRestrictionException("Failed at $url"),
+				IllegalStateException("Failed at $url", IllegalStateException("There is not enough space")),
+				IllegalStateException("Failed at $url"),
+			).map { failureOf(it, url) }.also { errors ->
+				errors.map { it::class } shouldBe listOf(
+					SigningError.EncryptedDocument::class,
+					SigningError.LockedDocument::class,
+					SigningError.SigningFailed::class,
+					SigningError.SigningFailed::class,
+				)
+			}.forEach { it.details shouldBe "Failed at https://...@tsa.example.com/tsr" }
 		}
 	}
 

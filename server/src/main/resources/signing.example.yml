@@ -114,7 +114,8 @@ global:
     # allowExpiredCertificate: false
     # Extra ETSI TS 119612 trusted lists, by reference (not embedded certificates).
     # `source` is an https:// URL or a file:// path; signingCertPath (optional) verifies the
-    # trusted list's own XML signature.
+    # trusted list's own XML signature. Clients are shown a URL without its user name, password and
+    # query, but with its whole path, so never write a secret into the path.
     # customTrustedLists:
     #   - name: "national-tl"
     #     source: "https://tl.example.gov/tl.xml"

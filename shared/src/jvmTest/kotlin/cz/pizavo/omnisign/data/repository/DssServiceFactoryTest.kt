@@ -655,6 +655,35 @@ class DssServiceFactoryTest : FunSpec({
 		)
 	}
 
+	test("collectTlWarnings names a list by its host, or by its URL without the credentials when none can be read") {
+		val twoAts = "https://user:se@cret@tl.omnisign.test/tl.xml"
+		val space = "https://tl.omnisign.test/a list.xml?token=secret"
+		val slash = "https://AAAA/ZZZZ==@tl.omnisign.test/tl.xml"
+		val summary = summaryOf(
+			lotls = emptyList(),
+			others = listOf(
+				trustedList(twoAts, downloaded = false),
+				trustedList(slash, downloaded = false),
+				trustedList(space, read = false),
+			),
+		)
+
+		DssServiceFactory.collectTlWarnings(summary, rejecting()) shouldBe listOf(
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
+				"2 trusted lists",
+				"tl.omnisign.test, https://...",
+			),
+			LocalizableText.of(
+				MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE,
+				"1 trusted list",
+				"https://tl.omnisign.test/a list.xml?...",
+			),
+		)
+		DssServiceFactory.undownloadedListHosts(summary, rejecting()) shouldBe
+			listOf("tl.omnisign.test", "https://...")
+	}
+
 	test("collectTlWarnings tells the lists that could not be downloaded from those whose signature could not be verified") {
 		val summary = summaryOf(
 			lotls = emptyList(),

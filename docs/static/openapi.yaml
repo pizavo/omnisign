@@ -620,7 +620,8 @@ paths:
         those of the file keystore when `operations.signingKeystorePath` is configured, since the
         server then signs from it alone, and otherwise those token discovery finds, with per-token
         warnings and locked-token entries. Requires **SIGN** because it reveals installed signing
-        material.
+        material. A warning says which token failed; the reason is in the server's log and, in
+        development mode alone, in the answer.
       operationId: listCertificates
       security:
         - bearerAuth: []
@@ -806,10 +807,11 @@ paths:
         attachment in the layout of the desktop Backup export, which a desktop app can import.
         Contains no secrets, and none of the server's internals: the PKCS#11 libraries, the proxy
         of the server's online requests, the validation policy file, the trusted lists read from a
-        file or verified against a certificate in one (with every list of the same name, in any
-        profile or globally), and the paths of trusted certificates are left out; a custom
-        validation policy keeps its type without its file. The certificates themselves are in the
-        archive.
+        file, verified against a certificate in one, or downloaded from a URL that the other
+        `/api/v1/config` endpoints show shortened (with every list of the same name, in any profile
+        or globally), and the paths of trusted certificates are left out; a custom validation policy
+        keeps its type without its file. A timestamp server's URL is shortened as
+        `TimestampServerSummary.url` is. The certificates themselves are in the archive.
       operationId: exportConfig
       security:
         - bearerAuth: []
@@ -1748,6 +1750,7 @@ components:
           description: >
             Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`. A
             requested format DSS could not produce is missing, while the rest of the report stands.
+            The reports name the server's custom trusted lists as `CustomTrustedListConfig.source` does.
           additionalProperties:
             type: string
           propertyNames:
@@ -2217,6 +2220,9 @@ components:
           $ref: '#/components/schemas/LocalizableText'
         details:
           type: [string, 'null']
+          description: >-
+            Why the token failed, in development mode alone. Otherwise `null`: the server's log gives
+            the reason.
 
     LockedTokenInfo:
       type: object
@@ -2402,6 +2408,10 @@ components:
       properties:
         url:
           type: string
+          description: >
+            URL of the server, with `...` in place of its user information and its query, or in place
+            of all that follows the scheme when an `@` after the host may end user information.
+          example: https://...@tsa.example.org/tsr?...
         username:
           type: [string, 'null']
         hasCredentials:
@@ -2478,7 +2488,10 @@ components:
           type: string
         source:
           type: string
-          description: URL the list is downloaded from, or the file name of a list the server reads from a file.
+          description: >
+            URL the list is downloaded from, shortened as `TimestampServerSummary.url` is because it may
+            hold credentials, or the file name of a list the server reads from a file.
+          example: https://...@tl.example.org/list.xml?...
         signingCertPath:
           type: [string, 'null']
           description: File name of the certificate the list's signature is verified against.

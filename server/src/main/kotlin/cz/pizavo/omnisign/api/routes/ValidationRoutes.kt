@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.api.requireNoQueryProfile
 import cz.pizavo.omnisign.api.requireOperation
+import cz.pizavo.omnisign.api.withShownTrustedListSources
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.domain.model.config.OperationConfig
@@ -62,7 +63,8 @@ import org.koin.ktor.ext.inject
  * The file is read and validated through the [DocumentOperationLimiter], off the engine's call
  * threads.
  *
- * On success the response is a JSON validation report.
+ * On success the response is a JSON validation report, whose raw reports show the addresses of the
+ * configured trusted lists without credentials ([withShownTrustedListSources]).
  */
 fun Route.validationRoutes() {
 	val validateUseCase by inject<ValidateDocumentUseCase>()
@@ -136,7 +138,7 @@ fun Route.validationRoutes() {
 					throw OperationException(error)
 				},
 				ifRight = { report ->
-					call.respond(report)
+					call.respond(report.withShownTrustedListSources(resolvedConfig))
 				},
 			)
 		} finally {

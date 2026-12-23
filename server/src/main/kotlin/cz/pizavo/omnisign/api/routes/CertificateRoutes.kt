@@ -2,18 +2,23 @@ package cz.pizavo.omnisign.api.routes
 
 import arrow.core.getOrElse
 import cz.pizavo.omnisign.api.exception.OperationException
+import cz.pizavo.omnisign.api.logLine
 import cz.pizavo.omnisign.api.requireOperation
+import cz.pizavo.omnisign.api.shownToClients
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.usecase.ListCertificatesUseCase
 import cz.pizavo.omnisign.domain.usecase.ListKeystoreCertificatesUseCase
+import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.koin.ktor.ext.inject
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * Mount certificate discovery routes under `/api/v1/certificates`.
@@ -23,6 +28,9 @@ import org.koin.ktor.ext.inject
  * certificates filtered by
  * [OperationsConfig.certificateAliases][cz.pizavo.omnisign.config.OperationsConfig.certificateAliases]
  * (when set), plus any per-token warnings and locked-token entries from the discovery process.
+ *
+ * Why a token failed is logged at WARN level, once for each warning of an answer ([logLine]), and sent
+ * only in [development][cz.pizavo.omnisign.config.ServerConfig.development] mode ([shownToClients]).
  *
  * The certificates come from the one source that `POST /api/v1/sign` signs with:
  * - **File keystore** — when
@@ -71,6 +79,7 @@ fun Route.certificateRoutes() {
 		} else {
 			listed
 		}
-		call.respond(response)
+		response.tokenWarnings.forEach { warning -> logger.warn { warning.logLine() } }
+		call.respond(response.shownToClients(serverConfig.development))
 	}
 }

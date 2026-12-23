@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
@@ -32,6 +33,7 @@ import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.diagnostic.jaxb.*
 import eu.europa.esig.dss.enumerations.*
 import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
+import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -53,6 +55,7 @@ import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.PDDocument
 import java.io.File
+import java.net.URI
 import java.util.*
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
@@ -472,6 +475,60 @@ class DssArchivingRepositoryTest : FunSpec({
 		shouldThrow<CancellationException> {
 			cancellableRepository(configRepository, cancelledTrustStore()).getDocumentTimestampInfo(pdf, resolved(null))
 		}
+	}
+
+	/** How an extension fails when it is stopped by [exception] while the timestamp server is configured at [url]. */
+	suspend fun failureOf(exception: Exception, url: String): ArchivingError {
+		val factory = mockk<DssServiceFactory>(relaxed = true) { every { buildPdfObjectFactory() } throws exception }
+		val pdf = createPlainPdf("tsa-url.pdf")
+		return cancellableRepository(configRepository, factory = factory).extendDocument(
+			ArchivingParameters(
+				inputBytes = pdf.readBytes(),
+				inputName = pdf.name,
+				targetLevel = SignatureLevel.PADES_BASELINE_T,
+				resolvedConfig = resolved(null).copy(timestampServer = TimestampServerConfig(url = url)),
+			)
+		).shouldBeLeft().shouldBeInstanceOf<ArchivingError>()
+	}
+
+	test("a failed timestamp request is reported without the credentials in the timestamp server's URL") {
+		val url = "https://bob:secret@tsa.example.com/tsr?key=secret"
+		val error = failureOf(
+			IllegalStateException("Unable to process POST call for url [$url]. Reason : [HTTP 401]"),
+			url,
+		).shouldBeInstanceOf<ArchivingError.TimestampFailed>()
+
+		error.message shouldBe
+			"Timestamp server (https://...@tsa.example.com/tsr?...) failed to produce a timestamp token"
+		error.details shouldBe
+			"Unable to process POST call for url [https://...@tsa.example.com/tsr?...]. Reason : [HTTP 401]"
+	}
+
+	test("a timestamp server's URL that is no URI is reported as its error, without the credentials in it") {
+		val url = "https://user:p^SECRET@example.org"
+		val error = failureOf(shouldThrow<IllegalArgumentException> { URI.create(url) }, url)
+			.shouldBeInstanceOf<ArchivingError.TimestampFailed>()
+
+		error.message shouldBe "Timestamp server (https://...@example.org) failed to produce a timestamp token"
+		error.details shouldBe "Illegal character in authority at index 14: https://...@example.org"
+		error.kind shouldBe TimestampFailureKind.REJECTED
+	}
+
+	test("whatever stops an extension, its details name the timestamp server without the credentials in its URL") {
+		val url = "https://bob:secret@tsa.example.com/tsr"
+		listOf(
+			ProtectedDocumentException("Failed at $url"),
+			IllegalStateException("Failed at $url", IllegalStateException("There is not enough space")),
+			IllegalStateException("Failed at $url", IllegalStateException("No CRL")),
+			IllegalStateException("Failed at $url"),
+		).map { failureOf(it, url) }.also { errors ->
+			errors.map { it::class } shouldBe listOf(
+				ArchivingError.EncryptedDocument::class,
+				ArchivingError.ExtensionFailed::class,
+				ArchivingError.RevocationInfoError::class,
+				ArchivingError.ExtensionFailed::class,
+			)
+		}.forEach { it.details shouldBe "Failed at https://...@tsa.example.com/tsr" }
 	}
 
 	test("every operation returns a JVM error as its own failure, whose details name the error") {

@@ -292,22 +292,23 @@ class DssSigningRepository(
 		} catch (e: Exception) {
 			currentCoroutineContext().ensureActive()
 			val url = tsaUrl
+			val details = tspErrorDetector.details(e, url)
 			if (url != null &&
 				(tspErrorDetector.isTspException(e) || tspErrorDetector.isTimestampRequestFailure(e, url))
 			) {
 				SigningError.TimestampError(
 					text = tspErrorDetector.userMessage(e, url, tsaHashAlgorithm),
-					details = e.message,
+					details = details,
 					cause = e,
 				).left()
 			} else if (documentInputErrorDetector.isEncrypted(e)) {
-				SigningError.pdfEncrypted(details = e.message, cause = e).left()
+				SigningError.pdfEncrypted(details = details, cause = e).left()
 			} else if (documentInputErrorDetector.isLocked(e)) {
-				SigningError.pdfLocked(details = e.message, cause = e).left()
+				SigningError.pdfLocked(details = details, cause = e).left()
 			} else if (signatureSpaceErrorDetector.isSignatureTooLarge(e)) {
-				SigningError.signatureTooLarge(details = e.message, cause = e).left()
+				SigningError.signatureTooLarge(details = details, cause = e).left()
 			} else {
-				SigningError.signingFailed(details = e.message, cause = e).left()
+				SigningError.signingFailed(details = details, cause = e).left()
 			}
 		} catch (e: Error) {
 			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
