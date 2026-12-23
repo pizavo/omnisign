@@ -10,6 +10,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.Button
 import cz.pizavo.omnisign.lumo.components.ButtonVariant
@@ -29,6 +31,9 @@ import org.jetbrains.compose.resources.stringResource
  * The password field receives focus automatically when the dialog opens, and pressing
  * Enter / Done on the keyboard confirms the dialog when the field is non-empty.
  *
+ * The text field needs the typed text as it is, so it is kept bare in this composable alone, for as long
+ * as the dialog is shown, and leaves it wrapped in [Sensitive].
+ *
  * @param title Dialog title text.
  * @param prompt Descriptive message explaining what the password is for.
  * @param onConfirm Called with the entered password when the user clicks Confirm or presses Enter.
@@ -38,7 +43,7 @@ import org.jetbrains.compose.resources.stringResource
 fun PasswordDialog(
 	title: String,
 	prompt: String,
-	onConfirm: (String) -> Unit,
+	onConfirm: (Sensitive<String>) -> Unit,
 	onCancel: () -> Unit,
 ) {
 	var password by remember { mutableStateOf("") }
@@ -74,7 +79,7 @@ fun PasswordDialog(
 				label = { Text(stringResource(Res.string.label_password)) },
 				keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
 				keyboardActions = KeyboardActions(
-					onDone = { if (password.isNotEmpty()) onConfirm(password) },
+					onDone = { if (password.isNotEmpty()) onConfirm(password.sensitive()) },
 				),
 				modifier = Modifier
 					.fillMaxWidth()
@@ -96,7 +101,7 @@ fun PasswordDialog(
 					text = stringResource(Res.string.action_confirm),
 					variant = ButtonVariant.Primary,
 					enabled = password.isNotEmpty(),
-					onClick = { onConfirm(password) },
+					onClick = { onConfirm(password.sensitive()) },
 				)
 			}
 		}

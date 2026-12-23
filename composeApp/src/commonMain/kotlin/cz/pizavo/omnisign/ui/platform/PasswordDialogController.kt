@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.domain.model.value.Sensitive
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -11,7 +12,7 @@ import kotlinx.coroutines.flow.StateFlow
  *
  * The JVM implementation (`ComposePasswordCallback`)
  * bridges this to the blocking [cz.pizavo.omnisign.platform.PasswordCallback] interface
- * expected by the DSS layer.
+ * expected by the DSS layer, and hands the answer on wrapped, as the dialog gave it.
  */
 interface PasswordDialogController {
 
@@ -31,6 +32,6 @@ interface PasswordDialogController {
 	 * @param request The request the answer was given for.
 	 * @param password The password entered by the user, or `null` to signal cancellation.
 	 */
-	fun complete(request: PasswordDialogRequest, password: String?)
+	fun complete(request: PasswordDialogRequest, password: Sensitive<String>?)
 }
 

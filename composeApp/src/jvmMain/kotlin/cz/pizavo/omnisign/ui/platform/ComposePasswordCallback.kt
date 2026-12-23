@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.ui.platform
 
 import cz.pizavo.omnisign.domain.model.value.Sensitive
-import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +37,7 @@ class ComposePasswordCallback : PasswordCallback, PasswordDialogController {
 	 * The prompt shown and the answer its caller waits for, or `null` while no prompt is shown.
 	 */
 	@Volatile
-	private var pending: Pair<PasswordDialogRequest, CompletableDeferred<String?>>? = null
+	private var pending: Pair<PasswordDialogRequest, CompletableDeferred<Sensitive<String>?>>? = null
 
 	/**
 	 * Request a password from the user via a Compose dialog.
@@ -53,11 +52,11 @@ class ComposePasswordCallback : PasswordCallback, PasswordDialogController {
 	override fun requestPassword(prompt: String, title: String): Sensitive<String>? = runBlocking {
 		prompts.withLock {
 			val shown = PasswordDialogRequest(prompt = prompt, title = title)
-			val answer = CompletableDeferred<String?>()
+			val answer = CompletableDeferred<Sensitive<String>?>()
 			pending = shown to answer
 			_request.value = shown
 			try {
-				answer.await()?.sensitive()
+				answer.await()
 			} finally {
 				pending = null
 				_request.value = null
@@ -72,7 +71,7 @@ class ComposePasswordCallback : PasswordCallback, PasswordDialogController {
 	 * @param request The prompt the answer was given for.
 	 * @param password The password entered by the user, or `null` to signal cancellation.
 	 */
-	override fun complete(request: PasswordDialogRequest, password: String?) {
+	override fun complete(request: PasswordDialogRequest, password: Sensitive<String>?) {
 		val (shown, answer) = pending ?: return
 		if (shown === request) answer.complete(password)
 	}

@@ -406,6 +406,37 @@ class SettingsDialogTest : FunSpec({
 		)
 	}
 
+	test("what is typed into the timestamp server's password field becomes the password edited, exactly as typed") {
+		val password = getString(Res.string.label_password)
+		var edited = GlobalConfigEditState(timestampEnabled = true)
+
+		runComposeUiTest {
+			setContent {
+				CompositionLocalProvider(LocalUriHandler provides uriHandler) {
+					LumoTheme {
+						var state by remember { mutableStateOf(edited) }
+						SettingsDialog(
+							state = state,
+							hasChanges = false,
+							onFieldChange = { transform ->
+								state = transform(state)
+								edited = state
+							},
+							onSave = {},
+							onDismiss = {},
+							initialCategory = SettingsCategory.TimestampServer,
+						)
+					}
+				}
+			}
+			waitForIdle()
+			onNode(hasSetTextAction() and hasText(password)).performScrollTo().performTextInput(" Řeřicha € ")
+			waitForIdle()
+		}
+
+		edited.timestampPassword shouldBe Sensitive(" Řeřicha € ")
+	}
+
 	test("the proxy password field says whether the stored password is kept or belongs to another proxy") {
 		val kept = getString(Res.string.hint_password_stored)
 		val other = getString(Res.string.hint_password_stored_for_other_server)
