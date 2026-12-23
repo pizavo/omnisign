@@ -91,7 +91,9 @@ password to save the other settings, or start a provider and restart OmniSign. O
 it, the field is cleared and shows the stored-password indicator. Renaming the user, or changing
 the URL's path, keeps using the stored password. A URL that points at another server does not,
 so that the password stored for one server is not sent to another: the field then says that the
-stored password is for another server, so enter the password for the new one.
+stored password is for another server, so enter the password for the new one. When a configuration
+you imported names the password of another server, the field shows no stored password, and OmniSign
+logs a warning and sends the request without a login; enter the password for this server.
 
 On Linux, a Secret Service provider set to ask before it hands a password to an application, as
 KeePassXC can be, shows its prompt each time OmniSign reads or removes a stored password, even

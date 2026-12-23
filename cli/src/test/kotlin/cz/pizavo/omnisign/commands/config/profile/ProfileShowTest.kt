@@ -35,7 +35,8 @@ import org.koin.dsl.module
  * Two properties matter beyond "it prints something". An unset field must read as inheriting from
  * the global configuration rather than as an absent or empty value, because the two mean very
  * different things at signing time. And a stored TSA password must be reported as living in the
- * keychain without the command ever reaching for the secret itself.
+ * keychain without the command ever reaching for the secret itself, unless it belongs to another server
+ * than the profile's, which is never sent it.
  *
  * When there is no profile to show, the command says why on stderr and exits with status 1. When the
  * configuration file cannot be read, the reason it gives is that error, which names the file, whether
@@ -168,6 +169,22 @@ class ProfileShowTest : FunSpec({
 		output shouldContain "URL              : https://tsa.example.com"
 		output shouldContain "Auth             : password stored in keychain"
 		output shouldContain "Timeout          : 5000 ms"
+	}
+
+	test("says that no password is sent for a profile that names the one of another server, or none") {
+		val tsa = TimestampServerConfig(
+			url = "https://tsa.example.com",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://other.example.com",
+		)
+
+		val foreign = show(ProfileConfig(name = "imported", timestampServer = tsa))
+		val none = show(ProfileConfig(name = "plain", timestampServer = tsa.copy(credentialKey = null)))
+
+		foreign shouldContain
+			"Auth             : none (the stored password the profile names belongs to another server)"
+		foreign shouldNotContain "other.example.com"
+		none.lines() shouldContain "  Auth             : none"
 	}
 
 	test("prints the hash algorithm the profile's timestamp server is set to") {

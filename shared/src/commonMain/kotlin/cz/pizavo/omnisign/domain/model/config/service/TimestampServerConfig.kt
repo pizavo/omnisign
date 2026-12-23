@@ -29,8 +29,8 @@ import kotlinx.serialization.Transient
  * @property credentialKey Stable lookup key, the account under [CREDENTIAL_SERVICE], of the OS
  *   keychain entry that holds the HTTP Basic password. A password stored now is keyed by the
  *   server's URL and the [username] together ([credentialKeyFor]); earlier versions keyed it by the
- *   username alone, until the desktop app or the CLI moves it at startup. `null` means no
- *   authentication is required.
+ *   username alone, until the desktop app or the CLI moves it at startup. A key that names another
+ *   server is ignored (see [ownCredentialKey]). `null` means no authentication is required.
  * @property timeout HTTP request timeout in milliseconds.
  * @property hashAlgorithm The hash algorithm of the message imprint a request sends: the digest
  *   of the signature value or document the server timestamps, which its token carries for good.
@@ -49,11 +49,30 @@ data class TimestampServerConfig(
     @Transient val runtimePassword: Sensitive<String>? = null
 ) {
     /**
-     * The [credentialKey] a configuration saved with [newUrl] and no new password keeps: this one,
-     * while [newUrl] points at the same server as [url] ([sameServer]), otherwise `null`, so that a
-     * password stored for one server is never sent to another.
+     * The [credentialKey] when the password stored under it may be sent to [url]: the key names the
+     * server at [url] ([sameServer]), or it is of the old form that names none ([isUsernameAlone]);
+     * otherwise `null`. A stored password is looked up by this key only: a configuration that was
+     * imported or edited by hand can name another URL together with the key of the real server's
+     * password, and that password must not go there.
+     *
+     * Only the server has to match. The path of the URL and the username may have changed since the
+     * password was stored, as a save that changes only these keeps the key ([credentialKeyKeptFor]).
+     *
+     * A username and a URL can both hold an `@`, so it can be unclear where the URL starts in a key.
+     * Every reading ([urlsReadFrom]) then has to name this server, so that no key made for another
+     * server is ever taken for one of this server's. A key that holds a [KEY_TERMINATOR] belongs to no
+     * server, as the keychain may look it up by the part before.
      */
-    fun credentialKeyKeptFor(newUrl: String): String? = credentialKey?.takeIf { sameServer(newUrl, url) }
+    fun ownCredentialKey(): String? = credentialKey?.takeIf { key ->
+        isUsernameAlone(key) || KEY_TERMINATOR !in key && urlsReadFrom(key).all { sameServer(it, url) }
+    }
+
+    /**
+     * The [credentialKey] a configuration saved with [newUrl] and no new password keeps: this server's own
+     * ([ownCredentialKey]), while [newUrl] points at the same server as [url] ([sameServer]), otherwise
+     * `null`, so that a password stored for one server is never sent to another.
+     */
+    fun credentialKeyKeptFor(newUrl: String): String? = ownCredentialKey()?.takeIf { sameServer(newUrl, url) }
 
     /**
      * Whether this server receives its password in clear text, as [sendsPasswordInClear] decides
@@ -96,6 +115,36 @@ data class TimestampServerConfig(
          * keep separate passwords, so saving one never replaces the other's.
          */
         fun credentialKeyFor(url: String, username: String): String = "$username@$url"
+
+        /**
+         * Whether the credential key [key] is one of an earlier version, the username alone, and so does
+         * not tell which server its password was stored for. Any key that holds the `://` of a URL names
+         * a server, whatever stands before it and whatever the username is, so that a key made for one
+         * server cannot pass for an old one. Neither can one that holds a [KEY_TERMINATOR].
+         */
+        fun isUsernameAlone(key: String): Boolean = SCHEME_SEPARATOR !in key && KEY_TERMINATOR !in key
+
+        /**
+         * Every URL that the credential key [key] can be read to name. [credentialKeyFor] puts the URL
+         * right after an `@`, so each part of [key] between two of them that holds a `://` may start it,
+         * the first one too, for a key written by hand without a username.
+         */
+        private fun urlsReadFrom(key: String): List<String> {
+            val parts = key.split('@')
+            return parts.indices
+                .filter { SCHEME_SEPARATOR in parts[it] }
+                .map { parts.drop(it).joinToString("@") }
+        }
+
+        /** What stands between the scheme and the host in the URL of every server. */
+        private const val SCHEME_SEPARATOR = "://"
+
+        /**
+         * The character that ends a text for the credential store of Windows, which takes the name of an
+         * entry as a C string: a key that holds one would be looked up there by the part before it, so
+         * `alice`, a NUL and `@` with a URL would find the password an earlier version stored for `alice`.
+         */
+        private const val KEY_TERMINATOR = '\u0000'
 
         /**
          * Whether the URLs [first] and [second] point at the same server: they are equal, or

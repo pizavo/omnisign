@@ -14,7 +14,8 @@ import kotlinx.serialization.Serializable
  *
  * @property url TSA endpoint URL (RFC 3161).
  * @property username HTTP Basic auth username; not considered secret.
- * @property hasCredentials `true` when a credential key or runtime password is present.
+ * @property hasCredentials `true` when a credential key that belongs to the server
+ *   ([TimestampServerConfig.ownCredentialKey]) or a runtime password is present.
  * @property timeout HTTP request timeout in milliseconds.
  * @property hashAlgorithm The hash algorithm timestamp requests digest with; SHA-512 when a server
  *   that predates the setting leaves it out.
@@ -34,7 +35,7 @@ data class TimestampServerSummary(
 fun TimestampServerConfig.toSummary() = TimestampServerSummary(
 	url = url,
 	username = username,
-	hasCredentials = credentialKey != null || runtimePassword != null,
+	hasCredentials = ownCredentialKey() != null || runtimePassword != null,
 	timeout = timeout,
 	hashAlgorithm = hashAlgorithm,
 )

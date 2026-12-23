@@ -969,6 +969,38 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a load says no TSA password is stored for a server that names another's, and a save drops its key") {
+        runTest(testDispatcher) {
+            val tsa = TimestampServerConfig(
+                url = "https://tsa.example.com",
+                username = "admin",
+                credentialKey = "admin@https://other.example.com",
+            )
+            val config = AppConfig(global = baseGlobal.copy(timestampServer = tsa))
+            coEvery { configRepository.loadConfig() } returns config.right()
+            coEvery { configRepository.getCurrentConfig() } returns config
+            val saved = slot<AppConfig>()
+            coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
+            every { credentialStore.getPassword(any(), any()) } returns Sensitive("stored-secret")
+
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, credentialStore = credentialStore, ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.hasStoredPassword shouldBe false
+            vm.state.value.keepsStoredPassword shouldBe false
+            verify(exactly = 0) { credentialStore.getPassword(any(), any()) }
+
+            vm.updateState { it.copy(timestampTimeout = "9000") }
+            vm.save()
+            advanceUntilIdle()
+
+            saved.captured.global.timestampServer shouldBe tsa.copy(credentialKey = null, timeout = 9000)
+        }
+    }
+
     test("save refuses a TSA password entered without a username, storing and saving nothing") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
