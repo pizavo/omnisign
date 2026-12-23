@@ -181,6 +181,31 @@ profiles:
 		config.profiles.keys shouldContainExactlyInAnyOrder setOf("fast")
 	}
 
+	test("load reads a policy and profile files that start with a byte order mark, in JSON and in YAML") {
+		val mark = Char(0xFEFF)
+		val dir = newDir()
+		dir.put("p/a.json", """$mark{ "name": "from-json", "hashAlgorithm": "SHA384" }""")
+		dir.put("p/b.yml", "${mark}name: from-yaml\nhashAlgorithm: SHA512\n")
+		val policies = listOf(
+			dir.put(
+				"signing.json",
+				"""$mark{ "global": { "ocsp": { "timeout": 60000 } }, """ +
+					""""profiles": { "files": ["p/a.json", "p/b.yml"] } }""",
+			),
+			dir.put(
+				"signing.yml",
+				"${mark}global:\n  ocsp:\n    timeout: 60000\nprofiles:\n  files: [p/a.json, p/b.yml]\n",
+			),
+		)
+		for (file in policies) {
+			val config = loader.load(file.absolutePath)
+
+			config.global.ocsp.timeout shouldBe 60000
+			config.profiles.mapValues { it.value.hashAlgorithm } shouldBe
+				mapOf("from-json" to HashAlgorithm.SHA384, "from-yaml" to HashAlgorithm.SHA512)
+		}
+	}
+
 	test("load expands an environment variable in a scalar value") {
 		val ref = "\${OMNISIGN_OCSP_TIMEOUT}"
 		val envLoader = SigningConfigLoader { if (it == "OMNISIGN_OCSP_TIMEOUT") "60000" else null }

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.config
 
 import com.fasterxml.jackson.annotation.JsonProperty
+import cz.pizavo.omnisign.data.repository.readConfigText
 import cz.pizavo.omnisign.data.serializer.SensitiveJacksonSerializer
 import cz.pizavo.omnisign.data.serializer.configYamlMapperBuilder
 import cz.pizavo.omnisign.data.serializer.refuseYamlAliases
@@ -43,7 +44,8 @@ private abstract class TimestampServerConfigMixin {
  *
  * **Format.** YAML is primary; a file whose name ends in `.json` is parsed as JSON. Both
  * share the same strict mapper, so a provider can build its own abstraction around the JSON
- * representation.
+ * representation. A byte order mark at the start of a file is dropped, as the JSON parser refuses
+ * one.
  *
  * **Environment substitution.** The document is parsed to a tree first, then every `${NAME}`
  * placeholder inside a string *value* is expanded from the environment via [substituteTreeValues]
@@ -145,7 +147,7 @@ class SigningConfigLoader(private val env: (String) -> String? = placeholderReso
 	 */
 	private fun <T> parse(file: File, type: Class<T>, source: String, emptyMessage: () -> String): T {
 		val mapper = mapperFor(file)
-		val text = file.readText(Charsets.UTF_8)
+		val text = file.toPath().readConfigText()
 		mapper.refuseYamlAliases(text, source)
 		val tree = mapper.readTree(text)
 		require(tree != null && !tree.isNull && !tree.isMissingNode, emptyMessage)

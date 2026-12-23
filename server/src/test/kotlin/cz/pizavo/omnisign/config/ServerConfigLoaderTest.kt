@@ -612,6 +612,17 @@ class ServerConfigLoaderTest : FunSpec({
 			"The server configuration file ${file.absolutePath} uses the YAML alias *bind at line 5, column 13."
 	}
 
+	test("load reads a file that starts with a byte order mark, which the YAML parser skips") {
+		val tmpFile = File.createTempFile("server-byte-order-mark-", ".yml")
+		tmpFile.deleteOnExit()
+		tmpFile.writeText("${Char(0xFEFF)}listen:\n  port: 18090\ndevelopment: true\n")
+
+		val config = loader.load(tmpFile.absolutePath)
+
+		config.listen.port shouldBe 18090
+		config.development.shouldBeTrue()
+	}
+
 	test("an anchor that no alias refers to reads as the value it marks") {
 		val config = loader.loadFromString("listen: &listen\n  host: &host 0.0.0.0\n  port: 18090\n")
 
