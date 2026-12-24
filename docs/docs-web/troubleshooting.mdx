@@ -95,8 +95,9 @@ instead:
 - a timestamp the server could not obtain;
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;
 - when you sign, a PDF that is encrypted, locked against further signatures, or not a PDF at all, a
-  hash algorithm that has expired, a certificate that has been revoked or suspended, or a certificate
-  and a hash algorithm that do not fit together.
+  hash algorithm that has expired, a certificate whose key has expired for its type and size, a
+  certificate that has been revoked or suspended, or a certificate and a hash algorithm that do not fit
+  together.
 
 A few causes only the server's administrator can put right. The message then says so: signing
 certificates the server cannot access, a validation policy it cannot use, and trusted certificates it

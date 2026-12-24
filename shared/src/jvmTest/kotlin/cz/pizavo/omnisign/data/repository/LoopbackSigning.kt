@@ -43,6 +43,7 @@ import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Instant
 
 /**
  * A set-up in which [DssSigningRepository] signs for real, with the verifiers [DssServiceFactory]
@@ -113,10 +114,18 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		crlServer.stop(0)
 	}
 
-	/** A signer named [commonName], issued by [authority], whose certificate names the CRL at [crl]. */
-	fun signer(commonName: String, crl: String = SIGNER_CRL, authority: TestPki.Leaf = signers): TestPki.Leaf =
+	/**
+	 * A signer named [commonName] with an RSA key of [keySize] bits, issued by [authority], whose certificate
+	 * names the CRL at [crl].
+	 */
+	fun signer(
+		commonName: String,
+		crl: String = SIGNER_CRL,
+		authority: TestPki.Leaf = signers,
+		keySize: Int = 4096,
+	): TestPki.Leaf =
 		TestPki(authority.certificate, authority.privateKey).issueLeaf(
-			commonName, daysFromNow(-3), daysFromNow(365), crlDistributionPoint = crlAddress(crl),
+			commonName, daysFromNow(-3), daysFromNow(365), crlDistributionPoint = crlAddress(crl), keySize = keySize,
 		)
 
 	/** The directory of a new trust store, which trusts [authorities] for every profile. */
@@ -131,8 +140,15 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	suspend fun trusting(vararg authorities: X509Certificate): TrustStore =
 		FileTrustStore(trustStoreDirectory(*authorities).toPath())
 
-	/** A repository whose only token holds [leaf], and which trusts what [trustStore] holds. */
-	fun signing(leaf: TestPki.Leaf, trustStore: TrustStore): DssSigningRepository {
+	/**
+	 * A repository whose only token holds [leaf], which trusts what [trustStore] holds and judges the key
+	 * of [leaf] by the expiration dates as they stand at [keyJudgedAt].
+	 */
+	fun signing(
+		leaf: TestPki.Leaf,
+		trustStore: TrustStore,
+		keyJudgedAt: Instant = Instant.parse("2026-06-01T00:00:00Z"),
+	): DssSigningRepository {
 		val token = tokenOf(leaf)
 		val entry = CertificateEntry(
 			alias = aliasOf(leaf),
@@ -167,6 +183,7 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(),
 			SignatureSpaceErrorDetector(), DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			signingKeyCheckerAt(keyJudgedAt),
 		)
 	}
 

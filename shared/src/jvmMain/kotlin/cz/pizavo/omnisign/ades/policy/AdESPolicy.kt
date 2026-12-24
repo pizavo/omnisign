@@ -73,25 +73,26 @@ open class AdESPolicy {
 	}
 
 	/**
-	 * Build the [CryptographicSuite] DSS applies to timestamps — loading a policy as [load] does,
-	 * with [algorithmConstraints] patched in — so callers can query algorithm acceptability and
+	 * Build the [CryptographicSuite] DSS applies to what [context] names — loading a policy as [load]
+	 * does, with [algorithmConstraints] patched in — so callers can query algorithm acceptability and
 	 * expiration dates (e.g. to decide whether a timestamp's algorithms have aged out and the
-	 * document needs archival renewal). The default policy holds timestamps to the same algorithms
-	 * as signatures; a custom one may not.
+	 * document needs archival renewal, or whether a key is still good enough to sign with). The
+	 * default policy holds timestamps to the same algorithms as signatures; a custom one may not.
 	 *
 	 * @param algorithmConstraints Optional overrides to apply; when null the policy's own
 	 *   cryptographic schedule is used as-is.
 	 * @param policyFile The custom policy to load, or null for the default one.
-	 * @return the timestamp-context cryptographic suite, or null when the loaded policy does not
-	 *   expose one.
+	 * @param context What the algorithms are used for: [Context.TIMESTAMP] or [Context.SIGNATURE].
+	 * @return the cryptographic suite of [context], or null when the loaded policy does not expose one.
 	 */
 	open fun cryptographicSuite(
 		algorithmConstraints: AlgorithmConstraintsConfig? = null,
 		policyFile: File? = null,
+		context: Context = Context.TIMESTAMP,
 	): CryptographicSuite? {
 		val policy = load(policyFile = policyFile, algorithmConstraints = algorithmConstraints)
 		if (policy !is EtsiValidationPolicy) return null
-		return runCatching { policy.getSignatureCryptographicConstraint(Context.TIMESTAMP) }.getOrNull()
+		return runCatching { policy.getSignatureCryptographicConstraint(context) }.getOrNull()
 	}
 	
 	/**

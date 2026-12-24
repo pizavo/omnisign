@@ -249,8 +249,9 @@ panel's refresh action is temporarily disabled until it completes.
 
 #### Algorithm Constraints
 
-Control how the validator reacts when a cryptographic algorithm has passed its
-ETSI TS 119 312 expiration date. Two separate settings are available:
+Control what happens when a cryptographic algorithm or the signing key has passed its
+[expiration date](../algorithms.mdx#etsi-expiration-dates) under ETSI TS 119 312. Two separate settings
+are available:
 
 | Setting                                 | Description                                          | Default |
 |-----------------------------------------|------------------------------------------------------|---------|
@@ -263,12 +264,16 @@ A fourth level, **IGNORE**, skips the check silently with no message; it is inte
 in the app — so an expired algorithm is never hidden without a trace — and is reserved for config
 files (CLI / server).
 
+The same levels apply when you sign. **FAIL** refuses to sign with an expired hash algorithm or key,
+**WARN** signs and shows a warning, and **INFORM** says nothing.
+
 The defaults are the levels of the default ETSI policy. With a custom validation policy, the
 policy file's own level applies until you change it here, and a level you change replaces the
 file's.
 
 The policy update date is the day the constraints last changed: saving a change to either level
-sets it to today, as the CLI's `config set` does. Saving keeps the
+sets it to today, as the CLI's `config set` does. An algorithm or key that had expired by that day is
+judged by the first setting from then on. Saving keeps the
 [expiration date overrides](/cli/configuration/overview#expiration-date-overrides) set with the CLI,
 which this dialog does not show. [Renewal jobs](#renewal-jobs) go by those dates as well, whatever
 the severities here, and with a custom validation policy by the dates in its file too: the earlier of

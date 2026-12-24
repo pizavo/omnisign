@@ -27,8 +27,10 @@ import kotlinx.serialization.Serializable
  *
  * These constraints serve two independent purposes:
  * - **Pre-signing** — [cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker]
- *   reads the *resolved* config in `commonMain` before any DSS call is made.
- *   DSS itself is not involved; this check works on all platforms.
+ *   judges the hash algorithm by the *resolved* config in `commonMain`, before any DSS call is made.
+ *   `SigningKeyExpirationChecker` in `jvmMain` judges the type and size of the signing key once the
+ *   certificate is known, by the suite `AdESPolicy` builds from the default policy and this config.
+ *   Neither reads a custom validation policy file.
  * - **Validation (JVM)** — `AdESPolicy` patches the DSS `ValidationPolicy` JAXB
  *   object so DSS uses the same dates and levels when evaluating existing signatures.
  *
@@ -60,9 +62,9 @@ import kotlinx.serialization.Serializable
  * @property expirationDateOverrides Per-algorithm expiration date overrides, from a key to an
  *   ISO-8601 date. The key is an algorithm name, or `NAME:SIZE` for one key-size entry of an
  *   algorithm the validation policy dates by key size, such as `RSA:1900`. A bare name of such an
- *   algorithm only moves its dates earlier; `AdESPolicy` describes how the entries combine. Only
- *   hash algorithm dates reach the pre-signing check. A [HashAlgorithm] may be named by its
- *   constant or by the name the validation policy gives it, `SHA3_256` or `SHA3-256`, as
+ *   algorithm only moves its dates earlier; `AdESPolicy` describes how the entries combine. They
+ *   reach validation and the checks made before signing alike. A [HashAlgorithm] may be named by
+ *   its constant or by the name the validation policy gives it, `SHA3_256` or `SHA3-256`, as
  *   [withPolicyAlgorithmNames] describes. Merged additively across layers during resolution.
  */
 @Serializable

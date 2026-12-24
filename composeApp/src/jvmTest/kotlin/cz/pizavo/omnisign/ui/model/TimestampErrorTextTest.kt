@@ -14,7 +14,7 @@ import io.kotest.matchers.string.shouldContain
 import java.util.Locale
 
 /**
- * Verifies that the messages of the timestamp and expired-algorithm errors resolve to the Czech and
+ * Verifies that the messages of the timestamp, expired-algorithm and expired-key errors resolve to the Czech and
  * Slovak resources, so that the desktop and web apps show them in the user's language rather than
  * in the English the CLI and the server use, with each argument in its place.
  */
@@ -35,6 +35,7 @@ class TimestampErrorTextTest : FunSpec({
 		LocalizableText.of(MessageKey.TIMESTAMP_PROXY_REFUSED, "http://tsa.example"),
 		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, "http://tsa.example"),
 		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, "http://tsa.example", "2026-03-01T12:00:00Z"),
+		LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, "RSA", "2048", "2027-01-01"),
 	)
 
 	/**
@@ -87,6 +88,7 @@ class TimestampErrorTextTest : FunSpec({
 		czech[10] shouldContain "Proxy server nepředal požadavek serveru časových razítek (http://tsa.example)."
 		czech[12] shouldContain "Server časových razítek (http://tsa.example) je právě přetížený"
 		czech[12] shouldContain "nepřišel dříve než 2026-03-01T12:00:00Z."
+		czech[13] shouldContain "klíče typu RSA o délce 2048 bitů vypršela dne 2027-01-01"
 	}
 
 	test("the texts about the proxy name it as the cause in each language, and the server they were for") {

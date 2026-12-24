@@ -172,6 +172,14 @@ says so. A date in any other form, such as `2030` or `31.12.2030`, fails startup
 names the field. An algorithm expires at 00:00 UTC of its date, for validation and for the check made
 before signing alike.
 
+The check made before signing judges the hash algorithm and the signing key, by its type and size.
+`expirationLevel` applies to a date on or before the policy update date, and
+`expirationLevelAfterUpdate` to a later one. Under `FAIL` a sign request is refused with
+`422 EXPIRED_ALGORITHM` or `422 EXPIRED_KEY`, whose message names the date; under `WARN` it is signed,
+and the `X-OmniSign-Result` header carries a warning. With the default settings a 2048-bit RSA key
+signs with a warning from 2027-01-01 on. This check goes by the dates of the default policy with your
+overrides, and does not read a custom policy file.
+
 A `defaultEncryptionAlgorithm`, or a profile's `encryptionAlgorithm`, has to suit the signing key:
 `RSA_SSA_PSS` can take the place of `RSA` on an RSA key, and `PLAIN_ECDSA` that of `ECDSA` on an EC
 key, but a sign request with one of another family is refused, and so is one with `RSA_SSA_PSS` or

@@ -144,6 +144,7 @@ class StatusPagesDetailsTest : FunSpec({
 	test("a fault of the request is sent with its details, which tell the caller what to change") {
 		listOf(
 			SigningError.ExpiredAlgorithm(text, "Choose another hash algorithm"),
+			SigningError.ExpiredKey(text, "Choose another hash algorithm"),
 			SigningError.EncryptedDocument(text, "Choose another hash algorithm"),
 			ConfigurationError.InvalidConfiguration(text, "Choose another hash algorithm"),
 		).forEach { error ->
@@ -156,6 +157,16 @@ class StatusPagesDetailsTest : FunSpec({
 				line.formattedMessage shouldBe "${response.error().error}: It failed"
 			}
 		}
+	}
+
+	test("an expired signing key is a request that cannot be processed, with a code of its own") {
+		val expired = SigningError.expiredKey("RSA", 1024, "2019-10-01", "Sign with another certificate")
+
+		val (response, _) = answerTo(OperationException(expired))
+
+		response.status shouldBe HttpStatusCode.UnprocessableEntity
+		response.error() shouldBe
+			ApiError(error = "EXPIRED_KEY", message = expired.message, details = "Sign with another certificate")
 	}
 
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {

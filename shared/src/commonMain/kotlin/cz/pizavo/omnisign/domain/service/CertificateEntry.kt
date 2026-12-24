@@ -27,6 +27,9 @@ import kotlin.time.Instant
  *   certificate and its private key are co-located in the same slot, signing pins the
  *   token to this slot to reach the matching key rather than guessing from discovery order.
  *   `null` for non-PKCS#11 sources or when the slot is unknown.
+ * @property keyAlgorithm Name of the algorithm of the certificate's key, such as `RSA` or `EC`, or
+ *   `null` when it is unknown.
+ * @property keySize Size of the certificate's key in bits, or `null` when it is unknown.
  */
 data class CertificateEntry(
     val alias: String,
@@ -40,4 +43,6 @@ data class CertificateEntry(
     val isQualified: Boolean? = null,
     val isQscd: Boolean? = null,
     val pkcs11SlotId: Long? = null,
+    val keyAlgorithm: String? = null,
+    val keySize: Int? = null,
 )

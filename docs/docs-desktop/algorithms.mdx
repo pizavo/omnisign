@@ -61,6 +61,21 @@ An algorithm expires at 00:00 UTC of its expiration date.
 | Whirlpool   | 2020-12-01      |
 | All others  | No expiration   |
 
+The signing key has an expiration date too, by its type and size:
+
+| Signing key                                  | Expiration date   |
+|----------------------------------------------|-------------------|
+| RSA and RSA-PSS, 1024 to 1899 bits           | 2019-10-01        |
+| RSA, RSA-PSS and DSA, 1900 to 2999 bits      | 2027-01-01        |
+| RSA, 3000 bits and more                      | 2035-01-01        |
+| ECDSA and Plain-ECDSA, 224 to 255 bits       | 2021-10-01        |
+| Shorter keys of these types                  | An earlier date   |
+| All others, such as ECDSA with 256 bits      | No expiration     |
+
+With the default settings a 2048-bit RSA key therefore signs with a warning from 2027-01-01 on, and a
+key that expired before the policy was last updated is refused. A key on a token that lists its
+certificates without a PIN is judged before the app asks for the PIN.
+
 ## Encryption algorithms
 
 The encryption algorithm is determined by the signing certificate's key type. OmniSign

@@ -128,6 +128,9 @@ internal object EnglishMessages {
 		MessageKey.SERVER_ALGORITHM_EXPIRED ->
 			"The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. " +
 				"Choose another hash algorithm"
+		MessageKey.SERVER_KEY_EXPIRED ->
+			"The server refuses to sign with this certificate, as the type and size of its key have expired per " +
+				"ETSI TS 119 312. Choose another certificate"
 		MessageKey.SERVER_CERTIFICATE_REVOKED ->
 			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
 				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
@@ -184,6 +187,9 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_ALGORITHM_EXPIRED ->
 			"Algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Signatures created with this algorithm may fail validation."
+		MessageKey.SIGNING_KEY_EXPIRED ->
+			"The signing key, %1\$s with %2\$s bits, expired on %3\$s per ETSI TS 119 312. " +
+				"Signatures created with a key of this type and size may fail validation."
 		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
 			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."

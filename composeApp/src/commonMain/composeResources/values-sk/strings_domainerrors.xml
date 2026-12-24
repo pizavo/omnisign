@@ -38,6 +38,7 @@
 	<string name="err_server_rate_limit_exceeded">Server prijal z vašej sieťovej adresy príliš veľa požiadaviek. Počkajte minútu a skúste to znova</string>
 	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>
 	<string name="err_server_algorithm_expired">Server odmieta podpísať týmto hašovacím algoritmom, pretože jeho platnosť podľa ETSI TS 119 312 vypršala. Zvoľte iný hašovací algoritmus</string>
+	<string name="err_server_key_expired">Server odmieta podpísať týmto certifikátom, pretože platnosť typu a dĺžky jeho kľúča podľa ETSI TS 119 312 vypršala. Zvoľte iný certifikát</string>
 	<string name="err_server_certificate_revoked">Server dokument nepodpísal: podpisový certifikát alebo niektorý certifikát nad ním v reťazci bol zrušený alebo pozastavený. Zvoľte iný certifikát alebo požiadajte správcu servera o jeho výmenu</string>
 	<string name="err_server_token_access_failed">Server nemá prístup k svojim podpisovým certifikátom alebo k ich kľúčom. Skúste to znova neskôr alebo požiadajte správcu servera o ich kontrolu</string>
 	<string name="err_server_invalid_parameters">Server nemôže podpísať touto kombináciou certifikátu a algoritmov. Zvoľte iný certifikát alebo hašovací algoritmus, alebo požiadajte správcu servera o kontrolu nastavení podpisovania</string>
@@ -59,6 +60,7 @@
 	<string name="err_signing_tsa_required">Na podpis na úrovni %1$s musí byť nakonfigurovaný server časových pečiatok (TSA).</string>
 	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časovú pečiatku podľa RFC 3161, takže bez pečiatky ho nemožno vytvoriť. Ak chcete časovú pečiatku vynechať, podpíšte na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
+	<string name="err_signing_key_expired">Platnosť podpisového kľúča typu %1$s s dĺžkou %2$s bitov vypršala dňa %3$s podľa ETSI TS 119 312. Podpisy vytvorené kľúčom tohto typu a dĺžky nemusia prejsť overením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server sa nepodarilo kontaktovať, takže sa požiadavka na server časových pečiatok (%1$s) neodoslala. Skontrolujte pripojenie k sieti a nastavenie proxy servera.</string>

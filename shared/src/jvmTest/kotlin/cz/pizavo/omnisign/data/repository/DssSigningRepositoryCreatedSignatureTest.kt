@@ -133,7 +133,7 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(),
 			SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 	}
 

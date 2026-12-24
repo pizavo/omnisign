@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.e2e
 
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.*
+import cz.pizavo.omnisign.data.repository.signingKeyCheckerAt
 import cz.pizavo.omnisign.data.service.*
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -203,7 +204,7 @@ class RenewalBatchE2ETest : FunSpec({
 		tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 	)
 	val checkCache = FileRenewalCheckCache(File(state, "renewal-cache.json").toPath())
 	val archivingRepository = DssArchivingRepository(

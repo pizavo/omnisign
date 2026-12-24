@@ -158,7 +158,7 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			DssTokenService(passwordCallback, pkcs11Discoverer = discoverer), mockk(), mockk(relaxed = true),
 			dssServiceFactory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 		return Fixture(repository, passwordCallback, discoverer)
 	}

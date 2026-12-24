@@ -24,6 +24,18 @@ the requested PAdES level — a B-B signature never contacts a TSA.
 
 <Diagram source={signingFlow} />
 
+### What is judged before the key signs
+
+Two checks hold a signature to the expiration dates validation will hold it to.
+`AlgorithmExpirationChecker` in `commonMain` judges the hash algorithm, from dates it lists itself,
+before the key is looked up. `SigningKeyExpirationChecker` in `jvmMain` judges the type and size of the
+key once the certificate is known. It asks DSS for the date, with
+`CryptographicSuiteUtils.getExpirationDate` on the suite `AdESPolicy.cryptographicSuite` builds from the
+default policy and the user's overrides. DSS dates pairs of an encryption and a digest algorithm, so the
+latest date among a key's pairs is the key's own. Neither check reads a custom policy file.
+`CertificateEntry` carries the algorithm and size of the key, so `DssSigningRepository` can refuse one
+on a locked token before it asks for the PIN.
+
 ## Validating, end to end
 
 <Diagram source={validationFlow} />

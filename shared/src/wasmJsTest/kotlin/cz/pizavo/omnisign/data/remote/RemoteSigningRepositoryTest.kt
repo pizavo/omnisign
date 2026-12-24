@@ -314,6 +314,14 @@ class RemoteSigningRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("asks for another certificate when the server refuses an expired key") {
+		val error = refusal("EXPIRED_KEY", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<SigningError.ExpiredKey>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_KEY_EXPIRED)
+		error.details shouldBe null
+	}
+
 	test("asks for another certificate when the server refuses a revoked one, without naming it") {
 		val error = refusal("CERTIFICATE_REVOKED", HttpStatusCode.UnprocessableEntity)
 

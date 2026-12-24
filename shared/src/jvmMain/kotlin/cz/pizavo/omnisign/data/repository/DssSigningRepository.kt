@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
@@ -41,6 +42,7 @@ import eu.europa.esig.dss.model.ToBeSigned
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.SignatureImageParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
+import eu.europa.esig.dss.spi.DSSPKUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
@@ -97,6 +99,7 @@ class DssSigningRepository(
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 	private val tokenLocks: Pkcs11TokenLocks,
+	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 ) : SigningRepository {
 	
@@ -130,6 +133,11 @@ class DssSigningRepository(
 	 * Fails with [SigningError.ExpiredAlgorithm] before any key is looked up when the hash algorithm
 	 * is past its expiration date under a FAIL level, and once the key is known when the hash an
 	 * EdDSA key's curve fixes is; under a WARN level, either signs with a warning instead.
+	 *
+	 * Fails with [SigningError.ExpiredKey] once the key is known, before it signs, when keys of its type
+	 * and size are past their expiration date under a FAIL level, and signs with a warning when they are
+	 * under a WARN level ([SigningKeyExpirationChecker]). A key on a token that lists its certificates
+	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]).
 	 *
 	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
 	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
@@ -226,7 +234,7 @@ class DssSigningRepository(
 			val keyResult = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters)
 			} else {
-				resolvePrivateKey(parameters)
+				resolvePrivateKey(parameters, resolvedConfig)
 			}
 			val resolvedKey = keyResult.getOrElse {
 				currentCoroutineContext().ensureActive()
@@ -248,6 +256,12 @@ class DssSigningRepository(
 					privateKey, effectiveEncryption, effectiveHash,
 					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
 				).getOrElse { return it.left() }
+				expiredKeyError(
+					signatureAlgorithm.encryptionAlgorithm,
+					DSSPKUtils.getPublicKeySize(privateKey.certificate.publicKey),
+					resolvedConfig,
+					expiryWarnings,
+				)?.let { return it.left() }
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,
@@ -803,7 +817,8 @@ class DssSigningRepository(
 	 * with the other token's PIN, spending one of the named token's PIN attempts.
 	 */
 	private suspend fun resolvePrivateKey(
-		parameters: SigningParameters
+		parameters: SigningParameters,
+		config: ResolvedConfig,
 	): OperationResult<ResolvedKey> {
 		val alias = parameters.certificateAlias
 		val noKey = alias?.let { SigningError.noCertificateFoundForAlias(it) } ?: SigningError.noCertificateFound()
@@ -831,7 +846,7 @@ class DssSigningRepository(
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
-			resolveFromLockedToken(tokenInfo, parameters)
+			resolveFromLockedToken(tokenInfo, parameters, config)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 		}
@@ -842,6 +857,9 @@ class DssSigningRepository(
 	/**
 	 * Resolve a signing key for [parameters] from [tokenInfo], a token that is still locked and has no PIN
 	 * stored for it, or one it refused, with the PIN the user enters through [TokenService.requestPin].
+	 *
+	 * When the token lists the certificate [parameters] name without a login and [config] refuses its key as
+	 * expired, that error is returned and no PIN is asked for ([expiredKeyBeforePin]).
 	 *
 	 * A token whose library the user registered as having its own PIN pad ([TokenService.hasOwnPinPad]) is
 	 * opened with no PIN first, which it asks for on that pad. When it has no pad after all, that login
@@ -859,8 +877,10 @@ class DssSigningRepository(
 	private suspend fun resolveFromLockedToken(
 		tokenInfo: TokenInfo,
 		parameters: SigningParameters,
+		config: ResolvedConfig,
 	): OperationResult<ResolvedKey?> {
 		stillClosing(tokenInfo)?.let { return it.left() }
+		expiredKeyBeforePin(tokenInfo, parameters, config)?.let { return it.left() }
 		var missingPin: MissingTokenPinException? = null
 		if (tokenService.hasOwnPinPad(tokenInfo)) {
 			try {
@@ -873,6 +893,26 @@ class DssSigningRepository(
 		val pin = tokenService.requestPin(tokenInfo)
 			?: return SigningError.pinEntryCancelled(tokenInfo.name, missingPin?.message, missingPin).left()
 		return tryResolveFromToken(tokenInfo, pin, parameters, passwordIsStored = false)
+	}
+
+	/**
+	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or
+	 * `null` when nothing does or [tokenInfo] does not list that certificate without a login. The key
+	 * is judged again once the token is open, which is also when a warning about it is given.
+	 */
+	@Suppress("ReturnCount")
+	private suspend fun expiredKeyBeforePin(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+		config: ResolvedConfig,
+	): SigningError.ExpiredKey? {
+		val alias = parameters.certificateAlias ?: return null
+		val listed = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull()?.firstOrNull { it.alias == alias }
+		val keyAlgorithm = DssEncryptionAlgorithm.forName(listed?.keyAlgorithm, null) ?: return null
+		val keySize = listed?.keySize ?: return null
+		val requested = (parameters.encryptionAlgorithm ?: config.encryptionAlgorithm)?.toDss()
+		val algorithm = requested?.takeIf { it.isEquivalent(keyAlgorithm) } ?: keyAlgorithm
+		return expiredKeyError(algorithm, keySize, config, mutableListOf())
 	}
 
 	/**
@@ -1487,6 +1527,32 @@ class DssSigningRepository(
 
 			AlgorithmStatus.VALID -> null
 		}
+	}
+
+	/**
+	 * Check a key of [keySize] bits that signs with [algorithm] against the expiration dates of [config]'s
+	 * validation policy ([SigningKeyExpirationChecker]): the error that refuses it once its date has
+	 * passed under a FAIL level, or `null`, after adding a warning to [warnings] when its date has passed
+	 * under a WARN level.
+	 */
+	private fun expiredKeyError(
+		algorithm: DssEncryptionAlgorithm,
+		keySize: Int,
+		config: ResolvedConfig,
+		warnings: MutableList<LocalizableText>,
+	): SigningError.ExpiredKey? {
+		val expired = signingKeyExpirationChecker.expiredKey(algorithm, keySize, config.validation.algorithmConstraints)
+			?: return null
+		val error = SigningError.expiredKey(
+			keyType = algorithm.getName(),
+			keySize = keySize,
+			expirationDate = expired.date.toString(),
+			details = "Sign with a certificate whose key is larger or of another type, or lower the algorithm " +
+				"expiration level to WARN to override.",
+		)
+		if (expired.refused) return error
+		warnings += error.text
+		return null
 	}
 
 	/**

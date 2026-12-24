@@ -76,7 +76,7 @@ class DssSigningRepositoryTest : FunSpec({
 		tokenService, configRepository, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), cache, SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 	)
 
 	val repository = repositoryWith(sessionCache)
@@ -84,6 +84,7 @@ class DssSigningRepositoryTest : FunSpec({
 	beforeTest {
 		sessionCache.invalidateAll()
 		coEvery { tokenService.hasOwnPinPad(any()) } returns false
+		coEvery { tokenService.listCertificatesNoLogin(any()) } returns emptyList<CertificateEntry>().right()
 	}
 	
 	fun defaultConfig() = AppConfig(
@@ -1266,7 +1267,7 @@ class DssSigningRepositoryTest : FunSpec({
 		tokens, config, credentialStore, dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), logCapture,
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 	)
 
 	/** The cancellation of the calling coroutine, raised where an operation suspends. */

@@ -100,6 +100,7 @@ class TestPki(
 	 * @param password Password protecting the returned PKCS#12.
 	 * @param certificateAuthority When true the certificate is an intermediate CA's instead, allowed
 	 *   to sign certificates and CRLs, so that a [TestPki] made of it and its key issues under it.
+	 * @param keySize Size of the certificate's RSA key in bits.
 	 */
 	fun issueLeaf(
 		commonName: String,
@@ -109,8 +110,9 @@ class TestPki(
 		crlDistributionPoint: String? = CRL_DISTRIBUTION_POINT,
 		password: String = "test1234",
 		certificateAuthority: Boolean = false,
+		keySize: Int = RSA_KEY_SIZE,
 	): Leaf {
-		val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(RSA_KEY_SIZE) }.generateKeyPair()
+		val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(keySize) }.generateKeyPair()
 		val builder = JcaX509v3CertificateBuilder(
 			JcaX509CertificateHolder(caCert).subject,
 			BigInteger.valueOf(System.nanoTime()),

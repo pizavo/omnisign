@@ -148,6 +148,9 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a hash algorithm that has expired. */
 	SERVER_ALGORITHM_EXPIRED,
 
+	/** Web target: the server refused to sign with a certificate whose key is of an expired type and size. */
+	SERVER_KEY_EXPIRED,
+
 	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
 	SERVER_CERTIFICATE_REVOKED,
 
@@ -219,6 +222,12 @@ enum class MessageKey {
 	 * algorithm, expiration date).
 	 */
 	SIGNING_ALGORITHM_EXPIRED,
+
+	/**
+	 * The ETSI TS 119 312 expiration date of the signing key's type and size has passed (args: type of the
+	 * key, its size in bits, expiration date).
+	 */
+	SIGNING_KEY_EXPIRED,
 
 	/**
 	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:

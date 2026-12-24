@@ -303,7 +303,8 @@ paths:
             was certified with no changes allowed or an earlier signature locked it
             (`LOCKED_DOCUMENT`), a level above `PADES_BASELINE_B`, which carries a timestamp, while
             TIMESTAMP is disabled, the hash
-            algorithm is past its expiration date under a FAIL level, or the revocation data shows
+            algorithm is past its expiration date under a FAIL level, the signing key is of a type
+            and size past theirs under such a level (`EXPIRED_KEY`), or the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended.
           content:
             application/json:
@@ -320,6 +321,8 @@ paths:
                   value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
                 expiredAlgorithm:
                   value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
+                expiredKey:
+                  value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration level to WARN to override." }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':

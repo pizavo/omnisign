@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TokenInfo
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.platform.PasswordCallback
+import eu.europa.esig.dss.spi.DSSPKUtils
 import eu.europa.esig.dss.token.*
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.currentCoroutineContext
@@ -535,8 +536,14 @@ class DssTokenService(
 			isQualified = isQualified,
 			isQscd = isQscd,
 			pkcs11SlotId = tokenInfo.pkcs11SlotId,
+			keyAlgorithm = certToken.publicKey.algorithm,
+			keySize = keySizeOf(certToken),
 		)
 	}
+
+	/** The size of the key of [certificate] in bits as DSS counts it, or `null` when DSS cannot tell. */
+	private fun keySizeOf(certificate: X509Certificate): Int? =
+		DSSPKUtils.getPublicKeySize(certificate.publicKey).takeIf { it > 0 }
 
 	/**
 	 * Build a [CertificateEntry] from a no-login-parsed certificate, mirroring the field
@@ -562,6 +569,8 @@ class DssTokenService(
 			isQualified = isQualified,
 			isQscd = isQscd,
 			pkcs11SlotId = slotId,
+			keyAlgorithm = certificate.publicKey.algorithm,
+			keySize = keySizeOf(certificate),
 		)
 	}
 

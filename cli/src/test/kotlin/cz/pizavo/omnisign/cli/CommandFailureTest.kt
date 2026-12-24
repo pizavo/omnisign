@@ -113,6 +113,17 @@ class CommandFailureTest : FunSpec({
 		lines.size shouldBe 3
 	}
 
+	test("ends an expired signing key with the options that lower the expiration level, after its details") {
+		val error = SigningError.expiredKey("RSA", 1024, "2019-10-01", details = "Sign with another certificate")
+
+		val lines = failingWith(error).errorLines()
+
+		lines.first() shouldStartWith "❌ The signing key, RSA with 1024 bits, expired on 2019-10-01"
+		lines[1] shouldBe "Details: Sign with another certificate"
+		lines.last() shouldStartWith "Hint: Lower the algorithm expiration level to WARN with --algo-expiration-level"
+		lines.size shouldBe 3
+	}
+
 	test("gives no hint for a failure the timestamp server reports, which no option remedies") {
 		val error = SigningError.TimestampError(LocalizableText.of(MessageKey.TIMESTAMP_NO_TOKEN, "http://tsa.example"))
 

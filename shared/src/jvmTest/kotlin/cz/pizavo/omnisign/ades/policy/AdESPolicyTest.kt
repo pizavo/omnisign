@@ -552,6 +552,21 @@ class AdESPolicyTest : FunSpec({
 		}
 	}
 	
+	test("a suite is that of the context asked for where a policy gives timestamps dates of their own") {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val section = xml.substringAfter("<Timestamp>").substringBefore("</BasicSignatureConstraints>")
+		val dated = section.substringBeforeLast("<Cryptographic />") +
+			"<Cryptographic Level=\"FAIL\"><AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\">" +
+			"<Algo Date=\"2040-06-30\" Size=\"1900\">RSA</Algo></AlgoExpirationDate></Cryptographic>"
+		val file = tempfile(suffix = ".xml").apply { writeText(xml.replace(section, dated)) }
+		fun rsaExpiry(suite: CryptographicSuite?): String? =
+			expiryIn(suite.shouldNotBeNull(), SignatureAlgorithm.RSA_SHA256, 2048)
+
+		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.SIGNATURE)) shouldBe "2027-01-01"
+		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.TIMESTAMP)) shouldBe "2040-06-30"
+		rsaExpiry(policy.cryptographicSuite(policyFile = file)) shouldBe "2040-06-30"
+	}
+
 	test("disabled hash algorithm is removed from acceptable digest algorithms") {
 		val loaded = policy.load(
 			policyFile = null,

@@ -38,6 +38,7 @@
 	<string name="err_server_rate_limit_exceeded">Server přijal z vaší síťové adresy příliš mnoho požadavků. Počkejte minutu a zkuste to znovu</string>
 	<string name="err_server_timestamp_failed">Serveru se nepodařilo získat časové razítko. Zkuste to znovu později, nebo požádejte správce serveru o kontrolu serveru časových razítek</string>
 	<string name="err_server_algorithm_expired">Server odmítá podepsat tímto hašovacím algoritmem, protože jeho platnost podle ETSI TS 119 312 vypršela. Zvolte jiný hašovací algoritmus</string>
+	<string name="err_server_key_expired">Server odmítá podepsat tímto certifikátem, protože platnost typu a délky jeho klíče podle ETSI TS 119 312 vypršela. Zvolte jiný certifikát</string>
 	<string name="err_server_certificate_revoked">Server dokument nepodepsal: podpisový certifikát nebo některý certifikát nad ním v řetězci byl zneplatněn nebo pozastaven. Zvolte jiný certifikát, nebo požádejte správce serveru o jeho výměnu</string>
 	<string name="err_server_token_access_failed">Server nemá přístup ke svým podpisovým certifikátům nebo k jejich klíčům. Zkuste to znovu později, nebo požádejte správce serveru o jejich kontrolu</string>
 	<string name="err_server_invalid_parameters">Server nemůže podepsat touto kombinací certifikátu a algoritmů. Zvolte jiný certifikát nebo hašovací algoritmus, nebo požádejte správce serveru o kontrolu nastavení podepisování</string>
@@ -59,6 +60,7 @@
 	<string name="err_signing_tsa_required">Pro podpis na úrovni %1$s musí být nakonfigurován server časových razítek (TSA).</string>
 	<string name="err_signing_level_needs_timestamp">Podpis na úrovni %1$s obsahuje časové razítko podle RFC 3161, takže bez razítka jej nelze vytvořit. Chcete-li časové razítko vynechat, podepište na úrovni PADES_BASELINE_B.</string>
 	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
+	<string name="err_signing_key_expired">Platnost podpisového klíče typu %1$s o délce %2$s bitů vypršela dne %3$s podle ETSI TS 119 312. Podpisy vytvořené klíčem tohoto typu a délky nemusí projít ověřením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnost hašovacího algoritmu časového razítka %1$s vypršela dne %2$s podle ETSI TS 119 312. Časová razítka vytvořená s tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
 	<string name="err_timestamp_proxy_unreachable">Proxy server se nepodařilo kontaktovat, takže se požadavek na server časových razítek (%1$s) neodeslal. Zkontrolujte připojení k síti a nastavení proxy serveru.</string>

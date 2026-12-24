@@ -94,7 +94,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			tokenService, configRepository, credentialStore, mockk(relaxed = true),
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 			TokenListingLimit(scope = CoroutineScope(Dispatchers.Unconfined)),
 		)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
