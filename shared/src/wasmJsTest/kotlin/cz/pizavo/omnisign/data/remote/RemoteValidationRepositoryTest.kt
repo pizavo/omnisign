@@ -221,6 +221,26 @@ class RemoteValidationRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("sends the user to the administrator when the server's validation policy cannot be used") {
+		val repository = RemoteValidationRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"INVALID_POLICY","message":"the server's own wording"}""",
+					status = HttpStatusCode.InternalServerError,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = repository.validateDocument(
+			ValidationParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"),
+		).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ValidationError.InvalidPolicy>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_INVALID_POLICY)
+		error.details shouldBe null
+	}
+
 	test("falls back to the generic remote message for an unclassified failure") {
 		val repository = RemoteValidationRepository(
 			mockApiClient {

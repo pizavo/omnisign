@@ -142,6 +142,21 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a hash algorithm that has expired. */
 	SERVER_ALGORITHM_EXPIRED,
 
+	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
+	SERVER_CERTIFICATE_REVOKED,
+
+	/** Web target: the server could not access its signing certificates or their keys. */
+	SERVER_TOKEN_ACCESS_FAILED,
+
+	/** Web target: the server cannot sign with the chosen certificate and the algorithms that apply. */
+	SERVER_INVALID_PARAMETERS,
+
+	/** Web target: the validation policy set on the server cannot be used. */
+	SERVER_INVALID_POLICY,
+
+	/** Web target: the server could not read its trusted certificates. */
+	SERVER_TRUST_STORE_FAILED,
+
 	/** The signing operation failed for an unclassified reason. */
 	SIGNING_SIGNING_FAILED,
 

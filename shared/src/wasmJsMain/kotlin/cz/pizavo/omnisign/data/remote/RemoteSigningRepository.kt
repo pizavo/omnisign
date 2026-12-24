@@ -113,9 +113,7 @@ class RemoteSigningRepository(
     ): OperationResult<CertificateDiscoveryResult> =
         Either.catch {
             client.get("api/v1/certificates").body<CertificateDiscoveryResult>()
-        }.mapLeft { exception ->
-            SigningError.listCertificatesFromServerFailed(cause = exception)
-        }
+        }.mapLeft { exception -> listingError(exception) }
 
     override suspend fun unlockToken(tokenId: String): OperationResult<List<AvailableCertificateInfo>> =
         SigningError.tokenUnlockNotSupportedOnWeb(
@@ -141,9 +139,9 @@ class RemoteSigningRepository(
      * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for,
      * which names the server's upload limit for a document larger than it accepts when [capabilities]
      * can be read; the error a local signature reports for an encrypted, locked or malformed document;
-     * a keyed [SigningError.TimestampError] or [SigningError.ExpiredAlgorithm] when the server could
-     * not obtain a timestamp or refused an expired hash algorithm; otherwise the generic remote-signing
-     * message.
+     * a keyed error of the matching type when the server could not obtain a timestamp, refused an expired
+     * hash algorithm or a revoked certificate, could not access its certificates, or cannot sign with the
+     * chosen certificate and algorithms; otherwise the generic remote-signing message.
      * The server's raw text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
     private suspend fun signingError(exception: Throwable, profileName: String?): SigningError {
@@ -156,7 +154,25 @@ class RemoteSigningRepository(
                 "MALFORMED_DOCUMENT" -> SigningError.malformedDocument(cause = exception)
                 "TIMESTAMP_ERROR" -> SigningError.remoteTimestampFailed(cause = exception)
                 "EXPIRED_ALGORITHM" -> SigningError.remoteAlgorithmExpired(cause = exception)
+                "CERTIFICATE_REVOKED" -> SigningError.remoteCertificateRevoked(cause = exception)
+                "TOKEN_ACCESS_ERROR" -> SigningError.remoteTokenAccessFailed(cause = exception)
+                "INVALID_PARAMETERS" -> SigningError.remoteParametersInvalid(cause = exception)
                 else -> SigningError.remoteSigningFailed(cause = exception)
+            }
+    }
+
+    /**
+     * Map a failed [listAvailableCertificates] request to a localizable [SigningError]: a keyed message for
+     * a rejection [serverErrorText] recognizes, or for certificates the server could not access; otherwise
+     * the generic message of a failed listing. As with [signingError], none of the server's text is shown.
+     */
+    private suspend fun listingError(exception: Throwable): SigningError {
+        val code = exception.serverErrorCode()
+        return serverErrorText(code)
+            ?.let { SigningError.TokenAccessError(text = it, cause = exception) }
+            ?: when (code) {
+                "TOKEN_ACCESS_ERROR" -> SigningError.remoteTokenAccessFailed(cause = exception)
+                else -> SigningError.listCertificatesFromServerFailed(cause = exception)
             }
     }
 }

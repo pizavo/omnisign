@@ -8,8 +8,8 @@ import io.kotest.matchers.types.shouldBeSameInstanceAs
 
 /**
  * Verifies the [SigningError] factories the web client turns a server's refusal into: each carries
- * its own keyed message, whose English names neither the timestamp server nor the algorithm the
- * server alone knows, and keeps the failed request as its cause.
+ * its own keyed message, whose English names nothing the server alone knows, such as its timestamp
+ * server, the algorithm or the certificate, and keeps the failed request as its cause.
  */
 class SigningErrorTest : FunSpec({
 
@@ -33,6 +33,43 @@ class SigningErrorTest : FunSpec({
 		error.text shouldBe LocalizableText.of(MessageKey.SERVER_ALGORITHM_EXPIRED)
 		error.message shouldBe "The server refuses to sign with this hash algorithm, as it has expired per " +
 			"ETSI TS 119 312. Choose another hash algorithm"
+		error.details shouldBe null
+		error.cause shouldBeSameInstanceAs cause
+	}
+
+	test("a revoked certificate the server refused asks for another one, without naming it") {
+		val cause = IllegalStateException("422 Unprocessable Entity")
+
+		val error = SigningError.remoteCertificateRevoked(cause = cause)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_CERTIFICATE_REVOKED)
+		error.message shouldBe "The server did not sign the document: the signing certificate, or a certificate " +
+			"above it in its chain, has been revoked or suspended. Choose another certificate, or ask the " +
+			"server's administrator to replace it"
+		error.details shouldBe null
+		error.cause shouldBeSameInstanceAs cause
+	}
+
+	test("certificates the server cannot access send the user to its administrator, without saying why") {
+		val cause = IllegalStateException("503 Service Unavailable")
+
+		val error = SigningError.remoteTokenAccessFailed(cause = cause)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TOKEN_ACCESS_FAILED)
+		error.message shouldBe "The server cannot access its signing certificates or their keys. Try again later, " +
+			"or ask the server's administrator to check them"
+		error.details shouldBe null
+		error.cause shouldBeSameInstanceAs cause
+	}
+
+	test("a certificate and algorithms the server cannot sign with ask for others, without naming them") {
+		val cause = IllegalStateException("400 Bad Request")
+
+		val error = SigningError.remoteParametersInvalid(cause = cause)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_INVALID_PARAMETERS)
+		error.message shouldBe "The server cannot sign with this combination of certificate and algorithms. Choose " +
+			"another certificate or hash algorithm, or ask the server's administrator to check its signing settings"
 		error.details shouldBe null
 		error.cause shouldBeSameInstanceAs cause
 	}

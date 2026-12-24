@@ -25,7 +25,8 @@ import io.ktor.client.request.parameter
  * `profile` query parameter for a [TrustScope.Profile]) and maps the sanitized
  * [TrustedCertificateResponse] DTOs back into [TrustedCertificate] read models. A profile the server
  * no longer has, which a page left open can still have selected after the server restarted with a
- * changed policy, lists as empty, as a scope without certificates does. The store is
+ * changed policy, lists as empty, as a scope without certificates does; any other refusal
+ * [serverErrorText] recognizes is reported in its words. The store is
  * [readOnly] — the server's trust is provider-authored and immutable over the API — so every mutating
  * (or JVM-only validation) operation returns a [TrustStoreError]. The UI gates its edit affordances on
  * [readOnly], so those paths are not exercised on this target.
@@ -47,10 +48,13 @@ class RemoteTrustStore(
 			certificates.map { it.toCertificate() }
 		}.fold(
 			ifLeft = { exception ->
-				if (scope is TrustScope.Profile && exception.serverErrorCode() == "PROFILE_NOT_FOUND") {
+				val code = exception.serverErrorCode()
+				if (scope is TrustScope.Profile && code == "PROFILE_NOT_FOUND") {
 					emptyList<TrustedCertificate>().right()
 				} else {
-					TrustStoreError.operationFailed(cause = exception).left()
+					val refusal = serverErrorText(code)
+						?.let { TrustStoreError.StorageFailed(text = it, cause = exception) }
+					(refusal ?: TrustStoreError.operationFailed(cause = exception)).left()
 				}
 			},
 			ifRight = { it.right() },

@@ -36,6 +36,11 @@
 	<string name="err_server_rate_limit_exceeded">Server prijal z vašej sieťovej adresy príliš veľa požiadaviek. Počkajte minútu a skúste to znova</string>
 	<string name="err_server_timestamp_failed">Serveru sa nepodarilo získať časovú pečiatku. Skúste to znova neskôr alebo požiadajte správcu servera o kontrolu servera časových pečiatok</string>
 	<string name="err_server_algorithm_expired">Server odmieta podpísať týmto hašovacím algoritmom, pretože jeho platnosť podľa ETSI TS 119 312 vypršala. Zvoľte iný hašovací algoritmus</string>
+	<string name="err_server_certificate_revoked">Server dokument nepodpísal: podpisový certifikát alebo niektorý certifikát nad ním v reťazci bol zrušený alebo pozastavený. Zvoľte iný certifikát alebo požiadajte správcu servera o jeho výmenu</string>
+	<string name="err_server_token_access_failed">Server nemá prístup k svojim podpisovým certifikátom alebo k ich kľúčom. Skúste to znova neskôr alebo požiadajte správcu servera o ich kontrolu</string>
+	<string name="err_server_invalid_parameters">Server nemôže podpísať touto kombináciou certifikátu a algoritmov. Zvoľte iný certifikát alebo hašovací algoritmus, alebo požiadajte správcu servera o kontrolu nastavení podpisovania</string>
+	<string name="err_server_invalid_policy">Politiku validácie nastavenú na serveri nemožno použiť. Požiadajte správcu servera o jej kontrolu</string>
+	<string name="err_server_trust_store_failed">Server nemôže prečítať svoje dôveryhodné certifikáty. Požiadajte správcu servera o ich kontrolu</string>
 	<string name="err_signing_signing_failed">Podpisovanie zlyhalo</string>
 	<string name="err_signing_list_certs_from_server_failed">Nepodarilo sa vypísať certifikáty zo servera</string>
 	<string name="err_signing_unlock_not_supported_web">Odomknutie tokenu nie je podporované vo webovej verzii</string>

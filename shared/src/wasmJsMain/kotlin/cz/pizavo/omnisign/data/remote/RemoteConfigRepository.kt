@@ -131,9 +131,9 @@ class RemoteConfigRepository(
             )
         }.fold(
             ifLeft = { exception ->
-                ConfigurationError.loadFromServerFailed(
-                    cause = exception,
-                ).left()
+                val refusal = serverErrorText(exception.serverErrorCode())
+                    ?.let { ConfigurationError.LoadFailed(text = it, cause = exception) }
+                (refusal ?: ConfigurationError.loadFromServerFailed(cause = exception)).left()
             },
             ifRight = { config ->
                 cachedConfig = config

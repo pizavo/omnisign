@@ -7,6 +7,9 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.testing.RecordingProfileSelectionStore
 import cz.pizavo.omnisign.testing.mockApiClient
 import io.kotest.assertions.arrow.core.shouldBeLeft
@@ -14,6 +17,7 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.ContentType
@@ -142,13 +146,35 @@ class RemoteConfigRepositoryTest : FunSpec({
 		repository.saveConfig(config).shouldBeLeft()
 	}
 
-	test("maps a failed fetch to a configuration error") {
+	test("maps a fetch that failed for no reason the user can act on to the generic message") {
 		val repository = RemoteConfigRepository(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.ServiceUnavailable) },
 			RecordingProfileSelectionStore(),
 		)
 
-		repository.loadConfig().shouldBeLeft()
+		val error = repository.loadConfig().shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe ConfigurationError.loadFromServerFailed().text
+	}
+
+	test("asks the user to wait when the server's rate limit refuses the fetch") {
+		val repository = RemoteConfigRepository(
+			mockApiClient {
+				respond(
+					content = """{"error":"RATE_LIMIT_EXCEEDED","message":"Too many requests — please slow down"}""",
+					status = HttpStatusCode.TooManyRequests,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+			RecordingProfileSelectionStore(),
+		)
+
+		val error = repository.loadConfig().shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
+		error.details shouldBe null
 	}
 
 	test("falls back to an empty config when getCurrentConfig cannot reach the server") {

@@ -106,12 +106,35 @@ class RemoteTrustStoreTest : FunSpec({
 		store.list(TrustScope.Profile("qualified")).shouldBeLeft()
 	}
 
-	test("maps a failed listing to a trust-store error") {
+	test("maps a listing that failed for no reason the user can act on to the generic message") {
 		val store = RemoteTrustStore(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.InternalServerError) },
 		)
 
-		store.list(TrustScope.Global).shouldBeLeft()
+		val error = store.list(TrustScope.Global).shouldBeLeft()
+
+		error.shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED)
+	}
+
+	test("sends the user to the administrator when the server cannot read its trusted certificates") {
+		val store = RemoteTrustStore(
+			mockApiClient {
+				respond(
+					content = """{"error":"TRUST_STORE_FAILED","message":"the server's own wording"}""",
+					status = HttpStatusCode.InternalServerError,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		for (scope in listOf(TrustScope.Global, TrustScope.Profile("qualified"))) {
+			val error = store.list(scope).shouldBeLeft()
+
+			error.shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+			error.text shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+			error.details shouldBe null
+		}
 	}
 
 	test("refuses every mutating operation because the server's trust is provider-authored") {

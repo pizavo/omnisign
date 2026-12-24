@@ -81,8 +81,13 @@ instead:
 - too many requests from your network address;
 - a timestamp the server could not obtain;
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;
-- when you sign, a PDF that is encrypted, locked against further signatures, or not a PDF at all,
-  and a hash algorithm that has expired.
+- when you sign, a PDF that is encrypted, locked against further signatures, or not a PDF at all, a
+  hash algorithm that has expired, a certificate that has been revoked or suspended, or a certificate
+  and a hash algorithm that do not fit together.
+
+A few causes only the server's administrator can put right. The message then says so: signing
+certificates the server cannot access, a validation policy it cannot use, and trusted certificates it
+cannot read. The server's log has the details.
 
 The generic message means, in order of likelihood:
 
@@ -96,10 +101,10 @@ The generic message means, in order of likelihood:
    the refresh does it drop back to the sign-in screen — in place, with no page reload. If the server
    was merely unreachable, you stay signed in and see an ordinary failure instead. See
    [Deployment → Authentication](deployment.mdx#authentication).
-4. **The operation failed on the server**, for instance on a revoked server certificate or a damaged
-   PDF you asked it to sign, or a proxy in front of it refused the request, as nginx refuses an upload
-   above its `client_max_body_size`. The reason stays in the log of the server or the proxy; the
-   browser shows only the generic message.
+4. **The operation failed on the server**, for instance on a damaged PDF you asked it to sign, or a
+   proxy in front of it refused the request, as nginx refuses an upload above its
+   `client_max_body_size`. The reason stays in the log of the server or the proxy; the browser shows
+   only the generic message.
 5. **The web app is older than the server**, and cannot read the server's answer. Reload the page, and
    if that does not help, ask whoever runs the server to
    [update the web app](/server/deployment#updating) too.

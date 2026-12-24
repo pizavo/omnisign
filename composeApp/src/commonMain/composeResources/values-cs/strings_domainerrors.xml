@@ -36,6 +36,11 @@
 	<string name="err_server_rate_limit_exceeded">Server přijal z vaší síťové adresy příliš mnoho požadavků. Počkejte minutu a zkuste to znovu</string>
 	<string name="err_server_timestamp_failed">Serveru se nepodařilo získat časové razítko. Zkuste to znovu později, nebo požádejte správce serveru o kontrolu serveru časových razítek</string>
 	<string name="err_server_algorithm_expired">Server odmítá podepsat tímto hašovacím algoritmem, protože jeho platnost podle ETSI TS 119 312 vypršela. Zvolte jiný hašovací algoritmus</string>
+	<string name="err_server_certificate_revoked">Server dokument nepodepsal: podpisový certifikát nebo některý certifikát nad ním v řetězci byl zneplatněn nebo pozastaven. Zvolte jiný certifikát, nebo požádejte správce serveru o jeho výměnu</string>
+	<string name="err_server_token_access_failed">Server nemá přístup ke svým podpisovým certifikátům nebo k jejich klíčům. Zkuste to znovu později, nebo požádejte správce serveru o jejich kontrolu</string>
+	<string name="err_server_invalid_parameters">Server nemůže podepsat touto kombinací certifikátu a algoritmů. Zvolte jiný certifikát nebo hašovací algoritmus, nebo požádejte správce serveru o kontrolu nastavení podepisování</string>
+	<string name="err_server_invalid_policy">Zásady ověřování platnosti nastavené na serveru nelze použít. Požádejte správce serveru o jejich kontrolu</string>
+	<string name="err_server_trust_store_failed">Server nemůže přečíst své důvěryhodné certifikáty. Požádejte správce serveru o jejich kontrolu</string>
 	<string name="err_signing_signing_failed">Podepsání selhalo</string>
 	<string name="err_signing_list_certs_from_server_failed">Nepodařilo se získat certifikáty ze serveru</string>
 	<string name="err_signing_unlock_not_supported_web">Odemčení tokenu není ve webové verzi podporováno</string>

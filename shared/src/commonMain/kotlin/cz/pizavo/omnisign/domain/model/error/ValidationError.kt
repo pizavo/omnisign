@@ -55,6 +55,13 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		fun remoteValidationFailed(details: String? = null, cause: Throwable? = null): ValidationFailed =
 			ValidationFailed(LocalizableText.of(MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED), details, cause)
 
+		/**
+		 * The validation policy set on the server cannot be used (web target), which names neither its file nor
+		 * what is wrong with it.
+		 */
+		fun remotePolicyInvalid(details: String? = null, cause: Throwable? = null): InvalidPolicy =
+			InvalidPolicy(LocalizableText.of(MessageKey.SERVER_INVALID_POLICY), details, cause)
+
 		/** The document is not a PDF, is damaged, or needs a password to open, for the reason in [details]. */
 		fun invalidDocument(details: String? = null, cause: Throwable? = null): InvalidDocument =
 			InvalidDocument(LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT), details, cause)

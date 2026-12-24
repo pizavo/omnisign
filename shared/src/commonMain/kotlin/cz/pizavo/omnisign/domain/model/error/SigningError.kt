@@ -187,6 +187,27 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun remoteAlgorithmExpired(details: String? = null, cause: Throwable? = null): ExpiredAlgorithm =
 			ExpiredAlgorithm(LocalizableText.of(MessageKey.SERVER_ALGORITHM_EXPIRED), details, cause)
 
+		/**
+		 * The server refused a server-delegated signature because the signing certificate, or a certificate
+		 * above it in its chain, is revoked or suspended (web target), which does not name the certificate.
+		 */
+		fun remoteCertificateRevoked(details: String? = null, cause: Throwable? = null): CertificateRevoked =
+			CertificateRevoked(LocalizableText.of(MessageKey.SERVER_CERTIFICATE_REVOKED), details, cause)
+
+		/**
+		 * The server could not access its signing certificates or their keys (web target), which does not
+		 * say why.
+		 */
+		fun remoteTokenAccessFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SERVER_TOKEN_ACCESS_FAILED), details, cause)
+
+		/**
+		 * The server cannot sign with the chosen certificate and the algorithms that apply, as when the hash
+		 * algorithm does not suit the key (web target), which names none of them.
+		 */
+		fun remoteParametersInvalid(details: String? = null, cause: Throwable? = null): InvalidParameters =
+			InvalidParameters(LocalizableText.of(MessageKey.SERVER_INVALID_PARAMETERS), details, cause)
+
 		/** The signing operation failed for an unclassified reason. */
 		fun signingFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNING_FAILED), details, cause)

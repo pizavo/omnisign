@@ -31,6 +31,11 @@ class ServerRefusalTextTest : FunSpec({
 		MessageKey.SERVER_RATE_LIMIT_EXCEEDED,
 		MessageKey.SERVER_TIMESTAMP_FAILED,
 		MessageKey.SERVER_ALGORITHM_EXPIRED,
+		MessageKey.SERVER_CERTIFICATE_REVOKED,
+		MessageKey.SERVER_TOKEN_ACCESS_FAILED,
+		MessageKey.SERVER_INVALID_PARAMETERS,
+		MessageKey.SERVER_INVALID_POLICY,
+		MessageKey.SERVER_TRUST_STORE_FAILED,
 		MessageKey.VALIDATION_INVALID_DOCUMENT,
 	).map { LocalizableText.of(it) } + LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "50 MB")
 

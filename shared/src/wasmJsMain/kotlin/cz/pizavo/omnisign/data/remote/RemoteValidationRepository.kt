@@ -31,7 +31,8 @@ import io.ktor.http.HttpHeaders
  * content negotiation: the [HttpClient] supplied by the Koin module installs
  * kotlinx-serialization and `expectSuccess = true`, so a non-2xx response surfaces
  * as a thrown `ResponseException` which this implementation maps to
- * [ValidationError.InvalidDocument] when the server could not read the document, otherwise to
+ * [ValidationError.InvalidDocument] when the server could not read the document, to
+ * [ValidationError.InvalidPolicy] when its validation policy cannot be used, otherwise to
  * [ValidationError.ValidationFailed]. Configuration of the HTTP client (base URL,
  * JSON settings, success-expectation) belongs in
  * [cz.pizavo.omnisign.di.webDataModule], not here.
@@ -84,8 +85,9 @@ class RemoteValidationRepository(
      * rejection [serverErrorText] recognizes or for a [profileName] the server has no profile for,
      * which names the server's upload limit for a document larger than it accepts when [capabilities]
      * can be read; the error a local validation reports for a document that is not a PDF or cannot be
-     * read; otherwise the generic remote-validation message. The server's raw text is never
-     * propagated (no `details`), so no JSON or DSS reason reaches the user.
+     * read; a keyed [ValidationError.InvalidPolicy] when the policy set on the server cannot be used,
+     * which only its administrator can put right; otherwise the generic remote-validation message. The
+     * server's raw text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
     private suspend fun validationError(exception: Throwable, profileName: String?): ValidationError {
         val code = exception.serverErrorCode()
@@ -93,6 +95,7 @@ class RemoteValidationRepository(
             ?.let { ValidationError.ValidationFailed(text = it, cause = exception) }
             ?: when (code) {
                 "INVALID_DOCUMENT" -> ValidationError.invalidDocument(cause = exception)
+                "INVALID_POLICY" -> ValidationError.remotePolicyInvalid(cause = exception)
                 else -> ValidationError.remoteValidationFailed(cause = exception)
             }
     }
