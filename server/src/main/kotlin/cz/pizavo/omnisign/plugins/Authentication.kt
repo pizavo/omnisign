@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.acceptLoginState
 import cz.pizavo.omnisign.auth.clearLoginFlowCookie
+import cz.pizavo.omnisign.auth.failedCodeExchangeWarning
 import cz.pizavo.omnisign.auth.hasAcceptedLoginState
 import cz.pizavo.omnisign.auth.hasLoginFlowCookie
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
@@ -192,8 +193,8 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                             parameters.append("code_challenge_method", challenge.method)
                         }
                     },
-                    extraTokenParametersProvider = { _, callback ->
-                        if (provider.pkce) {
+                    extraTokenParametersProvider = { call, callback ->
+                        val parameters = if (provider.pkce) {
                             val verifier = pkceService.takeVerifier(callback.state, provider.name) ?: run {
                                 logger.warn {
                                     "Refused a login callback for provider '${provider.name}': its state is " +
@@ -206,6 +207,8 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                         } else {
                             emptyList()
                         }
+                        call.attributes.put(CODE_SENT, Unit)
+                        parameters
                     },
                 )
                 client = httpClient
@@ -270,7 +273,9 @@ private suspend fun PkceService.takeVerifier(state: String, providerName: String
  * by [acceptsLoginState].
  *
  * What the callback's query says beside the error's code is passed on neither to the app, nor in the answer, nor to
- * the message logged here, since anyone can write such a query.
+ * the message logged here, since anyone can write such a query. A code the provider did not redeem is logged as a
+ * warning that names the settings to check (see [failedCodeExchangeWarning]). The answer names no setting, since a
+ * caller has no business with them, and says to ask the operator when a new sign-in fails too.
  *
  * @param failure What failed.
  * @param providerName The provider's configured name, for the log and the answer.
@@ -285,15 +290,14 @@ private suspend fun ApplicationCall.answerFailedLogin(
 ) {
     val cancelled = failure is OAuth2RedirectError && failure.error in CANCELLED_LOGIN_ERRORS
     val refusal = if (cancelled && hasAcceptedLoginState()) LoginRefusal.ACCESS_DENIED else LoginRefusal.OAUTH_FAILED
-    if (failure is OAuth2InvalidGrantError) {
-        logger.warn {
-            "Provider '$providerName' refused the authorization code of a login (invalid_grant), so nobody was " +
-                "signed in. If this happens to every login, check that the redirect URI registered at the " +
-                "provider is the one this server logged at startup, and that the clocks of both are right."
-        }
-    }
+    val codeSent = CODE_SENT in attributes
+    if (codeSent) logger.warn { failedCodeExchangeWarning(providerName, failure) }
     if (returnRefusedLogin(takeLoginRequest(loginRequestStore), refusal, allowedRedirectUris)) {
-        logger.info { "A login through provider '$providerName' failed with ${refusal.name} before it was completed" }
+        if (!codeSent) {
+            logger.info {
+                "A login through provider '$providerName' failed with ${refusal.name} before it was completed"
+            }
+        }
         return
     }
     val message = when {
@@ -307,7 +311,9 @@ private suspend fun ApplicationCall.answerFailedLogin(
             "Provider '$providerName' refused the authorization code of this sign-in, for instance because the " +
                 "code had expired. Start a new sign-in."
 
-        else -> "The sign-in through provider '$providerName' failed. Start a new one."
+        else ->
+            "The sign-in through provider '$providerName' failed. Start a new one, and if that fails too, tell the " +
+                "operator of this server."
     }
     respond(HttpStatusCode.Unauthorized, ApiError(error = refusal.name, message = message))
 }
@@ -382,6 +388,12 @@ private fun ApplicationCall.requestedLoginHandoff(): LoginRequest? {
  * the verifier it has just stored.
  */
 private val PKCE_CHALLENGE = AttributeKey<PkceChallenge>("OmniSignPkceChallenge")
+
+/**
+ * Call attribute that `extraTokenParametersProvider`, the last hook before the token request, sets on a callback whose
+ * code goes to the provider. From then on a failure is one of the exchange, and before it one of this server's checks.
+ */
+private val CODE_SENT = AttributeKey<Unit>("OmniSignCodeSent")
 
 /**
  * Query parameter naming the page a single-page app wants the finished login returned to.

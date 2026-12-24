@@ -77,6 +77,8 @@ class RefusedLoginTest : FunSpec({
 		oidcClientSecrets = mapOf("idp" to "client-secret".sensitive()),
 	)
 	val octocat = """{"sub":"u1","email":"octocat@example.com","email_verified":true}"""
+	val failedSignIn = "The sign-in through provider 'idp' failed. Start a new one, and if that fails too, tell the " +
+		"operator of this server."
 	lateinit var sessionsDb: File
 
 	beforeTest {
@@ -291,6 +293,29 @@ class RefusedLoginTest : FunSpec({
 			message = "This sign-in is over, or it was started in another browser or with cookies blocked. " +
 				"Start a new one.",
 		)
+	}
+
+	/** Sign in through [login]'s provider from an app and without a hand-off, and return what the server logs. */
+	fun logOf(
+		login: Refused,
+		overrides: Module = module { },
+		check: suspend (returned: HttpResponse, answered: HttpResponse) -> Unit = { _, _ -> },
+	): List<ILoggingEvent> {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+		server.addAppender(appender)
+		try {
+			serve(login, overrides) {
+				val browser = browser()
+				check(
+					callBack(browser, start(browser, returnTo = app)),
+					callBack(browser, start(browser, returnTo = null)),
+				)
+			}
+		} finally {
+			server.detachAppender(appender)
+		}
+		return appender.list
 	}
 
 	test("the logins below cover every refusal, but for the one of a cancelled login") {
@@ -567,7 +592,7 @@ class RefusedLoginTest : FunSpec({
 								LoginRefusal.ACCESS_DENIED ->
 									"The sign-in was cancelled, or provider 'idp' refused it."
 
-								else -> "The sign-in through provider 'idp' failed. Start a new one."
+								else -> failedSignIn
 							},
 						)
 						parkedLogins() shouldBe emptyList()
@@ -650,6 +675,87 @@ class RefusedLoginTest : FunSpec({
 		val refusedCodes = appender.list.filter { "(invalid_grant)" in it.formattedMessage }
 		refusedCodes.map { it.level } shouldBe List(3) { Level.WARN }
 		appender.list.filter { "555 0100" in it.formattedMessage } shouldBe emptyList()
+	}
+
+	test("warns once of a code the identity provider does not redeem, with its error code and the settings to check") {
+		val theClient = "Check the provider's clientId in the server's configuration and its client secret, " +
+			"OMNISIGN_OIDC_IDP_CLIENT_SECRET."
+		val theCode = "If this happens to every login, check that the redirect URI registered at the provider is the " +
+			"one this server logged at startup, and that the clocks of both are right."
+		val theRedirectUri = "Check that the redirect URI registered at the provider is the one this server logged " +
+			"at startup, and that OMNISIGN_EXTERNAL_URL is the server's public address."
+		val everything = "If this happens to every login, check the provider's clientId, its client secret and the " +
+			"redirect URI registered there, and that this server reaches the provider's token endpoint."
+		val badRequest = HttpStatusCode.BadRequest
+		val answers = listOf(
+			Triple(badRequest, """{"error":"redirect_uri_mismatch"}""", "(redirect_uri_mismatch)" to theRedirectUri),
+			Triple(HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""", "(invalid_client)" to theClient),
+			Triple(badRequest, """{"error":"unauthorized_client"}""", "(unauthorized_client)" to theClient),
+			Triple(
+				HttpStatusCode.OK,
+				"""{"error":"incorrect_client_credentials"}""",
+				"(incorrect_client_credentials)" to theClient,
+			),
+			Triple(HttpStatusCode.OK, """{"error":"bad_verification_code"}""", "(bad_verification_code)" to theCode),
+			Triple(badRequest, """{"error":"${"e".repeat(64)}"}""", "(${"e".repeat(64)})" to everything),
+			Triple(
+				badRequest,
+				"""{"error":"invalid_client","error_description":"Call 5550100 (error code = forged)"}""",
+				"(invalid_client)" to theClient,
+			),
+			Triple(
+				badRequest,
+				"""{"error":"${"5550100".repeat(10)}"}""",
+				"with an error code of a form that is not logged" to everything,
+			),
+			Triple(
+				badRequest,
+				"""{"error":"invalid_client\nWARN 5550100"}""",
+				"with an error code of a form that is not logged" to everything,
+			),
+			Triple(badRequest, """{"error":""}""", "with an error code of a form that is not logged" to everything),
+			Triple(HttpStatusCode.OK, """{"note":"5550100"}""", null to everything),
+			Triple(HttpStatusCode.ServiceUnavailable, "call 5550100", null to everything),
+		)
+		answers.forEach { (status, body, expected) ->
+			withClue("$status $body") {
+				val (code, advice) = expected
+				val login = Refused(
+					LoginRefusal.OAUTH_FAILED,
+					HttpStatusCode.Unauthorized,
+					provider(),
+					token = body,
+					tokenStatus = status,
+				)
+
+				val logged = logOf(login) { returned, answered ->
+					returned.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+					answered.status shouldBe HttpStatusCode.Unauthorized
+					Json.decodeFromString<ApiError>(answered.bodyAsText()) shouldBe
+						ApiError("OAUTH_FAILED", failedSignIn)
+				}
+
+				val outcome = code?.let { "refused the authorization code of a login $it" }
+					?: "did not redeem the authorization code of a login and named no error code"
+				logged.filter { "authorization code of a login" in it.formattedMessage }
+					.map { it.level to it.formattedMessage } shouldBe
+					List(2) { Level.WARN to "Provider 'idp' $outcome, so nobody was signed in. $advice" }
+				logged.filter { "before it was completed" in it.formattedMessage } shouldBe emptyList()
+				logged.filter { "5550100" in it.formattedMessage } shouldBe emptyList()
+			}
+		}
+	}
+
+	test("does not blame the identity provider for a login whose code it was never sent") {
+		val verifiers = mockk<PkceVerifierStore> {
+			coEvery { put(any(), any(), any()) } returns Unit
+			coEvery { consume(any()) } returns null
+		}
+
+		val logged = logOf(refusedLogins.first(), module { single<PkceVerifierStore> { verifiers } })
+
+		logged.count { "has no PKCE verifier left" in it.formattedMessage } shouldBe 2
+		logged.filter { "authorization code of a login" in it.formattedMessage } shouldBe emptyList()
 	}
 
 	test("says that a sign-in is over to a user who opens its callback from the browser's history") {

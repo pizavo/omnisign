@@ -239,13 +239,14 @@ completes the login as for any other provider. A user who hides their address si
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
    `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
    not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
-   wrote goes along with it, and the server logs the reason for you. When it logs that the IdP refused
-   the code (`invalid_grant`) of every login, check that the redirect URI registered there is the one
-   the server logs at startup, and that the clocks of both are right. A login that began without
-   `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
-   An unexpected error of the server's own, such as a sessions database it cannot write, sends the
-   browser back with `OAUTH_FAILED` too, with the exception in the log; without a `returnTo`, the
-   answer is `500 INTERNAL_ERROR`.
+   wrote goes along with it, and the server logs the reason for you. A code the IdP does not redeem is
+   a warning there, with the IdP's error code and the settings to check: `clientId` and the client
+   secret for `invalid_client`, the redirect URI registered at the IdP and `OMNISIGN_EXTERNAL_URL` for
+   `redirect_uri_mismatch`, and that redirect URI and the clocks of both sides when every login ends
+   with `invalid_grant`. A login that began without `returnTo` gets the status and the JSON as before,
+   and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a
+   sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, with the
+   exception in the log; without a `returnTo`, the answer is `500 INTERNAL_ERROR`.
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.
 
