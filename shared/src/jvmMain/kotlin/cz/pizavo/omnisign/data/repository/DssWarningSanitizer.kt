@@ -55,6 +55,11 @@ class DssWarningSanitizer {
 	 *   algorithm. Each becomes a summary as it is, never matched against a pattern, so that a
 	 *   frontend can show it in its user's language, and its English comes before [rawWarnings] in
 	 *   [SanitizedWarnings.raw].
+	 * @param embeddedFor The identifiers of the certificates for which the finished document holds
+	 *   revocation data that can be used. DSS says of a certificate that no revocation data was found
+	 *   while it works, before it has looked for any or before it found some for another certificate that
+	 *   covers this one too. What it says so of these certificates is left out, as it does not hold for
+	 *   the document. It stays in [SanitizedWarnings.raw].
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -67,6 +72,7 @@ class DssWarningSanitizer {
 		suppressedCategories: Set<WarningCategory> = emptySet(),
 		findings: Map<WarningCategory, Set<String>> = emptyMap(),
 		ownWarnings: List<LocalizableText> = emptyList(),
+		embeddedFor: Set<String> = emptySet(),
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
@@ -89,7 +95,9 @@ class DssWarningSanitizer {
 					unclassified += text
 					continue
 				}
-				buckets.record(match.first, match.second, extractNextUpdate(text), concerns)
+				val (category, ids) = match
+				val affected = if (category in NOTHING_FOUND_CATEGORIES) ids - embeddedFor else ids
+				buckets.record(category, affected, extractNextUpdate(text), concerns)
 			}
 			if (concerns(null)) unmatched += if (unclassified.size == texts.size) listOf(raw) else unclassified
 		}
@@ -197,7 +205,11 @@ class DssWarningSanitizer {
 	
 	companion object {
 		private const val PLACEHOLDER_ID = "_"
-		
+
+		/** The categories that say that no revocation data was found for a certificate. */
+		private val NOTHING_FOUND_CATEGORIES =
+			setOf(WarningCategory.REVOCATION_NOT_FOUND, WarningCategory.REVOCATION_POE_MISSING)
+
 		private const val CERT_ID = """C-[A-F0-9]+"""
 		private const val TS_ID = """T-[A-F0-9]+"""
 		
