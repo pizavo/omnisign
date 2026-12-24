@@ -36,7 +36,8 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
  *
  * A verdict only ever becomes stricter: a signature or timestamp whose indication [rerun] raises keeps the
  * one it has here. DSS holds a rejected timestamp against a signature too, for example when it is older
- * than the signing certificate, and distrusting the timestamp does not clear that up.
+ * than the signing certificate, and distrusting the timestamp does not clear that up. The revocation data
+ * of such a signature still comes from [rerun], where a rejected timestamp seals none of it.
  *
  * A signature whose indication or sub-indication changes says so first of its errors, because DSS's own
  * messages only say what the signature lacks then, not that the document has a timestamp which would have
@@ -62,7 +63,11 @@ internal fun ValidationReport.underTrustPolicy(rejected: Set<String>, rerun: Val
 	/** The result [signature] takes. */
 	fun judged(signature: SignatureValidationResult): SignatureValidationResult {
 		val other = rerunSignatures.getValue(signature.signatureId)
-		val result = if (other.indication.strictness >= signature.indication.strictness) other else signature
+		val result = if (other.indication.strictness >= signature.indication.strictness) {
+			other
+		} else {
+			signature.copy(revocations = other.revocations)
+		}
 		val changed = result.indication != signature.indication || result.subIndication != signature.subIndication
 		return result.copy(
 			errors = if (changed) {

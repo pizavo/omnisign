@@ -2049,6 +2049,9 @@ components:
           type: boolean
         sealedByTimestamp:
           type: boolean
+          description: >-
+            Whether a document timestamp covers this revocation data that passed validation itself and
+            whose authority is trusted for timestamping, so that it proves when the data already existed.
         origin:
           type: string
         sourceUrl:

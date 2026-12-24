@@ -9,7 +9,8 @@ import kotlinx.serialization.Serializable
  * @property status Status the responder asserted — "GOOD", "REVOKED", or "UNKNOWN".
  * @property revoked True when [status] is "REVOKED".
  * @property embedded Whether the token came from inside the document (vs. a remote fetch or cache).
- * @property sealedByTimestamp Whether a document/archive timestamp covers the token (proof-of-existence).
+ * @property sealedByTimestamp Whether a document/archive timestamp that passed validation, and that the trust
+ *   policy accepts, covers the token and so proves when it already existed.
  * @property origin Raw DSS revocation origin (e.g. "DSS_DICTIONARY", "EXTERNAL").
  * @property sourceUrl Address the token was obtained from, when DSS recorded one; `null` for embedded tokens.
  * @property producedAt ISO-8601 responder production time (OCSP `producedAt` / CRL signing time).

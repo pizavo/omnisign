@@ -25,8 +25,9 @@ import kotlin.time.Instant
  *   as opposed to a remote fetch or local cache. For PAdES, "inside the document" is the `/DSS`
  *   Document Security Store dictionary (and the per-signature `/VRI` entries) — long-term validation
  *   material carried in the file itself, per ISO 32000-2 §12.8.4.3 and ETSI EN 319 142-1.
- * @property sealedByTimestamp Whether a non-failed document/archive timestamp covers this token,
- *   giving it a proof-of-existence (the durable, self-contained proof of status at signing).
+ * @property sealedByTimestamp Whether a document/archive timestamp covers this token that passed
+ *   validation itself and that the trust policy accepts ([TimestampValidationResult.policyUntrusted]),
+ *   which proves when the token already existed.
  * @property origin Raw DSS revocation origin (e.g. `"DSS_DICTIONARY"`, `"EXTERNAL"`) for auditing.
  * @property sourceUrl Address the token was obtained from (OCSP responder / CRL distribution point)
  *   when DSS recorded one; `null` for tokens read from the document, where nothing was contacted.

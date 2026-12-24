@@ -661,10 +661,11 @@ class DssValidationRepository(
 	}
 
 	/**
-	 * Ids of revocation tokens covered by a document- or archive-timestamp that did not fail
-	 * validation. Such a timestamp seals the embedded revocation data, giving it a
-	 * proof-of-existence — the basis for the "no remote check needed, provably contemporaneous"
-	 * statement on a PAdES-BASELINE-LTA (or any archive-timestamped) signature.
+	 * Ids of revocation tokens covered by a document or archive timestamp that passed validation. Such a
+	 * timestamp seals the embedded revocation data: it proves that the data already existed when the timestamp
+	 * was made and has not changed since. A timestamp DSS could not confirm proves neither. One the trust
+	 * policy rejects proves neither as well; DSS cannot confirm it in the validation without its authority,
+	 * which the report takes the revocation data from (see [underTrustPolicy]).
 	 */
 	private fun timestampSealedRevocationIds(
 		diagnosticData: DiagnosticData,
@@ -675,7 +676,7 @@ class DssValidationRepository(
 				it.type == eu.europa.esig.dss.enumerations.TimestampType.DOCUMENT_TIMESTAMP ||
 					it.type == eu.europa.esig.dss.enumerations.TimestampType.ARCHIVE_TIMESTAMP
 			}
-			.filter { timestampResults[it.id]?.indication != ValidationIndication.TOTAL_FAILED }
+			.filter { timestampResults[it.id]?.indication == ValidationIndication.TOTAL_PASSED }
 			.flatMap { it.timestampedRevocations }
 			.map { it.id }
 			.toSet()

@@ -508,6 +508,30 @@ class RejectedTimestampVerdictTest : FunSpec({
 		rejected.signatures.single().errors shouldNotContain noProof
 	}
 
+	/** Whether the report on [pdf] calls the signer's revocation data in the document sealed, given who is trusted. */
+	suspend fun sealed(pdf: ByteArray, vararg authorities: Pair<TestPki.Leaf, TrustedCertificateType>): Boolean =
+		validate(pdf, trusting(*authorities)).signatures.single().revocations
+			.single { it.embedded }.sealedByTimestamp
+
+	test("revocation data is sealed only by a timestamp that passed and that the trust settings accept") {
+		val archive = archived(signed(validSigner, secondTsa), firstTsa)
+		val secondAccepted = secondTsaCa to TrustedCertificateType.TSA
+
+		sealed(archive, firstTsaCa to TrustedCertificateType.TSA, secondAccepted).shouldBeTrue()
+		sealed(archive, firstTsaCa to TrustedCertificateType.CA, secondAccepted).shouldBeFalse()
+		sealed(archive, secondAccepted).shouldBeFalse()
+		sealed(stamped(archive, secondTsa), firstTsaCa to TrustedCertificateType.CA, secondAccepted).shouldBeTrue()
+	}
+
+	test("a rejected timestamp seals no revocation data of a signature it speaks against") {
+		val archive = archived(signed(validSigner, firstTsa, time = day(-40)), firstTsa)
+		val rejected = validate(archive, trusting(firstTsaCa to TrustedCertificateType.CA))
+
+		rejected.overallResult shouldBe ValidationResult.INVALID
+		rejected.signatures.single().revocations.single { it.embedded }.sealedByTimestamp.shouldBeFalse()
+		sealed(archive, firstTsaCa to TrustedCertificateType.TSA).shouldBeTrue()
+	}
+
 	test("the exported JSON report gives the verdict reached without the rejected timestamp") {
 		val pdf = signed(expiredSigner, firstTsa)
 

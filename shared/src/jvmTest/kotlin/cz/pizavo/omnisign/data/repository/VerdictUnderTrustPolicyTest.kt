@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.validation.RevocationInfo
 import cz.pizavo.omnisign.domain.model.validation.SignatureValidationResult
 import cz.pizavo.omnisign.domain.model.validation.TimestampValidationResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
@@ -123,6 +124,25 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 
 			first.underTrustPolicy(setOf("rejected"), rerun) shouldBe first
 		}
+	}
+
+	test("a signature that keeps the stricter result takes what is said of its revocation data from the rerun") {
+		/** The revocation data of a signature, which a timestamp seals when [sealed]. */
+		fun revocations(sealed: Boolean) = listOf(
+			RevocationInfo(
+				method = "CRL",
+				status = "GOOD",
+				revoked = false,
+				embedded = true,
+				sealedByTimestamp = sealed,
+				origin = "DSS_DICTIONARY",
+			),
+		)
+		val first = report(listOf(signature("s", failed).copy(revocations = revocations(sealed = true))))
+		val rerun = report(listOf(signature("s", undetermined).copy(revocations = revocations(sealed = false))))
+
+		first.underTrustPolicy(setOf("rejected"), rerun).signatures.single() shouldBe
+			signature("s", failed).copy(revocations = revocations(sealed = false))
 	}
 
 	test("a rejected timestamp keeps its result, and the others take the one they have without it") {

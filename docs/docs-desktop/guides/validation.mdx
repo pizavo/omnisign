@@ -141,6 +141,9 @@ online during validation), the responder or CRL distribution-point URL when know
 (OCSP: *Response produced* / *Status as of* / *Fresh until*; CRL: *CRL issued* / *Next CRL by*), and
 the revocation date and reason when revoked.
 
+A document timestamp seals the checks it covers only when it passed validation itself and its
+authority is trusted for timestamping: only then does it prove when they already existed.
+
 Every check is listed rather than one being chosen, so an embedded token sealed at signing and a
 fresh one fetched during validation both appear — a stale embedded result never masks a fresh one,
 or vice versa.

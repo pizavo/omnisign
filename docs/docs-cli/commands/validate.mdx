@@ -147,6 +147,10 @@ qualification error. Pass `--detailed` to expand every certificate into its comp
 every distinguished-name component and extension — the terminal equivalent of the desktop app's
 full-certificate view.
 
+In the `Revocation:` block, `sealed by document timestamp` says that a document timestamp covers the
+revocation data in the document and so proves when it already existed. Only a timestamp that passed
+validation itself, and whose authority is trusted for timestamping, seals anything.
+
 A value the report takes from the document or a certificate, such as the signer's name, a
 distinguished name, a policy notice or a message, is printed as it is, except that a line break, a
 terminal escape sequence or another control or formatting character in it is printed as a `\u`
