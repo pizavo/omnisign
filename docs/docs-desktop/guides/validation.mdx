@@ -224,9 +224,11 @@ If validation surfaces any trusted-list issues, a **Trusted List Warnings** sect
 bottom of the report. It names the trusted lists that could not be downloaded, a custom list whose
 signing certificate cannot be read, any list whose signature could not be verified — the EU
 LOTL, a member-state list, or a custom list registered with a signing certificate — and any list
-whose content could not be read as a trusted list, for instance because its address now serves
-another XML document. The validation goes on without such a list, so a signature whose trust rests
-on it can come out `INDETERMINATE`.
+whose content could not be read as a trusted list, for instance because its address serves another
+XML document. The validation goes on without such a list, so a signature whose trust rests on it can
+come out `INDETERMINATE`. A list that could not be downloaded, or whose address no longer serves a
+trusted list, is still used from its last good copy, if there is one, and named as one that could not
+be refreshed.
 
 ## 4. Export a validation report
 

@@ -1078,7 +1078,8 @@ class DssServiceFactory(
 		 * none of the lists it points to is used then. [MessageKey.WARNING_TRUSTED_LIST_CONTENT_UNREADABLE]
 		 * names the other downloaded lists that DSS could not read as a trusted list, such as a custom
 		 * list without a signing certificate whose address serves another XML document: DSS takes no
-		 * certificate from those and only logs it. What is no XML at all counts as not downloaded. The
+		 * certificate from those and only logs it. What is no XML at all counts as not downloaded, and so
+		 * does whatever else is no trusted list while a cached copy is one ([TrustedListCacheLoader]). The
 		 * first argument of each warning is the English count phrase so a localizing frontend can
 		 * re-render it in the target language's plural.
 		 *

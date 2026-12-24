@@ -682,6 +682,10 @@ class TrustedSourceRegistry(
 	 * Reading a local file costs next to nothing, and the copy still stands in, through the
 	 * offline loader, when the file cannot be read.
 	 *
+	 * The loader is a [TrustedListCacheLoader], so when what a list's address or file supplies is no
+	 * trusted list, the refresh fails for that list, as when it cannot be downloaded, and a copy that is
+	 * one stays in use.
+	 *
 	 * The underlying [ProxyAuthDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose
 	 * TLS chains anchor in national eIDAS roots absent from a trimmed `cacerts`
@@ -696,7 +700,7 @@ class TrustedSourceRegistry(
 	private fun newOnlineLoader(entry: RetainedTl): FileCacheDataLoader {
 		val cacheDir = cacheDirectory().also { it.mkdirs() }
 		val proxy = proxyConfig
-		return FileCacheDataLoader().apply {
+		return TrustedListCacheLoader().apply {
 			setCacheExpirationTime(if (entry.readsLocalFile) FORCE_REFRESH_EXPIRATION_MS else cacheExpirationMillis)
 			setDataLoader(
 				ProxyAuthDataLoader(loginGuard = proxyLoginGuard).apply {

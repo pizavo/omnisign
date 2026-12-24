@@ -86,7 +86,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * It verifies that a custom list configured with a signing certificate supplies trust only while
  * its signature verifies against that certificate, that the warning and the log say so when it
  * does not, and that a list configured without one is used whatever its signature, unless its content
- * is no trusted list at all, which the warning and the log say too. A list left out
+ * is no trusted list at all, which the warning and the log say too. Such content does not take the place of
+ * a trusted list downloaded before, whose copy goes on supplying its trust, at a later start too, while the
+ * list is reported as not refreshed. A list left out
  * supplies trust again once the reason is gone, even when its copy has not changed, and after a hard
  * refresh the scheduled refresh carries on from the copies the hard refresh loaded, reading them
  * from the cache again. A hard refresh that downloads no list keeps the job that loaded the list;
@@ -495,31 +497,67 @@ class TrustedSourceRegistryTest : FunSpec({
 		expectWarning(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "not XML at all")
 	}
 
-	test("a list whose content breaks loses its trust with a warning, logged once, until it is a trusted list again") {
+	test("content that is no trusted list is logged once and supplies no trust, until it is a trusted list") {
 		val listed = generateSelfSignedCert()
-		val xml = compiledList(listed)
-		val url = listUrl("breaking.xml", xml)
-		val config = customListConfig("breaking-tl", url, null)
+		val url = listUrl("never-a-list.xml", "<html/>")
+		val config = customListConfig("never-a-list-tl", url, null)
 		val registry = isolatedRegistry()
-		registry.composeInto(CommonCertificateVerifier(), config).shouldBeEmpty()
+		val without = CommonCertificateVerifier()
 
-		listUrl("breaking.xml", "<html/>")
 		val events = eventsLoggedDuring {
+			registry.composeInto(without, config) shouldBe listOf(unreadableContentWarning(url))
 			registry.refreshAll()
 			registry.forceRefreshAll().shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name shouldBe
-				"breaking-tl"
+				"never-a-list-tl"
 		}
-		val broken = CommonCertificateVerifier()
-		registry.composeInto(broken, config) shouldBe listOf(unreadableContentWarning(url))
-		broken.trustedCertSources.numberOfCertificates shouldBe 0
+		without.trustedCertSources.numberOfCertificates shouldBe 0
 		events.filter { it.formattedMessage.contains("could not be read as a trusted list") }
-			.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG)
+			.map { it.level } shouldBe listOf(Level.WARN, Level.DEBUG, Level.DEBUG)
 
-		listUrl("breaking.xml", xml)
+		listUrl("never-a-list.xml", compiledList(listed))
 		registry.forceRefreshAll().shouldBeNull()
 		val mended = CommonCertificateVerifier()
 		registry.composeInto(mended, config).shouldBeEmpty()
 		mended.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a list whose content breaks keeps the trust of its last good copy, and is reported as not refreshed") {
+		val listed = generateSelfSignedCert()
+		val renewed = generateSelfSignedCert()
+		val good = compiledList(listed)
+
+		listOf("<html/>", "<html><body>Sign in<br></body></html>", "Bad Gateway", good.dropLast(99)).forEach { broken ->
+			withClue(broken.take(80)) {
+				val url = listUrl("breaking.xml", good)
+				val config = customListConfig("breaking-tl", url, null)
+				val notRefreshed = listOf(
+					LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "1 trusted list", url)
+				)
+				val signal = TrustedListRefreshSignal()
+				val registry = isolatedRegistry(signal)
+				registry.composeInto(CommonCertificateVerifier(), config).shouldBeEmpty()
+
+				listUrl("breaking.xml", broken)
+				registry.refreshAll()
+				signal.lastFailure.value.shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name shouldBe
+					"breaking-tl"
+				registry.forceRefreshAll().shouldBeInstanceOf<TrustedListRefreshFailure.CustomList>().name shouldBe
+					"breaking-tl"
+
+				listOf(registry, isolatedRegistry()).forEach { runningOrStartedLater ->
+					val cv = CommonCertificateVerifier()
+					runningOrStartedLater.composeInto(cv, config) shouldBe notRefreshed
+					cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+					runningOrStartedLater.hasIncompleteTrust() shouldBe true
+				}
+
+				listUrl("breaking.xml", compiledList(renewed))
+				registry.forceRefreshAll().shouldBeNull()
+				val mended = CommonCertificateVerifier()
+				registry.composeInto(mended, config).shouldBeEmpty()
+				mended.trustedCertSources.certificates shouldBe listOf(CertificateToken(renewed))
+			}
+		}
 	}
 
 	test("a hard refresh drops the trust of a list whose listed certificate was swapped after it was signed") {
@@ -1028,6 +1066,34 @@ class TrustedSourceRegistryTest : FunSpec({
 		secondFile.writeText(secondXml)
 		registry.refreshAll()
 		signal.undownloadedLists.value.shouldBeEmpty()
+	}
+
+	test("a web page in place of one of the EU LOTL's lists leaves that list its trust, and the refresh names it") {
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val first = generateSelfSignedCert()
+		val second = generateSelfSignedCert()
+		val firstFile = File(listDir, "page-member-first.xml").apply {
+			writeText(signed(compiledList(first), signer, signerCertificate))
+		}
+		val secondFile = File(listDir, "page-member-second.xml").apply {
+			writeText(signed(compiledList(second), signer, signerCertificate))
+		}
+		val cacheDir = cacheDirNamed("page-members")
+		val signal = TrustedListRefreshSignal()
+		val registry = euLotlStandIn(cacheDir, signerCertificate, firstFile, secondFile, signal = signal)
+		registry.warmUp(useEuLotl = true, customTls = emptyList())
+		secondFile.writeText("<html><body>Moved</body></html>")
+		ageCachedCopies(cacheDir, 5.hours)
+
+		registry.refreshAll()
+
+		signal.undownloadedLists.value shouldBe listOf(secondFile.toURI().toString())
+		signal.lastFailure.value shouldBe null
+		listOf(registry, euLotlStandIn(cacheDir, signerCertificate, firstFile, secondFile)).forEach {
+			certificatesUsed(it, euLotlConfig) shouldContainExactlyInAnyOrder
+				listOf(CertificateToken(first), CertificateToken(second))
+		}
 	}
 
 	test("a start names one of the EU LOTL's lists it cannot download, though an older copy supplies its trust") {

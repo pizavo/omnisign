@@ -192,9 +192,10 @@ certificates issued by the affected member state may be unavailable.
 The section also names a custom trusted list whose signing certificate cannot be read, and any
 trusted list whose signature could not be verified: the EU LOTL, a member-state list, or a custom
 list registered with [`--signing-cert`](../configuration/trusted-lists#config-tl-add). It names a
-list whose content could not be read as a trusted list, too, for instance because its address now
-serves another XML document. The validation goes on without such a list, so a signature whose trust
-rests on it can come out `INDETERMINATE`.
+list whose content could not be read as a trusted list, too, for instance because its address serves
+another XML document. The validation goes on without such a list, so a signature whose trust rests on
+it can come out `INDETERMINATE`. When the address served the list before, the validation goes on with
+that last good copy instead, and names the list as one that could not be refreshed.
 
 ### Trust tier
 
