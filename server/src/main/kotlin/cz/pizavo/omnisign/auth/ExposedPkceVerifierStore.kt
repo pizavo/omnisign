@@ -29,7 +29,9 @@ private val logger = KotlinLogging.logger {}
  * length), keyed by the OAuth2 `state` parameter (HMAC-signed via
  * [io.ktor.util.StatelessHmacNonceManager]). On [consume] the row is deleted atomically
  * inside the same transaction as the lookup, so the verifier is genuinely single-use —
- * a replayed callback URL gets nothing on the second hit.
+ * a replayed callback URL gets nothing on the second hit. The transaction holds SQLite's
+ * write lock from its start ([connectSessionsDb]), so sign-ins at the same moment wait for
+ * each other.
  *
  * On-disk verifier exposure: the server keeps the sessions database file to its own
  * account ([restrictSessionsDbToOwner] makes it `0600` where the file system has POSIX
@@ -39,8 +41,7 @@ private val logger = KotlinLogging.logger {}
  * access, which is unusual.
  *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL +
- * driver change at the [Database.Companion.connect] call site; this class's code is
- * unchanged.
+ * driver change in [connectSessionsDb]; this class's code is unchanged.
  *
  * @param database Connected Exposed [Database] handle. The store does not own the
  *   underlying connection pool or close it; lifecycle belongs to the caller (Koin).

@@ -4,7 +4,6 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import org.jetbrains.exposed.v1.jdbc.Database
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -23,10 +22,7 @@ class ExposedPkceVerifierStoreTest : FunSpec({
     fun withStore(block: suspend (ExposedPkceVerifierStore) -> Unit) {
         val tempDb = File.createTempFile("exposed-pkce-test-", ".db").also { it.delete() }
         try {
-            val database = Database.connect(
-                "jdbc:sqlite:${tempDb.absolutePath}",
-                driver = "org.sqlite.JDBC",
-            )
+            val database = connectSessionsDb(tempDb)
             val store = ExposedPkceVerifierStore(database).also { it.initSchema() }
             kotlinx.coroutines.runBlocking { block(store) }
         } finally {

@@ -17,14 +17,17 @@ import java.io.File
 import java.nio.file.attribute.PosixFilePermissions
 import kotlin.io.path.getPosixFilePermissions
 import org.jetbrains.exposed.v1.jdbc.Database
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.koin.core.Koin
 import org.koin.dsl.koinApplication
+import org.sqlite.SQLiteConfig
+import org.sqlite.SQLiteConnection
 
 /**
  * Verifies the session database the server's DI graph opens: the graph creates the database's
  * directory when it is missing, and stops with a message naming a directory it cannot create, rather
  * than leaving SQLite to report later that it cannot open the file. On Linux and macOS, it keeps the
- * database to the server's account.
+ * database to the server's account. Its transactions take the write lock as they begin and wait for it.
  */
 class ServerSessionsDatabaseBindingTest : FunSpec({
 
@@ -80,6 +83,17 @@ class ServerSessionsDatabaseBindingTest : FunSpec({
 		withServerGraph(dbFile) { koin -> koin.get<Database>() }
 
 		dbFile.toPath().getPosixFilePermissions() shouldBe PosixFilePermissions.fromString("rw-------")
+	}
+
+	test("the transactions of the graph's database take the write lock as they begin, and wait for it") {
+		withServerGraph(tempdir().resolve("sessions.db")) { koin ->
+			transaction(koin.get<Database>()) {
+				val connection = connection.connection as SQLiteConnection
+
+				connection.connectionConfig.transactionMode shouldBe SQLiteConfig.TransactionMode.IMMEDIATE
+				connection.busyTimeout shouldBe 5_000
+			}
+		}
 	}
 
 	test("a directory that cannot be created stops the opening with a message naming it") {

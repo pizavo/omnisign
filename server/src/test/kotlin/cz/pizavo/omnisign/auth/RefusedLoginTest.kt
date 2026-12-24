@@ -47,7 +47,6 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import org.slf4j.LoggerFactory
@@ -217,7 +216,7 @@ class RefusedLoginTest : FunSpec({
 
 	/** Have the database hold the request to return the login with [state] to [returnTo]. */
 	suspend fun park(state: String, returnTo: String) {
-		val database = Database.connect("jdbc:sqlite:${sessionsDb.absolutePath}", driver = "org.sqlite.JDBC")
+		val database = connectSessionsDb(sessionsDb)
 		val logins = ExposedLoginRequestStore(database).apply { initSchema() }
 		logins.put(state, LoginRequest(returnTo, "challenge-value"), LOGIN_FLOW_TTL)
 	}

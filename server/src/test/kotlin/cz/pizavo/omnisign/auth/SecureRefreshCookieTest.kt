@@ -72,7 +72,7 @@ class SecureRefreshCookieTest : FunSpec({
 	/** Run [block] against a server behind a proxy that terminates TLS, handing it the sessions database. */
 	fun withServer(block: suspend ApplicationTestBuilder.(Database) -> Unit) {
 		val dbFile = File.createTempFile("secure-refresh-cookie-test-", ".db").also { it.delete() }
-		val database = Database.connect("jdbc:sqlite:${dbFile.absolutePath}", driver = "org.sqlite.JDBC")
+		val database = connectSessionsDb(dbFile)
 		System.setProperty(SESSIONS_DB_FILE_PROPERTY, dbFile.absolutePath)
 		try {
 			testApplication {

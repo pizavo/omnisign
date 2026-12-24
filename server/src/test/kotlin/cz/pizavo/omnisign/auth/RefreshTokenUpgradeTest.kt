@@ -45,7 +45,7 @@ class RefreshTokenUpgradeTest : FunSpec({
 	suspend fun withDatabase(block: suspend (Database) -> Unit) {
 		val dbFile = File.createTempFile("refresh-upgrade-test-", ".db").also { it.delete() }
 		try {
-			block(Database.connect("jdbc:sqlite:${dbFile.absolutePath}", driver = "org.sqlite.JDBC"))
+			block(connectSessionsDb(dbFile))
 		} finally {
 			dbFile.delete()
 			File("${dbFile.absolutePath}-journal").delete()

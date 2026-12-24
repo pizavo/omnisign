@@ -80,7 +80,7 @@ private val logger = KotlinLogging.logger {}
  * for hashing a high-entropy credential.
  *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL + driver
- * change at the [Database.Companion.connect] call site; this class's code is unchanged.
+ * change in [connectSessionsDb]; this class's code is unchanged.
  *
  * @param database Connected Exposed [Database] handle. The store does not own the
  *   underlying connection pool or close it; lifecycle belongs to the caller (Koin).
@@ -224,9 +224,9 @@ class ExposedRefreshTokenStore(
         }
 
     /**
-     * Marks the token used before it looks up the login, so that SQLite takes its write lock first:
-     * a transaction that has read already can be refused that lock without a wait
-     * (`SQLITE_BUSY`) while another request refreshes.
+     * Marks the token used before it looks up the login. SQLite needs no such order, since the whole
+     * transaction holds the write lock ([connectSessionsDb]), but a backend that locks single rows makes
+     * this one wait there for a refresh of the same token, and so finds the successor that refresh stored.
      */
     override suspend fun deleteLogin(token: String): Boolean =
         withContext(Dispatchers.IO) {

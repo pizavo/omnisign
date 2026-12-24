@@ -36,8 +36,12 @@ private val logger = KotlinLogging.logger {}
  * from one issued directly at the callback, including how it ages against
  * [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds].
  *
+ * [consume] looks the code up and then deletes it in one transaction, which holds SQLite's write
+ * lock from its start ([connectSessionsDb]), so a code is redeemed once and sign-ins at the same
+ * moment wait for each other.
+ *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL + driver change
- * at the [Database.Companion.connect] call site; this class's code is unchanged.
+ * in [connectSessionsDb]; this class's code is unchanged.
  *
  * @param database Connected Exposed [Database] handle. The store does not own the underlying
  *   connection pool or close it; lifecycle belongs to the caller (Koin).

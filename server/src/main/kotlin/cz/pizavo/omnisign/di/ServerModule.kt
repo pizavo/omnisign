@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.PkceVerifierStore
 import cz.pizavo.omnisign.auth.RefreshTokenStore
 import cz.pizavo.omnisign.auth.ServerPasswordCallback
+import cz.pizavo.omnisign.auth.connectSessionsDb
 import cz.pizavo.omnisign.auth.createSessionsDbDirectory
 import cz.pizavo.omnisign.auth.restrictSessionsDbToOwner
 import cz.pizavo.omnisign.auth.sessionsDbFile
@@ -118,12 +119,11 @@ import java.nio.file.Path
  * - [Database] singleton: SQLite connection rooted at [sessionsDbFile]. Created lazily
  *   on first injection, after [createSessionsDbDirectory] has created the parent directory if
  *   it does not exist, or failed naming it when it cannot be created, and after
- *   [restrictSessionsDbToOwner] has kept the file to the server's account. Each connection sets
- *   `PRAGMA busy_timeout` ([SQLITE_BUSY_TIMEOUT_MS]) so that when two session writes contend
- *   for the same row — two browser tabs firing `/auth/refresh` on the same cookie at once —
- *   the loser waits for the winner to commit and then finds the token used (a clean
- *   `401`), rather than failing immediately with `SQLITE_BUSY` (a `500`). Exposed runs SQLite
- *   at `SERIALIZABLE`, so without the timeout the contended write has no grace period at all.
+ *   [restrictSessionsDbToOwner] has kept the file to the server's account. [connectSessionsDb]
+ *   makes the transactions of the stores wait for each other, so that sign-ins and refreshes at
+ *   the same moment do not fail (a `500`) because the database is busy: of two browser tabs
+ *   firing `/auth/refresh` on the same cookie at once, the loser waits for the winner to commit
+ *   and then finds the token used.
  * - [RefreshTokenStore] (concrete [ExposedRefreshTokenStore]) for persisting refresh
  *   tokens across server restarts. Schema is initialised on first injection; the
  *   binding is lazy so deployments that never reach `/auth/refresh` or `/auth/logout`
@@ -229,13 +229,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 		val dbFile = sessionsDbFile()
 		createSessionsDbDirectory(dbFile)
 		restrictSessionsDbToOwner(dbFile)
-		Database.connect(
-			"jdbc:sqlite:${dbFile.absolutePath}",
-			driver = "org.sqlite.JDBC",
-			setupConnection = { connection ->
-				connection.createStatement().use { it.execute("PRAGMA busy_timeout = $SQLITE_BUSY_TIMEOUT_MS") }
-			},
-		)
+		connectSessionsDb(dbFile)
 	}
 
 	single<RefreshTokenStore> {
@@ -298,19 +292,6 @@ private const val MIN_JWT_SECRET_BYTES = 64
  * Operators generate a compliant key with `openssl rand -base64 64`.
  */
 private const val MIN_NONCE_KEY_BYTES = 64
-
-/**
- * How long, in milliseconds, a SQLite connection waits for a contended write lock before
- * giving up with `SQLITE_BUSY`.
- *
- * 5 seconds — generous for the only contention this database sees, which is two writes to the
- * same session row landing within milliseconds of each other (concurrent `/auth/refresh` from
- * duplicate tabs, or a double-submitted hand-off code). The winner's transaction is a single
- * indexed delete that commits in well under a millisecond, so the loser almost never waits a
- * measurable fraction of this; the cap only exists to bound a pathological stall rather than
- * to be reached in normal operation.
- */
-private const val SQLITE_BUSY_TIMEOUT_MS = 5_000
 
 /**
  * End-to-end timeout for an OIDC discovery or UserInfo HTTP call.
