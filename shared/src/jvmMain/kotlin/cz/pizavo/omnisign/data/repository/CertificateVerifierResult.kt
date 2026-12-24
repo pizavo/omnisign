@@ -8,8 +8,8 @@ import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
  *
  * @property verifier The fully configured certificate verifier.
  * @property tlWarnings Non-fatal, localizable warnings from trusted-list loading (e.g., unreachable
- *   TL hosts). Rendered per-locale by the validation report; the signing/archiving paths take their
- *   English rendering.
+ *   TL hosts). The validation report and the results of signing and archiving hand them on by key, so
+ *   that a frontend shows them in its user's language.
  */
 data class CertificateVerifierResult(
 	val verifier: CommonCertificateVerifier,

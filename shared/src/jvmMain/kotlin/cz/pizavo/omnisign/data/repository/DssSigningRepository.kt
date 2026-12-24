@@ -260,10 +260,10 @@ class DssSigningRepository(
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					
 					val sanitized = warningSanitizer.sanitize(
-						tlWarnings + statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
+						statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
 						certIdNames,
 						SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings,
+						ownWarnings = expiryWarnings + tlWarnings,
 					)
 					
 					val outputBytes = withContext(Dispatchers.IO) {
@@ -666,7 +666,7 @@ class DssSigningRepository(
 				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { setTspSource(dssServiceFactory.buildTspSource(it)) }
 		}
-		return SigningService(service, cv, tlWarnings.map { it.english() })
+		return SigningService(service, cv, tlWarnings)
 	}
 
 	/**
@@ -679,12 +679,12 @@ class DssSigningRepository(
 	 *
 	 * @property service The service to sign with.
 	 * @property verifier The verifier the service validates against.
-	 * @property warnings TL-loading warnings, already rendered in English.
+	 * @property warnings TL-loading warnings, which a frontend shows in its user's language.
 	 */
 	private data class SigningService(
 		val service: PAdESService,
 		val verifier: CertificateVerifier,
-		val warnings: List<String>,
+		val warnings: List<LocalizableText>,
 	)
 
 	/**

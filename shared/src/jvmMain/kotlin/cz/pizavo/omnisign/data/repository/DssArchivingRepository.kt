@@ -140,7 +140,7 @@ class DssArchivingRepository(
 					InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams,
 				)
 
-				val warnings = tlWarnings + statusAlert.drain() + logSession.stop()
+				val warnings = statusAlert.drain() + logSession.stop()
 
 				val outputBytes = withContext(Dispatchers.IO) {
 					extendedDocument.openStream().use { it.readAllBytes() }
@@ -162,7 +162,7 @@ class DssArchivingRepository(
 					} else {
 						mapOf(DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusableRevocation)
 					},
-					ownWarnings = hashWarnings,
+					ownWarnings = hashWarnings + tlWarnings,
 				)
 
 				ArchivingResult(
@@ -901,7 +901,7 @@ class DssArchivingRepository(
 			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 			setTspSource(dssServiceFactory.buildTspSource(tsConfig))
 		}
-		return ExtendService(service, cv, tlWarnings.map { it.english() })
+		return ExtendService(service, cv, tlWarnings)
 	}
 
 	/**
@@ -914,12 +914,12 @@ class DssArchivingRepository(
 	 *
 	 * @property service The service to extend with.
 	 * @property verifier The verifier the service validates against.
-	 * @property warnings TL-loading warnings, already rendered in English.
+	 * @property warnings TL-loading warnings, which a frontend shows in its user's language.
 	 */
 	private data class ExtendService(
 		val service: PAdESService,
 		val verifier: CertificateVerifier,
-		val warnings: List<String>,
+		val warnings: List<LocalizableText>,
 	)
 
 	/**

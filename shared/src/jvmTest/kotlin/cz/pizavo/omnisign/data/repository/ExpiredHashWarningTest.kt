@@ -41,6 +41,7 @@ import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.collections.shouldNotContainAnyOf
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
@@ -57,7 +58,8 @@ import java.security.KeyStore
  * algorithm on by message key, the one of the signature and the one of the timestamp request each
  * with its own, so that the desktop and web apps can show them in the user's language, and that the
  * raw warnings, which the CLI prints, hold their English. Under a FAIL level both are refused with
- * the key of the timestamp's before the timestamp server is asked.
+ * the key of the timestamp's before the timestamp server is asked. The warnings about trusted lists
+ * that could not be used follow those about the hashes in the same two ways, each of them once.
  *
  * The signer and the timestamp server use the committed end-to-end keys, and the server answers on
  * the loopback interface, so nothing reaches the network. A mock hands the signer's PKCS#12 file out
@@ -76,13 +78,18 @@ class ExpiredHashWarningTest : FunSpec({
 	val tsa = LocalTestTsa.start(resource("tsa.test.p12"), password)
 	afterSpec { tsa.close() }
 
+	val listNotRefreshed =
+		LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "2 trusted lists", "lists.example")
+	val listUnverified =
+		LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_SIGNATURE_UNVERIFIED, "1 trusted list", "school.example")
+
 	val factory = mockk<DssServiceFactory>(relaxed = true)
 	every { factory.buildPdfObjectFactory() } answers { PdfBoxNativeObjectFactory() }
 	every { factory.buildSigningCertificateVerifier(any(), any(), any()) } answers {
-		CertificateVerifierResult(CommonCertificateVerifier())
+		CertificateVerifierResult(CommonCertificateVerifier(), listOf(listNotRefreshed, listUnverified))
 	}
 	every { factory.buildExtendCertificateVerifier(any(), any(), any()) } answers {
-		CertificateVerifierResult(CommonCertificateVerifier())
+		CertificateVerifierResult(CommonCertificateVerifier(), listOf(listNotRefreshed, listUnverified))
 	}
 	every { factory.buildTspSource(any()) } answers {
 		OnlineTSPSource(firstArg<TimestampServerConfig>().url).apply { setDataLoader(TimestampDataLoader()) }
@@ -176,6 +183,10 @@ class ExpiredHashWarningTest : FunSpec({
 	fun aboutExpiry(warnings: List<AnnotatedWarning>): List<LocalizableText> =
 		warnings.map { it.summary }.filter { "expired on" in it.english() }
 
+	/** The summaries among [warnings] that read in English as one of [expected] does, in any form. */
+	fun readingAs(warnings: List<AnnotatedWarning>, expected: List<LocalizableText>): List<LocalizableText> =
+		warnings.map { it.summary }.filter { summary -> expected.any { it.english() == summary.english() } }
+
 	test("a signature with a timestamp warns by key of the expired hash of each, and in English in the raw list") {
 		val result = signAt(SignatureLevel.PADES_BASELINE_T).shouldBeRight()
 
@@ -189,6 +200,26 @@ class ExpiredHashWarningTest : FunSpec({
 		aboutExpiry(result.annotatedWarnings).shouldContainExactly(timestampHashExpired)
 		result.rawWarnings shouldContain timestampHashExpired.english()
 		result.rawWarnings shouldNotContain signatureHashExpired.english()
+	}
+
+	test("a signature warns by key of each trusted list that could not be used, after the expired hashes") {
+		val expected = listOf(signatureHashExpired, timestampHashExpired, listNotRefreshed, listUnverified)
+
+		val result = signAt(SignatureLevel.PADES_BASELINE_T).shouldBeRight()
+
+		readingAs(result.annotatedWarnings, expected) shouldBe expected
+		result.rawWarnings.take(expected.size) shouldBe expected.map { it.english() }
+		result.rawWarnings.drop(expected.size).shouldNotContainAnyOf(expected.map { it.english() })
+	}
+
+	test("an extension warns by key of each trusted list that could not be used, after the expired hash") {
+		val expected = listOf(timestampHashExpired, listNotRefreshed, listUnverified)
+
+		val result = extendUnder(lenient).shouldBeRight()
+
+		readingAs(result.annotatedWarnings, expected) shouldBe expected
+		result.rawWarnings.take(expected.size) shouldBe expected.map { it.english() }
+		result.rawWarnings.drop(expected.size).shouldNotContainAnyOf(expected.map { it.english() })
 	}
 
 	test("under a FAIL level the timestamp's expired hash stops signing and extension before the server is asked") {

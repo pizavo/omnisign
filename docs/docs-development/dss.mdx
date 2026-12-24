@@ -238,7 +238,7 @@ stale-revocation categories use it to pick a `_BY_TIME` template over their `_GE
 other category ignores it. The result is a list of `AnnotatedWarning`.
 
 A warning OmniSign words itself, such as the one about a hash algorithm that has expired under a WARN
-level, is no DSS message to classify. The repositories hand it to `sanitize` as one of its
+level or about a trusted list that could not be loaded, is no DSS message to classify. The repositories hand it to `sanitize` as one of its
 `ownWarnings`, a `LocalizableText` with a `MessageKey` of its own, which reaches the `AnnotatedWarning`
 as it is. Adding its English to the raw messages instead would show it in English in every language.
 
