@@ -162,6 +162,30 @@ class ForeignTimestampPasswordTest : FunSpec({
 		others shouldHaveSize 2
 	}
 
+	test("each warning about a password shows the server's URL without the credentials in it") {
+		val secretUrl = "https://user:secret@host/path?key=token#x"
+		val empty = mockk<CredentialStore> {
+			every { isPersistent } returns true
+			every { getPassword(any(), any()) } returns null
+		}
+		val factory = DssServiceFactory(empty)
+		val server = TimestampServerConfig(url = secretUrl, username = "alice\nWARN")
+
+		val foreign = warningsLoggedDuring {
+			factory.buildTspSource(server.copy(credentialKey = "alice@https://tsa.example/tsr"))
+		}
+		val missing = warningsLoggedDuring { factory.buildTspSource(server.copy(credentialKey = "alice@$secretUrl")) }
+		val plain = warningsLoggedDuring { factory.buildTspSource(tsa("alice@$url")) }
+
+		foreign.single() shouldContain "for the timestamp server https://...@host/path?... belongs to another server"
+		foreign.single() shouldContain "the password of 'alice\\u000aWARN' for this server"
+		missing.single() shouldContain "password is saved for 'alice@https://...@host/path?...' in the credential store"
+		plain.single() shouldContain "password is saved for 'alice@$url' in the credential store"
+		(foreign + missing).forEach { warning ->
+			listOf("secret", "token", "#x").forEach { warning shouldNotContain it }
+		}
+	}
+
 	test("nothing is looked up nor warned of for a timestamp server without a username, which gets no login") {
 		val store = storeWithEveryPassword()
 		val factory = DssServiceFactory(store)

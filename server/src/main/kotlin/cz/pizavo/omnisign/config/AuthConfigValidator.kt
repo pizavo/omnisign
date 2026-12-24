@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.config
 import cz.pizavo.omnisign.auth.MAX_PROVIDER_NAME_LENGTH
 import cz.pizavo.omnisign.auth.characterCount
 import cz.pizavo.omnisign.auth.isMatchableEmailDomainEntry
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import java.net.URI
 
 /**
@@ -118,24 +119,26 @@ private val APPLE_SCOPES = setOf("openid", "name", "email")
  * brackets and the case it was written in, so both are normalised first.
  *
  * @param entry The configured value.
- * @throws IllegalArgumentException naming [entry] and what is wrong with it.
+ * @throws IllegalArgumentException naming [entry], without the credentials it may hold ([shownUrl]), and
+ *   what is wrong with it.
  */
 private fun validateRedirectUri(entry: String) {
+	val shown = shownUrl(entry)
 	val url = runCatching { URI(entry) }.getOrNull()
 	require(url != null && url.isAbsolute && url.host != null) {
-		"auth.allowedRedirectUris entry '$entry' is not an absolute URL. Write the page the " +
+		"auth.allowedRedirectUris entry '$shown' is not an absolute URL. Write the page the " +
 			"web app is served from in full, scheme and host included — e.g. " +
 			"\"https://omnisign.example.com/\". Entries are matched exactly, so a partial " +
 			"value can never match and the login would fail at the callback."
 	}
 	val scheme = url.scheme.lowercase()
 	require(scheme == "https" || scheme == "http") {
-		"auth.allowedRedirectUris entry '$entry' uses the scheme '$scheme'. Only https (or " +
+		"auth.allowedRedirectUris entry '$shown' uses the scheme '$scheme'. Only https (or " +
 			"http on a loopback host, for development) can receive a hand-off code."
 	}
 	require(scheme == "https" || isLoopbackHost(url.host.removeSurrounding("[", "]").lowercase())) {
-		"auth.allowedRedirectUris entry '$entry' is plain http on the non-loopback host " +
-			"'${url.host}'. The callback delivers a single-use hand-off code to this URL, so " +
+		"auth.allowedRedirectUris entry '$shown' is plain http on a non-loopback host. The " +
+			"callback delivers a single-use hand-off code to this URL, so " +
 			"over cleartext it is delivered to the network as well. Use https, or a loopback " +
 			"host (127.0.0.1, ::1, localhost) for local development."
 	}

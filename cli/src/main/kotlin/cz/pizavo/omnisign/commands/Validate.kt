@@ -32,6 +32,7 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.parameters.RawReportFormat
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.validation.*
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ValidateDocumentUseCase
@@ -261,7 +262,7 @@ class Validate : CliktCommand(
 			val trustedLists = resolvedConfig?.validation?.customTrustedLists.orEmpty()
 			if (trustedLists.isNotEmpty()) {
 				echo("Trusted lists:")
-				trustedLists.forEach { echo("• ${it.name} (${it.source})") }
+				trustedLists.forEach { echo("• ${it.name} (${shownUrl(it.source)})") }
 			}
 		}
 

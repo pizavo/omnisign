@@ -200,7 +200,9 @@ exported file needs an explicit mixin in `JacksonConfigSerializer.kt`;
 as text. Pass each document through `refuseYamlAliases` before reading it: Jackson's YAML parser hands
 an alias over as its anchor's name rather than the value the anchor marks. The server reads its files
 through `ConfigDocument`, which does that and also words the errors: Jackson's own messages quote the
-file, and with it a password, and the server's errors end up in its log.
+file, and with it a password, and the server's errors end up in its log. An import of the CLI and the
+desktop app takes its details from `readFailureDetails`, which keeps Jackson's message unless it may
+quote a URL.
 
 If the value is a password, PIN, or secret, its type is `Sensitive<T>` and it needs that mixin:
 `JacksonConfigSerializer` registers `SensitiveJacksonSerializer`, so an export that reaches a

@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
 import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
@@ -189,23 +190,17 @@ class DssServiceFactory(
 	 * the injected [CredentialStore] when a credential key is configured on the server and belongs to it
 	 * ([TimestampServerConfig.ownCredentialKey]).
 	 *
-	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
-	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
-	 * It goes through the current proxy, which the verifier the same operation builds first has set
-	 * from the operation's configuration (see [configureProxy]).
+	 * Its data loader ([TimestampDataLoader]) goes through the current proxy, which the verifier the same
+	 * operation builds first has set from the operation's configuration (see [configureProxy]).
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword ?: storedTsaPassword(tsConfig)
-		
-		val dataLoader = ProxyAuthDataLoader(
-			ProxyAuthDataLoader.TIMESTAMP_QUERY,
-			loginGuard = trustedSources.proxyLoginGuard,
-		).apply {
+
+		val dataLoader = TimestampDataLoader(trustedSources.proxyLoginGuard).apply {
 			applyTimeout(this, tsConfig.timeout)
 			applyProxy(this, currentProxy)
-			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
-				val uri = java.net.URI.create(tsConfig.url)
+				val uri = hidingTimestampUrl(tsConfig.url) { java.net.URI.create(tsConfig.url) }
 				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
 				addAuthentication(
 					HostConnection(uri.host, port),
@@ -221,16 +216,17 @@ class DssServiceFactory(
 	 * Look up the stored password of [tsConfig] under its own key, warning once for each key that has
 	 * none, and once for each server whose configuration names the key of another
 	 * ([TimestampServerConfig.ownCredentialKey]), which is never looked up. The request then goes out
-	 * without credentials, and the TSA's refusal would come unexplained.
+	 * without credentials, and the TSA's refusal would come unexplained. The warnings show the server's URL,
+	 * which the key holds too, without the credentials it may hold ([shownUrl], [shownCredentialKey]).
 	 */
 	private fun storedTsaPassword(tsConfig: TimestampServerConfig): Sensitive<String>? {
 		if (tsConfig.username == null || tsConfig.credentialKey == null) return null
 		val key = tsConfig.ownCredentialKey()
 		if (key == null) {
 			if (foreignTsaPasswordKeys.add(tsConfig.credentialKey to tsConfig.url)) logger.warn {
-				"The stored password the configuration names for the timestamp server ${tsConfig.url} belongs " +
-						"to another server, so it is not used and the request is sent without a login. Enter the " +
-						"password of '${tsConfig.username}' for this server again."
+				"The stored password the configuration names for the timestamp server ${shownUrl(tsConfig.url)} " +
+						"belongs to another server, so it is not used and the request is sent without a login. Enter " +
+						"the password of '${shownInReport(tsConfig.username)}' for this server again."
 			}
 			return null
 		}
@@ -239,8 +235,8 @@ class DssServiceFactory(
 			val noKeyring = if (credentialStore.isPersistent) "" else
 				" No keyring service was found, so a password saved in an earlier session cannot be read."
 			logger.warn {
-				"No timestamp server password is saved for '$key' in the credential store, so the " +
-						"request is sent without one.$noKeyring"
+				"No timestamp server password is saved for '${shownInReport(shownCredentialKey(key))}' in the " +
+						"credential store, so the request is sent without one.$noKeyring"
 			}
 		}
 		return password

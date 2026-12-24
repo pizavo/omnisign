@@ -22,6 +22,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -447,6 +448,53 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		level shouldBe Level.WARN
 		message shouldContain "stored for 'u' stays there, as it could not be stored for 'u@$tsa': "
 		message shouldContain " (The keyring is locked)"
+	}
+
+	test("the log names each configuration and its server without the credentials in the server's URL") {
+		val secretUrl = "https://user:secret@host/path?key=token#x"
+		val shownUrl = "https://...@host/path?..."
+		val foreignKey = "u@https://user:secret@third.example.com/path?key=token"
+		val secretServer = AppConfig(global = GlobalConfig(timestampServer = server(secretUrl)))
+		val refused = Host(secretServer, mutableMapOf("u" to "pw")).apply { refusesPasswords = true }
+		val shared = Host(
+			secretServer.copy(profiles = mapOf("work" to ProfileConfig(name = "work", timestampServer = server(tsa)))),
+			mutableMapOf("u" to "pw"),
+		)
+		val foreign = Host(
+			AppConfig(
+				global = GlobalConfig(timestampServer = server(secretUrl, key = foreignKey)),
+				profiles = mapOf(
+					"work" to ProfileConfig(name = "work", timestampServer = server(tsa, key = foreignKey)),
+				),
+			),
+		)
+
+		val refusedLogged = loggedDuring { refused.migrate().shouldBeRight() }.single().second
+		val sharedLogged = loggedDuring { shared.migrate().shouldBeRight() }.single().second
+		val foreignLogged = loggedDuring { foreign.migrate().shouldBeRight() }.single().second
+
+		refusedLogged shouldContain "stored for 'u' stays there, as it could not be stored for 'u@$shownUrl': "
+		sharedLogged shouldContain "for 'u': the global configuration ($shownUrl), profile 'work' ($tsa). As it"
+		foreignLogged shouldContain "stored for 'u@https://...@third.example.com/path?...' belongs to another server " +
+			"than those of the global configuration ($shownUrl), profile 'work' ($tsa), so"
+		(refusedLogged + sharedLogged + foreignLogged).let { logged ->
+			listOf("secret", "token", "#x").forEach { logged shouldNotContain it }
+		}
+	}
+
+	test("the log writes a line break in a username or a profile's name as an escape, so that it starts no line") {
+		val config = AppConfig(global = GlobalConfig(timestampServer = server(tsa, "u\nWARN")))
+		val host = Host(config, mutableMapOf("u\nWARN" to "pw"))
+		val work = ProfileConfig(name = "wo\nrk", timestampServer = server(otherServer, "u\nWARN"))
+		val shared = Host(config.copy(profiles = mapOf(work.name to work)))
+
+		loggedDuring { shared.unshare().shouldBeRight() }.single().second shouldContain
+			"for 'u\\u000aWARN': the global configuration ($tsa), profile 'wo\\u000ark' ($otherServer). As it"
+		val unreadable = loggedDuring { Host(config).migrate().shouldBeRight() }.single().second
+		val refused = loggedDuring { host.apply { refusesPasswords = true }.migrate().shouldBeRight() }.single().second
+
+		unreadable shouldContain "stored for 'u\\u000aWARN' could not be read"
+		refused shouldContain "stored for 'u\\u000aWARN' stays there, as it could not be stored for 'u\\u000aWARN@$tsa'"
 	}
 
 	test("deletes only the entries it moved, not one it could not move that a change made meanwhile left unnamed") {

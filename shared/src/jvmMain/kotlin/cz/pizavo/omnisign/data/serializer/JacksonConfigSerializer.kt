@@ -331,9 +331,19 @@ abstract class JacksonConfigSerializer(
 	private fun serializeError(cause: Throwable): ConfigurationError.SaveFailed =
 		ConfigurationError.serializeFailed(format.name, details = cause.message, cause = cause)
 
-	/** The error for a document [mapper] could not read or bind, carrying [cause] and its message. */
-	private fun deserializeError(cause: Throwable): ConfigurationError.LoadFailed =
-		ConfigurationError.deserializeFailed(format.name, details = cause.message, cause = cause)
+	/**
+	 * The error for a document [mapper] could not read or bind, carrying [cause] and its message, or, where
+	 * the message quotes a part of the document that may hold the credentials of a URL, only what
+	 * [readFailureDetails] says in its place.
+	 */
+	private fun deserializeError(cause: Throwable): ConfigurationError.LoadFailed {
+		val details = readFailureDetails(cause)
+		return ConfigurationError.deserializeFailed(
+			format.name,
+			details = details,
+			cause = cause.takeIf { details == it.message },
+		)
+	}
 
 	private companion object {
 		/** How many property names the details of an error that found no configuration list at most. */

@@ -145,9 +145,9 @@ class ProfileImportTest : FunSpec({
 
 		plain.statusCode shouldBe 0
 		plain.stderr.lines().filter { "clear text" in it } shouldBe listOf(
-			"⚠️ The timestamp server http://tsa.example.com is reached over plain http, so the password of " +
-				"'alice' goes over the network in clear text with every request. Use an https URL if the server " +
-				"offers one.",
+			"⚠️ The timestamp server http://tsa.example.com (set in profile 'plain') is reached over plain http, " +
+				"so the password of 'alice' goes over the network in clear text with every request. Use an https " +
+				"URL if the server offers one.",
 		)
 		secure.statusCode shouldBe 0
 		secure.stderr shouldNotContain "clear text"

@@ -80,8 +80,8 @@ class ConfigImport : CliktCommand(name = "import"), KoinComponent {
 			}
 		)
 		val imported = configRepository.getCurrentConfig()
-		val profiles = if (all) imported.profiles.values.map { it.timestampServer } else emptyList()
-		warnIfTimestampPasswordInClear(listOf(imported.global.timestampServer) + profiles)
+		val profiles = if (all) imported.profiles.mapValues { (_, profile) -> profile.timestampServer } else emptyMap()
+		warnIfTimestampPasswordInClear(imported.global.timestampServer, profiles)
 	}
 
 	/**

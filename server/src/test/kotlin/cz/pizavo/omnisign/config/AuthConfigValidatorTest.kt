@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.config
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 
 /**
  * Unit tests for [validateAuthConfig] — startup-time misconfiguration checks for OIDC
@@ -161,6 +162,25 @@ class AuthConfigValidatorTest : FunSpec({
         }
         ex.message!! shouldContain "omnisign.example.com"
         ex.message!! shouldContain "https"
+    }
+
+    test("names a rejected allowedRedirectUris entry without the credentials in it") {
+        val shownEntries = mapOf(
+            "http://user:secret@host/path?key=token#x" to "http://...@host/path?...",
+            "ftp://user:secret@host/path?key=token#x" to "ftp://...@host/path?...",
+            "https://user:secret^@host/path?key=token#x" to "https://...@host/path?...",
+            "http://user:12/secret@host/path" to "http://...",
+            "http://host/path" to "http://host/path",
+        )
+        for ((entry, shown) in shownEntries) {
+            val ex = shouldThrow<IllegalArgumentException> {
+                validateAuthConfig(
+                    AuthConfig(providers = listOf(oidc("g", listOf("*"))), allowedRedirectUris = listOf(entry)),
+                )
+            }
+            ex.message!! shouldContain "auth.allowedRedirectUris entry '$shown' "
+            listOf("secret", "token", "user:", "'user'", "#x").forEach { ex.message!! shouldNotContain it }
+        }
     }
 
     test("rejects a non-http(s) scheme in an allowedRedirectUris entry") {

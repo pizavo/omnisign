@@ -13,13 +13,17 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -278,6 +282,24 @@ class FileConfigRepositoryTest : FunSpec({
 		error.text shouldBe unreadable(path)
 		error.details shouldBe error.cause.shouldBeInstanceOf<SerializationException>().message
 		path.readText() shouldBe text
+	}
+
+	test("the error for a config file that does not decode names the setting, but quotes no URL near it") {
+		val url = "https://user:secret@host/path?key=token#x"
+		listOf(
+			"wrong-type" to """{"global": {"timestampServer": {"url": "$url", "timeout": "soon"}}}""",
+			"no-object" to """{"global": {"timestampServer": "$url"}}""",
+			"cut-short" to """{"global": {"timestampServer": {"url": "$url"""",
+		).forEach { (name, text) ->
+			withClue(name) {
+				val error = repoAtPath(fileWith("quoted-$name", text)).loadConfig().shouldBeLeft()
+
+				error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+				error.details.shouldNotBeNull() shouldContain "$.global.timestampServer"
+				val shown = error.details + error.cause?.stackTraceToString()
+				listOf("secret", "key=", "user:", "#x").forEach { shown shouldNotContain it }
+			}
+		}
 	}
 
 	test("a config file this user may not read fails to load and is not replaced, the error naming the denied access").config(

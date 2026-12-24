@@ -77,7 +77,8 @@ class ProfileImport : CliktCommand(name = "import"), KoinComponent {
 				savedName
 			}
 		)
-		warnIfTimestampPasswordInClear(listOf(configRepository.getCurrentConfig().profiles[savedName]?.timestampServer))
+		val saved = configRepository.getCurrentConfig().profiles[savedName]
+		warnIfTimestampPasswordInClear(global = null, profiles = mapOf(savedName to saved?.timestampServer))
 	}
 
 	/**

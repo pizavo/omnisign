@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -60,7 +61,8 @@ import kotlin.io.path.setPosixFilePermissions
  * An error that an exception caused carries that exception as its cause. For an I/O failure its
  * details give the exception's class, since the message often holds only the path, as for a file
  * this user may not read or a replace that Windows refused; for any other failure, such as a file
- * that does not decode, they give the message.
+ * that does not decode, they give the message. That message does not quote the file, whose URLs may
+ * hold credentials, as it also ends in the log of a scheduled renewal.
  *
  * All file access runs on [ioDispatcher], so the repository is safe to call from a UI thread.
  *
@@ -72,9 +74,11 @@ class FileConfigRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ConfigRepository {
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
+        exceptionsWithDebugInfo = false
     }
 
     private val mutex = Mutex()

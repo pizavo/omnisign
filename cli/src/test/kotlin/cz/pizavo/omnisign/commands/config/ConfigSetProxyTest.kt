@@ -327,7 +327,7 @@ class ConfigSetProxyTest : FunSpec({
 	}
 
 	test("says why the password of a username with a NUL, which only a file can give, is not stored") {
-		val username = "alice@proxy.example:3128\u0000"
+		val username = "alice\u0000"
 		val key = HttpProxyConfig.credentialKeyFor("evil.example", 3128, username)
 		every { credentialStore.setPassword(any(), key, any()) } returns
 			ConfigurationError.passwordNameInvalid(key).left()
@@ -338,7 +338,7 @@ class ConfigSetProxyTest : FunSpec({
 
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "holds a hidden character (NUL), so nothing was saved"
-		result.stderr shouldContain "'alice@proxy.example:3128\\u0000@evil.example:3128'"
+		result.stderr shouldContain "'alice\\u0000@evil.example:3128'"
 		result.stderr shouldNotContain "\u0000"
 		saved.shouldBeNull()
 	}

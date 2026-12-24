@@ -3931,6 +3931,47 @@ class RenewBatchUseCaseTest : FunSpec({
             "will be refused the same way until the timestamp server is set to a hash algorithm it accepts"
     }
 
+    test("neither a file's message nor the job's log holds the credentials in the timestamp server's URL") {
+        val dir = subDir("tsa-credentials")
+        val log = File(dir, "job.log")
+        listOf("a", "b", "c", "d").forEach { name ->
+            val file = File(dir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.Literal("Timestamp server could not be reached."),
+            kind = TimestampFailureKind.UNREACHABLE,
+        ).left()
+        val server = TimestampServerConfig(url = "https://user:secret@host/path?key=token#x")
+        val config = baseConfig.copy(global = baseGlobal.copy(timestampServer = server))
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        val stopped = useCaseWith(config.copy(renewalJobs = mapOf("j" to job)))()
+            .shouldNotBeNull().jobs.single().files.last().message.shouldNotBeNull()
+
+        val due = Clock.System.now() + 20.days
+        coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, due).right()
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+            outputBytes = "RENEWED".toByteArray(),
+            outputName = "a.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val bornDue = useCaseWith(config.copy(renewalJobs = mapOf("j" to job)))()
+            .shouldNotBeNull().jobs.single().files.first().message.shouldNotBeNull()
+
+        stopped shouldContain
+            "the timestamp server https://...@host/path?... could not be reached on the last 3 attempts"
+        bornDue shouldContain "the timestamp server https://...@host/path?... signs with a certificate that expires"
+        val logged = log.readText()
+        logged shouldContain "https://...@host/path?... could not be reached"
+        logged shouldContain "https://...@host/path?... signs with"
+        listOf("secret", "token", "#x").forEach { (stopped + bornDue + logged).contains(it) shouldBe false }
+    }
+
     test("a job that sets another hash algorithm for the same timestamp server is not stopped by the breaker another job tripped") {
         val refusedDir = subDir("tsa-alg-refused")
         val acceptedDir = subDir("tsa-alg-accepted")

@@ -38,6 +38,8 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
+import io.kotest.inspectors.forAtLeastOne
+import io.kotest.inspectors.forOne
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
@@ -46,6 +48,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -1216,6 +1219,32 @@ class TrustedSourceRegistryTest : FunSpec({
 		events.single { it.level == Level.INFO }.formattedMessage shouldContain "https://tl.omnisign.test/tl.xml"
 		registry.hasIncompleteTrust() shouldBe false
 		registry.forceRefreshAll() shouldBe null
+	}
+
+	test("the log names a list by its name and its address, without the credentials in the address") {
+		val registry = isolatedRegistry()
+		val withCredentials =
+			CustomTrustedListConfig("shared-tl", "http://user:secret@127.0.0.1:1/path?key=token#x", null)
+		val plain = CustomTrustedListConfig("plain-tl", "http://127.0.0.1:1/path", null)
+
+		val events = eventsLoggedDuring {
+			registry.warmUp(useEuLotl = false, customTls = listOf(withCredentials, plain))
+			registry.forceRefreshAll()
+			registry.warmUp(useEuLotl = false, customTls = emptyList())
+		}
+
+		val logged = events.map { it.formattedMessage }
+		for (label in listOf("'shared-tl' (http://...@127.0.0.1:1/path?...)", "'plain-tl' (http://127.0.0.1:1/path)")) {
+			logged.forOne { it shouldContain "Hard-refreshing $label" }
+			logged.forAtLeastOne { it shouldContain "onlineRefresh of $label took" }
+			logged.forOne {
+				it shouldContain "the configuration no longer uses"
+				it shouldContain label
+			}
+		}
+		events.forAll { event ->
+			listOf("secret", "token", "user:", "#x").forEach { event.formattedMessage shouldNotContain it }
+		}
 	}
 
 	test("a warm-up keeps a list the configuration still uses as it is, without loading it again") {

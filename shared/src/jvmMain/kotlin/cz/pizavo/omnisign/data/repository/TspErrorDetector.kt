@@ -7,11 +7,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
-import java.io.InterruptedIOException
-import java.net.SocketException
 import java.net.URISyntaxException
-import java.net.UnknownHostException
-import javax.net.ssl.SSLException
 
 /**
  * Detects TSP (Time-Stamp Protocol) related exceptions thrown by the EU DSS library
@@ -97,8 +93,10 @@ class TspErrorDetector {
 	 * shape [isTspException] does not recognize, such as an HTTP error status the server answered
 	 * with: a refused login or a missing page.
 	 *
-	 * One of three things in the cause chain attributes the failure to the timestamp request.
+	 * One of four things in the cause chain attributes the failure to the timestamp request.
 	 *
+	 * - It holds a [TimestampRequestException], which stands in for the others when [tsaUrl] holds what a
+	 *   message must not show.
 	 * - A message names [tsaUrl] between square brackets. DSS's `CommonsDataLoader` reports every
 	 *   request it could not complete as a `DSSExternalResourceException` reading
 	 *   `Unable to process POST call for url [...]. Reason : [...]`, an HTTP error status included,
@@ -119,7 +117,8 @@ class TspErrorDetector {
 	 * @return `true` when the failure came from the timestamp request.
 	 */
 	fun isTimestampRequestFailure(exception: Throwable, tsaUrl: String?): Boolean =
-		namesTsa(exception, tsaUrl) || isAttributableToTsp(exception) || isNoUri(exception, tsaUrl)
+		failedRequest(exception) != null || namesTsa(exception, tsaUrl) || isAttributableToTsp(exception) ||
+				isNoUri(exception, tsaUrl)
 
 	/**
 	 * Determines whether [exception] means the TSA at [tsaUrl] could not be reached, as opposed to
@@ -130,10 +129,12 @@ class TspErrorDetector {
 	 * `Unable to process POST call for url [...]. Reason : [...]`, and produces that same shape for an
 	 * OCSP or CRL fetch.
 	 *
-	 * - The cause chain must contain a transport exception — a timeout, a refused or reset connection,
-	 *   an unresolvable host, or a TLS failure — which rules out a server that answered.
+	 * - The cause chain must contain a transport exception ([isTransportFailure]), which rules out a server
+	 *   that answered.
 	 * - A message must name [tsaUrl] between square brackets, which rules out a revocation endpoint
 	 *   failing while the TSA is fine, one under the TSA's own address included.
+	 *
+	 * A [TimestampRequestException] says itself whether the TSA was reached.
 	 *
 	 * [isTspException] does not cover this case, because it looks for TSP wording that a transport
 	 * failure never carries: the request never reached the protocol layer.
@@ -144,12 +145,11 @@ class TspErrorDetector {
 	 * @return `true` when the TSA could not be reached at all.
 	 */
 	fun isServerUnreachable(exception: Throwable, tsaUrl: String?): Boolean =
-		namesTsa(exception, tsaUrl) && generateSequence(exception) { it.cause }.any { e ->
-			e is InterruptedIOException ||
-					e is SocketException ||
-					e is UnknownHostException ||
-					e is SSLException
-		}
+		failedRequest(exception)?.unreachable ?: (namesTsa(exception, tsaUrl) && exception.isTransportFailure())
+
+	/** The [TimestampRequestException] in the [exception] cause chain, or `null` when there is none. */
+	private fun failedRequest(exception: Throwable): TimestampRequestException? =
+		generateSequence(exception) { it.cause }.firstNotNullOfOrNull { it as? TimestampRequestException }
 
 	/**
 	 * Whether a message in the [exception] cause chain names [tsaUrl] between the square brackets

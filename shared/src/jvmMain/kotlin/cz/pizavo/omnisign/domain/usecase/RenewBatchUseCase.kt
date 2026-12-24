@@ -37,6 +37,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
@@ -848,7 +849,7 @@ class RenewBatchUseCase(
                         if (targetLevel == SignatureLevel.PADES_BASELINE_LTA && givenUp != null) {
                             totalErrors++
                             jobErrors++
-                            val reason = "the timestamp server $tsaUrl " +
+                            val reason = "${timestampServer(tsaUrl)} " +
                                 "${tsaFailureDescription(tsaFailureKinds[givenUp], givenUp.second)} on the last " +
                                 "$TSA_FAILURE_LIMIT attempts, so this run stopped calling it; " +
                                 tsaBreakerOutlook(tsaFailureKinds[givenUp])
@@ -1962,9 +1963,12 @@ class RenewBatchUseCase(
                 "$bufferDays-day renewal buffer"
         }
 
-    /** How a message names the timestamp server at [tsaUrl], which is unknown when `null`. */
+    /**
+     * How a message names the timestamp server at [tsaUrl], which is unknown when `null`. The messages reach the
+     * job's log and the run's record, so the URL is written as [shownUrl] shows it, without its credentials.
+     */
     private fun timestampServer(tsaUrl: String?): String =
-        tsaUrl?.let { "the timestamp server $it" } ?: "the timestamp server"
+        tsaUrl?.let { "the timestamp server ${shownUrl(it)}" } ?: "the timestamp server"
 
     /**
      * Seal a document that has just been refreshed, in the same run.
