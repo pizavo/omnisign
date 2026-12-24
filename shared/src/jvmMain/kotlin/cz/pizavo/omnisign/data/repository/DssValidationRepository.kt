@@ -280,21 +280,34 @@ class DssValidationRepository(
 			fun unvouchedIn(data: DiagnosticData): Set<String> =
 				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
 
+			val responderRule = cv.ocspResponderRule(storedCertificates)
+
+			/** The OCSP answers in [data] that do not count, by the certificate they report on. */
+			fun refusedIn(data: DiagnosticData): Map<String, Set<String>> =
+				data.refusedOcspAnswers(responderRule, cv.trustedCertSources)
+
 			val (reports, dssVerdicts) = judge()
 			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
 			val distrusted = rejected + unvouched
-			val report = if (distrusted.isEmpty()) {
+			val refused = refusedIn(reports.diagnosticData)
+			val report = if (distrusted.isEmpty() && refused.isEmpty()) {
 				dssVerdicts
 			} else {
 				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
 				validator.setProcessExecutor(
-					TrustPolicyExecutor(distrusted) { data ->
-						unvouchedIn(data) + data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
-					},
+					TrustPolicyExecutor(
+						rejected = distrusted,
+						rejectedIn = { data ->
+							unvouchedIn(data) +
+								data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
+						},
+						refusedIn = ::refusedIn,
+					),
 				)
 				validator.setEnableEtsiValidationReport(false)
-				dssVerdicts.underTrustPolicy(rejected, unvouched, judge().second)
+				val withoutAnswer = reports.diagnosticData.restingOn(refused.keys)
+				dssVerdicts.underTrustPolicy(rejected, unvouched, withoutAnswer, judge().second)
 			}
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(

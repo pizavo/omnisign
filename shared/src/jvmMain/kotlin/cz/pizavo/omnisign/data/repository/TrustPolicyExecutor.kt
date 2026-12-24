@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
+import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificateRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
 import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
@@ -34,21 +35,29 @@ import java.io.Serializable
  * revocation data and downloaded it, and the certificates that came with it may complete the chain of a
  * timestamp that proved nothing before. So the trust policy is applied to the data of this run as well.
  *
+ * An OCSP answer whose signer may not answer for a certificate (see [refusedOcspAnswers]) is taken out of the
+ * revocation data of that certificate while DSS judges, so that it counts under no policy, and is put back
+ * for the report, which lists it as not accepted.
+ *
  * @param rejected The DSS identifiers of the tokens rejected in the first run.
  * @param rejectedIn The DSS identifiers of the tokens the trust policy rejects in the given data.
+ * @param refusedIn The OCSP answers in the given data that do not count, by the certificate they report on.
  */
 internal class TrustPolicyExecutor(
 	private val rejected: Set<String>,
 	private val rejectedIn: (DiagnosticData) -> Set<String>,
+	private val refusedIn: (DiagnosticData) -> Map<String, Set<String>>,
 ) : DefaultSignatureProcessExecutor() {
 
 	/**
-	 * Judge the diagnostic data without the trust in what is rejected. The revocation data comes first,
-	 * because the copy of a certificate that a signature or timestamp gets includes the certificate's
-	 * revocation data as it is then.
+	 * Judge the diagnostic data without the trust in what is rejected, and without the OCSP answers that do
+	 * not count. The revocation data comes first, because the copy of a certificate that a signature or
+	 * timestamp gets includes the certificate's revocation data as it is then.
 	 */
 	override fun execute(): Reports {
-		val rejected = this.rejected + rejectedIn(DiagnosticData(jaxbDiagnosticData))
+		val data = DiagnosticData(jaxbDiagnosticData)
+		val rejected = this.rejected + rejectedIn(data)
+		val refused = takeOut(refusedIn(data))
 		jaxbDiagnosticData.usedRevocations.filter { it.id in rejected }.forEach { revocation ->
 			val chain = distrusted(revocation.signingCertificate, revocation.certificateChain)
 			revocation.signingCertificate = chain.signingCertificate
@@ -71,7 +80,29 @@ internal class TrustPolicyExecutor(
 				signature.foundTimestamps.removeAll { it.timestamp.id in rejected }
 			}
 		}
-		return super.execute()
+		return super.execute().also { putBack(refused) }
+	}
+
+	/**
+	 * Take the [refused] answers out of the revocation data of the certificates they report on, and return
+	 * them by the identifier of the certificate.
+	 */
+	private fun takeOut(refused: Map<String, Set<String>>): Map<String, List<XmlCertificateRevocation>> =
+		jaxbDiagnosticData.usedCertificates.filter { it.id in refused }.associate { certificate ->
+			val answers = certificate.revocations.filter { it.revocation.id in refused.getValue(certificate.id) }
+			certificate.revocations.removeAll(answers)
+			certificate.id to answers
+		}
+
+	/**
+	 * Put the [refused] answers back, also into the copies of the certificates that a rejected signature got
+	 * meanwhile, which is where the report reads the revocation data of a signature from.
+	 */
+	private fun putBack(refused: Map<String, List<XmlCertificateRevocation>>) {
+		val signers = jaxbDiagnosticData.signatures.mapNotNull { it.signingCertificate?.certificate }
+		(jaxbDiagnosticData.usedCertificates + signers).forEach { certificate ->
+			certificate.revocations.addAll(refused[certificate.id].orEmpty() - certificate.revocations.toSet())
+		}
 	}
 
 	/**

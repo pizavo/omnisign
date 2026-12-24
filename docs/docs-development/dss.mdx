@@ -338,6 +338,29 @@ over: it interrupts the thread and closes the connection. HttpClient also reads 
 redirect or a proxy's question for a login to its end, to use the connection again.
 `RevocationDataLoader` gets to it first and reads it within the budget, so that it counts for the size.
 
+DSS takes an OCSP answer from any signer whose chain ends at a trust anchor. It never asks whether that
+signer may answer for the certificate, as RFC 6960, 4.2.2.2, wants. `OcspResponderRule` does: the
+answer has to come from the certificate's issuer, from a responder marked for OCSP signing that this
+issuer or a trusted authority above it issued, or from a responder that a trusted list names or the user
+trusts for itself. Which authorities are above the issuer is for the document to say, and anyone can
+issue a certificate for the name and the public key of an authority, which seems to put its maker above
+that one. So the rule takes no authority from there but the trusted ones, and from a trusted one it goes
+on through the trusted certificate alone, never through another with the same name and key. An authority
+trusted for timestamps only counts when no other trusted one is reached. A renewed key of the issuer or
+of one of these counts when its certificate is trusted, or when one of them issued it.
+
+The rule does not ask when an answer was made, because only its signer says so. It would otherwise look
+at a trusted list as it was on a day the signer chose. DSS still checks whether the signer's own chain
+was trusted then. The rule also checks about one signature for each certificate, however many a
+document holds: it goes up by the names alone, and then down from the trusted authorities it met, so
+that a certificate is checked only against an authority that a trusted one vouches for. It remembers
+every result for the next answer. `OcspResponderRuleCostTest` counts the checks, and compares the rule
+with one that checks every certificate against every authority of its issuer's name.
+
+`DssValidationRepository` validates a document that holds any other answer a second
+time without it: `refusedOcspAnswers` finds those answers and `TrustPolicyExecutor` takes them out
+before DSS judges. A CRL needs no such rule, as DSS takes one only from the certificate's issuer.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.

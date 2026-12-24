@@ -759,6 +759,9 @@ enum class MessageKey {
 	 */
 	VALIDATION_ISSUED_BY_NON_AUTHORITY,
 
+	/** Validation: an OCSP response was left out, as its signer may not answer for the certificate. No arguments. */
+	VALIDATION_OCSP_RESPONSE_DISREGARDED,
+
 	/** Validation: the signature's hash algorithm is disabled in the active configuration (arg: algorithm). */
 	VALIDATION_HASH_DISABLED,
 

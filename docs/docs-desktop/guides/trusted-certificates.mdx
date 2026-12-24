@@ -64,6 +64,14 @@ certificate. A signature or timestamp made with a certificate it issued shows as
 one whose chain reaches no trusted certificate, and the first of its **Errors** says why. A certificate
 that one of your trusted lists also trusts vouches for others whatever it is.
 
+An OCSP response counts when the authority that issued the certificate signed it, or a responder whose
+certificate is marked for OCSP signing and was issued by that authority or by a trusted one above it.
+An authority between the two counts only when it is trusted itself, as anyone can make a certificate
+that seems to put them there. If your responder's certificate comes from such an authority, trust that
+authority as **CA** or **ANY**. If another responder answers for your certificates, trust its own
+certificate in the same way; it must be marked for OCSP signing too. A responder that one of your
+trusted lists names counts without that.
+
 When a chain holds several trusted certificates, the one nearest to the signature or timestamp decides.
 A timestamp authority's own certificate trusted as **CA** therefore keeps its timestamps from counting,
 even when the authority above it is trusted as **TSA**.

@@ -236,12 +236,22 @@ allows. What is signed with a certificate it issued is reported like something w
 trusted certificate, and the first of its `errors` says why. An anchor that a trusted list also trusts
 vouches for others whatever it is.
 
+An OCSP response counts when the authority that issued the certificate signed it, or a responder whose
+certificate is marked for OCSP signing and was issued by that authority or by a trusted one above it.
+An authority between the two counts only when it is trusted itself, as anyone can make a certificate
+that seems to put them there. If your responder's certificate comes from such an authority, declare that
+authority here as `CA` or `ANY`. If another responder answers for your certificates, declare its own
+certificate in the same way; it must be marked for OCSP signing too. A responder that a trusted list
+names counts without that. A signature or timestamp that rests on any other response is judged without
+it as well and gets the stricter result, and its first error, or a warning when the result is the same,
+says so.
+
 A timestamp whose anchor has the wrong type, or is no authority, is no proof of when a signature was
 made either: the signature is judged as if nobody trusted that timestamp. It stays valid while its
 certificate is, or when another timestamp that counts proves its time. Once its certificate has
 expired or been revoked, or one of its algorithms is no longer accepted, its validation ends
 `INDETERMINATE`. The raw reports a validation can return know nothing of these rules: they hold what DSS
-makes of the whole document, in which such a timestamp, and such a certificate, still count.
+makes of the whole document, in which such a timestamp, response or certificate still counts.
 
 A profile may also declare its own `validation.trustedCertificates`; each profile gets its own trust
 scope, and a profile removed from the policy has its scope cleared at the next boot.

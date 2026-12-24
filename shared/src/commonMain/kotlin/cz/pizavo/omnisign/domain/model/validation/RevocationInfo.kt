@@ -40,7 +40,8 @@ import kotlin.time.Instant
  *   `true` when it passed DSS's revocation acceptance checks and its own validation went well enough
  *   for DSS's long-term validation to use it, `false` when either failed or they did not run. The
  *   acceptance checks fail when, among other things, the check's signature does not verify, its
- *   issuer is unknown or does not chain to a trust anchor, its status is unknown, or it says nothing
+ *   issuer is unknown or does not chain to a trust anchor, its status is unknown, it is an OCSP
+ *   answer whose signer may not answer for the certificate (RFC 6960, 4.2.2.2), or it says nothing
  *   about the certificate, as a CRL issued after the certificate expired may not. Its own validation
  *   also fails when a certificate that issued the check breaks the policy's constraints, for example
  *   by not being a CA. Neither runs when the certificate's chain reaches no trust anchor or the

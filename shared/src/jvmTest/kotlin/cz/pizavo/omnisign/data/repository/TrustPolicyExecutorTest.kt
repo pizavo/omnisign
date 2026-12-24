@@ -20,9 +20,9 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies what [TrustPolicyExecutor] changes in DSS's diagnostic data before DSS judges it: only the
- * certificates of the rejected tokens and the proofs of the rejected timestamps. The data is made by hand
- * and says too little for a validation, so the executor fails after its changes;
- * [RejectedTimestampVerdictTest] and [TrustedNonAuthorityTest] check the verdicts.
+ * certificates of the rejected tokens, the proofs of the rejected timestamps and the refused OCSP answers.
+ * The data is made by hand and says too little for a validation, so the executor fails after its changes;
+ * [RejectedTimestampVerdictTest], [TrustedNonAuthorityTest] and [OcspAnswerValidationTest] check the verdicts.
  */
 class TrustPolicyExecutorTest : FunSpec({
 
@@ -42,19 +42,21 @@ class TrustPolicyExecutorTest : FunSpec({
 	}
 
 	/**
-	 * Have the executor change [data] for the [rejected] tokens and for those [rejectedIn] finds in it, under
+	 * Have the executor change [data] for the [rejected] tokens and for those [rejectedIn] finds in it, and
+	 * for the [refused] answers, by the certificate they report on, under
 	 * DSS's own policy with [level] set.
 	 */
 	fun change(
 		data: XmlDiagnosticData,
 		rejected: Set<String>,
 		level: Level = Level.FAIL,
+		refused: Map<String, Set<String>> = emptyMap(),
 		rejectedIn: (DiagnosticData) -> Set<String> = { emptySet() },
 	) {
 		val policy = AdESPolicy().load(null) as EtsiValidationPolicy
 		policy.timestampConstraints.basicSignatureConstraints.prospectiveCertificateChain.level = level
 		runCatching {
-			TrustPolicyExecutor(rejected, rejectedIn).apply {
+			TrustPolicyExecutor(rejected, rejectedIn, { refused }).apply {
 				setValidationPolicy(policy)
 				setDiagnosticData(data)
 			}.execute()
@@ -169,6 +171,30 @@ class TrustPolicyExecutorTest : FunSpec({
 
 		timestamps.map { it.trust().values.single() } shouldBe listOf(false, false, true)
 		timestamps.map { it.timestampedObjects.size } shouldBe listOf(0, 0, 1)
+	}
+
+	test("a refused answer is left out for the certificate it is refused for, also in a rejected signature's copy") {
+		val answers = listOf("shared", "other").map { id -> XmlRevocation().apply { setId(id) } }
+		val certificates = listOf("first", "second").map { id ->
+			certificate(id).apply {
+				revocations = answers.map { XmlCertificateRevocation().apply { revocation = it } }.toMutableList()
+			}
+		}
+		val signature = XmlSignature().apply {
+			setId("rejected")
+			signingCertificate = XmlSigningCertificate().apply { certificate = certificates.first() }
+		}
+		val data = XmlDiagnosticData().apply {
+			usedCertificates = certificates
+			usedRevocations = answers
+			signatures = listOf(signature)
+		}
+
+		change(data, setOf("rejected"), refused = mapOf("first" to setOf("shared"), "unknown" to setOf("other")))
+
+		certificates.map { certificate -> certificate.revocations.map { it.revocation.id } } shouldBe
+			listOf(listOf("other"), listOf("shared", "other"))
+		signature.signingCertificate.certificate.revocations.map { it.revocation.id } shouldBe listOf("other")
 	}
 
 	test("a timestamp that is not rejected changes nothing") {

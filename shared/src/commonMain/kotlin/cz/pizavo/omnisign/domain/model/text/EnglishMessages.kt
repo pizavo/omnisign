@@ -568,6 +568,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY ->
 			"Distrusted by policy: this rests on a trusted certificate that is not a certificate authority " +
 				"and so vouches only for what is signed with it, not for the certificates it issued"
+		MessageKey.VALIDATION_OCSP_RESPONSE_DISREGARDED ->
+			"An OCSP response was disregarded, because its signer is not known to be authorised to answer " +
+				"for the certificate it reports on"
 		MessageKey.VALIDATION_HASH_DISABLED ->
 			"Hash algorithm %1\$s is disabled in your configuration"
 		MessageKey.VALIDATION_ENCRYPTION_DISABLED ->
