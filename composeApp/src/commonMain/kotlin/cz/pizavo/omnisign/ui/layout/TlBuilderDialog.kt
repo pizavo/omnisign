@@ -716,7 +716,7 @@ private fun ServiceCertificateField(
 		value = value,
 		onValueChange = onValueChange,
 		label = { Text(stringResource(Res.string.tlbuilder_field_certificate_path)) },
-		placeholder = { Text("/path/to/certificate.pem") },
+		placeholder = { Text(stringResource(Res.string.trustedcerts_placeholder_certificate_file)) },
 		singleLine = true,
 		modifier = Modifier.fillMaxWidth(),
 		trailingIcon = {

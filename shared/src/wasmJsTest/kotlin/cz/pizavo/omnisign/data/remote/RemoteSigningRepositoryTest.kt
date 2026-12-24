@@ -38,10 +38,10 @@ class RemoteSigningRepositoryTest : FunSpec({
 	val meta = """{"signatureId":"sig-1","signatureLevel":"PADES_BASELINE_T","hasRevocationWarnings":false}"""
 
 	/**
-	 * The error a signature maps to when the server refuses it with [status] and an `ApiError` of
-	 * [code], whose message is wording of the server's own that must not reach the user.
+	 * A repository whose server refuses every request with [status] and an `ApiError` of [code], whose
+	 * message is wording of the server's own that must not reach the user.
 	 */
-	suspend fun refusal(code: String, status: HttpStatusCode): SigningError =
+	fun refusedBy(code: String, status: HttpStatusCode): RemoteSigningRepository =
 		RemoteSigningRepository(
 			mockApiClient {
 				respond(
@@ -50,7 +50,19 @@ class RemoteSigningRepositoryTest : FunSpec({
 					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
 				)
 			},
-		).signDocument(SigningParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+		)
+
+	/** The error a signature maps to when the server refuses it with [status] and an `ApiError` of [code]. */
+	suspend fun refusal(code: String, status: HttpStatusCode): SigningError =
+		refusedBy(code, status)
+			.signDocument(SigningParameters(inputBytes = byteArrayOf(1), inputName = "a.pdf"))
+			.shouldBeLeft()
+			.shouldBeInstanceOf<SigningError>()
+
+	/** The error the certificate list maps to when the server refuses it with [status] and an `ApiError` of [code]. */
+	suspend fun listingRefusal(code: String, status: HttpStatusCode): SigningError =
+		refusedBy(code, status)
+			.listAvailableCertificates(promptForLocked = false)
 			.shouldBeLeft()
 			.shouldBeInstanceOf<SigningError>()
 
@@ -261,6 +273,38 @@ class RemoteSigningRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("asks for another certificate when the server refuses a revoked one, without naming it") {
+		val error = refusal("CERTIFICATE_REVOKED", HttpStatusCode.UnprocessableEntity)
+
+		error.shouldBeInstanceOf<SigningError.CertificateRevoked>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_CERTIFICATE_REVOKED)
+		error.details shouldBe null
+	}
+
+	test("sends the user to the administrator when the server cannot access its certificates") {
+		val error = refusal("TOKEN_ACCESS_ERROR", HttpStatusCode.ServiceUnavailable)
+
+		error.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TOKEN_ACCESS_FAILED)
+		error.details shouldBe null
+	}
+
+	test("asks for another certificate or hash algorithm when the server cannot sign with the two together") {
+		val error = refusal("INVALID_PARAMETERS", HttpStatusCode.BadRequest)
+
+		error.shouldBeInstanceOf<SigningError.InvalidParameters>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_INVALID_PARAMETERS)
+		error.details shouldBe null
+	}
+
+	test("a signature the server failed at for a reason it withholds gets the generic remote message") {
+		val error = refusal("SIGNING_FAILED", HttpStatusCode.InternalServerError)
+
+		error.shouldBeInstanceOf<SigningError.SigningFailed>()
+		error.text shouldBe SigningError.remoteSigningFailed().text
+		error.details shouldBe null
+	}
+
 	test("says the document is larger than the server accepts when it refuses it, naming no limit it cannot read") {
 		val error = refusal("PAYLOAD_TOO_LARGE", HttpStatusCode.PayloadTooLarge)
 
@@ -297,12 +341,32 @@ class RemoteSigningRepositoryTest : FunSpec({
 		discovered.certificates shouldBe emptyList()
 	}
 
-	test("maps a failed certificate listing to a signing error") {
+	test("maps a certificate listing that failed for no reason the user can act on to the generic message") {
 		val repository = RemoteSigningRepository(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.Unauthorized) },
 		)
 
-		repository.listAvailableCertificates(promptForLocked = false).shouldBeLeft()
+		val error = repository.listAvailableCertificates(promptForLocked = false).shouldBeLeft()
+
+		error.shouldBeInstanceOf<SigningError.TokenAccessError>()
+		error.text shouldBe LocalizableText.of(MessageKey.SIGNING_LIST_CERTS_FROM_SERVER_FAILED)
+		error.details shouldBe null
+	}
+
+	test("says why the server refused to list its certificates, where the user or the administrator can act on it") {
+		val refusals = listOf(
+			listingRefusal("TOKEN_ACCESS_ERROR", HttpStatusCode.ServiceUnavailable),
+			listingRefusal("RATE_LIMIT_EXCEEDED", HttpStatusCode.TooManyRequests),
+			listingRefusal("OPERATION_DISABLED", HttpStatusCode.Forbidden),
+		)
+
+		refusals.map { it.text } shouldBe listOf(
+			LocalizableText.of(MessageKey.SERVER_TOKEN_ACCESS_FAILED),
+			LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED),
+			LocalizableText.of(MessageKey.SERVER_OPERATION_DISABLED),
+		)
+		refusals.forEach { it.shouldBeInstanceOf<SigningError.TokenAccessError>() }
+		refusals.map { it.details } shouldBe listOf(null, null, null)
 	}
 
 	test("refuses every client-side key material operation without touching the network") {

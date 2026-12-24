@@ -218,3 +218,10 @@ or move it elsewhere to start over from the defaults; the Profiles panel reads i
 next open it. A save replaces the file in one step, so a save cut short by a crash or a full disk
 leaves the previous configuration in place.
 
+Update the desktop app and the CLI together. An older version reads a file that a newer one wrote, but
+leaves out the settings it does not know and drops them from the file with its next save, without a
+message. Version 1.17.0 of the desktop app and version 1.23.0 of the CLI, and those before them, drop
+the [HTTP proxy](guides/settings.mdx#proxy) this way, and OmniSign then goes online without it. After
+you have gone back to an older version, or used one beside a newer one, check Settings in the newer
+version and set again what is missing.
+

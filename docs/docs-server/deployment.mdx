@@ -270,6 +270,28 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omnisign-server
 ```
 
+## Updating
+
+Update the server and the web app together, and have users reload a page they left open. A web app
+older than the server can fail to read a newer answer: version 1.9.0 and those before it show
+"Remote validation failed" for a document with a signature that names no signing certificate or no
+signing time, or with a timestamp that names no time of its own. The server now says that such a date
+is unknown, where version 2.1.0 gave 1 January 1970.
+
+You can go back to an older server, such as version 2.1.0, and keep `sessions.db`. Users stay signed
+in: the older server accepts the newest refresh token of each login and refuses every one that has
+been used, so you need not delete anything. It only refuses a used token that comes back, though, and
+does not [end the login](authentication#login-flow-and-tokens) it belongs to.
+
+An older server refuses to start with a setting it does not know. Before you go back to version 2.1.0,
+remove the [`outboundProxy`](#outbound-proxy) block from `server.yml`. That version has no such setting
+and always goes online directly.
+
+Never put a copy of `sessions.db` from a backup back in place, whichever version you run. It still
+holds the refresh tokens that were used, or whose users signed out, after the copy was made, and the
+server would accept them again. When you restore the server's files from a backup, delete `sessions.db`
+before you start the server instead: it creates a new one, and everyone signs in again.
+
 ## Outbound proxy {/* #outbound-proxy */}
 
 The server goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of

@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -32,6 +33,10 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.error_write_read_only
+import org.jetbrains.compose.resources.getString
+import kotlin.io.path.Path
 import kotlin.uuid.Uuid
 
 /**
@@ -399,6 +404,31 @@ class TlBuilderViewModelTest : FunSpec({
 
 			val error = vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>()
 			error.content shouldBe ErrorMessage.Domain(LocalizableText.Literal("Write failed"), null)
+		}
+	}
+
+	test("a list that cannot be written says why in the user's language, or names the JVM error that stopped it") {
+		runTest(testDispatcher) {
+			val refused = WriteRefusedException(Path(outPath), WriteRefusedException.Refusal.READ_ONLY)
+			val missing = NoClassDefFoundError("java/nio/channels/FileChannel")
+			every { compilerPort.compileTo(any(), any()) } returnsMany listOf(
+				ConfigurationError.trustedListWriteFailed("Corp", outPath, refused.message.toString(), refused).left(),
+				ConfigurationError.trustedListWriteFailed("Corp", outPath, "$missing", missing).left(),
+			)
+			val vm = TlBuilderViewModel(compilerPort, testDispatcher)
+			vm.open {}
+			vm.updateState { validEditingState().copy(name = "Corp") }
+
+			listOf(getString(Res.string.error_write_read_only), "$missing").forEach { reason ->
+				vm.compile(outPath)
+				advanceUntilIdle()
+
+				vm.state.value.shouldBeInstanceOf<TlBuilderDialogState.Error>().content shouldBe ErrorMessage.Domain(
+					ConfigurationError.trustedListWriteFailed("Corp", outPath, reason).text,
+					null,
+				)
+				vm.backToForm()
+			}
 		}
 	}
 

@@ -235,7 +235,7 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 		
 		if (t.confirm("Register this file as a custom trusted list source?", default = true)) {
 			val scope = profile?.let { "profile '$it'" } ?: "global config"
-			manageTl.addTrustedList(CustomTrustedListConfig(name, outputFile.toFile().toURI().toString()), profile).fold(
+			manageTl.addTrustedList(CustomTrustedListConfig(name, compiledListSource(outputFile)), profile).fold(
 				ifLeft = { failWith(it, "Failed to register") },
 				ifRight = {
 					t.println("✅ Registered as trusted list '$name' in $scope.")

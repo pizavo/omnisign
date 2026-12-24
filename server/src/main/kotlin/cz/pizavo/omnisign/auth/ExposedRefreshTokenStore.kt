@@ -7,9 +7,12 @@ import org.jetbrains.exposed.v1.core.ResultRow
 import org.jetbrains.exposed.v1.core.Table
 import org.jetbrains.exposed.v1.core.and
 import org.jetbrains.exposed.v1.core.eq
+import org.jetbrains.exposed.v1.core.greaterEq
 import org.jetbrains.exposed.v1.core.isNotNull
 import org.jetbrains.exposed.v1.core.isNull
 import org.jetbrains.exposed.v1.core.less
+import org.jetbrains.exposed.v1.core.neq
+import org.jetbrains.exposed.v1.core.or
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.SchemaUtils
 import org.jetbrains.exposed.v1.jdbc.deleteWhere
@@ -48,8 +51,8 @@ private val logger = KotlinLogging.logger {}
  *
  * Single-use rotation is enforced on the row count of the UPDATE that marks a token used, not on
  * a SELECT. [rotate] issues a successor only when its own UPDATE reports a row changed, and that
- * UPDATE matches only a token not used yet, so two transactions that present the same token still
- * yield exactly one winner — the second's UPDATE matches nothing. Relying on a SELECT instead
+ * UPDATE matches only a token neither used nor expired, so two transactions that present the same
+ * token still yield exactly one winner — the second's UPDATE matches nothing. Relying on a SELECT instead
  * would be correct only under SQLite's whole-database write serialization; the UPDATE-count check
  * is what keeps rotation single-use under a READ COMMITTED backend (Postgres/MySQL) too, where
  * both readers would otherwise see an unused row and mint two live successors from one token.
@@ -59,6 +62,13 @@ private val logger = KotlinLogging.logger {}
  * its successor is one transaction, and SQLite runs one writing transaction at a time, so a login
  * removed meanwhile, by its user's sign-out or because another of its tokens came back, cannot
  * live on in a successor stored a moment later.
+ *
+ * Server 2.1.0 and older versions may open the same database, when an operator goes back to one. They
+ * delete a token once it is used, so they accept every row whose expiry lies ahead and know no mark for
+ * a used one. The UPDATE that marks a token used therefore also moves its expiry into the past
+ * ([EXPIRY_OF_USED_TOKEN]), where such a version refuses it as expired and clears it away, and
+ * `remembered_until_epoch_seconds` holds how long this version keeps the row. The newest token of
+ * each login is a row like those of such a version, which goes on accepting it.
  *
  * No salt and no password-hashing KDF (bcrypt/argon2/PBKDF2), deliberately. Both exist to
  * make *guessing* a low-entropy secret expensive: a salt defeats precomputed tables over a
@@ -91,13 +101,16 @@ class ExposedRefreshTokenStore(
      * - `auth_time_epoch_seconds` — original SSO authentication time as epoch seconds.
      *   Preserved across rotations so the JWT minted on refresh has the same `auth_time`
      *   claim as the original (see [AuthenticatedPrincipal.authTime]).
-     * - `expires_at_epoch_seconds` — token expiry as epoch seconds; rows past this point
-     *   are pruned by [pruneExpired] and rejected by [rotate]. A used token's is that of the
-     *   newest token of its login.
+     * - `expires_at_epoch_seconds` — token expiry as epoch seconds; a token past this point is
+     *   rejected by [rotate], and its row pruned by [pruneExpired] unless it is still remembered as
+     *   used. Always [EXPIRY_OF_USED_TOKEN] for a used token.
      * - `login_id` — the same for every token of one login: the `token_hash` of its first
      *   token. Empty only in a row [initSchema] has not completed yet.
      * - `used_at_epoch_seconds` — when the token was exchanged for its successor, as epoch
      *   seconds; `null` while it can still be used.
+     * - `remembered_until_epoch_seconds` — until when a used token is recognised when it comes
+     *   back, as epoch seconds: the expiry of the newest token of its login. `null` for a token
+     *   not used yet.
      */
     private object RefreshTokenHashes : Table("refresh_token_hashes") {
         val tokenHash = varchar("token_hash", TOKEN_HASH_HEX_LENGTH)
@@ -109,6 +122,7 @@ class ExposedRefreshTokenStore(
         val expiresAtEpochSeconds = long("expires_at_epoch_seconds")
         val loginId = varchar("login_id", TOKEN_HASH_HEX_LENGTH).default("")
         val usedAtEpochSeconds = long("used_at_epoch_seconds").nullable()
+        val rememberedUntilEpochSeconds = long("remembered_until_epoch_seconds").nullable()
         override val primaryKey = PrimaryKey(tokenHash)
 
         init {
@@ -137,12 +151,17 @@ class ExposedRefreshTokenStore(
      * Drop the superseded plaintext table, create `refresh_token_hashes` if it does not already
      * exist, and bring one written by server 2.1.0 or older up to date.
      *
-     * Those versions had no `login_id` and no `used_at_epoch_seconds`. The columns are added to
-     * the table in place, so the sessions in it live on. Those versions also deleted a token once
-     * it was used, so each login has a single row there, which becomes the first token of its
-     * login. Such a version can still open the table afterwards: it leaves both columns at their
-     * defaults in the rows it writes, which the next start of this one completes, but it takes a
-     * used token for a valid one.
+     * Those versions had no `login_id`, `used_at_epoch_seconds` or `remembered_until_epoch_seconds`.
+     * The columns are added to the table in place, so the sessions in it live on. Those versions
+     * also deleted a token once it was used, so each login has a single row there, which becomes the
+     * first token of its login. Such a version can still open the table afterwards: it refuses the
+     * used tokens in it and leaves the added columns at their defaults in the rows it writes, which
+     * the next start of this one completes, each as a login of its own.
+     *
+     * Builds made between server 2.1.0 and the release after it gave a used token the expiry of the
+     * newest one of its login, so server 2.1.0 would accept it. That expiry becomes the time until
+     * which the token is remembered, and [EXPIRY_OF_USED_TOKEN] takes its place. The UPDATE assigns
+     * them in this order because MySQL reads a column it has already assigned with its new value.
      *
      * Idempotent; safe to call on every server start. Every statement is a no-op once a
      * deployment has started under this schema, and on a fresh install the drop never
@@ -154,6 +173,15 @@ class ExposedRefreshTokenStore(
             SchemaUtils.create(RefreshTokenHashes)
             SchemaUtils.addMissingColumnsStatements(RefreshTokenHashes, withLogs = false).forEach { exec(it) }
             RefreshTokenHashes.update({ RefreshTokenHashes.loginId eq "" }) { it[loginId] = tokenHash }
+            RefreshTokenHashes.update(
+                {
+                    RefreshTokenHashes.usedAtEpochSeconds.isNotNull() and
+                        (RefreshTokenHashes.expiresAtEpochSeconds neq EXPIRY_OF_USED_TOKEN)
+                },
+            ) {
+                it[rememberedUntilEpochSeconds] = expiresAtEpochSeconds
+                it[expiresAtEpochSeconds] = EXPIRY_OF_USED_TOKEN
+            }
         }
     }
 
@@ -172,13 +200,20 @@ class ExposedRefreshTokenStore(
             transaction(database) {
                 val now = clock.now()
                 val won = RefreshTokenHashes.update(
-                    { (RefreshTokenHashes.tokenHash eq hash) and RefreshTokenHashes.usedAtEpochSeconds.isNull() },
-                ) { it[usedAtEpochSeconds] = now.epochSeconds } > 0
+                    {
+                        (RefreshTokenHashes.tokenHash eq hash) and
+                            RefreshTokenHashes.usedAtEpochSeconds.isNull() and
+                            (RefreshTokenHashes.expiresAtEpochSeconds greaterEq now.epochSeconds)
+                    },
+                ) {
+                    it[usedAtEpochSeconds] = now.epochSeconds
+                    it[expiresAtEpochSeconds] = EXPIRY_OF_USED_TOKEN
+                } > 0
                 val row = RefreshTokenHashes.selectAll()
                     .where { RefreshTokenHashes.tokenHash eq hash }
                     .singleOrNull()
                 when {
-                    row == null || row[RefreshTokenHashes.expiresAtEpochSeconds] < now.epochSeconds -> null
+                    row == null -> null
                     won -> replaceToken(row, ttl)
                     else -> {
                         removeLoginOfReusedToken(row, cookieToken, now)
@@ -219,7 +254,10 @@ class ExposedRefreshTokenStore(
         withContext(Dispatchers.IO) {
             val now = clock.now().epochSeconds
             transaction(database) {
-                val pruned = RefreshTokenHashes.deleteWhere { expiresAtEpochSeconds less now }
+                val pruned = RefreshTokenHashes.deleteWhere {
+                    (expiresAtEpochSeconds less now) and
+                        (rememberedUntilEpochSeconds.isNull() or (rememberedUntilEpochSeconds less now))
+                }
                 if (pruned > 0) {
                     logger.debug { "Pruned $pruned expired refresh-token row(s)" }
                 }
@@ -257,9 +295,10 @@ class ExposedRefreshTokenStore(
      * Store the successor of the token in [row], which this transaction has just marked used, or
      * remove its login when [ttl] says that the session is over.
      *
-     * The used tokens of the login then expire with the successor. A lifetime shorter than the
-     * session would otherwise have them forgotten while the login goes on, and a thief who had
-     * refreshed first would no longer be noticed.
+     * The used tokens of the login, this one included, are then remembered until the successor
+     * expires. Remembered only until their own expiry, they would be forgotten while the login goes
+     * on when a token's lifetime is shorter than the session, and a thief who had refreshed first
+     * would no longer be noticed.
      */
     private fun replaceToken(row: ResultRow, ttl: (AuthenticatedPrincipal) -> Duration?): RotatedRefreshToken {
         val principal = AuthenticatedPrincipal(
@@ -278,17 +317,19 @@ class ExposedRefreshTokenStore(
         val successor = insertToken(principal, clock.now() + successorTtl, loginId)
         RefreshTokenHashes.update(
             { (RefreshTokenHashes.loginId eq loginId) and RefreshTokenHashes.usedAtEpochSeconds.isNotNull() },
-        ) { it[expiresAtEpochSeconds] = successor.expiresAt.epochSeconds }
+        ) { it[rememberedUntilEpochSeconds] = successor.expiresAt.epochSeconds }
         return RotatedRefreshToken(principal, successor)
     }
 
     /**
      * Remove every token of the login whose used token in [row] has been presented again, unless it
      * was used within [REUSE_GRACE] or [cookieToken] is the current token of the same login (see
-     * [RefreshTokenStore.rotate] for both exceptions).
+     * [RefreshTokenStore.rotate] for both exceptions). Does nothing for a token that is no longer
+     * remembered, or that expired without having been used.
      */
     private fun removeLoginOfReusedToken(row: ResultRow, cookieToken: String?, now: Instant) {
-        if (!row.isUsedForLong(now)) return
+        val rememberedUntil = row[RefreshTokenHashes.rememberedUntilEpochSeconds] ?: return
+        if (rememberedUntil < now.epochSeconds || !row.isUsedForLong(now)) return
         val loginId = row[RefreshTokenHashes.loginId]
         if (cookieToken != null && isCurrentTokenOf(loginId, cookieToken, now)) return
         deleteRowsOfLogin(loginId)
@@ -337,6 +378,16 @@ class ExposedRefreshTokenStore(
          * second is no thief. Ten seconds leave both requests time to reach the server.
          */
         private val REUSE_GRACE: Duration = 10.seconds
+
+        /**
+         * The `expires_at_epoch_seconds` of every used token: 1 January 1970.
+         *
+         * Server 2.1.0 and older versions know a used token only by its expiry, and compare that
+         * with the clock as it stands when they run. The time of use would not do: those versions
+         * still accept a token in the second it expires, and a clock set back would make a used
+         * one valid again.
+         */
+        private const val EXPIRY_OF_USED_TOKEN = 0L
 
         /**
          * Length, in bytes, of the random portion of each generated refresh token.

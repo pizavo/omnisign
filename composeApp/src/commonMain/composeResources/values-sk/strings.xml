@@ -28,6 +28,7 @@
 	<string name="label_optional">Voliteľné</string>
 	<string name="label_output_file">Výstupný súbor:</string>
 	<string name="label_password">Heslo</string>
+	<string name="label_pdf_document">Dokument PDF</string>
 	<string name="label_produces_b_lt">Vytvára PAdES BASELINE B-LT</string>
 	<string name="label_produces_b_lta">Vytvára PAdES BASELINE B-LTA</string>
 	<string name="label_profile_none">Žiadny (iba globálne nastavenia)</string>

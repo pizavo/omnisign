@@ -12,13 +12,16 @@ import java.io.File
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * Tests of what [ExposedRefreshTokenStore.initSchema] does to the `sessions.db` of server 2.1.0,
- * whose refresh token table does not know which login a token belongs to or whether it was used.
+ * Tests of what [ExposedRefreshTokenStore.initSchema] does to the `sessions.db` of an earlier version:
+ * that of server 2.1.0, whose refresh token table does not know which login a token belongs to or
+ * whether it was used, and that of a build made since, whose used tokens server 2.1.0 would accept.
  *
- * Each test creates that table with the statements server 2.1.0 ran.
+ * Each test creates the table with the statements of that version. [RefreshTokenDowngradeTest] covers
+ * the way back to server 2.1.0.
  */
 class RefreshTokenUpgradeTest : FunSpec({
 
@@ -64,6 +67,12 @@ class RefreshTokenUpgradeTest : FunSpec({
 	fun Database.refreshTokenSchema(): List<String> =
 		rows("SELECT name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('refresh_token_hashes')") +
 			rows("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'refresh_token_hashes'")
+
+	/** Leave this empty database as a build made since server 2.1.0 did: one login, [used] and [newest] its tokens. */
+	fun Database.fillAsUnreleasedBuild(used: List<String>, newest: String, expiresAt: Instant) {
+		createRefreshTokensOfUnreleasedBuild()
+		insertLoginOfUnreleasedBuild(alice, used, newest, testStart.epochSeconds, expiresAt.epochSeconds)
+	}
 
 	test("an upgraded table has the columns and indexes of a new one") {
 		withDatabase { upgraded ->
@@ -125,6 +134,68 @@ class RefreshTokenUpgradeTest : FunSpec({
 
 			store.deleteLogin("laptop") shouldBe true
 			store.rotate("phone") { 1.days }.shouldNotBeNull()
+		}
+	}
+
+	test("the table of a build made since server 2.1.0 gets the columns and indexes of a new one") {
+		withDatabase { upgraded ->
+			withDatabase { fresh ->
+				upgraded.createRefreshTokensOfUnreleasedBuild()
+
+				ExposedRefreshTokenStore(upgraded, clock).initSchema()
+				ExposedRefreshTokenStore(fresh, clock).initSchema()
+
+				upgraded.refreshTokenSchema() shouldContainExactlyInAnyOrder fresh.refreshTokenSchema()
+			}
+		}
+	}
+
+	test("the first start takes the used tokens of a build made since server 2.1.0 out of that server's reach") {
+		withDatabase { database ->
+			database.fillAsUnreleasedBuild(listOf("first", "second"), "newest", testStart + 8.hours)
+			val old = RefreshTokenStoreOf210(database, clock)
+
+			ExposedRefreshTokenStore(database, clock).initSchema()
+
+			old.consume("first").shouldBeNull()
+			old.consume("second").shouldBeNull()
+			old.consume("newest") shouldBe alice
+		}
+	}
+
+	test("a used token of a build made since server 2.1.0 still ends its login, for as long as that one lasts") {
+		withDatabase { database ->
+			database.fillAsUnreleasedBuild(listOf("first", "second"), "newest", testStart + 8.hours)
+			val store = ExposedRefreshTokenStore(database, clock).also { it.initSchema() }
+
+			now += 8.hours
+			store.pruneExpired() shouldBe 0
+			store.rotate("first") { 1.days }.shouldBeNull()
+
+			store.rotate("newest") { 1.days }.shouldBeNull()
+		}
+	}
+
+	test("the used tokens of a build made since server 2.1.0 are forgotten with their login") {
+		withDatabase { database ->
+			database.fillAsUnreleasedBuild(listOf("first", "second"), "newest", testStart + 8.hours)
+			val store = ExposedRefreshTokenStore(database, clock).also { it.initSchema() }
+
+			now += 8.hours + 1.seconds
+
+			store.pruneExpired() shouldBe 3
+		}
+	}
+
+	test("a second start changes nothing in the database of a build made since server 2.1.0") {
+		withDatabase { database ->
+			database.fillAsUnreleasedBuild(listOf("first", "second"), "newest", testStart + 8.hours)
+			ExposedRefreshTokenStore(database, clock).initSchema()
+			val rows = database.rows("SELECT * FROM refresh_token_hashes ORDER BY token_hash")
+
+			ExposedRefreshTokenStore(database, clock).initSchema()
+
+			database.rows("SELECT * FROM refresh_token_hashes ORDER BY token_hash") shouldBe rows
 		}
 	}
 })

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.core.spec.style.FunSpec
@@ -37,7 +38,8 @@ class ComposePasswordCallbackTest : FunSpec({
 		withTimeout(5_000) { first.await() } shouldBe "1111".sensitive()
 
 		val secondRequest = callback.nextRequest(after = firstRequest)
-		secondRequest.prompt shouldBe "PIN of card B"
+		secondRequest.prompt shouldBe LocalizableText.Literal("PIN of card B")
+		secondRequest.title shouldBe LocalizableText.Literal("Card B")
 		callback.complete(secondRequest, "2222".sensitive())
 		withTimeout(5_000) { second.await() } shouldBe "2222".sensitive()
 		callback.request.value.shouldBeNull()
@@ -98,7 +100,9 @@ private fun ComposePasswordCallback.askOnThread(
 	title: String,
 ): CompletableDeferred<Sensitive<String>?> {
 	val answer = CompletableDeferred<Sensitive<String>?>()
-	thread(isDaemon = true) { answer.complete(requestPassword(prompt, title)) }
+	thread(isDaemon = true) {
+		answer.complete(requestPassword(LocalizableText.Literal(prompt), LocalizableText.Literal(title)))
+	}
 	return answer
 }
 

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 
@@ -33,7 +34,7 @@ fun resolvePasswordOption(
 	title: String = "Timestamp Password",
 ): Sensitive<String>? {
 	if (rawValue?.value == PASSWORD_PROMPT_SENTINEL) {
-		return passwordCallback.requestPassword(prompt, title)
+		return passwordCallback.requestPassword(LocalizableText.Literal(prompt), LocalizableText.Literal(title))
 	}
 	return rawValue
 }

@@ -23,7 +23,8 @@ interface TrustedListCompilerPort {
 
 	/**
 	 * Compile [draft] and write the resulting XML to the file at [outputPath],
-	 * creating parent directories if necessary.
+	 * creating parent directories if necessary. A list already there is replaced
+	 * in one step, so that a write that fails leaves it as it was.
 	 *
 	 * A caller registering the written list should use the returned URI as its
 	 * [cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig.source] rather than build one
@@ -33,7 +34,9 @@ interface TrustedListCompilerPort {
 	 * @param draft The trusted list definition to compile.
 	 * @param outputPath Absolute path to the destination file.
 	 * @return The written file's `file:` URI, or an
-	 *   [cz.pizavo.omnisign.domain.model.error.OperationError] on failure.
+	 *   [cz.pizavo.omnisign.domain.model.error.OperationError] on failure: a
+	 *   [cz.pizavo.omnisign.domain.model.error.ConfigurationError.SaveFailed], with what the
+	 *   write threw as its cause, when the list compiled but could not be written.
 	 */
 	fun compileTo(draft: CustomTrustedListDraft, outputPath: String): OperationResult<String>
 }

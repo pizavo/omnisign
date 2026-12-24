@@ -6,7 +6,10 @@ import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.localizableText
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.port.TrustedListCompilerPort
 import cz.pizavo.omnisign.ui.model.ErrorMessage
 import cz.pizavo.omnisign.ui.model.ServiceEditState
@@ -15,6 +18,7 @@ import cz.pizavo.omnisign.ui.model.TlValidationError
 import cz.pizavo.omnisign.ui.model.TspEditState
 import cz.pizavo.omnisign.ui.model.isComplete
 import cz.pizavo.omnisign.ui.model.toAddress
+import cz.pizavo.omnisign.ui.platform.writeFailureReason
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -172,7 +176,7 @@ class TlBuilderViewModel(
 			}.fold(
 				ifLeft = { opError ->
 					_state.value = TlBuilderDialogState.Error(
-						content = ErrorMessage.Domain(opError.localizableText(), opError.details),
+						content = ErrorMessage.Domain(textOf(opError, draft.name, outputPath), opError.details),
 						form = editing.copy(error = null),
 					)
 				},
@@ -193,6 +197,17 @@ class TlBuilderViewModel(
 				},
 			)
 		}
+	}
+
+	/**
+	 * What to say of [error], which kept the list [name] from being compiled into the file at [outputPath]:
+	 * the error's own text or, for a list that compiled but could not be written, why not, in the words the
+	 * app has for every other document it saves ([writeFailureReason]). A JVM error in the write keeps the
+	 * error's own text, which names it.
+	 */
+	private suspend fun textOf(error: OperationError, name: String, outputPath: String): LocalizableText {
+		val failure = (error as? ConfigurationError.SaveFailed)?.cause as? Exception ?: return error.localizableText()
+		return ConfigurationError.trustedListWriteFailed(name, outputPath, failure.writeFailureReason()).text
 	}
 
 	/**

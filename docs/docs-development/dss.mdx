@@ -238,7 +238,7 @@ stale-revocation categories use it to pick a `_BY_TIME` template over their `_GE
 other category ignores it. The result is a list of `AnnotatedWarning`.
 
 A warning OmniSign words itself, such as the one about a hash algorithm that has expired under a WARN
-level, is no DSS message to classify. The repositories hand it to `sanitize` as one of its
+level or about a trusted list that could not be loaded, is no DSS message to classify. The repositories hand it to `sanitize` as one of its
 `ownWarnings`, a `LocalizableText` with a `MessageKey` of its own, which reaches the `AnnotatedWarning`
 as it is. Adding its English to the raw messages instead would show it in English in every language.
 
@@ -316,6 +316,16 @@ The task downloads the current Official Journal keystore from the DSS demonstrat
 every run and, once the download has finished and opens as a keystore under the password the app
 uses, overwrites the bundled copy; a download that fails either way leaves the bundled copy as it
 was. Commit the result — it is a build input, not a cache.
+
+Downloaded lists are cached on disk, so that a later start has their trust before, or without, a
+download. DSS empties the copy and stores whatever a list's address supplies, and only then looks at it.
+`TrustedListCacheLoader` stores nothing but trusted lists, judged by the root element of a well-formed
+document, and puts each in the place of the old copy in one step. While there is a copy to go on with, any
+other download counts as failed, and so does a list that cannot be stored, as on a full disk: every later
+refresh and start reads the copy again, and would go back to it without a word. Without a copy, DSS gets
+the download all the same: it uses a list that was not stored and says what is wrong with anything else,
+and the next refresh asks the address again. The loader does not look at the signature: DSS verifies that
+afterwards, and a list with a bad one is reported as such.
 
 Beyond the EU LOTL, OmniSign supports custom Trusted Lists and directly-trusted certificates. The
 trust store is app-managed and content-addressed: certificates are stored as `sha256-<hex>.der` files,

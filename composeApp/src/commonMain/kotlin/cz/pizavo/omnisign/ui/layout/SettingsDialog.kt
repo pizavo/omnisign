@@ -1140,7 +1140,7 @@ private fun ValidationPolicySection(
 		},
 		label = { Text(text = stringResource(Res.string.settings_validation_policy_label)) },
 		showNullOption = false,
-		itemLabel = { it.name.replace("_", " ") },
+		itemLabel = { validationPolicyLabel(it) },
 		modifier = Modifier.fillMaxWidth(),
 	)
 	
@@ -1160,7 +1160,7 @@ private fun ValidationPolicySection(
 			value = state.customPolicyPath,
 			onValueChange = { value -> onFieldChange { it.copy(customPolicyPath = value) } },
 			label = { Text(text = stringResource(Res.string.settings_validation_custom_policy_path_label)) },
-			placeholder = { Text(text = "/path/to/policy.xml") },
+			placeholder = { Text(text = stringResource(Res.string.settings_validation_custom_policy_path_placeholder)) },
 			singleLine = true,
 			modifier = Modifier.fillMaxWidth(),
 			trailingIcon = {
@@ -1693,7 +1693,7 @@ private fun Pkcs11AddRow(onAdd: (name: String, path: String, protectedPinPad: Bo
 				value = path,
 				onValueChange = { path = it },
 				label = { Text(text = stringResource(Res.string.settings_pkcs11_add_path_label)) },
-				placeholder = { Text(text = "/path/to/library.so") },
+				placeholder = { Text(text = stringResource(Res.string.settings_pkcs11_add_path_placeholder)) },
 				singleLine = true,
 				modifier = Modifier.weight(2f),
 				trailingIcon = {
@@ -1948,6 +1948,15 @@ private fun languageEndonym(tag: String): String = when (tag) {
 	"cs" -> "Čeština"
 	"sk" -> "Slovenčina"
 	else -> tag
+}
+
+/**
+ * The display label for a [ValidationPolicyType] in the validation policy dropdown.
+ */
+@Composable
+private fun validationPolicyLabel(type: ValidationPolicyType): String = when (type) {
+	ValidationPolicyType.DEFAULT_ETSI -> stringResource(Res.string.settings_validation_policy_default_etsi)
+	ValidationPolicyType.CUSTOM_FILE -> stringResource(Res.string.settings_validation_policy_custom_file)
 }
 
 /**

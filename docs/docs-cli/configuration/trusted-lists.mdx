@@ -28,13 +28,14 @@ With `--signing-cert`, the list supplies trust only while its signature verifies
 certificate. A list that is unsigned, signed with another key or changed after it was signed is not
 used, even when an earlier version of it was: validations name it among their
 [trusted list notices](../commands/validate#trusted-list-notices), and `refresh` reports it as not
-refreshed. The same goes, with or without `--signing-cert`, for a list whose content cannot be read as
-a trusted list. Without `--signing-cert` the list is used whatever its signature, so `add` warns on
-stderr that it will not be verified, and, for an `http://` source, that the list arrives
-unencrypted, so anyone on the network path can change the certificates it lists. An `http://`
-source with `--signing-cert` gets no such warning: a list changed on the way no longer verifies and
-is not used. With the global `--quiet` flag, `add` and `remove` leave out their confirmations, but
-`add` still gives these warnings.
+refreshed. The same goes, with or without `--signing-cert`, for a list whose content cannot be read
+as a trusted list, unless OmniSign downloaded it before: then it
+[keeps the last good copy](#config-tl-refresh). Without `--signing-cert` the list is used whatever
+its signature, so `add` warns on stderr that it will not be verified, and, for an `http://` source,
+that the list arrives unencrypted, so anyone on the network path can change the certificates it
+lists. An `http://` source with `--signing-cert` gets no such warning: a list changed on the way no
+longer verifies and is not used. With the global `--quiet` flag, `add` and `remove` leave out their
+confirmations, but `add` still gives these warnings.
 
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in
@@ -92,10 +93,12 @@ on-disk cache. Useful as a maintenance step so subsequent validations start from
 refreshed cache instead of paying the download on a validation's critical path.
 
 Other commands read the lists from that cache and download again only the copies older than four
-hours. A custom list kept in a local file, as one `config tl build compile` writes, is read from
-its file every time instead, so a list compiled again to the same path is used at once; its cached
-copy stands in only when the file cannot be read. A list that cannot be downloaded, for instance
-offline, is still used from the cache however old the copy is, and validations name it among their
+hours. A custom list kept in a local file, as one `config tl build compile` writes, is read from its
+file every time instead, so a list compiled again to the same path is used at once; its cached copy
+stands in only when the file cannot be read or is no trusted list. A list that cannot be downloaded,
+for instance offline, is still used from the cache however old the copy is. So is one whose address
+supplies something other than a trusted list, such as the sign-in page of a network or half of the
+list: OmniSign does not put that in place of the copy. Validations name both among their
 [trusted list notices](../commands/validate#trusted-list-notices). The validation report's own
 freshness check counts from when a list was loaded, and each command loads it anew, so only that
 notice tells an old copy apart.
@@ -105,8 +108,9 @@ omnisign config tl refresh
 ```
 
 When a list cannot be refreshed, the command names it on stderr and exits with status 1, after
-refreshing the others. That includes a list it cannot download, for instance offline, though other
-commands still use the copy in the cache:
+refreshing the others. That includes a list it cannot download, for instance offline, whose address
+supplies something other than a trusted list, or that it cannot write to the cache, as on a full disk,
+though other commands still use the copy in the cache:
 
 ```text
 ❌ 2 trusted lists could not be refreshed:
@@ -115,9 +119,9 @@ commands still use the copy in the cache:
 ```
 
 A list whose signing certificate cannot be read is reported the same way, after a warning that names
-the file, and so is a list whose signature could not be verified, or whose content could not be read
-as a trusted list, after a warning that names its address. The command also exits with status 1,
-saying why, when the refresh cannot run at all.
+the file, and so is a list whose signature could not be verified, or that has no copy in the cache
+and whose content could not be read as a trusted list, after a warning that names its address. The
+command also exits with status 1, saying why, when the refresh cannot run at all.
 
 A member-state list the EU LOTL points to is not reported that way. When the command refreshes the
 EU LOTL but cannot download some of the lists it points to, it names each by its host in a warning
@@ -150,7 +154,8 @@ useful for organisations that need to trust internal CAs.
 | `config tl build delete <draft>`                                   | Delete a draft                                             |
 
 Both `create` and `compile` accept `-p, --profile <name>` to register the compiled list into a
-profile's validation config instead of the global config.
+profile's validation config instead of the global config. They register it by the same `file:` URL
+that `config tl add` stores for the file.
 
 The compiled list is not signed, although the standard requires a signature (clause 5.7), so
 `create` and `compile` register it without a signing certificate, and it is used whatever it says.
@@ -158,7 +163,18 @@ Both say so after registering it, and how to have it verified: sign the file wit
 signature and register the signed file under the same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
-command that loads the list reads the new version from that file.
+command that loads the list reads the new version from that file. OmniSign writes the new list into
+a file beside the old one and then puts it in its place in one step, so when that fails, on a full
+disk for example, the old list stays as it was and in use. The command then says why on stderr and
+what became of the file there, registers nothing and exits with status 1:
+
+```text
+❌ Could not write /srv/lists/my-org.xml: No space left on device
+Nothing was written there, and a file that was there is unchanged.
+```
+
+A file OmniSign cannot replace so, such as one with other names (hard links), is overwritten directly
+instead; if that fails part way, the message says that what is there now may be incomplete.
 
 The list states since when each service has had its status, and the check of a signature's
 qualification finds the service `granted` only from then on: it does not count for a certificate

@@ -286,7 +286,7 @@ private fun TrustedListAddForm(
 				onClearError()
 			},
 			label = { Text(text = stringResource(Res.string.customtl_cert_label)) },
-			placeholder = { Text(text = "/path/to/tl-signer.pem") },
+			placeholder = { Text(text = stringResource(Res.string.customtl_cert_placeholder)) },
 			singleLine = true,
 			modifier = Modifier.weight(1f),
 			trailingIcon = {

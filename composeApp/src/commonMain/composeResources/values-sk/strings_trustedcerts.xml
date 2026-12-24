@@ -4,7 +4,7 @@
 	<string name="trustedcerts_badge_pending">Čaká sa</string>
 	<string name="trustedcerts_label_type">Typ</string>
 	<string name="trustedcerts_label_certificate_file">Súbor certifikátu</string>
-	<string name="trustedcerts_placeholder_certificate_file">/path/to/certificate.pem</string>
+	<string name="trustedcerts_placeholder_certificate_file">/cesta/k/certifikatu.pem</string>
 	<string name="trustedcerts_cd_browse">Vyhľadať súbor certifikátu</string>
 	<string name="trustedcerts_cd_add">Pridať certifikát</string>
 	<string name="trustedcerts_expires">Platnosť do %1$s</string>

@@ -126,8 +126,15 @@ class ServerErrorMappingTest : FunSpec({
 		serverErrorText("RATE_LIMIT_EXCEEDED") shouldBe LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
 	}
 
+	test("serverErrorText sends the user to the administrator when the server cannot read its trusted certificates") {
+		serverErrorText("TRUST_STORE_FAILED") shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+	}
+
 	test("serverErrorText returns null for an unclassified code so the caller falls back to its own message") {
 		serverErrorText("SIGNING_FAILED").shouldBeNull()
+		serverErrorText("VALIDATION_FAILED").shouldBeNull()
+		serverErrorText("EXTENSION_FAILED").shouldBeNull()
+		serverErrorText("INTERNAL_ERROR").shouldBeNull()
 		serverErrorText("").shouldBeNull()
 		serverErrorText(null).shouldBeNull()
 	}
@@ -136,6 +143,10 @@ class ServerErrorMappingTest : FunSpec({
 		serverErrorText("ENCRYPTED_DOCUMENT").shouldBeNull()
 		serverErrorText("TIMESTAMP_ERROR").shouldBeNull()
 		serverErrorText("REVOCATION_INFO_ERROR").shouldBeNull()
+		serverErrorText("CERTIFICATE_REVOKED").shouldBeNull()
+		serverErrorText("TOKEN_ACCESS_ERROR").shouldBeNull()
+		serverErrorText("INVALID_PARAMETERS").shouldBeNull()
+		serverErrorText("INVALID_POLICY").shouldBeNull()
 	}
 })
 

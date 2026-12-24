@@ -34,6 +34,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import io.mockk.verifySequence
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -207,7 +208,16 @@ class DssSigningRepositoryKeystoreImportTest : FunSpec({
 			.single()
 		signature.signatureCryptographicVerification.isSignatureValid.shouldBeTrue()
 		signature.signingCertificateToken.certificate.subjectX500Principal.name shouldBe "CN=OmniSign Import Second"
-		verify(exactly = 2) { passwordCallback.requestPassword(any(), any()) }
+		verifySequence {
+			passwordCallback.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT, pair.name),
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT_TITLE),
+			)
+			passwordCallback.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, pair.name),
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
+			)
+		}
 		verify(exactly = 0) { discoverer.getCachedTokens() }
 	}
 

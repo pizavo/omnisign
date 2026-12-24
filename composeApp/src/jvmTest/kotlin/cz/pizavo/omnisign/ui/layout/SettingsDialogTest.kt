@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
@@ -46,9 +47,11 @@ import omnisign.composeapp.generated.resources.label_password
 import omnisign.composeapp.generated.resources.label_username
 import omnisign.composeapp.generated.resources.settings_backup_export_description
 import omnisign.composeapp.generated.resources.settings_backup_import_description
+import omnisign.composeapp.generated.resources.settings_pkcs11_add_path_label
 import omnisign.composeapp.generated.resources.settings_proxy_bypass_label
 import omnisign.composeapp.generated.resources.settings_proxy_host_label
 import omnisign.composeapp.generated.resources.settings_proxy_port_label
+import omnisign.composeapp.generated.resources.settings_validation_custom_policy_path_label
 import omnisign.composeapp.generated.resources.settings_validation_refresh_tl_tooltip
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed
 import omnisign.composeapp.generated.resources.settings_validation_tl_last_refreshed_never
@@ -64,6 +67,7 @@ import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
+import java.util.Locale
 import kotlin.time.Instant
 
 /**
@@ -75,7 +79,8 @@ import kotlin.time.Instant
  * configuration names the trusted lists the last refresh could not download below the time of that
  * refresh, and offers the proxy settings, which a configuration the server owns leaves out. Undoing the
  * staged removal of a certificate keeps the certificate as it was, so its staged addition in another role
- * is dropped too.
+ * is dropped too. The validation policies to choose from and the example paths in the empty fields are in
+ * the app's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -355,6 +360,49 @@ class SettingsDialogTest : FunSpec({
 		}
 		showSettings(SettingsCategory.SigningDefaults, readOnly = true) {
 			onAllNodesWithText(network).fetchSemanticsNodes().shouldBeEmpty()
+		}
+	}
+
+	for ((language, texts) in mapOf(
+		"en" to listOf("Default ETSI policy", "Custom policy file", "/path/to/policy.xml", "/path/to/library.so"),
+		"cs" to listOf(
+			"Výchozí zásady ETSI", "Vlastní soubor zásad", "/cesta/k/zasadam.xml", "/cesta/ke/knihovne.so",
+		),
+		"sk" to listOf(
+			"Predvolená politika ETSI", "Vlastný súbor politiky", "/cesta/k/politike.xml", "/cesta/ku/kniznici.so",
+		),
+	)) {
+		test("the validation policies and the example paths are in the app's language: $language") {
+			val (etsiPolicy, customPolicy, policyPath, libraryPath) = texts
+			val locale = Locale.getDefault()
+			try {
+				Locale.setDefault(Locale.forLanguageTag(language))
+				val policyPathLabel = getString(Res.string.settings_validation_custom_policy_path_label)
+				val libraryPathLabel = getString(Res.string.settings_pkcs11_add_path_label)
+
+				showSettings(SettingsCategory.ValidationPolicy, readOnly = false) {
+					onNodeWithText(etsiPolicy).performClick()
+					waitForIdle()
+					onNodeWithText(customPolicy).assertExists()
+				}
+				showSettings(
+					SettingsCategory.ValidationPolicy,
+					readOnly = false,
+					state = GlobalConfigEditState(validationPolicyType = ValidationPolicyType.CUSTOM_FILE),
+				) {
+					onNodeWithText(customPolicy).assertExists()
+					onNode(hasSetTextAction() and hasText(policyPathLabel)).performScrollTo().performClick()
+					waitForIdle()
+					onNodeWithText(policyPath).assertExists()
+				}
+				showSettings(SettingsCategory.Pkcs11Libraries, readOnly = false) {
+					onNode(hasSetTextAction() and hasText(libraryPathLabel)).performScrollTo().performClick()
+					waitForIdle()
+					onNodeWithText(libraryPath).assertExists()
+				}
+			} finally {
+				Locale.setDefault(locale)
+			}
 		}
 	}
 

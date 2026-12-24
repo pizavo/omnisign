@@ -52,8 +52,15 @@ internal fun writeFailureOf(path: Path, bytes: ByteArray): JsonError? =
 		replaceFileContents(path, bytes)
 		null
 	} catch (e: IOException) {
-		JsonError(message = "Could not write $path: ${e.failureReason()}", details = e.whatWasLeft())
+		e.writeFailure(path)
 	}
+
+/**
+ * The error that reports this failure to write the file at [path]: why it could not be written ([failureReason]),
+ * with what became of the file there ([whatWasLeft]) as the details.
+ */
+internal fun IOException.writeFailure(path: Path): JsonError =
+	JsonError(message = "Could not write $path: ${failureReason()}", details = whatWasLeft())
 
 /**
  * Say on stderr why a file could not be written, and what became of the file there, as [error] words it.

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
@@ -13,7 +14,7 @@ import java.nio.file.Path
 /**
  * Verifies that [failureReason] and [whatWasLeft] say why a command could not write its result and what became of
  * the file it was to write, in the words of the file system where it gives a reason, as [writeOutputFile] reports
- * them.
+ * them, and that [writeFailure] makes of both the error that names the file.
  */
 class OutputFileWriteTest : FunSpec({
 
@@ -36,5 +37,12 @@ class OutputFileWriteTest : FunSpec({
 			"Nothing was written there, and a file that was there is unchanged."
 		IncompleteWriteException(Path.of("out.pdf"), IOException("No space left on device")).whatWasLeft() shouldBe
 			"It was being written in place, so what is there now may be incomplete."
+	}
+
+	test("reports a failed write with the file, why it failed and what became of the file") {
+		IOException("No space left on device").writeFailure(Path.of("out.xml")) shouldBe JsonError(
+			message = "Could not write out.xml: No space left on device",
+			details = "Nothing was written there, and a file that was there is unchanged.",
+		)
 	}
 })

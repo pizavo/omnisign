@@ -79,6 +79,18 @@ internal object EnglishMessages {
 			"Failed to unlock token"
 		MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED ->
 			"Password entry cancelled"
+		MessageKey.SIGNING_PIN_PROMPT ->
+			"Enter PIN for %1\$s"
+		MessageKey.SIGNING_PIN_PROMPT_TITLE ->
+			"PKCS#11 PIN Required"
+		MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT ->
+			"Enter password for %1\$s"
+		MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT_TITLE ->
+			"PKCS#12 Password Required"
+		MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT ->
+			"Enter password for keystore %1\$s"
+		MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE ->
+			"Keystore Password"
 		MessageKey.SIGNING_LOAD_CERTS_FROM_FILE_FAILED ->
 			"Failed to load certificates from file"
 		MessageKey.SIGNING_NO_CERT_FOUND ->
@@ -109,6 +121,20 @@ internal object EnglishMessages {
 		MessageKey.SERVER_ALGORITHM_EXPIRED ->
 			"The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. " +
 				"Choose another hash algorithm"
+		MessageKey.SERVER_CERTIFICATE_REVOKED ->
+			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
+				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
+				"replace it"
+		MessageKey.SERVER_TOKEN_ACCESS_FAILED ->
+			"The server cannot access its signing certificates or their keys. Try again later, or ask the server's " +
+				"administrator to check them"
+		MessageKey.SERVER_INVALID_PARAMETERS ->
+			"The server cannot sign with this combination of certificate and algorithms. Choose another certificate " +
+				"or hash algorithm, or ask the server's administrator to check its signing settings"
+		MessageKey.SERVER_INVALID_POLICY ->
+			"The server's validation policy cannot be used. Ask the server's administrator to check it"
+		MessageKey.SERVER_TRUST_STORE_FAILED ->
+			"The server cannot read its trusted certificates. Ask the server's administrator to check them"
 		MessageKey.SIGNING_SIGNING_FAILED ->
 			"Signing failed"
 		MessageKey.SIGNING_LIST_CERTS_FROM_SERVER_FAILED ->

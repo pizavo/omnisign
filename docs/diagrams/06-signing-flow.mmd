@@ -29,7 +29,7 @@ sequenceDiagram
   alt keystoreFile supplied (PKCS12)
     Repo->>KS: open keystore
     opt password not supplied non-interactively
-      Repo->>Pwd: requestPassword("Enter keystore password")
+      Repo->>Pwd: requestPassword(SIGNING_KEYSTORE_PASSWORD_PROMPT)
       Pwd->>User: prompt
       User-->>Pwd: password
       Pwd-->>Repo: password
@@ -38,7 +38,7 @@ sequenceDiagram
   else PKCS11 token / HSM
     Repo->>Tok: discover tokens / probe present
     alt token needs PIN and none cached
-      Repo->>Pwd: requestPassword("Enter PIN ...")
+      Repo->>Pwd: requestPassword(SIGNING_PIN_PROMPT)
       Pwd->>User: prompt
       User-->>Pwd: PIN
       Pwd-->>Repo: PIN

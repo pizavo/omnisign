@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.auth
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 
@@ -20,6 +21,6 @@ class ServerPasswordCallback : PasswordCallback {
 	 * @param title Ignored.
 	 * @return Always `null`.
 	 */
-	override fun requestPassword(prompt: String, title: String): Sensitive<String>? = null
+	override fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>? = null
 }
 

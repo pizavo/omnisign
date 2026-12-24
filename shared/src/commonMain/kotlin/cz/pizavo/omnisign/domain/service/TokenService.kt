@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.domain.service
 
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import kotlinx.coroutines.flow.StateFlow
 
@@ -196,9 +197,9 @@ interface TokenService {
     /**
      * Prompt the user for a password via the platform [cz.pizavo.omnisign.platform.PasswordCallback].
      *
-     * @param prompt Message to display.
-     * @param title Dialog title.
+     * @param prompt Message to display, which the callback puts into its user's language.
+     * @param title Dialog title, put into the user's language in the same way.
      * @return Entered password, or null if cancelled.
      */
-    suspend fun requestPassword(prompt: String, title: String): Sensitive<String>?
+    suspend fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>?
 }

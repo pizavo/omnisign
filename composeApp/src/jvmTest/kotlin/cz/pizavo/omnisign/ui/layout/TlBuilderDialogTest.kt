@@ -7,6 +7,8 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -56,8 +58,9 @@ import java.util.Locale
 /**
  * UI tests for [TlBuilderDialog]: why Compile & Save refused the form shows in the footer beside the button, so it is
  * in view however far the form above is scrolled, and a failed compilation offers a way back to the form it kept. The
- * labels call optional only the fields a form compiles without. What a provider or a service shows, such as an open
- * list of URI hints, goes with it when another one is removed.
+ * labels call optional only the fields a form compiles without, and the example path of a certificate is in the app's
+ * language. What a provider or a service shows, such as an open list of URI hints, goes with it when another one is
+ * removed.
  */
 @OptIn(ExperimentalTestApi::class)
 class TlBuilderDialogTest : FunSpec({
@@ -207,6 +210,28 @@ class TlBuilderDialogTest : FunSpec({
 			}
 
 			edited.tsps shouldContainExactly form.tsps.drop(1)
+		}
+	}
+
+	test("the example path of a service's certificate is in the app's language") {
+		val form = TlBuilderDialogState.Editing(tsps = listOf(TspEditState(services = listOf(ServiceEditState()))))
+		val locale = Locale.getDefault()
+		try {
+			for ((tag, example) in listOf(
+				"en" to "/path/to/certificate.pem",
+				"cs" to "/cesta/k/certifikatu.pem",
+				"sk" to "/cesta/k/certifikatu.pem",
+			)) {
+				Locale.setDefault(Locale.forLanguageTag(tag))
+				val label = getString(Res.string.tlbuilder_field_certificate_path)
+				edit(form) {
+					onNode(hasSetTextAction() and hasText(label)).performScrollTo().performClick()
+					waitForIdle()
+					onNodeWithText(example).assertExists()
+				}
+			}
+		} finally {
+			Locale.setDefault(locale)
 		}
 	}
 

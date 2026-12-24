@@ -14,7 +14,10 @@
 	<string name="settings_ocsp_timeout_label">Časový limit OCSP (ms)</string>
 	<string name="settings_crl_timeout_label">Časový limit CRL (ms)</string>
 	<string name="settings_validation_policy_label">Zásady ověřování platnosti</string>
+	<string name="settings_validation_policy_default_etsi">Výchozí zásady ETSI</string>
+	<string name="settings_validation_policy_custom_file">Vlastní soubor zásad</string>
 	<string name="settings_validation_custom_policy_path_label">Cesta k vlastnímu souboru zásad</string>
+	<string name="settings_validation_custom_policy_path_placeholder">/cesta/k/zasadam.xml</string>
 	<string name="settings_browse_policy_file_description">Procházet soubor zásad</string>
 	<string name="settings_validation_check_revocation">Ověřovat zneplatnění certifikátu</string>
 	<string name="settings_signing_allow_expired_cert">Povolit podpis certifikátem s prošlou platností</string>
@@ -34,6 +37,7 @@
 	<string name="settings_pkcs11_add_name_label">Název</string>
 	<string name="settings_pkcs11_add_name_placeholder">Označení</string>
 	<string name="settings_pkcs11_add_path_label">Cesta</string>
+	<string name="settings_pkcs11_add_path_placeholder">/cesta/ke/knihovne.so</string>
 	<string name="settings_pkcs11_browse_library_description">Procházet knihovnu PKCS#11</string>
 	<string name="settings_appearance_native_title_bar_label">Použít nativní titulkový pruh</string>
 	<string name="settings_appearance_native_title_bar_description">Zobrazit panel nástrojů pod nativním titulkovým pruhem operačního systému namísto jeho sloučení do vlastní hlavičky.</string>

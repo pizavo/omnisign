@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.*
@@ -259,10 +260,10 @@ class DssSigningRepository(
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
 					
 					val sanitized = warningSanitizer.sanitize(
-						tlWarnings + statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
+						statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
 						certIdNames,
 						SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings,
+						ownWarnings = expiryWarnings + tlWarnings,
 					)
 					
 					val outputBytes = withContext(Dispatchers.IO) {
@@ -577,8 +578,8 @@ class DssSigningRepository(
 			val file = File(filePath)
 			if (!file.exists()) return SigningError.fileNotFound(file.path).left()
 			val password = tokenService.requestPassword(
-				"Enter password for ${file.name}",
-				"PKCS#12 Password Required",
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT, file.name),
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT_TITLE),
 			) ?: return SigningError.passwordEntryCancelled().left()
 			keystoreCertificates(file, password)
 		} catch (e: CancellationException) {
@@ -665,7 +666,7 @@ class DssSigningRepository(
 				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
 				?.let { setTspSource(dssServiceFactory.buildTspSource(it)) }
 		}
-		return SigningService(service, cv, tlWarnings.map { it.english() })
+		return SigningService(service, cv, tlWarnings)
 	}
 
 	/**
@@ -678,12 +679,12 @@ class DssSigningRepository(
 	 *
 	 * @property service The service to sign with.
 	 * @property verifier The verifier the service validates against.
-	 * @property warnings TL-loading warnings, already rendered in English.
+	 * @property warnings TL-loading warnings, which a frontend shows in its user's language.
 	 */
 	private data class SigningService(
 		val service: PAdESService,
 		val verifier: CertificateVerifier,
-		val warnings: List<String>,
+		val warnings: List<LocalizableText>,
 	)
 
 	/**
@@ -1074,8 +1075,8 @@ class DssSigningRepository(
 		if (loaded.isLeft() && provided == null) {
 			currentCoroutineContext().ensureActive()
 			password = tokenService.requestPassword(
-				"Enter password for keystore ${file.name}",
-				"Keystore Password",
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, file.name),
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
 			) ?: return SigningError.passwordEntryCancelled().left()
 			loaded = tokenService.loadCertificatesSilent(fileToken, password)
 		}

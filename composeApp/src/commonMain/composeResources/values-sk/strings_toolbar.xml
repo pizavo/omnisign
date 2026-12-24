@@ -7,4 +7,7 @@
 	<string name="toolbar_settings_renewal_attention">Nastavenia – automatická obnova vyžaduje pozornosť</string>
 	<string name="toolbar_switch_to_light_theme">Prepnúť na svetlý motív</string>
 	<string name="toolbar_switch_to_dark_theme">Prepnúť na tmavý motív</string>
+	<string name="window_minimize">Minimalizovať</string>
+	<string name="window_restore">Obnoviť</string>
+	<string name="window_maximize">Maximalizovať</string>
 </resources>

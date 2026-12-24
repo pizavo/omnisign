@@ -400,7 +400,10 @@ class CertificatesListTest : FunSpec({
 		result.stdout shouldContain "Alias      : typed-key"
 		result.statusCode shouldBe 0
 		verify(exactly = 1) {
-			passwordCallback.requestPassword("Enter password for keystore signer.p12", "Keystore Password")
+			passwordCallback.requestPassword(
+				match { it.english() == "Enter password for keystore signer.p12" },
+				match { it.english() == "Keystore Password" },
+			)
 		}
 	}
 

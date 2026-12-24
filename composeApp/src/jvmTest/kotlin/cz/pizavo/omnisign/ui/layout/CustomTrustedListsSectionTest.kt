@@ -24,13 +24,14 @@ import omnisign.composeapp.generated.resources.customtl_source_invalid
 import omnisign.composeapp.generated.resources.customtl_source_label
 import omnisign.composeapp.generated.resources.customtl_source_warning
 import org.jetbrains.compose.resources.getString
+import java.util.Locale
 import kotlin.io.path.createFile
 import kotlin.io.path.div
 
 /**
  * UI tests for the add form of [CustomTrustedListsSection]: what it stores for a source typed as a
- * file path, how it refuses a source or a signing certificate that DSS could not use, and which
- * sources it warns about.
+ * file path, how it refuses a source or a signing certificate that DSS could not use, which
+ * sources it warns about, and that the example path of the certificate is in the app's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class CustomTrustedListsSectionTest : FunSpec({
@@ -116,6 +117,31 @@ class CustomTrustedListsSectionTest : FunSpec({
 
 		errors.shouldBeEmpty()
 		added shouldBe listOf(CustomTrustedListConfig("Corp", "https://tl.example.org/tl.xml", certificate))
+	}
+
+	test("the example path of a signing certificate is in the app's language") {
+		val locale = Locale.getDefault()
+		try {
+			for ((tag, example) in listOf(
+				"en" to "/path/to/tl-signer.pem",
+				"cs" to "/cesta/k/podpisovemu-certifikatu.pem",
+				"sk" to "/cesta/k/podpisovemu-certifikatu.pem",
+			)) {
+				Locale.setDefault(Locale.forLanguageTag(tag))
+				val certificateLabel = getString(Res.string.customtl_cert_label)
+				runComposeUiTest {
+					setContent {
+						CustomTrustedListsSection(trustedLists = emptyList(), onAdd = {}, onRemove = {}, onError = {})
+					}
+
+					onNode(hasSetTextAction() and hasText(certificateLabel)).performClick()
+					waitForIdle()
+					onNodeWithText(example).assertExists()
+				}
+			}
+		} finally {
+			Locale.setDefault(locale)
+		}
 	}
 
 	test("the warning shows for a URL fetched without TLS, and not for HTTPS or a file path") {

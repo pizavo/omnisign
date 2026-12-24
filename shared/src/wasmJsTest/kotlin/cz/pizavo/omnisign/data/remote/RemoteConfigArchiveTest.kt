@@ -11,8 +11,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
 
 /**
  * Verifies [RemoteConfigArchive] downloads the server's configuration ZIP verbatim and refuses to
@@ -39,12 +42,33 @@ class RemoteConfigArchiveTest : FunSpec({
 		exported.toList() shouldBe zip.toList()
 	}
 
-	test("maps a failed download to a configuration error") {
+	test("maps a download that failed for no reason the user can act on to the generic message") {
 		val archive = RemoteConfigArchive(
 			mockApiClient { respond(content = "boom", status = HttpStatusCode.ServiceUnavailable) },
 		)
 
-		archive.exportFullConfig().shouldBeLeft()
+		val error = archive.exportFullConfig().shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe ConfigurationError.loadFromServerFailed().text
+	}
+
+	test("sends the user to the administrator when the server cannot read its trusted certificates for the archive") {
+		val archive = RemoteConfigArchive(
+			mockApiClient {
+				respond(
+					content = """{"error":"TRUST_STORE_FAILED","message":"the server's own wording"}""",
+					status = HttpStatusCode.InternalServerError,
+					headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+				)
+			},
+		)
+
+		val error = archive.exportFullConfig().shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+		error.details shouldBe null
 	}
 
 	test("refuses to import without touching the network") {

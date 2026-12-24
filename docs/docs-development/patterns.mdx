@@ -111,6 +111,10 @@ Three places select behaviour by injecting an implementation rather than branchi
 unconditionally is a **Null Object**: it satisfies the interface so nothing needs a special case, and
 an operation that would require a PIN fails cleanly instead of hanging on a prompt nobody can answer.
 
+The prompt and its title are `LocalizableText`, so the one who asks picks no language: the desktop's
+dialog shows them in the language the app is set to while it is open, and the CLI prints their
+`english()`.
+
 ### Adapter
 
 Three adapters, none of which look like a classical wrapper class:

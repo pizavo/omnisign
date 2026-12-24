@@ -197,10 +197,10 @@ requests without one, which a proxy that asks for one refuses.
 #### Policy & Trust
 
 - **Validation policy** — choose between the default ETSI policy or a custom XML policy
-  file. When "Custom" is selected, enter the file path to the XML policy document. Validation
-  then always uses that file: while the path is empty, or the file is missing, unreadable or not a
-  validation policy, validation fails with an error that says so instead of falling back to the
-  default policy.
+  file. When **Custom policy file** is selected, enter the file path to the XML policy document.
+  Validation then always uses that file: while the path is empty, or the file is missing, unreadable
+  or not a validation policy, validation fails with an error that says so instead of falling back to
+  the default policy.
 - **Revocation checking** — enable or disable CRL/OCSP checking during validation. Signing uses it
   too: while it is on, signing refuses a certificate that has been revoked (see
   [Signing → Sign](signing.mdx#5-sign)).
@@ -287,18 +287,20 @@ resulting global and active-profile certificates.
 
 #### Trusted Lists
 
-Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an HTTPS URL
-or the absolute path of a local file, which is stored as its `file:` URI. A local file is read
-again at every refresh, automatic or **Refresh now**, however young its cached copy, which stands
-in only when the file cannot be read. **Add** refuses a source that cannot be loaded, and a signing
-certificate path that does not name a readable file, with a message above the form. An optional
-signing certificate verifies the TL's XML signature —
-strongly recommended for non-EU lists. With one, the list supplies trust only while its signature
-verifies against that certificate; without one, the list is used whatever its signature. If that
-certificate file cannot be read, or the list is unsigned, signed with another key or changed after
-it was signed, the list is not loaded: validations go on without it and name it under their
-**Trusted List Warnings**, and refreshing the lists reports it as failed. The same happens, with or
-without a signing certificate, when the content cannot be read as a trusted list.
+Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an HTTPS URL or the
+absolute path of a local file, which is stored as its `file:` URI. A local file is read again at
+every refresh, automatic or **Refresh now**, however young its cached copy, which stands in only
+when the file cannot be read or is no trusted list. **Add** refuses a source that cannot be loaded,
+and a signing certificate path that does not name a readable file, with a message above the form. An
+optional signing certificate verifies the TL's XML signature — strongly recommended for non-EU
+lists. With one, the list supplies trust only while its signature verifies against that certificate;
+without one, the list is used whatever its signature. If that certificate file cannot be read, or
+the list is unsigned, signed with another key or changed after it was signed, the list is not
+loaded: validations go on without it and name it under their **Trusted List Warnings**, and
+refreshing the lists reports it as failed. The same happens, with or without a signing certificate,
+when the content cannot be read as a trusted list. If the source supplied a trusted list before,
+though, and now supplies something else, such as the sign-in page of a network, OmniSign keeps using
+its last good copy and reports the list as not refreshed.
 
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no
