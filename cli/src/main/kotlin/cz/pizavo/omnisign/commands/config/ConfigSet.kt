@@ -23,6 +23,7 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
+import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
@@ -69,7 +70,8 @@ import kotlin.time.Clock
  * replaces the stored overrides.
  *
  * The `--proxy-*` options ([ProxyOptions]) set the HTTP proxy of the online requests, its password
- * stored in the keychain as the timestamp server's is.
+ * stored in the keychain as the timestamp server's is. Given both passwords, the command asks for both before
+ * it stores either, and when the store keeps the first but not the second, it says so.
  */
 class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -256,10 +258,17 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		stored.withOptions(selectedPolicy, today).copy(timestampServer = patchedTimestampServer)
 			.disabledDefaultError()?.let { failWith(it, "Failed to save configuration") }
-		val updatedTimestampServer = withNewTimestampPassword(
-			patchedTimestampServer, timestampPassword, credentialStore, passwordCallback
+		val newTimestampPassword = resolvePasswordOption(timestampPassword, passwordCallback)
+		val newProxyPassword = proxy.newPassword(passwordCallback)
+		val updatedTimestampServer =
+			withNewTimestampPassword(patchedTimestampServer, newTimestampPassword, credentialStore)
+		val updatedProxy = proxy.updated(
+			this@ConfigSet,
+			stored.proxy,
+			newProxyPassword,
+			credentialStore,
+			alreadyStored = newTimestampPassword?.let { "the timestamp server password" },
 		)
-		val updatedProxy = proxy.updated(this@ConfigSet, stored.proxy, credentialStore, passwordCallback)
 
 		val result = setGlobalConfig {
 			withOptions(selectedPolicy, today).copy(timestampServer = updatedTimestampServer, proxy = updatedProxy)

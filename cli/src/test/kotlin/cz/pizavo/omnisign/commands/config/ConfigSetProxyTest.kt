@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.sensitive
@@ -31,14 +32,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import io.mockk.verifyOrder
 import org.koin.dsl.module
 
 /**
  * Behavioural tests for the proxy options of the [ConfigSet] command: the proxy they save, the
  * password they store in the keyring under a key naming the username, the host and the port, and
  * never in the configuration, the stored password kept while the proxy and the username stay the
- * same and left behind, with a warning, when either changes, and the options they refuse, with
- * nothing saved, nothing stored and no password asked for.
+ * same and left behind, with a warning, when either changes, the password asked for before the
+ * timestamp server's is stored, and the options they refuse, with nothing saved, nothing stored and
+ * no password asked for.
  */
 class ConfigSetProxyTest : FunSpec({
 
@@ -75,6 +78,13 @@ class ConfigSetProxyTest : FunSpec({
 		credentialKey = "alice@proxy.example:3128",
 		bypassHosts = listOf("*.corp.example"),
 	)
+
+	val bothPasswords = arrayOf(
+		"--timestamp-url", "https://tsa.example.com", "--timestamp-username", "tsa-user", "--timestamp-password", "-",
+		"--proxy-password", "-",
+	)
+	val timestampPrompt = LocalizableText.Literal("Timestamp server password")
+	val proxyPrompt = LocalizableText.Literal("Proxy password")
 
 	/**
 	 * Run `config set` with [args] against a global configuration whose proxy is [base], and return the
@@ -272,6 +282,48 @@ class ConfigSetProxyTest : FunSpec({
 		result.stderr shouldContain "Cause: Keyring locked"
 		result.stderr shouldContain "If the keyring is locked, unlock it and run the command again."
 		saved.shouldBeNull()
+	}
+
+	test("asks for the timestamp server's password and the proxy's before it stores either") {
+		every { passwordCallback.requestPassword(timestampPrompt, any()) } returns "tsa-pw".sensitive()
+		every { passwordCallback.requestPassword(proxyPrompt, any()) } returns "proxy-pw".sensitive()
+
+		val (result, saved) = configSet(*bothPasswords, base = stored)
+
+		result.statusCode shouldBe 0
+		saved?.proxy shouldBe stored
+		saved?.timestampServer?.credentialKey shouldBe "tsa-user@https://tsa.example.com"
+		verifyOrder {
+			passwordCallback.requestPassword(timestampPrompt, any())
+			passwordCallback.requestPassword(proxyPrompt, any())
+			credentialStore.setPassword(
+				TimestampServerConfig.CREDENTIAL_SERVICE, "tsa-user@https://tsa.example.com", "tsa-pw".sensitive()
+			)
+			credentialStore.setPassword(
+				HttpProxyConfig.CREDENTIAL_SERVICE, "alice@proxy.example:3128", "proxy-pw".sensitive()
+			)
+		}
+	}
+
+	test("says that it stored the timestamp server's password when the keyring does not keep the proxy's") {
+		every { passwordCallback.requestPassword(proxyPrompt, any()) } returns "proxy-pw".sensitive()
+		every { credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, any(), any()) } returns
+			ConfigurationError.passwordStoreFailed("Error code 1312").left()
+		val outcomes = mapOf(
+			"tsa-pw".sensitive() to
+				"no setting was saved. Only the timestamp server password was stored in the keyring.",
+			null to "nothing was saved.",
+		)
+		for ((typed, outcome) in outcomes) {
+			every { passwordCallback.requestPassword(timestampPrompt, any()) } returns typed
+
+			val (result, saved) = configSet(*bothPasswords, base = stored)
+
+			result.statusCode shouldBe 1
+			result.stderr.lines().first() shouldBe
+				"❌ Failed to store the password in the system credential store, so $outcome"
+			saved.shouldBeNull()
+		}
 	}
 
 	test("says why the password of a username with a NUL, which only a file can give, is not stored") {

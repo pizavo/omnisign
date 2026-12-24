@@ -7,7 +7,6 @@ import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
-import cz.pizavo.omnisign.platform.PasswordCallback
 
 /**
  * Store the [password] that [username] uses at the timestamp server at [url] in [credentialStore], under
@@ -56,29 +55,28 @@ fun CliktCommand.storeTimestampPassword(
 }
 
 /**
- * The timestamp server to save: [server], naming the [password] given for it once that is stored in
- * [credentialStore] ([storeTimestampPassword]), or [server] as it is when no password is given, when the
- * prompt for one is cancelled, or when the server has no username, which a command refuses together with a
- * password before ([requireTimestampUsername]).
+ * The timestamp server to save: [server], naming the password [newPassword] once that is stored in
+ * [credentialStore] ([storeTimestampPassword]), or [server] as it is when there is no new password, or when
+ * the server has no username, which a command refuses together with a password before
+ * ([requireTimestampUsername]).
  *
- * A command calls it last, after every check that can refuse the settings it was given, so that settings that
- * are refused neither ask for a password nor leave one in the store. The save follows it: a password the
- * store does not keep stops the command with nothing saved.
+ * A command calls it last, after every check that can refuse the settings it was given and once it has asked
+ * for every password it stores, so that neither settings that are refused nor a prompt that the user
+ * interrupts leave a password in the store. The save follows it: a password the store does not keep stops the
+ * command with nothing saved.
  *
  * @param server The timestamp server with every other option applied, or `null` for none.
- * @param password The password option's value; `-` prompts for it with hidden input.
+ * @param newPassword The password given for the server, as [resolvePasswordOption] read it, or `null` for none.
  * @param credentialStore The store to save the password to.
- * @param passwordCallback The callback that prompts for the password.
  * @throws ProgramResult with status 1, after printing why, when the store does not keep the password.
  */
 fun CliktCommand.withNewTimestampPassword(
 	server: TimestampServerConfig?,
-	password: Sensitive<String>?,
+	newPassword: Sensitive<String>?,
 	credentialStore: CredentialStore,
-	passwordCallback: PasswordCallback,
 ): TimestampServerConfig? {
 	val username = server?.username ?: return server
-	val newPassword = resolvePasswordOption(password, passwordCallback) ?: return server
+	if (newPassword == null) return server
 	return server.copy(credentialKey = storeTimestampPassword(credentialStore, server.url, username, newPassword))
 }
 

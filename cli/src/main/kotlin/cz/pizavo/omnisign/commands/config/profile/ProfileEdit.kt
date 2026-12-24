@@ -21,6 +21,7 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
+import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
@@ -224,7 +225,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 				patched.disabledOverrideError()?.let { failWith(it, "Failed to save profile") }
 				val updated = patched.copy(
 					timestampServer = withNewTimestampPassword(
-						patched.timestampServer, timestampPassword, credentialStore, passwordCallback
+						patched.timestampServer,
+						resolvePasswordOption(timestampPassword, passwordCallback),
+						credentialStore,
 					)
 				)
 				manageProfile.upsert(updated).fold(

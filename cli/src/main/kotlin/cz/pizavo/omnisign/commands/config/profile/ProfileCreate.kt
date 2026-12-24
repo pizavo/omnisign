@@ -18,6 +18,7 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
+import cz.pizavo.omnisign.cli.resolvePasswordOption
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.withNewTimestampPassword
@@ -162,7 +163,7 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		)
 		manageProfile.checkUpsert(profile).onLeft { failWith(it, "Failed to save profile") }
 		val timestampServer = withNewTimestampPassword(
-			profile.timestampServer, timestampPassword, credentialStore, passwordCallback
+			profile.timestampServer, resolvePasswordOption(timestampPassword, passwordCallback), credentialStore
 		)
 		manageProfile.upsert(profile.copy(timestampServer = timestampServer)).fold(
 			ifLeft = { failWith(it, "Failed to save profile") },

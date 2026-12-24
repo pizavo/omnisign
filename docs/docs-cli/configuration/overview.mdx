@@ -64,6 +64,10 @@ that stays locked because its unlock prompt was dismissed, or a keychain that re
 command exits with status 1 and saves nothing, not even the other settings it was given. Unlock the
 keyring and run the command again, or pass the password on each run as above.
 
+Given a proxy password too, `config set` asks for both passwords before it stores either. The timestamp
+server's is stored first, so when the credential store keeps it but not the proxy's, the command still
+saves no setting, and says that the first password was stored.
+
 On Linux, a Secret Service provider set to ask before it hands a password to an application, as
 KeePassXC can be, shows its prompt each time a command reads or removes a stored password, even
 while its database is open. OmniSign waits two minutes for the answer; a password whose prompt is
