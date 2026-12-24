@@ -20,15 +20,19 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -49,6 +53,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -86,11 +91,12 @@ class TokenListingLimitTest : FunSpec({
 	 */
 	fun <T> TestScope.limit(
 		dispatcher: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+		timer: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
 	): TokenListingLimit<T> {
 		val background = backgroundScope.coroutineContext
 		return TokenListingLimit(
 			scope = CoroutineScope(background + SupervisorJob(background.job) + dispatcher),
-			timer = StandardTestDispatcher(testScheduler),
+			timer = timer,
 		)
 	}
 
@@ -291,6 +297,46 @@ class TokenListingLimitTest : FunSpec({
 					listOf("first", "same", "different")
 				currentTime shouldBe 30_000
 			}
+		}
+	}
+
+	test("a listing that begins while the one before it is being forgotten is not forgotten with it") {
+		runTest {
+			val queue = StandardTestDispatcher(testScheduler)
+			var whenTimerIsCalled: (() -> Unit)? = null
+			val limit = limit<Int>(
+				timer = object : CoroutineDispatcher() {
+					override fun dispatch(context: CoroutineContext, block: Runnable) {
+						queue.dispatch(context, block)
+						val action = whenTimerIsCalled
+						whenTimerIsCalled = null
+						action?.invoke()
+					}
+				},
+			)
+			var listings = 0
+			val listing: suspend () -> OperationResult<Int> = {
+				val number = ++listings
+				delay(10.seconds)
+				number.right()
+			}
+
+			val first = async { limit.run(card, storedPin, listing) }
+			runCurrent()
+			var second: Deferred<OperationResult<Int>>? = null
+			whenTimerIsCalled = {
+				second = async(start = CoroutineStart.UNDISPATCHED) { limit.run(card, storedPin, listing) }
+			}
+			first.await().shouldBeRight() shouldBe 1
+			runCurrent()
+			listings shouldBe 2
+
+			val third = async { limit.run(card, storedPin, listing) }
+			runCurrent()
+			listings shouldBe 2
+			second.shouldNotBeNull().await().shouldBeRight() shouldBe 2
+			third.await().shouldBeRight() shouldBe 3
+			currentTime shouldBe 30_000
 		}
 	}
 

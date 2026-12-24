@@ -138,7 +138,8 @@ with its stored PIN has 30 seconds to answer, its turn included. A token that do
 `tokenWarnings` of the response, which lists the others' certificates. The Windows Certificate Store and
 the macOS Keychain have five minutes, as the system may ask whoever sits at the server for a card, a
 password or consent. The server lists each token and store once at a time: requests that arrive
-meanwhile wait for that listing to end, and then share a new one.
+meanwhile wait for that listing to end, and then share a new one. Such a request can thus take up to
+twice as long.
 
 With `policyType: CUSTOM_FILE`, the server validates under the DSS validation policy file that
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file

@@ -240,6 +240,29 @@ class DssSigningRepositoryHangingTokenTest : FunSpec({
 		}
 	}
 
+	test("a token that hangs is not asked for the PIN on its own pad either, which has no limit") {
+		val answer = CompletableDeferred<OperationResult<List<CertificateEntry>>>()
+		coEvery { tokenService.discoverTokens() } returns listOf(hanging).right()
+		coEvery { tokenService.hasOwnPinPad(hanging) } returns true
+		coEvery { tokenService.loadCertificatesSilent(hanging, pin) } coAnswers {
+			hangUntil(answer)
+		}
+		coEvery { tokenService.loadCertificates(hanging, null) } returns emptyList<CertificateEntry>().right()
+		val repository = repository()
+
+		try {
+			repository.list().tokenWarnings shouldBe listOf(warning)
+			storedPin = false
+			repository.list().tokenWarnings shouldBe listOf(warning)
+			coVerify(exactly = 0) { tokenService.loadCertificates(any(), any()) }
+		} finally {
+			answer.complete(notAnswering.left())
+		}
+
+		eventually(5.seconds) { repository.list().tokenWarnings.shouldBeEmpty() }
+		coVerify { tokenService.loadCertificates(hanging, null) }
+	}
+
 	test("the limit learns which PIN a listing logs in with, so that searches with different ones share none") {
 		val store = TokenInfo("windows-my", "Windows Certificate Store (MY)", TokenType.WINDOWS_MY, requiresPin = false)
 		val listings = mutableListOf<Pair<TokenInfo, TokenListingAccess>>()
