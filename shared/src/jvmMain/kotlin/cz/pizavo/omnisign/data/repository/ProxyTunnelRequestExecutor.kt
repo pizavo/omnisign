@@ -23,6 +23,11 @@ import org.apache.hc.core5.util.Timeout
  *
  * An ordinary proxy sends nothing there, which takes a millisecond to find out.
  *
+ * It also notes in the request's [ProxyTunnelAttempt] when the proxy is asked for the tunnel and when it
+ * has opened it, so that [ProxyConnectExec] can tell whose failure a broken connection is. The `200`
+ * opens the tunnel, so a connection that breaks while this executor looks behind it may be the server's
+ * doing as well.
+ *
  * @property next Puts each message on the wire and reads the answer.
  */
 class ProxyTunnelRequestExecutor(private val next: HttpRequestExecutor) : HttpRequestExecutor() {
@@ -33,12 +38,16 @@ class ProxyTunnelRequestExecutor(private val next: HttpRequestExecutor) : HttpRe
 		informationCallback: HttpResponseInformationCallback?,
 		localContext: HttpContext,
 	): ClassicHttpResponse {
-		val response = next.execute(request, conn, informationCallback, localContext)
-		if (!Method.CONNECT.isSame(request.method) || response.code != HttpStatus.SC_OK) return response
-		if (conn.isDataAvailable(Timeout.ONE_MILLISECOND)) {
-			conn.close(CloseMode.IMMEDIATE)
-			throw ProxyForgedAnswerException(ProxyTunnelAttempt.of(localContext))
+		if (!Method.CONNECT.isSame(request.method)) {
+			return next.execute(request, conn, informationCallback, localContext)
 		}
-		return response
+		val tunnel = ProxyTunnelAttempt.of(localContext)
+		tunnel.asked()
+		val response = next.execute(request, conn, informationCallback, localContext)
+		if (response.code != HttpStatus.SC_OK) return response
+		tunnel.opened()
+		if (!conn.isDataAvailable(Timeout.ONE_MILLISECOND)) return response
+		conn.close(CloseMode.IMMEDIATE)
+		throw ProxyForgedAnswerException(tunnel)
 	}
 }

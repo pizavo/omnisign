@@ -157,7 +157,8 @@ class AiaDataLoader(
 		/**
 		 * Download [urlString], refusing anything but `http` and `https`. A watchdog cancels the
 		 * request once [timeoutMillis] have passed, which closes its connection and so also ends a
-		 * read that is still waiting for data.
+		 * read that is still waiting for data. When it was the proxy's answer the request still waited
+		 * for, the error says so ([ProxyNoAnswerException]).
 		 *
 		 * @throws DSSExternalResourceException When the URL is refused, the download fails, it takes
 		 *   too long, or its body is too large.
@@ -189,7 +190,9 @@ class AiaDataLoader(
 					CappedResponseHandler(httpRequest, maxResponseBytes),
 				)
 			} catch (e: IOException) {
-				val reason = if (timedOut.get()) "it took longer than $timeoutMillis ms" else e.message ?: e.javaClass.simpleName
+				val tookTooLong = timedOut.get() && e.cause !is ProxyNoAnswerException
+				val reason =
+					if (tookTooLong) "it took longer than $timeoutMillis ms" else e.message ?: e.javaClass.simpleName
 				throw DSSExternalResourceException("Unable to download '$urlString': $reason", e)
 			} catch (e: URISyntaxException) {
 				throw DSSExternalResourceException("Unable to download '$urlString': ${e.message}", e)

@@ -113,7 +113,8 @@ When a timestamp fails because of the proxy, the error says so: the proxy could 
 did not pass the request on to the timestamp server. Its details name the proxy and give the reason,
 such as the HTTP status the proxy answered with. `403` usually means that the proxy does not allow the
 server, and `502` or `504` that the proxy cannot reach it, both of which are for whoever runs the proxy
-to solve.
+to solve. When the proxy gave no valid answer or did not answer in time, check its host and port first:
+something other than an HTTP proxy, such as a SOCKS one, may be there.
 
 When the error says that the proxy refused the username and password, enter the current password in
 [Settings → Network → Proxy](guides/settings.mdx#proxy). OmniSign does not send refused ones again for

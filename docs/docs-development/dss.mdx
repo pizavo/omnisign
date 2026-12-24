@@ -199,9 +199,19 @@ handshake.
 
 HttpClient also reports a proxy it cannot connect to with the exceptions it has for a server, behind
 the server's URL. `ProxyConnectExec` turns those into a `ProxyUnreachableException`, which names the
-proxy. `TspErrorDetector` recognizes it and the refusals of a proxy, so that the error of a timestamp
-blames the proxy, and counts the timestamp server as unreachable, which ends a renewal batch for that
-server.
+proxy. Whatever goes wrong between the `CONNECT` and the `200` is the proxy's failure too, as nothing
+has reached the server by then: a proxy that closes the connection, sends something that is no HTTP or
+stays silent. `ProxyTunnelRequestExecutor` notes in the request's `ProxyTunnelAttempt` when the proxy
+is asked and when it has opened the tunnel, and `ProxyConnectExec` turns a failure in between into a
+`ProxyNoAnswerException`. `TspErrorDetector` recognizes both and the refusals of a proxy, so that the
+error of a timestamp blames the proxy, and counts the timestamp server as unreachable, which ends a
+renewal batch for that server.
+
+All of these but the `ProxyUnreachableException`, which is a `ConnectException`, are `HttpException`s,
+because HttpClient sends a `GET` again after most `IOException`s, and the proxy's login with it. Some
+proxies close the connection after their `407` without saying so, and a login sent on it would get no
+answer. `ProxyConnectionReuseStrategy` therefore has HttpClient answer the first `407` to a `CONNECT`
+on a new connection. The further messages of an `NTLM` login stay on the one they began on.
 
 A `ProxyAuthDataLoader` does not follow a redirect from `https` to `http` either
 (`HttpsKeepingRedirectStrategy`), because `https` alone protects a trusted list configured without a

@@ -15,10 +15,11 @@ import java.util.concurrent.ConcurrentHashMap
  * proxy took it, by putting a [ProxyLoginAttempt] into the request's context.
  *
  * A [ProxyAuthDataLoader] puts it in front of the step that sends a request again after a broken
- * connection, so that one attempt covers every try: HttpClient keeps the login for the next try, and a
- * proxy that closes the connection after its `407` takes it only then. Each redirect starts another
- * attempt. A final `407` that is a verdict on the login becomes a [ProxyLoginRefusedException]; any
- * other answer goes on to the caller.
+ * connection, so that one attempt covers every try: HttpClient keeps the login for the next try, and over
+ * `http` a proxy that closes the connection after its `407` takes it only then. A `CONNECT` the proxy left
+ * without an answer is not tried again ([ProxyNoAnswerException]). Each redirect starts another attempt.
+ * A final `407` that is a verdict on the login becomes a [ProxyLoginRefusedException]; any other answer
+ * goes on to the caller.
  *
  * A proxy without a login gets no attempt. When it asks for one over `http`, the request ends with a
  * [ProxyLoginRequiredException], unless the server may have sent that answer.

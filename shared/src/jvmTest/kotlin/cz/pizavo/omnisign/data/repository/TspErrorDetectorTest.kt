@@ -23,6 +23,7 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import org.apache.hc.client5.http.ClientProtocolException
 import org.apache.hc.core5.http.HttpHost
+import org.apache.hc.core5.http.NoHttpResponseException
 import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import org.bouncycastle.asn1.cmp.PKIFreeText
@@ -472,6 +473,13 @@ class TspErrorDetectorTest : FunSpec({
 				MessageKey.TIMESTAMP_PROXY_REFUSED,
 		ClientProtocolException(
 			ProxyForgedAnswerException(ProxyTunnelAttempt(proxy, HttpHost("https", "tsa.example.com", 443)))
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
+			ProxyNoAnswerException(
+				ProxyTunnelAttempt(proxy, HttpHost("https", "tsa.example.com", 443)),
+				NoHttpResponseException("tsa.example.com:443 failed to respond"),
+				timedOut = false,
+			)
 		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
 		ClientProtocolException(
 			ProxyLoginRefusedException(ProxyLogin("proxy.example", 3128, "alice", Sensitive("secret")))

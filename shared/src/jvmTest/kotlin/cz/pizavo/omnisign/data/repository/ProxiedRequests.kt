@@ -25,11 +25,19 @@ import java.util.concurrent.TimeUnit
  * @param proxy The fake every request goes through, which stands for the server as well.
  * @param logsIn Whether the loaders know alice's login for the proxy, with [PASSWORD].
  * @param timeoutMillis The timeout every loader gets, in milliseconds.
+ * @param loginGuard The guard of the loader [timestamp] asks through.
  */
-class ProxiedRequests(proxy: FakeTunnelProxy, logsIn: Boolean = false, private val timeoutMillis: Int = 5_000) {
+class ProxiedRequests(
+	proxy: FakeTunnelProxy,
+	logsIn: Boolean = false,
+	private val timeoutMillis: Int = 5_000,
+	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
+) {
 
 	private val factory = DssServiceFactory(
-		mockk(relaxed = true), TrustedSourceRegistry(), AiaFetchPolicy(allowPrivateAddresses = true),
+		mockk(relaxed = true),
+		TrustedSourceRegistry(proxyLoginGuard = loginGuard),
+		AiaFetchPolicy(allowPrivateAddresses = true),
 	)
 
 	private val settings = factory.configureProxy(

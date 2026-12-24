@@ -316,8 +316,14 @@ class ProxyLoginRefusalTest : FunSpec({
 					},
 				).use { proxy ->
 					login = ProxyLogin(proxy.host, proxy.port, "alice", Sensitive(PASSWORD))
+					val loader = loader(proxy.host, proxy.port, guard)
 
-					shouldBeRefused { loader(proxy.host, proxy.port, guard).get(url) }
+					if (url == URL) {
+						shouldBeRefused { loader.get(url) }
+					} else {
+						shouldThrow<DSSExternalResourceException> { loader.get(url) }
+							.message shouldContain "The proxy ${proxy.host}:${proxy.port} gave no valid answer"
+					}
 
 					proxy.schemesUsed shouldContainExactly listOf(offer.substringBefore(' '))
 				}

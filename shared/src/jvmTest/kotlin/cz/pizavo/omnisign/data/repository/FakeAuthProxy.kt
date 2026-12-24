@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 import kotlin.io.encoding.Base64
 
@@ -30,9 +31,10 @@ import kotlin.io.encoding.Base64
  *
  * A login in `NTLM` or `Negotiate` counts for the connection it came on, whose further requests need
  * none. A login it does not accept gets a challenge for the schemes [refusalOffers] names, as from a real
- * proxy, and the connection closed. A `CONNECT` it lets through gets [body] as well, so no tunnel ever
- * opens. A request for a URL [redirects] names, or to [challengingHost], that it lets through is answered
- * as if that server had sent the redirect or the same challenge and the proxy had passed it on.
+ * proxy, and the connection closed. A `CONNECT` it lets through gets [body] as well, so no tunnel opens
+ * unless [opensTunnels] says so. A request for a URL [redirects] names, or to [challengingHost], that it
+ * lets through is answered as if that server had sent the redirect or the same challenge and the proxy
+ * had passed it on.
  *
  * @property offers The schemes it names in its `Proxy-Authenticate` headers, in that order.
  * @property ntlmPassword The password an NTLM response must have been made from.
@@ -44,6 +46,8 @@ import kotlin.io.encoding.Base64
  * @property closesAfterChallenge Whether it closes the connection after it has asked for a login, without
  *   saying so in the answer, as some proxies do.
  * @property redirects The URLs whose server redirects, and where to. A spec sets it later to name [port].
+ * @property opensTunnels Whether a `CONNECT` it lets through opens a tunnel, which goes on under TLS with a
+ *   self-signed certificate for the host it names, and at whose end the server answers with [body].
  * @property onDroppedLogin What happens when the first login comes, which it then leaves unanswered and
  *   closes the connection, or `null` to answer every login.
  */
@@ -56,6 +60,7 @@ class FakeAuthProxy(
 	private val challengingHost: String? = null,
 	private val closesAfterChallenge: Boolean = false,
 	@Volatile var redirects: Map<String, String> = emptyMap(),
+	private val opensTunnels: Boolean = false,
 	private val onDroppedLogin: (() -> Unit)? = null,
 ) : AutoCloseable {
 
@@ -161,6 +166,7 @@ class FakeAuthProxy(
 				}
 				passed += requestLine
 				types += headers["content-type"].orEmpty()
+				if (opensTunnels && requestLine.startsWith("CONNECT ")) return answerInTunnel(it, requestLine)
 				val location = redirects[requestLine.split(' ')[1]]
 				if (location != null) {
 					redirect(output, location)
@@ -174,6 +180,21 @@ class FakeAuthProxy(
 				output.write(body)
 				output.flush()
 			}
+		}
+	}
+
+	/** Open the tunnel the [connect] request line asks for on [connection], and answer the request in it. */
+	private fun answerInTunnel(connection: Socket, connect: String) {
+		connection.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".encodeToByteArray())
+		val tls = FakeChallengingServer.serverTls(connect.removePrefix("CONNECT ").substringBefore(':'))
+		val tunnel = tls.socketFactory.createSocket(connection, LOOPBACK, connection.port, true) as SSLSocket
+		tunnel.useClientMode = false
+		tunnel.use {
+			val input = it.getInputStream().buffered()
+			passed += readLine(input) ?: return
+			while (readLine(input).orEmpty().isNotEmpty()) continue
+			it.getOutputStream()
+				.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.size}\r\n\r\n".encodeToByteArray() + body)
 		}
 	}
 

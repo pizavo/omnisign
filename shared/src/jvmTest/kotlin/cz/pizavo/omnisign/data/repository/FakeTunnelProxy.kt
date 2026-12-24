@@ -29,8 +29,15 @@ import kotlin.concurrent.thread
  *   `null` for none.
  * @property renewsNonce Whether it asks for a login in `Digest` instead, and once more, with a new nonce,
  *   on the connection the login came on, as a proxy does whose nonces run out. It checks neither login.
+ * @property announcesClose Whether the answer that asks for a login says that the proxy closes the
+ *   connection after it, which it does in any case.
+ * @property breaksWith What it sends in the place of its answer to a `CONNECT`, byte for byte, before it
+ *   closes the connection, or `null` to answer.
+ * @property isSilent Whether it leaves a `CONNECT` without an answer and the connection open.
  * @property behind What it sends in clear text right behind the `200` that opens a tunnel, in one write
  *   with it.
+ * @property onTunnel What it does with the connection, instead of going on under TLS, once it has sent the
+ *   `200` that opens a tunnel, or `null` to go on.
  * @property late What it answers the client's part of the TLS handshake with, in clear text and in the
  *   server's place, or `null` to let the server answer.
  */
@@ -40,8 +47,12 @@ class FakeTunnelProxy(
 	private val http: Answer = Answer("200 OK"),
 	private val credentials: String? = null,
 	private val renewsNonce: Boolean = false,
+	private val announcesClose: Boolean = true,
+	private val breaksWith: ByteArray? = null,
+	private val isSilent: Boolean = false,
 	private val behind: ByteArray = ByteArray(0),
 	private val late: ByteArray? = null,
+	private val onTunnel: ((Socket) -> Unit)? = null,
 ) : AutoCloseable {
 
 	/** An answer: its status with the reason phrase, its headers, each a whole line, and its body. */
@@ -92,14 +103,17 @@ class FakeTunnelProxy(
 		while (true) {
 			val challenge = challengeTo(request.proxyAuthorization) ?: break
 			val answer = Answer("407 Proxy Authentication Required", listOf("Proxy-Authenticate: $challenge"))
-			send(connection, answer, keeps = renewsNonce)
+			send(connection, answer, keeps = renewsNonce || !announcesClose)
 			if (!renewsNonce) return
 			request = receive(connection, inTunnel = false) ?: return
 		}
 		if (!request.line.startsWith("CONNECT ")) return send(connection, http)
+		if (isSilent) return awaitClose(connection)
+		if (breaksWith != null) return connection.getOutputStream().write(breaksWith)
 		val refusal = tunnels[asked.getAndIncrement().coerceAtMost(tunnels.lastIndex)]
 		if (refusal != null) return send(connection, refusal)
 		connection.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".encodeToByteArray() + behind)
+		if (onTunnel != null) return onTunnel(connection)
 		if (late != null) {
 			connection.getInputStream().read()
 			connection.getOutputStream().write(late)
@@ -114,6 +128,11 @@ class FakeTunnelProxy(
 		tunnel.use { secure -> receive(secure, inTunnel = true)?.let { send(secure, server) } }
 	}
 
+	/** Wait until the client closes [connection]. */
+	private fun awaitClose(connection: Socket) {
+		connection.getInputStream().read()
+	}
+
 	/** The challenge that answers a request with this [login], or `null` when the proxy lets it through. */
 	private fun challengeTo(login: String?): String? = when {
 		renewsNonce && login == null -> "Digest realm=\"proxy\", nonce=\"first\", qop=\"auth\""
@@ -124,7 +143,7 @@ class FakeTunnelProxy(
 		else -> null
 	}
 
-	/** Send [answer] on [connection], and say in it whether the proxy [keeps] the connection. */
+	/** Send [answer] on [connection], and say in it that the proxy [keeps] the connection, or that it does not. */
 	private fun send(connection: Socket, answer: Answer, keeps: Boolean = false) {
 		val headers = answer.headers + "Content-Length: ${answer.body.size}" +
 				"Connection: ${if (keeps) "keep-alive" else "close"}"

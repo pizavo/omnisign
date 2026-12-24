@@ -26,8 +26,9 @@ import java.net.ProxySelector
  * A message that carries the proxy's login leaves only with the permission of the [loginGuard]
  * ([ProxyLoginRequestExecutor]). A login the proxy has refused is withheld from the requests that
  * follow, which then fail with a [ProxyLoginRefusedException] unless the proxy lets them through
- * without it ([ProxyLoginExec], [ProxyLoginGuard]). When the proxy cannot be reached, the error says
- * that it was the proxy ([ProxyConnectExec]).
+ * without it ([ProxyLoginExec], [ProxyLoginGuard]). When the proxy cannot be reached, or gives no proper
+ * answer to the request for a tunnel, the error says that it was the proxy ([ProxyConnectExec]). A login
+ * that opens a tunnel goes out on a connection of its own ([ProxyConnectionReuseStrategy]).
  *
  * Over `https` only the server at the end of the proxy's tunnel can answer a request. When the proxy
  * opens none, the request fails with a [ProxyTunnelRefusedException], whatever the proxy answered
@@ -76,6 +77,7 @@ open class ProxyAuthDataLoader(
 			.setDefaultAuthSchemeRegistry(proxyAuthSchemeRegistry(kerberos))
 			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))
 			.setRequestExecutor(ProxyTunnelRequestExecutor(ProxyLoginRequestExecutor()))
+			.setConnectionReuseStrategy(ProxyConnectionReuseStrategy())
 			.addExecInterceptorBefore(
 				ChainElement.RETRY.name, "tunnel-login", ProxyTunnelExec(ProxyTunnelExec.Position.BEFORE_LOGIN)
 			)

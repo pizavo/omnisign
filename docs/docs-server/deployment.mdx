@@ -315,9 +315,10 @@ through it, so the proxy relays the request without reading it. A proxy that ans
 redirect, a page or an error instead of opening the tunnel fails the request, and the error in the
 log names the proxy and its HTTP status: OmniSign never takes such an answer for the server's. Nor
 does it take anything the proxy sends through the tunnel before the encrypted connection to the
-server begins. The log also names a proxy that could not be reached. A client whose signature or
-timestamp fails that way is told that it was the proxy, but not which one. The password of a proxy
-that asks for a username comes from `OMNISIGN_PROXY_PASSWORD` (see
+server begins. The log also names a proxy that could not be reached, and one that closes the
+connection, stays silent or sends something that is no HTTP when it is asked for the tunnel. A client
+whose signature or timestamp fails that way is told that it was the proxy, but not which one. The
+password of a proxy that asks for a username comes from `OMNISIGN_PROXY_PASSWORD` (see
 [Secrets](configuration#secrets)), never from `server.yml`.
 The connection to the proxy itself is plain HTTP, so the password crosses the network between the
 server and the proxy as the proxy's authentication scheme sends it, in clear text for `Basic`.
