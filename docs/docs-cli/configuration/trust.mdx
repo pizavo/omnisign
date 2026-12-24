@@ -45,6 +45,13 @@ wrote it, or move the whole `trusted-certs` directory elsewhere to start over wi
 certificates. Move the directory rather than the index alone: certificate files left behind without
 their index are deleted once a new index has been written.
 
+The certificates themselves are the `.der` files beside the index. One whose file is missing, damaged
+or cannot be read is still trusted, and still listed. `sign`, `timestamp` and `renew` fail with an
+error that names it when it is in the global scope or in that of the profile they use, a
+`config export` that would contain it fails, and validation goes on without it and
+[names it](../commands/validate#notices). [Remove](#config-trust-remove-fingerprint) the certificate
+and [add](#config-trust-add) it again, or restore its file from a backup.
+
 ## `config trust add`
 
 Import a PEM or DER certificate into the trust store.

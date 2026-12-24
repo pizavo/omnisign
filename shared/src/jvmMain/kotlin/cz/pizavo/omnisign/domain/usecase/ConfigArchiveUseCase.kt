@@ -194,9 +194,11 @@ class ConfigArchiveUseCase(
 	 * Assemble the ZIP for [configText] plus the trust material referenced by [scopes].
 	 *
 	 * Per-scope membership and type come from [TrustStore.list]; the canonical DER for each
-	 * referenced fingerprint is sourced from [TrustStore.resolve] (whose union covers every
-	 * referenced certificate). The manifest lists each scope's certificates under the scope
-	 * [listedAs] gives for it, the scope itself unless an export says otherwise.
+	 * referenced fingerprint is sourced from [TrustStore.resolveReadable] (whose union covers every
+	 * referenced certificate). A certificate whose stored copy cannot be read stops the export with
+	 * [ConfigurationError.missingCertificateBytes], so that no archive is written without it. The
+	 * manifest lists each scope's certificates under the scope [listedAs] gives for it, the scope
+	 * itself unless an export says otherwise.
 	 */
 	private suspend fun buildArchive(
 		format: ConfigFormat,
@@ -209,8 +211,8 @@ class ConfigArchiveUseCase(
 		for (scope in scopes) {
 			trustStore.list(scope).getOrElse { return it.left() }
 				.forEach { manifestEntries += TrustArchiveEntry(scopeKey(listedAs(scope)), it.fingerprint, it.type) }
-			trustStore.resolve(scope).getOrElse { return it.left() }
-				.forEach { derByFingerprint.putIfAbsent(it.fingerprint, it.der) }
+			trustStore.resolveReadable(scope).getOrElse { return it.left() }
+				.anchors.forEach { derByFingerprint.putIfAbsent(it.fingerprint, it.der) }
 		}
 
 		val files = sortedMapOf<String, ByteArray>()

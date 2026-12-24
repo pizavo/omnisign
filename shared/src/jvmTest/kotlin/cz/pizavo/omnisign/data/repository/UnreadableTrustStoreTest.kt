@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.right
 import cz.pizavo.omnisign.data.service.FileRenewalCheckCache
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
@@ -34,6 +35,7 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.every
@@ -45,7 +47,8 @@ import kotlin.time.Duration.Companion.days
 /**
  * Verifies that signing, extending and the renewal check stop at a trust store that cannot be read
  * instead of going on without the certificates it holds, before a key is opened or a timestamp
- * requested, and that a store which was never used stops none of them.
+ * requested, that a store whose index can be read but one of whose certificates cannot stops them
+ * too, and that a store which was never used stops none of them.
  */
 class UnreadableTrustStoreTest : FunSpec({
 
@@ -65,6 +68,25 @@ class UnreadableTrustStoreTest : FunSpec({
 	fun OperationError.shouldNameUnreadable(index: File) {
 		shouldBeInstanceOf<TrustStoreError.StorageFailed>()
 		text shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, index.absolutePath)
+	}
+
+	/**
+	 * A store that trusts both authorities of [scene], whose index can be read and the file of whose
+	 * certificate of the signers' authority [spoil] has spoilt.
+	 */
+	suspend fun storeLackingSignerCa(spoil: (File) -> Unit): TrustStore {
+		val directory = scene.trustStoreDirectory(scene.signerCa, scene.timestampCa)
+		spoil(File(directory, "${certFingerprint(scene.signerCa.encoded)}.der"))
+		return FileTrustStore(directory.toPath())
+	}
+
+	/** Check that this error is the store's own about the certificate of the signers' authority alone. */
+	fun OperationError.shouldNameSignerCa() {
+		shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+		text shouldBe LocalizableText.of(
+			MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE, scene.signerCa.subjectX500Principal.name,
+		)
+		details.shouldNotBeNull() shouldContain certFingerprint(scene.signerCa.encoded)
 	}
 
 	/** The document [signer] signed at [level] while the store could be read. */
@@ -113,6 +135,52 @@ class UnreadableTrustStoreTest : FunSpec({
 		val (store, index) = damagedStore()
 
 		scene.archiving(store).getDocumentTimestampInfo(signed, config).shouldBeLeft().shouldNameUnreadable(index)
+	}
+
+	listOf<Pair<String, (File) -> Unit>>(
+		"missing" to { file -> check(file.delete()) },
+		"damaged" to { file -> file.writeText("junk") },
+	).forEach { (state, spoil) ->
+		test("signing fails at every level, before the token is opened, when one trusted certificate is $state") {
+			val store = storeLackingSignerCa(spoil)
+			val opened = scene.tokensOpened.get()
+			val requested = scene.tsa.requestedDigests.size
+
+			SignatureLevel.entries.forEach { level ->
+				scene.signing(signer, store).signDocument(scene.parameters(signer, level)).shouldBeLeft()
+					.shouldNameSignerCa()
+			}
+
+			scene.tokensOpened.get() shouldBe opened
+			scene.tsa.requestedDigests shouldHaveSize requested
+		}
+
+		test("extending fails, before a timestamp is requested, when one trusted certificate is $state") {
+			val signed = signedAt(PADES_BASELINE_B)
+			val store = storeLackingSignerCa(spoil)
+			val requested = scene.tsa.requestedDigests.size
+
+			listOf(PADES_BASELINE_T, PADES_BASELINE_LT, PADES_BASELINE_LTA).forEach { level ->
+				scene.archiving(store).extendDocument(ArchivingParameters(signed, "contract.pdf", level, config))
+					.shouldBeLeft().shouldNameSignerCa()
+			}
+
+			scene.tsa.requestedDigests shouldHaveSize requested
+		}
+
+		test("the inspection for the timestamp dialog fails when one trusted certificate is $state") {
+			val signed = signedAt(PADES_BASELINE_T)
+
+			scene.archiving(storeLackingSignerCa(spoil)).getDocumentTimestampInfo(signed, config).shouldBeLeft()
+				.shouldNameSignerCa()
+		}
+
+		test("the renewal check fails when one trusted certificate is $state") {
+			val file = File(tempdir(), "contract.pdf").apply { writeBytes(signedAt(PADES_BASELINE_T)) }
+
+			scene.archiving(storeLackingSignerCa(spoil))
+				.needsArchivalRenewal(file.absolutePath, resolvedConfig = config).shouldBeLeft().shouldNameSignerCa()
+		}
 	}
 
 	test("a store that was never used stops neither signing, extending nor the inspections") {

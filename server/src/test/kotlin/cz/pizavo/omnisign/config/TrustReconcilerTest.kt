@@ -324,6 +324,40 @@ class TrustReconcilerTest : FunSpec({
 		failure.message shouldContain "its source file is gone, no fingerprint is pinned, and no stored copy records it"
 	}
 
+	test("a stored copy that is missing or damaged is written anew at the next boot from what declares it") {
+		listOf<(Path) -> Unit>({ it.deleteExisting() }, { it.writeBytes(byteArrayOf(1, 2, 3)) }).forEach { spoil ->
+			val configDir = newDir()
+			val storeDir = newDir()
+			val declared = configOf(listOf(fromFile, keptInline))
+			configDir.resolve("ca.pem").writeBytes(current)
+			boot(storeDir, configDir, declared)
+			storeDir.listDirectoryEntries("*.der").forEach(spoil)
+
+			FileTrustStore(storeDir).resolve(TrustScope.Global).isLeft() shouldBe true
+			boot(storeDir, configDir, declared)
+
+			FileTrustStore(storeDir).resolve(TrustScope.Global).getOrNull().shouldNotBeNull()
+				.map { it.der.toList() } shouldContainExactlyInAnyOrder listOf(current.toList(), rotatedOut.toList())
+		}
+	}
+
+	test("a gone source file whose stored copy is missing aborts startup, naming that certificate and no other") {
+		val configDir = newDir()
+		val storeDir = newDir()
+		val file = configDir.resolve("ca.pem")
+		val declared = configOf(listOf(fromFile), "archive" to listOf(keptInline))
+		file.writeBytes(rotatedOut)
+		boot(storeDir, configDir, declared)
+		file.writeBytes(current)
+		boot(storeDir, configDir, declared)
+		file.deleteExisting()
+		storeDir.resolve("${fingerprintOf(current)}.der").deleteExisting()
+
+		val failure = shouldThrow<IllegalStateException> { boot(storeDir, configDir, declared) }
+
+		failure.message shouldContain "no stored copy exists for ${fingerprintOf(current)}"
+	}
+
 	test("a real store whose index cannot be read aborts startup with its own message and leaves the directory as it is") {
 		val dir = newDir()
 		val index = dir.resolve("contents.cbor")

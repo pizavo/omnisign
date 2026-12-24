@@ -45,7 +45,8 @@ validation times, then an accordion per signature and per document timestamp, fo
 list warnings.
 
 When the server could not read its trust store, a warning right below the badge says so: a signature or
-timestamp that relies on a certificate in that store is then not trusted. Only the server's
+timestamp that relies on a certificate in that store is then not trusted. When it could not read only
+some of the certificates, a warning names each, and the others were used. Only the server's
 administrator can correct that. A warning that concerns no signature or timestamp of the document is
 shown there too.
 

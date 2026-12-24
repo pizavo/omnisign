@@ -56,6 +56,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.nio.charset.Charset
+import java.nio.file.Path
 import java.security.KeyPairGenerator
 import java.util.Date
 import java.util.TimeZone
@@ -64,6 +65,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 import kotlin.io.encoding.Base64
 import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 
@@ -381,6 +383,20 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		).forEach { result ->
 			result.shouldBeLeft().shouldBeInstanceOf<TrustStoreError.StorageFailed>().text shouldBe
 				LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, index.toAbsolutePath().toString())
+		}
+	}
+
+	test("an export of a scope whose certificate file is missing or damaged fails rather than leaving it out") {
+		listOf<(Path) -> Unit>({ it.deleteExisting() }, { it.writeBytes(byteArrayOf(1, 2, 3)) }).forEach { spoil ->
+			val dir = createTempDirectory(root, "archive-test")
+			val fingerprint = FileTrustStore(dir)
+				.add(TrustScope.Global, selfSignedDer("Root"), TrustedCertificateType.CA).shouldBeRight().fingerprint
+			spoil(dir.resolve("$fingerprint.der"))
+			val useCase = archiveUseCase(inMemoryRepo(AppConfig()), FileTrustStore(dir))
+
+			listOf(useCase.exportApp(ConfigFormat.JSON), useCase.exportGlobal(ConfigFormat.JSON)).forEach { result ->
+				result.shouldBeLeft() shouldBe ConfigurationError.missingCertificateBytes(fingerprint)
+			}
 		}
 	}
 

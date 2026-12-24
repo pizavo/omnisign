@@ -5,10 +5,12 @@ import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.posixZipFileSystem
 import cz.pizavo.omnisign.data.withoutAtomicMoves
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.error.OperationError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
@@ -50,11 +52,11 @@ import kotlin.io.path.writeBytes
 
 /**
  * Verifies [FileTrustStore]: content-addressed storage, per-scope references, per-reference type,
- * dedup, reference-counted GC, scope resolution, load-time repair, an index that cannot be read or
- * whose existence cannot be told, which every operation refuses while it leaves the directory as it
- * was, a missing index that is put back, a certificate file that cannot be read or looked up, which
- * is kept and can still be referenced, one deleted or damaged since the store loaded, which is left
- * out, and the details of an error that an I/O failure causes.
+ * dedup, reference-counted GC, scope resolution, an index that cannot be read or whose existence
+ * cannot be told, which every operation refuses while it leaves the directory as it was, a missing
+ * index that is put back, a certificate file that cannot be read or looked up, which can still be
+ * referenced, the entry of one that is missing, damaged or cannot be read, which stays in the index
+ * and fails the resolution of its scope, and the details of an error that an I/O failure causes.
  *
  * The tests of a file this user may not read or look up deny it through ACLs on Windows and
  * through the POSIX permissions elsewhere, and do not run as root, whom the permissions do not
@@ -207,12 +209,92 @@ class FileTrustStoreTest : FunSpec({
 		store.list(TrustScope.Global).shouldBeRight().single().type shouldBe TrustedCertificateType.TSA
 	}
 
-	test("a fresh store over the same directory repairs a dangling reference") {
+	/** The certificate of this error, the only one it names, and the path and the reason its details give. */
+	fun OperationError.shouldNameUnreadable(dir: Path, certificate: TrustedCertificate, reason: String) {
+		shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+		text shouldBe LocalizableText.of(MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE, certificate.subjectDN)
+		details shouldBe "${dir.resolve("${certificate.fingerprint}.der").toAbsolutePath()}: $reason"
+	}
+
+	listOf<Triple<String, String, (Path) -> Unit>>(
+		Triple("missing", "NoSuchFileException", Path::deleteExisting),
+		Triple("damaged", "does not hold the certificate it is named after") { it.writeBytes(byteArrayOf(1, 2, 3)) },
+	).forEach { (state, reason, spoil) ->
+		test("a certificate whose file is $state when the store loads stays in the index, and in the list") {
+			val dir = newDir()
+			val added = FileTrustStore(dir)
+				.add(TrustScope.Global, der("Root"), TrustedCertificateType.CA).shouldBeRight()
+			spoil(dir.resolve("${added.fingerprint}.der"))
+			val index = dir.resolve("contents.cbor").readBytes()
+
+			repeat(2) {
+				val store = FileTrustStore(dir)
+				store.list(TrustScope.Global).shouldBeRight() shouldBe listOf(added)
+				store.resolve(TrustScope.Global).shouldBeLeft().shouldNameUnreadable(dir, added, reason)
+			}
+
+			dir.resolve("contents.cbor").readBytes() shouldBe index
+		}
+
+		test("adding a certificate again whose file is $state writes the file anew") {
+			val dir = newDir()
+			val bytes = der("Root")
+			val fp = FileTrustStore(dir)
+				.add(TrustScope.Global, bytes, TrustedCertificateType.CA).shouldBeRight().fingerprint
+			spoil(dir.resolve("$fp.der"))
+
+			val store = FileTrustStore(dir)
+			store.add(TrustScope.Global, bytes, TrustedCertificateType.CA).shouldBeRight()
+
+			store.resolve(TrustScope.Global).shouldBeRight().single().der shouldBe bytes
+		}
+
+		test("a certificate whose file is $state can be removed, after which its scope resolves without it") {
+			val dir = newDir()
+			val fp = FileTrustStore(dir).add(TrustScope.Global, der("Root"), TrustedCertificateType.CA)
+				.shouldBeRight().fingerprint
+			spoil(dir.resolve("$fp.der"))
+
+			val store = FileTrustStore(dir)
+			store.remove(TrustScope.Global, fp).shouldBeRight()
+
+			store.list(TrustScope.Global).shouldBeRight() shouldHaveSize 0
+			store.resolve(TrustScope.Global).shouldBeRight() shouldHaveSize 0
+			dir.resolve("$fp.der").exists() shouldBe false
+		}
+
+		test("resolve fails once a certificate file is $state, and resolveReadable gives the others and names it") {
+			val dir = newDir()
+			val store = FileTrustStore(dir)
+			val spoilt = store.add(TrustScope.Global, der("Spoilt"), TrustedCertificateType.CA).shouldBeRight()
+			val intact = der("Intact")
+			store.add(TrustScope.Global, intact, TrustedCertificateType.CA).shouldBeRight()
+			spoil(dir.resolve("${spoilt.fingerprint}.der"))
+
+			store.resolve(TrustScope.Global).shouldBeLeft().shouldNameUnreadable(dir, spoilt, reason)
+			val readable = store.resolveReadable(TrustScope.Global).shouldBeRight()
+			readable.anchors.map { it.der.toList() } shouldBe listOf(intact.toList())
+			readable.unreadable.map { it.fingerprint to it.subjectDN } shouldBe
+				listOf(spoilt.fingerprint to spoilt.subjectDN)
+		}
+	}
+
+	test("resolve fails for a certificate of the scope it is asked for, and names every one it cannot read") {
 		val dir = newDir()
-		val fp = FileTrustStore(dir).add(TrustScope.Global, der("Root"), TrustedCertificateType.ANY)
-			.shouldBeRight().fingerprint
-		dir.resolve("$fp.der").deleteExisting()
-		FileTrustStore(dir).list(TrustScope.Global).shouldBeRight() shouldHaveSize 0
+		val store = FileTrustStore(dir)
+		val work = TrustScope.Profile("work")
+		val shared = store.add(TrustScope.Global, der("Shared"), TrustedCertificateType.CA).shouldBeRight()
+		val first = store.add(work, der("First"), TrustedCertificateType.CA).shouldBeRight()
+		val second = store.add(work, der("Second"), TrustedCertificateType.TSA).shouldBeRight()
+		listOf(first, second).forEach { dir.resolve("${it.fingerprint}.der").deleteExisting() }
+
+		listOf(TrustScope.Global, TrustScope.Profile("home")).forEach { scope ->
+			store.resolve(scope).shouldBeRight().map { it.fingerprint } shouldBe listOf(shared.fingerprint)
+		}
+		store.resolve(work).shouldBeLeft().shouldBeInstanceOf<TrustStoreError.StorageFailed>().text shouldBe
+			LocalizableText.of(
+				MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE, "${first.subjectDN}; ${second.subjectDN}",
+			)
 	}
 
 	test("a fresh store over a readable index deletes the certificate files no entry names") {
@@ -359,47 +441,26 @@ class FileTrustStoreTest : FunSpec({
 			listOf(restored.toList(), added.toList())
 	}
 
-	test("resolve leaves out a certificate file that cannot be read and gives the others").config(
+	test("resolve fails while a certificate file cannot be read, and resolveReadable gives the others").config(
 		enabledIf = { System.getProperty("user.name") != "root" },
 	) {
 		val dir = newDir()
 		val store = FileTrustStore(dir)
-		val unreadable = store.add(TrustScope.Global, der("Unreadable"), TrustedCertificateType.CA)
-			.shouldBeRight().fingerprint
+		val unreadable = store.add(TrustScope.Global, der("Unreadable"), TrustedCertificateType.CA).shouldBeRight()
 		val readable = der("Readable")
 		store.add(TrustScope.Global, readable, TrustedCertificateType.CA).shouldBeRight()
-		val restore = denyReading(dir.resolve("$unreadable.der"))
+		val restore = denyReading(dir.resolve("${unreadable.fingerprint}.der"))
 
-		val resolved = try {
-			store.resolve(TrustScope.Global).shouldBeRight()
+		val (resolved, given) = try {
+			store.resolve(TrustScope.Global) to store.resolveReadable(TrustScope.Global).shouldBeRight()
 		} finally {
 			restore()
 		}
 
-		resolved.map { it.der.toList() } shouldBe listOf(readable.toList())
+		resolved.shouldBeLeft().shouldNameUnreadable(dir, unreadable, "AccessDeniedException")
+		given.anchors.map { it.der.toList() } shouldBe listOf(readable.toList())
+		given.unreadable.map { it.subjectDN } shouldBe listOf(unreadable.subjectDN)
 		store.resolve(TrustScope.Global).shouldBeRight() shouldHaveSize 2
-	}
-
-	test("resolve leaves out a certificate file damaged since the store loaded and gives the others") {
-		val dir = newDir()
-		val store = FileTrustStore(dir)
-		val damaged = store.add(TrustScope.Global, der("Damaged"), TrustedCertificateType.CA).shouldBeRight().fingerprint
-		val intact = der("Intact")
-		store.add(TrustScope.Global, intact, TrustedCertificateType.CA).shouldBeRight()
-		dir.resolve("$damaged.der").writeBytes(byteArrayOf(1, 2, 3))
-
-		store.resolve(TrustScope.Global).shouldBeRight().map { it.der.toList() } shouldBe listOf(intact.toList())
-	}
-
-	test("resolve leaves out a certificate file deleted since the store loaded and gives the others") {
-		val dir = newDir()
-		val store = FileTrustStore(dir)
-		val deleted = store.add(TrustScope.Global, der("Deleted"), TrustedCertificateType.CA).shouldBeRight().fingerprint
-		val intact = der("Intact")
-		store.add(TrustScope.Global, intact, TrustedCertificateType.CA).shouldBeRight()
-		dir.resolve("$deleted.der").deleteExisting()
-
-		store.resolve(TrustScope.Global).shouldBeRight().map { it.der.toList() } shouldBe listOf(intact.toList())
 	}
 
 	test("adding a certificate again leaves its file as it is while the file cannot be read").config(

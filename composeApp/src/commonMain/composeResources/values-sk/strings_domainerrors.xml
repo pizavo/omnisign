@@ -86,6 +86,7 @@
 	<string name="err_truststore_not_found_global">Žiadny dôveryhodný certifikát %1$s v globálnom rozsahu</string>
 	<string name="err_truststore_not_found_profile">Žiadny dôveryhodný certifikát %1$s v profile '%2$s'</string>
 	<string name="err_truststore_index_unreadable">Index úložiska dôvery %1$s nemožno prečítať, preto sú dôveryhodné certifikáty ponechané bez zmeny a žiadny z nich sa nepoužíva. Ak ho zapísala novšia verzia OmniSign, aktualizujte na ňu; inak súbor obnovte zo zálohy alebo presuňte inam priečinok, v ktorom je, a začnite odznova bez dôveryhodných certifikátov.</string>
+	<string name="err_truststore_certificates_unreadable">Dôveryhodné certifikáty, ktoré nemožno prečítať: %1$s. Bez nich by mohol zostať bez povšimnutia zrušený certifikát. Každý z nich odoberte z dôveryhodných certifikátov a pridajte ho znova.</string>
 	<string name="err_config_load_failed">Nepodarilo sa načítať konfiguráciu</string>
 	<string name="err_config_save_failed">Nepodarilo sa uložiť konfiguráciu</string>
 	<string name="err_config_unreadable">Konfiguračný súbor %1$s nemožno prečítať. Súbor opravte alebo ho presuňte inam a začnite odznova s predvolenými hodnotami.</string>

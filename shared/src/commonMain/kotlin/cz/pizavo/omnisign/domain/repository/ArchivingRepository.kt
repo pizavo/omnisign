@@ -31,8 +31,9 @@ interface ArchivingRepository {
 	 * [cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard] does: it is disabled, or past
 	 * its expiration date under a FAIL level.
 	 *
-	 * A trust store that cannot be read fails the extension with its
-	 * [cz.pizavo.omnisign.domain.model.error.TrustStoreError], before anything is requested from the TSA.
+	 * A trust store that cannot be read, or that cannot read one of the certificates it trusts for the
+	 * profile, fails the extension with its [cz.pizavo.omnisign.domain.model.error.TrustStoreError],
+	 * before anything is requested from the TSA.
 	 *
 	 * @param parameters Extension parameters including the target level.
 	 * @return Result with the output path and applied level, or an [cz.pizavo.omnisign.domain.model.error.ArchivingError].
@@ -71,11 +72,12 @@ interface ArchivingRepository {
 	 * The level depends on which certificates count as trust anchors, so it is judged under
 	 * [resolvedConfig]: the configuration of the extension the assessment decides on, such as a
 	 * renewal job's profile. Judged under other anchors, a conformant B-LT document can read as B-T
-	 * and be assessed against the wrong deadline. A trust store that cannot be read therefore fails the
-	 * assessment with its [cz.pizavo.omnisign.domain.model.error.TrustStoreError], even for a document an
-	 * earlier assessment found not to need renewal. The algorithms age out by that configuration's dates
-	 * too, its expiration date overrides included, so that renewal and validation agree on them. A custom
-	 * policy file it names that cannot be read is reported with the assessment
+	 * and be assessed against the wrong deadline. A trust store that cannot be read, or that cannot read
+	 * one of these certificates, therefore fails the assessment with its
+	 * [cz.pizavo.omnisign.domain.model.error.TrustStoreError], even for a document an earlier assessment
+	 * found not to need renewal. The algorithms age out by that configuration's dates too, its
+	 * expiration date overrides included, so that renewal and validation agree on them. A custom policy
+	 * file it names that cannot be read is reported with the assessment
 	 * ([RenewalAssessment.unreadPolicyFile]).
 	 *
 	 * @param filePath Absolute path to the PAdES document to inspect.
@@ -105,8 +107,8 @@ interface ArchivingRepository {
 	 *
 	 * The level is judged under [resolvedConfig]'s trust anchors, which should be those of the
 	 * extension the check informs, so that the options it offers fit the level the extension will
-	 * find. A trust store that cannot be read fails the check with its
-	 * [cz.pizavo.omnisign.domain.model.error.TrustStoreError].
+	 * find. A trust store that cannot be read, or that cannot read one of these certificates, fails the
+	 * check with its [cz.pizavo.omnisign.domain.model.error.TrustStoreError].
 	 *
 	 * @param inputBytes Raw bytes of the PDF document to inspect.
 	 * @param resolvedConfig The configuration whose trust anchors judge the document's level, or

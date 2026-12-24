@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.domain.model.error
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 
 /**
  * Errors raised by the directly-trusted certificate store.
@@ -65,6 +66,20 @@ sealed interface TrustStoreError : OperationError, LocalizableError {
 		 */
 		fun indexUnreadable(path: String, details: String? = null, cause: Throwable? = null): StorageFailed =
 			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, path), details, cause)
+
+		/**
+		 * The stored copies of [certificates] cannot be read, so an operation that needs every trusted
+		 * certificate of its scope stops. The message names them by subject, and the details say what is
+		 * wrong with which file.
+		 */
+		fun certificatesUnreadable(certificates: List<UnreadableTrustedCertificate>): StorageFailed =
+			StorageFailed(
+				LocalizableText.of(
+					MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE,
+					certificates.joinToString("; ") { it.subjectDN },
+				),
+				details = certificates.joinToString("; ") { it.reason },
+			)
 
 		/**
 		 * No stored certificate [fingerprint] exists to reference from [scope]; the scope phrasing

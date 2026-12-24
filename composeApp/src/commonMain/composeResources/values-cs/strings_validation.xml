@@ -53,6 +53,7 @@
 	<string name="validation_encryption_disabled">Šifrovací algoritmus %1$s je ve vaší konfiguraci zakázán</string>
 	<string name="validation_eu_lotl_unavailable">Nepodařilo se stáhnout seznam důvěryhodných seznamů EU (LOTL), takže podpis nebo časové razítko nebylo možné ověřit vůči důvěře EU. Obnovte připojení, aktualizujte důvěryhodné seznamy a ověřte znovu.</string>
 	<string name="validation_trust_store_unreadable">Úložiště důvěryhodných certifikátů nelze přečíst, proto tato zpráva vznikla bez certifikátů, které jsou v něm uložené. Podpis nebo časové razítko, které se o některý z nich opírá, se zde považuje za nedůvěryhodné.</string>
+	<string name="validation_trusted_certificate_unreadable">Důvěryhodný certifikát %1$s nelze přečíst, proto tato zpráva vznikla bez něj. Podpis nebo časové razítko, které se o něj opírá, se zde považuje za nedůvěryhodné.</string>
 	<string name="report_title">OmniSign – Protokol o ověření platnosti</string>
 	<string name="report_label_overall_result">Celkový výsledek</string>
 	<string name="report_label_trust_tier">Důvěra</string>

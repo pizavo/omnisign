@@ -859,6 +859,14 @@ paths:
           $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
+        '422':
+          description: >
+            The server cannot read the file of one of the trusted certificates, so no archive is made
+            without it (`INVALID_CONFIGURATION`). The message names the certificate by fingerprint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1364,9 +1372,10 @@ components:
     InternalError:
       description: >
         A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says
-        that the server cannot read its trusted certificates: nothing is signed, timestamped or
-        inspected for a timestamp until its administrator has repaired the store. `details` carries the
-        cause message only when the server runs with `development: true`.
+        that the server cannot read its trusted certificates, or one of those that the profile of the
+        request trusts: nothing is signed, timestamped or inspected for a timestamp under it until the
+        administrator has repaired the store. `details` carries the cause message only when the server
+        runs with `development: true`.
       content:
         application/json:
           schema:
@@ -1821,6 +1830,8 @@ components:
           description: >
             What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
             could not read its trust store and validated without the certificates it holds,
+            `VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE` for each certificate of the store it could not
+            read and validated without, whose subject is the argument,
             `WARNING_REVOCATION_DOWNLOADS_LIMITED` when the document needs more revocation data than the
             server fetches for one document, and a warning, such as one about missing revocation data,
             that concerns no signature or timestamp of the document. Usually empty.

@@ -139,11 +139,14 @@ class DssValidationRepository(
 	 * @property globalFingerprints The fingerprints of the certificates in the global scope.
 	 * @property profileFingerprints The fingerprints of the certificates in the active profile's scope,
 	 *   or none without a profile.
+	 * @property unreadableSubjects The subjects of the certificates that are in one of these scopes but
+	 *   could not be read, and so are in none of the other properties.
 	 */
 	private class StoredTrust(
 		val anchors: List<ResolvedTrustAnchor> = emptyList(),
 		val globalFingerprints: Set<String> = emptySet(),
 		val profileFingerprints: Set<String> = emptySet(),
+		val unreadableSubjects: List<String> = emptyList(),
 	)
 	
 	/**
@@ -263,7 +266,9 @@ class DssValidationRepository(
 			val trustStoreNotice = if (readTrust.isLeft()) {
 				listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
 			} else {
-				emptyList()
+				storedTrust.unreadableSubjects.map {
+					LocalizableText.of(MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE, it)
+				}
 			}
 			report.copy(
 				signatures = annotatedSignatures,
@@ -287,16 +292,22 @@ class DssValidationRepository(
 	/**
 	 * Read what the trust store holds for the global scope and for [profileName]'s, or return the first
 	 * error. When any of these reads fails, the store counts as unreadable as a whole, so that a report never
-	 * rests on some of its certificates while it says that none was used. A single certificate whose file is
-	 * missing or damaged is no such error: the store logs it, leaves it out and gives the others.
+	 * rests on some of its certificates while it says that none was used. A single certificate that cannot be
+	 * read is no such error: the validation goes on with the others, and the report names the one it lacks.
 	 */
 	private suspend fun readStoredTrust(profileName: String?): OperationResult<StoredTrust> {
-		val anchors = trustStore.resolve(TrustScope.of(profileName)).getOrElse { return it.left() }
+		val trust = trustStore.resolveReadable(TrustScope.of(profileName)).getOrElse { return it.left() }
 		val global = trustStore.list(TrustScope.Global).getOrElse { return it.left() }
 		val profile = profileName
 			?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { return it.left() } }
 			.orEmpty()
-		return StoredTrust(anchors, global.fingerprints(), profile.fingerprints()).right()
+		val unreadable = trust.unreadable.map { it.fingerprint }.toSet()
+		return StoredTrust(
+			anchors = trust.anchors,
+			globalFingerprints = global.fingerprints() - unreadable,
+			profileFingerprints = profile.fingerprints() - unreadable,
+			unreadableSubjects = trust.unreadable.map { it.subjectDN },
+		).right()
 	}
 
 	/** The fingerprints of these certificates. */

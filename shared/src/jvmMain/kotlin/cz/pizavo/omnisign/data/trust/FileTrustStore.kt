@@ -9,9 +9,11 @@ import cz.pizavo.omnisign.data.repository.failureDetails
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.trust.ReadableTrust
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.sync.Mutex
@@ -28,7 +30,6 @@ import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import kotlin.io.path.createDirectories
 import kotlin.io.path.deleteIfExists
-import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
@@ -58,11 +59,14 @@ private val logger = KotlinLogging.logger {}
  * directory this user may not search, is one that cannot be read. Without an index file the store
  * starts empty, caches nothing and deletes nothing, as the certificate files it finds may be all
  * that is left of an index moved away, which may yet be put back. The certificate files that no
- * entry of an index read from its file names are deleted when the store first loads it. A
- * certificate file, too, is taken for missing only when the file system reports it missing: one
- * that cannot be read, or whose existence cannot be told, is kept and can be referenced, and
- * [resolve] leaves it out until it can be read. [resolve] and [reference] check each file they read
- * against its name, as the load does, so that one damaged since the load is left out.
+ * entry of an index read from its file names are deleted when the store first loads it.
+ *
+ * An entry whose certificate file is missing, damaged or cannot be read stays in the index, at load
+ * too, so that the certificate is still listed and does not cease to be trusted without a word:
+ * [resolve] fails and names it, [resolveReadable] gives it beside those that can be read, and it can
+ * be removed or added again, which writes the file anew. Each file read is checked against its name.
+ * It is taken for missing only when the file system reports it missing: a certificate whose file
+ * cannot be read, or whose existence cannot be told, can still be referenced.
  *
  * An error's details name the class of an I/O failure, as the message of one often holds only the
  * path, and give the message of any other failure.
@@ -215,7 +219,7 @@ class FileTrustStore(
 			}
 		}
 
-	override suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> =
+	override suspend fun resolveReadable(scope: TrustScope): OperationResult<ReadableTrust> =
 		mutex.withLock {
 			try {
 				val index = ensureIndex().getOrElse { return@withLock it.left() }
@@ -224,9 +228,18 @@ class FileTrustStore(
 				if (scope != TrustScope.Global) {
 					index.scopes[scope.key()].orEmpty().forEach { merged[it.fingerprint] = it.type }
 				}
-				merged.mapNotNull { (fingerprint, type) ->
-					anchorBytes(fingerprint)?.let { ResolvedTrustAnchor(fingerprint, type, it) }
-				}.right()
+				val anchors = mutableListOf<ResolvedTrustAnchor>()
+				val unreadable = mutableListOf<UnreadableTrustedCertificate>()
+				merged.forEach { (fingerprint, type) ->
+					storedCertificate(fingerprint).fold(
+						ifLeft = { reason ->
+							val subject = index.certs[fingerprint]?.subjectDN ?: fingerprint
+							unreadable += UnreadableTrustedCertificate(fingerprint, subject, reason)
+						},
+						ifRight = { der -> anchors += ResolvedTrustAnchor(fingerprint, type, der) },
+					)
+				}
+				ReadableTrust(anchors, unreadable).right()
 			} catch (e: Exception) {
 				fail(e)
 			}
@@ -307,7 +320,7 @@ class FileTrustStore(
 	 * Whether an intact copy of the certificate [fingerprint] names is stored: `false` when the file
 	 * system reports its file missing or the file does not hold that certificate. A file that cannot
 	 * be read now, or whose existence cannot be told, is taken for one that is there, with a warning,
-	 * as the load-time repair keeps it.
+	 * as a later read may succeed.
 	 */
 	private fun hasStoredCopy(fingerprint: String): Boolean {
 		val bytes = try {
@@ -322,23 +335,23 @@ class FileTrustStore(
 	}
 
 	/**
-	 * The bytes of the certificate file [fingerprint] names, or `null`, with a warning, so that the
-	 * other anchors are still used, when the file system reports it missing, it cannot be read now,
-	 * or it does not hold that certificate, as a file damaged since the store loaded may not, since
-	 * the load checks only the files it can read. The warning is one line, without a stack trace, as
-	 * every resolution gives it again, which on a server is every validation.
+	 * The certificate [fingerprint] names, read from its file, or what is wrong with that file: the file
+	 * system reports it missing, it cannot be read now, or it does not hold that certificate. The path
+	 * and the reason are logged on one line, without a stack trace, as every resolution gives them again,
+	 * which on a server is every validation.
 	 */
-	private fun anchorBytes(fingerprint: String): ByteArray? {
-		val bytes = try {
-			certFile(fingerprint).readBytes()
-		} catch (_: NoSuchFileException) {
-			logger.warn { "Trust file for $fingerprint is missing; skipping it" }
-			return null
+	private fun storedCertificate(fingerprint: String): Either<String, ByteArray> {
+		val file = certFile(fingerprint).toAbsolutePath()
+		val failure = try {
+			val bytes = file.readBytes()
+			if (certFingerprint(bytes) == fingerprint) return bytes.right()
+			"does not hold the certificate it is named after"
 		} catch (e: IOException) {
-			logger.warn { "Could not read trust file for $fingerprint; skipping it: $e" }
-			return null
+			e.failureDetails()
 		}
-		return bytes.takeIf { holdsCertificate(fingerprint, it) }
+		val reason = "$file: $failure"
+		logger.warn { "A trusted certificate cannot be read: $reason" }
+		return reason.left()
 	}
 
 	/**
@@ -387,17 +400,17 @@ class FileTrustStore(
 	)
 
 	/**
-	 * The index: the cached one, or else the index file, read and reconciled with the directory, or
-	 * an empty index when there is no index file. An index file that cannot be read gives an error
-	 * and is neither cached nor touched, so the next call reads it again. The empty index of a
-	 * missing file is not cached either, so an index file put in place before the next call is read
-	 * by it rather than written over.
+	 * The index: the cached one, or else the index file, read as it is, or an empty index when there is
+	 * no index file. Reading it deletes the certificate files no entry names, and changes no entry. An
+	 * index file that cannot be read gives an error and is neither cached nor touched, so the next call
+	 * reads it again. The empty index of a missing file is not cached either, so an index file put in
+	 * place before the next call is read by it rather than written over.
 	 */
 	private fun ensureIndex(): OperationResult<TrustStoreIndex> {
 		cachedIndex?.let { return it.right() }
-		val read = readIndex(trustDir.resolve(INDEX_FILE)).getOrElse { return it.left() }
+		val index = readIndex(trustDir.resolve(INDEX_FILE)).getOrElse { return it.left() }
 			?: return TrustStoreIndex().right()
-		val index = repair(read)
+		deleteOrphanFiles(index.certs.keys)
 		cachedIndex = index
 		return index.right()
 	}
@@ -427,37 +440,6 @@ class FileTrustStore(
 			).left()
 		}
 		return index.right()
-	}
-
-	/**
-	 * Reconcile [index], read from the index file, with the directory: drop the entries whose file
-	 * the file system reports missing or that does not hold the certificate its name says, and
-	 * delete the certificate files no entry names. An entry whose file cannot be read now, or whose
-	 * existence cannot be told, is kept, as a later load may read it.
-	 */
-	private fun repair(index: TrustStoreIndex): TrustStoreIndex {
-		if (!trustDir.exists()) return index
-		val validCerts = index.certs.filterKeys { fingerprint ->
-			val bytes = try {
-				certFile(fingerprint).readBytes()
-			} catch (_: NoSuchFileException) {
-				logger.warn { "Trust index references missing file $fingerprint; dropping it" }
-				return@filterKeys false
-			} catch (e: IOException) {
-				logger.warn { "Could not read trust file $fingerprint; keeping it: $e" }
-				return@filterKeys true
-			}
-			val intact = certFingerprint(bytes) == fingerprint
-			if (!intact) logger.warn { "Trust file $fingerprint fails its own checksum; dropping it" }
-			intact
-		}
-		val validScopes = index.scopes
-			.mapValues { (_, refs) -> refs.filter { it.fingerprint in validCerts } }
-			.filterValues { it.isNotEmpty() }
-		deleteOrphanFiles(validCerts.keys)
-		val repaired = index.copy(certs = validCerts, scopes = validScopes)
-		if (repaired != index) writeIndex(repaired)
-		return repaired
 	}
 
 	/**

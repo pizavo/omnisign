@@ -153,6 +153,7 @@ class RemoteTrustStoreTest : FunSpec({
 			store.setType(TrustScope.Global, "a1b2c3", TrustedCertificateType.TSA),
 			store.clearProfileScope("qualified"),
 			store.resolve(TrustScope.Global),
+			store.resolveReadable(TrustScope.Global),
 			store.reference(TrustScope.Global, "a1b2c3", TrustedCertificateType.CA),
 			store.findBySource("lotl"),
 			store.scopes(),

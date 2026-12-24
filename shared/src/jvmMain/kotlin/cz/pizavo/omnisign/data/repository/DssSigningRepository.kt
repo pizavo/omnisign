@@ -152,7 +152,7 @@ class DssSigningRepository(
 	 * gets digests with that algorithm.
 	 *
 	 * Fails with the [TrustStore]'s error before any key is looked up, whatever the level, when the
-	 * certificates trusted for the profile cannot be read. Without them the revocation check below would
+	 * certificates trusted for the profile cannot all be read. Without them the revocation check below would
 	 * pass over a certificate whose chain they anchor, so a revoked one could sign, and a B-LT or B-LTA
 	 * signature would lack its revocation data. A store that was never used holds no certificates and is
 	 * no failure.

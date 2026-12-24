@@ -8,7 +8,7 @@ import cz.pizavo.omnisign.api.model.responses.toCertificate
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
-import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
+import cz.pizavo.omnisign.domain.model.trust.ReadableTrust
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.repository.TrustStore
@@ -79,7 +79,7 @@ class RemoteTrustStore(
 
 	override suspend fun clearProfileScope(profileName: String): OperationResult<Unit> = readOnlyError()
 
-	override suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> = readOnlyError()
+	override suspend fun resolveReadable(scope: TrustScope): OperationResult<ReadableTrust> = readOnlyError()
 
 	override suspend fun reference(
 		scope: TrustScope,

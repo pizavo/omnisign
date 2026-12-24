@@ -42,6 +42,13 @@ internal const val SERVER_TRUST_STORE_UNREADABLE =
 	"The server's trust store cannot be read. The server's log says which file it is and how to repair it."
 
 /**
+ * The message an error about trusted certificates that cannot be read is answered with, in place of its own,
+ * which names them and says to remove them and add them again: only whoever runs the server can do that.
+ */
+internal const val SERVER_TRUSTED_CERTIFICATE_UNREADABLE =
+	"The server cannot read one or more of its trusted certificates. The server's log says which and why."
+
+/**
  * The message a request is answered with whose URL holds a `%` that begins no escape, in place of
  * Ktor's, whose words differ between the engines and may quote the URL: at `/auth/callback` the query
  * holds an authorization code and a `state`.
@@ -194,9 +201,10 @@ private suspend fun ApplicationCall.respondRequestError(status: HttpStatusCode, 
  * `signing.yml` names, since no request can name one, so no caller can do anything about it. It is
  * answered with 500 and [SERVER_POLICY_UNUSABLE] alone, without DSS's reason, and logged at ERROR
  * level with the file, the reason and the cause, for the operator who has to fix the file. Nor can a
- * request name the keystore the server signs with or its trust store, so an error that says that the
- * keystore is missing or that the store's index cannot be read is answered with [SERVER_KEYSTORE_MISSING]
- * or [SERVER_TRUST_STORE_UNREADABLE], while the log gives the path ([messageWithoutPath]).
+ * request name the keystore the server signs with or its trust store. An error that says that the keystore
+ * is missing, or that the store's index or some of its certificates cannot be read, is therefore answered
+ * with [SERVER_KEYSTORE_MISSING], [SERVER_TRUST_STORE_UNREADABLE] or [SERVER_TRUSTED_CERTIFICATE_UNREADABLE],
+ * while the log gives the error's own message ([messageForCaller]).
  */
 private suspend fun ApplicationCall.respondOperationError(error: OperationError, development: Boolean) {
 	val (status, errorType) = when (error) {
@@ -247,7 +255,7 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		status,
 		ApiError(
 			error = errorType,
-			message = error.messageWithoutPath() ?: error.message,
+			message = error.messageForCaller() ?: error.message,
 			details = error.details.takeIf { development || !serverFault },
 		),
 	)
@@ -255,11 +263,12 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 
 /**
  * The message to answer with in place of this error's own when that one gives the path of a file of the
- * server, or `null` when it gives none.
+ * server or says what only whoever runs the server can do, or `null` when it does neither.
  */
-private fun OperationError.messageWithoutPath(): String? =
+private fun OperationError.messageForCaller(): String? =
 	when (((this as? LocalizableError)?.text as? LocalizableText.Keyed)?.key) {
 		MessageKey.SIGNING_FILE_NOT_FOUND -> SERVER_KEYSTORE_MISSING
 		MessageKey.TRUSTSTORE_INDEX_UNREADABLE -> SERVER_TRUST_STORE_UNREADABLE
+		MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE -> SERVER_TRUSTED_CERTIFICATE_UNREADABLE
 		else -> null
 	}

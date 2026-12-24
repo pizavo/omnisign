@@ -85,6 +85,13 @@ says so. Restore the file from a backup, use the newer version if one wrote it, 
 rather than the index alone: certificate files left behind without their index are deleted once a new
 index has been written.
 
+The certificates themselves are the `.der` files beside the index. One whose file is missing, damaged
+or cannot be read is still trusted, and still listed. Signing, timestamping and scheduled renewal stop
+with an error that names it when it is a global certificate or one of the profile they use, an export
+of the configuration fails, and validation goes on without it and names it at the top of the report.
+Remove the certificate and add it again, in **Settings → Validation → Trusted Certificates** or in
+the profile editor, or restore its file from a backup.
+
 :::tip
 To quickly check which CAs are trusted for a signing or validation operation, open this
 panel before running the operation. Certificates from both the profile and global scopes

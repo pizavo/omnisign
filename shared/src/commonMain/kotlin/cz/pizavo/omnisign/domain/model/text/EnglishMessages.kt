@@ -253,6 +253,9 @@ internal object EnglishMessages {
 				"and none of them is used. If a newer version of OmniSign wrote it, update to that version; " +
 				"otherwise restore the file from a backup, or move the directory that holds it elsewhere to start " +
 				"over with no trusted certificates."
+		MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE ->
+			"Trusted certificates that cannot be read: %1\$s. Without them, a revoked certificate could go " +
+				"unnoticed. Remove each of them from the trusted certificates and add it again."
 		MessageKey.CONFIG_LOAD_FAILED ->
 			"Failed to load configuration"
 		MessageKey.CONFIG_SAVE_FAILED ->
@@ -563,6 +566,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TRUST_STORE_UNREADABLE ->
 			"The trust store could not be read, so this report was made without the trusted certificates it " +
 				"holds. A signature or timestamp that relies on one of them counts as not trusted here."
+		MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"The trusted certificate %1\$s could not be read, so this report was made without it. A signature " +
+				"or timestamp that relies on it counts as not trusted here."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

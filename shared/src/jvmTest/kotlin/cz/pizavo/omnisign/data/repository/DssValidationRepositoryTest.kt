@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -25,9 +26,11 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.ReadableTrust
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 import cz.pizavo.omnisign.domain.model.validation.ValidationIndication
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.validation.ValidationResult
@@ -103,6 +106,7 @@ import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.Locale
 import java.util.Properties
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.writeText
 
 /**
@@ -936,12 +940,58 @@ class DssValidationRepositoryTest : FunSpec({
 		log.single { it.startsWith("Validating without the trust store: ") } shouldContain "contents.cbor"
 	}
 
+	/** The notice that names each of [certificates] as one that could not be read. */
+	fun noticesOf(vararg certificates: X509Certificate): List<LocalizableText> = certificates.map {
+		LocalizableText.of(MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE, it.subjectX500Principal.name)
+	}
+
+	test("each certificate of the trust store that cannot be read is named in a notice, and the others still count") {
+		val tsaCert = tsaKeyStore.getCertificate(tsaAlias) as X509Certificate
+
+		/** The report made with the certificate of the authority and that of the timestamp server's, [lost] deleted. */
+		suspend fun reportWithout(vararg lost: X509Certificate): ValidationReport {
+			val directory = tempdir().toPath()
+			FileTrustStore(directory).run {
+				add(TrustScope.Global, caCert.encoded, TrustedCertificateType.CA).shouldBeRight()
+				add(TrustScope.Profile("corp"), tsaCert.encoded, TrustedCertificateType.TSA).shouldBeRight()
+			}
+			lost.forEach { directory.resolve("${certFingerprint(it.encoded)}.der").deleteExisting() }
+			return corpReport(FileTrustStore(directory))
+		}
+
+		reportWithout().notices.shouldBeEmpty()
+		val withoutOther = reportWithout(tsaCert)
+		withoutOther.notices shouldBe noticesOf(tsaCert)
+		withoutOther.tlWarnings.shouldBeEmpty()
+		withoutOther.overallResult shouldBe ValidationResult.VALID
+		val withoutIssuer = reportWithout(caCert)
+		withoutIssuer.notices shouldBe noticesOf(caCert)
+		withoutIssuer.overallResult shouldBe ValidationResult.INDETERMINATE
+		reportWithout(caCert, tsaCert).notices shouldBe noticesOf(caCert, tsaCert)
+	}
+
+	test("a certificate that cannot be read in the trust store is not named as trusted through it") {
+		val store = storeWith(caCert to TrustedCertificateType.CA)
+		val lacking = object : TrustStore by store {
+			override suspend fun resolveReadable(scope: TrustScope): OperationResult<ReadableTrust> =
+				store.resolveReadable(scope).map { trust ->
+					ReadableTrust(
+						trust.anchors,
+						trust.anchors.map { UnreadableTrustedCertificate(it.fingerprint, "CN=Lost", "locked") },
+					)
+				}
+		}
+
+		corpReport(lacking).signatures.single().certificate.chain.flatMap { it.trustedVia } shouldBe
+			listOf(CertificateTrustSource.TrustedList(null))
+	}
+
 	test("a trust store that gives only a part of what it holds vouches for nothing either") {
 		val whole = storeWith(caCert to TrustedCertificateType.CA)
 		val failure = TrustStoreError.storageFailed(details = "locked").left()
 		val partial = listOf<TrustStore>(
 			object : TrustStore by whole {
-				override suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> = failure
+				override suspend fun resolveReadable(scope: TrustScope): OperationResult<ReadableTrust> = failure
 			},
 			object : TrustStore by whole {
 				override suspend fun list(scope: TrustScope): OperationResult<List<TrustedCertificate>> =

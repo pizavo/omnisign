@@ -316,6 +316,12 @@ enum class MessageKey {
 	/** The trust store's index cannot be read, so the store is left as it is (arg: index file path). */
 	TRUSTSTORE_INDEX_UNREADABLE,
 
+	/**
+	 * The stored copies of certificates in the trust store cannot be read, so the operation that needs them
+	 * stops (arg: their subjects, separated by semicolons).
+	 */
+	TRUSTSTORE_CERTIFICATES_UNREADABLE,
+
 	/** Loading the on-disk configuration failed for an unclassified reason. */
 	CONFIG_LOAD_FAILED,
 
@@ -749,6 +755,9 @@ enum class MessageKey {
 
 	/** Report notice that the trust store could not be read, so its certificates were not used. No arguments. */
 	VALIDATION_TRUST_STORE_UNREADABLE,
+
+	/** Report notice that a certificate of the trust store could not be read, so it was not used (arg: its subject). */
+	VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE,
 
 	/** Text report: its title. */
 	REPORT_TITLE,
