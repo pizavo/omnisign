@@ -355,7 +355,8 @@ operations:
 # which describes a reverse proxy in front of the server. The password of a proxy that asks for
 # a username is env-var ONLY — OMNISIGN_PROXY_PASSWORD (or OMNISIGN_PROXY_PASSWORD_FILE), required
 # when `username` is set; a `password:` key here fails startup. bypassHosts lists the hosts
-# reached directly: a host name or IPv4 address, "*." and a domain, or "*" for every host.
+# reached directly: a host name or IP address (IPv6 without brackets), "*." and a domain, or "*"
+# for every host.
 # outboundProxy:
 #   host: proxy.example.org
 #   port: 3128

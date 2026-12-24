@@ -143,7 +143,7 @@ OmniSign has to use another, or one that asks for a username and password.
 | Port                   | The proxy's port, from 1 to 65535                                                                                                          |
 | Username               | The username the proxy asks for, if it asks for one; `DOMAIN\user` or `user@domain` for a proxy that takes a Windows login (NTLM)         |
 | Password               | The password the proxy asks for                                                                                                            |
-| Hosts reached directly | Hosts the requests reach without the proxy, separated by commas: a host name or IPv4 address, `*.example.com` for every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for every host. No host is reached directly unless the list names it, not even `localhost`. An IPv6 address is not supported here, so a request to one always goes through the proxy |
+| Hosts reached directly | Hosts the requests reach without the proxy, separated by commas: a host name or IP address, `*.example.com` for every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for every host. No host is reached directly unless the list names it, not even `localhost`. Write an address as the URL has it, an IPv6 address without the brackets: `fd00::1` for `http://[fd00::1]/ocsp`, which `fd00:0::1` does not match |
 
 Every online request then goes through the proxy, `http://` and `https://` addresses alike: an
 `https://` request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what

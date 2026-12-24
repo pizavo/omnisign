@@ -318,11 +318,12 @@ warning and sends the requests without one, which a proxy that asks for one refu
 connection to the proxy itself is plain HTTP, so the proxy password crosses the network between
 the machine and the proxy as the proxy's authentication scheme sends it, in clear text for `Basic`.
 
-`--proxy-bypass` names a host reached directly: a host name or IPv4 address, `*.example.com` for
+`--proxy-bypass` names a host reached directly: a host name or IP address, `*.example.com` for
 every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for
-every host. An IPv6 address is not supported there, so a request to one always goes through the
-proxy. Each `--proxy-bypass` list replaces the stored one, and `--clear-proxy-bypass` removes it. No
-host is reached directly unless the list names it, not even `localhost`.
+every host. Write an address as the URL has it, an IPv6 address without the brackets: `fd00::1` for
+`http://[fd00::1]/ocsp`, which `fd00:0::1` does not match. Each `--proxy-bypass` list replaces the
+stored one, and `--clear-proxy-bypass` removes it. No host is reached directly unless the list names
+it, not even `localhost`.
 
 Without a proxy set this way, OmniSign takes one from the Java system properties below or, where
 those name none, from the environment variables. `config show` says which of the three the proxy

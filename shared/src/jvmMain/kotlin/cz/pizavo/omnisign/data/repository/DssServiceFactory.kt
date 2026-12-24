@@ -134,7 +134,9 @@ class DssServiceFactory(
 
 	/**
 	 * The DSS proxy settings of [proxy], the same for `http` and `https` URLs, with its
-	 * credentials when it has a username and a password.
+	 * credentials when it has a username and a password. An IPv6 address it is bypassed for stands
+	 * there with the brackets of a URL too, as DSS and [ProxyConfigSelector] compare the entries with
+	 * the host of the request's URL.
 	 */
 	private fun dssProxyConfig(proxy: HttpProxyConfig): ProxyConfig {
 		val username = proxy.username
@@ -142,7 +144,7 @@ class DssServiceFactory(
 		val properties = ProxyProperties().apply {
 			host = proxy.host
 			port = proxy.port
-			excludedHosts = proxy.bypassHosts
+			excludedHosts = proxy.bypassHosts.flatMap { if (':' in it) listOf(it, "[$it]") else listOf(it) }
 			if (username != null && password != null) {
 				user = username
 				setPassword(password.value.toCharArray())

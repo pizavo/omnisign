@@ -37,7 +37,9 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import java.net.Proxy
 import java.net.ServerSocket
+import java.net.URI
 import kotlin.io.encoding.Base64
 
 /**
@@ -60,6 +62,7 @@ class ConfiguredProxyTest : FunSpec({
 	val configuredProxy = FakeHttpProxy(body = BODY, credentials = "$USERNAME:$PASSWORD")
 	val directServer = FakeHttpProxy(body = BODY)
 	val target = "http://127.0.0.1:${ServerSocket(0).use { it.localPort }}"
+	val ipv6Target = target.replace("127.0.0.1", "[::1]")
 	val saved = PROXY_PROPERTIES.associateWith { System.getProperty(it) }
 	val key = HttpProxyConfig.credentialKeyFor(configuredProxy.host, configuredProxy.port, USERNAME)
 	val expectedAuthorization = "Basic ${Base64.encode("$USERNAME:$PASSWORD".encodeToByteArray())}"
@@ -447,6 +450,53 @@ class ConfiguredProxyTest : FunSpec({
 		}
 
 		toConfigured.shouldBeEmpty()
+	}
+
+	test("so is an IPv6 address the configured proxy is bypassed for, by every loader") {
+		val leafAtIpv6 = DataLoaderTimeoutTest.certificateWithRevocationAt(ipv6Target)
+
+		/** What the loaders ask the configured proxy for while it is bypassed for [hosts]. */
+		fun askedBypassing(vararg hosts: String): List<String> {
+			val factory = newFactory()
+			val bypassing = config.copy(proxy = proxySetting.copy(bypassHosts = hosts.toList()))
+			val verifier = factory.buildValidationCertificateVerifier(bypassing).verifier
+			val source = factory.buildTspSource(TimestampServerConfig(url = "$ipv6Target/tsa", timeout = TIMEOUT_MS))
+			return sentTo(configuredProxy) {
+				runCatching { verifier.ocspSource.getRevocationToken(leafAtIpv6, issuer) }
+				runCatching { verifier.crlSource.getRevocationToken(leafAtIpv6, issuer) }
+				runCatching { verifier.aiaSource.getCertificatesByAIA(leafAtIpv6) }
+				runCatching { source.getTimeStampResponse(DigestAlgorithm.SHA256, ByteArray(32)) }
+			}
+		}
+
+		askedBypassing("::2") shouldContainAll listOf(
+			"POST $ipv6Target/ocsp HTTP/1.1",
+			"GET $ipv6Target/ca.crl HTTP/1.1",
+			"GET $ipv6Target/issuer.cer HTTP/1.1",
+			"POST $ipv6Target/tsa HTTP/1.1",
+		)
+		askedBypassing("ca.example", "::1").shouldBeEmpty()
+	}
+
+	test("a redirect to an IPv6 address the configured proxy is bypassed for does not go back to the proxy") {
+		val moved = FakeTunnelProxy.Answer("302 Found", listOf("Location: $ipv6Target/ca.crl"))
+		FakeTunnelProxy(listOf(null), http = moved).use { proxy ->
+			val settings = HttpProxyConfig(proxy.host, proxy.port, bypassHosts = listOf("::1"))
+			val loader = RevocationDataLoader(TIMEOUT_MS)
+				.apply { DssServiceFactory.applyProxy(this, newFactory().configureProxy(settings)) }
+
+			runCatching { loader.get("http://ca.test/ca.crl") }
+
+			proxy.requests.map { it.line } shouldBe listOf("GET http://ca.test/ca.crl HTTP/1.1")
+		}
+	}
+
+	test("the issuer downloads that refuse private addresses find an IPv6 address in the same list, in any case") {
+		val settings = newFactory().configureProxy(proxySetting.copy(bypassHosts = listOf("FD00::A1")))
+		val selector = ProxyConfigSelector(settings.shouldNotBeNull())
+
+		selector.select(URI("http://[fd00::a1]/ca.cer")) shouldBe listOf(Proxy.NO_PROXY)
+		selector.select(URI("http://[fd00::a2]/ca.cer")).single().type() shouldBe Proxy.Type.HTTP
 	}
 
 	test("a configuration without a proxy hands the requests back to the proxy the JVM's properties name") {

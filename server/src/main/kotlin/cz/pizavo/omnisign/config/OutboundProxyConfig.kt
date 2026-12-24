@@ -18,7 +18,7 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
  * @property port The proxy's port, from 1 to 65535.
  * @property username The username the proxy asks for, or `null` when it asks for none. Its password
  *   comes from the environment, as [ServerSecrets.outboundProxyPassword], never from this file.
- * @property bypassHosts The hosts reached directly: a host name or IPv4 address, `*.` and a domain
+ * @property bypassHosts The hosts reached directly: a host name or IP address, `*.` and a domain
  *   for every name in it, or `*` for every host.
  */
 data class OutboundProxyConfig(
