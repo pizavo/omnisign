@@ -1,7 +1,7 @@
 package cz.pizavo.omnisign.config
 
 /**
- * In-memory per-IP rate limiting configuration for the OmniSign server.
+ * In-memory rate limiting configuration for the OmniSign server, counted per client.
  *
  * Two independent limit zones are supported:
  * - [auth] — applied to all `/auth/​**` routes (login, callback). Should be kept low
@@ -9,7 +9,11 @@ package cz.pizavo.omnisign.config
  * - [api] — applied to all operational routes (validate, sign, timestamp, config,
  *   certificates). Should be set high enough for legitimate batch use-cases.
  *
- * Rate limiting is token-bucket-based: each IP receives [Zone.limit] tokens per
+ * A client is an IPv4 address or the /64 network of an IPv6 address (see
+ * [addressKey][cz.pizavo.omnisign.api.addressKey]), so everyone behind one such address or network
+ * shares its quota.
+ *
+ * Rate limiting is token-bucket-based: each client receives [Zone.limit] tokens per
  * [Zone.refillPeriodSeconds] interval. Tokens are refilled at the end of each period.
  * Requests that exceed the bucket are rejected with HTTP `429 Too Many Requests`.
  *
@@ -32,7 +36,7 @@ data class RateLimitConfig(
 	 * A single rate limit zone definition. Both values must be 1 or more, as [validateRateLimitConfig]
 	 * checks at startup.
 	 *
-	 * @property limit Maximum number of requests allowed from a single IP within [refillPeriodSeconds].
+	 * @property limit Maximum number of requests allowed from a single client within [refillPeriodSeconds].
 	 * @property refillPeriodSeconds Duration of the token-bucket refill window in seconds.
 	 */
 	data class Zone(

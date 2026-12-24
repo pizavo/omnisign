@@ -267,7 +267,7 @@ of emitting a literal `*`.
 
 ### `rateLimiting`
 
-Per-IP token-bucket limits for `/auth/*` (`auth`) and for the API routes and sign-out (`api`). Omit
+Per-client token-bucket limits for `/auth/*` (`auth`) and for the API routes and sign-out (`api`). Omit
 to disable. See [Security → Rate limiting](security#rate-limiting).
 
 ```yaml
@@ -275,6 +275,10 @@ rateLimiting:
   auth: { limit: 20, refillPeriodSeconds: 60 }
   api:  { limit: 200, refillPeriodSeconds: 60 }
 ```
+
+A client is an IPv4 address or the /64 network of an IPv6 address. If many of your users reach the
+server from one of them, such as an office behind one public address, they share its quota, so raise
+`limit` to suit.
 
 Each zone's `limit` and `refillPeriodSeconds` must be 1 or more. A `limit` of 0 or less would answer
 every request in the zone with `429`, so that nobody could sign in, and a `refillPeriodSeconds` of 0

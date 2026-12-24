@@ -1309,10 +1309,11 @@ components:
           example: { error: PROFILE_NOT_FOUND, message: "Profile 'qualifed' does not exist" }
     RateLimited:
       description: >
-        Rate limit exceeded, counted per remote address. Sent only when the server config has a
-        `rateLimiting` block, which is absent by default; its zones default to 20 requests / 60 s for
-        `/auth/*` and 200 requests / 60 s for the operational and config routes. The system routes
-        (`GET /api/v1/health`, `/api/v1/capabilities` and `/api/v1/credits`) are never rate-limited.
+        Rate limit exceeded, counted per client: an IPv4 address, or the /64 network of an IPv6
+        address. Sent only when the server config has a `rateLimiting` block, which is absent by
+        default; its zones default to 20 requests / 60 s for `/auth/*` and 200 requests / 60 s for the
+        operational and config routes. The system routes (`GET /api/v1/health`, `/api/v1/capabilities`
+        and `/api/v1/credits`) are never rate-limited.
       headers:
         Retry-After:
           schema:

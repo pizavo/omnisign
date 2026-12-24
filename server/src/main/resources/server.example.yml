@@ -47,18 +47,21 @@ development: false
 #     - "127.0.0.1"
 #     - "::1"
 
-# In-memory per-IP request rate limiting.
+# In-memory per-client request rate limiting.
 # When enabled, protects auth and API endpoints from brute-force and DoS attacks.
+# A client is an IPv4 address or the /64 network of an IPv6 address, since one device can use
+# any address of such a network. Users behind one address or network, such as an office, share
+# its quota: raise `limit` if they run into it.
 # In proxy mode, client IPs are taken from X-Forwarded-For only for connections coming
 # from a trusted proxy listed in proxy.trusted above.
 # Both values of a zone must be 1 or more: the server refuses to start with a limit or a
 # refillPeriodSeconds of 0 or less. Remove the block to turn rate limiting off.
 # rateLimiting:
 #   auth:
-#     limit: 20               # max requests per IP per refillPeriodSeconds on /auth/* routes
+#     limit: 20               # max requests per client per refillPeriodSeconds on /auth/* routes
 #     refillPeriodSeconds: 60
 #   api:
-#     limit: 200              # max requests per IP per refillPeriodSeconds on API routes
+#     limit: 200              # max requests per client per refillPeriodSeconds on API routes
 #     refillPeriodSeconds: 60
 
 # ─────────────────────────────────────────────────────────────────────────────

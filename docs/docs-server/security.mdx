@@ -54,14 +54,21 @@ Set this to your web frontend's origin(s) before deployment.
 
 ## Rate limiting
 
-`rateLimiting` applies per-IP token buckets to the `/auth/*` routes (`auth`) and the operational API
-(`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`, so
-sign-ins that use up the `auth` quota of an address cannot keep its users from signing out. Defaults
-are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
+`rateLimiting` applies per-client token buckets to the `/auth/*` routes (`auth`) and the operational
+API (`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`,
+so sign-ins that use up the `auth` quota of an address cannot keep its users from signing out.
+Defaults are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
 `429 Too Many Requests` with `Retry-After`. A zone's `limit` and `refillPeriodSeconds` must each be 1
 or more, or the server refuses to start: a limit of 0 would refuse every request, and a refill
 period of 0 would limit none. Omit the block to disable. Behind a proxy, client IPs
 are taken from `X-Forwarded-For` only for connections from a [trusted proxy](#reverse-proxy).
+
+A client is an IPv4 address or the /64 network of an IPv6 address, because a single device can use any
+address of such a network. Someone with a larger IPv6 network counts once for each /64 in it. Users who
+reach the server from the same address or network share its quota: an office behind one public IPv4
+address, the devices of one IPv6 network, or the clients on the server's own link that connect to its
+link-local (`fe80::`) address. If such users are answered with `429`, raise the `limit` of the zone in
+[`rateLimiting`](configuration#ratelimiting).
 
 ## Reverse proxy
 
