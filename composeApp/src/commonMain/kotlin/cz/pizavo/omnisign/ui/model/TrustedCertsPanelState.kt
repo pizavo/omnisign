@@ -12,7 +12,8 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
  * and the profile editor (profile scope), staged with the rest of those forms; on the web, the
  * certificates are the server's and its operator manages them.
  *
- * @property profileName Name of the active profile, or `null` when no profile is active.
+ * @property profileName Name of the active profile, or `null` when no profile is active or, as
+ *   [configError] tells, it is not known which one is.
  * @property profileCertificates Certificates referenced by the active profile scope.
  * @property globalCertificates Certificates referenced by the global scope.
  * @property available Whether a [cz.pizavo.omnisign.domain.repository.TrustStore] is bound: the
@@ -23,6 +24,9 @@ import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
  * @property loading Whether a store read is currently in progress.
  * @property error Why the store could not be read the last time, which the panel shows in the UI's
  *   language, or `null` when it was read.
+ * @property configError Why the configuration, which names the active profile, could not be read the
+ *   last time, or `null` when it was read. The panel shows it in the UI's language and says that the
+ *   certificates of an active profile are missing.
  */
 data class TrustedCertsPanelState(
     val profileName: String? = null,
@@ -32,4 +36,5 @@ data class TrustedCertsPanelState(
     val readOnly: Boolean = false,
     val loading: Boolean = false,
     val error: LocalizableText? = null,
+    val configError: LocalizableText? = null,
 )

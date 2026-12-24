@@ -28,6 +28,10 @@ Shown only when a profile is active, above the global section, under a header th
 such as **Profile — Archive**. These certificates are scoped to that profile and configured in the
 [profile editor](profiles.mdx#trusted-certificates), under **Trusted Certificates**.
 
+When the configuration file cannot be read, OmniSign does not know which profile is active. The panel
+then shows the error and says, in the place of this section, that the certificates of an active profile
+are missing. The global certificates are listed all the same, as they are kept apart from that file.
+
 ### Global certificates
 
 The section under the header **Global** lists the certificates registered in the global configuration

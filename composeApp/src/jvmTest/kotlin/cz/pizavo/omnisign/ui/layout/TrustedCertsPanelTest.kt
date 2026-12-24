@@ -6,8 +6,10 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.TrustedCertsPanelState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
@@ -15,17 +17,22 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.err_config_load_from_server_failed
 import omnisign.composeapp.generated.resources.err_truststore_operation_failed
+import omnisign.composeapp.generated.resources.trustedcertspanel_profile_unknown
+import omnisign.composeapp.generated.resources.trustedcertspanel_section_global
 import omnisign.composeapp.generated.resources.trustedcertspanel_server_managed_hint
 import omnisign.composeapp.generated.resources.trustedcertspanel_view_only_hint
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import java.util.Locale
+import kotlin.time.Instant
 
 /**
  * UI tests for [TrustedCertsPanel]: over a store the app can change, the panel says where certificates are added and
  * removed, and over the server's read-only store, as the web app shows it, that the server's operator manages them,
- * in English, Czech and Slovak alike. A store that cannot be read is reported in the user's language too.
+ * in English, Czech and Slovak alike. A store that cannot be read is reported in the user's language too, and so is a
+ * configuration that cannot be, with the word that the active profile is not known.
  */
 @OptIn(ExperimentalTestApi::class)
 class TrustedCertsPanelTest : FunSpec({
@@ -111,5 +118,40 @@ class TrustedCertsPanelTest : FunSpec({
 				count(error.english()) shouldBe if (tag == "en") 1 else 0
 			}
 		}
+	}
+
+	val certificate = TrustedCertificate(
+		fingerprint = "sha256-0123",
+		subjectDN = "CN=Global CA",
+		notBefore = Instant.parse("2024-01-01T00:00:00Z"),
+		notAfter = Instant.parse("2030-01-01T00:00:00Z"),
+		type = TrustedCertificateType.CA,
+	)
+
+	test("a configuration that cannot be read is reported beside the global certificates, with the profile unknown") {
+		val state = TrustedCertsPanelState(
+			globalCertificates = listOf(certificate),
+			error = LocalizableText.of(MessageKey.TRUSTSTORE_OPERATION_FAILED),
+			configError = LocalizableText.of(MessageKey.CONFIG_LOAD_FROM_SERVER_FAILED),
+		)
+		for (tag in languages) {
+			val configError = textIn(tag, Res.string.err_config_load_from_server_failed)
+			val storeError = textIn(tag, Res.string.err_truststore_operation_failed)
+			val profileUnknown = textIn(tag, Res.string.trustedcertspanel_profile_unknown)
+			val global = textIn(tag, Res.string.trustedcertspanel_section_global)
+
+			showPanel(tag, state) {
+				count(configError) shouldBe 1
+				count(storeError) shouldBe 1
+				count(profileUnknown) shouldBe 1
+				count(global) shouldBe 1
+				count("CN=Global CA") shouldBe 1
+			}
+			showPanel(tag, state.copy(configError = null)) {
+				count(profileUnknown) shouldBe 0
+				count(global) shouldBe 1
+			}
+		}
+		languages.map { textIn(it, Res.string.trustedcertspanel_profile_unknown) }.toSet() shouldHaveSize 3
 	}
 })

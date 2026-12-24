@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.lumo.components.HorizontalDivider
 import cz.pizavo.omnisign.lumo.components.Icon
@@ -30,6 +31,9 @@ import org.jetbrains.compose.resources.stringResource
  * profile editor, and on the web, whose [read-only][TrustedCertsPanelState.readOnly] store lists the
  * server's certificates, by the server's operator.
  *
+ * When the configuration could not be read ([TrustedCertsPanelState.configError]), the panel shows why
+ * and, where the active profile's section would be, that the active profile is not known.
+ *
  * Where no trust store is bound, the panel shows an explanatory message instead.
  *
  * @param state Current [TrustedCertsPanelState] from [cz.pizavo.omnisign.ui.viewmodel.TrustedCertsViewModel].
@@ -41,16 +45,8 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
         return
     }
 
-    if (state.error != null) {
-        SelectableContent {
-            Text(
-                text = state.error.localized(),
-                style = LumoTheme.typography.body2,
-                color = LumoTheme.colors.error,
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-    }
+    state.configError?.let { ReadError(it) }
+    state.error?.let { ReadError(it) }
 
     if (state.loading) {
         Text(
@@ -79,15 +75,48 @@ fun TrustedCertsPanel(state: TrustedCertsPanelState) {
 
         TrustedCertificateList(certificates = state.profileCertificates)
 
-        Spacer(modifier = Modifier.height(8.dp))
-        HorizontalDivider()
-        Spacer(modifier = Modifier.height(8.dp))
+        SectionDivider()
+    } else if (state.configError != null) {
+        Text(
+            text = stringResource(Res.string.trustedcertspanel_profile_unknown),
+            style = LumoTheme.typography.body2,
+            color = LumoTheme.colors.text,
+        )
+
+        SectionDivider()
     }
 
     SectionHeader(label = stringResource(Res.string.trustedcertspanel_section_global))
     Spacer(modifier = Modifier.height(6.dp))
 
     TrustedCertificateList(certificates = state.globalCertificates)
+}
+
+/**
+ * Why the configuration or the trust store could not be read, in the UI's language and selectable.
+ *
+ * @param error The error of the read.
+ */
+@Composable
+private fun ReadError(error: LocalizableText) {
+    SelectableContent {
+        Text(
+            text = error.localized(),
+            style = LumoTheme.typography.body2,
+            color = LumoTheme.colors.error,
+        )
+    }
+    Spacer(modifier = Modifier.height(8.dp))
+}
+
+/**
+ * The line between the active profile's section, or the text in its place, and the global section.
+ */
+@Composable
+private fun SectionDivider() {
+    Spacer(modifier = Modifier.height(8.dp))
+    HorizontalDivider()
+    Spacer(modifier = Modifier.height(8.dp))
 }
 
 /**
