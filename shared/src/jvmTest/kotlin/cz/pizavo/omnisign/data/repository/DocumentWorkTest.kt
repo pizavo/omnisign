@@ -217,7 +217,7 @@ class DocumentWorkTest : FunSpec({
 	}
 
 	test("keys are read through the limits, also after another provider was created") {
-		val key = CostlyKeys().rsa(exponentBits = 65)
+		val key = CostlyKeys().rsa(exponentBits = 257)
 		BouncyCastleProvider()
 
 		work(WorkClock()).run { BouncyCastleProvider.getPublicKey(key) }.shouldBeInstanceOf<UnusableKey>()

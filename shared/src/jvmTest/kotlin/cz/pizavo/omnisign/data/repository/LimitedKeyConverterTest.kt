@@ -48,7 +48,8 @@ class LimitedKeyConverterTest : FunSpec({
 		unusable(
 			mapOf(
 				"RSA-8192" to keys.rsa(modulusBits = 8192),
-				"RSA, exponent of 64 bits" to keys.rsa(exponentBits = 64),
+				"RSA, exponent of 256 bits" to keys.rsa(modulusBits = 3072, exponentBits = 256),
+				"large RSA, exponent of 64 bits" to keys.rsa(modulusBits = 3073, exponentBits = 64),
 				"DSA" to keys.dsa(8192, 512),
 				"DH" to keys.diffieHellman(PKCSObjectIdentifiers.dhKeyAgreement, 8192, 8192),
 				"X9.42 DH" to keys.diffieHellman(X9ObjectIdentifiers.dhpublicnumber, 8192, 8192, 8192),
@@ -60,10 +61,11 @@ class LimitedKeyConverterTest : FunSpec({
 		unusable(
 			mapOf(
 				"RSA-8193" to keys.rsa(modulusBits = 8193),
-				"RSA, exponent of 65 bits" to keys.rsa(exponentBits = 65),
-				"RSA for signatures" to keys.rsa(exponentBits = 65, algorithm = PKCSObjectIdentifiers.id_RSASSA_PSS),
-				"RSA of X.509" to keys.rsa(exponentBits = 65, algorithm = X509ObjectIdentifiers.id_ea_rsa),
-				"RSA for encryption" to keys.rsa(exponentBits = 65, algorithm = PKCSObjectIdentifiers.id_RSAES_OAEP),
+				"RSA, exponent of 257 bits" to keys.rsa(exponentBits = 257),
+				"large RSA, exponent of 65 bits" to keys.rsa(modulusBits = 3073, exponentBits = 65),
+				"RSA for signatures" to keys.rsa(exponentBits = 257, algorithm = PKCSObjectIdentifiers.id_RSASSA_PSS),
+				"RSA of X.509" to keys.rsa(exponentBits = 257, algorithm = X509ObjectIdentifiers.id_ea_rsa),
+				"RSA for encryption" to keys.rsa(exponentBits = 257, algorithm = PKCSObjectIdentifiers.id_RSAES_OAEP),
 				"DSA" to keys.dsa(8193, 256),
 				"DSA, subgroup" to keys.dsa(2048, 513),
 				"DH" to keys.diffieHellman(PKCSObjectIdentifiers.dhKeyAgreement, 8193, 2),
@@ -75,7 +77,8 @@ class LimitedKeyConverterTest : FunSpec({
 			)
 		) shouldBe mapOf(
 			"RSA-8193" to "RSA",
-			"RSA, exponent of 65 bits" to "RSA",
+			"RSA, exponent of 257 bits" to "RSA",
+			"large RSA, exponent of 65 bits" to "RSA",
 			"RSA for signatures" to "RSASSA-PSS",
 			"RSA of X.509" to "RSA",
 			"RSA for encryption" to "RSA",

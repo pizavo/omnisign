@@ -431,13 +431,13 @@ exclude. `WorkCheckingProcessExecutor` estimates both before the stage begins.
 Reading one public key and verifying one signature with it cannot be interrupted at all, and a
 certificate can hold a key made to be slow. `DocumentWork.run` therefore has BouncyCastle read the keys
 through a `LimitedKeyConverter`. A key with an RSA, DSA or Diffie-Hellman number above 8192 bits, an RSA
-exponent above 64 bits, or a curve of its own with parameters no real curve has becomes an
-`UnusableKey`: DSS still lists the certificate, but verifies nothing with it. BouncyCastle has one table
-of converters for the whole process, and each new `BouncyCastleProvider` writes its own back, so never
-create one in product code. `installLimitedProvider()` creates the only one, which reads certificates
-through the `WorkCheckingCertificateFactory`, and gives it to DSS, PDFBox, BouncyCastle and Java. Keys
-read outside an operation, such as those of a trusted list, fall under the size limits that
-`LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
+exponent above 256 bits (64 bits with a modulus above 3072), or a curve of its own with parameters no
+real curve has becomes an `UnusableKey`: DSS still lists the certificate, but verifies nothing with it.
+BouncyCastle has one table of converters for the whole process, and each new `BouncyCastleProvider`
+writes its own back, so never create one in product code. `installLimitedProvider()` creates the only
+one, which reads certificates through the `WorkCheckingCertificateFactory`, and gives it to DSS, PDFBox,
+BouncyCastle and Java. Keys read outside an operation, such as those of a trusted list, fall under the
+size limits that `LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size

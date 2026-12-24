@@ -48,8 +48,14 @@ class LimitedKeyConverter(
 		/** The most bits that the modulus of an RSA, DSA or Diffie-Hellman key may have. */
 		private const val MAX_MODULUS_BITS = 8192
 
-		/** The most bits that the public exponent of an RSA key may have. */
-		private const val MAX_EXPONENT_BITS = 64
+		/** The most bits that the public exponent of an RSA key may have, as FIPS 186-5 has it. */
+		private const val MAX_EXPONENT_BITS = 256
+
+		/** The most bits that a modulus may have with such an exponent. Java draws the line there as well. */
+		private const val MAX_MODULUS_BITS_FOR_ANY_EXPONENT = 3072
+
+		/** The most bits that the public exponent may have with a larger modulus. */
+		private const val MAX_EXPONENT_BITS_OF_LARGE_KEY = 64
 
 		/** The most bits that the order of the subgroup of a DSA key may have. */
 		private const val MAX_SUBGROUP_BITS = 512
@@ -102,10 +108,13 @@ class LimitedKeyConverter(
 			}
 		}
 
-		/** Whether an RSA key has a modulus or a public exponent that is too large. */
+		/** Whether an RSA key has a modulus that is too large, or a public exponent too large for its modulus. */
 		private fun isTooCostlyRsa(info: SubjectPublicKeyInfo): Boolean {
 			val key = RSAPublicKey.getInstance(info.parsePublicKey())
-			return key.modulus.bitLength() > MAX_MODULUS_BITS || key.publicExponent.bitLength() > MAX_EXPONENT_BITS
+			val modulus = key.modulus.bitLength()
+			val anyExponent = modulus <= MAX_MODULUS_BITS_FOR_ANY_EXPONENT
+			val maxExponent = if (anyExponent) MAX_EXPONENT_BITS else MAX_EXPONENT_BITS_OF_LARGE_KEY
+			return modulus > MAX_MODULUS_BITS || key.publicExponent.bitLength() > maxExponent
 		}
 
 		/** Whether a DSA key has a modulus or a subgroup that is too large. */

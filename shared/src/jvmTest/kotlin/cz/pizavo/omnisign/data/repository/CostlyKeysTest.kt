@@ -61,7 +61,9 @@ class CostlyKeysTest : FunSpec({
 	test("the certificates are listed, and the signature is judged as before") {
 		val ordinary = costly.certificatesFor(listOf(keys.rsa(), keys.onOwnCurve("P-256"), keys.rsa()))
 		val unusable = costly.certificatesFor(
-			listOf(keys.rsa(exponentBits = 65), keys.onOwnCurve("P-256", orderBits = 258), keys.rsa(modulusBits = 8193))
+			listOf(
+				keys.rsa(exponentBits = 257), keys.onOwnCurve("P-256", orderBits = 258), keys.rsa(modulusBits = 8193),
+			)
 		)
 
 		subjects(unusable) shouldContainAll listOf("CN=holder 0", "CN=holder 1", "CN=holder 2")
@@ -77,8 +79,8 @@ class CostlyKeysTest : FunSpec({
 			initialize(RSAKeyGenParameterSpec(2048, exponent))
 		}.generateKeyPair()
 
-		judgement(reports(costly.signedWith(rsa(exponentBits = 64)))).take(2) shouldBe listOf(true, true)
-		judgement(reports(costly.signedWith(rsa(exponentBits = 65)))).take(4) shouldBe
+		judgement(reports(costly.signedWith(rsa(exponentBits = 256)))).take(2) shouldBe listOf(true, true)
+		judgement(reports(costly.signedWith(rsa(exponentBits = 257)))).take(4) shouldBe
 			listOf(false, false, SignatureLevel.PDF_NOT_ETSI, listOf("CN=signer", "CN=authority"))
 	}
 })
