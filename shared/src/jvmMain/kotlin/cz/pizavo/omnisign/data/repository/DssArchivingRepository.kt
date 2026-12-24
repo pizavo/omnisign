@@ -31,6 +31,7 @@ import eu.europa.esig.dss.diagnostic.RevocationWrapper
 import eu.europa.esig.dss.diagnostic.SignatureWrapper
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.enumerations.RevocationReason
 import eu.europa.esig.dss.enumerations.TimestampType
 import eu.europa.esig.dss.model.FileDocument
 import eu.europa.esig.dss.model.InMemoryDocument
@@ -71,9 +72,13 @@ private val logger = KotlinLogging.logger {}
  * [ArchivingResult.revocationDataMissing]; a B-T target needs no revocation data, so it never sets
  * the flag. What DSS says of missing revocation data counts only for a certificate the output holds
  * none for: DSS says so also before it has looked for any, as when it adds the timestamp a B-B
- * document lacks (see [certificatesWithUsableRevocation]). Revocation data that was obtained but
- * cannot be used sets the flag too, and that is judged on the output itself as well, as DSS does not
- * always report it (see [signingCertificatesWithUnusableRevocation]).
+ * document lacks (see [certificatesWithUsableRevocation]). A download that failed counts for a
+ * certificate with data as well when that data is older than a signature or timestamp it has to cover
+ * (see [certificatesWithStaleRevocation]) and the run obtained none (see
+ * [certificatesWithNewRevocation]): the refresh failed, and the document holds what it held before.
+ * Revocation data that was obtained but cannot be used sets the flag too, and that is judged on the
+ * output itself as well, as DSS does not always report it (see
+ * [signingCertificatesWithUnusableRevocation]).
  *
  * An extension that stays below its target is not a failure for DSS either. The level is therefore read
  * back from the output and compared with the one asked for, and the first warning of a result that falls
@@ -173,11 +178,7 @@ class DssArchivingRepository(
 					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val needsRevocationData = parameters.targetLevel >= SignatureLevel.PADES_BASELINE_LT
-				val finished = if (needsRevocationData) {
-					diagnosticDataOrNull(outputBytes, CertificateVerifierBuilder(verifier).buildOfflineAndSilentCopy())
-				} else {
-					null
-				}
+				val finished = if (needsRevocationData) diagnosticDataOrNull(outputBytes, verifier) else null
 				val unusableRevocation = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
 				val sanitized = warningSanitizer.sanitize(
 					warnings,
@@ -189,6 +190,10 @@ class DssArchivingRepository(
 					},
 					ownWarnings = hashWarnings + tlWarnings + revocationDownloads.warnings(),
 					embeddedFor = finished?.let(::certificatesWithUsableRevocation).orEmpty(),
+					staleFor = finished?.let { certificatesWithStaleRevocation(it, parameters.targetLevel) }.orEmpty(),
+					obtainedFor = { certificates ->
+						certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier)
+					},
 				).let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 
 				ArchivingResult(
@@ -500,16 +505,18 @@ class DssArchivingRepository(
 		return hasUsableRevocation(certificate)
 	}
 
+	/** Whether any of the revocation data embedded for [certificate] counts for it (see [isUsable]). */
+	private fun hasUsableRevocation(certificate: CertificateWrapper): Boolean =
+		certificate.certificateRevocationData.orEmpty().any { isUsable(it, certificate) }
+
 	/**
-	 * Whether any of the revocation data embedded for [certificate] counts for it, by the rule
-	 * [hasUsableSigningCertificateRevocation] describes.
+	 * Whether [revocation] counts for [certificate], by the rule [hasUsableSigningCertificateRevocation]
+	 * describes.
 	 */
-	private fun hasUsableRevocation(certificate: CertificateWrapper): Boolean {
+	private fun isUsable(revocation: RevocationWrapper, certificate: CertificateWrapper): Boolean {
 		val notAfter = certificate.notAfter ?: return false
-		return certificate.certificateRevocationData.orEmpty().any { revocation ->
-			val certHashProves = revocation.isCertHashExtensionPresent && revocation.isCertHashExtensionMatch
-			certHashProves || !notAfter.before(vouchedForSince(revocation))
-		}
+		val certHashProves = revocation.isCertHashExtensionPresent && revocation.isCertHashExtensionMatch
+		return certHashProves || !notAfter.before(vouchedForSince(revocation))
 	}
 
 	/**
@@ -525,18 +532,26 @@ class DssArchivingRepository(
 	}
 
 	/**
-	 * Assess a B-LT document: revocation data is embedded, but nothing proves when it existed.
-	 *
-	 * Both outcomes are due now, and they differ in what has to happen. When the embedded revocation
-	 * data predates the earliest timestamp that proves the signature existed it covers nothing, so it
-	 * has to be refreshed before anything is sealed over it ([RenewalReason.LT_REFRESH_NEEDED]);
-	 * sealing first would freeze the gap. Otherwise the data is sound and only needs anchoring
-	 * ([RenewalReason.LT_NOT_SEALED]) before the earlier of its own `nextUpdate` and its issuer's
-	 * expiry, after which it can no longer be validated on its own.
+	 * The earliest time at which a timestamp proves that [signature] existed, or `null` when none does.
 	 *
 	 * That proof is a signature timestamp when the signature was made at B-T or higher, and a
 	 * document timestamp covering it when the signature was extended there from B-B, since DSS
 	 * cannot add a signature timestamp to an existing signature; both count.
+	 */
+	private fun bestSignatureTime(signature: SignatureWrapper): Instant? =
+		(signature.signatureTimestamps + signature.documentTimestamps)
+			.mapNotNull { it.productionTime?.toKotlinInstant() }
+			.minOrNull()
+
+	/**
+	 * Assess a B-LT document: revocation data is embedded, but nothing proves when it existed.
+	 *
+	 * Both outcomes are due now, and they differ in what has to happen. When the embedded revocation
+	 * data predates the earliest timestamp that proves the signature existed ([bestSignatureTime]) it
+	 * covers nothing, so it has to be refreshed before anything is sealed over it
+	 * ([RenewalReason.LT_REFRESH_NEEDED]); sealing first would freeze the gap. Otherwise the data is
+	 * sound and only needs anchoring ([RenewalReason.LT_NOT_SEALED]) before the earlier of its own
+	 * `nextUpdate` and its issuer's expiry, after which it can no longer be validated on its own.
 	 *
 	 * A signing certificate with no revocation data embedded for it needs none, as
 	 * [hasUsableSigningCertificateRevocation] has established before this is called, so it has nothing
@@ -549,9 +564,7 @@ class DssArchivingRepository(
 		renewalCheckCache.remove(filePath)
 		val stale = signatures.any { signature ->
 			val revocations = signature.signingCertificate?.certificateRevocationData.orEmpty()
-			val bestSignatureTime = (signature.signatureTimestamps + signature.documentTimestamps)
-				.mapNotNull { it.productionTime?.toKotlinInstant() }
-				.minOrNull()
+			val bestSignatureTime = bestSignatureTime(signature)
 			val newest = revocations.mapNotNull { it.thisUpdate?.toKotlinInstant() }.maxOrNull()
 			bestSignatureTime != null && revocations.isNotEmpty() && (newest == null || newest < bestSignatureTime)
 		}
@@ -930,16 +943,92 @@ class DssArchivingRepository(
 		finished.usedCertificates.filter { hasUsableRevocation(it) }.mapTo(mutableSetOf()) { it.id }
 
 	/**
-	 * [diagnosticDataOf] the document an extension produced, or `null` when it cannot be parsed. Then
-	 * nothing DSS said is taken back and no finding is added, and the level read-back has already
-	 * reported such a document as one of an unknown level.
+	 * The DSS identifiers of the certificates in the [finished] document whose revocation data is older than
+	 * something it has to cover, so that an extension to [targetLevel] had to look for newer data.
+	 *
+	 * Every use of a certificate has to be covered by data issued after it: each signature whose chain holds
+	 * the certificate, from its [bestSignatureTime] on, and each timestamp whose chain holds it, from its
+	 * production time on. A certificate used by neither, such as an OCSP responder's, has to be covered from
+	 * the earliest timestamp that covers the certificate itself on. A time that is not known, or that no
+	 * timestamp gives, is never covered. Data covers nothing when it is not usable (see [isUsable]) or only
+	 * suspends the certificate, since a suspension can be lifted.
+	 *
+	 * DSS goes by these times too when it decides whether to download again, but not by them alone. It
+	 * leaves out a timestamp it does not accept as proof, such as one whose authority is not trusted; a
+	 * document with one falls short of B-LT anyway, which is reported. And it also downloads again when a
+	 * list is past its `nextUpdate` and nothing proves that the document held it before; when that fails,
+	 * nothing is lost by it. Its alert about old data is no help: it compares the data of every signer with
+	 * the earliest timestamp in the whole document, and so says nothing of a list issued between the
+	 * timestamps of two signatures.
+	 *
+	 * The archive timestamp that an extension to B-LTA adds last does not count. Nothing was to be downloaded
+	 * for it, as no issuer can have published anything newer yet. It is the one timestamp in the document
+	 * that no other covers (see [relevantTimestamps]).
+	 */
+	private fun certificatesWithStaleRevocation(finished: DiagnosticData, targetLevel: SignatureLevel): Set<String> {
+		val addedLast = if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) {
+			relevantTimestamps(finished.timestampList.orEmpty()).map { it.id }
+		} else {
+			emptyList()
+		}
+		val timestamps = finished.timestampList.orEmpty().filter { it.id !in addedLast }
+		val uses = finished.signatures.map { it.certificateChain to bestSignatureTime(it) } +
+			timestamps.map { it.certificateChain to it.productionTime?.toKotlinInstant() }
+		return finished.usedCertificates.filterNot { certificate ->
+			val times = uses.filter { (chain) -> chain.any { it.id == certificate.id } }.map { (_, time) -> time }
+				.ifEmpty { listOf(earliestProofOf(certificate, timestamps)) }
+			certificate.certificateRevocationData.orEmpty()
+				.filter { it.reason != RevocationReason.CERTIFICATE_HOLD && isUsable(it, certificate) }
+				.mapNotNull { it.thisUpdate?.toKotlinInstant() }
+				.any { issued -> times.all { it != null && issued > it } }
+		}.mapTo(mutableSetOf()) { it.id }
+	}
+
+	/** The earliest time at which one of [timestamps] covers [certificate], or `null` when none does. */
+	private fun earliestProofOf(certificate: CertificateWrapper, timestamps: List<TimestampWrapper>): Instant? =
+		timestamps
+			.filter { timestamp -> timestamp.timestampedCertificates.any { it.id == certificate.id } }
+			.mapNotNull { it.productionTime?.toKotlinInstant() }
+			.minOrNull()
+
+	/**
+	 * Those of [certificates], given by their DSS identifiers, for which an extension obtained revocation
+	 * data: the [finished] document holds some for the certificate that the [input] it was made from held for
+	 * none. It is empty when either document cannot be judged.
+	 *
+	 * What the finished document holds for the certificate itself counts, as the run can have obtained data
+	 * for another one only. What the input held counts whichever certificate it was related to: a list in it
+	 * also covers a certificate the extension added, such as that of another timestamp server of the same
+	 * issuer, without anything having been fetched.
+	 *
+	 * The input is judged under the trust anchors of [verifier], as the finished document is.
+	 */
+	private fun certificatesWithNewRevocation(
+		certificates: Set<String>,
+		finished: DiagnosticData?,
+		input: ByteArray,
+		verifier: CertificateVerifier,
+	): Set<String> {
+		val before = finished?.let { diagnosticDataOrNull(input, verifier) } ?: return emptySet()
+		val heldBefore = before.allRevocationData.mapTo(mutableSetOf()) { it.id }
+		return finished.usedCertificates
+			.filter { certificate -> certificate.id in certificates }
+			.filter { certificate -> certificate.certificateRevocationData.orEmpty().any { it.id !in heldBefore } }
+			.mapTo(mutableSetOf()) { it.id }
+	}
+
+	/**
+	 * [diagnosticDataOf] a document an extension produced or was given, or `null` when it cannot be
+	 * parsed. Without the produced one, nothing DSS said is taken back and no finding is added, and the
+	 * level read-back has already reported it as one of an unknown level. [verifier] is the operation's; it
+	 * is reduced to an offline copy, so nothing is fetched.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private fun diagnosticDataOrNull(pdfBytes: ByteArray, verifier: CertificateVerifier): DiagnosticData? =
 		try {
-			diagnosticDataOf(pdfBytes, verifier)
+			diagnosticDataOf(pdfBytes, CertificateVerifierBuilder(verifier).buildOfflineAndSilentCopy())
 		} catch (e: Exception) {
-			logger.warn(e) { "Could not judge the revocation data in the produced document" }
+			logger.warn(e) { "Could not judge the revocation data in a document that was extended" }
 			null
 		}
 

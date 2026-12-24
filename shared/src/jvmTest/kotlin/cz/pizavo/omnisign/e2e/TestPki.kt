@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.e2e
 import org.bouncycastle.asn1.ASN1GeneralizedTime
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.AccessDescription
+import org.bouncycastle.asn1.x509.AuthorityInformationAccess
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLDistPoint
 import org.bouncycastle.asn1.x509.CRLReason
@@ -97,7 +99,10 @@ class TestPki(
 	 * @param crlDistributionPoint The address the certificate names as its CRL distribution point, or
 	 *   null for a certificate that names none — the shape DSS rejects as a timestamp or revocation
 	 *   signer.
+	 * @param ocspResponder The address the certificate names as its issuer's OCSP responder, or null for a
+	 *   certificate that names none.
 	 * @param password Password protecting the returned PKCS#12.
+	 * @param ocspSigning When true the certificate may also sign OCSP responses in its issuer's place.
 	 * @param certificateAuthority When true the certificate is an intermediate CA's instead, allowed
 	 *   to sign certificates and CRLs, so that a [TestPki] made of it and its key issues under it.
 	 * @param keySize Size of the certificate's RSA key in bits.
@@ -108,7 +113,9 @@ class TestPki(
 		notAfter: Date,
 		timeStamping: Boolean = false,
 		crlDistributionPoint: String? = CRL_DISTRIBUTION_POINT,
+		ocspResponder: String? = null,
 		password: String = "test1234",
+		ocspSigning: Boolean = false,
 		certificateAuthority: Boolean = false,
 		keySize: Int = RSA_KEY_SIZE,
 	): Leaf {
@@ -138,12 +145,23 @@ class TestPki(
 					KeyUsage(KeyUsage.digitalSignature or KeyUsage.nonRepudiation),
 				)
 			}
+			if (ocspSigning) {
+				addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(KeyPurposeId.id_kp_OCSPSigning))
+			}
 			crlDistributionPoint?.let {
 				val fullName = GeneralNames(GeneralName(GeneralName.uniformResourceIdentifier, it))
 				addExtension(
 					Extension.cRLDistributionPoints,
 					false,
 					CRLDistPoint(arrayOf(DistributionPoint(DistributionPointName(fullName), null, null))),
+				)
+			}
+			ocspResponder?.let {
+				val address = GeneralName(GeneralName.uniformResourceIdentifier, it)
+				addExtension(
+					Extension.authorityInfoAccess,
+					false,
+					AuthorityInformationAccess(AccessDescription.id_ad_ocsp, address),
 				)
 			}
 		}
@@ -193,14 +211,15 @@ class TestPki(
 	}
 
 	/**
-	 * Build a successful OCSP response, signed by the CA itself as the responder, that states
-	 * [status] for [certificate].
+	 * Build a successful OCSP response, signed by the CA itself unless it has a [responder] for that, that
+	 * states [status] for [certificate].
 	 *
 	 * @param certificate A certificate the CA issued.
 	 * @param status The status the response states: [CertificateStatus.GOOD], a [RevokedStatus] or
 	 *   an [UnknownStatus].
 	 * @param thisUpdate When the response claims its status was known to be correct.
 	 * @param nextUpdate When newer status information will be available.
+	 * @param responder A certificate the CA issued to sign responses in its place, and its key.
 	 * @return The DER encoding of the response, as an OCSP responder would send it.
 	 */
 	fun buildOcspResponse(
@@ -208,12 +227,15 @@ class TestPki(
 		status: CertificateStatus?,
 		thisUpdate: Date,
 		nextUpdate: Date,
+		responder: Leaf? = null,
 	): ByteArray {
 		val caHolder = JcaX509CertificateHolder(caCert)
+		val signerHolder = responder?.let { JcaX509CertificateHolder(it.certificate) } ?: caHolder
+		val signer = JcaContentSignerBuilder(SIGNATURE_ALGORITHM).setProvider(BC).build(responder?.privateKey ?: caKey)
 		val digestCalculator = JcaDigestCalculatorProviderBuilder().setProvider(BC).build().get(CertificateID.HASH_SHA1)
-		val basic = BasicOCSPRespBuilder(RespID(caHolder.subject))
+		val basic = BasicOCSPRespBuilder(RespID(signerHolder.subject))
 			.addResponse(CertificateID(digestCalculator, caHolder, certificate.serialNumber), status, thisUpdate, nextUpdate)
-			.build(JcaContentSignerBuilder(SIGNATURE_ALGORITHM).setProvider(BC).build(caKey), arrayOf(caHolder), thisUpdate)
+			.build(signer, arrayOf(signerHolder), thisUpdate)
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, basic).encoded
 	}
 

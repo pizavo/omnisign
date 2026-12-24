@@ -35,6 +35,8 @@ import io.mockk.every
 import io.mockk.mockk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.bouncycastle.asn1.x509.CRLReason
+import org.bouncycastle.cert.ocsp.CertificateStatus
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.InetSocketAddress
@@ -42,7 +44,12 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
@@ -74,15 +81,20 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	/** An authority of signers beside [signerCa], none of whose certificates a CRL served here covers. */
 	val unpublishedAuthority: TestPki.Leaf = authority("OmniSign Test CA Without A CRL")
 
+	/** The authority that issues the certificate of [tsa], whose CRL is published at [TIMESTAMP_CRL]. */
+	val timestampAuthority: TestPki.Leaf = timestamps
+
 	/** The certificate that issues the certificate of [tsa]. */
 	val timestampCa: X509Certificate = timestamps.certificate
 
-	private val published = mapOf(
-		SIGNER_CRL to TestPki(signers.certificate, signers.privateKey).crl(),
-		TIMESTAMP_CRL to TestPki(timestamps.certificate, timestamps.privateKey).crl(),
-	)
+	private val published = ConcurrentHashMap<String, ByteArray>()
 
-	/** Publishes the CRLs of both authorities, and answers any other address, such as [MISSING_CRL], with 404. */
+	init {
+		publish(SIGNER_CRL, signers)
+		publish(TIMESTAMP_CRL, timestamps)
+	}
+
+	/** Serves what is in [published], and answers any other address, such as [MISSING_CRL], with 404. */
 	private val crlServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/") { exchange ->
 			val crl = published[exchange.requestURI.path]
@@ -93,14 +105,14 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		start()
 	}
 
-	/** The timestamp server, whose certificate [timestampCa] issued and whose CRL can be fetched. */
-	val tsa: LocalTestTsa = LocalTestTsa.start(
-		TestPki(timestamps.certificate, timestamps.privateKey).issueLeaf(
-			"OmniSign Test Timestamp Server", daysFromNow(-3), daysFromNow(365),
-			timeStamping = true, crlDistributionPoint = crlAddress(TIMESTAMP_CRL),
-		).p12,
-		PASSWORD,
+	/** The certificate and key of [tsa]: [timestampCa] issued it, and its CRL can be fetched at [TIMESTAMP_CRL]. */
+	val timestampServer: TestPki.Leaf = TestPki(timestamps.certificate, timestamps.privateKey).issueLeaf(
+		"OmniSign Test Timestamp Server", daysFromNow(-3), daysFromNow(365),
+		timeStamping = true, crlDistributionPoint = crlAddress(TIMESTAMP_CRL),
 	)
+
+	/** The timestamp server, which signs with [timestampServer]. */
+	val tsa: LocalTestTsa = LocalTestTsa.start(timestampServer.p12, PASSWORD)
 
 	/** The factory OmniSign builds its verifiers with, its trusted lists left unloaded. */
 	val factory = DssServiceFactory(mockk<CredentialStore>(relaxed = true))
@@ -115,8 +127,45 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 	}
 
 	/**
+	 * Publish at [path], in place of what is there, a CRL of [authority] that was produced [age] ago and names
+	 * a time [validFor] after that for the next one. It lists no certificate but that of [suspended], if there
+	 * is one, as on hold since then.
+	 */
+	fun publish(
+		path: String,
+		authority: TestPki.Leaf,
+		age: Duration = 1.hours,
+		validFor: Duration = 31.days,
+		suspended: TestPki.Leaf? = null,
+	) {
+		val producedAt = Clock.System.now() - age
+		val thisUpdate = Date(producedAt.toEpochMilliseconds())
+		published[path] = TestPki(authority.certificate, authority.privateKey).buildCrl(
+			thisUpdate, Date((producedAt + validFor).toEpochMilliseconds()),
+			revoked = listOfNotNull(suspended).associate { it.certificate.serialNumber to thisUpdate },
+			reason = CRLReason.certificateHold,
+		).encoded
+	}
+
+	/**
+	 * Answer, at the OCSP address [path], that the certificate of [leaf] is good as of now, in a response that
+	 * [responder] signs for the [authority] that issued both.
+	 */
+	fun answerOcsp(path: String, leaf: TestPki.Leaf, authority: TestPki.Leaf, responder: TestPki.Leaf) {
+		published[path] = TestPki(authority.certificate, authority.privateKey)
+			.buildOcspResponse(leaf.certificate, CertificateStatus.GOOD, Date(), daysFromNow(5), responder)
+	}
+
+	/** Publish nothing at [path] any more, so that whoever asks for what was there gets a 404. */
+	fun withdraw(path: String) {
+		published.remove(path)
+	}
+
+	/**
 	 * A signer named [commonName] with an RSA key of [keySize] bits, issued by [authority], whose certificate
 	 * names the CRL at [crl] and is valid for [validForDays] days from now, or has expired when that is negative.
+	 * With [ocsp] it also names an OCSP responder at that path, which answers with 404 until [answerOcsp] gives
+	 * it an answer. With [ocspSigning] it may sign such answers itself.
 	 */
 	fun signer(
 		commonName: String,
@@ -124,10 +173,13 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		authority: TestPki.Leaf = signers,
 		keySize: Int = 4096,
 		validForDays: Int = 365,
+		ocsp: String? = null,
+		ocspSigning: Boolean = false,
 	): TestPki.Leaf =
 		TestPki(authority.certificate, authority.privateKey).issueLeaf(
 			commonName, daysFromNow(-3), daysFromNow(validForDays),
 			crlDistributionPoint = crlAddress(crl), keySize = keySize,
+			ocspResponder = ocsp?.let(::crlAddress), ocspSigning = ocspSigning,
 		)
 
 	/** The directory of a new trust store, which trusts [authorities] for every profile. */
@@ -252,12 +304,9 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		)
 	}
 
-	/** An authority named [commonName], issued by the committed end-to-end CA. */
-	private fun authority(commonName: String): TestPki.Leaf =
+	/** An authority named [commonName], issued by the committed end-to-end CA, whose CRL is not published. */
+	fun authority(commonName: String): TestPki.Leaf =
 		root.issueLeaf(commonName, daysFromNow(-3), daysFromNow(365), certificateAuthority = true)
-
-	/** An encoded CRL of this authority that lists no certificate, produced an hour ago. */
-	private fun TestPki.crl(): ByteArray = buildCrl(Date(now - 3_600_000L), daysFromNow(30)).encoded
 
 	/** The address [crlServer] answers for [path]. */
 	private fun crlAddress(path: String): String = "http://127.0.0.1:${crlServer.address.port}$path"
@@ -267,12 +316,17 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 
 	companion object {
 		private const val PASSWORD = "test1234"
-		private const val TIMESTAMP_CRL = "/timestamps.crl"
+
+		/** The path at which the CRL of the timestamp server's authority is published. */
+		const val TIMESTAMP_CRL = "/timestamps.crl"
 
 		/** The path at which the CRL of the signers' authority is published. */
 		const val SIGNER_CRL = "/signers.crl"
 
 		/** The path of a CRL that cannot be fetched: the server answers it with 404. */
 		const val MISSING_CRL = "/missing.crl"
+
+		/** The path of an OCSP responder that never answers with anything but 404. */
+		const val MISSING_OCSP = "/missing.ocsp"
 	}
 }

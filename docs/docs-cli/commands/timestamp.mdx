@@ -66,8 +66,10 @@ missing data, ask for the level the error names, such as `--level PADES_BASELINE
 at that level before gains nothing by it.
 
 `timestamp` ends the same way when the level reads as reached but revocation data for one of the
-certificates is still missing. The error is then `Failed to obtain revocation information`, and the
-lines below it say for which certificates.
+certificates is still missing, or is older than the signature or timestamp it has to cover and newer
+data could not be downloaded. The error is then `Failed to obtain revocation information`, and the
+lines below it say for how many certificates. Extend the document again once the issuer's server
+answers.
 
 ## JSON output
 

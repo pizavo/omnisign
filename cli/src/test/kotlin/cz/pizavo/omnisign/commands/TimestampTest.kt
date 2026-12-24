@@ -297,7 +297,7 @@ class TimestampTest : FunSpec({
 		text.stderr.trimEnd() shouldBe listOf(
 			"❌ Extension incomplete: Failed to obtain revocation information",
 			"  • ${notFound.english()}",
-			"Nothing was written; the document did not reach the requested level.",
+			"Nothing was written; the document is not complete for the requested level.",
 		).joinToString("\n")
 		json.statusCode shouldBe 1
 		Json.parseToJsonElement(json.stdout) shouldBe buildJsonObject {
@@ -341,7 +341,7 @@ class TimestampTest : FunSpec({
 			text.stderr.trimEnd() shouldBe listOf(
 				"❌ Extension incomplete: ${shortfall.english()}",
 				"  • ${other.english()}",
-				"Nothing was written; the document did not reach the requested level.",
+				"Nothing was written; the document is not complete for the requested level.",
 			).joinToString("\n")
 			text.stdout.shouldBeEmpty()
 			json.statusCode shouldBe 1

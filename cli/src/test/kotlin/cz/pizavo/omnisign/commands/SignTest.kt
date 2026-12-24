@@ -871,7 +871,7 @@ class SignTest : FunSpec({
 		result.stderr.trimEnd() shouldBe listOf(
 			"❌ Signature incomplete: ${revocationMissing.english()}",
 			"  • ${revocationNotFound.english()}",
-			"Nothing was written; the document did not reach the requested level.",
+			"Nothing was written; the document is not complete for the requested level.",
 		).joinToString("\n")
 		result.stderr shouldContain "or settle for PADES_BASELINE_T."
 		output.exists() shouldBe false

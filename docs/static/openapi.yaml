@@ -1623,7 +1623,8 @@ components:
           description: >
             Whether revocation data the requested level needs could not be embedded, or the document is
             below that level for any other reason, so that a client should ask its user before keeping
-            the document.
+            the document. It is also `true` when the data for a certificate is older than the signature
+            or timestamp it has to cover and newer data could not be downloaded.
         revocationNotRefreshed:
           type: boolean
           description: >

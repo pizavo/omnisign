@@ -19,7 +19,8 @@ import kotlinx.serialization.Serializable
  *   backs tooltips or "show affected entity" affordances. When the document is below the level asked for,
  *   or what it reached could not be read back, the first says so, and why.
  * @property revocationDataMissing Whether the extension could not embed the revocation data the requested
- *   level needs ([cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationDataMissing]), or the
+ *   level needs, or refresh what is older than the signature or timestamp it has to cover
+ *   ([cz.pizavo.omnisign.domain.model.result.ArchivingResult.revocationDataMissing]), or the
  *   document falls short of that level for any reason
  *   ([cz.pizavo.omnisign.domain.model.result.ArchivingResult.fallsShortOf]), so a client can warn — or
  *   refuse to store the result — without parsing warning strings. Older web apps know of a shortfall by

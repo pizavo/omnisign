@@ -31,12 +31,15 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  * @property rawWarnings Original, unsanitized warning strings from DSS for verbose / JSON output.
  * @property revocationDataMissing Whether the extension could not embed the revocation data the
  *   requested level needs. The level can read as reached all the same, as when the only data for a
- *   certificate was issued after that certificate expired. The bytes are still returned — they carry
- *   whatever the extension did achieve — but a caller must not present them as the requested level: the
- *   desktop asks before saving them and the renewal scheduler refuses to overwrite the original with them.
+ *   certificate was issued after that certificate expired, or when it is older than the signature or
+ *   timestamp it has to cover and a download that was to refresh it failed. The bytes are still returned —
+ *   they carry whatever the extension did achieve — but a caller must not present them as the requested
+ *   level: the desktop asks before saving them and the renewal scheduler refuses to overwrite the original
+ *   with them.
  * @property revocationNotRefreshed Whether the extension embedded revocation data that still does not
  *   postdate the signature it has to cover — meaning the issuer had published nothing newer, so the
- *   operation obtained nothing the document did not already have. Distinct from
+ *   operation obtained nothing the document did not already have. With [revocationDataMissing] set too, it
+ *   does not mean that, as the newer data may only have failed to download. Distinct from
  *   [revocationDataMissing]: the output is sound and keeps its level, and only the *point* of this
  *   particular run came to nothing. A caller offering to save it should say so first, because
  *   repeating the operation now will achieve just as little; [annotatedWarnings] carries the time

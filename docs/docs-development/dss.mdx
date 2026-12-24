@@ -122,12 +122,32 @@ finished document holds revocation data that passes the acceptance rule, and wha
 data for those is left out; it stays in the raw warnings. At B-T, which needs no revocation data, that
 category is left out altogether.
 
-Both shapes end in `ArchivingResult.revocationDataMissing` (only for targets ≥ B-LT, since B-T needs
-no revocation data); the desktop asks before saving such a document, the CLI refuses to write it, and
-the renewal scheduler leaves the original file untouched when the step was meant to embed revocation
-data: bringing a document up to B-LT, or refreshing a B-LT document's data. It keeps a seal or a
-re-timestamp that could not collect fresh revocation data, since the new archive timestamp still
-carries the document's proof forward.
+A download that failed is the exception, as it can matter to such a certificate too. DSS downloads
+again when the data a document holds is older than something the certificate was used for, and when that
+refresh fails, the document is left with the old data. So `Unable to retrieve CRL …` and `Unable to
+retrieve OCSP response …` are left out for a certificate only in one of two cases:
+
+- The finished document holds data for it that passes the acceptance rule and was issued after
+  everything it was used for: each signature whose chain holds it, counted from the earliest timestamp
+  that covers the signature, and each timestamp whose chain holds it. A certificate used by neither,
+  such as an OCSP responder's, counts from the earliest timestamp that covers the certificate itself.
+  The archive timestamp that an extension to B-LTA adds last does not count, as nothing was to be
+  downloaded for it. Data that only suspends the certificate covers nothing.
+- The run did obtain data for it, from its other address or through another certificate of the same
+  issuer: the finished document holds some for it that the input did not hold.
+
+The repository judges both itself. DSS's alert about old data compares the data of every signer with
+the earliest timestamp in the whole document, so it says nothing of a list issued between the
+timestamps of two signatures. For the second case the repository judges the input offline, as it judges
+the finished document, but only when a certificate needs it, and an input that cannot be judged leaves
+the failure reported.
+
+Both shapes, and a refresh that failed, end in `ArchivingResult.revocationDataMissing` (only for
+targets ≥ B-LT, since B-T needs no revocation data); the desktop asks before saving such a document,
+the CLI refuses to write it, and the renewal scheduler leaves the original file untouched when the step
+was meant to embed revocation data: bringing a document up to B-LT, or refreshing a B-LT document's
+data. It keeps a seal or a re-timestamp that could not collect fresh revocation data, since the new
+archive timestamp still carries the document's proof forward.
 
 `ArchivingResult.newSignatureLevel` is the level the output **actually reached**, not the one that
 was requested: `DssArchivingRepository` reads it back out of the produced bytes with DSS's own

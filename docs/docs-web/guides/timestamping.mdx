@@ -68,6 +68,12 @@ a **Revocation data unavailable** screen, letting you abort or continue anyway. 
 already at B-T has nothing to fall back to, as continuing at B-T would add only another timestamp: the
 dialog says that the revocation data could not be obtained, and the document is left as it was.
 
+The same screen asks before an extended document is saved that has the level you asked for but lacks
+revocation data for one of its certificates, or whose data for one is older than the signature or
+timestamp it has to cover because the server could not download newer data. **Continue anyway** then
+keeps that document as it is. To get the data, choose **Abort** and extend the document again once the
+issuer's server answers.
+
 If **Refresh revocation data** finds that the issuer has published nothing newer than the signature,
 the dialog says so before the document is saved, as refreshing again before the time the warning names
 achieves just as little. An extension that adds a timestamp or the document's first revocation data
