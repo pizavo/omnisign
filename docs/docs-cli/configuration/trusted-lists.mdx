@@ -46,7 +46,9 @@ another directory, in the desktop app or in a scheduled renewal.
 `--source` takes an `https://` or `http://` URL, a `file:` URL, such as one `config tl list`
 shows, or a file path. The scheme may be written in any case and is stored in lower case. A `file:`
 URL, with one slash or three, and a path are stored as the `file:` URL of the file, and `add`
-refuses them when no readable file is there. It refuses a URL that names no host, and any other
+refuses them when no readable file is there. A file in a folder that OneDrive or another cloud store
+synchronises is taken too when its data is only in the cloud, and Windows downloads it when the list
+is loaded. `add` refuses a URL that names no host, and any other
 scheme, such as a mistyped `htps:`, rather than read it as a file name; DSS also downloads `ftp:` and
 `ldap:` URLs, which `add` takes too. A refused source is named on stderr with status 1, and nothing
 is registered.

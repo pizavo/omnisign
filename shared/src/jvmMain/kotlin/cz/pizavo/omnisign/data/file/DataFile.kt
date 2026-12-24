@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.file
 import java.io.IOException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
+import kotlin.io.path.isReadable
 import kotlin.io.path.readAttributes
 
 /**
@@ -26,6 +27,14 @@ internal fun Path.isDataFile(): Boolean = try {
 } catch (_: IOException) {
 	false
 }
+
+/**
+ * Whether there is a file at this path, or at the end of the links it names, that holds data ([isDataFile]) and that
+ * this user may read, as [isReadable] tells: what a file the user names for its contents has to be. A placeholder of
+ * cloud storage is one, which Java's `isRegularFile` would refuse.
+ */
+fun Path.isReadableDataFile(isReadable: (Path) -> Boolean = Path::isReadable): Boolean =
+	isDataFile() && isReadable(this)
 
 /**
  * Whether there is a file at this path, or at the end of the links it names, that holds no data because it is a

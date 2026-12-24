@@ -5,6 +5,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.file.isReadableDataFile
+import cz.pizavo.omnisign.data.file.withSocketFile
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -83,6 +85,8 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission
@@ -99,6 +103,7 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
 import java.math.BigInteger
+import java.nio.file.Path
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
@@ -128,7 +133,7 @@ import kotlin.io.path.writeText
  *
  * A custom policy file is the policy a document is validated under, and a custom policy without a
  * usable file fails validation with [ValidationError.InvalidPolicy] instead of falling back to the
- * default policy.
+ * default policy. A placeholder of cloud storage is usable, and no special file is.
  *
  * Signed and timestamped documents are validated against the anchors a [FileTrustStore] holds, as the
  * apps validate them, with the test CA's revocation list at hand: a signature or timestamp the store
@@ -559,6 +564,31 @@ class DssValidationRepositoryTest : FunSpec({
 			LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_UNREADABLE, tmpDir.path)
 		policyErrorOf(null, customPolicyPath = impossible).text shouldBe
 			LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_UNREADABLE, impossible)
+	}
+
+	test("a special file named as the policy file fails validation, naming the path") {
+		withSocketFile("policy.xml") { socket ->
+			val unreadable = LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_UNREADABLE, socket.toString())
+
+			policyErrorOf(policyConfig(ValidationPolicyType.CUSTOM_FILE, socket.toString())).text shouldBe unreadable
+			policyErrorOf(null, customPolicyPath = socket.toString()).text shouldBe unreadable
+		}
+	}
+
+	test("a policy file Java counts as no regular file, such as a cloud placeholder, is opened all the same") {
+		withSocketFile("policy.xml") { placeholder ->
+			mockkStatic(Path::isReadableDataFile)
+			every { placeholder.isReadableDataFile(any()) } returns true
+
+			val error = try {
+				policyErrorOf(policyConfig(ValidationPolicyType.CUSTOM_FILE, placeholder.toString()))
+			} finally {
+				unmockkStatic(Path::isReadableDataFile)
+			}
+
+			error.text shouldBe LocalizableText.of(MessageKey.VALIDATION_POLICY_FILE_INVALID, placeholder.toString())
+			error.details.shouldNotBeNull() shouldContain "$placeholder ("
+		}
 	}
 
 	test("a policy file this user may not read fails validation, naming the path, though it holds a policy").config(

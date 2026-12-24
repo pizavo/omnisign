@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
 import cz.pizavo.omnisign.cli.toStoredPath
+import cz.pizavo.omnisign.data.file.isReadableDataFile
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import kotlinx.coroutines.runBlocking
@@ -23,8 +24,6 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Path
 import kotlin.io.path.Path
-import kotlin.io.path.isReadable
-import kotlin.io.path.isRegularFile
 import kotlin.io.path.toPath
 
 /** A URL scheme at the start of a source, two characters or more, so that a drive letter is none. */
@@ -117,7 +116,7 @@ class TrustedListAdder : CliktCommand(name = "add"), KoinComponent {
  */
 internal fun trustedListSource(
 	typed: String,
-	isReadableFile: (Path) -> Boolean = { it.isRegularFile() && it.isReadable() },
+	isReadableFile: (Path) -> Boolean = { it.isReadableDataFile() },
 ): Either<String, String> {
 	val source = typed.trim()
 	val scheme = URL_SCHEME.find(source)?.groupValues?.get(1)?.lowercase()
@@ -154,7 +153,7 @@ private fun driveLetterHostRefusal(typed: String, url: String): String? {
 /**
  * The `file:` URL of the absolute, normalized path [path] gives for the source [typed], or why that
  * names no file: [path] throws on a malformed URL or path, or [isReadableFile] finds no readable
- * regular file there.
+ * file there.
  */
 private fun localFileUri(typed: String, isReadableFile: (Path) -> Boolean, path: () -> Path): Either<String, String> {
 	val file = try {

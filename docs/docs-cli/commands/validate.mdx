@@ -30,7 +30,9 @@ by the default ETSI policy: when the custom policy is selected, with `-p` or wit
 set, does not exist, cannot be read or holds no validation policy, the command fails with a
 validation error that names the file and validates nothing. The configuration and its profiles
 name the file with `--validation-policy-file` — see
-[Custom validation policy](../configuration/overview#custom-validation-policy).
+[Custom validation policy](../configuration/overview#custom-validation-policy). The file may lie in
+a folder that OneDrive or another cloud store synchronises: when its data is only in the cloud,
+Windows downloads it as the policy is read.
 
 ## Examples
 

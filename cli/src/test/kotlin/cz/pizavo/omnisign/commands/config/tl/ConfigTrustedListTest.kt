@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
+import cz.pizavo.omnisign.data.file.isReadableDataFile
 import cz.pizavo.omnisign.cli.withRelativeFile
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -21,8 +22,11 @@ import io.kotest.matchers.string.shouldNotContain
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import io.mockk.slot
+import io.mockk.unmockkStatic
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -34,8 +38,13 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.koin.dsl.module
 import java.io.File
+import java.net.StandardProtocolFamily
+import java.net.UnixDomainSocketAddress
+import java.nio.channels.ServerSocketChannel
 import java.nio.file.Path
 import kotlin.io.path.Path
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteIfExists
 
 /**
  * Behavioral tests for how `config tl add`, `list` and `remove` report a failure, and for the
@@ -52,7 +61,8 @@ import kotlin.io.path.Path
  * The source is stored in a form DSS reads: a URL with its scheme in lower case, and a `file:` URL
  * or a path as the `file:` URL of the file. A source `add` cannot read, a scheme DSS does not fetch
  * over, a URL without a host or a local file that is not there, is refused before anything is
- * registered, rather than registered as a file name that fails only when the list is next used.
+ * registered, rather than registered as a file name that fails only when the list is next used. A file
+ * that cloud storage keeps as a placeholder is taken, and a special file is not.
  * A `file:` URL whose host is a drive letter is refused before any file is looked up, since Windows
  * would look for a computer of that name on the network; these specs check it through the lookup
  * `trustedListSource` takes, never through a real one, as they check that a `file:` URL naming a
@@ -311,6 +321,48 @@ class ConfigTrustedListTest : FunSpec({
 		refusal(absent.path) shouldContain "No readable file is at ${absent.toPath()}"
 		refusal(absent.toURI().toString()) shouldContain "No readable file is at ${absent.toPath()}"
 		refusal(folder.path) shouldContain "No readable file is at ${folder.toPath()}"
+	}
+
+	/**
+	 * Run [block] on the file of a Unix domain socket, which holds no data, and which Java counts as no regular file on
+	 * any system, as it counts a placeholder of cloud storage on Windows.
+	 */
+	fun withSocketFile(block: (Path) -> Unit) {
+		val folder = createTempDirectory("os").toRealPath()
+		val file = folder.resolve("tl.xml")
+		try {
+			ServerSocketChannel.open(StandardProtocolFamily.UNIX).use { server ->
+				server.bind(UnixDomainSocketAddress.of(file))
+				block(file)
+			}
+		} finally {
+			file.deleteIfExists()
+			folder.deleteIfExists()
+		}
+	}
+
+	/** Run [block] on a file that Java counts as no regular file but [isReadableDataFile] takes, as a placeholder is. */
+	fun withPlaceholder(block: (Path) -> Unit) = withSocketFile { file ->
+		mockkStatic(Path::isReadableDataFile)
+		every { file.isReadableDataFile(any()) } returns true
+		try {
+			block(file)
+		} finally {
+			unmockkStatic(Path::isReadableDataFile)
+		}
+	}
+
+	test("add takes a file that cloud storage keeps as a placeholder, by its path and by its file: URL") {
+		withPlaceholder { file ->
+			val expected = file.toUri().toString()
+
+			registeredSource(file.toString()) shouldBe expected
+			registeredSource(expected) shouldBe expected
+		}
+	}
+
+	test("add refuses a special file") {
+		withSocketFile { socket -> refusal(socket.toString()) shouldContain "No readable file is at $socket" }
 	}
 
 	test("add refuses a URL that names no host") {

@@ -211,7 +211,8 @@ requests without one, which a proxy that asks for one refuses.
   file. When **Custom policy file** is selected, enter the file path to the XML policy document.
   Validation then always uses that file: while the path is empty, or the file is missing, unreadable
   or not a validation policy, validation fails with an error that says so instead of falling back to
-  the default policy.
+  the default policy. The file may lie in a folder that OneDrive or another cloud store synchronises:
+  when its data is only in the cloud, Windows downloads it as the policy is read.
 - **Revocation checking** — enable or disable CRL/OCSP checking during validation. Signing uses it
   too: while it is on, signing refuses a certificate that has been revoked (see
   [Signing → Sign](signing.mdx#5-sign)).
@@ -319,7 +320,9 @@ Register external ETSI TS 119612 Trusted List XML sources. Each entry may be an 
 absolute path of a local file, which is stored as its `file:` URI. A local file is read again at
 every refresh, automatic or **Refresh now**, however young its cached copy, which stands in only
 when the file cannot be read or is no trusted list. **Add** refuses a source that cannot be loaded,
-and a signing certificate path that does not name a readable file, with a message above the form. An
+and a signing certificate path that does not name a readable file, with a message above the form. A
+certificate file whose data OneDrive or another cloud store keeps only in the cloud is accepted, and
+Windows downloads it when the list is loaded. An
 optional signing certificate verifies the TL's XML signature — strongly recommended for non-EU
 lists. With one, the list supplies trust only while its signature verifies against that certificate;
 without one, the list is used whatever its signature. If that certificate file cannot be read, or

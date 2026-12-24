@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.file
 
+import cz.pizavo.omnisign.data.denyReading
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
@@ -13,7 +14,7 @@ import kotlin.io.path.writeText
  * Verifies that [isDataFile] counts a regular file and a placeholder of cloud storage as holding data, also through a
  * symbolic link, and a directory, a socket and a file that is not there as not; and that [isSpecialFile] tells a file
  * that is there and holds none from one that is missing, an app execution alias among them, whose attributes cannot be
- * read.
+ * read. [isReadableDataFile] asks both that a file holds data and that this user may read it.
  *
  * No placeholder or alias is ever made: [withPlaceholder] and [withReparseTag] fake the tag that tells them. The specs
  * on links run only where the system lets them make one, and the one on a link to a placeholder only on a file system
@@ -94,6 +95,30 @@ class DataFileTest : FunSpec({
 			unreadable.isDataFile() shouldBe false
 		}
 		withReparseTag(unreadable, CLOUD_PLACEHOLDER_TAG) { unreadable.isSpecialFile() shouldBe false }
+	}
+
+	test("a file with data is a readable one only when this user may read it").config(
+		enabledIf = { System.getProperty("user.name") != "root" },
+	) {
+		val file = root.resolve("readable.pdf").also { it.writeText("signed") }
+
+		file.isReadableDataFile() shouldBe true
+		val restore = denyReading(file)
+		try {
+			file.isReadableDataFile() shouldBe false
+		} finally {
+			restore()
+		}
+	}
+
+	test("a placeholder this user may read is a readable file with data, and what holds no data never is") {
+		withPlaceholder("doc.pdf") { placeholder ->
+			placeholder.isReadableDataFile { it == placeholder } shouldBe true
+			placeholder.isReadableDataFile { false } shouldBe false
+		}
+		withSocketFile("doc.pdf") { socket -> socket.isReadableDataFile { true } shouldBe false }
+		root.isReadableDataFile { true } shouldBe false
+		root.resolve("missing.pdf").isReadableDataFile { true } shouldBe false
 	}
 
 	test("a loop of symbolic links holds no data and is no special file").config(enabledIf = { links }) {
