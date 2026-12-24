@@ -27,6 +27,13 @@ actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? {
     } catch (e: CancellationException) {
         throw e
     } catch (e: Throwable) {
-        e.message ?: e::class.simpleName ?: "Unknown error triggering browser download"
+        e.writeFailureReason()
     }
 }
+
+/**
+ * Wasm/JS actual: the exception's message, or its type's name when it has none, since no file system
+ * is involved in a browser download.
+ */
+internal actual suspend fun Throwable.writeFailureReason(): String =
+    message ?: this::class.simpleName ?: "Unknown error triggering browser download"

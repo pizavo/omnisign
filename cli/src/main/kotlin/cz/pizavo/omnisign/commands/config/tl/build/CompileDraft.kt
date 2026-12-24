@@ -2,9 +2,12 @@ package cz.pizavo.omnisign.commands.config.tl.build
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
+import cz.pizavo.omnisign.cli.echoWriteFailure
+import cz.pizavo.omnisign.cli.writeFailure
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
+import java.io.IOException
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import kotlin.io.path.Path
@@ -13,7 +16,9 @@ import kotlin.io.path.Path
  * Compile [draft] into [outputFile] with [compiler], and keep in the stored draft, through [manageTl],
  * when the status of each service began, so that every later list states the same start.
  *
- * A draft that cannot be compiled ends the command with status 1 and stays as it was. A draft that
+ * A draft that cannot be compiled ends the command with status 1 and stays as it was. So does a list that
+ * cannot be written, the only failure [compiler] reports as an [IOException], after stderr says why and what
+ * became of the file there, as for every file a command writes ([echoWriteFailure]). A draft that
  * cannot be saved does not, since the list the user asked for is written: a warning on stderr asks the
  * user to compile it again before the draft is changed, as the draft does not know what that list says.
  */
@@ -23,7 +28,11 @@ internal suspend fun CliktCommand.compileDraft(
 	compiler: TrustedListCompiler,
 	manageTl: ManageTrustedListsUseCase,
 ) {
-	val dated = runCatching { compiler.compileTo(draft, outputFile.toFile()) }.getOrElse { failCompilation(it) }
+	val dated = runCatching { compiler.compileTo(draft, outputFile.toFile()) }.getOrElse {
+		if (it !is IOException) failCompilation(it)
+		echoWriteFailure(it.writeFailure(outputFile))
+		throw ProgramResult(1)
+	}
 	if (dated == draft) return
 	manageTl.upsertDraft(dated).onLeft {
 		echo(

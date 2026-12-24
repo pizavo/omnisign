@@ -55,7 +55,7 @@ actual suspend fun writeBytesToPath(path: String, bytes: ByteArray): String? = w
  * it gave, which leaves out the name of the new file that was to take the file's place, and any other failure gives
  * [failureReason].
  */
-internal suspend fun Throwable.writeFailureReason(): String = when (this) {
+internal actual suspend fun Throwable.writeFailureReason(): String = when (this) {
 	is IncompleteWriteException -> getString(Res.string.error_write_part_way, failure.writeFailureReason())
 	is WriteRefusedException -> getString(refusal.text)
 	is AccessDeniedException -> getString(Res.string.error_write_access_denied)

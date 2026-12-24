@@ -5,6 +5,8 @@ import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
@@ -36,6 +38,7 @@ import io.mockk.slot
 import io.mockk.verify
 import org.koin.dsl.module
 import java.io.File
+import java.io.IOException
 import kotlin.time.Instant
 
 /**
@@ -57,7 +60,9 @@ import kotlin.time.Instant
  * unsigned and how to have it verified, naming the profile it went into; `compile` says so on
  * stderr, as a warning `--quiet` keeps while it leaves out the confirmations of `compile`, `delete`,
  * `tsp remove` and the `service` subcommands. Both also keep in the draft when the
- * status of each service began, as the list they wrote states it, and warn when they cannot.
+ * status of each service began, as the list they wrote states it, and warn when they cannot. A list
+ * that compiled but cannot be written is reported as every file a command writes is, with why and what
+ * became of the file there, and is not registered.
  */
 class TrustedListBuildTest : FunSpec({
 
@@ -137,6 +142,34 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "Compilation failed: the operator address is missing"
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
+	}
+
+	test("compile says why a list could not be written and what became of the file there, and registers nothing") {
+		val output = File(tmpDir, "refused.xml")
+		val refused = WriteRefusedException(output.toPath(), WriteRefusedException.Refusal.READ_ONLY)
+		val partWay = IncompleteWriteException(output.toPath(), IOException("No space left on device"))
+		coEvery { manageTl.getDraft("internal") } returns draft.right()
+		every { compiler.compileTo(any(), any()) } throwsMany listOf(refused, partWay)
+		val command = listOf(
+			"config", "tl", "build", "compile", "internal", "--out", output.absolutePath, "--register",
+		)
+
+		val refusal = Omnisign().test(command)
+		val incomplete = Omnisign().test(command)
+
+		refusal.statusCode shouldBe 1
+		refusal.stdout shouldBe ""
+		refusal.stderr.trim().lines() shouldBe listOf(
+			"❌ Could not write ${output.absolutePath}: it is read-only",
+			"Nothing was written there, and a file that was there is unchanged.",
+		)
+		incomplete.statusCode shouldBe 1
+		incomplete.stderr.trim().lines() shouldBe listOf(
+			"❌ Could not write ${output.absolutePath}: No space left on device",
+			"It was being written in place, so what is there now may be incomplete.",
+		)
+		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
+		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
 	}
 
 	test("compile reports a list it compiled but could not register, and exits non-zero") {

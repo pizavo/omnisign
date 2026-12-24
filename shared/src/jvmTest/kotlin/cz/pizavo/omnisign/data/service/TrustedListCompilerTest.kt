@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.service
 
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
 import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
@@ -12,6 +13,10 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldStartWith
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.DERBMPString
 import org.bouncycastle.asn1.DERUTF8String
@@ -22,6 +27,7 @@ import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -43,6 +49,8 @@ import kotlin.time.Instant
  * It also verifies that every list compiled from a draft states the start the draft keeps for the status
  * of a service, and the moment of compiling for a status that has none yet, and that the service stays the same
  * one with a renewed certificate, but not with one of another key or subject name, even in the same file.
+ * Last, it verifies that the list is written to its file as UTF-8 without a byte order mark, and that a list
+ * already there stays as it was when the new one cannot be written.
  */
 class TrustedListCompilerTest : FunSpec({
 
@@ -470,6 +478,31 @@ class TrustedListCompilerTest : FunSpec({
 
 		target.exists() shouldBe true
 		parse(target.readText()).schemeInformation.schemeTerritory shouldBe "CZ"
+	}
+
+	test("writes the document as the UTF-8 its declaration names, without a byte order mark") {
+		val target = File(tmpDir, "utf-8.xml")
+
+		compiler.compileTo(draftWith(operator = "Úřad pro důvěru"), target)
+
+		val text = target.readBytes().decodeToString(throwOnInvalidSequence = true)
+		text shouldStartWith "<?xml version=\"1.0\" encoding=\"UTF-8\""
+		text shouldContain "Úřad pro důvěru"
+	}
+
+	test("leaves the list that was there as it was when the new one cannot be written") {
+		val target = File(tmpDir, "kept.xml").apply { writeText("the list in use") }
+		mockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
+		try {
+			every { replaceFileContents(any(), any()) } throws IOException("No space left on device")
+
+			shouldThrow<IOException> { compiler.compileTo(draftWith(), target) }.message shouldBe
+				"No space left on device"
+		} finally {
+			unmockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
+		}
+
+		target.readText() shouldBe "the list in use"
 	}
 
 	test("fails naming the draft when a service certificate cannot be read") {

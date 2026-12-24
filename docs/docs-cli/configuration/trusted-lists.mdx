@@ -158,7 +158,18 @@ Both say so after registering it, and how to have it verified: sign the file wit
 signature and register the signed file under the same name with `config tl add --signing-cert`.
 
 To change a registered list, edit its draft and compile it again to the same file: the next
-command that loads the list reads the new version from that file.
+command that loads the list reads the new version from that file. OmniSign writes the new list into
+a file beside the old one and then puts it in its place in one step, so when that fails, on a full
+disk for example, the old list stays as it was and in use. The command then says why on stderr and
+what became of the file there, registers nothing and exits with status 1:
+
+```text
+❌ Could not write /srv/lists/my-org.xml: No space left on device
+Nothing was written there, and a file that was there is unchanged.
+```
+
+A file OmniSign cannot replace so, such as one with other names (hard links), is overwritten directly
+instead; if that fails part way, the message says that what is there now may be incomplete.
 
 The list states since when each service has had its status, and the check of a signature's
 qualification finds the service `granted` only from then on: it does not count for a certificate

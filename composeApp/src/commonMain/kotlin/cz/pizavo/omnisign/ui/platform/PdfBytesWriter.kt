@@ -20,3 +20,10 @@ package cz.pizavo.omnisign.ui.platform
  *   calling ViewModel can transition into its error state without an unhandled throwable.
  */
 expect suspend fun writeBytesToPath(path: String, bytes: ByteArray): String?
+
+/**
+ * Why writing a file failed with this exception, for the user, as [writeBytesToPath] says it: on the
+ * desktop in the user's language where the writer refused the file or the file system gave no reason
+ * of its own.
+ */
+internal expect suspend fun Throwable.writeFailureReason(): String
