@@ -151,10 +151,12 @@ the app fetches an optional **`web-config.json`** served next to `index.html`:
 
 Both keys are optional:
 
-- **`serverUrl`** — the origin API requests go to. When omitted or blank, requests go to the **same
-  origin** that served the bundle, the topology where a reverse proxy serves the web files and passes
-  `/api/v1` and `/auth` through to the server, as the note under [Caching](#caching) describes. Point
-  it at a separate host and [CORS](#cors) must then allow the web origin.
+- **`serverUrl`** — the origin API requests go to. When omitted or blank, requests go to the server
+  URL baked in at build time (`OMNISIGN_SERVER_URL`). The released bundle and image have none, so
+  their requests go to the **same origin** that served the bundle, the topology where a reverse proxy
+  serves the web files and passes `/api/v1` and `/auth` through to the server, as the note under
+  [Caching](#caching) describes. Point it at a separate host and [CORS](#cors) must then allow the
+  web origin.
 - **`organizationName`** — a branding label, see [Branding](#branding).
 
 The file is fetched with a **3-second timeout**. If it is missing, blank, or unreachable, the app falls

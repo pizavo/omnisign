@@ -27,6 +27,11 @@ listen:
 # production and any deployment reachable from the network.
 development: false
 
+# Name of the organization that runs this server. GET /api/v1/health and
+# GET /api/v1/capabilities publish it, and the web app shows it before "OmniSign" in its
+# toolbar and the browser tab. Without it, the app shows plain "OmniSign".
+# organizationName: "University of Ostrava"
+
 # Reverse-proxy configuration. When enabled, TLS termination is delegated to an upstream
 # proxy (e.g., nginx, Caddy, Traefik) and the server listens only on the plain HTTP
 # connector. X-Forwarded-* headers are honored, BUT only when the TCP connection's source
@@ -146,6 +151,13 @@ development: false
 #     # address it hands out is trustworthy, add:
 #     #   assumeEmailVerified: true
 #     # An address the IdP marks unverified is refused either way.
+#
+#     # Two more settings, optional on every OIDC provider:
+#     #   requiredClaims:                               # beside the domains: the login needs every
+#     #     eduperson_entitlement: ["urn:example:sign"] # claim named, with one of the values listed
+#     #   pkce: false                                   # default true; only for an IdP that rejects
+#     #                                                 # code_challenge, as it weakens the sign-in
+#     # An empty list of values under requiredClaims is rejected at server startup.
 #
 #     # Per-provider client_secret env var: OMNISIGN_OIDC_<NAME>_CLIENT_SECRET, e.g.
 #     # name: "google"           → OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET

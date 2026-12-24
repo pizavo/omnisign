@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
@@ -246,17 +247,35 @@ global:
 		ex.message!! shouldContain "OMNISIGN_MISSING"
 	}
 
-	test("load rejects the OS-keyring credentialKey on the server") {
-		val dir = newDir()
-		val file = dir.put("signing.yml", """
+	test("load rejects the OS-keyring credentialKey on the server, in the global scope and in a profile") {
+		val scopes = mapOf(
+			"global" to """
 global:
   timestampServer:
     url: "http://tsa.example.org/tsr"
     credentialKey: "omnisign"
-""")
-		val ex = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }
-		ex.message.shouldNotBeNull()
-		ex.message!! shouldContain "credentialKey"
+""",
+			"profile 'archival'" to """
+global:
+  timestampServer:
+    url: "http://tsa.example.org/tsr"
+profiles:
+  inline:
+    - name: archival
+      timestampServer:
+        url: "http://tsa.example.org/tsr"
+        credentialKey: "omnisign"
+""",
+		)
+		scopes.forEach { (scope, policy) ->
+			withClue(scope) {
+				val file = newDir().put("signing.yml", policy)
+				val ex = shouldThrow<IllegalArgumentException> { loader.load(file.absolutePath) }
+				ex.message shouldBe "timestampServer.credentialKey (OS keyring lookup) is not supported on the " +
+					"server ($scope). Supply the TSA password from the environment via " +
+					"password: \"\${ENV_VAR}\" instead."
+			}
+		}
 	}
 
 	test("load rejects a global proxy, which server.yml sets as outboundProxy") {

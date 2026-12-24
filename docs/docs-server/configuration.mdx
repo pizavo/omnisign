@@ -398,9 +398,9 @@ user, or without authentication an address or network, as in [`rateLimiting`](#r
 Optional deploy-time branding label for the operator running this server (e.g.
 `"University of Ostrava"`). It is surfaced in the [`GET /api/v1/health`](/server/api/get-health) and
 [`GET /api/v1/capabilities`](/server/api/get-capabilities) responses as `organizationName`, alongside a fixed
-`poweredBy: "OmniSign"`. Web and desktop clients compose it into the window title and toolbar (e.g.
-`University of Ostrava · OmniSign`). When omitted or blank, no operator label is published and clients
-show plain **OmniSign** — the product name is never replaceable, only prefixed.
+`poweredBy: "OmniSign"`. The web app puts it into the browser tab's title and its toolbar (e.g.
+`University of Ostrava · OmniSign`). When omitted or blank, no operator label is published and the app
+shows plain **OmniSign** — the product name is never replaceable, only prefixed.
 
 ```yaml
 organizationName: "University of Ostrava"
