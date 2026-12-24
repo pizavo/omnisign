@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.commands.schedule
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import cz.pizavo.omnisign.cli.schedulerFailureReason
 import cz.pizavo.omnisign.cli.statusText
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferences
 import cz.pizavo.omnisign.data.service.OsSchedulerService
@@ -20,6 +22,9 @@ import org.koin.core.component.inject
  * successful one. That is what a system restart mid-batch produces, since no run record, notification
  * or job-log entry is written in that case. [RenewalActivityProbe] separates it from a run that is
  * simply still going.
+ *
+ * When the OS scheduler cannot be asked about the job, the command says so on stderr, still summarises the last
+ * run, which it reads from a file, and ends with status 1.
  */
 class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 	private val scheduler: OsSchedulerService by inject()
@@ -30,12 +35,33 @@ class ScheduleStatus : CliktCommand(name = "status"), KoinComponent {
 		"Show whether the daily automatic re-timestamping job is registered"
 
 	override fun run() {
-		if (scheduler.isInstalled()) {
+		val answered = printRegistration()
+		printLastRun()
+		if (!answered) throw ProgramResult(1)
+	}
+
+	/**
+	 * Print whether the job is registered, or, when the OS scheduler cannot be asked, say so on stderr with the
+	 * reason ([schedulerFailureReason]).
+	 *
+	 * @return Whether the OS scheduler could be asked.
+	 */
+	private fun printRegistration(): Boolean {
+		val installed = try {
+			scheduler.isInstalled()
+		} catch (e: Exception) {
+			echo(
+				"❌ Could not find out whether the daily renewal job is installed: ${schedulerFailureReason(e)}",
+				err = true
+			)
+			return false
+		}
+		if (installed) {
 			echo("✅ Daily renewal job is installed.")
 		} else {
 			echo("⚪ Daily renewal job is NOT installed. Run `omnisign schedule install` to set it up.")
 		}
-		printLastRun()
+		return true
 	}
 
 	/**

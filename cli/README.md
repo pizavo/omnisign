@@ -936,6 +936,9 @@ Remove the daily `omnisign renew` OS job if it exists.
 omnisign schedule uninstall
 ```
 
+It says that the job was removed only when it was installed and is gone afterwards, and exits with
+status 1 and the reason on stderr when the OS scheduler keeps the job or cannot be reached.
+
 #### `schedule status`
 
 Show whether the daily `omnisign renew` OS job is currently registered. On Linux a job whose systemd timer is
@@ -944,6 +947,9 @@ turned off shows as not installed.
 ```shell
 omnisign schedule status
 ```
+
+When the OS scheduler cannot be asked, the command says so on stderr, still summarises the last run,
+and exits with status 1.
 
 #### `schedule job` — Manage renewal jobs
 
