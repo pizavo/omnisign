@@ -51,6 +51,18 @@ five minutes, was opened again from the browser's history, or the browser blocks
 Open the app and sign in again. If that ends on the same page, the operator should check the settings in
 [Deployment → How sign-in works](deployment.mdx#how-sign-in-works).
 
+## The sign-in screen says that my browser blocks site data
+
+A sign-in needs your browser to keep two things while you are at the identity provider: a one-time
+secret of the app's, in the tab's `sessionStorage`, and a cookie of the server's. Browsers block both
+with one setting, usually named after cookies and site data. Allow them for the app's address in the
+browser's settings, and for the server's address too when the app uses a server at another one, then
+reload the page and sign in again. In a private window the setting can differ from the usual one.
+
+The app starts no sign-in while the browser refuses to keep its secret, so choosing a sign-in method
+shows this text and leaves you on the screen. You also see it when you return from the identity
+provider and the browser no longer lets the app read the secret.
+
 ## The Sign or Timestamp button is missing
 
 The server does not permit that operation. Signing and timestamping are opt-in server-side and

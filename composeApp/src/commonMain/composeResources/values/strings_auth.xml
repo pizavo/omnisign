@@ -7,6 +7,7 @@
 	<string name="login_no_providers">This server has no interactive sign-in method configured. Contact the operator.</string>
 	<string name="login_providers_failed">The sign-in methods could not be loaded from the server. Try again in a moment.</string>
 	<string name="login_failed">Sign-in could not be completed. Please try again.</string>
+	<string name="login_site_data_blocked">Your browser blocks the site data that a sign-in needs. Allow cookies and site data for this site in the browser's settings, then reload this page and sign in again.</string>
 	<string name="login_refused_access_denied">The sign-in was cancelled, or your identity provider refused it. You can try again.</string>
 	<string name="login_refused_oauth_failed">The sign-in at the identity provider failed. Try again, and if this goes on, contact the operator.</string>
 	<string name="login_refused_id_token_missing">The identity provider sent no proof of who you are, which this server requires. Contact the operator.</string>

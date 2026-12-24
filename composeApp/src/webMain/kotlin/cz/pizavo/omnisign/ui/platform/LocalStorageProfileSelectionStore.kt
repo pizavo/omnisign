@@ -15,14 +15,14 @@ import kotlinx.browser.localStorage
  * The storage key is namespaced (`omnisign.activeProfile`) so it cannot collide
  * with unrelated browser-side state on the same origin.
  *
- * When the browser refuses the site its storage ([withLocalStorage]), it reads no
+ * When the browser refuses the site its storage ([withBrowserStorage]), it reads no
  * selection and keeps none, rather than throwing, so the repository still loads the
  * server's configuration and keeps the selection until the page is reloaded.
  */
 class LocalStorageProfileSelectionStore : BrowserProfileSelectionStore {
-	override fun read(): String? = withLocalStorage(null) { localStorage.getItem(KEY)?.takeIf { it.isNotBlank() } }
+	override fun read(): String? = withBrowserStorage(null) { localStorage.getItem(KEY)?.takeIf { it.isNotBlank() } }
 
-	override fun write(name: String?) = withLocalStorage(Unit) {
+	override fun write(name: String?) = withBrowserStorage(Unit) {
 		if (name.isNullOrBlank()) {
 			localStorage.removeItem(KEY)
 		} else {

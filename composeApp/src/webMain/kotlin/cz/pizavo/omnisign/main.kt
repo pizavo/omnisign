@@ -63,9 +63,9 @@ import org.koin.mp.KoinPlatform
  *  5. Gate on authentication through [WebBoot], which reads the server capabilities; when they report
  *     `authEnabled`, [cz.pizavo.omnisign.web.auth.establishSession] resolves a session — redeeming a
  *     hand-off code on return from the identity provider, or resuming from the refresh cookie. When
- *     the browser returns with the server's refusal instead, the login screen says why. The
- *     sign-in requests carry the browser's cookies to a server on another origin only when the
- *     capabilities report that its CORS settings allow them
+ *     the browser returns with the server's refusal instead, or blocks the site data a sign-in needs,
+ *     the login screen says so. The sign-in requests carry the browser's cookies to a server on another
+ *     origin only when the capabilities report that its CORS settings allow them
  *     ([cz.pizavo.omnisign.web.auth.signInApi]). With a session (or with auth disabled) the [App]
  *     mounts; otherwise the [cz.pizavo.omnisign.web.auth.LoginScreen] does. This is deliberately
  *     all-or-nothing: a server that requires auth shows nothing operational until the user is signed
@@ -124,6 +124,7 @@ fun main() {
                             organizationName = runtimeConfig.organizationName,
                             loginFailed = current.session.loginFailed,
                             refusal = current.session.refusal,
+                            siteDataBlocked = current.session.siteDataBlocked,
                         )
                     }
 

@@ -7,6 +7,7 @@
 	<string name="login_no_providers">Tento server nemá nakonfigurovaný žiadny spôsob interaktívneho prihlásenia. Obráťte sa na prevádzkovateľa.</string>
 	<string name="login_providers_failed">Spôsoby prihlásenia sa nepodarilo načítať zo servera. Skúste to o chvíľu znova.</string>
 	<string name="login_failed">Prihlásenie sa nepodarilo dokončiť. Skúste to znova.</string>
+	<string name="login_site_data_blocked">Váš prehliadač blokuje údaje webu, bez ktorých sa nedá prihlásiť. Povoľte v jeho nastaveniach pre tento web súbory cookie a údaje webov, potom načítajte túto stránku znova a prihláste sa.</string>
 	<string name="login_refused_access_denied">Prihlásenie bolo zrušené alebo ho poskytovateľ identity odmietol. Môžete to skúsiť znova.</string>
 	<string name="login_refused_oauth_failed">Prihlásenie u poskytovateľa identity sa nepodarilo. Skúste to znova, a ak ťažkosti pretrvávajú, obráťte sa na prevádzkovateľa.</string>
 	<string name="login_refused_id_token_missing">Poskytovateľ identity neposlal doklad o vašej totožnosti, ktorý tento server vyžaduje. Obráťte sa na prevádzkovateľa.</string>

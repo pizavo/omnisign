@@ -19,34 +19,34 @@ private val json = Json {
 /**
  * Wasm/JS implementation — reads the chrome preferences from the browser's `localStorage`, returning
  * defaults when nothing is stored, the value cannot be parsed, or the browser refuses the site its
- * storage ([withLocalStorage]).
+ * storage ([withBrowserStorage]).
  */
-internal actual fun readUiPreferences(): UiPreferences = withLocalStorage(UiPreferences()) {
+internal actual fun readUiPreferences(): UiPreferences = withBrowserStorage(UiPreferences()) {
 	localStorage.getItem(UI_KEY)?.let { json.decodeFromString(UiPreferences.serializer(), it) } ?: UiPreferences()
 }
 
 /**
  * Wasm/JS implementation — writes the chrome preferences to the browser's `localStorage`, keeping
- * nothing when the browser refuses the site its storage ([withLocalStorage]). The
+ * nothing when the browser refuses the site its storage ([withBrowserStorage]). The
  * [UiPreferences.format] field is `@Transient`, so it is never serialized here.
  */
-internal actual fun writeUiPreferences(preferences: UiPreferences) = withLocalStorage(Unit) {
+internal actual fun writeUiPreferences(preferences: UiPreferences) = withBrowserStorage(Unit) {
 	localStorage.setItem(UI_KEY, json.encodeToString(UiPreferences.serializer(), preferences))
 }
 
 /**
  * Wasm/JS implementation — reads the date format from the browser's `localStorage`, or none when
  * none is stored, the value cannot be parsed, or the browser refuses the site its storage
- * ([withLocalStorage]).
+ * ([withBrowserStorage]).
  */
-internal actual fun readFormatPreference(): DateFormat? = withLocalStorage(null) {
+internal actual fun readFormatPreference(): DateFormat? = withBrowserStorage(null) {
 	localStorage.getItem(FORMAT_KEY)?.let { json.decodeFromString(FormatPreferences.serializer(), it).dateFormat }
 }
 
 /**
  * Wasm/JS implementation — writes the date format to the browser's `localStorage`, keeping nothing
- * when the browser refuses the site its storage ([withLocalStorage]).
+ * when the browser refuses the site its storage ([withBrowserStorage]).
  */
-internal actual fun writeFormatPreference(dateFormat: DateFormat) = withLocalStorage(Unit) {
+internal actual fun writeFormatPreference(dateFormat: DateFormat) = withBrowserStorage(Unit) {
 	localStorage.setItem(FORMAT_KEY, json.encodeToString(FormatPreferences.serializer(), FormatPreferences(dateFormat)))
 }

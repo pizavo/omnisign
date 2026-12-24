@@ -6,13 +6,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import cz.pizavo.omnisign.api.model.responses.LoginOptionsResponse
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.web.GateTheme
-import kotlinx.coroutines.launch
 
 /**
  * The full-screen sign-in gate shown, before the app renders, whenever the server requires
@@ -32,6 +30,7 @@ import kotlinx.coroutines.launch
  * @param loginFailed Whether this load returned from a sign-in that did not succeed, in which case a
  *   short explanation is shown above the providers.
  * @param refusal Why the server refused that sign-in, or `null` when the app does not know.
+ * @param siteDataBlocked Whether that sign-in did not succeed because the browser blocks the app's site data.
  */
 @Composable
 fun LoginScreen(
@@ -40,8 +39,8 @@ fun LoginScreen(
     organizationName: String?,
     loginFailed: Boolean,
     refusal: LoginRefusal?,
+    siteDataBlocked: Boolean,
 ) {
-    val scope = rememberCoroutineScope()
     var options by remember { mutableStateOf<OperationResult<List<LoginOptionsResponse.ProviderInfo>>?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     LaunchedEffect(attempt) {
@@ -54,8 +53,9 @@ fun LoginScreen(
             organizationName = organizationName,
             loginFailed = loginFailed,
             refusal = refusal,
+            siteDataBlocked = siteDataBlocked,
             options = options,
-            onLogin = { provider -> scope.launch { startLogin(serverBaseUrl, provider) } },
+            onLogin = { provider -> startLogin(serverBaseUrl, provider) },
             onRetry = { attempt++ },
         )
     }

@@ -200,6 +200,11 @@ for five minutes, so a sign-in has to start and finish in the same browser, with
 the server. When the user cancels the sign-in at the IdP, or the server refuses the account, the
 server sends the browser back to the app as well, and the sign-in screen says why.
 
+Meanwhile the app keeps a one-time secret of its own, the verifier that redeems the hand-off code, in
+the tab's `sessionStorage` and nowhere else. In a browser that blocks the app's site data it therefore
+starts no sign-in, and the sign-in screen
+[says so](troubleshooting.mdx#the-sign-in-screen-says-that-my-browser-blocks-site-data).
+
 The access token lives only in the tab's memory,
 and an `HttpOnly` refresh cookie, which the server reads at `/auth/refresh` alone, lets a page reload
 resume the session without another trip to the IdP. Over HTTPS its name starts with `__Host-`, which a
