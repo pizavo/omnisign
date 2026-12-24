@@ -68,7 +68,7 @@ renewed when its timestamps age.
 | Option             | Description                                                            |
 |--------------------|------------------------------------------------------------------------|
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
-| `--dry-run`        | Report which files need renewal without modifying any file.            |
+| `--dry-run`        | Report which files need renewal, and how, without modifying any file.  |
 
 A dry run changes nothing that [`schedule status`](schedule#schedule-status) shows and raises no
 notification. That holds also when another run holds the renewal lock, and when the lock cannot be
@@ -107,9 +107,15 @@ omnisign renew --job university
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
-In a job's [log file](schedule#schedule-job-add-options), a dry run tags each file with the step it
-would take, as a renewal tags it with the step it took:
-`[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
+A dry run tags each file with the step it would take, as a renewal tags it with the step it took, and
+says what that step is:
+
+```
+[DRY-RUN] [PROMOTED] /archive/a.pdf — would be sealed with an archival timestamp (→ B-LTA)
+```
+
+A job's [log file](schedule#schedule-job-add-options) has the same tags with the level the file would
+be extended to: `[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
 
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
 `[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
@@ -364,7 +370,8 @@ omnisign --json renew
 Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`, `unrecoverable`,
 `dryRun`, `alreadyRunning`, `jobs` and `error`. Every key is always there, as `0`, `false`, `[]` or
 `null` when there is nothing to report: `error` is `null` unless the run failed, and
-`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing.
+`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing. `dryRun`
+is `true` in every answer to `--dry-run`, also when the run could not start.
 `jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
 `path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
 (`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or

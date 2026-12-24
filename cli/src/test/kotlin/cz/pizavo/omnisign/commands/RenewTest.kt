@@ -22,8 +22,10 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import org.koin.dsl.module
@@ -259,6 +261,65 @@ class RenewTest : FunSpec({
 			put("error", JsonNull)
 		}
 		result.statusCode shouldBe 0
+	}
+
+	test("every --json answer says whether it is one to a dry run, also one of a run that did not start") {
+		val finished = RenewBatchResult(jobs = listOf(RenewJobResult(name = "daily")))
+		val answers = listOf(
+			null,
+			RenewBatchResult(alreadyRunning = true),
+			RenewBatchResult(lockError = "lock file unwritable"),
+			RenewBatchResult(configError = "the configuration cannot be read"),
+			RenewBatchResult(jobs = emptyList()),
+			finished,
+		)
+		for (dryRun in listOf(true, false)) {
+			val told = answers.map { answer ->
+				coEvery { renewBatchUseCase(jobName = "daily", dryRun = dryRun) } returns answer?.copy(dryRun = dryRun)
+				val arguments = listOfNotNull("--json", "renew", "-j", "daily", "--dry-run".takeIf { dryRun })
+				val result = Omnisign().test(arguments)
+				Json.parseToJsonElement(result.stdout).jsonObject["dryRun"]
+			}
+			told shouldBe answers.map { JsonPrimitive(dryRun) }
+		}
+	}
+
+	test("a dry run tells the step each file would take") {
+		val reasons = listOf<RenewalReason?>(null) + RenewalReason.entries
+		coEvery { renewBatchUseCase(jobName = null, dryRun = true) } returns RenewBatchResult(
+			checked = reasons.size, renewed = reasons.size, dryRun = true,
+			jobs = listOf(
+				RenewJobResult(
+					name = "archive",
+					renewed = reasons.size,
+					files = reasons.map { reason ->
+						RenewFileStatus("/tmp/$reason.pdf", RenewFileStatus.Status.DRY_RUN, reason = reason)
+					},
+				)
+			),
+		)
+
+		val result = Omnisign().test(listOf("renew", "--dry-run"))
+
+		result.stdout.lines().filter { "[DRY-RUN]" in it }.map { it.substringAfter("[DRY-RUN] ") } shouldBe listOf(
+			"[RENEWED] /tmp/null.pdf — would be renewed",
+			"[PROMOTED] /tmp/BELOW_LT.pdf — would be given revocation data and an archival timestamp (→ B-LTA)",
+			"[REFRESHED] /tmp/LT_REFRESH_NEEDED.pdf — would have its revocation data refreshed (→ B-LT), then be " +
+				"sealed (→ B-LTA)",
+			"[PROMOTED] /tmp/LT_NOT_SEALED.pdf — would be sealed with an archival timestamp (→ B-LTA)",
+			"[RENEWED] /tmp/TIMESTAMP_EXPIRING.pdf — would be re-timestamped (→ B-LTA), as the certificate of its " +
+				"timestamp has expired or soon will",
+			"[RENEWED] /tmp/ALGORITHM_WEAKENING.pdf — would be re-timestamped (→ B-LTA), as an algorithm of its " +
+				"timestamp has expired or soon will",
+		)
+	}
+
+	test("the help tells every step a run may take, and how a job declines one") {
+		val help = Omnisign().test(listOf("renew", "--help")).output.replace(Regex("\\s+"), " ")
+
+		listOf(
+			"re-timestamp a B-LTA", "seal a B-LT one", "refreshing revocation data", "unless its job", "--no-promote",
+		).forEach { help shouldContain it }
 	}
 
 	test("notification is sent for job with notify=true") {
