@@ -1,15 +1,28 @@
 package cz.pizavo.omnisign.api
 
+import cz.pizavo.omnisign.auth.AuthenticatedPrincipal
 import cz.pizavo.omnisign.config.parseIpLiteral
 import io.ktor.server.application.*
+import io.ktor.server.auth.*
 import io.ktor.server.plugins.*
 import java.net.Inet6Address
 import java.net.InetAddress
 
 /**
  * The client the server counts a request against. Two requests with equal keys come from one client.
+ *
+ * The rate limits count by [addressKey], because they apply before the server knows who has signed in, and the turns
+ * for documents by [clientKey].
  */
 sealed interface ClientKey {
+
+	/**
+	 * A signed-in user, from whatever address.
+	 *
+	 * @property providerName The identity provider the user signed in through.
+	 * @property userId The user's ID there, which only that provider keeps unique.
+	 */
+	data class User(val providerName: String, val userId: String) : ClientKey
 
 	/**
 	 * Whoever sends requests from [network].
@@ -24,6 +37,10 @@ sealed interface ClientKey {
 	 */
 	data object UnknownAddress : ClientKey
 }
+
+/** The client this call counts against: the user who is signed in, or else whoever [addressKey] names. */
+fun ApplicationCall.clientKey(): ClientKey =
+	principal<AuthenticatedPrincipal>()?.let { ClientKey.User(it.providerName, it.userId) } ?: addressKey()
 
 /**
  * The client this call counts against by its address: the TCP peer's, or the one a trusted proxy forwarded (see

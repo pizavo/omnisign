@@ -84,7 +84,8 @@ import java.nio.file.Path
  *   store, because the PIN of a PIN-protected PKCS#11 token can come from nowhere else:
  *   [ServerPasswordCallback] cannot prompt.
  * - [DocumentOperationLimiter], which runs the document operations of the validation, signing and
- *   timestamp routes off the engine's call threads, at most one per processor at a time.
+ *   timestamp routes off the engine's call threads, at most one per processor at a time, and shares
+ *   the turns out among the clients.
  * - [HttpClient] (CIO engine) with JSON content-negotiation and per-stage timeouts
  *   ([HttpTimeout]) for OIDC discovery and user-info requests. The timeouts close the
  *   availability hit where a slow or hung IdP would otherwise pin a request thread

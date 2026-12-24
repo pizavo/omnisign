@@ -75,6 +75,7 @@ dependencies {
     testImplementation(libs.kotest.decoroutinator)
     testImplementation(libs.mockk)
     testImplementation(libs.koin.test)
+    testImplementation(libs.kotlinx.coroutines.test)
 
     implementation(project.dependencies.platform(libs.koin.bom))
     implementation(libs.koin.ktor)

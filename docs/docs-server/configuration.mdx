@@ -386,7 +386,9 @@ that 1 MiB whatever `maxFileSize` is, because the server keeps them in memory.
 
 The server holds a document in memory while it validates, signs or timestamps it, and works on at
 most as many documents at once as it has processors. Further requests wait their turn, with their
-uploads on disk.
+uploads on disk. A free turn goes to the waiting client with the fewest documents in progress, so one
+client with many documents doesn't make everyone else wait for all of them. A client is the signed-in
+user, or without authentication an address or network, as in [`rateLimiting`](#ratelimiting).
 
 ### `organizationName`
 

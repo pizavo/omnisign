@@ -193,8 +193,16 @@ you have set is kept as it is, so add that repository to it if the server should
   they can hold an authorization code or a refresh token.
 - Validation, signing and timestamping run off the threads that answer requests, on at most as
   many documents at once as the server has processors. A document whose revocation or timestamp
-  servers answer slowly can delay only the documents queued behind it, not the health check,
+  servers answer slowly can delay only the documents that wait for a turn, not the health check,
   sign-in or other requests.
+- A free turn for a document goes to the waiting client with the fewest documents in progress, and
+  among equals to the one that has waited longest. A client's wait starts anew whenever it gets a turn
+  or one of its documents is finished. A client with none in progress therefore waits only until each
+  client that waited before it has had one turn, however many documents the others have waiting. While
+  nobody else waits, one client may take every turn. A client is the signed-in user or, without
+  authentication, an address or network, as for [rate limiting](#rate-limiting). The uploads of
+  waiting requests take up disk space, so set `rateLimiting` on a server that anyone can reach: its
+  `api` zone limits how many documents a client can send.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,
