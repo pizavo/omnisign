@@ -453,6 +453,35 @@ installation status then says so. To let renewal run while you are logged out, r
 `loginctl enable-linger` in a terminal (where the system does not let you, an administrator can
 enable it for your account), and the warning is gone the next time you open Settings.
 
+On Windows the scheduler starts renewal only while you are logged on, and that goes for the run that
+makes up a missed one too. Microsoft's documentation does not say whether a run missed while you were
+logged out is made up as soon as you log on again or the next one comes at the usual time. To let
+renewal run while nobody is logged on, change the task that OmniSign registered:
+
+1. Open Windows' Task Scheduler and select `omnisign-renewal` in the **Task Scheduler Library**.
+2. Open its **Properties**, and on the **General** tab choose **Run whether user is logged on or not**.
+   Leave **Do not store password** unticked: a task without a stored password reaches neither the
+   network, and so no timestamp server, nor encrypted files.
+3. Confirm with **OK**. Windows may ask for the password of your account, which it stores for the task.
+
+The task then runs outside your session, which changes a few things:
+
+- A drive letter you connected to a network folder may be missing there. In the job's patterns, name
+  the folder by its network path instead, such as `\\server\share\contracts\**\*.pdf`.
+- Don't count on notifications. Open Settings from time to time to see how the last run went.
+- Your account needs the right to **Log on as a batch job**, which administrators have by default.
+- We cannot promise that the task can read the passwords OmniSign keeps in Windows Credential Manager,
+  such as the one of your timestamp server. Try it: start the task with **Run** in Task Scheduler while
+  a document is due for renewal, and see below the installation status whether it was renewed.
+
+OmniSign registers the task anew, which undoes this change, when you save the settings or import a
+configuration while there are renewal jobs, and when it sets the scheduler up again after an upgrade
+or a move. Make the change again afterwards.
+
+On macOS renewal runs only while you are logged in to the Mac's desktop, and logging out stops one
+that is in progress. As it runs each time you log in, your next login makes up a run missed meanwhile.
+Stay logged in on a Mac that is to renew documents unattended.
+
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file
 below B-LTA as soon as the step it still owes can be taken, a B-LTA file when the certificate or an
