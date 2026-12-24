@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.cli
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
@@ -40,7 +41,12 @@ class PasswordOptionResolverTest : FunSpec({
 		every { callback.requestPassword(any(), any()) } returns "prompted-pw".sensitive()
 
 		resolvePasswordOption("-".sensitive(), callback) shouldBe "prompted-pw".sensitive()
-		verify(exactly = 1) { callback.requestPassword("Timestamp server password", "Timestamp Password") }
+		verify(exactly = 1) {
+			callback.requestPassword(
+				LocalizableText.Literal("Timestamp server password"),
+				LocalizableText.Literal("Timestamp Password"),
+			)
+		}
 	}
 
 	test("sentinel '-' returns null when user cancels prompt") {
@@ -53,7 +59,12 @@ class PasswordOptionResolverTest : FunSpec({
 		every { callback.requestPassword(any(), any()) } returns "pw".sensitive()
 
 		resolvePasswordOption("-".sensitive(), callback, prompt = "Custom prompt") shouldBe "pw".sensitive()
-		verify { callback.requestPassword("Custom prompt", "Timestamp Password") }
+		verify {
+			callback.requestPassword(
+				LocalizableText.Literal("Custom prompt"),
+				LocalizableText.Literal("Timestamp Password"),
+			)
+		}
 	}
 
 	test("PASSWORD_PROMPT_SENTINEL constant equals '-'") {

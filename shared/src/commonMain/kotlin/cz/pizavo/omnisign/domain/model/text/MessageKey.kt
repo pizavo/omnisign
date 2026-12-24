@@ -82,6 +82,24 @@ enum class MessageKey {
 	/** The user cancelled the password prompt for a PKCS#12 file. */
 	SIGNING_PASSWORD_ENTRY_CANCELLED,
 
+	/** Asks for the PIN of a token (arg: token name). */
+	SIGNING_PIN_PROMPT,
+
+	/** The title of the dialog that asks for a token's PIN. */
+	SIGNING_PIN_PROMPT_TITLE,
+
+	/** Asks for the password of a PKCS#12 file whose certificates are to be listed (arg: file name). */
+	SIGNING_PKCS12_PASSWORD_PROMPT,
+
+	/** The title of the dialog that asks for a PKCS#12 file's password to list its certificates. */
+	SIGNING_PKCS12_PASSWORD_PROMPT_TITLE,
+
+	/** Asks for the password of the PKCS#12 keystore to sign with (arg: file name). */
+	SIGNING_KEYSTORE_PASSWORD_PROMPT,
+
+	/** The title of the dialog that asks for the password of the keystore to sign with. */
+	SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE,
+
 	/** Certificates could not be loaded from a PKCS#12 file. */
 	SIGNING_LOAD_CERTS_FROM_FILE_FAILED,
 

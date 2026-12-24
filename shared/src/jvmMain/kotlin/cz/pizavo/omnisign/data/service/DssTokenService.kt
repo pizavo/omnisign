@@ -6,6 +6,8 @@ import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
@@ -147,8 +149,8 @@ class DssTokenService(
 
 	override suspend fun requestPin(tokenInfo: TokenInfo): Sensitive<String>? =
 		passwordCallback.requestPassword(
-			"Enter PIN for ${tokenInfo.name}",
-			"PKCS#11 PIN Required",
+			LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, tokenInfo.name),
+			LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT_TITLE),
 		)
 
 	/**
@@ -466,7 +468,7 @@ class DssTokenService(
 		}
 	}
 
-	override suspend fun requestPassword(prompt: String, title: String): Sensitive<String>? =
+	override suspend fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>? =
 		passwordCallback.requestPassword(prompt, title)
 
 	/**

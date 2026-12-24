@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.platform
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 
 /**
@@ -25,12 +26,15 @@ interface PasswordCallback {
      * Blocks the calling thread until the user has answered, so never call it on a UI thread: the
      * desktop app could not show the dialog the call waits for, and would hang.
      *
+     * The implementation puts both texts into the language of its user: the desktop app into the one
+     * the app is set to while the dialog is shown, the CLI into English.
+     *
      * @param prompt Message to display to the user
-     * @param title Dialog title (optional, mainly for GUI implementations)
+     * @param title Dialog title, for implementations that show one
      * @return Password entered by user, exactly as entered, or null if cancelled or if there is
      *   nobody to ask. It is unwrapped only for the library that opens the token, the keystore or
      *   the connection with it.
      */
-    fun requestPassword(prompt: String, title: String = "Password Required"): Sensitive<String>?
+    fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>?
 }
 

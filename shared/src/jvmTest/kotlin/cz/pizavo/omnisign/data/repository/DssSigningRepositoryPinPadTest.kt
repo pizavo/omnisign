@@ -19,6 +19,8 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -178,7 +180,12 @@ class DssSigningRepositoryPinPadTest : FunSpec({
 		connectionsAtDialog shouldBe listOf(0)
 		token.logins shouldBe listOf("1234")
 		token.openConnections.get() shouldBe 0
-		verify(exactly = 1) { dialog.requestPassword("Enter PIN for Card", "PKCS#11 PIN Required") }
+		verify(exactly = 1) {
+			dialog.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, "Card"),
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT_TITLE),
+			)
+		}
 	}
 
 	test("a token without a PIN pad that refuses the typed PIN ends the signature after that one login") {

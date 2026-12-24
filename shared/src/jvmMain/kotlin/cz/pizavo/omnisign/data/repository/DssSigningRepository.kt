@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.*
@@ -577,8 +578,8 @@ class DssSigningRepository(
 			val file = File(filePath)
 			if (!file.exists()) return SigningError.fileNotFound(file.path).left()
 			val password = tokenService.requestPassword(
-				"Enter password for ${file.name}",
-				"PKCS#12 Password Required",
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT, file.name),
+				LocalizableText.of(MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT_TITLE),
 			) ?: return SigningError.passwordEntryCancelled().left()
 			keystoreCertificates(file, password)
 		} catch (e: CancellationException) {
@@ -1074,8 +1075,8 @@ class DssSigningRepository(
 		if (loaded.isLeft() && provided == null) {
 			currentCoroutineContext().ensureActive()
 			password = tokenService.requestPassword(
-				"Enter password for keystore ${file.name}",
-				"Keystore Password",
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, file.name),
+				LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
 			) ?: return SigningError.passwordEntryCancelled().left()
 			loaded = tokenService.loadCertificatesSilent(fileToken, password)
 		}

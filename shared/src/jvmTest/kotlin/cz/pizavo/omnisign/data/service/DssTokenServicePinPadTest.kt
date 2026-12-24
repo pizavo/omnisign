@@ -6,6 +6,8 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CertificateEntry
@@ -123,7 +125,12 @@ class DssTokenServicePinPadTest : FunSpec({
 		token.logins shouldBe listOf("1234")
 		token.openConnections.get() shouldBe 1
 		cache.get(card.id).shouldNotBeNull()
-		verify(exactly = 1) { dialog.requestPassword("Enter PIN for Card", "PKCS#11 PIN Required") }
+		verify(exactly = 1) {
+			dialog.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, "Card"),
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT_TITLE),
+			)
+		}
 	}
 
 	test("a token listed as needing no PIN is asked for it all the same once it turns out to have no PIN pad") {

@@ -24,6 +24,8 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.CertificateTrustTier
 import cz.pizavo.omnisign.domain.model.value.formatDate
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
@@ -131,8 +133,8 @@ class CertificatesList : CliktCommand(name = "list"), KoinComponent {
 		val listed = listKeystoreCertificates(path, given)
 		if (listed.isRight() || given != null || noPrompt) return listed.map { CertificateDiscoveryResult(it) }
 		val prompted = passwordCallback.requestPassword(
-			"Enter password for keystore ${file.fileName}",
-			"Keystore Password",
+			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, file.fileName.toString()),
+			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
 		) ?: return SigningError.passwordEntryCancelled().left()
 		return listKeystoreCertificates(path, prompted).map { CertificateDiscoveryResult(it) }
 	}

@@ -15,6 +15,8 @@ import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -98,7 +100,7 @@ class SoftHsmPkcs11Test : FunSpec({
 
 	val passwordCallback = mockk<PasswordCallback> {
 		every { requestPassword(any(), any()) } answers {
-			pins.entries.firstOrNull { firstArg<String>().endsWith(it.key) }?.value?.sensitive()
+			pins.entries.firstOrNull { firstArg<LocalizableText>().english().endsWith(it.key) }?.value?.sensitive()
 		}
 	}
 	val probeCache = Pkcs11ProbeCache()
@@ -223,7 +225,9 @@ class SoftHsmPkcs11Test : FunSpec({
 		val signature = signatureOf(signBlankPdf(token))
 
 		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
-		verify { passwordCallback.requestPassword("Enter PIN for omnisign-b", any()) }
+		verify {
+			passwordCallback.requestPassword(LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, "omnisign-b"), any())
+		}
 		signature.isSignatureIntact shouldBe true
 		signature.isSignatureValid shouldBe true
 		signature.signingCertificate.binaries shouldBe leaf.certificate.encoded

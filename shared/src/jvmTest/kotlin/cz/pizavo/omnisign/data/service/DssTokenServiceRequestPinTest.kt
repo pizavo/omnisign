@@ -4,6 +4,8 @@ import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.TokenInfo
@@ -23,7 +25,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * [DssTokenService.hasOwnPinPad] tells the PKCS#11 tokens whose library the user registered as having its own PIN pad
  * from the others, so that a caller lets such a token ask for its PIN there first. The library is recognised by the
  * file it names, so a token that discovery found under another spelling of its path, as through p11-kit's link to it,
- * is told as well, while a token whose library path is not known has no pad.
+ * is told as well, while a token whose library path is not known has no pad. [DssTokenService.requestPassword] hands
+ * its caller's texts to the dialog as they are.
  *
  * The services that would enumerate or probe libraries are strict mocks, which no test reaches.
  */
@@ -59,7 +62,12 @@ class DssTokenServiceRequestPinTest : FunSpec({
 
 		service(callback).requestPin(card) shouldBe "1234".sensitive()
 
-		verify(exactly = 1) { callback.requestPassword("Enter PIN for Card", "PKCS#11 PIN Required") }
+		verify(exactly = 1) {
+			callback.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, "Card"),
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT_TITLE),
+			)
+		}
 	}
 
 	test("a token whose library has its own PIN pad is asked through the dialog too, by a caller that needs its PIN") {
@@ -67,7 +75,41 @@ class DssTokenServiceRequestPinTest : FunSpec({
 
 		service(callback, padLibrary).requestPin(card) shouldBe "1234".sensitive()
 
-		verify(exactly = 1) { callback.requestPassword("Enter PIN for Card", "PKCS#11 PIN Required") }
+		verify(exactly = 1) {
+			callback.requestPassword(
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT, "Card"),
+				LocalizableText.of(MessageKey.SIGNING_PIN_PROMPT_TITLE),
+			)
+		}
+	}
+
+	test("a password a caller asks for with texts of its own is asked for through the dialog with those texts") {
+		val callback = mockk<PasswordCallback> {
+			every {
+				requestPassword(
+					LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, "key.p12"),
+					LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
+				)
+			} returns "secret".sensitive()
+		}
+
+		service(callback).requestPassword(
+			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT, "key.p12"),
+			LocalizableText.of(MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE),
+		) shouldBe "secret".sensitive()
+	}
+
+	test("in English, the request reads as it always did, with the token's name as written") {
+		val callback = dialog("1234")
+
+		service(callback).requestPin(card.copy(name = "a%2\$s"))
+
+		verify(exactly = 1) {
+			callback.requestPassword(
+				match { it.english() == "Enter PIN for a%2\$s" },
+				match { it.english() == "PKCS#11 PIN Required" },
+			)
+		}
 	}
 
 	test("a cancelled dialog gives no PIN") {

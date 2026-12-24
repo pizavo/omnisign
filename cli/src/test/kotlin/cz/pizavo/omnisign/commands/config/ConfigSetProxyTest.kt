@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
@@ -128,7 +129,12 @@ class ConfigSetProxyTest : FunSpec({
 		val (result, saved) = configSet("--proxy-password", "-", base = stored)
 
 		result.statusCode shouldBe 0
-		verify { passwordCallback.requestPassword("Proxy password", "Proxy Password") }
+		verify {
+			passwordCallback.requestPassword(
+				LocalizableText.Literal("Proxy password"),
+				LocalizableText.Literal("Proxy Password"),
+			)
+		}
 		verify {
 			credentialStore.setPassword(
 				HttpProxyConfig.CREDENTIAL_SERVICE, "alice@proxy.example:3128", "typed".sensitive()

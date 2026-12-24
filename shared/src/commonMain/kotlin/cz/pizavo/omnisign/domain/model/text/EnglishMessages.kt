@@ -79,6 +79,18 @@ internal object EnglishMessages {
 			"Failed to unlock token"
 		MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED ->
 			"Password entry cancelled"
+		MessageKey.SIGNING_PIN_PROMPT ->
+			"Enter PIN for %1\$s"
+		MessageKey.SIGNING_PIN_PROMPT_TITLE ->
+			"PKCS#11 PIN Required"
+		MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT ->
+			"Enter password for %1\$s"
+		MessageKey.SIGNING_PKCS12_PASSWORD_PROMPT_TITLE ->
+			"PKCS#12 Password Required"
+		MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT ->
+			"Enter password for keystore %1\$s"
+		MessageKey.SIGNING_KEYSTORE_PASSWORD_PROMPT_TITLE ->
+			"Keystore Password"
 		MessageKey.SIGNING_LOAD_CERTS_FROM_FILE_FAILED ->
 			"Failed to load certificates from file"
 		MessageKey.SIGNING_NO_CERT_FOUND ->

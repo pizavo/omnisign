@@ -572,7 +572,7 @@ class ConfigSetTest : FunSpec({
 		result.statusCode shouldBe 0
 		result.stderr shouldBe ""
 		update.captured(base) shouldBe base.copy(timestampServer = null)
-		verify(exactly = 0) { passwordCallback.requestPassword(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
@@ -669,7 +669,7 @@ class ConfigSetTest : FunSpec({
 			result.stderr.trim() shouldBe "❌ $message, so nothing was saved. Give only one of them."
 		}
 		coVerify(exactly = 0) { setGlobalConfig(any()) }
-		verify(exactly = 0) { passwordCallback.requestPassword(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 

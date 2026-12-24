@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.cli
 
 import com.github.ajalt.mordant.terminal.Terminal
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -52,12 +53,12 @@ class CliPasswordCallback internal constructor(
 	 * Prompt for a password or PIN, through the console where there is one and on stderr otherwise, and read it
 	 * without showing it.
 	 *
-	 * @param prompt Message displayed before the input.
+	 * @param prompt Message displayed, in English, before the input.
 	 * @param title Ignored for CLI; present for interface compatibility.
 	 * @return The entered value, or `null` if the user cancelled (empty input or EOF).
 	 */
-	override fun requestPassword(prompt: String, title: String): Sensitive<String>? =
-		readAnswer("$prompt: ")?.takeIf { it.isNotEmpty() }?.sensitive()
+	override fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>? =
+		readAnswer("${prompt.english()}: ")?.takeIf { it.isNotEmpty() }?.sensitive()
 
 	/**
 	 * Show [prompt] and read one line of input: through the console where there is one, with echo off where stdin is

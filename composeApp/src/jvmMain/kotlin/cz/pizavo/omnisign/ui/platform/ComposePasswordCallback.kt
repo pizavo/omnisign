@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.platform.PasswordCallback
 import kotlinx.coroutines.CompletableDeferred
@@ -45,11 +46,11 @@ class ComposePasswordCallback : PasswordCallback, PasswordDialogController {
 	 * This method blocks the calling thread until the dialog is dismissed, and while another prompt
 	 * is shown, until that one has been answered first.
 	 *
-	 * @param prompt Message describing what the password is for.
-	 * @param title Dialog title text.
+	 * @param prompt Message describing what the password is for, which the dialog shows in the app's language.
+	 * @param title Dialog title text, shown in the app's language too.
 	 * @return The entered password, or `null` if the user canceled.
 	 */
-	override fun requestPassword(prompt: String, title: String): Sensitive<String>? = runBlocking {
+	override fun requestPassword(prompt: LocalizableText, title: LocalizableText): Sensitive<String>? = runBlocking {
 		prompts.withLock {
 			val shown = PasswordDialogRequest(prompt = prompt, title = title)
 			val answer = CompletableDeferred<Sensitive<String>?>()
