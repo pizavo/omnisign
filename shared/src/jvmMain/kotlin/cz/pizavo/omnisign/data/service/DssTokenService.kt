@@ -59,7 +59,7 @@ import kotlin.coroutines.cancellation.CancellationException
  *   `pkcs11ProbeTimeoutSeconds` as the discovery probes do.
  * @property openPkcs11Token Opens a PKCS#11 token at the slot its [TokenInfo] is pinned to, to log in with
  *   the PIN the [PasswordInputCallback] gives when the token asks for one; by default a DSS
- *   [Pkcs11SignatureToken].
+ *   [Pkcs11SignatureToken] that loads the library at exactly the token's path.
  */
 class DssTokenService(
 	private val passwordCallback: PasswordCallback,
@@ -657,9 +657,15 @@ class DssTokenService(
 		/**
 		 * Open the PKCS#11 token [tokenInfo] at the slot it is pinned to, or at slot 0, DSS's default,
 		 * when it is pinned to none, to log in with the PIN [callback] gives.
+		 *
+		 * DSS only doubles the backslashes of the library's path, so the JDK would read a line break in
+		 * `C:\Program Files\nCipher`. The token has the path written by [sunPkcs11LibraryText] instead.
 		 */
 		fun pkcs11Token(tokenInfo: TokenInfo, callback: PasswordInputCallback): Pkcs11SignatureToken =
-			Pkcs11SignatureToken(tokenInfo.path, callback, tokenInfo.pkcs11SlotId?.toInt() ?: 0, -1, null)
+			object : Pkcs11SignatureToken(tokenInfo.path, callback, tokenInfo.pkcs11SlotId?.toInt() ?: 0, -1, null) {
+				override fun escapePath(pathToEscape: String?): String =
+					pathToEscape?.let { sunPkcs11LibraryText(it) }.orEmpty()
+			}
 
 		/**
 		 * OID of the QCStatements X.509 extension (RFC 3739 / ETSI EN 319 412).
