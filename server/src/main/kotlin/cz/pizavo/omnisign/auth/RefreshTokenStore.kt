@@ -110,7 +110,8 @@ interface RefreshTokenStore {
     suspend fun deleteAllFor(userId: String): Int
 
     /**
-     * Delete every refresh token whose expiry is in the past.
+     * Delete every refresh token whose expiry is in the past, except a used one that is still
+     * recognised when it comes back (see [rotate]).
      *
      * [rotate] already rejects an expired row lazily, so this never affects whether a token is
      * accepted — it only bounds how many dead rows the store carries. A background cycle
