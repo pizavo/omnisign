@@ -32,6 +32,7 @@ import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.signature.CertificateChainLink
 import cz.pizavo.omnisign.domain.model.signature.CertificateDetailSection
 import cz.pizavo.omnisign.domain.model.signature.CertificateField
@@ -158,7 +159,6 @@ class OpenApiSchemasTest : FunSpec({
 	/** The fields that are text in their class but always hold a name of an enumeration, which their schema says. */
 	val namesOfEnumerations = mapOf(
 		"CapabilitiesResponse" to mapOf("allowedOperations" to "list of AllowedOperation"),
-		"SigningResultMeta" to mapOf("signatureLevel" to "SignatureLevel"),
 		"TimestampResultMeta" to mapOf("newLevel" to "SignatureLevel"),
 	)
 
@@ -266,6 +266,12 @@ class OpenApiSchemasTest : FunSpec({
 				requiredFields(schemas.path(name)) shouldContainExactlyInAnyOrder always
 			}
 		}
+	}
+
+	test("the level in SigningResultMeta is a level a signature can reach, or the word for one that is not known") {
+		schemas.path("SigningResultMeta").path("properties").path("signatureLevel").path("enum").values()
+			.map { it.stringValue() } shouldContainExactlyInAnyOrder
+			SignatureLevel.entries.map { it.name } + SigningResult.UNKNOWN_LEVEL
 	}
 
 	enumerations.forEach { (name, serializer) ->
