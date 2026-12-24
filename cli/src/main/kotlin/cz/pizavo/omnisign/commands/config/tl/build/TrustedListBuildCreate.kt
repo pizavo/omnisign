@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.SERVICE_STATUS_HINTS
 import cz.pizavo.omnisign.domain.model.config.SERVICE_TYPE_HINTS
 import cz.pizavo.omnisign.domain.model.config.TrustServiceDraft
 import cz.pizavo.omnisign.domain.model.config.TrustServiceProviderDraft
+import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
 import cz.pizavo.omnisign.extensions.*
 import kotlin.concurrent.atomics.AtomicBoolean
@@ -46,7 +47,8 @@ import kotlin.io.path.absolute
  *
  * The name of a draft that exists already is refused before the first question, and nothing is
  * changed: the wizard would replace that draft, providers and services included, with the new one,
- * and Ctrl+C would then delete it.
+ * and Ctrl+C would then delete it. For the same reason it asks nothing while the configuration cannot
+ * be read, since such a draft may be in it.
  */
 class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	private val manageTl: ManageTrustedListsUseCase by inject()
@@ -66,7 +68,9 @@ class TrustedListBuildCreate : CliktCommand(name = "create"), KoinComponent {
 	
 	@OptIn(ExperimentalAtomicApi::class)
 	override fun run(): Unit = runBlocking {
-		if (manageTl.getDraft(name).isRight()) {
+		val existing = manageTl.getDraft(name)
+		existing.onLeft { if (it is ConfigurationError.LoadFailed) failWith(it) }
+		if (existing.isRight()) {
 			echo(
 				"❌ Draft '$name' exists already, so nothing was changed: the wizard starts a new draft, which " +
 						"would replace it, providers and services included. Change its providers and services with " +

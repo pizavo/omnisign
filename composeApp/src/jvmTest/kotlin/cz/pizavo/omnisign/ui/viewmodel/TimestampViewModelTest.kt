@@ -1058,10 +1058,12 @@ class TimestampViewModelTest : FunSpec({
 	 * pending.
 	 */
 	suspend fun TestScope.extendWithRenewalOffer(saved: OperationResult<Unit>): TimestampViewModel {
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+		val config = AppConfig(
 			global = GlobalConfig(),
 			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
 		)
+		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		coEvery { configRepository.saveConfig(any()) } returns saved
 		coEvery { archivingRepository.extendDocument(any()) } returns
 				ArchivingResult(

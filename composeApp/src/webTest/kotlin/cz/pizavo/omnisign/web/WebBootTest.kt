@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.CapabilitiesRepository
 import cz.pizavo.omnisign.testing.mockAuthApi
+import cz.pizavo.omnisign.ui.platform.StorageRefusal
 import cz.pizavo.omnisign.web.auth.SessionOutcome
 import cz.pizavo.omnisign.web.auth.WebSessionState
 import cz.pizavo.omnisign.web.auth.handoffCodeFromUrl
@@ -34,11 +35,13 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies [WebBoot]: the app counts as signed in only once the server has said that it requires no sign-in or has
  * given a session, a server that does not answer is asked again and then reported as unreachable, and the sign-in a
- * page load carries is still completed once the server answers.
+ * page load carries is still completed once the server answers. A browser that refuses the app its storage ends the
+ * boot at the login screen, which says so.
  *
  * The address and the tab's storage are the real ones of the page the runner serves, and are restored after each
  * test.
@@ -228,4 +231,19 @@ class WebBootTest : FunSpec({
 		connected.session shouldBe SessionOutcome(authenticated = true)
 		session.authenticated.value shouldBe true
 	}
+
+	test("ends at the login screen, which says why, when the browser does not hand out the verifier of a code")
+		.config(timeout = 10.seconds) {
+			val session = WebSessionState()
+			val authApi = mockAuthApi { respond("", HttpStatusCode.Unauthorized) }
+			val boot = WebBoot(FakeServer({ capabilities(authEnabled = true) }), authApi, session)
+			window.history.replaceState(null, "", window.location.pathname + "?code=handoff-123")
+			storeVerifier("verifier-1") shouldBe true
+
+			StorageRefusal.ACCESS.during { boot.connect() }
+
+			boot.state.value.shouldBeInstanceOf<WebBootState.Connected>().session shouldBe
+				SessionOutcome(authenticated = false, loginFailed = true, siteDataBlocked = true)
+			session.authenticated.value shouldBe false
+		}
 })

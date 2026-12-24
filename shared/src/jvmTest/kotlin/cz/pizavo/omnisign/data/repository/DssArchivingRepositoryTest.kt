@@ -283,6 +283,7 @@ class DssArchivingRepositoryTest : FunSpec({
 		earliestRenewalAt = Instant.parse("2099-01-01T00:00:00Z"),
 		profile = profile,
 		profileRecorded = true,
+		algorithmDates = RenewalAlgorithmDates(listOf(cryptographicSuite)).fingerprint,
 	)
 
 	test("the level inspection takes its anchors from the configuration it is given, not the active profile") {
@@ -715,6 +716,17 @@ class DssArchivingRepositoryTest : FunSpec({
 				"sig", TimestampType.SIGNATURE_TIMESTAMP, expiry = freshCert,
 				signatureDigest = DigestAlgorithm.SHA256, signatureEncryption = EncryptionAlgorithm.RSA,
 				signatureKeyLength = "1024",
+			),
+		)
+		repository.needsRenewal(timestamps, renewalThreshold, cryptographicSuite) shouldBe RenewalDecision.NEEDED
+	}
+
+	test("needsRenewal judges a signature digest alone when DSS does not know the size of the key") {
+		val timestamps = listOf(
+			timestamp(
+				"sig", TimestampType.SIGNATURE_TIMESTAMP, expiry = freshCert,
+				signatureDigest = DigestAlgorithm.SHA1, signatureEncryption = EncryptionAlgorithm.RSA,
+				signatureKeyLength = "?",
 			),
 		)
 		repository.needsRenewal(timestamps, renewalThreshold, cryptographicSuite) shouldBe RenewalDecision.NEEDED

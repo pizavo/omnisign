@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.plugins.NoStore
 import cz.pizavo.omnisign.plugins.failedLoginReturn
 import cz.pizavo.omnisign.plugins.loginReturnFilter
@@ -104,7 +105,8 @@ private val logger = KotlinLogging.logger {}
  *   a real session, answering with the same [TokenResponse] as the callback's JSON branch and
  *   setting the refresh cookie as well. Rejects with
  *   `401 INVALID_HANDOFF_CODE` when the code is unknown / expired / already-redeemed / not
- *   bound to the presented verifier, `400 MISSING_HANDOFF_CODE` on a malformed body, and
+ *   bound to the presented verifier, `401 SESSION_EXPIRED` when the session is over before the
+ *   code is redeemed, `400 MISSING_HANDOFF_CODE` on a malformed body, and
  *   `503 AUTH_NOT_CONFIGURED` when authentication is off.
  *
  * - `GET /auth/session` — returns [SessionResponse] for the caller identified by a valid
@@ -229,6 +231,11 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                             try {
                                 idTokenVerifier.verify(provider, idTokenString)
                             } catch (e: IdTokenVerificationException) {
+                                val proxyFailure = e.outboundProxyFailure()
+                                if (proxyFailure != null) {
+                                    call.refuseLoginAtProxy(loginRequest, config, provider.name, proxyFailure)
+                                    return@get
+                                }
                                 logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
                                 call.refuseLogin(
                                     loginRequest,
@@ -243,13 +250,18 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                             null
                         }
 
-                        val result = resolvePrincipalFromOidc(
-                            provider = provider,
-                            oauthToken = oauthPrincipal,
-                            verifiedIdToken = verifiedIdToken,
-                            discoveryService = discoveryService,
-                            userInfoService = userInfoService,
-                        )
+                        val result = try {
+                            resolvePrincipalFromOidc(
+                                provider = provider,
+                                oauthToken = oauthPrincipal,
+                                verifiedIdToken = verifiedIdToken,
+                                discoveryService = discoveryService,
+                                userInfoService = userInfoService,
+                            )
+                        } catch (e: OutboundProxyException) {
+                            call.refuseLoginAtProxy(loginRequest, config, provider.name, e.message.orEmpty())
+                            return@get
+                        }
 
                         if (result == null) {
                             call.refuseLogin(
@@ -427,15 +439,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 if (bodyToken == null) {
                     call.response.clearRefreshCookie(secureCookies)
                 }
-                call.respond(
-                    HttpStatusCode.Unauthorized,
-                    ApiError(
-                        error = "SESSION_EXPIRED",
-                        message = "Session exceeded the maximum lifetime of " +
-                                "${config.session.maxSessionSeconds} seconds since the original " +
-                                "authentication. Re-authenticate via the identity provider.",
-                    ),
-                )
+                call.respondSessionExpired(config.session)
                 return@post
             }
 
@@ -511,10 +515,14 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  * behind one address, so a sign-out counted against it could be turned away with `429`, leaving
  * alive a session its user meant to end.
  *
+ * While authentication is off, the server issues no refresh token and accepts none, so it deletes none either: the
+ * answer is the same, and the sessions database is not opened, which would also create one where there is none.
+ *
+ * @param authEnabled Whether the server's configuration turns authentication on.
  * @param secureCookies Whether the refresh cookie is marked `Secure`, as [authRoutes] sets it; the
  *   cookie that clears it has to match.
  */
-fun Route.logoutRoute(secureCookies: Boolean = false) {
+fun Route.logoutRoute(authEnabled: Boolean, secureCookies: Boolean = false) {
     val refreshTokenStore by inject<RefreshTokenStore>()
 
     route("/auth/logout") {
@@ -522,7 +530,7 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
 
         post {
             val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-            if (request != null && request.refreshToken.isNotBlank()) {
+            if (authEnabled && request != null && request.refreshToken.isNotBlank()) {
                 refreshTokenStore.deleteLogin(request.refreshToken)
             }
             call.response.clearRefreshCookie(secureCookies)
@@ -559,6 +567,32 @@ private suspend fun RoutingCall.refuseLogin(
 }
 
 /**
+ * Refuse a login at the callback because the server's request for the provider's keys or for its user did not get
+ * through the outbound proxy, and log what failed there (see [outboundProxyFailureWarning]). The provider had no part
+ * in it, so the refusal is not one of those that blame it.
+ *
+ * @param loginRequest What the app asked for when it started the login, or `null` for a login without a hand-off.
+ * @param config Names the pages a login may return to.
+ * @param providerName The provider's configured name, for the log.
+ * @param failure What went wrong at which proxy.
+ */
+private suspend fun RoutingCall.refuseLoginAtProxy(
+    loginRequest: LoginRequest?,
+    config: AuthConfig,
+    providerName: String,
+    failure: String,
+) {
+    logger.warn { outboundProxyFailureWarning(providerName, failure) }
+    refuseLogin(
+        loginRequest,
+        config,
+        HttpStatusCode.Unauthorized,
+        LoginRefusal.PROXY_FAILED,
+        OUTBOUND_PROXY_FAILURE_MESSAGE,
+    )
+}
+
+/**
  * Fetch OIDC user claims and map them to an [OidcAuthResult].
  *
  * Uses the [OidcDiscoveryService] to find the UserInfo endpoint, then calls
@@ -585,6 +619,8 @@ private suspend fun RoutingCall.refuseLogin(
  *
  * @param verifiedIdToken The login's verified id_token, or `null` when it was not verified.
  * @return The resolved [OidcAuthResult], or `null` on failure.
+ * @throws OutboundProxyException when a request did not get through the server's outbound proxy, which is no failure
+ *   of the IdP.
  */
 private suspend fun resolvePrincipalFromOidc(
     provider: OidcProviderConfig,
@@ -630,6 +666,8 @@ private suspend fun resolvePrincipalFromOidc(
         }
     } catch (ex: CancellationException) {
         throw ex
+    } catch (ex: OutboundProxyException) {
+        throw ex
     } catch (ex: Exception) {
         logger.error(ex) { "Failed to resolve user info for provider '${provider.name}'" }
         null
@@ -672,10 +710,16 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * [TokenResponse] JSON body to [call].
  *
  * The refresh token is persisted in [refreshTokenStore] for as long as [refreshTokenTtl] says,
- * so it never outlives the session; the access token is a signed JWT with TTL
- * [SessionConfig.tokenExpirySeconds]. A token issued before [SessionConfig.maxSessionSeconds]
- * was lowered, or by a version that gave every token its full lifetime, may outlive its session,
- * so `/auth/refresh` still checks the session's age itself.
+ * and the access token is a signed JWT that lasts [SessionConfig.tokenExpirySeconds] or until the
+ * session ends (see [JwtSessionService.issue]), so neither outlives the session, and
+ * [TokenResponse.expiresIn] says how long the access token really lasts. A token issued before
+ * [SessionConfig.maxSessionSeconds] was lowered, or by a version that gave every token its full
+ * lifetime, may outlive its session, so `/auth/refresh` and [JwtSessionService.verify] still check
+ * the session's age themselves.
+ * For a session that is over by now, the answer is `401 SESSION_EXPIRED`, and no token is handed
+ * out. When the session ends just after `/auth/refresh` has rotated its token, [successor] is
+ * stored already, and the browser's cookie keeps the used token. That is harmless: nobody receives
+ * [successor], which expires with the session, and the next refresh with the used token is refused.
  * Every route that starts or continues a session funnels through here — the login callbacks,
  * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal and the successor
  * returned by [RefreshTokenStore.rotate], the principal's `authTime` being the original SSO
@@ -723,14 +767,18 @@ private suspend fun respondWithTokens(
     secureCookies: Boolean,
     successor: RefreshToken? = null,
 ) {
-    val jwt = jwtService.issue(principal)
+    val access = jwtService.issue(principal)
+    if (access == null) {
+        call.respondSessionExpired(sessionConfig)
+        return
+    }
     val refresh = successor ?: refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
     if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(
-            token = jwt,
+            token = access.token,
             refreshToken = refresh.token,
-            expiresIn = sessionConfig.tokenExpirySeconds,
+            expiresIn = access.expiresIn,
             user = SessionResponse(
                 userId = principal.userId,
                 email = principal.email,
@@ -742,8 +790,24 @@ private suspend fun respondWithTokens(
 }
 
 /**
+ * Answer `401 SESSION_EXPIRED`: the session is over, and only a new sign-in helps.
+ *
+ * @param config Says how long a session may last.
+ */
+private suspend fun RoutingCall.respondSessionExpired(config: SessionConfig) {
+    respond(
+        HttpStatusCode.Unauthorized,
+        ApiError(
+            error = "SESSION_EXPIRED",
+            message = "Session exceeded the maximum lifetime of ${config.maxSessionSeconds} seconds since the " +
+                "original authentication. Re-authenticate via the identity provider.",
+        ),
+    )
+}
+
+/**
  * How long a refresh token issued to [principal] now is valid: [SessionConfig.refreshTokenLifetimeSeconds],
- * or what is left of [SessionConfig.maxSessionSeconds] since the SSO login when that is less.
+ * or what is left until the end of the session (see [sessionEnd]) when that is less.
  *
  * A token that outlived its session could never be redeemed, and would only keep the user's e-mail
  * address and name in the store.
@@ -752,7 +816,7 @@ private suspend fun respondWithTokens(
  * @return The time to live, which is negative when the session is over already.
  */
 private fun SessionConfig.refreshTokenTtl(principal: AuthenticatedPrincipal): Duration =
-    minOf(refreshTokenLifetimeSeconds.seconds, principal.authTime + maxSessionSeconds.seconds - Clock.System.now())
+    minOf(refreshTokenLifetimeSeconds.seconds, sessionEnd(principal.authTime) - Clock.System.now())
 
 /**
  * Append the hand-off [code] to [returnTo] as a query parameter, preserving anything already

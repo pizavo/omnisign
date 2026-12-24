@@ -215,13 +215,24 @@ one does not know — Settings and the Profiles panel say that it cannot be read
 lists no profiles and cannot add one, signing, validation and timestamping run with the default
 settings, and OmniSign never saves a change over the file, so nothing in it is lost. Fix the file,
 or move it elsewhere to start over from the defaults; the Profiles panel reads it again when you
-next open it. A save replaces the file in one step, so a save cut short by a crash or a full disk
-leaves the previous configuration in place.
+next open it.
+
+If there is no file, the app creates it with the default settings. While that is not possible, as when
+the drive its folder is on is away, Settings and the Profiles panel say so and save nothing, and
+exporting the configuration fails too, so the default settings do not end up in the place of your own
+once the folder is back. If the file or its folder is only out of reach for a moment, open Settings or
+the Profiles panel again, or save the change again. A save replaces the file in one step, so a save cut
+short by a crash or a full disk leaves the previous configuration in place.
 
 Update the desktop app and the CLI together. An older version reads a file that a newer one wrote, but
-leaves out the settings it does not know and drops them from the file with its next save, without a
-message. Version 1.17.0 of the desktop app and version 1.23.0 of the CLI, and those before them, drop
-the [HTTP proxy](guides/settings.mdx#proxy) this way, and OmniSign then goes online without it. After
-you have gone back to an older version, or used one beside a newer one, check Settings in the newer
-version and set again what is missing.
+works without the settings it does not know. A save keeps them in the file, each with the profile,
+renewal job, trusted list or other part of the configuration it belongs to. What you remove or rename
+there goes with all of its settings, and so do the ones of a timestamp server, proxy or trusted list
+that you replace with one at another address.
+
+Version 1.17.0 of the desktop app and version 1.23.0 of the CLI, and those before them, drop the
+settings they do not know from the file with their next save instead, without a message. The
+[HTTP proxy](guides/settings.mdx#proxy) is lost this way, and OmniSign then goes online without it.
+After you have gone back to one of those versions, or used one beside a newer one, check Settings in the
+newer version and set again what is missing.
 

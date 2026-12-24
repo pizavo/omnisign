@@ -37,7 +37,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 		RenewalJob(name = name, globs = globs)
 	
 	test("upsert saves a new job") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		
@@ -49,7 +49,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	
 	test("upsert replaces an existing job") {
 		val existing = baseConfig.copy(renewalJobs = mapOf("j1" to job("j1", listOf("/old/**"))))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		
@@ -59,7 +59,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	}
 
 	test("upsert stores a job under its name without the whitespace around it") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -70,7 +70,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	}
 
 	test("upsert refuses a blank name, a buffer under a day and a negative number of backups, saving nothing") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.upsert(job(" ")).shouldBeLeft() shouldBe ConfigurationError.renewalJobNameBlank()
 		useCase.upsert(job("j1").copy(renewalBufferDays = 0)).shouldBeLeft() shouldBe
@@ -84,7 +84,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	}
 
 	test("upsert takes a buffer of one day and no backups") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -96,7 +96,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 
 	test("upsert refuses a profile that does not exist, saving nothing, and takes one that does") {
 		val config = baseConfig.copy(profiles = mapOf("corp" to ProfileConfig(name = "corp")))
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -110,7 +110,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 
 	test("remove deletes existing job") {
 		val existing = baseConfig.copy(renewalJobs = mapOf("j1" to job("j1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		
@@ -120,7 +120,7 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	}
 	
 	test("remove returns error for unknown job") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.remove("nonexistent").shouldBeLeft()
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
@@ -128,13 +128,13 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 	
 	test("get returns correct job") {
 		val config = baseConfig.copy(renewalJobs = mapOf("j1" to job("j1")))
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		
 		useCase.get("j1").shouldBeRight().name shouldBe "j1"
 	}
 	
 	test("get returns error for unknown job") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.get("missing").shouldBeLeft()
 	}
@@ -143,14 +143,14 @@ class ManageRenewalJobsUseCaseTest : FunSpec({
 		val config = baseConfig.copy(
 			renewalJobs = mapOf("a" to job("a"), "b" to job("b"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		
 		val jobs = useCase.list().shouldBeRight()
 		jobs.keys shouldBe setOf("a", "b")
 	}
 	
 	test("list returns empty map when no jobs configured") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.list().shouldBeRight().shouldBeEmpty()
 	}

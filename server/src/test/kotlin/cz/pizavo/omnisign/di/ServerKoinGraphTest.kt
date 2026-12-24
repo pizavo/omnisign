@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.di
 
+import cz.pizavo.omnisign.auth.IdTokenVerifier
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.CorsConfig
 import cz.pizavo.omnisign.config.ListenConfig
@@ -7,10 +8,12 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
+import cz.pizavo.omnisign.data.repository.OutboundHttpClient
 import cz.pizavo.omnisign.data.service.Pkcs11CryptoTokenKitResolver
 import cz.pizavo.omnisign.data.service.Pkcs11DiagnosticsService
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.kotest.core.spec.style.FunSpec
 import io.ktor.client.engine.HttpClientEngine
@@ -44,7 +47,8 @@ import org.koin.test.verify.injectedParameters
  * reported missing. Whitelisting them is safe precisely because nothing declares them: no definition
  * could resolve one from the graph even if it asked. `Pkcs11DiagnosticsService` is given
  * `ProcessBuilder::start` as a literal, a function with no default, so its definition alone is declared
- * to take a `Function1`, as in [cz.pizavo.omnisign.di.JvmKoinGraphTest].
+ * to take a `Function1`, as in [cz.pizavo.omnisign.di.JvmKoinGraphTest]. [IdTokenVerifier] is given the function
+ * that fetches a provider's keys in the same way, and [OutboundHttpClient] the proxy of `server.yml`.
  *
  * Note what this therefore does *not* reach. A definition written as `single<SomeInterface> { Impl() }`
  * has the interface as its primary type, and an interface has no constructor to reflect over, so the
@@ -91,6 +95,11 @@ class ServerKoinGraphTest : FunSpec({
 		definition<Pkcs11DiagnosticsService>(Function1::class),
 	)
 
+	val serverInjections = injectedParameters(
+		definition<IdTokenVerifier>(Function1::class),
+		definition<OutboundHttpClient>(HttpProxyConfig::class),
+	)
+
 	test("the server graph resolves every dependency it declares") {
 		val graph = Verification(appModule, extraTypes) +
 			Verification(jvmRepositoryModule, extraTypes, injections) +
@@ -101,6 +110,7 @@ class ServerKoinGraphTest : FunSpec({
 					signingConfig = AppConfig(global = GlobalConfig()),
 				),
 				extraTypes,
+				serverInjections,
 			)
 
 		graph.verify()

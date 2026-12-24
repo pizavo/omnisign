@@ -55,6 +55,12 @@ sealed interface SettingsError {
 	/** Installing the OS scheduler failed; [reason] is the underlying cause, or `null` when it gave none. */
 	data class SchedulerInstallFailed(val reason: String?) : SettingsError
 
+	/**
+	 * Removing the renewal job from the OS scheduler failed, so it may go on running; [reason] is the underlying
+	 * cause, or `null` when the OS scheduler gave none.
+	 */
+	data class SchedulerRemovalFailed(val reason: String?) : SettingsError
+
 	/** The exported configuration archive could not be saved; [reason] is the underlying cause. */
 	data class ArchiveNotSaved(val reason: String) : SettingsError
 
@@ -88,6 +94,10 @@ fun SettingsError.resolve(): String = when (this) {
 	is SettingsError.RefreshFailed -> stringResource(Res.string.settings_error_refresh_failed, reason)
 	is SettingsError.SchedulerInstallFailed -> stringResource(
 		Res.string.settings_error_scheduler_install_failed,
+		reason ?: stringResource(Res.string.settings_error_reason_unknown),
+	)
+	is SettingsError.SchedulerRemovalFailed -> stringResource(
+		Res.string.settings_error_scheduler_removal_failed,
 		reason ?: stringResource(Res.string.settings_error_reason_unknown),
 	)
 	is SettingsError.ArchiveNotSaved -> stringResource(Res.string.settings_error_archive_not_saved, reason)

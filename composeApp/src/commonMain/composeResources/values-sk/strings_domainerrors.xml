@@ -87,6 +87,7 @@
 	<string name="err_config_load_failed">Nepodarilo sa načítať konfiguráciu</string>
 	<string name="err_config_save_failed">Nepodarilo sa uložiť konfiguráciu</string>
 	<string name="err_config_unreadable">Konfiguračný súbor %1$s nemožno prečítať. Súbor opravte alebo ho presuňte inam a začnite odznova s predvolenými hodnotami.</string>
+	<string name="err_config_not_created">Konfiguračný súbor %1$s neexistuje a nepodarilo sa ho vytvoriť. Skontrolujte, či je jeho priečinok dostupný a či sa doň dá zapisovať.</string>
 	<string name="err_config_unreadable_not_overwritten">Konfiguračný súbor %1$s nemožno prečítať, preto zmena nebola uložená. Súbor opravte alebo ho presuňte inam a začnite odznova s predvolenými hodnotami.</string>
 	<string name="err_config_read_only">Konfiguračný súbor %1$s je iba na čítanie, preto zmena nebola uložená.</string>
 	<string name="err_config_serialize_failed">Nepodarilo sa serializovať konfiguráciu do %1$s</string>

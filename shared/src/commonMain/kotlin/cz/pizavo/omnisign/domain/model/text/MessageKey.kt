@@ -316,6 +316,9 @@ enum class MessageKey {
 	/** The on-disk configuration file exists but cannot be read or decoded, so it was left as it is (arg: file path). */
 	CONFIG_UNREADABLE,
 
+	/** There is no on-disk configuration file, and it cannot be created (arg: file path). */
+	CONFIG_NOT_CREATED,
+
 	/**
 	 * The on-disk configuration file exists but cannot be read, so a save that would replace it was
 	 * refused (arg: file path).

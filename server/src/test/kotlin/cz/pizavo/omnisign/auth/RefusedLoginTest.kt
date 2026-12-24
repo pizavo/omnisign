@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.withClue
@@ -29,6 +30,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.cookies.HttpCookies
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -54,7 +56,10 @@ import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
+import java.net.UnknownHostException
 import java.sql.DriverManager
+import javax.net.ssl.SSLHandshakeException
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -98,6 +103,7 @@ class RefusedLoginTest : FunSpec({
 		verifyIdToken: Boolean = false,
 		allowedEmailDomains: List<String> = listOf("*"),
 		requiredClaims: Map<String, List<String>> = emptyMap(),
+		pkce: Boolean = true,
 	) = OidcProviderConfig(
 		name = "idp",
 		preset = preset,
@@ -107,6 +113,7 @@ class RefusedLoginTest : FunSpec({
 		allowedEmailDomains = allowedEmailDomains,
 		requiredClaims = requiredClaims,
 		verifyIdToken = verifyIdToken,
+		pkce = pkce,
 	)
 
 	/**
@@ -114,6 +121,9 @@ class RefusedLoginTest : FunSpec({
 	 *
 	 * @property token The identity provider's answer to the code, or `null` when it does not redeem it.
 	 * @property tokenStatus The status it sends [token] with.
+	 * @property tokenType The content type it sends [token] with.
+	 * @property tokenFailure What the request for the token fails with, or `null` when it is answered.
+	 * @property stoppedAtProxy Whether the code does not get past the server's outbound proxy.
 	 * @property userInfo Its answer about the user, or `null` when it fails.
 	 * @property userInfoStatus The status it sends [userInfo] with.
 	 * @property verified What the id_token says, or `null` for the server's own verifier, which refuses the one in
@@ -125,6 +135,9 @@ class RefusedLoginTest : FunSpec({
 		val provider: OidcProviderConfig,
 		val token: String? = """{"access_token":"t","token_type":"Bearer","id_token":"not-a-jwt"}""",
 		val tokenStatus: HttpStatusCode = HttpStatusCode.OK,
+		val tokenType: ContentType = ContentType.Application.Json,
+		val tokenFailure: Exception? = null,
+		val stoppedAtProxy: Boolean = false,
 		val userInfo: String? = octocat,
 		val userInfoStatus: HttpStatusCode = HttpStatusCode.OK,
 		val verified: VerifiedIdToken? = null,
@@ -132,6 +145,7 @@ class RefusedLoginTest : FunSpec({
 
 	val refusedLogins = listOf(
 		Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.Unauthorized, provider(), token = null),
+		Refused(LoginRefusal.PROXY_FAILED, HttpStatusCode.Unauthorized, provider(), stoppedAtProxy = true),
 		Refused(
 			LoginRefusal.ID_TOKEN_MISSING,
 			HttpStatusCode.Unauthorized,
@@ -167,6 +181,7 @@ class RefusedLoginTest : FunSpec({
 	/** Answers as the identity provider of [login], whose discovery document is served at [discoveryUrl]. */
 	fun identityProvider(login: Refused, discoveryUrl: String) = MockEngine { request ->
 		val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+		if (login.stoppedAtProxy && request.url.toString() == "$idp/token") throw OutboundProxyException("It is down")
 		when (request.url.toString()) {
 			discoveryUrl -> respond(
 				"""
@@ -176,7 +191,10 @@ class RefusedLoginTest : FunSpec({
 				headers = json,
 			)
 
-			"$idp/token" -> login.token?.let { respond(it, login.tokenStatus, json) }
+			"$idp/token" -> login.tokenFailure?.let { throw it }
+				?: login.token?.let {
+					respond(it, login.tokenStatus, headersOf(HttpHeaders.ContentType, login.tokenType.toString()))
+				}
 				?: respond("""{"error":"invalid_client"}""", HttpStatusCode.BadRequest, json)
 
 			"$idp/userinfo" -> login.userInfo?.let { respond(it, login.userInfoStatus, json) }
@@ -714,8 +732,6 @@ class RefusedLoginTest : FunSpec({
 				"with an error code of a form that is not logged" to everything,
 			),
 			Triple(badRequest, """{"error":""}""", "with an error code of a form that is not logged" to everything),
-			Triple(HttpStatusCode.OK, """{"note":"5550100"}""", null to everything),
-			Triple(HttpStatusCode.ServiceUnavailable, "call 5550100", null to everything),
 		)
 		answers.forEach { (status, body, expected) ->
 			withClue("$status $body") {
@@ -735,12 +751,64 @@ class RefusedLoginTest : FunSpec({
 						ApiError("OAUTH_FAILED", failedSignIn)
 				}
 
-				val outcome = code?.let { "refused the authorization code of a login $it" }
-					?: "did not redeem the authorization code of a login and named no error code"
+				val outcome = "refused the authorization code of a login $code"
 				logged.filter { "authorization code of a login" in it.formattedMessage }
 					.map { it.level to it.formattedMessage } shouldBe
 					List(2) { Level.WARN to "Provider 'idp' $outcome, so nobody was signed in. $advice" }
 				logged.filter { "before it was completed" in it.formattedMessage } shouldBe emptyList()
+				logged.filter { "5550100" in it.formattedMessage } shouldBe emptyList()
+			}
+		}
+	}
+
+	test("says what went wrong when the identity provider gave no error code, and nothing of the failure's text") {
+		fun failed(
+			token: String? = null,
+			tokenStatus: HttpStatusCode = HttpStatusCode.OK,
+			tokenType: ContentType = ContentType.Application.Json,
+			tokenFailure: Exception? = null,
+			pkce: Boolean = true,
+		) = Refused(
+			LoginRefusal.OAUTH_FAILED,
+			HttpStatusCode.Unauthorized,
+			provider(pkce = pkce),
+			token = token,
+			tokenStatus = tokenStatus,
+			tokenType = tokenType,
+			tokenFailure = tokenFailure,
+		)
+
+		val failures = listOf(
+			"HTTP 404" to failed("no page 5550100", HttpStatusCode.NotFound),
+			"HTTP 503" to failed("call 5550100", HttpStatusCode(503, "call 5550100")),
+			"HTTP 503" to failed("call 5550100", HttpStatusCode.ServiceUnavailable, pkce = false),
+			"MissingAccessToken" to failed("""{"note":"5550100"}"""),
+			"an answer that holds no token" to
+				failed("<html>Sign in to call 5550100</html>", tokenType = ContentType("text", "html-5550100")),
+			"UnknownHostException" to failed(tokenFailure = UnknownHostException("5550100.idp.example")),
+			"SSLHandshakeException" to failed(tokenFailure = SSLHandshakeException("no path to 5550100")),
+			"HttpRequestTimeoutException" to
+				failed(tokenFailure = HttpRequestTimeoutException("https://idp.example/5550100", 10_000)),
+			"IOException" to failed(
+				tokenFailure = IOException("5550100: Access token query failed with http status 555 for the page"),
+			),
+			"IOException" to
+				failed(tokenFailure = IOException("5550100: java.io.IOException: unsupported content type text/html")),
+		)
+		failures.forEach { (kind, login) ->
+			withClue("$kind, PKCE ${login.provider.pkce}") {
+				val logged = logOf(login) { returned, answered ->
+					returned.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+					Json.decodeFromString<ApiError>(answered.bodyAsText()) shouldBe
+						ApiError("OAUTH_FAILED", failedSignIn)
+				}
+
+				val warning = "Provider 'idp' did not redeem the authorization code of a login and named no error " +
+					"code ($kind), so nobody was signed in. If this happens to every login, check the provider's " +
+					"clientId, its client secret and the redirect URI registered there, and that this server " +
+					"reaches the provider's token endpoint."
+				logged.filter { "authorization code of a login" in it.formattedMessage }
+					.map { it.level to it.formattedMessage } shouldBe List(2) { Level.WARN to warning }
 				logged.filter { "5550100" in it.formattedMessage } shouldBe emptyList()
 			}
 		}

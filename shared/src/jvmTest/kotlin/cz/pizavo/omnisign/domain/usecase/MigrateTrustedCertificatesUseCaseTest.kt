@@ -4,7 +4,12 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.loggedText
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ProfileConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
@@ -41,7 +46,8 @@ import kotlin.io.path.writeText
  * Verifies [MigrateTrustedCertificatesUseCase] reads legacy inline trusted certificates straight
  * from the on-disk config, imports them into the [FileTrustStore] under the correct scope, clears
  * the inline lists, and is a no-op when there is nothing to migrate. A config the typed model rejects
- * is never replaced by the cleared defaults, and one that starts with a byte order mark is migrated.
+ * is never replaced by the cleared defaults, nor is one the repository cannot read for a moment, and one that
+ * starts with a byte order mark is migrated.
  * A store that cannot take the certificates, as one whose index cannot be read, stops the migration
  * with the config file left as it was, while a certificate the store rejects as not a certificate
  * is skipped. The log entry about a config file that does not parse quotes no part of it.
@@ -132,6 +138,33 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 			LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, index.toAbsolutePath().toString())
 		configPath.readText() shouldBe text
 		index.readBytes().toList() shouldBe listOf(0xA1.toByte())
+	}
+
+	test("a configuration that cannot be read for the clearing is not saved, and the next run clears it") {
+		val dir = createTempDirectory("migrate-test")
+		val configPath = dir.resolve("config.json")
+		configPath.writeText(
+			"""{"global": {"validation": {"trustedCertificates":
+				[{"name": "ca", "type": "CA", "certificateBase64": "${selfSignedDerBase64("Root")}"}]}}}""",
+		)
+		val stored = AppConfig(
+			global = GlobalConfig(
+				validation = ValidationConfig(
+					trustedCertificates = listOf(TrustedCertificateRef(type = TrustedCertificateType.CA)),
+				),
+			),
+			profiles = mapOf("work" to ProfileConfig(name = "work")),
+		)
+		val repository = MomentarilyUnreadableConfigRepository(stored)
+		val store = FileTrustStore(dir.resolve("trusted-certs"))
+		val migrate = MigrateTrustedCertificatesUseCase(repository, store, configPath)
+
+		migrate().shouldBeLeft() shouldBe repository.unreadable
+		repository.stored shouldBe stored
+
+		migrate().shouldBeRight()
+		repository.stored shouldBe stored.copy(global = GlobalConfig())
+		store.list(TrustScope.Global).shouldBeRight().single().type shouldBe TrustedCertificateType.CA
 	}
 
 	test("an inline cert the store rejects as not a certificate is skipped, and the others are migrated and cleared") {
@@ -242,6 +275,17 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 
 		configPath.readText() shouldBe text
 		store.list(TrustScope.Global).shouldBeRight().single().type shouldBe TrustedCertificateType.CA
+	}
+
+	test("an account that can keep no config file, as one without a home directory, has nothing to migrate or to log") {
+		val home = createTempDirectory("migrate-test").resolve("home")
+		home.writeText("a file where the home directory should be")
+		val configPath = home.resolve("config.json")
+		val migrate = MigrateTrustedCertificatesUseCase(FileConfigRepository(configPath), mockk(), configPath)
+
+		val logged = loggedText(MigrateTrustedCertificatesUseCase::class) { migrate().shouldBeRight() shouldBe 0 }
+
+		logged shouldBe ""
 	}
 
 	test("the log says where a config file does not parse, without quoting the URL before that place") {

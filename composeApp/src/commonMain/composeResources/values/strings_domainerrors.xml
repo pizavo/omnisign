@@ -87,6 +87,7 @@
 	<string name="err_config_load_failed">Failed to load configuration</string>
 	<string name="err_config_save_failed">Failed to save configuration</string>
 	<string name="err_config_unreadable">The configuration file %1$s cannot be read. Fix the file, or move it elsewhere to start over from the defaults.</string>
+	<string name="err_config_not_created">There is no configuration file %1$s, and it could not be created. Check that its folder can be reached and written to.</string>
 	<string name="err_config_unreadable_not_overwritten">The configuration file %1$s cannot be read, so the change was not saved. Fix the file, or move it elsewhere to start over from the defaults.</string>
 	<string name="err_config_read_only">The configuration file %1$s is read-only, so the change was not saved.</string>
 	<string name="err_config_serialize_failed">Failed to serialize configuration to %1$s</string>

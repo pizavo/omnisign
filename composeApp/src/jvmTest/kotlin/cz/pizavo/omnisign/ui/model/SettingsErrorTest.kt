@@ -11,7 +11,9 @@ import omnisign.composeapp.generated.resources.settings_error_proxy_host_invalid
 import omnisign.composeapp.generated.resources.settings_error_proxy_password_needs_username
 import omnisign.composeapp.generated.resources.settings_error_proxy_password_not_kept
 import omnisign.composeapp.generated.resources.settings_error_proxy_port_invalid
+import omnisign.composeapp.generated.resources.settings_error_reason_unknown
 import omnisign.composeapp.generated.resources.settings_error_scheduler_log_file_not_absolute
+import omnisign.composeapp.generated.resources.settings_error_scheduler_removal_failed
 import org.jetbrains.compose.resources.getString
 
 /**
@@ -26,6 +28,18 @@ class SettingsErrorTest : FunSpec({
 			setContent { BasicText(SettingsError.SchedulerLogFileNotAbsolute.resolve()) }
 
 			onNodeWithText(message).assertExists()
+		}
+	}
+
+	test("a scheduler job that was not removed reads as the message with the reason, or with that none is known") {
+		val unknown = getString(Res.string.settings_error_reason_unknown)
+		for ((reason, shown) in listOf("Access is denied." to "Access is denied.", null to unknown)) {
+			val message = getString(Res.string.settings_error_scheduler_removal_failed, shown)
+			runComposeUiTest {
+				setContent { BasicText(SettingsError.SchedulerRemovalFailed(reason).resolve()) }
+
+				onNodeWithText(message).assertExists()
+			}
 		}
 	}
 

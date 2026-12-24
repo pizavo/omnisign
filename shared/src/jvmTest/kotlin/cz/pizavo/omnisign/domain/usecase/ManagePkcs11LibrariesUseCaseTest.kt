@@ -34,7 +34,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 		CustomPkcs11Library(name = name, path = path)
 
 	test("addLibrary stores a new library entry") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -50,7 +50,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 				customPkcs11Libraries = listOf(lib("opensc", "/old/path.so"))
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -66,7 +66,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 				customPkcs11Libraries = listOf(lib("other"))
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -81,7 +81,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 				customPkcs11Libraries = listOf(lib("opensc"), lib("safenet"))
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -92,7 +92,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 	}
 
 	test("removeLibrary returns error for unknown name") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.removeLibrary("ghost").shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
@@ -106,7 +106,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 				customPkcs11Libraries = listOf(lib("a"), lib("b"))
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		val libs = useCase.listLibraries().shouldBeRight()
 		libs.shouldHaveSize(2)
@@ -114,7 +114,7 @@ class ManagePkcs11LibrariesUseCaseTest : FunSpec({
 	}
 
 	test("listLibraries returns empty list when none registered") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.listLibraries().shouldBeRight().shouldBeEmpty()
 	}

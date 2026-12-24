@@ -224,7 +224,7 @@ class SystemRoutesTest : FunSpec({
                     providerName = "test",
                     authTime = kotlin.time.Clock.System.now(),
                 ),
-            )
+            ).shouldNotBeNull().token
 
             val response = client.get("/api/v1/capabilities") {
                 bearerAuth(token)
@@ -265,7 +265,7 @@ class SystemRoutesTest : FunSpec({
                 providerName = "test",
                 authTime = Clock.System.now(),
             ),
-        )
+        ).shouldNotBeNull().token
 
     val foreignSecret = "another-secret-padded-to-at-least-64-bytes-for-hs512-to-accept-it!!!!".sensitive()
     val unusableHeaders = listOf(

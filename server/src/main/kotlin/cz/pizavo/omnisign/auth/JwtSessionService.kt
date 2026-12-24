@@ -9,6 +9,8 @@ import cz.pizavo.omnisign.config.isSymmetric
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.util.*
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -39,10 +41,12 @@ private val logger = KotlinLogging.logger {}
  * @param secret HMAC signing secret resolved from the `OMNISIGN_JWT_SECRET`
  *   environment variable at server startup, or `null` when auth is disabled. See
  *   [cz.pizavo.omnisign.config.ServerSecrets] for the resolution rules.
+ * @param clock Tells when a token is issued and whether its session is over; replaced in tests.
  */
 class JwtSessionService(
     private val config: SessionConfig,
     secret: Sensitive<String>?,
+    private val clock: Clock = Clock.System,
 ) {
 
     private val algorithm: Algorithm? = secret?.let {
@@ -50,23 +54,26 @@ class JwtSessionService(
     }
 
     /**
-     * Issue a signed JWT for the given [principal].
+     * Issue a signed JWT for the given [principal], valid for [SessionConfig.tokenExpirySeconds], but never past the
+     * end of the session (see [sessionEnd]).
      *
      * @param principal Authenticated user to embed in the token.
-     * @return Signed JWT string.
+     * @return The signed JWT and its lifetime, or `null` when the session is over already.
      * @throws IllegalStateException if no signing secret is configured. Reaching this is a
      *   programming error: `issue` should only be invoked from auth-issuing routes
      *   (`/auth/callback/{name}`, `/auth/refresh`) that are only registered or reachable
      *   when authentication is enabled and a secret is therefore present.
      */
-    fun issue(principal: AuthenticatedPrincipal): String {
+    fun issue(principal: AuthenticatedPrincipal): AccessToken? {
         val alg = checkNotNull(algorithm) {
             "JwtSessionService.issue called but no signing secret is configured " +
                 "(OMNISIGN_JWT_SECRET is unset, typically because auth.enabled is false). " +
                 "Issue should not be reachable in this state — check route gating."
         }
-        val now = Date()
-        val expiry = Date(now.time + config.tokenExpirySeconds * 1_000L)
+        val now = clock.now()
+        val sessionEnd = config.sessionEnd(principal.authTime)
+        if (now >= sessionEnd) return null
+        val expiry = minOf(now + config.tokenExpirySeconds.seconds, sessionEnd)
 
         val builder = JWT.create()
             .withIssuer(config.issuer)
@@ -74,11 +81,11 @@ class JwtSessionService(
             .withSubject(principal.userId)
             .withClaim(CLAIM_PROVIDER, principal.providerName)
             .withClaim(CLAIM_AUTH_TIME, principal.authTime.epochSeconds)
-            .withIssuedAt(now)
-            .withExpiresAt(expiry)
+            .withIssuedAt(Date(now.toEpochMilliseconds()))
+            .withExpiresAt(Date(expiry.toEpochMilliseconds()))
         if (principal.email != null) builder.withClaim(CLAIM_EMAIL, principal.email)
         if (principal.displayName != null) builder.withClaim(CLAIM_DISPLAY_NAME, principal.displayName)
-        return builder.sign(alg)
+        return AccessToken(token = builder.sign(alg), expiresIn = expiry.epochSeconds - now.epochSeconds)
     }
 
     /**
@@ -89,13 +96,18 @@ class JwtSessionService(
      * token that arrives in an auth-disabled deployment fails verification and its
      * sender counts as not signed in.
      *
+     * A token whose session is over (see [sessionEnd]) is refused whatever its own expiry says, so a lowered
+     * [SessionConfig.maxSessionSeconds] holds from the server's next start, for tokens issued before it too. No leeway
+     * is granted, since this server issued the token by the same clock.
+     *
      * Anyone can send a token, and java-jwt answers some malformed ones, such as one whose header is
      * the JSON value `null`, with an exception other than its own [JWTVerificationException]. Any
      * exception therefore means that the token is not valid.
      *
      * @param token Raw JWT string from the `Authorization: Bearer` header.
      * @return The decoded [AuthenticatedPrincipal], or `null` if the token is invalid,
-     *   expired, tampered with, or auth is disabled (no secret configured).
+     *   expired, tampered with, or of a session that is over, or auth is disabled (no secret
+     *   configured).
      */
     @Suppress("TooGenericExceptionCaught")
     fun verify(token: String): AuthenticatedPrincipal? {
@@ -110,13 +122,19 @@ class JwtSessionService(
             val authTimeSeconds = decoded.getClaim(CLAIM_AUTH_TIME).asLong()
                 ?: decoded.issuedAt?.toInstant()?.epochSecond
                 ?: return null
-            AuthenticatedPrincipal(
+            val principal = AuthenticatedPrincipal(
                 userId = decoded.subject,
                 email = decoded.getClaim(CLAIM_EMAIL).asString(),
                 displayName = decoded.getClaim(CLAIM_DISPLAY_NAME).asString(),
                 providerName = decoded.getClaim(CLAIM_PROVIDER).asString(),
                 authTime = Instant.fromEpochSeconds(authTimeSeconds),
             )
+            if (clock.now() < config.sessionEnd(principal.authTime)) {
+                principal
+            } else {
+                logger.debug { "JWT verification failed: the session is over" }
+                null
+            }
         } catch (ex: Exception) {
             logger.debug { "JWT verification failed: ${ex.message}" }
             null

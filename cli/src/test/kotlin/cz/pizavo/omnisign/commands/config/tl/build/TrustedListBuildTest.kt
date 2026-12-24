@@ -408,6 +408,21 @@ class TrustedListBuildTest : FunSpec({
 		coVerify(exactly = 0) { manageTl.deleteDraft(any()) }
 	}
 
+	test("create asks nothing and saves nothing when the configuration that may hold such a draft cannot be read") {
+		coEvery { manageTl.getDraft("internal") } returns ConfigurationError.unreadable("/cfg/config.json").left()
+		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf("config", "tl", "build", "create", "internal"),
+			stdin = schemeAnswers.joinToString("\n", postfix = "\n"),
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "The configuration file /cfg/config.json cannot be read"
+		result.stdout shouldNotContain "Scheme information"
+		coVerify(exactly = 0) { manageTl.upsertDraft(any()) }
+	}
+
 	test("create stops when the draft cannot be saved, and exits non-zero") {
 		coEvery { manageTl.upsertDraft(any()) } returns ConfigurationError.saveFailed(details = "disk full").left()
 

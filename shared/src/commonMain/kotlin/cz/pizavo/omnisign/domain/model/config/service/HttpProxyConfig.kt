@@ -111,7 +111,7 @@ data class HttpProxyConfig(
 		 * valid ([isValidHost]), so that only the letters of ASCII have a case. Others equal one of these
 		 * ignoring case too, such as the dotless `ı` an `i`, but the name they stand in is another host's.
 		 */
-		private fun sameHost(first: String, second: String): Boolean =
+		fun sameHost(first: String, second: String): Boolean =
 			isValidHost(first) && isValidHost(second) && first.equals(second, ignoreCase = true)
 
 		/** The entry of [bypassHosts] that matches every host. */

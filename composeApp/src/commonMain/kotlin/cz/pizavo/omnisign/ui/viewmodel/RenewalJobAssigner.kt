@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.ui.viewmodel
 
 import arrow.core.Either
+import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -76,10 +77,10 @@ class RenewalJobAssigner(
 	 * @param outputFile Absolute path to the file to add.
 	 * @return The name of the assigned job once the configuration is saved; otherwise
 	 *   [RenewalOfferError.JobNotFound] when no job has that name, or [RenewalOfferError.SaveFailed] with the
-	 *   reason the configuration could not be saved.
+	 *   reason the configuration could not be read or saved.
 	 */
 	suspend fun assignToExistingJob(jobName: String, outputFile: String): Either<RenewalOfferError, String> {
-		val appConfig = configRepository.getCurrentConfig()
+		val appConfig = loadedConfig().getOrElse { return it.left() }
 		val job = appConfig.renewalJobs[jobName] ?: return RenewalOfferError.JobNotFound(jobName).left()
 		val updatedJob = job.copy(globs = job.globs + literalRenewalGlob(outputFile))
 		val updatedJobs = appConfig.renewalJobs + (jobName to updatedJob)
@@ -92,16 +93,24 @@ class RenewalJobAssigner(
 	 * @param job The new renewal job to create (must include the output file in [RenewalJob.globs]).
 	 * @return The name of the created job once the configuration is saved; otherwise
 	 *   [RenewalOfferError.JobAlreadyExists] when a job has that name already, or
-	 *   [RenewalOfferError.SaveFailed] with the reason the configuration could not be saved.
+	 *   [RenewalOfferError.SaveFailed] with the reason the configuration could not be read or saved.
 	 */
 	suspend fun createNewJob(job: RenewalJob): Either<RenewalOfferError, String> {
-		val appConfig = configRepository.getCurrentConfig()
+		val appConfig = loadedConfig().getOrElse { return it.left() }
 		if (appConfig.renewalJobs.containsKey(job.name)) {
 			return RenewalOfferError.JobAlreadyExists(job.name).left()
 		}
 		val updatedJobs = appConfig.renewalJobs + (job.name to job)
 		return save(appConfig.copy(renewalJobs = updatedJobs), job.name)
 	}
+
+	/**
+	 * The stored configuration for an assignment to change, or [RenewalOfferError.SaveFailed] with the reason it
+	 * cannot be read. [ConfigRepository.getCurrentConfig] would stand the defaults in for it, and saving those with
+	 * the job added could replace every profile, job and setting the file holds.
+	 */
+	private suspend fun loadedConfig(): Either<RenewalOfferError, AppConfig> =
+		configRepository.loadConfig().mapLeft { RenewalOfferError.SaveFailed(it.localizableText()) }
 
 	/**
 	 * Save [updated] and, only once it is saved, bring the OS scheduler into existence

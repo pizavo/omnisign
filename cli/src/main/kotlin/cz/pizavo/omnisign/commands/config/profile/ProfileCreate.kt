@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.commands.config.profile
 
+import arrow.core.getOrElse
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
@@ -148,7 +149,8 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		}
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
-			configRepository.getCurrentConfig().global.validation.customPolicyPath
+			configRepository.loadConfig().getOrElse { failWith(it, "Failed to save profile") }
+				.global.validation.customPolicyPath
 		}
 		val profile = ProfileConfig(
 			name = name,

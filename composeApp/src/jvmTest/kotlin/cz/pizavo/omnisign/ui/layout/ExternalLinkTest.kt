@@ -14,8 +14,8 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * UI tests for [ExternalLink]: a web address becomes a link that opens through [LocalUriHandler], and any other URL,
- * such as a `javascript:` one a server could send for its source code or a component's homepage, is shown as plain
- * text that opens nothing.
+ * such as a `javascript:` one a server could send for its source code or a component's homepage, or one no browser
+ * opens, is shown as plain text that opens nothing.
  */
 @OptIn(ExperimentalTestApi::class)
 class ExternalLinkTest : FunSpec({
@@ -54,19 +54,20 @@ class ExternalLinkTest : FunSpec({
 		verify(exactly = 0) { handler.openUri(any()) }
 	}
 
-	test("shows a URL that names one host before another as plain text that opens nothing") {
-		val handler = mockk<UriHandler>(relaxed = true)
-		val url = "https://github.com@attacker.example/"
-		runComposeUiTest {
-			setContent {
-				CompositionLocalProvider(LocalUriHandler provides handler) {
-					ExternalLink(text = url, url = url)
+	test("shows a URL that names one host before another, or one no browser opens, as plain text that opens nothing") {
+		listOf("https://github.com@attacker.example/", "https://h:99999/", "https://256.1.1.1/").forEach { url ->
+			val handler = mockk<UriHandler>(relaxed = true)
+			runComposeUiTest {
+				setContent {
+					CompositionLocalProvider(LocalUriHandler provides handler) {
+						ExternalLink(text = url, url = url)
+					}
 				}
+
+				onNodeWithText(url).assertHasNoClickAction().performClick()
 			}
 
-			onNodeWithText(url).assertHasNoClickAction().performClick()
+			verify(exactly = 0) { handler.openUri(any()) }
 		}
-
-		verify(exactly = 0) { handler.openUri(any()) }
 	}
 })

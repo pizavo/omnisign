@@ -17,13 +17,13 @@ Changes take effect when you click **Save**; closing the dialog discards those n
 Each time it opens, the dialog reads the configuration again, after a save still running from the
 last time it was open has finished. Until it has, its settings cannot be changed, apart from
 [Import & Export](#import--export) and [Language & Region](#language--region); when the configuration
-cannot be read, the dialog says why and they stay that way.
+cannot be read, or is missing and cannot be created, the dialog says why and they stay that way.
 A field whose value is out of its range is marked in red, and Save refuses it with an error that
 names the field. Save reads the configuration again before it writes, so a setting the dialog does
 not show keeps what the CLI saved while the dialog was open. When part of a save fails, setting up
-the [renewal scheduler](#scheduler) included, the dialog shows the error and stays open with Save
-enabled, so you can save again; a change made while a save is still running stays in the dialog as
-unsaved.
+or removing the [renewal scheduler](#scheduler) included, the dialog shows the error and stays open
+with Save enabled, so you can save again; a change made while a save is still running stays in the
+dialog as unsaved.
 
 ![Settings dialog](/img/desktop/settings-overview.avif)
 
@@ -270,7 +270,11 @@ file's.
 The policy update date is the day the constraints last changed: saving a change to either level
 sets it to today, as the CLI's `config set` does. Saving keeps the
 [expiration date overrides](/cli/configuration/overview#expiration-date-overrides) set with the CLI,
-which this dialog does not show.
+which this dialog does not show. [Renewal jobs](#renewal-jobs) go by those dates as well, whatever
+the severities here, and with a custom validation policy by the dates in its file too: the earlier of
+the file's date and the default policy's applies, and a document whose archival timestamp relies on an
+algorithm the file does not accept at all is due at once. While the file cannot be read, renewal goes
+by the default policy alone and says so in the log and in each job's log file.
 
 #### Trusted Certificates
 
@@ -283,11 +287,13 @@ For each certificate, choose a **trust role** — **CA**, **TSA**, or **ANY** (t
 then pick a `.pem` / `.der` / `.crt` / `.cer` file (or type its path). Additions and removals are
 **staged**: a new certificate shows a **Pending** badge and a removed one stays visible marked
 **Removing** (with an undo button) until you click **Save**; closing the dialog without saving
-discards the staged changes. Adding a certificate whose fingerprint is already trusted in this
-scope is rejected, unless you have staged its removal: to change a certificate's role, remove it
-and add it again in the other role. Undoing the removal keeps the certificate as it was and drops
-that new addition. The read-only [Trusted Certificates panel](trusted-certificates.mdx) shows the
-resulting global and active-profile certificates.
+discards the staged changes. While a file is being read, which can take a while on a network drive,
+**Save** is disabled; closing the dialog or opening another category gives up the reading. Adding a
+certificate whose fingerprint is already trusted in this scope is rejected, unless you have staged
+its removal: to change a certificate's role, remove it and add it again in the other role. Undoing
+the removal keeps the certificate as it was and drops that new addition. The read-only
+[Trusted Certificates panel](trusted-certificates.mdx) shows the resulting global and active-profile
+certificates.
 
 ![Global Trusted Certificates settings](/img/desktop/settings-trusted-certs.avif)
 
@@ -329,6 +335,8 @@ that are not discovered automatically.
 
 Each entry is the absolute file path to the middleware shared library (`.dll`, `.so`, or
 `.dylib`). Enter the path in full, as OmniSign does not expand variables such as `%ProgramFiles%` in it.
+It uses the path exactly as you enter it, so a folder's name may contain a space, a bracket, `#`, `$`
+or even `${name}`.
 
 On Windows, OmniSign also looks up the card in each reader among the smart cards that vendors have
 registered with Windows, and uses the PKCS#11 library registered for it. Variables in such a registered
@@ -431,8 +439,10 @@ enable it for your account), and the warning is gone the next time you open Sett
 
 At the scheduled time the scheduler launches OmniSign in **headless renewal mode** (no window):
 it checks every configured renewal job and renews each file that owes a preservation step — a file
-below B-LTA as soon as the step it still owes can be taken, a B-LTA file when its archival timestamp
-falls within the job's buffer window — and appends to the scheduler log file when one is set. A
+below B-LTA as soon as the step it still owes can be taken, a B-LTA file when the certificate or an
+algorithm of its archival timestamp expires within the job's buffer window, by the
+[algorithm dates](#algorithm-constraints) of the job's profile — and appends to the scheduler log
+file when one is set. A
 renewed file replaces the original as a document you save over does (see
 [Output file](signing.mdx#output-file)), and keeps the original's owner, group and permissions, or
 on Windows its access control list and its hidden and system flags. On Linux and macOS it does not
@@ -447,6 +457,14 @@ lands in the moment between that check and the write is still lost. Jobs
 with **Notify** enabled raise an OS notification on completion or failure, so unattended renewals
 stay visible; on Windows one that reports a problem stays on screen until you dismiss it. (This is
 the same batch OmniSign runs when started with the `renew` argument.)
+
+A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
+also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.
+Checking such a document means reading it, so Windows downloads it, and the first run over a folder
+kept that way downloads every PDF the job's patterns match. A B-LTA document that is not due yet is
+not read again while neither it nor the settings it is judged under change. One that cannot be
+downloaded, as when there is no connection, is reported as an error, and the next run tries it
+again.
 
 A save here stores the program the scheduler starts, and so does the
 [renewal job offer](signing.mdx#7-renewal-job-offer) when it sets the scheduler up. The CLI's
@@ -503,9 +521,9 @@ configuration.
   and neither does a file that cannot be read at
   all, which gets an error as well. Importing also sets up the [renewal scheduler](#scheduler) for
   the archive's renewal jobs, with its run time and log file, or removes it when the archive has
-  none, as a save does; when it cannot be set up, the dialog says why. A run time or log file that
-  **Save** refuses, such as a relative log path, sets nothing up: the dialog shows the same error,
-  and the scheduler stays as it was until you correct the field and save.
+  none, as a save does; when it cannot be set up or removed, the dialog says why. A run time or log
+  file that **Save** refuses, such as a relative log path, sets nothing up: the dialog shows the same
+  error, and the scheduler stays as it was until you correct the field and save.
 
 ### Appearance (Linux)
 

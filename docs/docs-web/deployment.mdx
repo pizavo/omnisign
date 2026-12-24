@@ -151,10 +151,12 @@ the app fetches an optional **`web-config.json`** served next to `index.html`:
 
 Both keys are optional:
 
-- **`serverUrl`** — the origin API requests go to. When omitted or blank, requests go to the **same
-  origin** that served the bundle, the topology where a reverse proxy serves the web files and passes
-  `/api/v1` and `/auth` through to the server, as the note under [Caching](#caching) describes. Point
-  it at a separate host and [CORS](#cors) must then allow the web origin.
+- **`serverUrl`** — the origin API requests go to. When omitted or blank, requests go to the server
+  URL baked in at build time (`OMNISIGN_SERVER_URL`). The released bundle and image have none, so
+  their requests go to the **same origin** that served the bundle, the topology where a reverse proxy
+  serves the web files and passes `/api/v1` and `/auth` through to the server, as the note under
+  [Caching](#caching) describes. Point it at a separate host and [CORS](#cors) must then allow the
+  web origin.
 - **`organizationName`** — a branding label, see [Branding](#branding).
 
 The file is fetched with a **3-second timeout**. If it is missing, blank, or unreachable, the app falls
@@ -199,6 +201,11 @@ browser that started the sign-in, which it recognizes by a cookie it sets at `/a
 for five minutes, so a sign-in has to start and finish in the same browser, with cookies allowed for
 the server. When the user cancels the sign-in at the IdP, or the server refuses the account, the
 server sends the browser back to the app as well, and the sign-in screen says why.
+
+Meanwhile the app keeps a one-time secret of its own, the verifier that redeems the hand-off code, in
+the tab's `sessionStorage` and nowhere else. In a browser that blocks the app's site data it therefore
+starts no sign-in, and the sign-in screen
+[says so](troubleshooting.mdx#the-sign-in-screen-says-that-my-browser-blocks-site-data).
 
 The access token lives only in the tab's memory,
 and an `HttpOnly` refresh cookie, which the server reads at `/auth/refresh` alone, lets a page reload

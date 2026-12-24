@@ -339,11 +339,10 @@ class ProfileViewModel(
      * Persist the current edit state as a profile and return to the listing view.
      *
      * Stores a newly entered TSA password in the OS credential store first, which can wait for the
-     * keyring to be unlocked. The configuration is then read again, so that what Settings, an import
-     * or the CLI changed while the form was open, that wait included, is kept: the form is copied
-     * onto the profile as it is stored now, or as it was loaded when it is no longer stored, with a
-     * timestamp toggle left on Inherit resolved against the global level as it is now (see
-     * [ProfileEditState.toProfileConfig]). The result is saved through [ManageProfileUseCase.upsert]
+     * keyring to be unlocked, but only once [ManageProfileUseCase.checkUpsert] accepts the profile, so
+     * that a profile that is refused leaves no password behind. The configuration is then read again,
+     * so that what Settings, an import or the CLI changed while the form was open, that wait included,
+     * is kept, as [profileToSave] tells. The result is saved through [ManageProfileUseCase.upsert]
      * and the profile list is refreshed. A password the store does not keep becomes the error and
      * nothing is saved, so the profile never names a password that is not there, and a failed read
      * becomes the error too. A password entered while the credential store keeps passwords in
@@ -359,12 +358,11 @@ class ProfileViewModel(
         }
         _state.update { it.copy(editState = editState.copy(saving = true, error = null)) }
         viewModelScope.launch {
-            withContext(ioDispatcher) { storeTsaPasswordIfNeeded(editState) }
-                .flatMap { getConfigUseCase() }
-                .flatMap { config ->
-                    val stored = config.profiles[editState.profileName] ?: editState.loadedProfile
-                    manageProfileUseCase.upsert(editState.toProfileConfig(config.global.defaultSignatureLevel, stored))
-                }
+            profileToSave(editState)
+                .flatMap { manageProfileUseCase.checkUpsert(it) }
+                .flatMap { withContext(ioDispatcher) { storeTsaPasswordIfNeeded(editState) } }
+                .flatMap { profileToSave(editState) }
+                .flatMap { manageProfileUseCase.upsert(it) }
                 .fold(
                     ifLeft = { error ->
                         _state.update {
@@ -411,6 +409,18 @@ class ProfileViewModel(
                 )
         }
     }
+
+    /**
+     * The profile that saving [editState] writes now, or why the configuration cannot be read: the form
+     * copied onto the profile as it is stored now, or as it was loaded when it is no longer stored, with
+     * a timestamp toggle left on Inherit resolved against the global level as it is now (see
+     * [ProfileEditState.toProfileConfig]).
+     */
+    private suspend fun profileToSave(editState: ProfileEditState): OperationResult<ProfileConfig> =
+        getConfigUseCase().map { config ->
+            val stored = config.profiles[editState.profileName] ?: editState.loadedProfile
+            editState.toProfileConfig(config.global.defaultSignatureLevel, stored)
+        }
 
     /**
      * Check whether a TSA password is stored under the credential key of [profile]'s timestamp server,

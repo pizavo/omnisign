@@ -72,7 +72,8 @@ import org.jetbrains.compose.resources.stringResource
  * 3. Algorithm selectors (dropdowns) and timestamp level overrides (tri-state toggles)
  * 4. Timestamp server toggle and fields
  * 5. Disabled algorithm chip selectors
- * 6. Save button
+ * 6. Save button, disabled while the file of a certificate to trust is read, since the save would leave
+ *    the certificate out
  *
  * @param state The current [ProfileEditState] holding all form field values.
  * @param onFieldChange Callback accepting a transform function to update a single field.
@@ -107,6 +108,8 @@ fun ProfileEditPanel(
     onBuildTl: ((register: (CustomTrustedListConfig) -> Unit) -> Unit)? = null,
     onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
 ) {
+    var readingCertificate by remember { mutableStateOf(false) }
+
     state.error?.let { error ->
         SelectableContent {
             Text(
@@ -271,6 +274,7 @@ fun ProfileEditPanel(
                     pendingAdditions = state.pendingTrustedCertAdds,
                     pendingRemovals = state.pendingTrustedCertRemovals,
                     onStageAddition = onStageTrustedCert,
+                    onReadingChange = { readingCertificate = it },
                     onStageRemoval = { fingerprint ->
                         onFieldChange {
                             it.copy(pendingTrustedCertRemovals = it.pendingTrustedCertRemovals + fingerprint)
@@ -309,7 +313,7 @@ fun ProfileEditPanel(
         Button(
             text = stringResource(Res.string.action_save),
             variant = ButtonVariant.Primary,
-            enabled = hasChanges && !state.saving,
+            enabled = hasChanges && !state.saving && !readingCertificate,
             loading = state.saving,
             onClick = onSave,
             modifier = Modifier.fillMaxWidth(),

@@ -22,8 +22,10 @@
     <logger name="org.apache.pdfbox.pdfparser" level="ERROR"/>
     <!-- HttpClient writes every request header to these two loggers at DEBUG, the
          Proxy-Authorization header with the outbound proxy's credentials and the
-         Authorization header with a timestamp server's included. Their own INFO level
-         keeps them quiet when the root level is lowered. -->
+         Authorization header with a timestamp server's or a user's access token
+         included, and to the second one every body too, such as the one that holds
+         the client secret at an identity provider. Their own INFO level keeps them
+         quiet when the root level is lowered. -->
     <logger name="org.apache.hc.client5.http.headers" level="INFO"/>
     <logger name="org.apache.hc.client5.http.wire" level="INFO"/>
     <!-- HttpClient's Negotiate scheme writes the Kerberos token it sends a proxy at DEBUG. -->

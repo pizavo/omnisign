@@ -109,6 +109,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.CONFIG_LOAD_FAILED to Res.string.err_config_load_failed,
 	MessageKey.CONFIG_SAVE_FAILED to Res.string.err_config_save_failed,
 	MessageKey.CONFIG_UNREADABLE to Res.string.err_config_unreadable,
+	MessageKey.CONFIG_NOT_CREATED to Res.string.err_config_not_created,
 	MessageKey.CONFIG_UNREADABLE_NOT_OVERWRITTEN to Res.string.err_config_unreadable_not_overwritten,
 	MessageKey.CONFIG_READ_ONLY to Res.string.err_config_read_only,
 	MessageKey.CONFIG_SERIALIZE_FAILED to Res.string.err_config_serialize_failed,

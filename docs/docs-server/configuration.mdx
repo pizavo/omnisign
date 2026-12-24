@@ -219,8 +219,9 @@ Direct HTTPS over TLS 1.3 or TLS 1.2, with HTTP/2, on `port`; plain HTTP on [`li
 is redirected to it. Passwords come from env vars (see [Secrets](#secrets)).
 `enabledProtocols` lists the TLS versions the server accepts: `TLSv1.3` and `TLSv1.2` when it is left
 out, and `[TLSv1.3]` for TLS 1.3 alone. An empty list or any other version stops the server at
-startup. Behind a proxy (`proxy.enabled: true`) the server opens no TLS connector, so the setting has
-no effect there: the proxy decides which versions clients may use. See
+startup, and so do a `keyAlias` under which the keystore holds no private key and a password that does
+not fit the key. Behind a proxy (`proxy.enabled: true`) the server opens no TLS connector, so
+`enabledProtocols` has no effect there: the proxy decides which versions clients may use. See
 [Security → TLS & HSTS](security#tls--hsts).
 
 When `proxy.enabled: true` the TLS **connector** is not created and the HTTPS-redirect plugin is
@@ -332,10 +333,12 @@ aia:
 ### `outboundProxy`
 
 The HTTP proxy the server's online requests go through: those to the timestamp servers, the OCSP
-responders and CRLs, the trusted lists, and the issuers of certificates. Every one of them goes
-through it, `http://` and `https://` URLs alike, except those to the hosts `bypassHosts` names. Not to
-be confused with [`proxy`](#proxy), the reverse proxy in front of the server. Without this block, the
-server follows the proxy that Java system properties name (see
+responders and CRLs, the trusted lists, the issuers of certificates, and the
+[identity providers](#auth). Every one of them goes through it, `http://` and `https://` URLs alike,
+except those to the hosts `bypassHosts` names; only a request to an identity provider at an `http://`
+URL is refused instead, because the proxy could read the secrets in it. Not to be confused with
+[`proxy`](#proxy), the reverse proxy in front of the server. Without this block, the server follows
+the proxy that Java system properties name (see
 [Deployment → Outbound proxy](deployment#outbound-proxy)).
 
 ```yaml
@@ -397,9 +400,9 @@ user, or without authentication an address or network, as in [`rateLimiting`](#r
 Optional deploy-time branding label for the operator running this server (e.g.
 `"University of Ostrava"`). It is surfaced in the [`GET /api/v1/health`](/server/api/get-health) and
 [`GET /api/v1/capabilities`](/server/api/get-capabilities) responses as `organizationName`, alongside a fixed
-`poweredBy: "OmniSign"`. Web and desktop clients compose it into the window title and toolbar (e.g.
-`University of Ostrava · OmniSign`). When omitted or blank, no operator label is published and clients
-show plain **OmniSign** — the product name is never replaceable, only prefixed.
+`poweredBy: "OmniSign"`. The web app puts it into the browser tab's title and its toolbar (e.g.
+`University of Ostrava · OmniSign`). When omitted or blank, no operator label is published and the app
+shows plain **OmniSign** — the product name is never replaceable, only prefixed.
 
 ```yaml
 organizationName: "University of Ostrava"

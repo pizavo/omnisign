@@ -2,15 +2,20 @@ package cz.pizavo.omnisign.cli
 
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.localizableText
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -18,6 +23,7 @@ import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlin.io.path.writeText
 
 /**
  * Tests of [profileForRun]: which profile a run of `sign`, `validate` or `timestamp` uses, and that
@@ -91,5 +97,15 @@ class ProfileForRunTest : FunSpec({
 
 		repository.profileForRun(null).shouldBeRight() shouldBe (GlobalConfig() to null)
 		coVerify(exactly = 0) { repository.loadConfig() }
+	}
+
+	test("an account that can keep no configuration file, as one without a home directory, runs on the defaults") {
+		val home = tempdir().toPath().resolve("home")
+		home.writeText("a file where the home directory should be")
+		val file = home.resolve("config.json")
+
+		FileConfigRepository(file).profileForRun(null).shouldBeRight() shouldBe (GlobalConfig() to null)
+		FileConfigRepository(file).profileForRun("university").shouldBeLeft().localizableText() shouldBe
+			LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, file.toAbsolutePath().toString())
 	}
 })

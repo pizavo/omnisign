@@ -3,10 +3,14 @@ package cz.pizavo.omnisign.domain.usecase
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.file.APP_ALIAS_TAG
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
+import cz.pizavo.omnisign.data.file.withPlaceholder
+import cz.pizavo.omnisign.data.file.withReparseTag
+import cz.pizavo.omnisign.data.file.withSocketFile
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -30,6 +34,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalNeed
 import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
@@ -41,6 +46,7 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -51,6 +57,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -1455,6 +1462,91 @@ class RenewBatchUseCaseTest : FunSpec({
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
     }
 
+    test("resolveGlobs takes a document that cloud storage keeps as a placeholder") {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(globDir(placeholder.parent.toFile())))
+                .shouldBeRight()
+
+            resolved.files shouldContainExactly listOf(placeholder.toFile())
+            resolved.unreachable.shouldBeEmpty()
+        }
+    }
+
+    test("resolveGlobs takes a placeholder named directly, and once when a wildcard finds it too").config(
+        enabledIf = { System.getProperty("os.name", "").startsWith("Windows") },
+    ) {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val uc = useCaseWith(baseConfig)
+            val folderGlob = globDir(placeholder.parent.toFile())
+
+            uc.resolveGlobs(listOf(placeholder.toString())).shouldBeRight().files shouldContainExactly
+                listOf(placeholder.toFile())
+            uc.resolveGlobs(listOf(folderGlob, placeholder.toString(), folderGlob)).shouldBeRight()
+                .files shouldContainExactly listOf(placeholder.toFile())
+        }
+    }
+
+    test("resolveGlobs takes a placeholder that a symbolic link stands for, or that lies in a linked folder").config(
+        enabledIf = { links && posix },
+    ) {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val file = File(subDir("linked-placeholder"), "a.pdf").toPath().createSymbolicLinkPointingTo(placeholder)
+            val folder = File(subDir("placeholder-in-link"), "more").toPath()
+                .createSymbolicLinkPointingTo(placeholder.parent)
+            val byFile = file.parent.toString() + "/**/*.pdf"
+            val byFolder = folder.parent.toString() + "/**/*.pdf"
+            val uc = useCaseWith(baseConfig)
+
+            uc.resolveGlobs(listOf(byFile)).shouldBeRight().files shouldContainExactly listOf(file.toFile())
+            uc.resolveGlobs(listOf(byFolder)).shouldBeRight().files shouldContainExactly
+                listOf(folder.resolve("doc.pdf").toFile())
+            uc.resolveGlobs(listOf(byFile, byFolder)).shouldBeRight().files shouldContainExactly listOf(file.toFile())
+        }
+    }
+
+    test("resolveGlobs passes over a socket a wildcard matches, and reports one a job names directly") {
+        withSocketFile("doc.pdf") { socket ->
+            val uc = useCaseWith(baseConfig)
+
+            val matched = uc.resolveGlobs(listOf(globDir(socket.parent.toFile()))).shouldBeRight()
+            matched.files.shouldBeEmpty()
+            matched.unreachable.shouldBeEmpty()
+
+            val named = uc.resolveGlobs(listOf(socket.toString())).shouldBeRight()
+            named.files.shouldBeEmpty()
+            val row = named.unreachable.single()
+            row.path shouldBe socket.toString()
+            row.status shouldBe RenewFileStatus.Status.ERROR
+            row.message shouldBe "it is a device, a pipe, a socket or an app execution alias, which holds no " +
+                "document, so it was not checked"
+        }
+    }
+
+    test("resolveGlobs reports an app execution alias a job names directly as holding no document") {
+        val alias = File(subDir("app-alias"), "alias.pdf")
+
+        withReparseTag(alias.toPath(), APP_ALIAS_TAG) {
+            val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(alias.absolutePath)).shouldBeRight()
+
+            resolved.files.shouldBeEmpty()
+            resolved.unreachable.single().message.shouldNotBeNull() shouldContain "an app execution alias"
+        }
+    }
+
+    test("a placeholder whose data cannot be fetched is reported as failed, so the run is no success") {
+        withPlaceholder("doc.pdf") { placeholder ->
+            dueForRenewal(placeholder.toFile())
+
+            val result = renewIn(placeholder.parent.toFile())
+
+            result.checked shouldBe 1
+            result.errors shouldBe 1
+            result.skipped shouldBe 0
+            result.jobs.single().files.single().status shouldBe RenewFileStatus.Status.ERROR
+            coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        }
+    }
+
     test("a document reached through a symbolic link is renewed, and the link is kept").config(
         enabledIf = { links },
     ) {
@@ -2549,6 +2641,231 @@ class RenewBatchUseCaseTest : FunSpec({
         File(dir, "b.pdf").readText() shouldBe "ORIGINAL"
     }
 
+    /**
+     * Put each of [documents] into [dir], given as its name, how the archive assesses it, and how it assesses
+     * what renewal makes of it, and have every extension succeed. Return the files in the order given.
+     */
+    fun sealing(
+        dir: File,
+        vararg documents: Triple<String, RenewalAssessment, RenewalAssessment>,
+    ): List<File> {
+        coEvery { archivingRepository.extendDocument(any()) } answers {
+            val parameters = firstArg<ArchivingParameters>()
+            ArchivingResult(
+                outputBytes = parameters.inputBytes + "+".toByteArray(),
+                outputName = parameters.inputName,
+                newSignatureLevel = parameters.targetLevel.name,
+                achievedLevel = parameters.targetLevel,
+            ).right()
+        }
+        return documents.map { (name, before, after) ->
+            val file = File(dir, "$name.pdf").also { it.writeText("ORIGINAL") }
+            coEvery { archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any()) } returns before.right()
+            coEvery {
+                archivingRepository.needsArchivalRenewal(match { it.contains(".$name.pdf.verify.") }, any(), any())
+            } returns after.right()
+            file
+        }
+    }
+
+    /** An aging assessment for an algorithm the policy refuses already, since [dueAt] or at all. */
+    fun refused(dueAt: Instant? = null) =
+        RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING, dueAt, algorithmRefused = true)
+
+    val anyInstant = Regex("\\d{4}-\\d{2}-\\d{2}T")
+
+    test("a re-timestamp the policy accepts is kept where it seals one the policy refuses, whatever their dates") {
+        val now = Clock.System.now()
+        val dates = listOf(null, now - 10.days)
+        val accepted = listOf(
+            RenewalAssessment.notNeeded(),
+            RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING, now + 20.days),
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 20.days),
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now - 20.days),
+            RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING),
+        )
+        for ((index, case) in dates.flatMap { date -> accepted.map { refused(date) to it } }.withIndex()) {
+            withClue(case) {
+                val dir = subDir("refused-to-accepted-$index")
+                val (file) = sealing(dir, Triple("a", case.first, case.second))
+
+                val result = renewIn(dir)
+
+                result.renewed shouldBe 1
+                result.errors shouldBe 0
+                file.readText() shouldBe "ORIGINAL+"
+            }
+        }
+    }
+
+    test("a re-timestamp the policy refuses as well is not kept, however often the job runs") {
+        val now = Clock.System.now()
+        val cases = listOf(
+            refused() to refused(),
+            refused() to refused(now - 10.days),
+            refused(now - 10.days) to refused(),
+            refused(now - 10.days) to refused(now - 10.days),
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 10.days) to refused(),
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 10.days) to refused(now - 10.days),
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING) to refused(),
+        )
+        for ((index, case) in cases.withIndex()) {
+            withClue(case) {
+                val dir = subDir("refused-to-refused-$index")
+                val (file) = sealing(dir, Triple("a", case.first, case.second))
+
+                repeat(3) {
+                    val result = renewIn(dir, backups = 3)
+
+                    result.renewed shouldBe 0
+                    result.errors shouldBe 1
+                    file.readText() shouldBe "ORIGINAL"
+                    dir.listFiles().orEmpty().toList() shouldBe listOf(file)
+                    val message = result.jobs.single().files.single().message.shouldNotBeNull()
+                    message shouldContain "the timestamps from the timestamp server https://tsa.example.com rely on " +
+                        "an algorithm or key size that the validation policy does not accept, so renewing through it " +
+                        "cannot extend the protection"
+                    message shouldNotContain "renewal buffer"
+                    if (case.first.dueAt == null || case.second.dueAt == null) {
+                        message shouldContain "due for renewal at once"
+                        message shouldNotContain anyInstant
+                    }
+                }
+            }
+        }
+    }
+
+    test("a re-timestamp whose algorithm expired later than the one it seals is kept, with a warning, once") {
+        val now = Clock.System.now()
+        val dir = subDir("expired-later")
+        val (file) = sealing(dir, Triple("a", refused(now - 900.days), refused(now - 10.days)))
+
+        val result = renewIn(dir)
+
+        result.renewed shouldBe 1
+        file.readText() shouldBe "ORIGINAL+"
+        val warning = result.jobs.single().files.single().warnings.single()
+        warning shouldContain "is itself due for renewal by ${now - 10.days}"
+        warning shouldContain "that the validation policy does not accept"
+
+        sealing(dir, Triple("a", refused(now - 10.days), refused(now - 10.days)))
+        renewIn(dir).renewed shouldBe 0
+    }
+
+    test("once a seal comes back refused, the job calls the server only for documents another may help") {
+        val now = Clock.System.now()
+        val dir = subDir("refused-seal")
+        val log = File(tmpDir, "refused-seal.log")
+        val files = sealing(
+            dir,
+            Triple("a", refused(), refused()),
+            Triple("b", refused(), refused()),
+            Triple("c", RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 5.days), refused()),
+            Triple("d", RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING), refused()),
+            Triple("e", RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED, now + 5.days), refused()),
+            Triple("f", refused(now - 10.days), refused()),
+        )
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 0, logFile = log.absolutePath)
+
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        for (name in listOf("a", "e")) {
+            coVerify(exactly = 1) { archivingRepository.extendDocument(match { it.inputName == "$name.pdf" }) }
+        }
+        coVerify(exactly = 2) { archivingRepository.extendDocument(any()) }
+        files.map { it.readText() } shouldBe
+            listOf("ORIGINAL", "ORIGINAL", "ORIGINAL", "ORIGINAL", "ORIGINAL+", "ORIGINAL")
+        val rows = result.jobs.single().files.associateBy { File(it.path).nameWithoutExtension }
+        for (name in listOf("b", "c", "d", "f")) {
+            rows.getValue(name).status shouldBe RenewFileStatus.Status.ERROR
+            rows.getValue(name).message shouldBe "renewing through the timestamp server https://tsa.example.com " +
+                "cannot extend this document's protection: the timestamps it issued earlier in this run rely on an " +
+                "algorithm or key size that the validation policy does not accept, so this run did not call it " +
+                "again; the original was left unchanged"
+        }
+        rows.getValue("e").warnings.single() shouldBe "the new timestamp is itself due for renewal at once: the " +
+            "timestamps from the timestamp server https://tsa.example.com rely on an algorithm or key size that the " +
+            "validation policy does not accept, so the next run cannot extend the protection through it; use a " +
+            "timestamp server, and a hash algorithm for it, that the validation policy accepts"
+        log.readLines().map { it.substringAfter(' ') }.forEach { it shouldNotContain anyInstant }
+    }
+
+    test("a job that has seen seals of two kinds goes by the better one") {
+        val now = Clock.System.now()
+        val due = RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 30.days)
+        val seals = listOf(refused(), due)
+        for ((index, order) in listOf(seals, seals.reversed()).withIndex()) {
+            withClue("order $index") {
+                val dir = subDir("two-kinds-of-seals-$index")
+                val unsealed = RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED)
+                sealing(
+                    dir,
+                    Triple("a", unsealed, order[0]),
+                    Triple("b", unsealed, order[1]),
+                    Triple("c", refused(), due),
+                    Triple("d", RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 20.days), due),
+                    Triple("e", RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, now + 40.days), due),
+                    Triple("f", RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING), due),
+                )
+
+                val rows = renewIn(dir).jobs.single().files
+
+                rows.map { it.status } shouldBe
+                    List(4) { RenewFileStatus.Status.RENEWED } + List(2) { RenewFileStatus.Status.ERROR }
+                rows[4].message shouldContain "which lasts until ${now + 40.days}: the timestamps it issued earlier " +
+                    "in this run fall due for renewal by ${now + 30.days}, so this run did not call it again"
+                rows[5].message shouldContain "still reports the same need"
+            }
+        }
+    }
+
+    test("a job says once in its log that the custom policy file of its configuration could not be read") {
+        val dir = subDir("unread-policy")
+        val current = RenewalAssessment.notNeeded().copy(unreadPolicyFile = "/etc/policy.xml")
+        val aging = RenewalAssessment.needed(RenewalReason.LT_NOT_SEALED)
+        val files = sealing(
+            dir,
+            Triple("a", current, RenewalAssessment.notNeeded()),
+            Triple("b", current, RenewalAssessment.notNeeded()),
+            Triple("c", aging.copy(unreadPolicyFile = "/etc/policy.xml"), RenewalAssessment.notNeeded()),
+        )
+        val logs = listOf(File(tmpDir, "unread-policy-1.log"), File(tmpDir, "unread-policy-2.log"))
+        val jobs = logs.mapIndexed { index, log ->
+            RenewalJob(name = "j$index", globs = listOf(globDir(dir)), backupRetention = 0, logFile = log.absolutePath)
+        }
+        val warning = "[WARN] The custom validation policy file '/etc/policy.xml' could not be read, so this run " +
+            "judged the documents by the algorithm dates of the default policy alone"
+        val useCase = useCaseWith(baseConfig.copy(renewalJobs = jobs.associateBy { it.name }))
+
+        useCase(dryRun = true).shouldNotBeNull().success shouldBe true
+        useCase().shouldNotBeNull().success shouldBe true
+
+        for (log in logs) {
+            log.readLines().map { it.substringAfter(' ') } shouldBe listOf(
+                warning,
+                "[SKIP]  ${files[0].absolutePath} — protection is current, nothing due yet",
+                "[SKIP]  ${files[1].absolutePath} — protection is current, nothing due yet",
+                "[DRY-RUN] [PROMOTED] ${files[2].absolutePath} — would be extended to PADES_BASELINE_LTA",
+                warning,
+                "[SKIP]  ${files[0].absolutePath} — protection is current, nothing due yet",
+                "[SKIP]  ${files[1].absolutePath} — protection is current, nothing due yet",
+                "[PROMOTED] ${files[2].absolutePath} — now PADES_BASELINE_LTA",
+            )
+        }
+    }
+
+    test("a job whose policies could all be read says nothing of them in its log") {
+        val dir = subDir("read-policy")
+        val (file) = sealing(dir, Triple("a", RenewalAssessment.notNeeded(), RenewalAssessment.notNeeded()))
+        val log = File(tmpDir, "read-policy.log")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))().shouldNotBeNull()
+
+        log.readLines().map { it.substringAfter(' ') } shouldBe
+            listOf("[SKIP]  ${file.absolutePath} — protection is current, nothing due yet")
+    }
+
     test("a promotion whose new seal is already due is kept, with a warning naming the cause") {
         val dir = subDir("born-due-promotion")
         val file = File(dir, "b-t.pdf").also { it.writeText("ORIGINAL") }
@@ -3225,6 +3542,7 @@ class RenewBatchUseCaseTest : FunSpec({
             renewalJobs = mapOf(
                 "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
                 "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-stale-other")))),
+                "c" to RenewalJob(name = "c", globs = listOf(globDir(subDir("one-job-stale-third")))),
             )
         )
         val lastSuccess = Clock.System.now() - 30.days
@@ -3239,7 +3557,8 @@ class RenewBatchUseCaseTest : FunSpec({
 
         val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
 
-        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 30
+        result.success shouldBe true
+        result.stalenessAlert shouldBe StalenessAlert(daysWithoutSuccess = 30, jobsLeftOut = listOf("b", "c"))
         val record = saved.last()
         record.lastSuccessAt shouldBe lastSuccess
         record.lastStaleNotifiedAt.shouldNotBeNull()

@@ -14,6 +14,12 @@ enum class LoginRefusal {
 	/** The identity provider reported another error, or did not redeem the code it had sent. */
 	OAUTH_FAILED,
 
+	/**
+	 * The server could not reach the identity provider, because the proxy of its network did not let a request pass.
+	 * The provider had no part in it.
+	 */
+	PROXY_FAILED,
+
 	/** The identity provider returned no id_token, which the server needs to identify the user. */
 	ID_TOKEN_MISSING,
 

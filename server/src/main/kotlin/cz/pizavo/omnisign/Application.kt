@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.config.SigningConfigLoader
 import cz.pizavo.omnisign.config.TlsConfig
 import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.isLoopbackHost
+import cz.pizavo.omnisign.config.shortenedAccessTokenWarning
 import cz.pizavo.omnisign.config.timestampPasswordInClearWarnings
 import cz.pizavo.omnisign.config.unsatisfiableSigningTargets
 import cz.pizavo.omnisign.config.unusedTlsBlockNotice
@@ -56,6 +57,8 @@ import org.koin.ktor.plugin.Koin
 import java.io.File
 import java.nio.file.Path
 import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.UnrecoverableKeyException
 
 /**
  * Logger of the server entry point.
@@ -185,6 +188,9 @@ internal fun ApplicationEngine.Configuration.tlsConnector(
  * plain one, [configureHttpsRedirect] answers only the health check and redirects every other
  * request to HTTPS, so a probe such as the container image's `HEALTHCHECK` needs no TLS.
  *
+ * Ktor runs this while it creates the server, before the application module, so a `tls` block that
+ * [requireServerKey] refuses stops the server before it has begun any work.
+ *
  * @param listen The `listen` block of `server.yml`, whose port has to differ from [TlsConfig.port],
  *   as [validateTlsConfig] checks.
  * @param tls The `tls` block of `server.yml`.
@@ -199,6 +205,7 @@ internal fun ApplicationEngine.Configuration.directTlsConnectors(
 	keystorePassword: Sensitive<String>,
 	privateKeyPassword: Sensitive<String>,
 ) {
+	requireServerKey(tls, keyStore, privateKeyPassword)
 	tlsConnector(tls, listen.host, keyStore, keystorePassword, privateKeyPassword)
 	connector {
 		port = listen.port
@@ -207,8 +214,40 @@ internal fun ApplicationEngine.Configuration.directTlsConnectors(
 }
 
 /**
+ * Check that [keyStore] holds a private key under [TlsConfig.keyAlias] and that [privateKeyPassword] opens it.
+ *
+ * Netty reads the key only when it opens the ports, after the application module, and says nothing of the setting that
+ * is wrong.
+ *
+ * @throws IllegalArgumentException when it does not, naming the setting to change.
+ */
+private fun requireServerKey(tls: TlsConfig, keyStore: KeyStore, privateKeyPassword: Sensitive<String>) {
+	val key = try {
+		keyStore.getKey(tls.keyAlias, privateKeyPassword.value.toCharArray())
+	} catch (e: UnrecoverableKeyException) {
+		throw IllegalArgumentException(
+			"The password of the private key '${tls.keyAlias}' in tls.keystorePath '${tls.keystorePath}' is wrong. " +
+				"Set ${ServerSecrets.TLS_PRIVATE_KEY_PASSWORD_ENV}, which is needed when the key has another " +
+				"password than the keystore.",
+			e,
+		)
+	}
+	require(key is PrivateKey) {
+		"tls.keyAlias '${tls.keyAlias}' names no private key in tls.keystorePath '${tls.keystorePath}'. The keystore " +
+			"holds these: ${keyStore.aliases().toList().filter(keyStore::isKeyEntry).joinToString().ifEmpty { "none" }}."
+	}
+}
+
+/**
  * Configure the full application module with the given [ServerConfig] and resolved
  * [ServerSecrets].
+ *
+ * Whatever can refuse the configuration comes first: the validators, the policy file, and
+ * [configureAuthentication], which reads the JWT secret and asks every provider for its discovery
+ * document. Only then does the server change its trust folder ([reconcileTrustIfConfigured]), which can
+ * still refuse an entry of the policy, and start its background work last. The sessions database is
+ * opened before the rest of that work, since a server that cannot open it does not start either. The
+ * ports open after the module, so no request comes before any of this.
  *
  * @param serverConfig Server configuration instance.
  * @param secrets Secret values resolved from environment variables. Tests inject an
@@ -234,13 +273,6 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 	}
 	val signingConfig = SigningConfigLoader().load(serverConfig.signingConfigFile)
 	configureKoin(serverConfig, secrets, signingConfig, httpClientEngine)
-	reconcileTrustIfConfigured(serverConfig, signingConfig)
-	if (backgroundServicesEnabled()) {
-		launchPkcs11WarmupIfNeeded(serverConfig)
-		launchTrustedListRefreshIfNeeded(serverConfig)
-		attachPkcs11CacheInvalidatorIfNeeded(serverConfig)
-		launchSessionStorePruneIfNeeded(serverConfig.auth)
-	}
 	configureDefaultHeaders(
 		hstsConfig = serverConfig.tls?.hsts,
 		terminatesTls = serverConfig.tls != null && !parsedProxy.enabled,
@@ -279,6 +311,8 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 					authConfig.providers.joinToString { it.name }
 		}
 	}
+
+	shortenedAccessTokenWarning(authConfig)?.let { warning -> logger.warn { warning } }
 
 	unusedTlsBlockNotice(serverConfig)?.let { notice -> logger.info { notice } }
 
@@ -323,6 +357,14 @@ fun Application.moduleWith(serverConfig: ServerConfig, secrets: ServerSecrets, h
 					"can make it download from loopback, private-network and link-local addresses."
 		}
 	}
+
+	reconcileTrustIfConfigured(serverConfig, signingConfig)
+	if (backgroundServicesEnabled()) {
+		launchSessionStorePruneIfNeeded(serverConfig.auth)
+		launchPkcs11WarmupIfNeeded(serverConfig)
+		launchTrustedListRefreshIfNeeded(serverConfig)
+		attachPkcs11CacheInvalidatorIfNeeded(serverConfig)
+	}
 }
 
 /**
@@ -350,7 +392,8 @@ private fun backgroundServicesEnabled(): Boolean =
  *   set process-wide env vars before each run.
  * @param httpClientEngine Test-only override for the server's outbound HTTP-client engine, letting a
  *   test substitute a `MockEngine` for the IdP so the OIDC callback's token-exchange → UserInfo hop
- *   runs end-to-end; `null` (production) uses CIO.
+ *   runs end-to-end; `null` (production) uses the
+ *   [OutboundHttpEngine][cz.pizavo.omnisign.auth.OutboundHttpEngine].
  */
 fun Application.module(
 	serverConfig: ServerConfig = ServerConfig(),

@@ -19,11 +19,16 @@ Configuration is stored as JSON at a platform-specific location:
 | Windows | `%APPDATA%\omnisign\config.json`                     |
 
 The desktop app reads and saves the same file, so update the CLI and the desktop app together. An older
-version reads a file that a newer one wrote, but leaves out the settings it does not know and drops them
-from the file with its next save, without a message. Version 1.23.0 of the CLI and version 1.17.0 of the
-desktop app, and those before them, drop the HTTP proxy this way, and OmniSign then goes online without
-it. After you have gone back to an older version, or used one beside a newer one, check
-`omnisign config show` in the newer version and set again what is missing.
+version reads a file that a newer one wrote, but works without the settings it does not know. A save
+keeps them in the file, each with the profile, renewal job, trusted list or other part of the
+configuration it belongs to. What you remove or rename there goes with all of its settings, and so do
+the ones of a timestamp server, proxy or trusted list that you replace with one at another address.
+
+Version 1.23.0 of the CLI and version 1.17.0 of the desktop app, and those before them, drop the
+settings they do not know from the file with their next save instead, without a message. The HTTP proxy
+is lost this way, and OmniSign then goes online without it. After you have gone back to one of those
+versions, or used one beside a newer one, check `omnisign config show` in the newer version and set
+again what is missing.
 
 TSA passwords are **never** stored in the configuration file — they are persisted exclusively
 in the OS-native credential store (Windows Credential Manager, macOS Keychain, or on Linux a
@@ -78,14 +83,20 @@ while its database is open. OmniSign waits two minutes for the answer; a passwor
 dismissed or left unanswered is not read, and the command goes on as though none were stored.
 
 If the file exists but cannot be read — a hand edit left it invalid, say, or a newer OmniSign
-version wrote a value this one does not know — `config show` exits with status 1 because the
-configuration cannot be loaded, and so do the commands that look a profile up in it:
-`config profile show` and `edit`, and the `config trust` commands, `sign`, `validate` and
-`timestamp` given `--profile`. The error names the file. Other commands run with the default
-settings, so `config profile list`, for one, lists no profile. A command that would change the
-configuration exits with status 1 and leaves the file as it is. Fix the file, or move it elsewhere
-to start over from the defaults. A save replaces the file in one step, so a save cut short by a
-crash or a full disk leaves the previous configuration in place.
+version wrote a value this one does not know — every `config` and `schedule job` command that shows,
+exports or changes what it holds exits with status 1 and leaves the file as it is. So do `renew` and
+the commands that look a profile up in it: the `config trust` commands, `sign`, `validate` and
+`timestamp` given `--profile`. The error names the file. Without `--profile`, `sign`, `validate`
+and `timestamp` run with the default settings. Fix the file, or move it elsewhere to start over from
+the defaults.
+
+If there is no file, the first command that needs it creates it with the default settings. Where that
+is not possible, as while the drive its folder is on is away, or for an account that has no home
+directory it may write to, the same commands exit with status 1, and the error names the file and says
+why. If the file or its folder is only out of reach for a moment, run the command again.
+
+A save replaces the file in one step, so a save cut short by a crash or a full disk leaves the
+previous configuration in place.
 
 ## `config show`
 
@@ -217,6 +228,9 @@ policy file given with `--validation-policy DEFAULT_ETSI`, and saves nothing the
 `CUSTOM_FILE` without a file of their own. [`validate -p`](../commands/validate) validates one
 document against another policy file.
 
+[`renew`](../commands/renew#what-needs-renewal-means) goes by the algorithms, key sizes and dates in
+the policy file as well as by those of the default policy, whichever refuse a timestamp first.
+
 The policy file's own expiration severities apply until `--algo-expiration-level` or
 `--algo-expiration-level-after-update` sets one, in the configuration or in a profile. A severity
 set there replaces the file's, and one left unset keeps it.
@@ -225,11 +239,15 @@ set there replaces the file's, and one left unset keeps it.
 
 `--algo-expiry-override` changes the date on which the validation policy stops accepting an
 algorithm: it expires at 00:00 UTC of that date, for validation and for the check made before signing
-alike. Dates are written as `YYYY-MM-DD`, whatever date format a custom validation policy uses:
-OmniSign writes the date into the policy in the policy's own format. If that format cannot hold the
-exact day, as a format of the year alone (`yyyy`) cannot hold any day but 1 January, the policy
-keeps its own date for that algorithm, and a warning in the log says so. A date in any other form,
-such as `2030` or `31.12.2030`, or a value without `=`, fails the command, and nothing is saved.
+alike. [`renew`](../commands/renew#what-needs-renewal-means) goes by the date too: a B-LTA document
+whose last timestamp relies on the algorithm is due once the date is within the job's renewal buffer,
+so an earlier date brings its renewal forward and a later one puts it off.
+
+Dates are written as `YYYY-MM-DD`, whatever date format a custom validation policy uses: OmniSign
+writes the date into the policy in the policy's own format. If that format cannot hold the exact
+day, as a format of the year alone (`yyyy`) cannot hold any day but 1 January, the policy keeps its
+own date for that algorithm, and a warning in the log says so. A date in any other form, such as
+`2030` or `31.12.2030`, or a value without `=`, fails the command, and nothing is saved.
 
 - A hash algorithm takes `ALGORITHM=DATE`, such as `RIPEMD160=2030-01-01`. The date may be earlier
   or later than the policy's, and it also applies to the check made before signing.

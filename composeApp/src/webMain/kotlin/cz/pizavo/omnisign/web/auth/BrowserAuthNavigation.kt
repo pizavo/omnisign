@@ -3,6 +3,7 @@
 package cz.pizavo.omnisign.web.auth
 
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
+import cz.pizavo.omnisign.ui.platform.withBrowserStorage
 import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlinx.browser.window
@@ -49,22 +50,35 @@ fun clearLoginReturnFromUrl() {
 /**
  * Persist [verifier] across the redirect to the identity provider and back.
  *
+ * The verifier is read back, so that a storage that takes it and does not hand it out again counts as refused too.
+ *
  * @param verifier The PKCE verifier to reclaim with [takeStoredVerifier] on return.
+ * @return Whether the browser keeps it, or `false` when it refuses the site its storage ([withBrowserStorage]). The
+ *   sign-in must not start then, since its return could not be redeemed, and the verifier must not be kept anywhere
+ *   else instead: in the URL, say, it would travel along with the very code it protects.
  */
-fun storeVerifier(verifier: String) {
+fun storeVerifier(verifier: String): Boolean = withBrowserStorage(false) {
     window.sessionStorage.setItem(VERIFIER_STORAGE_KEY, verifier)
+    window.sessionStorage.getItem(VERIFIER_STORAGE_KEY) == verifier
 }
 
 /**
  * Reclaim and remove the verifier stored by [storeVerifier].
  *
- * @return The stored verifier, or `null` when none was stored (e.g. the tab was opened directly on
- *   a URL bearing a `code`, without having started the login here).
+ * A verifier the browser does not remove is handed out all the same: the code it belongs to can be redeemed only
+ * once, and the next login overwrites it.
+ *
+ * @return The stored verifier; [StoredVerifier.Missing] when none was stored (e.g. the tab was opened
+ *   directly on a URL bearing a `code`, without having started the login here); or
+ *   [StoredVerifier.Blocked] when the browser refuses the site its storage ([withBrowserStorage]).
  */
-fun takeStoredVerifier(): String? {
-    val verifier = window.sessionStorage.getItem(VERIFIER_STORAGE_KEY)
-    window.sessionStorage.removeItem(VERIFIER_STORAGE_KEY)
-    return verifier?.takeIf { it.isNotBlank() }
+fun takeStoredVerifier(): StoredVerifier {
+    val stored = withBrowserStorage<StoredVerifier>(StoredVerifier.Blocked) {
+        val verifier = window.sessionStorage.getItem(VERIFIER_STORAGE_KEY)
+        if (verifier.isNullOrBlank()) StoredVerifier.Missing else StoredVerifier.Kept(verifier)
+    }
+    withBrowserStorage(Unit) { window.sessionStorage.removeItem(VERIFIER_STORAGE_KEY) }
+    return stored
 }
 
 /**

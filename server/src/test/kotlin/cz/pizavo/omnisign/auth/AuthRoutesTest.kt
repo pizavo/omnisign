@@ -121,7 +121,7 @@ private fun authTestConfig(auth: AuthConfig?): ServerConfig =
 /**
  * A [MockEngine] standing in for the GitHub IdP: it answers the OAuth2 token exchange with a canned
  * bearer token (form-encoded, as GitHub does), the user API with [userInfoJson], and the account's
- * email list with [emailsJson]. Substituted for the CIO engine of the server's outbound
+ * email list with [emailsJson]. Substituted for the engine of the server's outbound
  * [io.ktor.client.HttpClient] via the [module] `httpClientEngine` seam, so the callback's
  * token-exchange -> UserInfo hop runs end-to-end with no live IdP. GitHub is deliberate: its
  * hard-coded endpoints skip OIDC discovery and its non-OIDC nature skips id_token verification, so
@@ -370,7 +370,7 @@ class AuthRoutesTest : FunSpec({
 				providerName = "test",
 				authTime = kotlin.time.Clock.System.now(),
 			)
-			val token = jwtService.issue(principal)
+			val token = jwtService.issue(principal).shouldNotBeNull().token
 			
 			val response = client.get("/auth/session") {
 				bearerAuth(token)
@@ -975,7 +975,7 @@ class AuthRoutesTest : FunSpec({
 						providerName = "test",
 						authTime = kotlin.time.Clock.System.now(),
 					),
-				)
+				).shouldNotBeNull().token
 
 				client.get("/auth/session") { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
 			}
@@ -2354,6 +2354,37 @@ class AuthRoutesTest : FunSpec({
 				setCookie.shouldNotBeNull()
 				setCookie shouldContain "omnisign_refresh="
 				setCookie shouldContain "Max-Age=0"
+			}
+		}
+	}
+
+	test("without sign-in, no /auth route opens the sessions database, and a sign-out still clears the cookie") {
+		listOf(null, authConfig.copy(enabled = false)).forEach { auth ->
+			withClue("auth block: ${auth != null}") {
+				withTempSessionsDb { tempDb ->
+					testApplication {
+						application { module(authTestConfig(auth), authTestSecrets().copy(jwtSecret = null)) }
+						suspend fun send(path: String, body: String) = client.post(path) {
+							contentType(ContentType.Application.Json)
+							setBody(body)
+						}
+
+						val logout = send("/auth/logout", """{"refreshToken":"a-refresh-token"}""")
+
+						logout.status shouldBe HttpStatusCode.NoContent
+						logout.headers[HttpHeaders.SetCookie].shouldNotBeNull().run {
+							this shouldContain "omnisign_refresh="
+							this shouldContain "Max-Age=0"
+						}
+						listOf(
+							client.get("/auth/login"),
+							send("/auth/refresh", """{"refreshToken":"a-refresh-token"}"""),
+							send("/auth/exchange", """{"code":"a-code","codeVerifier":"a-verifier"}"""),
+						).forEach { it.status shouldBe HttpStatusCode.ServiceUnavailable }
+					}
+
+					tempDb.exists() shouldBe false
+				}
 			}
 		}
 	}

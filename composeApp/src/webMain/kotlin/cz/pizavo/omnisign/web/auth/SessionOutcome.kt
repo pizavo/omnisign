@@ -13,9 +13,12 @@ import cz.pizavo.omnisign.api.model.responses.LoginRefusal
  *   `true`.
  * @property refusal Why the server refused that sign-in, or `null` when it named no reason this
  *   version of the app knows.
+ * @property siteDataBlocked `true` only when that sign-in returned with a code that could not be redeemed because
+ *   the browser does not let the app read what it stored for it.
  */
 data class SessionOutcome(
     val authenticated: Boolean,
     val loginFailed: Boolean = false,
     val refusal: LoginRefusal? = null,
+    val siteDataBlocked: Boolean = false,
 )

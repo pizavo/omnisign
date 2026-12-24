@@ -69,6 +69,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 			terminal = true,
 			profile = "corp",
 			profileRecorded = true,
+			algorithmDates = "ab12",
 		)
 		val cache = FileRenewalCheckCache(cacheFile)
 
@@ -321,7 +322,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 		FileRenewalCheckCache(cacheFile).get(target) shouldBe stored
 	}
 
-	test("an entry written before profiles were recorded loads as one that records none") {
+	test("an entry written before profiles and algorithm dates were recorded loads as one that records none") {
 		val dir = tempdir().toPath()
 		val cacheFile = dir / "cache.json"
 		val target = dir.document("doc.pdf")
@@ -334,6 +335,7 @@ class FileRenewalCheckCacheTest : FunSpec({
 
 		entry.terminal shouldBe true
 		entry.profileRecorded shouldBe false
+		entry.algorithmDates.shouldBeNull()
 	}
 
 	test("prunes entries for files that no longer exist on load") {

@@ -63,6 +63,14 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		fun unreadable(path: String, details: String? = null, cause: Throwable? = null): LoadFailed =
 			LoadFailed(LocalizableText.of(MessageKey.CONFIG_UNREADABLE, path), details, cause)
 
+		/**
+		 * There is no configuration file at [path] and none can be created there, for the reason
+		 * [details] gives, so there is no configuration to show or change: the folder it belongs in may
+		 * be away for a moment only, with the user's file in it.
+		 */
+		fun notCreated(path: String, details: String? = null, cause: Throwable? = null): LoadFailed =
+			LoadFailed(LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, path), details, cause)
+
 		/** Saving the on-disk configuration failed for an unclassified reason. */
 		fun saveFailed(details: String? = null, cause: Throwable? = null): SaveFailed =
 			SaveFailed(LocalizableText.of(MessageKey.CONFIG_SAVE_FAILED), details, cause)

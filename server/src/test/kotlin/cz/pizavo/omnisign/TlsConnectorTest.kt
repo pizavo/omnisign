@@ -40,7 +40,8 @@ import javax.net.ssl.TrustManagerFactory
  *
  * For direct TLS, [directTlsConnectors] adds a plain HTTP connector on `listen.port` beside it, both on
  * `listen.host`. A server with both redirects a plain request to the same URL on the TLS port, answers
- * the health check over plain HTTP, and serves the request over TLS.
+ * the health check over plain HTTP, and serves the request over TLS. A key alias the key store lacks, or a
+ * password that does not open the key, is refused while the connectors are added, before the server starts.
  *
  * The server presents the certificate of the end-to-end signer key store, which the client trusts
  * through the test CA that issued it.
@@ -195,6 +196,61 @@ class TlsConnectorTest : FunSpec({
 		plain.single().type shouldBe ConnectorType.HTTP
 		plain.single().host shouldBe "192.0.2.7"
 		plain.single().port shouldBe 18_081
+	}
+
+	test("direct TLS refuses a tls.keyAlias the key store has no private key under, and names the ones it has") {
+		val withCertificate = KeyStore.getInstance("PKCS12").apply {
+			load(null, null)
+			val key = keyStore.getKey(alias, password.toCharArray())
+			setKeyEntry(alias, key, password.toCharArray(), keyStore.getCertificateChain(alias))
+			setCertificateEntry("ca", keyStore.getCertificateChain(alias).last())
+		}
+		listOf("omnisign", "ca").forEach { missing ->
+			shouldThrow<IllegalArgumentException> {
+				ApplicationEngine.Configuration().directTlsConnectors(
+					ListenConfig(host = "127.0.0.1"),
+					defaults.copy(keyAlias = missing),
+					withCertificate,
+					Sensitive(password),
+					Sensitive(password),
+				)
+			}.message shouldBe "tls.keyAlias '$missing' names no private key in tls.keystorePath 'signer.test.p12'. " +
+				"The keystore holds these: key."
+		}
+	}
+
+	test("direct TLS refuses a password that does not open the key, and names the variable that holds it") {
+		shouldThrow<IllegalArgumentException> {
+			ApplicationEngine.Configuration().directTlsConnectors(
+				ListenConfig(host = "127.0.0.1"),
+				defaults,
+				keyStore,
+				Sensitive(password),
+				Sensitive("another-password"),
+			)
+		}.message shouldContain "OMNISIGN_TLS_PRIVATE_KEY_PASSWORD"
+	}
+
+	test("the settings of direct TLS are refused before the application module runs") {
+		var moduleRan = false
+
+		shouldThrow<IllegalArgumentException> {
+			embeddedServer(
+				Netty,
+				environment = applicationEnvironment { },
+				configure = {
+					directTlsConnectors(
+						ListenConfig(host = "127.0.0.1", port = 0),
+						defaults.copy(keyAlias = "omnisign"),
+						keyStore,
+						Sensitive(password),
+						Sensitive(password),
+					)
+				},
+			) { moduleRan = true }.start(wait = false)
+		}
+
+		moduleRan shouldBe false
 	}
 
 	test("direct TLS redirects plain HTTP on listen.port to the TLS port, except the health check") {

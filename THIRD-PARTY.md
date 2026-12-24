@@ -49,7 +49,7 @@ projects linked below and from the same place this distribution was obtained.
 | Licence | Components | Artifacts |
 |---|---:|---:|
 | GNU Affero General Public License, version 3 or later | 1 | 1 |
-| Apache License, Version 2.0 | 39 | 281 |
+| Apache License, Version 2.0 | 39 | 279 |
 | BSD 2-Clause "Simplified" License | 2 | 2 |
 | BSD 3-Clause "New" License | 4 | 7 |
 | BSD License (upstream does not state which variant) | 1 | 1 |
@@ -59,14 +59,14 @@ projects linked below and from the same place this distribution was obtained.
 | GNU Lesser General Public License, version 2.1 or later | 1 | 42 |
 | MIT License | 9 | 17 |
 | Mozilla Public License, Version 2.0 | 2 | 7 |
-| **Total** | **62** | **370** |
+| **Total** | **62** | **368** |
 
 Per surface:
 
 | Surface | Components | Artifacts |
 |---|---:|---:|
 | cli | 38 | 142 |
-| server | 51 | 212 |
+| server | 51 | 210 |
 | desktop | 41 | 189 |
 | web | 13 | 89 |
 
@@ -537,10 +537,9 @@ Copyright © JetBrains s.r.o..
 Homepage: <https://ktor.io/>.
 Ships in: server, web.
 
-<details><summary>50 artifact(s)</summary>
+<details><summary>48 artifact(s)</summary>
 
 - `io.ktor:ktor-call-id-jvm:3.6.1` — server
-- `io.ktor:ktor-client-cio-jvm:3.6.1` — server
 - `io.ktor:ktor-client-content-negotiation-jvm:3.6.1` — server
 - `io.ktor:ktor-client-content-negotiation-wasm-js:3.6.1` — web
 - `io.ktor:ktor-client-core-jvm:3.6.1` — server
@@ -554,7 +553,6 @@ Ships in: server, web.
 - `io.ktor:ktor-io-jvm:3.6.1` — server
 - `io.ktor:ktor-io-wasm-js:3.6.1` — web
 - `io.ktor:ktor-network-jvm:3.6.1` — server
-- `io.ktor:ktor-network-tls-jvm:3.6.1` — server
 - `io.ktor:ktor-openapi-schema-jvm:3.6.1` — server
 - `io.ktor:ktor-openapi-schema-wasm-js:3.6.1` — web
 - `io.ktor:ktor-serialization-jvm:3.6.1` — server

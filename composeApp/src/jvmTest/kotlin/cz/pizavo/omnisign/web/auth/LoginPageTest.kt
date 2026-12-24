@@ -33,13 +33,16 @@ import omnisign.composeapp.generated.resources.login_refused_id_token_invalid
 import omnisign.composeapp.generated.resources.login_refused_id_token_missing
 import omnisign.composeapp.generated.resources.login_refused_id_token_sub_mismatch
 import omnisign.composeapp.generated.resources.login_refused_oauth_failed
+import omnisign.composeapp.generated.resources.login_refused_proxy_failed
 import omnisign.composeapp.generated.resources.login_refused_userinfo_failed
+import omnisign.composeapp.generated.resources.login_site_data_blocked
 import org.jetbrains.compose.resources.getString
 
 /**
  * UI tests for [LoginPage]: it offers the providers a click can sign in through, and tells a list that could not be
  * read, which it offers to ask for again, from a server that has no such provider. Of a sign-in that did not succeed
- * it says why, as far as the server gave a reason the app knows.
+ * it says why, as far as the server gave a reason the app knows, and of a browser that blocks the site data a sign-in
+ * needs, it says that and what to allow.
  */
 @OptIn(ExperimentalTestApi::class)
 class LoginPageTest : FunSpec({
@@ -57,10 +60,13 @@ class LoginPageTest : FunSpec({
 		options: OperationResult<List<LoginOptionsResponse.ProviderInfo>>?,
 		loginFailed: Boolean = false,
 		refusal: LoginRefusal? = null,
-		onLogin: (LoginOptionsResponse.ProviderInfo) -> Unit = {},
+		siteDataBlocked: Boolean = false,
+		onLogin: suspend (LoginOptionsResponse.ProviderInfo) -> Boolean = { true },
 		onRetry: () -> Unit = {},
 	) = setContent {
-		LumoTheme { LoginPage(organizationName = null, loginFailed, refusal, options, onLogin, onRetry) }
+		LumoTheme {
+			LoginPage(organizationName = null, loginFailed, refusal, siteDataBlocked, options, onLogin, onRetry)
+		}
 	}
 
 	test("offers each provider a click can sign in through, and starts the sign-in of the one clicked") {
@@ -69,12 +75,13 @@ class LoginPageTest : FunSpec({
 		runComposeUiTest {
 			show(
 				listOf(provider("corp"), provider("legacy", type = "saml"), provider("eduid")).right(),
-				onLogin = { chosen += it },
+				onLogin = { chosen.add(it) },
 			)
 
 			onNodeWithText(prompt).assertExists()
 			onAllNodes(hasClickAction()).assertCountEquals(2)
 			onNodeWithText("Sign in with eduid").performClick()
+			waitForIdle()
 		}
 
 		chosen shouldContainExactly listOf(provider("eduid"))
@@ -143,6 +150,7 @@ class LoginPageTest : FunSpec({
 		val texts = mapOf(
 			LoginRefusal.ACCESS_DENIED to getString(Res.string.login_refused_access_denied),
 			LoginRefusal.OAUTH_FAILED to getString(Res.string.login_refused_oauth_failed),
+			LoginRefusal.PROXY_FAILED to getString(Res.string.login_refused_proxy_failed),
 			LoginRefusal.ID_TOKEN_MISSING to getString(Res.string.login_refused_id_token_missing),
 			LoginRefusal.ID_TOKEN_INVALID to getString(Res.string.login_refused_id_token_invalid),
 			LoginRefusal.ID_TOKEN_SUB_MISMATCH to getString(Res.string.login_refused_id_token_sub_mismatch),
@@ -163,6 +171,52 @@ class LoginPageTest : FunSpec({
 					onNodeWithText("Sign in with corp").assertExists()
 				}
 			}
+		}
+	}
+
+	test("says that the browser blocks site data in place of the general text when the sign-in returned so") {
+		val loginFailed = getString(Res.string.login_failed)
+		val blocked = getString(Res.string.login_site_data_blocked)
+		runComposeUiTest {
+			show(listOf(provider("corp")).right(), loginFailed = true, siteDataBlocked = true)
+
+			onNodeWithText(blocked).assertExists()
+			onAllNodesWithText(loginFailed).assertCountEquals(0)
+			onNodeWithText("Sign in with corp").assertExists()
+		}
+	}
+
+	test("says that the browser blocks site data once a chosen provider starts no sign-in, in place of a refusal") {
+		val refused = getString(Res.string.login_refused_access_denied)
+		val blocked = getString(Res.string.login_site_data_blocked)
+		runComposeUiTest {
+			show(
+				listOf(provider("corp")).right(),
+				loginFailed = true,
+				refusal = LoginRefusal.ACCESS_DENIED,
+				onLogin = { false },
+			)
+			onNodeWithText(refused).assertExists()
+			onAllNodesWithText(blocked).assertCountEquals(0)
+
+			onNodeWithText("Sign in with corp").performClick()
+
+			onNodeWithText(blocked).assertExists()
+			onAllNodesWithText(refused).assertCountEquals(0)
+			onNodeWithText("Sign in with corp").assertExists()
+		}
+	}
+
+	test("says nothing of site data when a chosen provider starts a sign-in") {
+		val blocked = getString(Res.string.login_site_data_blocked)
+		var started = 0
+		runComposeUiTest {
+			show(listOf(provider("corp")).right(), onLogin = { ++started > 0 })
+
+			onNodeWithText("Sign in with corp").performClick()
+
+			onAllNodesWithText(blocked).assertCountEquals(0)
+			started shouldBe 1
 		}
 	}
 })

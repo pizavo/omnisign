@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -106,6 +107,8 @@ fun TrustedCertificateList(certificates: List<TrustedCertificate>) {
  * @param addError Human-readable error from the last failed Add attempt, or `null`.
  * @param onClearError Called to clear [addError] when the user starts a new interaction.
  * @param onError Called with a human-readable message when reading a certificate file fails.
+ * @param onReadingChange Called with whether a certificate file is being read, as [TrustedCertificateAddForm]
+ *   calls it. The certificate is staged only after that, so callers offer no Save meanwhile.
  */
 @Composable
 fun TrustedCertificatesSection(
@@ -119,6 +122,7 @@ fun TrustedCertificatesSection(
     addError: String? = null,
     onClearError: () -> Unit = {},
     onError: (String) -> Unit = {},
+    onReadingChange: (Boolean) -> Unit = {},
 ) {
     if (certificates.isEmpty() && pendingAdditions.isEmpty()) {
         Text(
@@ -155,6 +159,7 @@ fun TrustedCertificatesSection(
         error = addError,
         onClearError = onClearError,
         onError = onError,
+        onReadingChange = onReadingChange,
     )
 }
 
@@ -293,12 +298,14 @@ private fun PendingTrustedCertRow(
  *
  * The file is read without holding up the UI thread, however long that takes. The "Add" button is
  * disabled meanwhile, a file chosen or a path typed meanwhile stays in the form, and a form that is
- * closed meanwhile adds nothing and reports nothing.
+ * closed meanwhile adds nothing and reports nothing but, through [onReadingChange], that the reading is over.
  *
  * @param onAdd Called with the certificate file bytes, the selected type, and the source path on success.
  * @param error Human-readable error message from the last failed attempt, or `null`.
  * @param onClearError Called to clear [error] when the user starts a new interaction.
  * @param onError Called with a human-readable message when reading a certificate file fails.
+ * @param onReadingChange Called with `true` once a file is being read, and with `false` once it no longer is,
+ *   whether it was read or not or the form was closed meanwhile.
  * @param readFile Reads the picked file or, when there is none, the file at the typed path, as
  *   [readChosenCertificate] does.
  */
@@ -308,6 +315,7 @@ internal fun TrustedCertificateAddForm(
     error: String? = null,
     onClearError: () -> Unit = {},
     onError: (String) -> Unit = {},
+    onReadingChange: (Boolean) -> Unit = {},
     readFile: suspend (picked: PlatformFile?, path: String) -> ByteArray? = ::readChosenCertificate,
 ) {
     val scope = rememberCoroutineScope()
@@ -315,6 +323,11 @@ internal fun TrustedCertificateAddForm(
     var selectedFile by remember { mutableStateOf<PlatformFile?>(null) }
     var selectedFileName by remember { mutableStateOf("") }
     var reading by remember { mutableStateOf(false) }
+
+    DisposableEffect(reading) {
+        onReadingChange(reading)
+        onDispose { onReadingChange(false) }
+    }
 
     val unknownErrorText = stringResource(Res.string.error_unknown)
     val readCertificateFailedPrefix = stringResource(Res.string.trustedcerts_read_failed)

@@ -6,6 +6,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
@@ -19,6 +20,7 @@ import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -27,6 +29,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import org.slf4j.LoggerFactory
+import kotlin.io.path.writeText
 
 /**
  * Behavioral tests for [MigrateTsaCredentialKeysUseCase], which moves timestamp server passwords that earlier
@@ -83,13 +86,12 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		/** The configuration every read after the first gives, as one the CLI saved while the migration ran. */
 		var changedMeanwhile: AppConfig? = null
 
-		private var reads = 0
+		/** What the read just before the save fails with, when the configuration cannot be read then. */
+		var unreadableAtSave: ConfigurationError? = null
 
 		private val repository: ConfigRepository = mockk {
-			coEvery { getCurrentConfig() } answers {
-				reads++
-				changedMeanwhile?.takeIf { reads > 1 } ?: config
-			}
+			coEvery { getCurrentConfig() } answers { config }
+			coEvery { loadConfig() } answers { unreadableAtSave?.left() ?: (changedMeanwhile ?: config).right() }
 			coEvery { saveConfig(any()) } answers {
 				if (saveFails) {
 					ConfigurationError.saveFailed(details = "disk full").left()
@@ -541,6 +543,34 @@ class MigrateTsaCredentialKeysUseCaseTest : FunSpec({
 		host.config.global.timestampServer?.credentialKey shouldBe "u@$tsa"
 		host.config.profiles.getValue("work").timestampServer?.credentialKey shouldBe "u"
 		host.entries["u"] shouldBe "pw"
+	}
+
+	test("saves nothing and keeps every old entry when the configuration cannot be read just before the save") {
+		val config = AppConfig(GlobalConfig(timestampServer = server(tsa)))
+		val host = Host(config, mutableMapOf("u" to "pw"))
+		val unreadable = ConfigurationError.unreadable("/home/alice/.config/omnisign/config.json")
+		host.unreadableAtSave = unreadable
+
+		host.migrate().shouldBeLeft() shouldBe unreadable
+
+		host.config shouldBe config
+		host.entries["u"] shouldBe "pw"
+	}
+
+	test("has nothing to move, unshare or log for an account that can keep no configuration, as one without a home") {
+		val home = tempdir().toPath().resolve("home")
+		home.writeText("a file where the home directory should be")
+		val migration = MigrateTsaCredentialKeysUseCase(
+			FileConfigRepository(home.resolve("config.json")),
+			lazy { error("The credential store was opened") },
+		)
+
+		val logged = loggedDuring {
+			migration().shouldBeRight() shouldBe 0
+			migration.unshare().shouldBeRight()
+		}
+
+		logged shouldBe emptyList()
 	}
 
 	test("gives the save's error and keeps every old entry when the configuration cannot be saved") {

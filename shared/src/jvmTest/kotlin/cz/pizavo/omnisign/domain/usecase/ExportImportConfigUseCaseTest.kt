@@ -101,19 +101,19 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	)
 	
 	test("exportGlobal returns serialized global config") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.exportGlobal(ConfigFormat.JSON).shouldBeRight() shouldContain "SHA256"
 	}
 	
 	test("exportApp returns serialized full config") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.exportApp(ConfigFormat.JSON).shouldBeRight() shouldContain "p1"
 	}
 	
 	test("importGlobal updates only the global section") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val savedSlot = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(savedSlot)) } returns Unit.right()
 		
@@ -140,13 +140,13 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	}
 	
 	test("exportProfile returns serialized profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.exportProfile("p1", ConfigFormat.JSON).shouldBeRight() shouldContain "p1"
 	}
 	
 	test("exportProfile returns error for unknown profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		useCase.exportProfile("nonexistent", ConfigFormat.JSON)
 			.shouldBeLeft()
@@ -337,7 +337,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 	test("returns error when no serializer registered for format") {
 		val emptyRegistry = ConfigSerializerRegistry(emptyList())
 		val emptyUseCase = ExportImportConfigUseCase(configRepository, emptyRegistry, trustStore)
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		
 		emptyUseCase.exportGlobal(ConfigFormat.YAML)
 			.shouldBeLeft()
@@ -347,7 +347,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 
 	test("importGlobal refuses a global section whose default hash algorithm it disables, and saves nothing") {
 		val repository: ConfigRepository = mockk()
-		coEvery { repository.getCurrentConfig() } returns baseConfig
+		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA384, disabledHashAlgorithms = setOf(HashAlgorithm.SHA384))
 		val serialized = jsonSerializer.serializeGlobal(global).shouldBeRight()
@@ -449,7 +449,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 
 	test("importGlobal refuses a global section with an override date not in the form YYYY-MM-DD, and saves nothing") {
 		val repository: ConfigRepository = mockk()
-		coEvery { repository.getCurrentConfig() } returns baseConfig
+		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(validation = datedValidation(overrides = mapOf("SHA1" to "2030")))
 		val serialized = jsonSerializer.serializeGlobal(global).shouldBeRight()
@@ -464,7 +464,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 
 	test("importGlobal saves a global section whose algorithm dates are all in the form YYYY-MM-DD") {
 		val repository: ConfigRepository = mockk()
-		coEvery { repository.getCurrentConfig() } returns baseConfig
+		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(any()) } returns Unit.right()
 		val global = GlobalConfig(
 			validation = datedValidation("2026-02-01", mapOf("SHA1" to "2030-12-31", "RSA:1900" to "2031-01-01")),
@@ -841,7 +841,7 @@ class ExportImportConfigUseCaseTest : FunSpec({
 		val repository: ConfigRepository = mockk()
 		val store = newStore()
 		val saved = slot<AppConfig>()
-		coEvery { repository.getCurrentConfig() } returns baseConfig
+		coEvery { repository.loadConfig() } returns baseConfig.right()
 		coEvery { repository.saveConfig(capture(saved)) } returns Unit.right()
 		val root = selfSignedDer("Internal Root")
 		val tsa = selfSignedDer("Internal TSA")
@@ -986,6 +986,19 @@ class ExportImportConfigUseCaseTest : FunSpec({
 				store.list(addedScope).shouldBeRight() shouldBe listOf(leftover)
 			}
 		}
+	}
+
+	test("importGlobal stores no certificate and saves nothing when the stored configuration cannot be read") {
+		val repository = MomentarilyUnreadableConfigRepository(baseConfig)
+		val store = newStore()
+		val refs = trusting(inlineRef(selfSignedDer("Root"), TrustedCertificateType.CA))
+
+		ExportImportConfigUseCase(repository, registry, store)
+			.importGlobal(globalJson(GlobalConfig(validation = refs)), ConfigFormat.JSON)
+			.shouldBeLeft() shouldBe repository.unreadable
+
+		store.scopes().shouldBeRight() shouldBe emptySet()
+		repository.stored shouldBe baseConfig
 	}
 
 	test("each import saves nothing when the trust store does not take a certificate the configuration carries inline") {

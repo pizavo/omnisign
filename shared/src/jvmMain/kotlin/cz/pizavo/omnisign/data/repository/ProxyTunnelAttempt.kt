@@ -22,6 +22,14 @@ class ProxyTunnelAttempt(val proxy: HttpHost, val target: HttpHost) {
 	var isPending: Boolean = false
 		private set
 
+	/**
+	 * Whether the proxy has opened the tunnel. While neither this nor [isPending] holds, the proxy has not even
+	 * been asked, because no connection to it has come about yet ([OutboundHttpCall]).
+	 */
+	@Volatile
+	var isOpen: Boolean = false
+		private set
+
 	/** Note that the proxy is asked for the tunnel, for the first time or again with a login. */
 	fun asked() {
 		isPending = true
@@ -29,6 +37,7 @@ class ProxyTunnelAttempt(val proxy: HttpHost, val target: HttpHost) {
 
 	/** Note that the proxy has opened the tunnel. */
 	fun opened() {
+		isOpen = true
 		isPending = false
 	}
 

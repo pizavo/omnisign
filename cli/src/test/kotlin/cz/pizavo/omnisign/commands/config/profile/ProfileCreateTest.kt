@@ -76,7 +76,7 @@ class ProfileCreateTest : FunSpec({
 
 	beforeTest {
 		clearMocks(configRepository, manageProfile, credentialStore, passwordCallback)
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+		coEvery { configRepository.loadConfig() } returns AppConfig().right()
 		coEvery { manageProfile.checkUpsert(any()) } returns Unit.right()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
@@ -293,9 +293,9 @@ class ProfileCreateTest : FunSpec({
 	}
 
 	test("--validation-policy CUSTOM_FILE validates against the policy file of the global configuration") {
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+		coEvery { configRepository.loadConfig() } returns AppConfig(
 			global = GlobalConfig(validation = ValidationConfig(customPolicyPath = "/policies/global.xml")),
-		)
+		).right()
 
 		val profile = createProfile("qualified", "--validation-policy", "CUSTOM_FILE")
 
@@ -317,6 +317,19 @@ class ProfileCreateTest : FunSpec({
 		result.stderr shouldContain "❌ The CUSTOM_FILE policy validates against a policy file, and none is set, " +
 			"so nothing was saved. Give the file with --validation-policy-file."
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("says that the configuration cannot be read, not that no policy file is set, and creates nothing") {
+		coEvery { configRepository.loadConfig() } returns ConfigurationError.unreadable("/cfg/config.json").left()
+
+		val result = Omnisign().test(
+			listOf("config", "profile", "create", "qualified", "--validation-policy", "CUSTOM_FILE")
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "The configuration file /cfg/config.json cannot be read."
+		result.stderr shouldNotContain "policy file"
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 

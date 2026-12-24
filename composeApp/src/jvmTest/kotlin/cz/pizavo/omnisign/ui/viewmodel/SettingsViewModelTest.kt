@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
 import cz.pizavo.omnisign.domain.model.trust.TrustedListLoadProgress
@@ -37,6 +38,7 @@ import cz.pizavo.omnisign.ui.platform.SaveOutcome
 import cz.pizavo.omnisign.ui.platform.loadUseNativeTitleBar
 import cz.pizavo.omnisign.ui.platform.saveUseNativeTitleBar
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -58,6 +60,8 @@ import kotlinx.datetime.LocalDate
 import kotlin.coroutines.CoroutineContext
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeText
 
 /**
  * Unit tests for [SettingsViewModel].
@@ -272,7 +276,7 @@ class SettingsViewModelTest : FunSpec({
                 val read = stored
                 when (++reads) {
                     2 -> withContext(NonCancellable) { saveRead.await() }
-                    3 -> reopenRead.await()
+                    4 -> reopenRead.await()
                 }
                 read.right()
             }
@@ -390,7 +394,7 @@ class SettingsViewModelTest : FunSpec({
                 coEvery { configRepository.loadConfig() } coAnswers {
                     when (++reads) {
                         2 -> withContext(NonCancellable) { saveRead.await() }
-                        3 -> reopenRead.await()
+                        if (certificatesFail) 5 else 4 -> reopenRead.await()
                     }
                     baseConfig.right()
                 }
@@ -501,7 +505,6 @@ class SettingsViewModelTest : FunSpec({
 
     test("save applies the dialog to the configuration as it is saved, keeping the expiry overrides the CLI set and stamping a level change") {
         runTest(testDispatcher) {
-            coEvery { configRepository.loadConfig() } returns baseConfig.right()
             val editedMeanwhile = baseConfig.copy(
                 global = baseGlobal.copy(
                     validation = ValidationConfig(
@@ -512,7 +515,7 @@ class SettingsViewModelTest : FunSpec({
                     ),
                 ),
             )
-            coEvery { configRepository.getCurrentConfig() } returns editedMeanwhile
+            coEvery { configRepository.loadConfig() } returnsMany listOf(baseConfig.right(), editedMeanwhile.right())
             val saved = slot<AppConfig>()
             coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -534,6 +537,37 @@ class SettingsViewModelTest : FunSpec({
             constraints.expirationDateOverrides shouldBe mapOf("RIPEMD160" to "2030-01-01")
             constraints.expirationLevel shouldBe AlgorithmConstraintLevel.WARN
             constraints.policyUpdateDate shouldBe "2026-11-14"
+        }
+    }
+
+    test("save writes nothing more once a read fails, shows why, and leaves the scheduler alone") {
+        val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+        for ((readsThatWork, writes) in listOf(1 to 0, 2 to 0, 3 to 1)) {
+            withClue("the read after $readsThatWork that work fails") {
+                runTest(testDispatcher) {
+                    clearMocks(configRepository, schedulerPort)
+                    coEvery { configRepository.loadConfig() } returnsMany
+                        List(readsThatWork) { baseConfig.right() } + listOf(unreadable.left())
+                    coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+                    coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+                    val vm = SettingsViewModel(
+                        getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                        ioDispatcher = testDispatcher,
+                    )
+                    vm.load()
+                    advanceUntilIdle()
+
+                    vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }
+                    vm.save()
+                    advanceUntilIdle()
+
+                    coVerify(exactly = writes) { configRepository.saveConfig(any()) }
+                    vm.state.value.saving shouldBe false
+                    vm.state.value.error shouldBe SettingsError.Domain(unreadable.text)
+                    verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
+                    verify(exactly = 0) { schedulerPort.uninstall() }
+                }
+            }
         }
     }
 
@@ -1236,6 +1270,55 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a dialog opened while the configuration's folder is away says so and saves nothing, also once it is back") {
+        runTest(testDispatcher) {
+            val folder = configDir.toPath().resolve("folder-away")
+            folder.writeText("a file where the folder of the configuration should be")
+            val configFile = folder.resolve("config.json")
+            val repository = FileConfigRepository(configFile, testDispatcher)
+            val vm = SettingsViewModel(
+                GetConfigUseCase(repository),
+                SetGlobalConfigUseCase(repository),
+                repository,
+                credentialStore,
+                ioDispatcher = testDispatcher,
+            )
+            vm.load()
+            advanceUntilIdle()
+
+            vm.state.value.error shouldBe SettingsError.Domain(
+                LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, configFile.toAbsolutePath().toString()),
+            )
+            vm.loaded.value shouldBe false
+
+            folder.deleteExisting()
+            val stored = AppConfig(
+                global = baseGlobal.copy(timestampServer = TimestampServerConfig(url = "https://tsa.example.com")),
+                profiles = mapOf("work" to ProfileConfig(name = "work")),
+                renewalJobs = mapOf("job" to RenewalJob(name = "job", globs = listOf("/docs/*.pdf"))),
+            )
+            FileConfigRepository(configFile, testDispatcher).saveConfig(stored).shouldBeRight()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }
+            vm.save()
+            advanceUntilIdle()
+
+            val onDisk = FileConfigRepository(configFile, testDispatcher)
+            onDisk.loadConfig().shouldBeRight() shouldBe stored
+
+            vm.load()
+            advanceUntilIdle()
+            vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }
+            vm.save()
+            advanceUntilIdle()
+
+            val saved = onDisk.loadConfig().shouldBeRight()
+            saved.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+            saved.global.timestampServer shouldBe stored.global.timestampServer
+            saved.profiles shouldBe stored.profiles
+            saved.renewalJobs shouldBe stored.renewalJobs
+        }
+    }
+
     test("save keeps what the CLI saved to the configuration file while the dialog was open") {
         runTest(testDispatcher) {
             val configFile = configDir.toPath().resolve("config.json")
@@ -1734,6 +1817,80 @@ class SettingsViewModelTest : FunSpec({
             verify { schedulerPort.uninstall() }
             verify(exactly = 0) { schedulerPort.install(any(), any(), any(), any()) }
             vm.state.value.schedulerInstalled shouldBe false
+        }
+    }
+
+    test("a scheduler job a save cannot remove is shown, and saving again removes it and closes the dialog") {
+        val config = baseConfig.copy(renewalJobs = mapOf("old" to RenewalJob(name = "old", globs = listOf("/old/**"))))
+        for (failure in listOf(IllegalStateException("systemd still runs it"), null)) {
+            runTest(testDispatcher) {
+                var stored = config
+                coEvery { configRepository.loadConfig() } answers { stored.right() }
+                coEvery { configRepository.saveConfig(any()) } answers {
+                    stored = firstArg()
+                    Unit.right()
+                }
+                var installed = true
+                var refuses = true
+                every { schedulerPort.isInstalled() } answers { installed }
+                every { schedulerPort.uninstall() } answers {
+                    if (!refuses) installed = false else failure?.let { throw it }
+                }
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                    ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = false
+
+                vm.updateState { it.copy(renewalJobs = emptyList()) }
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe false
+                stored.renewalJobs shouldBe emptyMap()
+                vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(failure?.message)
+                vm.state.value.schedulerInstalled shouldBe true
+                vm.hasChanges.value shouldBe true
+
+                refuses = false
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe true
+                vm.state.value.error.shouldBeNull()
+                vm.state.value.schedulerInstalled shouldBe false
+                vm.hasChanges.value shouldBe false
+            }
+        }
+    }
+
+    test("a save says nothing of a failed removal when no scheduler job was registered, or when that cannot be told") {
+        for (cannotTell in listOf(false, true)) {
+            runTest(testDispatcher) {
+                coEvery { configRepository.loadConfig() } returns baseConfig.right()
+                coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+                every { schedulerPort.isInstalled() } answers {
+                    if (cannotTell) throw IllegalStateException("schtasks not found") else false
+                }
+                every { schedulerPort.uninstall() } throws IllegalStateException("The service manager cannot be asked")
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = false
+
+                vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe true
+                vm.state.value.error.shouldBeNull()
+            }
         }
     }
 
@@ -2728,6 +2885,27 @@ class SettingsViewModelTest : FunSpec({
             vm.state.value.renewalJobs shouldBe listOf(job)
             vm.state.value.error shouldBe SettingsError.SchedulerInstallFailed("schtasks failed")
             vm.state.value.schedulerInstallPending shouldBe true
+            vm.hasChanges.value shouldBe true
+        }
+    }
+
+    test("a scheduler job an import cannot remove is shown in the form it reads, with Save enabled to try again") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } returns true
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(null)
+            vm.state.value.schedulerInstalled shouldBe true
             vm.hasChanges.value shouldBe true
         }
     }

@@ -44,7 +44,6 @@ dependencies {
     implementation(libs.ktor.server.call.logging)
     implementation(libs.ktor.server.auth)
     implementation(libs.ktor.client.core)
-    implementation(libs.ktor.client.cio)
     implementation(libs.ktor.client.content.negotiation)
     implementation(libs.ktor.server.auto.head.response)
     implementation(libs.ktor.server.https.redirect)
@@ -76,6 +75,11 @@ dependencies {
     testImplementation(libs.mockk)
     testImplementation(libs.koin.test)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    // FakeProviderProxy makes its certificate with BouncyCastle, which DSS brings along. The server's own code
+    // stays DSS-agnostic; these are test-only.
+    testImplementation(project.dependencies.platform(libs.dss.bom))
+    testImplementation(libs.dss.service)
 
     implementation(project.dependencies.platform(libs.koin.bom))
     implementation(libs.koin.ktor)

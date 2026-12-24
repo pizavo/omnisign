@@ -18,6 +18,7 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.ktor.client.request.bearerAuth
@@ -135,7 +136,7 @@ class RoutingTest : FunSpec({
 					providerName = "test",
 					authTime = Clock.System.now(),
 				),
-			)
+			).shouldNotBeNull().token
 
 			routes shouldContainAll knownProtectedRoutes
 			for ((method, path) in routes) {

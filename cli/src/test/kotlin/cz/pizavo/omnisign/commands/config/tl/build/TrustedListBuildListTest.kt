@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.commands.config.tl.build
 
 import arrow.core.left
+import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -62,7 +63,7 @@ class TrustedListBuildListTest : FunSpec({
 	}
 
 	test("list prints empty-state hint when no drafts exist") {
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+		coEvery { configRepository.loadConfig() } returns AppConfig().right()
 
 		val result = Omnisign().test(listOf("config", "tl", "build", "list"))
 
@@ -78,7 +79,7 @@ class TrustedListBuildListTest : FunSpec({
 				"empty-tl" to draft("empty-tl", territory = "SK", operator = "")
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 
 		val result = Omnisign().test(listOf("config", "tl", "build", "list"))
 
@@ -99,7 +100,7 @@ class TrustedListBuildListTest : FunSpec({
 				"empty-tl" to draft("empty-tl", territory = "SK", operator = ""),
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 
 		val result = Omnisign().test(listOf("--json", "config", "tl", "build", "list"))
 
@@ -125,7 +126,7 @@ class TrustedListBuildListTest : FunSpec({
 	}
 
 	test("list writes an empty JSON list with --json when there is no draft") {
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+		coEvery { configRepository.loadConfig() } returns AppConfig().right()
 
 		val result = Omnisign().test(listOf("--json", "config", "tl", "build", "list"))
 
@@ -159,7 +160,7 @@ class TrustedListBuildListTest : FunSpec({
 				"b" to draft("b")
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 
 		val result = Omnisign().test(listOf("config", "tl", "build", "list"))
 

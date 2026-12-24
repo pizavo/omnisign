@@ -195,7 +195,7 @@ private fun Path.holds(bytes: ByteArray): Boolean = try {
  *
  * @throws WriteRefusedException when the chain is longer than [MAX_SYMBOLIC_LINKS], as a loop of links makes it.
  */
-private fun followLinks(path: Path): Path {
+internal fun followLinks(path: Path): Path {
 	var target = path
 	var links = 0
 	while (target.isSymbolicLink()) {

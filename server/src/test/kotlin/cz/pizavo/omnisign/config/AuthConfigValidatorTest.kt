@@ -1,13 +1,15 @@
 package cz.pizavo.omnisign.config
 
+import io.kotest.assertions.throwables.shouldNotThrowAny
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 
 /**
  * Unit tests for [validateAuthConfig] — startup-time misconfiguration checks for OIDC
- * provider blocks.
+ * provider blocks and for the durations of the `session` block.
  */
 class AuthConfigValidatorTest : FunSpec({
 
@@ -242,5 +244,47 @@ class AuthConfigValidatorTest : FunSpec({
     test("leaves the scopes of a provider that is not Apple to the provider") {
         val provider = oidc("g", listOf("*")).copy(scopes = listOf("openid", "profile", "offline_access"))
         validateAuthConfig(AuthConfig(providers = listOf(provider)))
+    }
+
+    test("accepts session durations of one second, and an access token meant to outlast its session") {
+        val oneSecond =
+            SessionConfig(tokenExpirySeconds = 1, refreshTokenLifetimeSeconds = 1, maxSessionSeconds = 1)
+        shouldNotThrowAny {
+            validateAuthConfig(AuthConfig(session = oneSecond))
+            validateAuthConfig(AuthConfig(session = SessionConfig(tokenExpirySeconds = 28_801)))
+        }
+    }
+
+    test("rejects a session duration of 0 or less, naming the setting, its value and what it would do") {
+        for (seconds in listOf(0L, -1L)) {
+            val refused = listOf(
+                Triple(
+                    "tokenExpirySeconds",
+                    SessionConfig(tokenExpirySeconds = seconds),
+                    "let every access token expire as it is issued",
+                ),
+                Triple(
+                    "refreshTokenLifetimeSeconds",
+                    SessionConfig(refreshTokenLifetimeSeconds = seconds),
+                    "let every refresh token expire as it is issued",
+                ),
+                Triple(
+                    "maxSessionSeconds",
+                    SessionConfig(maxSessionSeconds = seconds),
+                    "end every session as it starts",
+                ),
+            )
+            for ((setting, session, effect) in refused) {
+                for (enabled in listOf(true, false)) {
+                    withClue("$setting $seconds, enabled $enabled") {
+                        val ex = shouldThrow<IllegalArgumentException> {
+                            validateAuthConfig(AuthConfig(enabled = enabled, session = session))
+                        }
+                        ex.message!! shouldContain "auth.session.$setting is $seconds, which would $effect"
+                        ex.message!! shouldContain "1 or more"
+                    }
+                }
+            }
+        }
     }
 })

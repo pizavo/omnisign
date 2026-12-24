@@ -41,6 +41,7 @@ kotlin {
 					"--add-modules=java.smartcardio",
 					"--add-opens=java.smartcardio/sun.security.smartcardio=ALL-UNNAMED",
 					"--add-opens=java.base/java.nio.file=ALL-UNNAMED",
+					"--add-opens=jdk.crypto.cryptoki/sun.security.pkcs11=ALL-UNNAMED",
 				)
 			}
 		}

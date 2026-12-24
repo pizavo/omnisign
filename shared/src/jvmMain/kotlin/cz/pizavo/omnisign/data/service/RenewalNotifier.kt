@@ -17,8 +17,9 @@ import java.util.ResourceBundle
  * exception to the per-job opt-in: since no job ran, it always fires — a renewal subsystem that
  * cannot even start is a run-wide failure rather than a per-job outcome. The staleness notification
  * (carried in [RenewBatchResult.stalenessAlert]) is likewise run-wide: it fires on top of any
- * per-job outcome when renewal has gone too long without a success, gated by its own setting rather
- * than the per-job opt-in.
+ * per-job outcome when no run of every job has succeeded for too long, gated by its own setting rather
+ * than the per-job opt-in. A run of one job may raise it although it succeeded, so it says only that,
+ * and names the jobs the run left out.
  *
  * A job that found documents past their preservation deadline raises a second notification on top of
  * its outcome one, in the same way the staleness alert does — the two say different things and one
@@ -75,7 +76,8 @@ class RenewalNotifier(
 	 * files renewed cleanly. A job in which every file was skipped produces no notification. Finally,
 	 * when [result] carries a [RenewBatchResult.stalenessAlert], an additional
 	 * [NotificationUrgency.CRITICAL] staleness notification is sent — independently of the per-job
-	 * notifications above — warning that renewal has stalled for too long.
+	 * notifications above — warning that no run of every job has succeeded for too long, with the jobs
+	 * this run left out, up to [LEFT_OUT_JOBS_NAMED] of them.
 	 *
 	 * @param result The aggregated outcome of a renewal batch run.
 	 */
@@ -131,7 +133,15 @@ class RenewalNotifier(
 		result.stalenessAlert?.let { alert ->
 			notificationService.notify(
 				title = messages.format("stale.title"),
-				body = messages.format("stale.body", alert.daysWithoutSuccess),
+				body = if (alert.jobsLeftOut.isEmpty()) {
+					messages.format("stale.body", alert.daysWithoutSuccess)
+				} else {
+					messages.format(
+						"stale.leftOut.body",
+						alert.daysWithoutSuccess,
+						alert.jobsLeftOut.joinToString(limit = LEFT_OUT_JOBS_NAMED, truncated = "…"),
+					)
+				},
 				urgency = NotificationUrgency.CRITICAL,
 			)
 		}
@@ -146,4 +156,9 @@ class RenewalNotifier(
 	 */
 	private fun ResourceBundle.format(key: String, vararg args: Any): String =
 		MessageFormat.format(getString(key), *args)
+
+	private companion object {
+		/** How many of the jobs a run left out the staleness notification names, so that it stays readable. */
+		const val LEFT_OUT_JOBS_NAMED = 5
+	}
 }

@@ -17,15 +17,23 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.lumo.LumoTheme
 import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProfileEditState
+import cz.pizavo.omnisign.ui.platform.readCertificateFileBytesFromPath
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
+import io.mockk.coEvery
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.CompletableDeferred
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
 import omnisign.composeapp.generated.resources.label_password
 import omnisign.composeapp.generated.resources.profileedit_trusted_certs_title
 import omnisign.composeapp.generated.resources.profileedit_trusted_lists_title
+import omnisign.composeapp.generated.resources.trustedcerts_cd_add
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
+import omnisign.composeapp.generated.resources.trustedcerts_label_certificate_file
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getString
 import kotlin.time.Instant
@@ -35,6 +43,7 @@ import kotlin.time.Instant
  * is staged into that profile's trusted lists, as one added with the add form is. A timestamp server reached
  * over plain http with a username is warned of, since it receives the password in clear text. Undoing the staged
  * removal of a certificate keeps the certificate as it was, so its staged addition in another role is dropped too.
+ * While a certificate file is read, the profile cannot be saved, since the certificate would be left out.
  */
 @OptIn(ExperimentalTestApi::class)
 class ProfileEditPanelTest : FunSpec({
@@ -174,4 +183,52 @@ class ProfileEditPanelTest : FunSpec({
 		}
 	}
 
+	test("while a certificate file is read, the profile cannot be saved, unless the section is closed meanwhile") {
+		val title = getString(Res.string.profileedit_trusted_certs_title)
+		val save = getString(Res.string.action_save)
+		val add = getString(Res.string.trustedcerts_cd_add)
+		val label = getString(Res.string.trustedcerts_label_certificate_file)
+		val reads = List(2) { CompletableDeferred<ByteArray?>() }
+		val waiting = reads.iterator()
+		val events = mutableListOf<String>()
+		mockkStatic(::readCertificateFileBytesFromPath)
+		try {
+			coEvery { readCertificateFileBytesFromPath("ca.pem") } coAnswers { waiting.next().await() }
+			runComposeUiTest {
+				setContent {
+					LumoTheme {
+						Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+							ProfileEditPanel(
+								state = ProfileEditState(profileName = "work", trustedCertsAvailable = true),
+								onFieldChange = {},
+								onSave = { events += "saved" },
+								onStageTrustedCert = { _, _, _ -> events += "staged" },
+							)
+						}
+					}
+				}
+				onNodeWithText(title).performScrollTo().performClick()
+				onNode(hasSetTextAction() and hasText(label)).performScrollTo().performTextInput("ca.pem")
+				onNodeWithContentDescription(add).performScrollTo().performClick()
+				onNodeWithText(save).performScrollTo().assertIsNotEnabled().performClick()
+				waitForIdle()
+				events.shouldBeEmpty()
+
+				reads.first().complete(byteArrayOf(1))
+				waitUntil(timeoutMillis = 5_000) { events.isNotEmpty() }
+				onNodeWithText(save).performScrollTo().assertIsEnabled().performClick()
+				waitForIdle()
+				events shouldBe listOf("staged", "saved")
+
+				onNode(hasSetTextAction() and hasText(label)).performScrollTo().performTextInput("ca.pem")
+				onNodeWithContentDescription(add).performScrollTo().performClick()
+				onNodeWithText(save).performScrollTo().assertIsNotEnabled()
+				onNodeWithText(title).performScrollTo().performClick()
+				waitForIdle()
+				onNodeWithText(save).performScrollTo().assertIsEnabled()
+			}
+		} finally {
+			unmockkStatic(::readCertificateFileBytesFromPath)
+		}
+	}
 })

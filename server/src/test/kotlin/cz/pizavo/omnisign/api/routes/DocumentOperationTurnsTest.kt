@@ -35,6 +35,7 @@ import cz.pizavo.omnisign.module
 import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.ktor.client.request.*
 import io.ktor.client.request.forms.*
@@ -154,7 +155,7 @@ class DocumentOperationTurnsTest : FunSpec({
 			providerName = provider,
 			authTime = Clock.System.now(),
 		),
-	)
+	).shouldNotBeNull().token
 
 	/**
 	 * Run [serverConfig] with one turn for documents in all. Post to [route] a document of a first client, which gets

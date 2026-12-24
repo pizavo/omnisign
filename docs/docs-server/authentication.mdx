@@ -30,7 +30,9 @@ auth:
     algorithm: HS512          # HS256 | HS384 | HS512 (HMAC). The planned RS*/ES* are refused.
     issuer: omnisign
     audience: omnisign-api
-    tokenExpirySeconds: 300          # default: 5 min; raise only for clients that cannot refresh
+    # Raise tokenExpirySeconds only for clients that cannot refresh. Each of the three numbers
+    # must be 1 or more.
+    tokenExpirySeconds: 300          # default: 5 min, but never past maxSessionSeconds
     refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
     maxSessionSeconds: 28800         # default: 8 h from the original SSO login
   providers:
@@ -102,10 +104,11 @@ otherwise. `["*"]` checks neither the domain nor this.
   `verifyIdToken` on. The claim says whether the address's domain is verified in the user's tenant;
   without it, a domain list admits nobody.
 - **GitHub** has no claim either, and its user API shows only the public profile address. With the
-  `user:email` scope OmniSign reads the account's email list, private addresses included, and signs
-  the user in under a verified address in one of the domains: the primary address when it is one,
-  and otherwise the first. Without the scope only the public address can be judged, and as nothing
-  then says it is verified, a concrete list admits no GitHub user unless `assumeEmailVerified` is on.
+  `user:email` scope OmniSign reads the account's email list, private addresses included and up to a
+  hundred of them, and signs the user in under a verified address in one of the domains: the primary
+  address when it is one, and otherwise the first. Without the scope only the public address can be
+  judged, and as nothing then says it is verified, a concrete list admits no GitHub user unless
+  `assumeEmailVerified` is on.
 
 When the provider's signed id_token names an address, OmniSign judges that address and its flag
 rather than the UserInfo ones, and the session carries it.
@@ -212,8 +215,13 @@ completes the login as for any other provider. A user who hides their address si
    when the user's ID has more than 256 characters or the address more than 320, the most the
    sessions database holds; a display name of more than 256 is shortened instead.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
-   `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
-   the sign-in. A plain callback returns both as JSON.
+   `POST /auth/refresh`). Both expire with the session at the latest: `maxSessionSeconds` after
+   the sign-in. When you lower `maxSessionSeconds` and restart the server, sessions older than the
+   new limit are over at once. A `tokenExpirySeconds` above `maxSessionSeconds` therefore has no
+   further effect, and the server warns of it at its start: raise `maxSessionSeconds` as well when a
+   client that cannot refresh needs its token for longer. With `tokenExpirySeconds`,
+   `refreshTokenLifetimeSeconds` or `maxSessionSeconds` at 0 or less, the server refuses to start,
+   since nobody could stay signed in. A plain callback returns both tokens as JSON.
    The refresh token also goes out as an `HttpOnly` cookie, but only from `POST /auth/exchange`
    (step 5) and `POST /auth/refresh`, which a browser app calls itself. Over TLS, directly or behind a
    proxy, the cookie is `Secure` and named `__Host-omnisign_refresh`, for the same reason as the login
@@ -238,12 +246,18 @@ completes the login as for any other provider. A user who hides their address si
    app gets the browser back too: a `302` to the same `returnTo`, under the same rule, with
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
    `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
-   not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
-   wrote goes along with it, and the server logs the reason for you. A code the IdP does not redeem is
+   not redeem its code, `PROXY_FAILED` when a request of the server to the IdP does not get through
+   the [outbound proxy](deployment#outbound-proxy), and `ACCESS_DENIED` when the user cancels or the
+   IdP refuses. Nothing the IdP wrote goes along with it, nor the proxy's name, and the server logs
+   the reason for you. A failure at the proxy is a warning there that names the proxy, says what it
+   did, and points to the settings to check. A code the IdP does not redeem is
    a warning there, with the IdP's error code and the settings to check: `clientId` and the client
    secret for `invalid_client`, the redirect URI registered at the IdP and `OMNISIGN_EXTERNAL_URL` for
    `redirect_uri_mismatch`, and that redirect URI and the clocks of both sides when every login ends
-   with `invalid_grant`. A login that began without `returnTo` gets the status and the JSON as before,
+   with `invalid_grant`. When the IdP gave no error code, the warning names the HTTP status it answered
+   with, or the kind of failure, such as `UnknownHostException` for a host name nobody knows, or
+   it speaks of an answer that holds no token when a web page came instead.
+   A login that began without `returnTo` gets the status and the JSON as before,
    and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a
    sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, with the
    exception in the log; without a `returnTo`, the answer is `500 INTERNAL_ERROR`.

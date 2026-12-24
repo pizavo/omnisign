@@ -162,11 +162,14 @@ class ManageProfileUseCase(
      * that writes it to a browser-side store and never round-trips the selection through the
      * server.
      *
+     * The stored profiles are read with [ConfigRepository.loadConfig], as [upsert] reads them, so when the
+     * stored configuration cannot be read, nothing is saved and the read's error is returned.
+     *
      * @param name The profile name to activate, or null to clear the active profile.
      * @return Unit on success or an error if the named profile does not exist.
      */
     suspend fun setActive(name: String?): OperationResult<Unit> {
-        val current = configRepository.getCurrentConfig()
+        val current = configRepository.loadConfig().getOrElse { return it.left() }
         if (name != null && !current.profiles.containsKey(name)) {
             return ConfigurationError.profileNotFound(name).left()
         }
@@ -192,11 +195,9 @@ class ManageProfileUseCase(
     /**
      * List all available profiles.
      *
-     * @return Map of profile name to [ProfileConfig].
+     * @return Map of profile name to [ProfileConfig], or an error if the configuration cannot be read.
      */
-    suspend fun list(): OperationResult<Map<String, ProfileConfig>> {
-        val current = configRepository.getCurrentConfig()
-        return current.profiles.right()
-    }
+    suspend fun list(): OperationResult<Map<String, ProfileConfig>> =
+        configRepository.loadConfig().map { it.profiles }
 }
 

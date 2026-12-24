@@ -127,6 +127,19 @@ class ConfigRoutesTest : FunSpec({
 		}
 	}
 
+	test("GET /api/v1/config/resolved with a profile returns its own settings, and the global ones for the rest") {
+		testApplication {
+			application { module(policyServer) }
+			mapOf("qualified" to HashAlgorithm.SHA512, "archival" to HashAlgorithm.SHA384).forEach { (profile, hash) ->
+				val response = client.get("/api/v1/config/resolved?profile=$profile")
+				response.status shouldBe HttpStatusCode.OK
+				val body = json.decodeFromString<ResolvedConfigResponse>(response.bodyAsText())
+				body.resolvedProfileName shouldBe profile
+				body.hashAlgorithm shouldBe hash
+			}
+		}
+	}
+
 	test("GET /api/v1/config/resolved with unknown profile returns 404") {
 		testApplication {
 			application { module(ServerConfig(listen = ListenConfig(host = "127.0.0.1"), operations = OperationsConfig(allowed = setOf(AllowedOperation.VALIDATE)), cors = CorsConfig(allowedOrigins = listOf("*")))) }

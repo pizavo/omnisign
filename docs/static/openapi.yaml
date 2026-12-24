@@ -315,7 +315,7 @@ paths:
                 locked:
                   value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
                 expiredAlgorithm:
-                  value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm or set --algo-expiration-level WARN to override." }
+                  value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':
@@ -336,6 +336,21 @@ paths:
                   value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) could not be reached. Check the network connection and that the server is accepting requests." }
                 timestampServerRefused:
                   value: { error: TIMESTAMP_ERROR, message: "Timestamp server (https://tsa.example.com/tsr) failed to produce a timestamp token", details: null }
+        '503':
+          description: >
+            The server cannot use its signing certificate (`TOKEN_ACCESS_ERROR`): its keystore is
+            missing or does not open, its token does not answer or accept the PIN, or none of them
+            holds a suitable certificate, for `certificateAlias` where the request names one. The
+            server's log has the details.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                noCertificateForAlias:
+                  value: { error: TOKEN_ACCESS_ERROR, message: "No suitable certificate found for alias 'seal'" }
+                keystoreMissing:
+                  value: { error: TOKEN_ACCESS_ERROR, message: "The server's signing keystore does not exist. The server's log says which file it is." }
 
   /api/v1/validate:
     post:
@@ -932,11 +947,12 @@ paths:
 
         A refused login that began with a `returnTo` in `auth.allowedRedirectUris` goes back there too,
         with the query parameter `error` in place of the code: `ACCESS_DENIED` when the user cancelled
-        the login or the identity provider refused it, `OAUTH_FAILED`, `ID_TOKEN_MISSING`,
-        `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`, `DOMAIN_NOT_ALLOWED`,
-        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. An unexpected error of the server's own is
-        reported there as `OAUTH_FAILED` as well. Any other refused login gets the status below.
-        So does every callback whose `state` or cookie is refused, which is never sent back.
+        the login or the identity provider refused it, `OAUTH_FAILED`, `PROXY_FAILED`,
+        `ID_TOKEN_MISSING`, `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`,
+        `DOMAIN_NOT_ALLOWED`, `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. An unexpected error of
+        the server's own is reported there as `OAUTH_FAILED` as well. Any other refused login gets the
+        status below. So does every callback whose `state` or cookie is refused, which is never sent
+        back.
       operationId: oidcCallback
       security: []
       parameters:
@@ -967,8 +983,9 @@ paths:
             another browser, or cookies are blocked); both are refused before any code exchange, with
             `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
             reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
-            refused the code), id_token verification / UserInfo resolution failed, or the user's ID
-            has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
+            refused the code), a request of the server to the identity provider did not get through its
+            outbound proxy (`PROXY_FAILED`), id_token verification / UserInfo resolution failed, or the
+            user's ID has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:
             application/json:
               schema:
@@ -1121,9 +1138,9 @@ paths:
                 $ref: '#/components/schemas/ApiError'
               examples:
                 invalid:
-                  value: { error: INVALID_REFRESH_TOKEN, message: "Refresh token is unknown, expired, or already used" }
+                  value: { error: INVALID_REFRESH_TOKEN, message: "Refresh token is unknown, expired, or has already been used. Re-authenticate via the identity provider." }
                 expired:
-                  value: { error: SESSION_EXPIRED, message: "Session exceeded the maximum lifetime" }
+                  value: { error: SESSION_EXPIRED, message: "Session exceeded the maximum lifetime of 28800 seconds since the original authentication. Re-authenticate via the identity provider." }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1168,7 +1185,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '401':
-          description: The hand-off code is unknown, expired, already redeemed, or not bound to the presented verifier.
+          description: >
+            The hand-off code is unknown, expired, already redeemed, or not bound to the presented
+            verifier (`INVALID_HANDOFF_CODE`), or `auth.session.maxSessionSeconds` is so short that the
+            session is over already (`SESSION_EXPIRED`).
           content:
             application/json:
               schema:
@@ -1194,6 +1214,8 @@ paths:
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
         block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `429`,
         any other answer, or none, they may still be valid, so a client should keep them and try again.
+        While authentication is off, the server accepts no refresh token, so it revokes none and answers
+        with the same `204`.
       operationId: logout
       security: []
       requestBody:
@@ -1654,7 +1676,8 @@ components:
         expiresIn:
           type: integer
           format: int64
-          description: Access-token lifetime in seconds.
+          description: >
+            Access-token lifetime in seconds, shorter than usual when the session ends sooner.
         user:
           $ref: '#/components/schemas/SessionResponse'
 

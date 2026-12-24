@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.RenewalJob
@@ -9,6 +10,9 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
 
 /**
  * Use case for managing named [RenewalJob] entries stored in [cz.pizavo.omnisign.domain.model.config.AppConfig].
+ *
+ * A change is built on the configuration [ConfigRepository.loadConfig] reads, so when the stored one cannot be
+ * read, nothing is saved and the read's error is returned.
  */
 class ManageRenewalJobsUseCase(
 	private val configRepository: ConfigRepository,
@@ -27,7 +31,7 @@ class ManageRenewalJobsUseCase(
 	 */
 	suspend fun upsert(job: RenewalJob): OperationResult<Unit> {
 		val name = job.name.trim()
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		val refusal = when {
 			name.isEmpty() -> ConfigurationError.renewalJobNameBlank()
 			job.renewalBufferDays < 1 -> ConfigurationError.renewalJobBufferDaysInvalid(name, job.renewalBufferDays)
@@ -47,7 +51,7 @@ class ManageRenewalJobsUseCase(
 	 * @return Unit on success, or [ConfigurationError.InvalidConfiguration] if the job does not exist.
 	 */
 	suspend fun remove(name: String): OperationResult<Unit> {
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		if (!current.renewalJobs.containsKey(name)) {
 			return ConfigurationError.renewalJobNotFound(name).left()
 		}
@@ -59,10 +63,11 @@ class ManageRenewalJobsUseCase(
 	 * Retrieve a single renewal job by name.
 	 *
 	 * @param name The job name to look up.
-	 * @return The [RenewalJob] on success or [ConfigurationError.InvalidConfiguration] if not found.
+	 * @return The [RenewalJob] on success, [ConfigurationError.InvalidConfiguration] if not found, or the
+	 *   error of a configuration that cannot be read.
 	 */
 	suspend fun get(name: String): OperationResult<RenewalJob> {
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		return current.renewalJobs[name]?.right()
 			?: ConfigurationError.renewalJobNotFound(name).left()
 	}
@@ -70,11 +75,9 @@ class ManageRenewalJobsUseCase(
 	/**
 	 * List all configured renewal jobs.
 	 *
-	 * @return Map of job name to [RenewalJob].
+	 * @return Map of job name to [RenewalJob], or an error if the configuration cannot be read.
 	 */
-	suspend fun list(): OperationResult<Map<String, RenewalJob>> {
-		val current = configRepository.getCurrentConfig()
-		return current.renewalJobs.right()
-	}
+	suspend fun list(): OperationResult<Map<String, RenewalJob>> =
+		configRepository.loadConfig().map { it.renewalJobs }
 }
 

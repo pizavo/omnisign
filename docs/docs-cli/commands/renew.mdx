@@ -31,6 +31,27 @@ Only the last row is the "wait until it is nearly expiring" case, and only it us
 buffer. The rows above it are **due immediately**: the material they need is available now and will
 not be later, so waiting only shrinks the window.
 
+An algorithm ages out on its date in the default validation policy, or on the one an
+[expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
+profile or the global configuration, as in validation. The date counts whatever severity an expired
+algorithm has there, so a document is renewed also when validation would only warn. Once a date
+changes, the next run judges every document again. An algorithm you
+[disabled](../configuration/overview#config-set) makes no document due; to have the documents that
+rely on it renewed, give it an expiration date override as well.
+
+Where that configuration validates under a
+[policy file of your own](../configuration/overview#custom-validation-policy), the dates in the file
+count too, and the earlier of the two applies: a later date in the file, or none, puts no renewal off,
+since others may validate the document under the default policy. A document is due at once when its
+last timestamp relies on an algorithm or a key size the file does not accept at all. As in validation,
+the lists of algorithms, the smallest key sizes and the dates in the file count only where they, or
+the `Cryptographic` element around them, have a `Level`. At the level `IGNORE` the lists and the key
+sizes refuse nothing, but the dates still count.
+
+A policy file that cannot be read stops no renewal. The run then goes by the default policy, says so
+in the log and with one `[WARN]` line in each job's [log file](schedule#schedule-job-add-options), and
+judges every document again until the file can be read.
+
 A signature's first timestamp is the earliest proof that it existed: its signature timestamp when it
 was signed at B-T or higher, or the document timestamp added when it was extended from B-B.
 Revocation data issued before that moment says nothing about the certificate's status when the
@@ -62,7 +83,7 @@ renewed when its timestamps age.
 | Option             | Description                                                            |
 |--------------------|------------------------------------------------------------------------|
 | `-j, --job <name>` | Run only the named renewal job. Runs all configured jobs when omitted. |
-| `--dry-run`        | Report which files need renewal without modifying any file.            |
+| `--dry-run`        | Report which files need renewal, and how, without modifying any file.  |
 
 A dry run changes nothing that [`schedule status`](schedule#schedule-status) shows and raises no
 notification. That holds also when another run holds the renewal lock, and when the lock cannot be
@@ -101,9 +122,15 @@ omnisign renew --job university
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
-In a job's [log file](schedule#schedule-job-add-options), a dry run tags each file with the step it
-would take, as a renewal tags it with the step it took:
-`[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
+A dry run tags each file with the step it would take, as a renewal tags it with the step it took, and
+says what that step is:
+
+```
+[DRY-RUN] [PROMOTED] /archive/a.pdf — would be sealed with an archival timestamp (→ B-LTA)
+```
+
+A job's [log file](schedule#schedule-job-add-options) has the same tags with the level the file would
+be extended to: `[DRY-RUN] [PROMOTED] /archive/a.pdf — would be extended to PADES_BASELINE_LTA`.
 
 With the global `--quiet` flag, as in `omnisign --quiet renew`, a run prints only its `[ERROR]` and
 `[TERMINAL]` lines and the warnings of renewed files, each job's name above its own. It leaves out
@@ -217,6 +244,24 @@ a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archi
 links are searched through them. A symbolic link whose target is gone, or that leads back to a
 folder the search is already in, is logged and skipped like a folder that cannot be read.
 
+## Documents kept in the cloud
+
+A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
+also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.
+Checking such a document means reading it, so Windows downloads it, and the first run over a folder
+kept that way downloads every PDF its globs match. The outcome is remembered: a B-LTA document that is
+not due yet is not read again while neither it nor the settings it is judged under change. A document
+that cannot be downloaded, as when there is no connection, is reported as an error, never passed over,
+and the next run tries it again.
+
+A device, a pipe, a socket or an app execution alias holds no document. A wildcard passes over one,
+and a job that names one directly reports it as an error:
+
+```
+[ERROR] C:\archive\a.pdf — it is a device, a pipe, a socket or an app execution alias, which holds
+        no document, so it was not checked
+```
+
 ## When the timestamp server is down
 
 Reaching the TSA is the last thing an extension does, so every document first parses the archive and
@@ -278,15 +323,29 @@ the document's current one is refused:
         original was left unchanged
 ```
 
-Once a job has received such a timestamp, it stops calling the server for the rest of the run for the
-documents it cannot help, those whose deadline is no earlier, and reports them as errors straight
+An algorithm or a key size that the validation policy does not accept at all, such as one your own
+policy file leaves out, has no date to compare. A document whose last timestamp relies on one gains by
+every timestamp the policy accepts, however soon that one is due itself. A new timestamp that the
+policy refuses as well is not kept:
+
+```
+[ERROR] /archive/a.pdf — the new timestamp would be due for renewal at once: the timestamps from the
+        timestamp server https://tsa.example.com rely on an algorithm or key size that the validation
+        policy does not accept, so renewing through it cannot extend the protection; the original was
+        left unchanged
+```
+
+Once a job has received a timestamp that is already due, it stops calling the server for the rest of
+the run for the documents another one like it cannot help, those at B-LTA whose deadline is no
+earlier, or all of them when the policy refuses the timestamp. It reports them as errors straight
 away, like the documents passed over when a server is down.
 
 A re-timestamp that does reach further is kept, and so is a promotion, since it adds revocation data
 or a seal the document lacked. When the new timestamp is itself already due, though, the result
 carries a warning saying so, because the next run will not be able to extend it through the same
 server. The remedy is the same in every case: point the job at a timestamp server whose certificate
-and signing key outlast the renewal buffer.
+and signing key outlast the renewal buffer and whose algorithms the validation policy accepts. The
+[hash algorithm of the requests](../configuration/overview#timestamp-hash-algorithm) counts as well.
 
 ## OS notifications
 
@@ -305,6 +364,8 @@ Two further notifications are run-wide rather than per-job, so they ignore the p
 
 - **Renewal has stalled** — no run of every job has succeeded for the configured number of days (14
   by default), counted from the last success or, while no run has succeeded, from the first run.
+  After a run of one job (`--job`), which may have succeeded itself, the notification names the jobs
+  that run left out, up to five of them, since it is their documents that may not be renewed in time.
   A dry run, and a run skipped because another run holds the lock, never starts that clock.
 - **Runs keep being interrupted** — three runs in a row were stopped before they could finish, which
   a restart or a shutdown landing on the scheduled time will do. A single interruption is not
@@ -340,7 +401,8 @@ omnisign --json renew
 Returns a JSON object with `success`, `checked`, `renewed`, `skipped`, `errors`, `unrecoverable`,
 `dryRun`, `alreadyRunning`, `jobs` and `error`. Every key is always there, as `0`, `false`, `[]` or
 `null` when there is nothing to report: `error` is `null` unless the run failed, and
-`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing.
+`alreadyRunning` is `true` when another renewal run was in progress, so this one did nothing. `dryRun`
+is `true` in every answer to `--dry-run`, also when the run could not start.
 `jobs` holds one entry per job, with the job's `name` and its `files`. Each entry in `files` carries
 `path`, `status`, `message`, `warnings`, and a `reason` naming the preservation gap it relates to
 (`BELOW_LT`, `LT_REFRESH_NEEDED`, `LT_NOT_SEALED`, `TIMESTAMP_EXPIRING`, `ALGORITHM_WEAKENING`), or
