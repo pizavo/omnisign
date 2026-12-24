@@ -32,7 +32,10 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -477,10 +480,11 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		destStore.list(TrustScope.Profile("p1")).shouldBeRight().shouldBeEmpty()
 	}
 
-	test("importApp refuses an archive whose manifest cannot be read, and changes nothing") {
+	test("importApp refuses an archive whose manifest cannot be read, saying where, and changes nothing") {
 		val sourceRepo = inMemoryRepo(AppConfig(profiles = mapOf("p1" to ProfileConfig(name = "p1"))))
 		val entries = unzip(archiveUseCase(sourceRepo, newStore()).exportApp(ConfigFormat.JSON).shouldBeRight())
-		val archive = zip(entries + ("trust-manifest.json" to "{".encodeToByteArray()))
+		val manifest = """{"entries": [{"scope": "profile:p1", "fingerprint": ["""
+		val archive = zip(entries + ("trust-manifest.json" to manifest.encodeToByteArray()))
 		val existing = AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))
 		val destRepo = inMemoryRepo(existing)
 
@@ -488,6 +492,8 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
 			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST)
+		error.details.shouldNotBeNull() shouldContain "at path: $.entries[0].fingerprint"
+		error.details.shouldNotBeNull() shouldNotContain "profile:p1"
 		destRepo.getCurrentConfig() shouldBe existing
 	}
 

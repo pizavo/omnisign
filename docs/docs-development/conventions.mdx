@@ -233,6 +233,10 @@ everything from the `?` or `#` on, and a credential key, which holds a URL, thro
 since two URLs can look the same once shortened. The address of a CRL, an OCSP responder or an issuer's
 certificate comes from a certificate, which is public, and is shown whole.
 
+A parser quotes the file it stops at, and such a URL with it. A `Json` that reads a file which may hold
+one sets `exceptionsWithDebugInfo = false`, which leaves out the text around the mistake, and
+`readFailureDetails` words the error where Jackson or kotlinx.serialization quotes the value itself.
+
 :::note[It is a data class, not a value class]
 Despite holding a single property, `Sensitive<T>` is a plain `data class`. Two reasons, both recorded
 in its KDoc: as a generic type argument it erases to the boxed form on the JVM anyway, so `@JvmInline`

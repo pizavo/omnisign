@@ -302,6 +302,22 @@ class FileConfigRepositoryTest : FunSpec({
 		}
 	}
 
+	test("a URL where a setting takes a name is hidden in the errors of a load and a save, which name the setting") {
+		val url = "https://user:secret@host/path?key=token#x"
+		val repository = repoAtPath(fileWith("url-for-a-name", """{"global": {"defaultHashAlgorithm": "$url"}}"""))
+
+		listOf(
+			repository.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>(),
+			repository.saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
+				.shouldBeInstanceOf<ConfigurationError.SaveFailed>(),
+		).forEach { error ->
+			error.details.shouldNotBeNull() shouldContain "The value of global.defaultHashAlgorithm is not of the kind"
+			val cause = error.cause.shouldBeInstanceOf<SerializationException>()
+			cause.message shouldBe error.details
+			listOf("secret", "token", "user:", "#x").forEach { cause.stackTraceToString() shouldNotContain it }
+		}
+	}
+
 	test("a config file this user may not read fails to load and is not replaced, the error naming the denied access").config(
 		enabledIf = { System.getProperty("user.name") != "root" },
 	) {

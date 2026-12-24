@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.data.file.replaceStateFile
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -128,11 +129,14 @@ class FileRenewalCheckCache(
 
 		/**
 		 * JSON format for the cache file: compact, as only OmniSign reads it, and tolerant of unknown keys. It
-		 * reads the indented file of earlier versions too.
+		 * reads the indented file of earlier versions too. An error of reading the file, which the log keeps, does
+		 * not quote it: nobody corrects a file that OmniSign fills anew, and it lists the user's documents.
 		 */
+		@OptIn(ExperimentalSerializationApi::class)
 		private val JSON = Json {
 			ignoreUnknownKeys = true
 			encodeDefaults = true
+			exceptionsWithDebugInfo = false
 		}
 	}
 }

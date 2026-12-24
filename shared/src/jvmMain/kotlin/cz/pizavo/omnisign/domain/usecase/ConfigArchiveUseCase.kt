@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toJavaLocalDateTime
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -453,7 +454,14 @@ class ConfigArchiveUseCase(
 		/** How many bytes an archive may unpack to before an import refuses it. */
 		private const val MAX_UNPACKED_BYTES = MAX_UNPACKED_MIB * 1024 * 1024
 
-		/** Pretty-printed JSON for the human-inspectable manifest. */
-		private val json = Json { prettyPrint = true }
+		/**
+		 * Pretty-printed JSON for the human-inspectable manifest. The error for one that cannot be read names the
+		 * place, but does not quote the fingerprints and profile names around it.
+		 */
+		@OptIn(ExperimentalSerializationApi::class)
+		private val json = Json {
+			prettyPrint = true
+			exceptionsWithDebugInfo = false
+		}
 	}
 }

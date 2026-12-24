@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
 import cz.pizavo.omnisign.domain.model.text.shownInMessage
 import cz.pizavo.omnisign.domain.port.ConfigSerializer
 import tools.jackson.databind.BeanProperty
@@ -235,7 +236,7 @@ abstract class JacksonConfigSerializer(
 			val value = node.get(name) as? ObjectNode ?: continue
 			val parts = if (section.inMap) {
 				value.properties().mapNotNull { (key, part) ->
-					(part as? ObjectNode)?.let { "$prefix$name.${shownInMessage(key)}" to it }
+					(part as? ObjectNode)?.let { "$prefix$name.${shownName(key)}" to it }
 				}
 			} else {
 				listOf("$prefix$name" to value)
@@ -264,11 +265,17 @@ abstract class JacksonConfigSerializer(
 
 	/**
 	 * [names] after [prefix], for the details of an error that found no configuration in a document;
-	 * at most the first [MAX_LISTED_PROPERTIES] are listed, each as [shownInMessage] writes a name the
-	 * document gives a property or an entry of a map.
+	 * at most the first [MAX_LISTED_PROPERTIES] are listed, each as [shownName] writes it.
 	 */
 	private fun listed(prefix: String, names: List<String>): String =
-		names.joinToString(prefix = prefix, limit = MAX_LISTED_PROPERTIES) { shownInMessage(it) }
+		names.joinToString(prefix = prefix, limit = MAX_LISTED_PROPERTIES) { shownName(it) }
+
+	/**
+	 * [name], which the document gives a property or an entry of a map, as [shownInMessage] writes it for
+	 * the details of an error, with a URL in it shown without its credentials ([shownCredentialKey]): YAML
+	 * reads `{url:https://...}`, where the space after the first colon is missing, as one long name.
+	 */
+	private fun shownName(name: String): String = shownInMessage(shownCredentialKey(name))
 
 	/**
 	 * The property names of [node] that are not blank. No configuration has a blank one, and Jackson

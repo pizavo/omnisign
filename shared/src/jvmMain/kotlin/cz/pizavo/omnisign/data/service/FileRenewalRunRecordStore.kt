@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.data.file.replaceStateFile
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -97,11 +98,17 @@ class FileRenewalRunRecordStore(
 		/** Name of the file, beside the record, that keeps the first run's time. */
 		const val FIRST_RUN_FILE_NAME: String = "first-renewal-run.txt"
 
-		/** JSON format for the record file: pretty-printed and tolerant of unknown keys. */
+		/**
+		 * JSON format for the record file: pretty-printed and tolerant of unknown keys. An error of reading the
+		 * file, which the log keeps, does not quote it: the messages an earlier version recorded in it hold the
+		 * whole URL of a timestamp server, and with it the credentials in that URL.
+		 */
+		@OptIn(ExperimentalSerializationApi::class)
 		private val JSON = Json {
 			prettyPrint = true
 			ignoreUnknownKeys = true
 			encodeDefaults = true
+			exceptionsWithDebugInfo = false
 		}
 	}
 }

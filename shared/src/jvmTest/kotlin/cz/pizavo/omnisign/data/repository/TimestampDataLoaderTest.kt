@@ -20,24 +20,28 @@ import io.kotest.matchers.types.shouldNotBeInstanceOf
 import io.mockk.mockk
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Verifies that a timestamp request which fails names its server without the credentials in the server's URL,
  * wherever the exception shows it: in its message, in the message of a cause and so in the stack trace a server
  * logs. [TspErrorDetector] still tells from it whose failure it was and whether the server was reached. The
- * exception of a server whose URL holds none is the one DSS raised.
+ * exception of a server whose URL holds none is the one DSS raised. The request itself goes to the whole URL.
  *
  * The timestamp server is an HTTP server on the loopback interface, which refuses every request, those to `/reply`
  * with a timestamp reply, or a port of that interface on which nothing listens.
  */
 class TimestampDataLoaderTest : FunSpec({
 
+	val asked = CopyOnWriteArrayList<String>()
 	val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/") { exchange ->
+			asked += "${exchange.requestURI}"
 			exchange.sendResponseHeaders(403, -1)
 			exchange.close()
 		}
 		createContext("/reply") { exchange ->
+			asked += "${exchange.requestURI}"
 			exchange.responseHeaders.set("Content-Type", "application/timestamp-reply")
 			exchange.sendResponseHeaders(400, 5)
 			exchange.responseBody.use { it.write("reply".toByteArray()) }
@@ -106,6 +110,15 @@ class TimestampDataLoaderTest : FunSpec({
 		listOf("http://$refusing/reply", "http://$refusing/reply?key=token").forEach { url ->
 			loader.post(url, ByteArray(32)).decodeToString() shouldBe "reply"
 		}
+	}
+
+	test("the server is asked for the whole of its address, the query included") {
+		asked.clear()
+
+		failureOf("http://$refusing/path?key=token&policy=1.2.3")
+		TimestampDataLoader(ProxyLoginGuard()).post("http://$refusing/reply?key=token", ByteArray(32))
+
+		asked shouldBe listOf("/path?key=token&policy=1.2.3", "/reply?key=token")
 	}
 
 	test("the failure of a server whose URL holds no credentials is the one DSS raised") {
