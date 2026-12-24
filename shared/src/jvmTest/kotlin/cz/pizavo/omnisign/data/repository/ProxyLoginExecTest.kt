@@ -47,6 +47,7 @@ class ProxyLoginExecTest : FunSpec({
 		RouteInfo.TunnelType.TUNNELLED,
 		RouteInfo.LayerType.LAYERED,
 	)
+	val httpWithoutLogin = HttpRoute(http.targetHost, null, HttpHost("http", "other.example", 3128), false)
 
 	/** A guard that lets every request through at once unless the login is paused or doubtful. */
 	fun newGuard() = ProxyLoginGuard(TestTimeSource(), patience = Duration.ZERO)
@@ -82,17 +83,45 @@ class ProxyLoginExecTest : FunSpec({
 	}
 
 	test("a request that reaches its server directly, or through a proxy without a login, has no attempt") {
-		listOf(
-			HttpRoute(HttpHost("http", "ca.example", 80)),
-			HttpRoute(HttpHost("http", "ca.example", 80), null, HttpHost("http", "other.example", 3128), false),
-		).forEach { route ->
+		mapOf(HttpRoute(http.targetHost) to 407, httpWithoutLogin to 200).forEach { (route, status) ->
 			withClue(route) {
-				val answer = response(407)
+				val answer = response(status)
 
 				execute(newGuard(), route = route) { attempt ->
 					attempt.shouldBeNull()
 					answer
 				} shouldBeSameInstanceAs answer
+			}
+		}
+	}
+
+	test("a 407 over http from a proxy without a login is an error that names the proxy") {
+		val answer = response(407)
+
+		val refusal = shouldThrow<ProxyLoginRequiredException> {
+			execute(newGuard(), route = httpWithoutLogin) { answer }
+		}
+
+		refusal.message shouldBe
+				"The proxy other.example:3128 asks for a login, and OmniSign has none that it accepts"
+		verify { answer.close() }
+	}
+
+	test("such a 407 goes on to the caller where the server may have sent it, and after a tunnel was refused") {
+		val throughTunnel = HttpRoute(
+			https.targetHost,
+			null,
+			httpWithoutLogin.proxyHost,
+			true,
+			RouteInfo.TunnelType.TUNNELLED,
+			RouteInfo.LayerType.LAYERED,
+		)
+		mapOf(httpWithoutLogin to true, throughTunnel to false).forEach { (route, documentNamesServer) ->
+			withClue(route) {
+				val answer = response(407)
+
+				execute(newGuard(), route = route, documentNamesServer = documentNamesServer) { answer } shouldBeSameInstanceAs
+						answer
 			}
 		}
 	}
