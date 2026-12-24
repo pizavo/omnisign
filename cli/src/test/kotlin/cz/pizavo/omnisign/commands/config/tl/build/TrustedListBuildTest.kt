@@ -216,20 +216,22 @@ class TrustedListBuildTest : FunSpec({
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
 
-	test("compile --register stores the address config tl add gives the file, percent-encoded") {
+	test("compile --register stores the address config tl add gives the file, percent-encoded and without ..") {
 		val registered = slot<CustomTrustedListConfig>()
 		coEvery { manageTl.getDraft("internal") } returns draft.right()
 		every { compiler.compileTo(any(), any()) } returnsArgument 0
 		coEvery { manageTl.addTrustedList(capture(registered), null) } returns Unit.right()
-		val output = File(tmpDir, "my list.xml")
 
-		Omnisign().test(
-			listOf("config", "tl", "build", "compile", "internal", "--out", output.absolutePath, "--register"),
-		).statusCode shouldBe 0
+		listOf("my list.xml", "drafts/../my list.xml").map { File(tmpDir, it) }.forEach { output ->
+			Omnisign().test(
+				listOf("config", "tl", "build", "compile", "internal", "--out", output.absolutePath, "--register"),
+			).statusCode shouldBe 0
 
-		registered.captured shouldBe
-			CustomTrustedListConfig("internal", trustedListSource(output.path) { true }.shouldBeRight())
-		registered.captured.source shouldMatch Regex("file:///[^/].*/my%20list[.]xml")
+			registered.captured shouldBe
+				CustomTrustedListConfig("internal", trustedListSource(output.path) { true }.shouldBeRight())
+			registered.captured.source shouldMatch Regex("file:///[^/].*/my%20list[.]xml")
+			registered.captured.source shouldNotContain ".."
+		}
 	}
 
 	/** The lines that say a registered list is unsigned and how to have it verified in [profile]. */
