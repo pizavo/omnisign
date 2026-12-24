@@ -32,6 +32,20 @@ val catalog: VersionCatalog = extensions.getByType<VersionCatalogsExtension>().n
  */
 val defaultTestHeap = "512m"
 
+/**
+ * [argument] as a line of a Java argument file. PIT starts its JVMs with such a file and writes each argument to a line
+ * of its own as it is, but Java splits a line at whitespace, takes the rest of it from a `#` on for a comment and drops
+ * quotation marks. An argument that holds one of these, such as a system property with a space in its value, is therefore
+ * put in quotation marks, in which a backslash stands for the character after it: single ones, as Windows takes double
+ * ones off the command line PIT itself starts with. PIT also takes all arguments as one list with commas between them,
+ * so it cannot pass on one that holds a comma.
+ */
+fun argumentFileLine(argument: String): String {
+	if (',' in argument) throw GradleException("PIT cannot pass on a JVM argument that holds a comma: $argument")
+	if (argument.none { it.isWhitespace() || it in "#'\"" }) return argument
+	return "'" + argument.replace("\\", "\\\\").replace("'", "\\'") + "'"
+}
+
 dependencies {
 	add(pitestDependencies.name, catalog.findLibrary("pitest-command-line").get())
 	addProvider<MinimalExternalModuleDependency, ExternalModuleDependency>(
@@ -95,9 +109,10 @@ tasks.register<JavaExec>("pitest") {
 	val repositoryRoot = rootDir
 	val targetClasses = providers.gradleProperty("pitClasses")
 	val targetTests = providers.gradleProperty("pitTests")
-	val minionJvmArgs = unitTests.jvmArgs.orEmpty() +
-		unitTests.systemProperties.map { (name, value) -> "-D$name=$value" } +
-		"-Xmx${unitTests.maxHeapSize ?: defaultTestHeap}"
+	val minionJvmArgs = unitTests.jvmArgs.orEmpty()
+		.plus(unitTests.systemProperties.map { (name, value) -> "-D$name=$value" })
+		.plus("-Xmx${unitTests.maxHeapSize ?: defaultTestHeap}")
+		.joinToString(",") { argumentFileLine(it) }
 	val threads = providers.gradleProperty("pitThreads")
 		.map { text ->
 			text.toIntOrNull()?.takeIf { it > 0 }
@@ -134,7 +149,7 @@ tasks.register<JavaExec>("pitest") {
 				"--excludedMethods=*\$default,component*,copy",
 				"--threads=${threads.get()}",
 				"--useClasspathJar=true",
-				"--jvmArgs=${minionJvmArgs.joinToString(",")}",
+				"--jvmArgs=$minionJvmArgs",
 				"--inputEncoding=UTF-8",
 				"--outputEncoding=UTF-8",
 			)
