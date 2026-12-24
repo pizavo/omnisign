@@ -1,9 +1,11 @@
 package cz.pizavo.omnisign.data.service
 
 import com.sun.jna.platform.win32.Advapi32Util
+import com.sun.jna.platform.win32.Kernel32Util
 import com.sun.jna.platform.win32.WinReg
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -20,9 +22,9 @@ import kotlin.time.Duration.Companion.seconds
  *
  * For every reader with a card inserted it reads the card's ATR and looks up the
  * `Pkcs11Lib` path of the card registered with a matching ATR in
- * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`.  Only library paths that
- * actually exist on disk are returned; naming and merging into the candidate set is the
- * caller's ([Pkcs11CandidateCollector]) concern.
+ * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards`, whose variables it expands
+ * ([libraryPath]).  Only library paths that actually exist on disk are returned; naming and
+ * merging into the candidate set is the caller's ([Pkcs11CandidateCollector]) concern.
  *
  * This is the single owner of the PC/SC enumeration + Calais lookup responsibility,
  * including transparent recovery from the JDK `sun.security.smartcardio` stale-context
@@ -44,13 +46,20 @@ import kotlin.time.Duration.Companion.seconds
  *   entries instead.
  * @property readerTimeout How long listing the readers may take, and then each of them, before
  *   it is given up ([withinTimeout]).
+ * @property expandVariables Replaces the variables in a registered path, each written between two
+ *   percent signs, with their values, and leaves one it does not know as it is.  Defaults to the
+ *   call Windows offers for it, `ExpandEnvironmentStrings`; tests pass a function of their own.
  */
 class Pkcs11PcscCalaisResolver(
 	private val pcscRecovery: PcscContextRecovery = PcscContextRecovery(),
 	private val terminalsProvider: () -> CardTerminals? = pcscRecovery::openTerminals,
 	private val calaisCards: () -> Map<String, Map<String, Any>> = { readCalaisCards() },
 	private val readerTimeout: Duration = DEFAULT_READER_TIMEOUT,
+	private val expandVariables: (String) -> String = Kernel32Util::expandEnvironmentStrings,
 ) {
+
+	/** The registered paths whose variables could not be expanded, which the log has named already. */
+	private val reportedPaths = ConcurrentHashMap.newKeySet<String>()
 
 	/**
 	 * List PC/SC smart card readers via [javax.smartcardio.TerminalFactory] and resolve the
@@ -219,7 +228,7 @@ class Pkcs11PcscCalaisResolver(
 	 * `HKLM\SOFTWARE\Microsoft\Cryptography\Calais\SmartCards` ([calaisCards]).
 	 *
 	 * The first entry whose `ATR` matches [atr] under its `ATRMask` ([atrMatches]), as
-	 * Windows matches a card to its registration, gives its `Pkcs11Lib`.  Only that value
+	 * Windows matches a card to its registration, gives its `Pkcs11Lib` ([libraryPath]).  Only that value
 	 * names a library: an entry without it, such as one that names only a `Crypto Provider`,
 	 * is passed over.  When no entry with a library matches, the first `Pkcs11Lib` that
 	 * exists on disk is returned instead and logged at INFO as a guess, which serves a card
@@ -237,12 +246,12 @@ class Pkcs11PcscCalaisResolver(
 		}
 		var guess: Pair<String, String>? = null
 		for ((name, values) in cards) {
-			val library = values[PKCS11_LIB_VALUE] as? String ?: continue
+			val registered = values[PKCS11_LIB_VALUE] as? String ?: continue
 			if (atrMatches(atr, values[ATR_VALUE], values[ATR_MASK_VALUE])) {
 				logger.info { "pcscCalais: atr=$atrHex matches the registered card '$name'" }
-				return library
+				return libraryPath(name, registered)
 			}
-			if (guess == null && File(library).exists()) guess = name to library
+			if (guess == null) guess = libraryPath(name, registered).takeIf { File(it).exists() }?.let { name to it }
 		}
 		return guess?.let { (name, library) ->
 			logger.info {
@@ -251,6 +260,29 @@ class Pkcs11PcscCalaisResolver(
 			}
 			library
 		}
+	}
+
+	/**
+	 * The path of the library that [registered] names, the `Pkcs11Lib` of the registered card [name].
+	 *
+	 * An installer may register the path with variables in it, as in `%ProgramFiles%\Vendor\pkcs11.dll`.
+	 * Windows expands them only for a program that asks it to, and [calaisCards] returns the text as it is
+	 * registered, so [expandVariables] does that here.  A path that exists as it is written is kept, percent
+	 * signs included.
+	 *
+	 * A variable that Windows does not know stays in the path, and all of them do when the call fails.  The
+	 * log then says so, once for each registered path, as every search for tokens looks it up again.
+	 */
+	private fun libraryPath(name: String, registered: String): String {
+		if (!VARIABLE.containsMatchIn(registered) || File(registered).exists()) return registered
+		val expansion = runCatching { expandVariables(registered) }
+		val path = expansion.getOrDefault(registered)
+		if (VARIABLE.containsMatchIn(path) && reportedPaths.add(registered)) {
+			logger.warn(expansion.exceptionOrNull()) {
+				"pcscCalais: could not expand every variable in '$registered', the library registered for '$name'"
+			}
+		}
+		return path
 	}
 
 	private companion object {
@@ -271,6 +303,11 @@ class Pkcs11PcscCalaisResolver(
 		 * The value of a registered card that names its PKCS#11 library.
 		 */
 		const val PKCS11_LIB_VALUE = "Pkcs11Lib"
+
+		/**
+		 * A variable in a registered path: its name between two percent signs.
+		 */
+		val VARIABLE = Regex("%[^%]+%")
 
 		/**
 		 * The value of a registered card that holds its ATR, a `REG_BINARY`.

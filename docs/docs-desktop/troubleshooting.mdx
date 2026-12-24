@@ -137,7 +137,9 @@ Common fixes:
 3. **Register the library path.** If the middleware isn't advertised to the OS, add its library
    under **Settings → Tokens → PKCS#11 Libraries**, or copy the library file into the **drop
    directory** (shown there and in the diagnostic dialog). SafeNet Authentication Client on Windows,
-   for example, registers CSP/minidriver entries but no PKCS#11 path.
+   for example, registers CSP/minidriver entries but no PKCS#11 path. When Windows has a path for the
+   card but OmniSign cannot expand a variable in it, the log names that path beside
+   `could not expand every variable`: add the library here with its full path.
 4. **Raise the probe timeout for slow middleware.** The diagnostic dialog lists the candidate
    libraries but not how their probes went. A library whose probe *times out* leaves a warning in
    the log that names its path and says `timed out after` with the timeout in seconds: open the

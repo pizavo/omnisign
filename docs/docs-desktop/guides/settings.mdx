@@ -321,7 +321,11 @@ that are not discovered automatically.
   Allowed range 1–120 seconds, and Save refuses a value outside it; defaults to 30.
 
 Each entry is the absolute file path to the middleware shared library (`.dll`, `.so`, or
-`.dylib`).
+`.dylib`). Enter the path in full, as OmniSign does not expand variables such as `%ProgramFiles%` in it.
+
+On Windows, OmniSign also looks up the card in each reader among the smart cards that vendors have
+registered with Windows, and uses the PKCS#11 library registered for it. Variables in such a registered
+path are expanded.
 
 Each registered library — and the add-library form — has a **Has its own PIN pad** toggle. Enable it
 for middleware that collects the PIN on its own secure pad or on-screen keyboard (some national eID

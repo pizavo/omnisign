@@ -34,11 +34,13 @@ import kotlin.time.Duration.Companion.milliseconds
  * [PcscContextRecovery], and that it takes a card's PKCS#11 library from the registered card whose
  * ATR matches the card's under the entry's mask. It gives up on a reader that does not answer in
  * time, or on readers that cannot be listed in time, as every search for tokens waits for it, and it
- * still resolves the cards in the other readers when one hangs or fails.
+ * still resolves the cards in the other readers when one hangs or fails. It expands the variables in a
+ * registered path, unless a file has that very name, and logs a path once whose variables it cannot expand.
  *
- * The readers and cards are mocks, the registered cards are passed in rather than read from the
- * Calais registry, and the one terminal factory built is a [FakeTerminalFactorySpi] of a type only
- * this spec's provider offers, so these tests never reach the real smart-card stack.
+ * The readers and cards are mocks, the registered cards and the function that expands variables are
+ * passed in rather than taken from the Calais registry and from Windows, and the one terminal factory
+ * built is a [FakeTerminalFactorySpi] of a type only this spec's provider offers, so these tests never
+ * reach the real smart-card stack.
  */
 class Pkcs11PcscCalaisResolverTest : FunSpec({
 
@@ -54,7 +56,8 @@ class Pkcs11PcscCalaisResolverTest : FunSpec({
 	afterEach { unmockkAll() }
 
 	/** The path of a new empty file that stands in for a PKCS#11 library, deleted after the spec. */
-	fun library(): String = createTempFile("omnisign-pkcs11-", ".dll").also { libraries.add(it) }.absolutePathString()
+	fun library(prefix: String = "omnisign-pkcs11-"): String =
+		createTempFile(prefix, ".dll").also { libraries.add(it) }.absolutePathString()
 
 	/** A reader named [name] without a card, which the resolver lists but never connects to. */
 	fun emptyReader(name: String): CardTerminal = mockk<CardTerminal>().also {
@@ -82,14 +85,26 @@ class Pkcs11PcscCalaisResolverTest : FunSpec({
 		return reader
 	}
 
-	/** Resolve the libraries of a card that answers with [atr] in the one reader, among the [cards] registered. */
-	fun resolve(atr: ByteArray, cards: () -> Map<String, Map<String, Any>>): List<String> {
+	/** A resolver of a card that answers with [atr] in the one reader, among the [cards] registered. */
+	fun resolver(
+		atr: ByteArray,
+		expandVariables: (String) -> String = { error("'$it' holds no variable") },
+		cards: () -> Map<String, Map<String, Any>>,
+	): Pkcs11PcscCalaisResolver {
 		val reader = readerWithCard("Reader 0", atr)
 		val terminals = mockk<CardTerminals>()
 		every { terminals.list() } returns listOf(reader)
-		return Pkcs11PcscCalaisResolver(inertRecovery(), terminalsProvider = { terminals }, calaisCards = cards)
-			.resolvePkcs11Paths()
+		return Pkcs11PcscCalaisResolver(
+			inertRecovery(),
+			terminalsProvider = { terminals },
+			calaisCards = cards,
+			expandVariables = expandVariables,
+		)
 	}
+
+	/** Resolve the libraries of a card that answers with [atr] in the one reader, among the [cards] registered. */
+	fun resolve(atr: ByteArray, cards: () -> Map<String, Map<String, Any>>): List<String> =
+		resolver(atr, cards = cards).resolvePkcs11Paths()
 
 	/** Run [block] and return every event the resolver's logger emitted meanwhile, down to INFO. */
 	fun eventsLoggedDuring(block: () -> Unit): List<ILoggingEvent> {
@@ -230,6 +245,57 @@ class Pkcs11PcscCalaisResolverTest : FunSpec({
 		)
 	}
 
+	test("resolvePkcs11Paths expands the variables in the path registered for a card") {
+		val library = library()
+		val atr = byteArrayOf(0x3B, 0x02, 0x14, 0x50)
+		val cards = mapOf("Card" to mapOf("ATR" to atr.copyOf(), "Pkcs11Lib" to "%Vendor%.dll"))
+		val expand = { path: String -> path.replace("%Vendor%", library.removeSuffix(".dll")) }
+
+		val events = eventsLoggedDuring { resolver(atr, expand) { cards }.resolvePkcs11Paths() shouldBe listOf(library) }
+
+		events.filter { it.level == Level.WARN }.shouldBeEmpty()
+	}
+
+	test("resolvePkcs11Paths expands the variables in a path it guesses at too") {
+		val library = library()
+		val cards = mapOf("Other card" to mapOf("ATR" to byteArrayOf(0x3B, 0x01), "Pkcs11Lib" to "%Vendor%"))
+
+		resolver(byteArrayOf(0x3B, 0x02), { library }) { cards }.resolvePkcs11Paths() shouldBe listOf(library)
+	}
+
+	test("resolvePkcs11Paths takes a path that exists as it is written, even when it seems to hold a variable") {
+		val library = library("omnisign-%Vendor%-")
+		val other = library()
+		val atr = byteArrayOf(0x3B, 0x02, 0x14, 0x50)
+		val cards = mapOf("Card" to mapOf("ATR" to atr.copyOf(), "Pkcs11Lib" to library))
+
+		resolver(atr, { other }) { cards }.resolvePkcs11Paths() shouldBe listOf(library)
+	}
+
+	listOf(
+		"a variable Windows does not know" to { path: String -> path },
+		"a path whose variables cannot be expanded" to { _: String -> throw UnsatisfiedLinkError("kernel32") },
+	).forEach { (kind, expand) ->
+		test("resolvePkcs11Paths leaves $kind as it is, and logs it once however often it looks") {
+			val atr = byteArrayOf(0x3B, 0x02, 0x14, 0x50)
+			val cards = mapOf("Card" to mapOf("ATR" to atr.copyOf(), "Pkcs11Lib" to "%Unknown%/pkcs11.dll"))
+			val resolver = resolver(atr, expand) { cards }
+
+			val events = eventsLoggedDuring { repeat(3) { resolver.resolvePkcs11Paths().shouldBeEmpty() } }
+
+			val warnings = events.filter { it.level == Level.WARN }
+			warnings.map { it.formattedMessage }.distinct() shouldBe listOf(
+				"pcscCalais: could not expand every variable in '%Unknown%/pkcs11.dll', the library registered for " +
+					"'Card'",
+				"pcscCalais: reader='Reader 0' atr=3B021450 resolved to '%Unknown%/pkcs11.dll' but the file does not " +
+					"exist on disk",
+			)
+			warnings.count { "could not expand" in it.formattedMessage } shouldBe 1
+			warnings.first().throwableProxy?.className shouldBe
+				runCatching { expand("") }.exceptionOrNull()?.let { it::class.java.name }
+		}
+	}
+
 	/** Resolve the library registered for every card in [readers], each of which has 200 milliseconds to answer. */
 	fun resolveWithin200Milliseconds(library: String, atr: ByteArray, readers: () -> List<CardTerminal>): List<String> {
 		val terminals = mockk<CardTerminals>()
@@ -239,6 +305,7 @@ class Pkcs11PcscCalaisResolverTest : FunSpec({
 			terminalsProvider = { terminals },
 			calaisCards = { mapOf("Card" to mapOf("ATR" to atr.copyOf(), "Pkcs11Lib" to library)) },
 			readerTimeout = 200.milliseconds,
+			expandVariables = { error("'$it' holds no variable") },
 		).resolvePkcs11Paths()
 	}
 

@@ -126,6 +126,11 @@ out of the certificate list until the server restarts, unless a card or reader i
 after the server has served a signing or certificate request, which probes the libraries again. For
 middleware that is slow to load, raise the timeout and restart the server.
 
+On Windows, the server also finds the PKCS#11 library that a vendor has registered with Windows for the
+card in a reader, and expands the variables in its path, such as `%ProgramFiles%`. In a `path` under
+`customPkcs11Libraries`, write such a variable as a placeholder in capitals, such as
+`${PROGRAMFILES}`.
+
 Sign requests that use the same PKCS#11 token take turns: each waits until the key has signed for the
 one before it, but not for that one's timestamp. Requests for different tokens, and those signed from a
 keystore file, do not wait for each other. A request for the certificate list waits for a token that it
