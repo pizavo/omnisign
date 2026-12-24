@@ -15,8 +15,10 @@ class ProxyTunnelAttempt(val proxy: HttpHost, val target: HttpHost) {
 
 	/**
 	 * Whether the proxy has been asked for the tunnel and has not opened it. Until it does, whatever goes
-	 * wrong with the connection is the proxy's failure, as nothing has reached the server yet.
+	 * wrong with the connection is the proxy's failure, as nothing has reached the server yet. The thread
+	 * that gives up on an issuer download reads it too ([AiaDataLoader]).
 	 */
+	@Volatile
 	var isPending: Boolean = false
 		private set
 

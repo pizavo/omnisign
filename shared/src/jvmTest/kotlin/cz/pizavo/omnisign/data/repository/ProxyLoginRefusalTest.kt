@@ -383,7 +383,7 @@ class ProxyLoginRefusalTest : FunSpec({
 			proxy.schemesUsed.size shouldBe 1
 
 			others.get(URL) shouldBe BODY
-			issuers.get("http://ca.example/ca.cer") shouldBe BODY
+			issuerLoader(proxy.host, proxy.port, guard).get("http://ca.example/ca.cer") shouldBe BODY
 			proxy.schemesUsed.size shouldBe 3
 		}
 	}

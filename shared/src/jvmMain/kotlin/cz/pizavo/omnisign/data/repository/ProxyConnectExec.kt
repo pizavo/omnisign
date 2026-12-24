@@ -28,7 +28,7 @@ import java.net.UnknownHostException
  * request again after one, and the proxy's login with it.
  *
  * A request that was cancelled while it waited to log in keeps its own error, but one that was cancelled
- * while it waited for the proxy's answer says that the proxy did not give it in time ([AiaDataLoader]).
+ * while it waited for the proxy's answer says that the proxy did not give it in time.
  *
  * A [ProxyAuthDataLoader] puts it in front of the step that connects.
  */

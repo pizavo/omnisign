@@ -151,13 +151,26 @@ source from `buildAiaSource`. The `CommonCertificateVerifier` constructor instal
 would follow `file`, `ftp` and `ldap` URLs too and wait on a server without any time limit, so it is
 always replaced. DSS follows a certificate's AIA URL whenever it cannot find the issuer, before it
 knows whether the chain is trusted, so the URL comes from whoever made the document. The replacement
-is a `DefaultAIASource` limited to `http` and `https`, over an `AiaDataLoader` that also refuses
-other schemes, cancels a download that outlasts the verifier's timeout (connecting, each read and the
-whole download), and aborts a body over 1 MiB without reading the rest. When the Koin-bound
+is a `BoundedAiaSource`, a `DefaultAIASource` that asks only the first 5 addresses a certificate names,
+limited to `http` and `https`, over an `AiaDataLoader` that also refuses other schemes, gives up on a
+download that outlasts the verifier's timeout, and aborts a body over 1 MiB without reading the rest.
+Each download runs on a thread of its own, which the loader stops waiting for when the time is over,
+because cancelling a request ends neither a name lookup nor the pause HttpClient makes when a server
+answers with a `Retry-After` header. When the Koin-bound
 `AiaFetchPolicy` says so, it connects only to public addresses through `PublicAddressDnsResolver`.
 Apache HttpClient asks that resolver for every connection, IP literals and redirects included.
 `jvmRepositoryModule` allows internal addresses for the desktop app and the CLI. The server's module
 overrides the binding from `aia.allowPrivateAddresses` in `server.yml`, which is off by default.
+
+What all the downloads of one operation may take together is up to the loader's `AiaDownloadBudget`: 60
+seconds, 100 addresses and 8 MiB of answers. Only the time spent on downloads counts, so a slow CRL or a
+PIN the user has yet to enter costs no issuer. The budget also remembers what came of each address, as
+DSS builds the same chains again for each step of an operation, and which servers did not answer, in
+an `UnreachableServers` like the one of the revocation loader below. Each verifier gets a source, a
+loader and a budget of its own, and each repository call builds one verifier, so nothing of this
+outlives an operation or reaches another one. A refused download fails like any other: DSS logs it and
+leaves the chain incomplete.
+
 Revocation sources are left alone: DSS fetches revocation data only for chains that end at a trust
 anchor, so those URLs come from trusted CAs. `buildTspSource()` constructs an `OnlineTSPSource`
 per configured timestamp server, wiring in that server's timeout and credentials.
@@ -173,7 +186,8 @@ The OCSP and the CRL loader are each a `RevocationDataLoader`, which keeps serve
 exist from holding up an operation. DSS asks the URLs one after another, those of the certificate and
 those of the trusted lists, and starts over for the next certificate, and a server that leaves a
 connection unanswered costs about 21 seconds each time on Windows. The loader stops connecting after
-5 seconds, however long the timeout is, and from then on skips a server that accepted no connection.
+5 seconds, however long the timeout is, and from then on skips a server that accepted no connection
+(`UnreachableServers`).
 Each operation gets new loaders, so the next one asks that server again. The loader also applies the
 timeouts to `ldap` and `ftp` URLs, for which `CommonsDataLoader` sets none. A request that takes a
 proxy connects only to the proxy, so there the limit and the skipping hold for the proxy; a server the

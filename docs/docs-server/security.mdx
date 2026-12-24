@@ -124,8 +124,23 @@ maker of the document put there, and `VALIDATE` is enabled by default. Every suc
 
 - uses only `http` or `https`; `file`, `ftp` and `ldap` URLs are skipped;
 - must finish within the shorter of the OCSP and CRL timeouts in `signing.yml` (30 seconds each by
-  default), so a server that answers a byte at a time is cut off;
+  default), whatever it waits for: a name lookup, a server that answers a byte at a time, or the pause
+  a server asks for before another try. A server gets at most 5 seconds of it to accept a connection;
 - reads at most 1 MiB of response.
+
+A document can hold many certificates, and an answer can hold one that names further URLs, so all the
+downloads for one document together are limited, too:
+
+- they take at most 60 seconds, ask at most 100 URLs and stop once their answers hold 8 MiB;
+- of the URLs one certificate names, only the first 5 are asked;
+- a server that could not be reached or did not answer in time is not asked for another URL;
+- a URL is asked once, and what came of it serves every certificate that names it.
+
+No setting changes these limits, and documents from real certificate authorities stay far below them: a
+certificate names one or two URLs, and a chain lacks at most a few issuers. When a limit is reached, the
+server logs one warning that says which, and goes on without the missing issuers, as it does after any
+download that fails: a chain that needs one stays incomplete, and the report says so. The limits belong
+to one document, so they affect neither the next one nor another the server handles at the same time.
 
 The server also refuses to connect to loopback, private-network (RFC 1918 and IPv6 unique-local),
 carrier-grade NAT, link-local and other non-public addresses, which include the cloud metadata
@@ -155,8 +170,8 @@ aia:
 
 The server logs a warning at startup while this is on. Revocation data (CRL and OCSP) is fetched only
 for chains that end at a trusted certificate, so its URLs come from trusted CAs and are not
-restricted this way. The desktop app and the CLI apply the same scheme, time and size limits but allow
-internal addresses, because they process their own user's documents.
+restricted this way. The desktop app and the CLI apply the same scheme, time, number and size limits but
+allow internal addresses, because they process their own user's documents.
 
 The JVM can download a missing issuer too, while it checks the TLS certificate of a server OmniSign
 connects to, such as one that publishes a trusted list. Its allowlist,

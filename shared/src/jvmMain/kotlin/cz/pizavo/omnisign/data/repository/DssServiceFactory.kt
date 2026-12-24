@@ -597,9 +597,10 @@ class DssServiceFactory(
 	}
 	
 	/**
-	 * Build the AIA source every verifier here carries: DSS's [DefaultAIASource], accepting only
+	 * Build the AIA source every verifier here carries: a [BoundedAiaSource], accepting only
 	 * `http` and `https` URLs, over an [AiaDataLoader] that downloads within [timeoutMillis] and a
 	 * size cap, and reaches internal addresses only when [aiaFetchPolicy] allows it, through [proxy].
+	 * Both serve this one verifier, so the [AiaDownloadBudget] of the loader is that of one operation.
 	 *
 	 * It replaces the source the no-argument [CommonCertificateVerifier] constructor installs, which
 	 * also follows `file`, `ftp` and `ldap` URLs and waits on a server without any time limit. The
@@ -608,7 +609,7 @@ class DssServiceFactory(
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
 	private fun buildAiaSource(timeoutMillis: Int, proxy: ProxyConfig?): DefaultAIASource =
-		DefaultAIASource(
+		BoundedAiaSource(
 			AiaDataLoader(
 				timeoutMillis,
 				aiaFetchPolicy.allowPrivateAddresses,

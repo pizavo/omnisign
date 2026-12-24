@@ -11,21 +11,29 @@ import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.classic.methods.HttpGet
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase
 import org.apache.hc.client5.http.config.ConnectionConfig
+import org.apache.hc.client5.http.impl.ChainElement
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder
 import org.apache.hc.client5.http.io.HttpClientConnectionManager
+import org.apache.hc.client5.http.routing.RoutingSupport
 import org.apache.hc.core5.http.HttpEntity
+import org.apache.hc.core5.http.HttpHost
 import org.apache.hc.core5.util.TimeValue
 import org.apache.hc.core5.util.Timeout
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The [DataLoader] behind the [DefaultAIASource] of every certificate verifier [DssServiceFactory]
@@ -37,11 +45,15 @@ import java.util.concurrent.atomic.AtomicBoolean
  * document, and DSS follows them before it knows whether the chain is trusted. Every download is
  * therefore held to limits that a hostile URL cannot get around:
  * - Only `http` and `https` URLs are fetched; `file`, `ftp`, `ldap` and any other scheme is refused.
- * - [timeoutMillis] bounds connecting, each read, and the whole download, so a server that answers
- *   a byte at a time cannot hold the caller for longer than that.
+ * - [timeoutMillis] bounds the whole download, whatever it waits for: the name lookup, the connection,
+ *   a server that answers a byte at a time, or the pause a server asks for before another try. Connecting
+ *   to one address gets at most [RevocationDataLoader.MAX_CONNECT_TIMEOUT_MILLIS] of it.
  * - A body larger than [maxResponseBytes] ends the download, without reading the rest.
  * - Unless [allowPrivateAddresses] is set, a host is reached only on its public addresses (see
  *   [PublicAddressDnsResolver]), which holds for every redirect as well.
+ * - All downloads together keep to [budget]: their time, number and size are limited, an address is asked
+ *   once, and a server that did not answer is not asked again, for a redirect either. A loader therefore
+ *   serves one document operation.
  *
  * A download goes through [proxy], or without one through the proxy the other DSS loaders would
  * take for its URL (see [DssServiceFactory.applyProxy]). Unless [allowPrivateAddresses] is set, the
@@ -50,7 +62,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * The loader only downloads: [post] is refused.
  *
- * @param timeoutMillis Limit, in milliseconds, on connecting, on each read and on the whole download.
+ * @param timeoutMillis Limit, in milliseconds, on one download.
  * @param allowPrivateAddresses Whether a download may reach loopback, private-network, link-local
  *   and other non-public addresses. The desktop app and the CLI allow them, so an issuer published
  *   on an internal network can still be found; the server does not, unless its `server.yml` says so.
@@ -61,6 +73,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * @param proxy The proxy the configuration sets, or `null` for the one the JVM's proxy selector
  *   names.
  * @param loginGuard Withholds a login the proxy has refused, shared with the other loaders of the program.
+ * @param budget What the operation the loader serves may download in all.
  */
 class AiaDataLoader(
 	timeoutMillis: Int,
@@ -69,10 +82,11 @@ class AiaDataLoader(
 	resolver: DnsResolver = SystemDefaultDnsResolver.INSTANCE,
 	proxy: ProxyConfig? = null,
 	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
+	budget: AiaDownloadBudget = AiaDownloadBudget(),
 ) : DataLoader {
 
 	private val http =
-		BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver, proxy, loginGuard)
+		BoundedHttpLoader(timeoutMillis, allowPrivateAddresses, maxResponseBytes, resolver, proxy, loginGuard, budget)
 
 	/**
 	 * Download [url] within the limits described on the class.
@@ -132,10 +146,11 @@ class AiaDataLoader(
 		private val resolver: DnsResolver,
 		private val proxy: ProxyConfig?,
 		loginGuard: ProxyLoginGuard,
+		private val budget: AiaDownloadBudget,
 	) : ProxyAuthDataLoader(loginGuard = loginGuard, documentNamesServer = true, followsToHttp = true) {
 
 		init {
-			timeoutConnection = timeoutMillis
+			timeoutConnection = minOf(timeoutMillis, RevocationDataLoader.MAX_CONNECT_TIMEOUT_MILLIS)
 			timeoutConnectionRequest = timeoutMillis
 			timeoutResponse = timeoutMillis
 			timeoutSocket = timeoutMillis
@@ -155,10 +170,8 @@ class AiaDataLoader(
 		}
 
 		/**
-		 * Download [urlString], refusing anything but `http` and `https`. A watchdog cancels the
-		 * request once [timeoutMillis] have passed, which closes its connection and so also ends a
-		 * read that is still waiting for data. When it was the proxy's answer the request still waited
-		 * for, the error says so ([ProxyNoAnswerException]).
+		 * Download [urlString] within [timeoutMillis] and what is left of [budget], refusing anything but
+		 * `http` and `https`.
 		 *
 		 * @throws DSSExternalResourceException When the URL is refused, the download fails, it takes
 		 *   too long, or its body is too large.
@@ -169,38 +182,93 @@ class AiaDataLoader(
 					"Refused to download '$urlString': issuer certificates are downloaded only over http and https"
 				)
 			}
-			var request: HttpGet? = null
-			var client: CloseableHttpClient? = null
-			val watchdog = CompletableFuture<Unit>()
-			val timedOut = AtomicBoolean(false)
-			try {
-				val httpRequest = getHttpRequest(urlString).also { request = it }
-				client = getHttpClient(urlString)
-				watchdog.orTimeout(timeoutMillis.toLong(), TimeUnit.MILLISECONDS).whenComplete { _, error ->
-					if (error is TimeoutException) {
-						timedOut.set(true)
-						httpRequest.cancel()
-					}
-				}
-				val target = getHttpHost(httpRequest)
-				return client.execute(
-					target,
-					httpRequest,
-					getHttpContext(target),
-					CappedResponseHandler(httpRequest, maxResponseBytes),
-				)
-			} catch (e: IOException) {
-				val tookTooLong = timedOut.get() && e.cause !is ProxyNoAnswerException
-				val reason =
-					if (tookTooLong) "it took longer than $timeoutMillis ms" else e.message ?: e.javaClass.simpleName
-				throw DSSExternalResourceException("Unable to download '$urlString': $reason", e)
+			val request = try {
+				getHttpRequest(urlString)
 			} catch (e: URISyntaxException) {
 				throw DSSExternalResourceException("Unable to download '$urlString': ${e.message}", e)
+			}
+			val server = serverOf(getHttpHost(request))
+			return budget.download(urlString, server) { timeLeft ->
+				downloadWithin(minOf(timeoutMillis.milliseconds, timeLeft), urlString, request, server)
+			}
+		}
+
+		/**
+		 * Download [urlString] with [request] on a thread of its own, and give up on it once [limit] has
+		 * passed. That cancels the request, which closes its connection, and interrupts the thread, which
+		 * ends a pause before another try. A name lookup can be ended by neither, so the thread may finish
+		 * one after the caller has gone on.
+		 *
+		 * The server the download was then waiting for, [server] or one it redirected to, is not asked
+		 * again. When it was the proxy's answer the download still waited for, the error says so
+		 * ([ProxyNoAnswerException]).
+		 */
+		private fun downloadWithin(limit: Duration, urlString: String, request: HttpGet, server: String): ByteArray {
+			val step = AtomicReference(DownloadStep(server))
+			val download = FutureTask { execute(urlString, request, step) }
+			thread(isDaemon = true, name = "aia-download") { download.run() }
+			try {
+				return download.get(limit.inWholeNanoseconds, TimeUnit.NANOSECONDS)
+			} catch (e: ExecutionException) {
+				throw e.cause ?: e
+			} catch (e: TimeoutException) {
+				val reached = step.get()
+				budget.unreachableServers.add(reached.server)
+				val pending = reached.tunnel?.takeIf { it.isPending }
+				val silentProxy = pending?.let { ProxyNoAnswerException(it, e, timedOut = true) }
+				throw DSSExternalResourceException(
+					"Unable to download '$urlString': " +
+							(silentProxy?.message ?: "it took longer than ${limit.inWholeMilliseconds} ms"),
+					silentProxy ?: e,
+				)
+			} catch (e: InterruptedException) {
+				Thread.currentThread().interrupt()
+				throw DSSExternalResourceException("Unable to download '$urlString': the operation was cancelled", e)
 			} finally {
-				watchdog.complete(Unit)
+				request.cancel()
+				download.cancel(true)
+			}
+		}
+
+		/**
+		 * Send [request] for [urlString] and read the answer. Just before the client connects to a server,
+		 * [step] is set to it, and one that did not answer earlier in the operation is skipped, which
+		 * covers the server of every redirect too.
+		 */
+		private fun execute(urlString: String, request: HttpGet, step: AtomicReference<DownloadStep>): ByteArray {
+			var client: CloseableHttpClient? = null
+			try {
+				client = getHttpClientBuilder(urlString)
+					.addExecInterceptorBefore(
+						ChainElement.CONNECT.name,
+						"unreachable-servers",
+					) { message, scope, chain ->
+						val server = serverOf(scope.route.targetHost)
+						val tunnel = if (scope.route.isTunnelled) ProxyTunnelAttempt.of(scope.clientContext) else null
+						step.set(DownloadStep(server, tunnel))
+						budget.unreachableServers.askUnlessUnreachable(server, { it is SocketTimeoutException }) {
+							chain.proceed(message, scope)
+						}
+					}
+					.build()
+				val target = getHttpHost(request)
+				return client.execute(
+					target,
+					request,
+					getHttpContext(target),
+					CappedResponseHandler(request, maxResponseBytes),
+				)
+			} catch (e: IOException) {
+				throw DSSExternalResourceException(
+					"Unable to download '$urlString': ${e.message ?: e.javaClass.simpleName}", e
+				)
+			} finally {
 				closeQuietly(request, client)
 			}
 		}
+
+		/** The scheme, name and port of [host], the default port included, as [UnreachableServers] holds a server. */
+		private fun serverOf(host: HttpHost): String = RoutingSupport.normalize(host, null).toURI()
 
 		/**
 		 * The connection manager [CommonsDataLoader] builds, with a [PublicAddressDnsResolver] added
@@ -224,6 +292,14 @@ class AiaDataLoader(
 			return builder.build()
 		}
 	}
+
+	/**
+	 * How far a download has come, for the thread that gives up on it.
+	 *
+	 * @property server The server the client connects to, that of the URL or one it redirected to.
+	 * @property tunnel The attempt to get a tunnel to [server] from a proxy, or `null` when it needs none.
+	 */
+	private class DownloadStep(val server: String, val tunnel: ProxyTunnelAttempt? = null)
 
 	/**
 	 * Response handler that accepts what DSS's own accepts, a `200 OK`, and reads at most [maxBytes]

@@ -342,7 +342,8 @@ operations:
 # trusted certificates, the server downloads it from the URL in the certificate's Authority
 # Information Access extension. That URL comes from whoever made the document, so the download
 # uses only http/https, has a time limit and a 1 MiB cap, and by default never reaches loopback,
-# private-network, link-local or other non-public addresses (such as 169.254.169.254). Set
+# private-network, link-local or other non-public addresses (such as 169.254.169.254). All the
+# downloads for one document together take at most 60 seconds and ask at most 100 URLs. Set
 # allowPrivateAddresses to true only if an internal CA publishes its issuer certificates on an
 # internal address; the server then logs a warning at startup.
 # aia:

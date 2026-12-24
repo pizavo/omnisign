@@ -4,13 +4,9 @@ import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import org.apache.hc.client5.http.ConnectTimeoutException
 import org.apache.hc.client5.http.impl.ChainElement
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
-import java.net.ConnectException
-import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.Hashtable
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The data loader of the OCSP source and of the CRL source of every certificate verifier
@@ -44,7 +40,7 @@ class RevocationDataLoader(
 	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
 ) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard, followsToHttp = true) {
 
-	private val unreachableServers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+	private val unreachableServers = UnreachableServers("accepted no connection")
 
 	init {
 		DssServiceFactory.applyTimeout(this, timeoutMillis)
@@ -63,14 +59,17 @@ class RevocationDataLoader(
 		) { request, scope, chain ->
 			val route = scope.route
 			val server = route.proxyHost?.let { "The proxy ${it.toURI()}" } ?: route.targetHost.toURI()
-			askUnlessUnreachable(server, { it is ConnectTimeoutException }) {
+			unreachableServers.askUnlessUnreachable(server, { it is ConnectTimeoutException }) {
 				chain.proceed(request, scope)
 			}
 		}
 
 	/** Download [urlString] over LDAP, unless its server is one of the [unreachableServers]. */
 	override fun ldapGet(urlString: String): ByteArray =
-		askUnlessUnreachable(LDAP_SERVER.find(urlString)?.value ?: urlString, { it is SocketTimeoutException }) {
+		unreachableServers.askUnlessUnreachable(
+			LDAP_SERVER.find(urlString)?.value ?: urlString,
+			{ it is SocketTimeoutException },
+		) {
 			super.ldapGet(urlString)
 		}
 
@@ -96,33 +95,6 @@ class RevocationDataLoader(
 		} catch (e: Exception) {
 			throw DSSExternalResourceException("Unable to retrieve '$urlString': ${e.message}", e)
 		}
-
-	/**
-	 * Run [ask], which asks [server] for data, unless [server] is one of the [unreachableServers]. It
-	 * becomes one when [ask] fails because no connection came about.
-	 *
-	 * @param isConnectTimeout Whether an error says that [server] left the connection unanswered,
-	 *   which HTTP and LDAP report with different exceptions.
-	 * @throws DSSExternalResourceException When [server] accepted no connection before.
-	 */
-	private fun <T> askUnlessUnreachable(
-		server: String,
-		isConnectTimeout: (Throwable) -> Boolean,
-		ask: () -> T,
-	): T {
-		if (server in unreachableServers) {
-			throw DSSExternalResourceException("$server is skipped, as it accepted no connection earlier in this operation")
-		}
-		try {
-			return ask()
-		} catch (e: Exception) {
-			val noConnection = generateSequence<Throwable>(e) { it.cause }.any {
-				it is ConnectException || it is NoRouteToHostException || it is UnknownHostException || isConnectTimeout(it)
-			}
-			if (noConnection) unreachableServers += server
-			throw e
-		}
-	}
 
 	companion object {
 		/**

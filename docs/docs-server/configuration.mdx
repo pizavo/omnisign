@@ -321,7 +321,8 @@ Where the server may download a missing issuer certificate from. When a certific
 neither in the document nor among the trusted certificates, the server downloads it from the URL in
 the certificate's Authority Information Access (AIA) extension. That URL comes from whoever made the
 document, so by default the server refuses to download from loopback, private-network, link-local and
-other non-public addresses. See [Security → Issuer downloads](security#aia).
+other non-public addresses. The time, number and size of the downloads for one document are limited,
+too, and no setting changes that. See [Security → Issuer downloads](security#aia).
 
 ```yaml
 aia:
