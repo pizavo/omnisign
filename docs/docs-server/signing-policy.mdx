@@ -87,7 +87,10 @@ global:
 A `timestampServer` with a `username` sends its password with every timestamp request, by HTTP Basic
 authentication. Over a plain `http://` URL that password crosses the network in clear text, so the
 server logs a warning at startup for each such TSA, the global one and each profile's own, and then
-uses it all the same. Give the TSA's `https://` URL where it has one.
+uses it all the same. Give the TSA's `https://` URL where it has one. The server does not follow a
+redirect from an `https://` address to an `http://` one, neither for a timestamp request nor for the
+download of a trusted list: the request fails, and the error in the log says where the redirect led.
+The password goes only to the scheme, host and port the TSA's URL names.
 
 Write the `password` as a `${VAR}` reference. One written out in this file or a profile file works too,
 but the server warns of each at every start, naming the file and the profile but not the password.

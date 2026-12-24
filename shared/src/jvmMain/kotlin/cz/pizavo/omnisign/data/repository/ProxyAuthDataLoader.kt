@@ -30,7 +30,9 @@ import java.net.ProxySelector
  *
  * Over `https` only the server at the end of the proxy's tunnel can answer a request. When the proxy
  * opens none, the request fails with a [ProxyTunnelRefusedException], whatever the proxy answered
- * ([ProxyTunnelExec]).
+ * ([ProxyTunnelExec]). Nor does the loader follow a redirect from `https` to `http`
+ * ([HttpsKeepingRedirectStrategy]), unless [followsToHttp] says that its downloads need no protection
+ * on their way.
  *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
@@ -46,6 +48,10 @@ import java.net.ProxySelector
  *   one from [DssServiceFactory] and [TrustedSourceRegistry].
  * @property documentNamesServer Whether the URLs the loader requests come from a document, so that a
  *   `407` over `http` may be the answer of a server its author chose ([ProxyLoginGuard.doubted]).
+ * @property followsToHttp Whether the loader follows a redirect from `https` to `http`, as it may for
+ *   issuer certificates and revocation data, which are signed and mostly served over `http` anyway. A
+ *   timestamp request may carry a password, and `https` alone protects a trusted list that is
+ *   configured without a signing certificate.
  */
 open class ProxyAuthDataLoader(
 	contentType: String? = null,
@@ -53,6 +59,7 @@ open class ProxyAuthDataLoader(
 	internal val proxySelector: () -> ProxySelector? = ProxySelector::getDefault,
 	private val loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
 	private val documentNamesServer: Boolean = false,
+	private val followsToHttp: Boolean = false,
 ) : CommonsDataLoader(contentType) {
 
 	init {
@@ -62,6 +69,7 @@ open class ProxyAuthDataLoader(
 	override fun getHttpClientBuilder(url: String): HttpClientBuilder {
 		val selector = proxySelector()
 		return super.getHttpClientBuilder(url)
+			.apply { if (!followsToHttp) setRedirectStrategy(HttpsKeepingRedirectStrategy()) }
 			.setProxySelector(selector)
 			.setDefaultAuthSchemeRegistry(proxyAuthSchemeRegistry(kerberos))
 			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))

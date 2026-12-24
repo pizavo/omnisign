@@ -42,7 +42,7 @@ class RevocationDataLoader(
 	timeoutMillis: Int,
 	contentType: String? = null,
 	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
-) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard) {
+) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard, followsToHttp = true) {
 
 	private val unreachableServers: MutableSet<String> = ConcurrentHashMap.newKeySet()
 

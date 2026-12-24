@@ -189,6 +189,17 @@ with a `ProxyTunnelRefusedException` when it did not. A third stands in front of
 which has to see a `407` first. An `http` request has no tunnel: the proxy answers it in the server's
 place, and nothing tells the two apart.
 
+A `ProxyAuthDataLoader` does not follow a redirect from `https` to `http` either
+(`HttpsKeepingRedirectStrategy`), because `https` alone protects a trusted list configured without a
+signing certificate, and a timestamp request may carry a password. That password is registered for the
+scheme, the host and the port of the server's URL. The OCSP, CRL and AIA loaders set `followsToHttp`:
+what they download is signed and mostly served over `http` anyway.
+
+HttpClient's own errors about a redirect in a circle, or to an address that is not valid, quote the
+address, which often repeats the query of the configured one, and with it a key its owner logs in with.
+The strategy therefore refuses such a redirect itself, with an `UnusableRedirectException` that names
+the server alone.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.

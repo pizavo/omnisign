@@ -49,7 +49,10 @@ The password goes to the server with every request, by HTTP Basic authentication
 that gives a TSA URL or username saves such a server all the same, and then warns on stderr; so do
 `config import`, for the global server and with `--all` each profile's own, and `config profile import`,
 for the profile's own, and an import's warning names the profiles that set the server. Give the server's
-`https://` URL where it has one.
+`https://` URL where it has one. A timestamp request to an
+`https://` URL stays encrypted: when the server redirects it to an `http://` address, OmniSign does
+not follow, and the error says where the redirect led. The password goes only to the scheme, host and
+port the URL names.
 
 Where there is no credential store — typically a container, a CI runner, or a server without a
 desktop session — `config set` and `config profile create`/`edit` refuse `--timestamp-password`

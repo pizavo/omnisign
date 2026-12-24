@@ -73,7 +73,9 @@ Configure the RFC 3161 timestamp server (TSA) used for B-T, B-LT, and B-LTA sign
 The password goes to the server with every request, by HTTP Basic authentication. While the TSA URL
 starts with `http://` and a username is set, a warning below the username says that the password
 crosses the network in clear text. The settings are saved all the same; use the server's `https://`
-URL where it has one.
+URL where it has one. A timestamp request to an `https://` URL stays encrypted: when the server
+redirects it to an `http://` address, OmniSign does not follow, and the error says where the redirect
+led. The password goes only to the scheme, host and port the URL names.
 
 :::note
 The TSA password is stored in the operating system's native credential store
@@ -302,7 +304,8 @@ loaded: validations go on without it and name it under their **Trusted List Warn
 refreshing the lists reports it as failed. The same happens, with or without a signing certificate,
 when the content cannot be read as a trusted list. If the source supplied a trusted list before,
 though, and now supplies something else, such as the sign-in page of a network, OmniSign keeps using
-its last good copy and reports the list as not refreshed.
+its last good copy and reports the list as not refreshed. When the server of an HTTPS source
+redirects the download to an `http://` address, OmniSign does not follow, and the download fails.
 
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no

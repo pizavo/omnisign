@@ -191,7 +191,9 @@ class DssServiceFactory(
 	 * ([TimestampServerConfig.ownCredentialKey]).
 	 *
 	 * Its data loader ([TimestampDataLoader]) goes through the current proxy, which the verifier the same
-	 * operation builds first has set from the operation's configuration (see [configureProxy]).
+	 * operation builds first has set from the operation's configuration (see [configureProxy]). The password
+	 * is kept for the scheme, the host and the port of the server's URL, so no other address gets it, not
+	 * even the same host and port over `http`.
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword ?: storedTsaPassword(tsConfig)
@@ -201,9 +203,9 @@ class DssServiceFactory(
 			applyProxy(this, currentProxy)
 			if (tsConfig.username != null && password != null) {
 				val uri = hidingTimestampUrl(tsConfig.url) { java.net.URI.create(tsConfig.url) }
-				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
+				val defaultPort = if (uri.scheme.equals("https", ignoreCase = true)) HTTPS_PORT else HTTP_PORT
 				addAuthentication(
-					HostConnection(uri.host, port),
+					HostConnection(uri.scheme, uri.host, if (uri.port != -1) uri.port else defaultPort, null, null),
 					UserCredentials(tsConfig.username, password.value.toCharArray())
 				)
 			}

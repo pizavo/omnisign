@@ -132,7 +132,7 @@ class AiaDataLoader(
 		private val resolver: DnsResolver,
 		private val proxy: ProxyConfig?,
 		loginGuard: ProxyLoginGuard,
-	) : ProxyAuthDataLoader(loginGuard = loginGuard, documentNamesServer = true) {
+	) : ProxyAuthDataLoader(loginGuard = loginGuard, documentNamesServer = true, followsToHttp = true) {
 
 		init {
 			timeoutConnection = timeoutMillis

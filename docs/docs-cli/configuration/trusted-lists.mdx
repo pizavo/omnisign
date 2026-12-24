@@ -35,7 +35,9 @@ its signature, so `add` warns on stderr that it will not be verified, and, for a
 that the list arrives unencrypted, so anyone on the network path can change the certificates it
 lists. An `http://` source with `--signing-cert` gets no such warning: a list changed on the way no
 longer verifies and is not used. With the global `--quiet` flag, `add` and `remove` leave out their
-confirmations, but `add` still gives these warnings.
+confirmations, but `add` still gives these warnings. A list with an `https://` source never arrives
+unencrypted: when its server redirects the download to an `http://` address, OmniSign does not
+follow, and the download fails.
 
 A relative `--signing-cert` path, like a relative `--source` file, is stored as the absolute path
 it names in the directory `add` runs in, so the list is verified wherever OmniSign later runs: in

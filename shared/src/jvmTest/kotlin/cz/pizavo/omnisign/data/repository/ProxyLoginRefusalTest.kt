@@ -64,14 +64,22 @@ class ProxyLoginRefusalTest : FunSpec({
 		}
 	}
 
-	/** A loader that logs in as alice with [password] to the proxy at [host] and [port] and shares [guard]. */
+	/**
+	 * A loader that logs in as alice with [password] to the proxy at [host] and [port] and shares [guard]. As
+	 * those of revocation data do, it follows a redirect from `https` to `http`.
+	 */
 	fun loader(
 		host: String,
 		port: Int,
 		guard: ProxyLoginGuard,
 		password: String = PASSWORD,
 		kerberos: ProxyKerberos = noKerberos,
-	) = ProxyAuthDataLoader(kerberos = kerberos, proxySelector = { ProxySelector.of(null) }, loginGuard = guard).apply {
+	) = ProxyAuthDataLoader(
+		kerberos = kerberos,
+		proxySelector = { ProxySelector.of(null) },
+		loginGuard = guard,
+		followsToHttp = true,
+	).apply {
 		DssServiceFactory.applyTimeout(this, TIMEOUT_MS)
 		setTrustStrategy(TrustAllStrategy.INSTANCE)
 		setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
