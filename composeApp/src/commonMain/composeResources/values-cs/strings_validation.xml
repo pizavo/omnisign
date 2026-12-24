@@ -49,6 +49,7 @@
 	<string name="signature_qscd_residence">Soukromý klíč se nachází v QSCD v (nejlepším) čase podpisu.</string>
 	<string name="validation_signature_policy_untrusted">Podpis není podle zásady důvěryhodný: jeho kotva důvěry je důvěryhodná jen pro časová razítka, ne pro podepisování</string>
 	<string name="validation_timestamp_policy_untrusted">Časové razítko není podle zásady důvěryhodné: jeho kotva důvěry je důvěryhodná jen jako certifikační autorita, ne pro časová razítka</string>
+	<string name="validation_rejected_timestamp_no_proof">Časové razítko, které není podle zásady důvěryhodné, nedokládá, kdy tento podpis vznikl, proto byl podpis posouzen bez něj</string>
 	<string name="validation_hash_disabled">Hašovací algoritmus %1$s je ve vaší konfiguraci zakázán</string>
 	<string name="validation_encryption_disabled">Šifrovací algoritmus %1$s je ve vaší konfiguraci zakázán</string>
 	<string name="validation_eu_lotl_unavailable">Nepodařilo se stáhnout seznam důvěryhodných seznamů EU (LOTL), takže podpis nebo časové razítko nebylo možné ověřit vůči důvěře EU. Obnovte připojení, aktualizujte důvěryhodné seznamy a ověřte znovu.</string>

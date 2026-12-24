@@ -48,9 +48,11 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.simplereport.SimpleReport
 import eu.europa.esig.dss.spi.DSSUtils
+import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.executor.CompleteValidationContextExecutor
 import eu.europa.esig.dss.spi.validation.executor.DefaultValidationContextExecutor
 import eu.europa.esig.dss.spi.validation.executor.ValidationContextExecutor
+import eu.europa.esig.dss.spi.x509.aia.AIASource
 import eu.europa.esig.dss.validation.SignedDocumentValidator
 import eu.europa.esig.dss.validation.reports.Reports
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -112,6 +114,12 @@ internal fun euLotlUnavailableWarranted(
  * [TimestampValidationResult.policyUntrusted] when the trust anchor DSS validated its chain
  * against is a store anchor trusted only for the other role, and no trusted list trusts that
  * anchor at the validation time (see [managedAnchorType] and [isDowngradedByPolicy]).
+ *
+ * DSS knows nothing of these roles, so it lets a downgraded timestamp prove when a signature existed. A
+ * document that has one is therefore validated a second time, in which those timestamps prove nothing, and
+ * the signatures and the other timestamps take their results from there (see [TrustPolicyExecutor]
+ * and [underTrustPolicy]). The raw reports stay those of the first time: what DSS makes of the document
+ * without OmniSign's trust policy.
  *
  * A trust store that cannot be read never stops the validation: it goes on without any of the store's
  * certificates, and so without the roles the store limits them to, and the report says so in
@@ -213,6 +221,7 @@ class DssValidationRepository(
 			val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildValidationCertificateVerifier(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
+			cv.rememberDownloads()
 			val validator = SignedDocumentValidator.fromDocument(document)
 				.apply {
 					setCertificateVerifier(cv)
@@ -225,35 +234,49 @@ class DssValidationRepository(
 					}
 				}
 
-
-			val reports = validator.validateDocument(policy)
-
-			val verifierMessages = statusAlert.drain()
-			val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
-				warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
-			}
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
-
+			val anchorTypes = anchorTypeByDssId(storedTrust.anchors)
 			val trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource> = { cert ->
 				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
-			val validationTime = reports.diagnosticData.validationDate
-			val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
-				cert.binaries?.let {
-					isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
-				} == true
+
+			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
+			fun judge(): Pair<Reports, ValidationReport> {
+				val reports = validator.validateDocument(policy)
+				val verifierMessages = statusAlert.drain()
+				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
+					warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
+				}
+				val validationTime = reports.diagnosticData.validationDate
+				val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
+					cert.binaries?.let {
+						isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
+					} == true
+				}
+				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf, trustedByList)
+				return reports to report.copy(
+					signatures = report.signatures.map { sig ->
+						annotateRevocationCoverage(
+							annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
+							summariesConcerning,
+							reports,
+						)
+					},
+					timestamps = report.timestamps.map { annotateRevocationCoverage(it, summariesConcerning, reports) },
+					notices = unattributableSummaries(summariesConcerning, reports),
+				)
 			}
 
-			val report = convertReports(
-				reports, parameters.inputName, anchorTypeByDssId(storedTrust.anchors), trustSourcesOf, trustedByList,
-			)
-			val annotatedSignatures = report.signatures.map { sig ->
-				annotateRevocationCoverage(
-					annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
-					summariesConcerning,
-					reports,
-				)
+			val (reports, dssVerdicts) = judge()
+			val rejected = dssVerdicts.rejectedTimestamps()
+			val report = if (rejected.isEmpty()) {
+				dssVerdicts
+			} else {
+				cv.timestampTokenVerifier = RejectedTimestampVerifier(rejected)
+				validator.setProcessExecutor(TrustPolicyExecutor(rejected))
+				validator.setEnableEtsiValidationReport(false)
+				dssVerdicts.underTrustPolicy(rejected, judge().second)
 			}
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(
@@ -271,14 +294,9 @@ class DssValidationRepository(
 				}
 			}
 			report.copy(
-				signatures = annotatedSignatures,
-				timestamps = report.timestamps.map {
-					annotateRevocationCoverage(it, summariesConcerning, reports)
-				},
 				tlWarnings = euLotlWarning + tlWarnings,
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
-				notices = trustStoreNotice + revocationDownloads.warnings() +
-					unattributableSummaries(summariesConcerning, reports),
+				notices = trustStoreNotice + revocationDownloads.warnings() + report.notices,
 			)
 		}.mapLeft { exception ->
 			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
@@ -289,6 +307,21 @@ class DssValidationRepository(
 		}
 	}
 	
+	/**
+	 * Have this verifier download the issuers and the revocation data of each certificate only once, however
+	 * often the document is validated with it (see [RememberingRevocationSource]).
+	 */
+	private fun CertificateVerifier.rememberDownloads() {
+		crlSource = crlSource?.let { RememberingRevocationSource(it) }
+		ocspSource = ocspSource?.let { RememberingRevocationSource(it) }
+		aiaSource = aiaSource?.let { source ->
+			val issuers = mutableMapOf<String, Set<CertificateToken>>()
+			AIASource { certificate ->
+				issuers.getOrPut(certificate.dssIdAsString) { source.getCertificatesByAIA(certificate) }
+			}
+		}
+	}
+
 	/**
 	 * Read what the trust store holds for the global scope and for [profileName]'s, or return the first
 	 * error. When any of these reads fails, the store counts as unreadable as a whole, so that a report never
@@ -356,11 +389,6 @@ class DssValidationRepository(
 	/**
 	 * Convert DSS [Reports] into our domain [ValidationReport].
 	 *
-	 * The overall result is VALID only when every signature passed *and* none was downgraded by the
-	 * per-reference trust policy ([SignatureValidationResult.policyUntrusted]). A document without
-	 * signatures is [ValidationResult.NO_SIGNATURES] rather than VALID, because "every signature
-	 * passed" holds for it without proving anything.
-	 *
 	 * A date DSS does not give stays `null`, such as the validity of the signing certificate of a
 	 * signature that carries none. No other date is ever put in its place.
 	 *
@@ -410,18 +438,10 @@ class DssValidationRepository(
 			.filterKeys { it !in signatureTimestampIds }
 			.values.toList()
 		
-		val overallResult = when {
-			signatures.isEmpty() -> ValidationResult.NO_SIGNATURES
-			signatures.all { it.indication == ValidationIndication.TOTAL_PASSED } &&
-				signatures.none { it.policyUntrusted } -> ValidationResult.VALID
-			signatures.any { it.indication == ValidationIndication.TOTAL_FAILED } -> ValidationResult.INVALID
-			else -> ValidationResult.INDETERMINATE
-		}
-		
 		return ValidationReport(
 			documentName = documentName,
 			validationTime = kotlin.time.Clock.System.now(),
-			overallResult = overallResult,
+			overallResult = overallResultOf(signatures),
 			signatures = signatures,
 			timestamps = documentTimestamps
 		)

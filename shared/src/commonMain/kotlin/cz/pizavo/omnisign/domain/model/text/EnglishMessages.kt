@@ -562,6 +562,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED ->
 			"Timestamp distrusted by policy: its trust anchor is trusted as a certificate authority " +
 				"only, not for timestamping"
+		MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF ->
+			"A timestamp distrusted by policy is no proof of when this signature was made, so the " +
+				"signature was judged without it"
 		MessageKey.VALIDATION_HASH_DISABLED ->
 			"Hash algorithm %1\$s is disabled in your configuration"
 		MessageKey.VALIDATION_ENCRYPTION_DISABLED ->

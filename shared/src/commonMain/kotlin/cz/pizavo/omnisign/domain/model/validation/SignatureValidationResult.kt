@@ -9,7 +9,8 @@ import kotlin.time.Instant
  * Validation result for a single signature.
  *
  * @property signatureId DSS internal identifier for this signature.
- * @property indication Overall validation indication.
+ * @property indication Overall validation indication. A timestamp that is
+ *   [TimestampValidationResult.policyUntrusted] never makes it more favourable.
  * @property subIndication Optional sub-indication providing additional detail.
  * @property errors AdES validation errors for this signature. A [LocalizableText] per message so
  *   OmniSign-authored entries (e.g. the per-reference trust-policy distrust reason) localize as

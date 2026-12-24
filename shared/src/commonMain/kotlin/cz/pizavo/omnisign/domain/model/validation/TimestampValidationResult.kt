@@ -27,7 +27,8 @@ import kotlin.time.Instant
  * @property infos Informational messages for this timestamp (DSS report text, verbatim).
  * @property policyUntrusted True when DSS validated the timestamp but the per-reference trust
  *   policy distrusts its terminating anchor for timestamping (it is trusted as a CA only).
- *   Distinct from a cryptographic failure; the reason is appended to [errors].
+ *   Distinct from a cryptographic failure; the reason is appended to [errors]. Such a timestamp keeps
+ *   the [indication] DSS gives it, but it proves nothing about the signatures and timestamps it covers.
  * @property chain The TSA certificate's full certificate chain, each entry parsed into a complete
  *   dump of every field and extension for the full-certificate view. Ordered leaf-first (the TSA
  *   signing certificate) up to the trust anchor last. Populated on the JVM from each certificate's

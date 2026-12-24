@@ -29,6 +29,13 @@ the certificate of a CA below it doesn't state that it is one. The log then name
 warning. Trust it as well if it belongs to your own CA, and leave it out if it doesn't, as the document
 then holds forged certificates.
 
+A timestamp whose anchor has the wrong role is no proof of when a signature was made either: the
+signature is judged as if nobody trusted that timestamp. It stays valid while its certificate is, or
+when another timestamp that counts proves its time. Once its certificate has expired or been revoked,
+or one of its algorithms is no longer accepted, its validation ends `INDETERMINATE`. The raw reports
+of [`validate --report-out`](../commands/validate) know nothing of these roles: they hold what DSS
+makes of the whole document, in which such a timestamp still counts.
+
 A subcommand that fails says why on stderr and exits with status 1, whether the file is not a
 certificate or the trust store cannot be read or written.
 

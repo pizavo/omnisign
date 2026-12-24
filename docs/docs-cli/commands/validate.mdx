@@ -286,10 +286,18 @@ signature whose anchor was added with `--type TSA`, or a timestamp whose anchor 
 `--type CA`. Such a signature keeps the `indication` the validation gave it, and the summary counts
 it under that indication, but the `overallResult` is never `VALID` with it: a document whose
 signatures all passed is then `INDETERMINATE`. The summary's `policyUntrusted` counts these
-signatures, and the last of their `errors` gives the reason. A chain entry's
-`details` hold the text the full-certificate view shows, so a control character in a value the
-certificate holds appears there as a `\u` escape, as in the text report; every other string holds
-its value as it is. When the operation fails, `report` is null and `error` holds `message`,
+signatures, and the last of their `errors` gives the reason.
+
+A timestamp marked `policyUntrusted` proves nothing about the signatures it covers. Each of them has
+the `indication` it would have if nobody trusted that timestamp, unless the validation gave it a
+stricter one, and when that changes its result, the first of its `errors` says so. A signature whose
+certificate has expired since is then `INDETERMINATE`, for example, unless another timestamp proves
+that it was made before. The raw report of `--report-out` knows nothing of the trust store's roles: it
+holds what DSS makes of the whole document, so it can call such a signature `TOTAL_PASSED`.
+
+A chain entry's `details` hold the text the full-certificate view shows, so a control character in a
+value the certificate holds appears there as a `\u` escape, as in the text report; every other string
+holds its value as it is. When the operation fails, `report` is null and `error` holds `message`,
 `details`, and `cause`:
 
 ```json

@@ -1949,6 +1949,9 @@ components:
             $ref: '#/components/schemas/TimestampValidationResult'
         policyUntrusted:
           type: boolean
+          description: >
+            Whether the signature's trust anchor is a trusted certificate of the server's policy with the
+            type `TSA`. Such a signature keeps its `indication`, but `overallResult` is never `VALID` with it.
         revocations:
           type: array
           items:
@@ -2007,6 +2010,11 @@ components:
             type: string
         policyUntrusted:
           type: boolean
+          description: >
+            Whether the timestamp's trust anchor is a trusted certificate of the server's policy with the
+            type `CA`. Such a timestamp proves nothing about the signatures it covers: their `indication`
+            is the one they would have if nobody trusted it, unless the validation gives a stricter one.
+            The raw reports know nothing of these types and still count it.
         chain:
           type: array
           items:

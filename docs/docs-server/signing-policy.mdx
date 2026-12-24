@@ -226,6 +226,13 @@ trusted list also trusts counts for both, whatever its type. The anchor is the f
 certificate in the chain, counting from the signer, because validation stops there: when an
 issuing CA is trusted, the type of the root above it does not count.
 
+A timestamp whose anchor has the wrong type is no proof of when a signature was made either: the
+signature is judged as if nobody trusted that timestamp. It stays valid while its certificate is, or
+when another timestamp that counts proves its time. Once its certificate has expired or been revoked,
+or one of its algorithms is no longer accepted, its validation ends `INDETERMINATE`. The raw reports a
+validation can return know nothing of these types: they hold what DSS makes of the whole document, in
+which such a timestamp still counts.
+
 A profile may also declare its own `validation.trustedCertificates`; each profile gets its own trust
 scope, and a profile removed from the policy has its scope cleared at the next boot.
 
