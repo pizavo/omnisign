@@ -406,11 +406,24 @@ go on, in every place where a document can make DSS repeat a step very often:
 | `WorkCheckingRevocationDataVerifier` | The check of many revocation lists                               |
 | `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
 | `LimitedKeyConverter`                | The reading of many public keys                                  |
+| `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
+| `WorkCheckingCertificateFactory`     | The use of a certificate made to be slow                         |
+| `WorkCheckingProcessExecutor`        | The judgement of certificate chains and the writing of reports   |
 
 None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
 step that calls nothing back until it is done, such as the comparison of annotations, is refused
 beforehand when it would take longer than the time that is left. When you upgrade DSS, run
-`CostlyDocumentsTest`: it fails when a step has lost its check.
+`CostlyDocumentsTest`: it fails when a step has lost its check. Give every validator on which you call
+`validateDocument` a `WorkCheckingProcessExecutor`.
+
+Two properties of a single certificate, revocation list or signature make DSS slow in such steps. A name
+with thousands of accents in a row keeps Java busy putting them in order, and a list of thousands of
+extensions or attributes is searched from its start for each of them, again and again.
+`DocumentWork.checkBeforeReading` therefore looks at each object as the document or a download brings
+it, before DSS does, and an `Asn1WorkEstimate` says how long those steps would take. In the last stage,
+which writes the reports, two checks can take as long: the tree of the policies that a chain of
+certificates allows, and the comparison of its names with the names that authorities above allow or
+exclude. `WorkCheckingProcessExecutor` estimates both before the stage begins.
 
 Reading one public key and verifying one signature with it cannot be interrupted at all, and a
 certificate can hold a key made to be slow. `DocumentWork.run` therefore has BouncyCastle read the keys
@@ -418,8 +431,10 @@ through a `LimitedKeyConverter`. A key with an RSA, DSA or Diffie-Hellman number
 exponent above 64 bits, or a curve of its own with parameters no real curve has becomes an
 `UnusableKey`: DSS still lists the certificate, but verifies nothing with it. BouncyCastle has one table
 of converters for the whole process, and each new `BouncyCastleProvider` writes its own back, so never
-create one in product code. Keys read outside an operation, such as those of a trusted list, fall under
-the size limits that `LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
+create one in product code. `installLimitedProvider()` creates the only one, which reads certificates
+through the `WorkCheckingCertificateFactory`, and gives it to DSS, PDFBox, BouncyCastle and Java. Keys
+read outside an operation, such as those of a trusted list, fall under the size limits that
+`LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size

@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.crl.PemToDerConverter
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.bouncycastle.crypto.CryptoServicesRegistrar
 import java.lang.management.ManagementFactory
@@ -15,9 +16,10 @@ private val logger = KotlinLogging.logger {}
  * DSS compares each certificate with every other. So OmniSign puts objects of its own where DSS calls back in the
  * middle of its work, and each of them asks [current] whether to go on: [WorkCheckingCertificateSource],
  * [WorkCheckingRevocationDataVerifier], [WorkCheckingPdfSignatureService] with the reader it returns,
- * [LimitedKeyConverter] and [VerificationWorkCheck]. Once the time is used up, [check] throws a
- * [DocumentTooCostlyError]. They find the work through the thread, since DSS, when it extends a document, builds
- * the objects that would have to pass it on itself.
+ * [WorkCheckingCertificateFactory], [WorkCheckingNameStyle], [LimitedKeyConverter], [VerificationWorkCheck] and
+ * [WorkCheckingProcessExecutor]. Once the time is used up, [check] throws a [DocumentTooCostlyError]. They find the
+ * work through the thread, since DSS, when it extends a document, builds the objects that would have to pass it on
+ * itself.
  *
  * Only the CPU time of the thread that calls [run] counts, not the clock on the wall: a wait for a timestamp
  * server or a revocation list costs the machine nothing, and neither does one for a busy processor. DSS works on
@@ -32,6 +34,7 @@ class DocumentWork(private val limits: DocumentWorkLimits, private val clock: ()
 	private var used = Duration.ZERO
 	private var startedAt = Duration.ZERO
 	private var steps = 0
+	private var expected = Duration.ZERO
 	private var refusal: DocumentTooCostlyError? = null
 
 	/**
@@ -46,6 +49,7 @@ class DocumentWork(private val limits: DocumentWorkLimits, private val clock: ()
 	fun <T> run(block: () -> T): T {
 		val outer = running.get()
 		LimitedKeyConverter.install()
+		WorkCheckingNameStyle.install()
 		startedAt = clock()
 		running.set(this)
 		val outcome = try {
@@ -87,8 +91,28 @@ class DocumentWork(private val limits: DocumentWorkLimits, private val clock: ()
 		check(ahead = ((nanosecondsEach * count + NANOSECONDS_PER_CHARACTER * characters) * count).nanoseconds)
 	}
 
+	/**
+	 * [check] before DSS works with [encoded], a certificate, a revocation list, an OCSP answer, a signature or a
+	 * timestamp. What [Asn1WorkEstimate] says of all of them so far counts together, because DSS may work with one
+	 * after the other without calling back.
+	 *
+	 * @param encoded The object as the document or a server gave it, also one written as text (PEM).
+	 */
+	fun checkBeforeReading(encoded: ByteArray) {
+		val binary = if (encoded.firstOrNull() == PEM_START) {
+			runCatching { PemToDerConverter.convert(encoded) }.getOrDefault(encoded)
+		} else {
+			encoded
+		}
+		expected += Asn1WorkEstimate(binary).time
+		check(ahead = expected)
+	}
+
 	companion object {
 		private const val STEPS_PER_CHECK = 256
+
+		/** What an object written as text begins with. */
+		private const val PEM_START = '-'.code.toByte()
 
 		/** About how long it takes to compare one character, of names that are the same up to their last one. */
 		private const val NANOSECONDS_PER_CHARACTER = 0.1

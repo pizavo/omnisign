@@ -1,0 +1,32 @@
+package cz.pizavo.omnisign.data.repository
+
+import eu.europa.esig.dss.spi.DSSSecurityProvider
+import org.apache.pdfbox.pdmodel.encryption.SecurityProvider
+import org.bouncycastle.jce.provider.BouncyCastleProvider
+import java.security.Security
+
+/**
+ * BouncyCastle's provider of cryptography, except that certificates are read by a [WorkCheckingCertificateFactory].
+ *
+ * It is one that OmniSign makes, because a provider never looks for another service of a kind that it has once
+ * given out.
+ */
+private val limitedProvider by lazy {
+	BouncyCastleProvider().apply {
+		put("CertificateFactory.X.509", WorkCheckingCertificateFactory::class.java.name)
+	}
+}
+
+/**
+ * Have DSS, PDFBox, BouncyCastle and Java use [limitedProvider] from now on wherever they use BouncyCastle's
+ * provider, and return it.
+ */
+internal fun installLimitedProvider(): BouncyCastleProvider {
+	if (Security.getProvider(limitedProvider.name) !== limitedProvider) {
+		Security.removeProvider(limitedProvider.name)
+		Security.addProvider(limitedProvider)
+	}
+	DSSSecurityProvider.setSecurityProvider(limitedProvider)
+	SecurityProvider.setProvider(limitedProvider)
+	return limitedProvider
+}

@@ -2,6 +2,8 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.data.pdf.PageComparison
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
@@ -10,23 +12,27 @@ import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.tsp.KeyEntityTSPSource
 import eu.europa.esig.dss.validation.SignedDocumentValidator
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that DSS, working with what [DssServiceFactory] builds, checks the [DocumentWork] inside every step
  * whose time grows faster than the document (see [CostlyDocuments]).
  *
  * The clock shows no time until DSS is in the step under test, and then more than the operation may take. So the
- * documents are small, a check anywhere else does not help, and the speed of the machine does not matter.
+ * documents are small, a check anywhere else does not help, and the speed of the machine does not matter. For a
+ * step that nothing can end, the clock never shows any time, and the document is refused for what is ahead.
  */
 class CostlyDocumentsTest : FunSpec({
 
@@ -36,7 +42,12 @@ class CostlyDocumentsTest : FunSpec({
 	val timestamps = pki.issue("timestamps", pki.root("root"), LoopbackPki.Purpose.TIMESTAMPS)
 
 	val factory = DssServiceFactory(mockk(relaxed = true))
-	val config = DocumentOperations(factory, FileTrustStore(tempdir().toPath()), tempdir()).config
+	val trustStore = FileTrustStore(tempdir().toPath())
+	val config = DocumentOperations(factory, trustStore, tempdir()).config
+	val anchors = runBlocking {
+		trustStore.add(TrustScope.Global, costly.trustAnchor, TrustedCertificateType.ANY).shouldBeRight()
+		trustStore.resolve(TrustScope.Global).shouldBeRight()
+	}
 
 	/** A clock that shows a time past every limit as soon as DSS is in [step], a method given with its class. */
 	fun clockFor(step: String): () -> Duration = {
@@ -52,17 +63,18 @@ class CostlyDocumentsTest : FunSpec({
 		validator.setPdfObjFactory(
 			factory.buildPdfObjectFactory().apply { if (comparesPages) setPdfDifferencesFinder(PageComparison()) }
 		)
+		validator.setProcessExecutor(WorkCheckingProcessExecutor())
 		validator.validateDocument()
 	}
 
 	/** The operations of the repositories that check a document, by name. */
 	val operations = mapOf<String, (ByteArray) -> Unit>(
 		"validation" to {
-			validate(it, factory.buildValidationCertificateVerifier(config).verifier, comparesPages = true)
+			validate(it, factory.buildValidationCertificateVerifier(config, anchors).verifier, comparesPages = true)
 		},
-		"renewal check" to { validate(it, factory.buildLevelInspectionVerifier(config).verifier) },
+		"renewal check" to { validate(it, factory.buildLevelInspectionVerifier(config, anchors).verifier) },
 		"extension" to {
-			PAdESService(factory.buildExtendCertificateVerifier(config).verifier).apply {
+			PAdESService(factory.buildExtendCertificateVerifier(config, anchors).verifier).apply {
 				setPdfObjFactory(factory.buildPdfObjectFactory())
 				setTspSource(
 					KeyEntityTSPSource(timestamps.privateKey, timestamps.certificate, listOf(timestamps.certificate))
@@ -78,15 +90,16 @@ class CostlyDocumentsTest : FunSpec({
 		},
 	)
 
-	/** What [operation] makes of [document] when its time is used up as soon as DSS is in [step]. */
-	fun outcomeOf(operation: (ByteArray) -> Unit, document: ByteArray, step: String): Throwable? {
+	/** What [operation] makes of [document] within the time that [work] may take. */
+	fun outcomeOf(operation: (ByteArray) -> Unit, document: ByteArray, work: DocumentWork): Throwable? {
 		val outcome = AtomicReference<Result<Unit>>()
-		thread(isDaemon = true) {
-			val work = DocumentWork(DocumentWorkLimits(1.minutes), clockFor(step))
-			outcome.set(runCatching { work.run { operation(document) } })
-		}.join(60_000)
+		thread(isDaemon = true) { outcome.set(runCatching { work.run { operation(document) } }) }.join(60_000)
 		return checkNotNull(outcome.get()) { "The operation did not end." }.exceptionOrNull()
 	}
+
+	/** What [operation] makes of [document] when its time is used up as soon as DSS is in [step]. */
+	fun outcomeOf(operation: (ByteArray) -> Unit, document: ByteArray, step: String): Throwable? =
+		outcomeOf(operation, document, DocumentWork(DocumentWorkLimits(1.minutes), clockFor(step)))
 
 	/** The documents, the step that takes long on a large one like it, and the operations that take the step. */
 	val cases = listOf(
@@ -96,12 +109,32 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("OCSP answers", costly.ocspAnswers(30), "SignatureValidationContext.getAllCertificateSources"),
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
 		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),
+		Triple("an issuer's name in another order", costly.reorderedIssuer(40), "X500Name.equals"),
 	)
 	for ((name, document, step) in cases) {
 		test("$name end every operation in $step") {
 			operations.forEach { (operation, perform) ->
 				withClue(operation) {
 					outcomeOf(perform, document, step).shouldBeInstanceOf<DocumentTooCostlyError>()
+				}
+			}
+		}
+	}
+
+	/** Documents with a step that nothing can end, and the operations that take the step. */
+	val refusedBeforehand = listOf(
+		Triple("a name of accents", costly.holderNamed("a" + "\u0301".repeat(10_000)), operations.keys),
+		Triple("a certificate with many extensions", costly.extensions(500), operations.keys),
+		Triple("a chain that allows any policy twice each time", costly.policies(17, 2), operations.keys - "extension"),
+		Triple("as many names as excluded names", costly.nameConstraints(500), operations.keys - "extension"),
+	)
+	for ((name, document, names) in refusedBeforehand) {
+		test("$name is refused before DSS works with it") {
+			names.forEach { operation ->
+				withClue(operation) {
+					val work = DocumentWork(DocumentWorkLimits(1.seconds), WorkClock())
+					outcomeOf(operations.getValue(operation), document, work)
+						.shouldBeInstanceOf<DocumentTooCostlyError>()
 				}
 			}
 		}

@@ -29,6 +29,7 @@ import io.mockk.spyk
 import io.mockk.verify
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that every operation of the DSS repositories that takes in a document ends with an error of its own
@@ -95,6 +96,37 @@ class DocumentTooCostlyTest : FunSpec({
 		refused(operations(Duration.ZERO).sign(signer, document, SignatureLevel.PADES_BASELINE_B))
 			.shouldBeInstanceOf<SigningError.DocumentTooCostly>()
 		operations(10.minutes).sign(signer, document, SignatureLevel.PADES_BASELINE_B).shouldBeRight()
+	}
+
+	test("a document with a name of accents, which nothing can stop DSS from working with") {
+		val accents = CostlyDocuments().holderNamed("a" + "\u0301".repeat(40_000))
+		val operations = operations(10.seconds)
+
+		listOf<suspend () -> OperationResult<*>>(
+			{ operations.validate(accents) },
+			{ operations.extend(accents) },
+			{ operations.assessRenewal(accents) },
+			{ operations.inspect(accents) },
+		).forEach { perform ->
+			perform().shouldBeLeft().shouldBeInstanceOf<LocalizableError>().text shouldBe
+				LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY)
+		}
+	}
+
+	test("a document whose chain allows too many policies, whatever the time") {
+		val policies = CostlyDocuments().policies(17, times = 2)
+		val operations = operations(10.minutes)
+
+		mapOf<String, suspend () -> OperationResult<*>>(
+			"validation" to { operations.validate(policies) },
+			"extension" to { operations.extend(policies) },
+			"renewal check" to { operations.assessRenewal(policies) },
+		).forEach { (name, perform) ->
+			withClue(name) {
+				perform().shouldBeLeft().shouldBeInstanceOf<LocalizableError>().text shouldBe
+					LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY)
+			}
+		}
 	}
 
 	test("DSS works on a document only within the one work of its operation") {

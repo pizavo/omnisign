@@ -1,0 +1,160 @@
+package cz.pizavo.omnisign.data.repository
+
+import org.bouncycastle.asn1.ASN1OctetString
+import kotlin.math.pow
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.nanoseconds
+
+/**
+ * About how long the steps take that DSS makes with one ASN.1 object, such as a certificate, a revocation list or
+ * a signature, and that need far more time than its size suggests while they call nothing back.
+ *
+ * There are two kinds of them:
+ * - Java brings the accents that follow one another in a name into a fixed order, for which it compares each with
+ *   those before it.
+ * - Things that an identifier tells apart, such as the extensions of a certificate or the attributes of a signature,
+ *   stand in a list that DSS searches for each of them, and for each of them again.
+ *
+ * An honest object has two or three accents in a row and a dozen extensions. So few count for nothing here. An
+ * object that is not well-formed is estimated up to the place where that shows, since nothing reads it further.
+ *
+ * @param encoded The object, in DER or BER.
+ * @param maxJoins How many objects may lie in one another that are each cut into pieces, as BER allows it. The
+ *   deepest that DSS reads is an extension of a certificate in an OCSP answer.
+ */
+class Asn1WorkEstimate(private val encoded: ByteArray, private val maxJoins: Int = 2) {
+
+	private var nanoseconds = 0.0
+
+	/** The time that all such steps take together. */
+	val time: Duration by lazy {
+		walk(0, encoded.size, MAX_DEPTH, parent = SEQUENCE)
+		nanoseconds.nanoseconds
+	}
+
+	/**
+	 * Add up what the elements of a [parent] from [from] to [until] take, or those up to the mark that closes them
+	 * when its length is not given, and return where they end.
+	 */
+	private fun walk(from: Int, until: Int, depth: Int, parent: Int): Int {
+		var position = from
+		var members = 0
+		while (position < until) {
+			val element = elementAt(position, until) ?: return until
+			if (element.tag == END_OF_CONTENTS) {
+				position = element.from
+				break
+			}
+			if (parent == SET || element.tag == SEQUENCE && element.holdsFirst(IDENTIFIER)) members++
+			position = walkInto(element, position, depth, parent) ?: return until
+		}
+		if (members > ORDINARY) nanoseconds += NANOSECONDS_PER_MEMBER * members.toDouble().pow(3)
+		return position
+	}
+
+	/**
+	 * Add up what the content of [element], which begins at [position] in a [parent], takes, and return where it
+	 * ends, or `null` when that cannot be told.
+	 */
+	private fun walkInto(element: Element, position: Int, depth: Int, parent: Int): Int? {
+		if (element.tag and CONSTRUCTED != 0) {
+			if (depth == 0) return element.until
+			val until = walk(element.from, element.until ?: encoded.size, depth - 1, element.tag)
+			if (element.tag == OCTETS_IN_PIECES && parent != OCTETS_IN_PIECES) addPieces(position, until)
+			return element.until ?: until
+		}
+		val until = element.until ?: return null
+		if (element.tag == TEXT) addAccents(String(encoded, element.from, until - element.from, Charsets.UTF_8))
+		if (element.tag == OCTETS && parent != OCTETS_IN_PIECES && depth > 0 && element.holdsFirst(SEQUENCE)) {
+			walk(element.from, until, depth - 1, OCTETS)
+		}
+		return until
+	}
+
+	/** Add up what an object takes that is cut into the pieces from [from] to [until]. */
+	private fun addPieces(from: Int, until: Int) {
+		if (maxJoins == 0) return
+		runCatching { ASN1OctetString.getInstance(encoded.copyOfRange(from, until)).octets }
+			.onSuccess { nanoseconds += Asn1WorkEstimate(it, maxJoins - 1).time.inWholeNanoseconds }
+	}
+
+	/** Add up what the accents in [text] take. */
+	private fun addAccents(text: String) {
+		var row = 0
+		var index = 0
+		while (index <= text.length) {
+			val character = if (index < text.length) text.codePointAt(index) else 0
+			if (isAccent(character)) {
+				row++
+			} else {
+				if (row > ORDINARY) nanoseconds += NANOSECONDS_PER_ACCENT * row.toDouble().pow(2)
+				row = 0
+			}
+			index += Character.charCount(character)
+		}
+	}
+
+	/** The element that begins at [position], or `null` when none does that is complete before [until]. */
+	private fun elementAt(position: Int, until: Int): Element? {
+		val tag = encoded[position].toInt() and 0xFF
+		var next = position + 1
+		if (tag and LONG_TAG == LONG_TAG) {
+			while (next < until && encoded[next] < 0) next++
+			next++
+		}
+		if (next >= until) return null
+		val length = encoded[next++].toInt() and 0xFF
+		if (length == UNKNOWN_LENGTH) return Element(tag, next, null)
+		if (length < UNKNOWN_LENGTH) return Element(tag, next, next + length).takeIf { next + length <= until }
+		val content = next + (length and 0x7F)
+		if (content > until) return null
+		var size = 0L
+		while (next < content) {
+			size = (size shl 8) or (encoded[next++].toLong() and 0xFF)
+			if (size > until - content) return null
+		}
+		return Element(tag, content, content + size.toInt())
+	}
+
+	/** Whether this element holds one of the kind [tag] first. */
+	private fun Element.holdsFirst(tag: Int): Boolean =
+		from < (until ?: encoded.size) && encoded[from].toInt() and 0xFF == tag
+
+	/** An element of the kind [tag] whose content lies from [from] to [until], which is `null` when not given. */
+	private class Element(val tag: Int, val from: Int, val until: Int?)
+
+	companion object {
+		/** How deep the parts of an object may lie in one another. BouncyCastle reads none that lie deeper. */
+		private const val MAX_DEPTH = 64
+
+		private const val END_OF_CONTENTS = 0x00
+		private const val OCTETS = 0x04
+		private const val IDENTIFIER = 0x06
+		private const val TEXT = 0x0C
+		private const val LONG_TAG = 0x1F
+		private const val CONSTRUCTED = 0x20
+		private const val OCTETS_IN_PIECES = 0x24
+		private const val SEQUENCE = 0x30
+		private const val SET = 0x31
+		private const val UNKNOWN_LENGTH = 0x80
+
+		/** The most accents in a row, and the most members of a list, that count for nothing. */
+		private const val ORDINARY = 32
+
+		/** About how long it takes to compare one accent with one before it, in all the places that do so. */
+		private const val NANOSECONDS_PER_ACCENT = 10.0
+
+		/** About how long it takes to look at one member of a list, in all the places that do so. */
+		private const val NANOSECONDS_PER_MEMBER = 10.0
+
+		/** The sound marks of the narrow Japanese letters, which Java turns into accents. */
+		private val NARROW_SOUND_MARKS = 0xFF9E..0xFF9F
+
+		private val ACCENTS =
+			setOf(Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.COMBINING_SPACING_MARK)
+
+		/** Whether Java may move [character] when it brings the accents of a name into a fixed order. */
+		private fun isAccent(character: Int): Boolean =
+			Character.getType(character).toByte() in ACCENTS || character in NARROW_SOUND_MARKS
+	}
+}

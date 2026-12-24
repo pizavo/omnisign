@@ -18,6 +18,7 @@ import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.nondeterministic.eventually
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -29,6 +30,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
+import org.bouncycastle.asn1.DERUTF8String
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -37,6 +39,8 @@ import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -67,6 +71,11 @@ class RevocationDataLoaderTest : FunSpec({
 			connections += exchange.remoteAddress
 			exchange.sendResponseHeaders(200, crl.size.toLong())
 			exchange.responseBody.use { it.write(crl) }
+		}
+		createContext("/accents") { exchange ->
+			val answer = DERUTF8String("a" + "\u0301".repeat(1_000)).encoded
+			exchange.sendResponseHeaders(200, answer.size.toLong())
+			exchange.responseBody.use { it.write(answer) }
 		}
 		createContext("/ocsp") { exchange ->
 			ocspContentTypes += exchange.requestHeaders.getFirst("Content-Type")
@@ -155,6 +164,20 @@ class RevocationDataLoaderTest : FunSpec({
 				repeat(2) { failureOf { loader.send(port) } shouldNotContain SKIPPED }
 				eventually(ACCEPT_GRACE) { silent.accepted shouldBe 2 }
 			}
+		}
+	}
+
+	test("an answer that takes longer to work with than the document may ends the operation") {
+		listOf<(RevocationDataLoader) -> ByteArray>(
+			{ it.get("$base/accents") },
+			{ it.post("$base/accents", byteArrayOf(1)) },
+		).forEach { ask ->
+			/** Ask with [left] before the time is used up. */
+			fun ask(left: Duration) =
+				DocumentWork(DocumentWorkLimits(left), WorkClock()).run { ask(RevocationDataLoader(TIMEOUT_MILLIS)) }
+
+			ask(left = 11.milliseconds) shouldBe ask(RevocationDataLoader(TIMEOUT_MILLIS))
+			shouldThrow<DocumentTooCostlyError> { ask(left = 10.milliseconds) }
 		}
 	}
 

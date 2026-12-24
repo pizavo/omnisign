@@ -15,14 +15,17 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import org.bouncycastle.asn1.DERUTF8String
 import java.io.ByteArrayInputStream
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -126,6 +129,66 @@ class WorkCheckingPdfReaderTest : FunSpec({
 			val work = DocumentWork(DocumentWorkLimits(Duration.ZERO), WorkClock())
 			shouldThrow<DocumentTooCostlyError> { work.run { read(WorkCheckingPdfDict(dict, work)) } }
 		}
+	}
+
+	test("the object in a stream is refused when working with it takes too long, and handed out otherwise") {
+		val name = DERUTF8String("a" + "\u0301".repeat(1_000)).encoded
+		val streams = mockk<PdfArray> {
+			every { getStreamBytes(0) } returns name
+			every { getStreamBytes(1) } returns null
+		}
+		val streamed = mockk<PdfDict> { every { streamBytes } returns name }
+		val empty = mockk<PdfDict> { every { streamBytes } returns null }
+
+		listOf<(DocumentWork) -> ByteArray?>(
+			{ WorkCheckingPdfArray(streams, it).getStreamBytes(0) },
+			{ WorkCheckingPdfDict(streamed, it).streamBytes },
+		).forEach { read ->
+			/** Read the object with [left] before the time is used up. */
+			fun read(left: Duration) = DocumentWork(DocumentWorkLimits(left), WorkClock()).let { it.run { read(it) } }
+
+			read(left = 11.milliseconds) shouldBeSameInstanceAs name
+			shouldThrow<DocumentTooCostlyError> { read(left = 10.milliseconds) }
+		}
+		WorkCheckingPdfArray(streams, idle()).getStreamBytes(1).shouldBeNull()
+		WorkCheckingPdfDict(empty, idle()).streamBytes.shouldBeNull()
+	}
+
+	test("the content of a signature is refused when working with it takes too long") {
+		val signature = mockk<PdfSigDictWrapper>(relaxed = true) {
+			every { contents } returns DERUTF8String("a" + "\u0301".repeat(1_000)).encoded
+		}
+		val reader = mockk<PdfDocumentReader> { every { extractSigDictionaries() } returns listOf(signature) }
+
+		/** Ask for the signatures with [left] before the time is used up. */
+		fun signatures(left: Duration) = DocumentWork(DocumentWorkLimits(left), WorkClock())
+			.let { it.run { WorkCheckingPdfReader(reader, it).extractSigDictionaries() } }
+
+		signatures(left = 11.milliseconds) shouldContainExactly listOf(signature)
+		shouldThrow<DocumentTooCostlyError> { signatures(left = 10.milliseconds) }
+	}
+
+	test("the revocation material of the document is read through the wrapped catalog") {
+		val certificate = CostlyDocuments().certificateNamed("a" + "\u0301".repeat(1_000))
+		val material = mockk<PdfDict>(relaxed = true) {
+			every { getAsArray(any()) } returns null
+			every { getAsDict(any()) } returns null
+			every { getAsArray("Certs") } returns mockk<PdfArray>(relaxed = true) {
+				every { size() } returns 1
+				every { getStreamBytes(0) } returns certificate
+			}
+		}
+		val catalog = mockk<PdfDict>(relaxed = true) { every { getAsDict("DSS") } returns material }
+		val reader = mockk<PdfDocumentReader> { every { catalogDictionary } returns catalog }
+
+		/** Read the material with [left] before the time is used up. */
+		fun material(left: Duration) = DocumentWork(DocumentWorkLimits(left), WorkClock())
+			.let { it.run { WorkCheckingPdfReader(reader, it).dssDictionary } }
+
+		material(left = 1.seconds).shouldNotBeNull().getCERTs().values.single().encoded shouldBe certificate
+		shouldThrow<DocumentTooCostlyError> { material(left = 10.milliseconds) }
+		every { catalog.getAsDict("DSS") } returns null
+		material(left = 1.seconds).shouldBeNull()
 	}
 
 	test("a dictionary with so many names that comparing them takes too long is refused with the names") {

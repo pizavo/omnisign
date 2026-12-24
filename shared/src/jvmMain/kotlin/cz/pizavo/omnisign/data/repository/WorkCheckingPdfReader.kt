@@ -5,7 +5,9 @@ import eu.europa.esig.dss.pades.validation.PdfSignatureField
 import eu.europa.esig.dss.pdf.PdfAnnotation
 import eu.europa.esig.dss.pdf.PdfDict
 import eu.europa.esig.dss.pdf.PdfDocumentReader
+import eu.europa.esig.dss.pdf.PdfDssDict
 import eu.europa.esig.dss.pdf.PdfSigDictWrapper
+import eu.europa.esig.dss.pdf.SingleDssDict
 
 /**
  * Reads a PDF through [reader] and checks [work] on the way, with [WorkCheckingPdfDict]s and
@@ -21,6 +23,7 @@ class WorkCheckingPdfReader(
 
 	private val signatures by lazy {
 		reader.extractSigDictionaries().onEach { signature ->
+			work.checkBeforeReading(signature.contents)
 			(signature as? PdfSigDictWrapper)?.setSignatureFields(
 				signature.signatureFields.map { PdfSignatureField(WorkCheckingPdfDict(it.dictionary, work)) }
 			)
@@ -28,6 +31,8 @@ class WorkCheckingPdfReader(
 	}
 
 	override fun getCatalogDictionary(): PdfDict = WorkCheckingPdfDict(reader.catalogDictionary, work)
+
+	override fun getDSSDictionary(): PdfDssDict? = SingleDssDict.extract(catalogDictionary)
 
 	override fun extractSigDictionaries(): List<PdfSignatureDictionary> = signatures
 

@@ -1,7 +1,5 @@
 package cz.pizavo.omnisign.data.repository
 
-import eu.europa.esig.dss.spi.DSSSecurityProvider
-import org.apache.pdfbox.pdmodel.encryption.SecurityProvider
 import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.ASN1Sequence
@@ -17,8 +15,6 @@ import org.bouncycastle.asn1.x9.X9FieldID
 import org.bouncycastle.asn1.x9.X9ObjectIdentifiers
 import org.bouncycastle.jcajce.provider.asymmetric.dsa.DSAUtil
 import org.bouncycastle.jcajce.provider.util.AsymmetricKeyInfoConverter
-import org.bouncycastle.jcajce.util.BCJcaJceHelper
-import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.security.PrivateKey
 import java.security.PublicKey
 
@@ -91,14 +87,12 @@ class LimitedKeyConverter(
 		 * Have every certificate read through a [LimitedKeyConverter] from now on, where that is not so already.
 		 *
 		 * BouncyCastle keeps its converters in one place for the whole process, and each provider created puts the
-		 * original ones back. So this first creates those that DSS, PDFBox and BouncyCastle itself would create
-		 * later. Two operations that start at once do this one after the other.
+		 * original ones back. So this first has DSS, PDFBox and BouncyCastle itself share one provider instead of
+		 * creating their own later. Two operations that start at once do this one after the other.
 		 */
 		@Synchronized
 		fun install() {
-			val provider = DSSSecurityProvider.getSecurityProvider() as? BouncyCastleProvider ?: return
-			SecurityProvider.setProvider(provider)
-			BCJcaJceHelper()
+			val provider = installLimitedProvider()
 			LIMITS.forEach { (identifier, limit) ->
 				val converter = provider.getKeyInfoConverter(identifier)
 				if (converter != null && converter !is LimitedKeyConverter) {

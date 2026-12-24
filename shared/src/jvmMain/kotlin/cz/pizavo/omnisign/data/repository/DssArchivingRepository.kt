@@ -344,6 +344,7 @@ class DssArchivingRepository(
 				setCertificateVerifier(inspection.verifier)
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
+				setProcessExecutor(WorkCheckingProcessExecutor())
 			}
 			val diagnosticData = DocumentWork(workLimits).run { validator.validateDocument().diagnosticData }
 			val signatures = diagnosticData.signatures
@@ -1179,6 +1180,7 @@ class DssArchivingRepository(
 				setCertificateVerifier(verifier)
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
+				setProcessExecutor(WorkCheckingProcessExecutor())
 			}
 			.validateDocument().diagnosticData
 

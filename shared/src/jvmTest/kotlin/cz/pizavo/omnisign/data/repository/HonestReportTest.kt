@@ -14,6 +14,8 @@ import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.RevocationDataVerifier
 import eu.europa.esig.dss.spi.x509.ListCertificateSource
+import eu.europa.esig.dss.validation.executor.DocumentProcessExecutor
+import eu.europa.esig.dss.validation.executor.signature.DefaultSignatureProcessExecutor
 import eu.europa.esig.dss.validation.reports.Reports
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
@@ -51,11 +53,17 @@ class HonestReportTest : FunSpec({
 	val config = operations.config.copy(validation = ValidationConfig(checkRevocation = false, useEuLotl = false))
 	val now = Date()
 
-	/** The reports on [document] by a validator with [verifier] and [objects]. */
-	fun reports(document: ByteArray, verifier: CertificateVerifier, objects: IPdfObjFactory): Reports =
+	/** The reports on [document] by a validator with [verifier] and [objects], which [executor] writes. */
+	fun reports(
+		document: ByteArray,
+		verifier: CertificateVerifier,
+		objects: IPdfObjFactory,
+		executor: DocumentProcessExecutor = DefaultSignatureProcessExecutor(),
+	): Reports =
 		PDFDocumentValidator(InMemoryDocument(document, "document.pdf")).apply {
 			setCertificateVerifier(verifier)
 			setPdfObjFactory(objects)
+			setProcessExecutor(executor)
 			setValidationTime(now)
 		}.validateDocument()
 
@@ -85,7 +93,7 @@ class HonestReportTest : FunSpec({
 			val clock = WorkClock()
 			val verifier = verifier()
 			val checked = DocumentWork(DocumentWorkLimits(1.minutes), clock)
-				.run { reports(document, verifier, factory.buildPdfObjectFactory()) }
+				.run { reports(document, verifier, factory.buildPdfObjectFactory(), WorkCheckingProcessExecutor()) }
 
 			clock.reads shouldNotBe 0
 			checked.simpleReport.signaturesCount shouldNotBe 0
@@ -113,6 +121,7 @@ class HonestReportTest : FunSpec({
 
 	test("small documents of the costly kinds have the same reports") {
 		val costly = CostlyDocuments()
+		trustStore.add(TrustScope.Global, costly.trustAnchor, TrustedCertificateType.ANY).shouldBeRight()
 		compare(
 			mapOf(
 				"certificates for one name and key" to costly.twins(4),
@@ -124,6 +133,11 @@ class HonestReportTest : FunSpec({
 				"references" to costly.references(20),
 				"entries" to costly.entries(20),
 				"annotations" to costly.annotations(20),
+				"an issuer's name in another order" to costly.reorderedIssuer(5),
+				"a name with accents" to costly.holderNamed("Nguye\u0302\u0303n Thi\u0323 Minh Khai"),
+				"unknown extensions" to costly.extensions(40),
+				"policies" to costly.policies(3, 2),
+				"names and excluded names" to costly.nameConstraints(20),
 			)
 		)
 	}

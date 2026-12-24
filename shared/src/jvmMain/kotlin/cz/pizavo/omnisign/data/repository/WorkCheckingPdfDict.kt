@@ -38,6 +38,9 @@ class WorkCheckingPdfDict(private val dict: PdfDict, private val work: DocumentW
 	override fun list(): Array<String> =
 		dict.list().also { names -> work.checkBeforeComparing(names.size, names.sumOf { it.length.toLong() }, 2.0) }
 
+	/** The object in this stream, unless working with it takes longer than the document may. */
+	override fun getStreamBytes(): ByteArray? = dict.streamBytes?.also(work::checkBeforeReading)
+
 	override fun getRawStreamSize(): Long {
 		work.check()
 		return dict.rawStreamSize

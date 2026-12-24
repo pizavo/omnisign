@@ -1,0 +1,202 @@
+package cz.pizavo.omnisign.data.repository
+
+import io.kotest.assertions.withClue
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.shouldBe
+import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Encoding
+import org.bouncycastle.asn1.ASN1Integer
+import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.BEROctetString
+import org.bouncycastle.asn1.BERSequence
+import org.bouncycastle.asn1.BERTaggedObject
+import org.bouncycastle.asn1.DERBitString
+import org.bouncycastle.asn1.DEROctetString
+import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERSet
+import org.bouncycastle.asn1.DERTaggedObject
+import org.bouncycastle.asn1.DERUTF8String
+import org.bouncycastle.asn1.DLSequence
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.microseconds
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * Verifies which parts of an ASN.1 object [Asn1WorkEstimate] counts, wherever and however they are written, and
+ * that it comes to an end with any bytes.
+ */
+class Asn1WorkEstimateTest : FunSpec({
+
+	/** What the estimate says of [part], as DER unless [encoding] says otherwise. */
+	fun time(part: ASN1Encodable, encoding: String = ASN1Encoding.DER): Duration =
+		Asn1WorkEstimate(part.toASN1Primitive().getEncoded(encoding)).time
+
+	/** A name with [count] accents over one letter. */
+	fun accents(count: Int, accent: String = "\u0301") = DERUTF8String("a" + accent.repeat(count) + "b")
+
+	/** A list of [count] things that an identifier tells apart. */
+	fun identified(count: Int) = Array<ASN1Encodable>(count) {
+		DERSequence(arrayOf<ASN1Encodable>(ASN1ObjectIdentifier("1.2.3.$it"), DEROctetString(byteArrayOf(1))))
+	}
+
+	/** A sequence that holds [part] alone. */
+	fun sequence(part: ASN1Encodable) = DERSequence(part)
+
+	test("what honest documents hold counts for nothing") {
+		LoopbackPki().use { pki ->
+			val root = pki.root("root")
+			val signer = pki.issue("signer", root)
+			val costly = CostlyDocuments()
+			Asn1WorkEstimate(root.certificate.encoded).time shouldBe Duration.ZERO
+			Asn1WorkEstimate(signer.certificate.encoded).time shouldBe Duration.ZERO
+			Asn1WorkEstimate(costly.trustAnchor).time shouldBe Duration.ZERO
+		}
+		time(DERUTF8String("Nguye\u0302\u0303n Thi\u0323 Minh Khai")) shouldBe Duration.ZERO
+		time(DERUTF8String("Příliš žluťoučký kůň ".repeat(1_000))) shouldBe Duration.ZERO
+		time(DERUTF8String("株式会社".repeat(1_000))) shouldBe Duration.ZERO
+	}
+
+	test("the time for accents grows with the square of how many follow one another") {
+		time(accents(32)) shouldBe Duration.ZERO
+		time(accents(33)) shouldBe 10.89.microseconds
+		time(accents(1_000)) shouldBe 10.milliseconds
+		time(accents(2_000)) shouldBe 40.milliseconds
+	}
+
+	test("each row of accents counts by itself") {
+		time(DERUTF8String(("a" + "\u0301".repeat(1_000)).repeat(3))) shouldBe 30.milliseconds
+		time(DERUTF8String(("a" + "\u0301".repeat(20)).repeat(100))) shouldBe Duration.ZERO
+	}
+
+	test("every character that Java may move in a name is an accent") {
+		listOf("\u0301", "\u0316", "\u20DD", "\u0B3E", "\uFF9E", "\uFF9F", "\u0316\uFF9E", "\uD834\uDD65").forEach {
+			withClue(it.map { character -> character.code.toString(16) }) {
+				val count = it.codePointCount(0, it.length)
+				time(accents(1_000 / count, accent = it)) shouldBe 10.milliseconds
+			}
+		}
+		listOf("a", "é", " ", "株", "\uFF9D", "\uFFA0").forEach {
+			withClue(it) { time(accents(1_000, accent = it)) shouldBe Duration.ZERO }
+		}
+	}
+
+	test("the time for things that an identifier tells apart grows with the cube of their number") {
+		time(DERSequence(identified(32))) shouldBe Duration.ZERO
+		time(DERSequence(identified(33))) shouldBe 359.37.microseconds
+		time(DERSequence(identified(100))) shouldBe 10.milliseconds
+		time(DERSequence(identified(200))) shouldBe 80.milliseconds
+		time(DERTaggedObject(false, 0, DERSequence(identified(100)))) shouldBe 10.milliseconds
+	}
+
+	test("the members of a set count whatever they are") {
+		time(DERSet(Array<ASN1Encodable>(100) { ASN1Integer(it.toLong()) })) shouldBe 10.milliseconds
+
+		val empty = byteArrayOf(0x30, 0x81.toByte(), 0)
+		val header = byteArrayOf(0x31, 0x82.toByte(), 1, 0x2C)
+		Asn1WorkEstimate((1..100).fold(header) { set, _ -> set + empty }).time shouldBe 10.milliseconds
+	}
+
+	test("other lists do not count, however long they are") {
+		time(DERSequence(Array<ASN1Encodable>(1_000) { ASN1Integer(it.toLong()) })) shouldBe Duration.ZERO
+		time(DERSequence(Array<ASN1Encodable>(1_000) { DERSequence(ASN1Integer(it.toLong())) })) shouldBe Duration.ZERO
+		time(DERSequence(Array<ASN1Encodable>(1_000) { DERSequence() })) shouldBe Duration.ZERO
+		time(DERSequence(Array<ASN1Encodable>(1_000) { ASN1ObjectIdentifier("1.2.3.$it") })) shouldBe Duration.ZERO
+	}
+
+	test("what several parts take adds up") {
+		time(DERSequence(arrayOf<ASN1Encodable>(accents(1_000), DERSequence(identified(100))))) shouldBe 20.milliseconds
+	}
+
+	test("a part counts wherever it lies and however it is written") {
+		val part = accents(1_000)
+		mapOf<String, ByteArray>(
+			"in sequences" to sequence(sequence(part)).encoded,
+			"in a set" to DERSet(part).encoded,
+			"under a tag" to DERTaggedObject(true, 1, part).encoded,
+			"under a tag of two bytes" to DERTaggedObject(true, 1_000, part).encoded,
+			"in an octet string" to sequence(DEROctetString(sequence(part))).encoded,
+			"in an octet string without a length" to BERSequence(DEROctetString(sequence(part))).encoded,
+			"in sequences without a length" to BERSequence(BERSequence(part)).encoded,
+			"under a tag that ends with a zero" to DERTaggedObject(true, 128, part).encoded,
+			"under a tag without a length" to BERTaggedObject(true, 1, part).encoded,
+			"after a sequence without a length" to
+				BERSequence(arrayOf<ASN1Encodable>(BERSequence(ASN1Integer(1)), part)).encoded,
+			"in an octet string cut into pieces" to
+				BERSequence(BEROctetString(sequence(part).encoded, 100)).encoded,
+			"in a piece of an octet string cut into pieces" to
+				BERSequence(BEROctetString(sequence(BEROctetString(sequence(part).encoded, 100)).encoded, 90)).encoded,
+			"after an octet string cut into pieces" to
+				BERSequence(arrayOf<ASN1Encodable>(BEROctetString(ByteArray(300), 100), part)).encoded,
+			"in a sequence of sequences with a length" to
+				BERSequence(DLSequence(arrayOf<ASN1Encodable>(BERSequence(ASN1Integer(1)), part))).encoded,
+		).forEach { (name, bytes) -> withClue(name) { Asn1WorkEstimate(bytes).time shouldBe 10.milliseconds } }
+	}
+
+	test("the bytes of a key, of a number or of an octet string that holds no object do not count") {
+		val name = accents(1_000).encoded
+		time(sequence(DERBitString(sequence(accents(1_000)).encoded))) shouldBe Duration.ZERO
+		time(sequence(ASN1Integer(name))) shouldBe Duration.ZERO
+		time(sequence(DEROctetString(name))) shouldBe Duration.ZERO
+	}
+
+	test("what follows the object does not count") {
+		val object1 = sequence(ASN1Integer(1)).encoded
+		Asn1WorkEstimate(object1 + ByteArray(100) + accents(1_000).encoded).time shouldBe Duration.ZERO
+	}
+
+	test("the estimate comes to an end with any bytes") {
+		val whole = BERSequence(BEROctetString(sequence(accents(100)).encoded, 50)).encoded
+		whole.indices.forEach { Asn1WorkEstimate(whole.copyOf(it)).time }
+		mapOf(
+			"nothing" to byteArrayOf(),
+			"a tag alone" to byteArrayOf(0x30),
+			"a long tag without an end" to byteArrayOf(0x3F, -1, -1),
+			"a length without its bytes" to byteArrayOf(0x30, 0x84.toByte(), 1),
+			"a length past the end" to byteArrayOf(0x30, 5, 2, 1, 1),
+			"a length past every array" to byteArrayOf(0x30, 0x88.toByte(), -1, -1, -1, -1, -1, -1, -1, -1, 0),
+			"text without a length" to byteArrayOf(0x0C, 0x80.toByte(), 0, 0),
+			"text that is cut short" to accents(99).encoded.let { it.copyOf(it.size - 1) },
+			"sequences without an end" to ByteArray(200_000) { if (it % 2 == 0) 0x30 else 0x80.toByte() },
+			"octet strings without an end" to ByteArray(200_000) { if (it % 2 == 0) 0x24 else 0x80.toByte() },
+		).forEach { (name, bytes) -> withClue(name) { Asn1WorkEstimate(bytes).time shouldBe Duration.ZERO } }
+	}
+
+	test("sequences that lie in one another too deeply for BouncyCastle are left out, and what follows them is not") {
+		/** [part] within [depth] sequences. */
+		fun nested(depth: Int, part: ASN1Encodable) = (1..depth).fold(part) { inner, _ -> DERSequence(inner) }
+
+		time(nested(60, accents(1_000))) shouldBe 10.milliseconds
+		time(nested(70, accents(1_000))) shouldBe Duration.ZERO
+		time(DERSequence(arrayOf(nested(70, accents(1_000)), accents(2_000)))) shouldBe 40.milliseconds
+	}
+
+	test("objects in octet strings lie in one another as well") {
+		/** An octet string that holds a sequence of [part]. */
+		fun octets(part: ASN1Encodable) = DEROctetString(sequence(part))
+
+		time((1..64).fold<Int, ASN1Encodable>(octets(accents(1_000))) { inner, _ -> sequence(inner) }) shouldBe
+			Duration.ZERO
+		time((1..60).fold<Int, ASN1Encodable>(octets(accents(1_000))) { inner, _ -> sequence(inner) }) shouldBe
+			10.milliseconds
+		time((1..40).fold<Int, ASN1Encodable>(accents(1_000)) { inner, _ -> octets(inner) }) shouldBe Duration.ZERO
+		time((1..20).fold<Int, ASN1Encodable>(accents(1_000)) { inner, _ -> octets(inner) }) shouldBe 10.milliseconds
+	}
+
+	test("no more than two octet strings in pieces that lie in one another are put together") {
+		/** A sequence in [count] octet strings that each hold the next one and are each cut into pieces. */
+		fun inPieces(count: Int) = (1..count).fold(sequence(accents(1_000)).encoded) { inner, _ ->
+			BERSequence(BEROctetString(inner, 100)).encoded
+		}
+
+		Asn1WorkEstimate(inPieces(2)).time shouldBe 10.milliseconds
+		Asn1WorkEstimate(inPieces(3)).time shouldBe Duration.ZERO
+	}
+
+	test("octet strings in pieces that lie in one another take no longer than their size") {
+		val nested = (1..12).fold<Int, ASN1Encodable>(sequence(ASN1Integer(1))) { inner, _ ->
+			sequence(BEROctetString(inner.toASN1Primitive().encoded, 1_000))
+		}
+
+		time(nested, ASN1Encoding.BER) shouldBe Duration.ZERO
+	}
+})

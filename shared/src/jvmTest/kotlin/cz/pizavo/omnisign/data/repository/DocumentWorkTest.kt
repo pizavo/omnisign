@@ -7,9 +7,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
+import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.io.encoding.Base64
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
@@ -146,6 +148,34 @@ class DocumentWorkTest : FunSpec({
 		shouldThrow<DocumentTooCostlyError> {
 			work.run { work.checkBeforeComparing(count = 1_000, characters = 100_000_000, nanosecondsEach = 1.0) }
 		}
+	}
+
+	test("what DSS will do with each object it reads counts together, and with the time taken so far") {
+		val name = DERUTF8String("a" + "\u0301".repeat(10_000)).encoded
+		val clock = WorkClock()
+		val work = work(clock)
+
+		shouldThrow<DocumentTooCostlyError> {
+			work.run {
+				clock.time += 7.seconds - 1.nanoseconds
+				repeat(3) { work.checkBeforeReading(name) }
+				clock.time += 1.nanoseconds
+				work.check()
+				work.checkBeforeReading(byteArrayOf())
+			}
+		}.message shouldContain "10s"
+	}
+
+	test("an object written as text counts like one in binary") {
+		val name = DERUTF8String("a" + "\u0301".repeat(40_000)).encoded
+		val text = "-----BEGIN X509 CRL-----\n${Base64.Mime.encode(name)}\n-----END X509 CRL-----\n".toByteArray()
+
+		listOf(name, text).forEach { encoded ->
+			val work = work(WorkClock())
+			shouldThrow<DocumentTooCostlyError> { work.run { work.checkBeforeReading(encoded) } }
+		}
+		val work = work(WorkClock())
+		work.run { work.checkBeforeReading("-- no object --".toByteArray()) }
 	}
 
 	test("one small step in 256 looks at the clock") {

@@ -12,16 +12,26 @@ import org.apache.pdfbox.pdmodel.common.PDRectangle
 import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureOptions
+import org.bouncycastle.asn1.ASN1Encodable
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
+import org.bouncycastle.asn1.DERSequence
+import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.x500.RDN
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.asn1.x509.AlgorithmIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.CRLNumber
 import org.bouncycastle.asn1.x509.ExtendedKeyUsage
 import org.bouncycastle.asn1.x509.Extension
+import org.bouncycastle.asn1.x509.GeneralName
+import org.bouncycastle.asn1.x509.GeneralNames
+import org.bouncycastle.asn1.x509.GeneralSubtree
 import org.bouncycastle.asn1.x509.KeyPurposeId
 import org.bouncycastle.asn1.x509.KeyUsage
+import org.bouncycastle.asn1.x509.NameConstraints
+import org.bouncycastle.asn1.x509.PolicyInformation
 import org.bouncycastle.asn1.x509.SubjectPublicKeyInfo
 import org.bouncycastle.cert.X509CertificateHolder
 import org.bouncycastle.cert.X509v2CRLBuilder
@@ -76,11 +86,17 @@ class CostlyDocuments {
 	private val strangerKey = key()
 	private val rsaKey by lazy { KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair() }
 
-	private val authority = certificate("CN=authority", authorityKey, "CN=authority", authorityKey, authority = true)
+	private val authority = certificate(
+		X500Name("CN=authority"), authorityKey.info(), X500Name("CN=authority"), authorityKey, authority = true,
+		extensions = listOf(anyPolicy(times = 1)),
+	)
 	private val signer = certificate("CN=signer", signerKey, "CN=authority", authorityKey)
 	private val timestamps = certificate(
 		"CN=timestamps", timestampKey, "CN=authority", authorityKey, purpose = KeyPurposeId.id_kp_timeStamping,
 	)
+
+	/** The certificate of the authority that issued the others, for a trust store. */
+	val trustAnchor: ByteArray = authority.encoded
 
 	/** A document of one page with one signature and nothing out of the ordinary. */
 	val signed: ByteArray = sign(blank())
@@ -141,13 +157,85 @@ class CostlyDocuments {
 	 */
 	fun certificatesFor(keys: List<SubjectPublicKeyInfo>, name: (Int) -> String = { "CN=holder $it" }): ByteArray =
 		withRevocationMaterial(
-			keys.mapIndexed { index, key -> certificate(name(index), key, "CN=stranger", rsaKey) },
+			keys.mapIndexed { index, key -> certificate(X500Name(name(index)), key, X500Name("CN=stranger"), rsaKey) },
 			document = sign(blank(), listOf(certificate("CN=signer", signerKey, "CN=stranger", rsaKey))),
 		)
+
+	/**
+	 * [signed] with a document timestamp that names the issuer of its certificate, a name of [parts] parts, with
+	 * these parts in the reverse order.
+	 */
+	fun reorderedIssuer(parts: Int): ByteArray {
+		val names = List(parts) { RDN(BCStyle.CN, DERUTF8String("part $it")) }
+		val (held, named) = listOf(names, names.reversed()).map { order ->
+			certificate(
+				X500Name("CN=timestamps"), timestampKey.info(), X500Name(order.toTypedArray()), authorityKey,
+				purpose = KeyPurposeId.id_kp_timeStamping,
+			)
+		}
+		return timestamp(signed, held, named, bytes = SIGNATURE_BYTES + 60 * parts)
+	}
+
+	/** A certificate of the authority whose subject has [name] as its common name. */
+	fun certificateNamed(name: String): ByteArray = holder(name).encoded
+
+	/** [signed] with one more certificate, whose subject has [name] as its common name. */
+	fun holderNamed(name: String): ByteArray = withRevocationMaterial(listOf(holder(name)))
+
+	/** A signed document whose signer's certificate has [count] extensions that nobody knows. */
+	fun extensions(count: Int): ByteArray {
+		val unknown = List(count) {
+			Extension(ASN1ObjectIdentifier("1.3.6.1.4.1.99999.2.$it"), false, byteArrayOf(5, 0))
+		}
+		val leaf = certificate(
+			X500Name("CN=signer"), signerKey.info(), X500Name("CN=authority"), authorityKey, extensions = unknown,
+		)
+		return sign(blank(), listOf(leaf, authority))
+	}
+
+	/**
+	 * A document whose signer stands at the end of a chain of [count] authorities under the first one, each of whose
+	 * certificates allows any policy, and says so [times] times.
+	 */
+	fun policies(count: Int, times: Int): ByteArray {
+		val policies = anyPolicy(times)
+		val links = List(count) {
+			val issuer = if (it == 0) "CN=authority" else "CN=link ${it - 1}"
+			certificate(
+				X500Name("CN=link $it"), authorityKey.info(), X500Name(issuer), authorityKey, authority = true,
+				extensions = listOf(policies),
+			)
+		}
+		val leaf = certificate(
+			X500Name("CN=signer"), signerKey.info(), links.last().subject, authorityKey, extensions = listOf(policies),
+		)
+		return withRevocationMaterial(links + authority, document = sign(blank(), listOf(leaf)))
+	}
+
+	/** A document whose signer has [count] alternative names, and whose authority excludes [count] others. */
+	fun nameConstraints(count: Int): ByteArray {
+		fun names(tag: String) = Array(count) { GeneralName(GeneralName.uniformResourceIdentifier, "http://$tag$it/") }
+		val constraints = NameConstraints(null, names("no").map(::GeneralSubtree).toTypedArray())
+		val link = certificate(
+			X500Name("CN=link"), authorityKey.info(), X500Name("CN=authority"), authorityKey, true, null,
+			listOf(Extension(Extension.nameConstraints, true, constraints.encoded)),
+		)
+		val leaf = certificate(
+			X500Name("CN=signer"), signerKey.info(), X500Name("CN=link"), authorityKey,
+			extensions = listOf(Extension(Extension.subjectAlternativeName, false, GeneralNames(names("yes")).encoded)),
+		)
+		return withRevocationMaterial(listOf(leaf, link, authority), document = sign(blank(), listOf(leaf)))
+	}
 
 	/** A document of one page with a signature made with [key], whose certificate the authority issued. */
 	fun signedWith(key: KeyPair): ByteArray =
 		sign(blank(), listOf(certificate("CN=signer", key, "CN=authority", authorityKey), authority), key)
+
+	/** A certificate of the authority whose subject has [name] as its common name. */
+	private fun holder(name: String): X509CertificateHolder = certificate(
+		X500Name(arrayOf(RDN(BCStyle.CN, DERUTF8String(name)))), signerKey.info(), X500Name("CN=authority"),
+		authorityKey,
+	)
 
 	/** A key pair on the curve P-256. */
 	private fun key(): KeyPair =
@@ -161,26 +249,36 @@ class CostlyDocuments {
 		issuerKey: KeyPair,
 		authority: Boolean = false,
 		purpose: KeyPurposeId? = null,
-	): X509CertificateHolder = certificate(
-		subject, SubjectPublicKeyInfo.getInstance(key.public.encoded), issuer, issuerKey, authority, purpose,
+	): X509CertificateHolder =
+		certificate(X500Name(subject), key.info(), X500Name(issuer), issuerKey, authority, purpose)
+
+	/** The extension of a certificate that allows any policy, and says so [times] times. */
+	private fun anyPolicy(times: Int) = Extension(
+		Extension.certificatePolicies, false,
+		DERSequence(Array<ASN1Encodable>(times) { PolicyInformation(ANY_POLICY) }).encoded,
 	)
 
-	/** A certificate for [subject] and [key], signed by [issuer] with [issuerKey]. */
+	/** The public key as a certificate holds it. */
+	private fun KeyPair.info(): SubjectPublicKeyInfo = SubjectPublicKeyInfo.getInstance(public.encoded)
+
+	/** A certificate for [subject] and [key], signed by [issuer] with [issuerKey], with [extensions] of its own. */
 	private fun certificate(
-		subject: String,
+		subject: X500Name,
 		key: SubjectPublicKeyInfo,
-		issuer: String,
+		issuer: X500Name,
 		issuerKey: KeyPair,
 		authority: Boolean = false,
 		purpose: KeyPurposeId? = null,
+		extensions: List<Extension> = emptyList(),
 	): X509CertificateHolder =
-		X509v3CertificateBuilder(X500Name(issuer), BigInteger.valueOf(serial++), from, until, X500Name(subject), key)
+		X509v3CertificateBuilder(issuer, BigInteger.valueOf(serial++), from, until, subject, key)
 			.apply {
 				if (authority) {
 					addExtension(Extension.basicConstraints, true, BasicConstraints(true))
 					addExtension(Extension.keyUsage, true, KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign))
 				}
 				purpose?.let { addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(it)) }
+				extensions.forEach(::addExtension)
 			}.build(contentSigner(issuerKey))
 
 	/** The [number]th revocation list of [authority], which names no certificate. */
@@ -214,34 +312,43 @@ class CostlyDocuments {
 		document: ByteArray,
 		certificates: List<X509CertificateHolder> = listOf(signer, authority),
 		key: KeyPair = signerKey,
-	): ByteArray = withSignature(document, "ETSI.CAdES.detached", null) { content ->
-		CMSSignedDataGenerator().apply {
-			addSignerInfoGenerator(
-				SignerInfoGeneratorBuilder(digests).build(contentSigner(key), certificates.first())
-			)
-			addCertificates(CollectionStore(certificates))
-		}.generate(CMSProcessableByteArray(content), false).encoded
+	): ByteArray {
+		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size }
+		return withSignature(document, "ETSI.CAdES.detached", null, bytes) { content ->
+			CMSSignedDataGenerator().apply {
+				addSignerInfoGenerator(
+					SignerInfoGeneratorBuilder(digests).build(contentSigner(key), certificates.first())
+				)
+				addCertificates(CollectionStore(certificates))
+			}.generate(CMSProcessableByteArray(content), false).encoded
+		}
 	}
 
-	/** [document] with a document timestamp. */
-	private fun timestamp(document: ByteArray): ByteArray =
-		withSignature(document, "ETSI.RFC3161", "DocTimeStamp") { content ->
+	/** [document] with a document timestamp that carries the certificate [held] and names the one of [named]. */
+	private fun timestamp(
+		document: ByteArray,
+		held: X509CertificateHolder = timestamps,
+		named: X509CertificateHolder = held,
+		bytes: Int = SIGNATURE_BYTES,
+	): ByteArray =
+		withSignature(document, "ETSI.RFC3161", "DocTimeStamp", bytes) { content ->
 			val sha256 = AlgorithmIdentifier(NISTObjectIdentifiers.id_sha256)
 			val generator = TimeStampTokenGenerator(
-				SignerInfoGeneratorBuilder(digests).build(contentSigner(timestampKey), timestamps),
+				SignerInfoGeneratorBuilder(digests).build(contentSigner(timestampKey), named),
 				digests.get(sha256),
 				ASN1ObjectIdentifier("1.3.6.1.4.1.99999.1"),
-			).apply { addCertificates(CollectionStore(listOf(timestamps, authority))) }
+			).apply { addCertificates(CollectionStore(listOf(held, authority))) }
 			val request = TimeStampRequestGenerator().apply { setCertReq(true) }
 				.generate(sha256.algorithm, MessageDigest.getInstance("SHA-256").digest(content))
 			generator.generate(request, BigInteger.valueOf(serial++), Date()).encoded
 		}
 
-	/** [document] with a signature dictionary whose contents [contents] makes of the bytes it covers. */
+	/** [document] with a signature dictionary whose contents, at most [bytes], [contents] makes of what it covers. */
 	private fun withSignature(
 		document: ByteArray,
 		subFilter: String,
 		type: String?,
+		bytes: Int = SIGNATURE_BYTES,
 		contents: (ByteArray) -> ByteArray,
 	): ByteArray = Loader.loadPDF(document).use { pdf ->
 		val signature = PDSignature().apply {
@@ -250,7 +357,7 @@ class CostlyDocuments {
 			type?.let { setType(COSName.getPDFName(it)) }
 			signDate = Calendar.getInstance()
 		}
-		pdf.addSignature(signature, SignatureOptions().apply { preferredSignatureSize = SIGNATURE_BYTES })
+		pdf.addSignature(signature, SignatureOptions().apply { preferredSignatureSize = bytes })
 		val out = ByteArrayOutputStream()
 		pdf.saveIncrementalForExternalSigning(out).run { setSignature(contents(content.readBytes())) }
 		out.toByteArray()
@@ -290,5 +397,6 @@ class CostlyDocuments {
 	companion object {
 		private const val SIGNATURE_BYTES = 2_600
 		private val NAME = COSName.getPDFName("X")
+		private val ANY_POLICY = ASN1ObjectIdentifier("2.5.29.32.0")
 	}
 }

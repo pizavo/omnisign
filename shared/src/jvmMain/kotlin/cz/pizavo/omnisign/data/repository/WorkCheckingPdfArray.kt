@@ -15,6 +15,9 @@ class WorkCheckingPdfArray(private val array: PdfArray, private val work: Docume
 		return array.getObjectKey(i)
 	}
 
+	/** The object in the stream at [i], unless working with it takes longer than the document may. */
+	override fun getStreamBytes(i: Int): ByteArray? = array.getStreamBytes(i)?.also(work::checkBeforeReading)
+
 	override fun getAsDict(i: Int): PdfDict? {
 		work.step()
 		return array.getAsDict(i)?.let { WorkCheckingPdfDict(it, work) }

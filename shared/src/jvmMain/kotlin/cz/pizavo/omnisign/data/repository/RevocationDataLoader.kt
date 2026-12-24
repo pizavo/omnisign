@@ -73,12 +73,18 @@ class RevocationDataLoader(
 		timeoutConnection = minOf(timeoutMillis, MAX_CONNECT_TIMEOUT_MILLIS)
 	}
 
-	/** Download [url], or give what it answered before, within the [budget]. */
-	override fun get(url: String): ByteArray = budget.fetch(url, abort = { abort() }) { super.get(url) }
+	/** Download [url], or give what it answered before, within the [budget] and the current [DocumentWork]. */
+	override fun get(url: String): ByteArray =
+		budget.fetch(url, abort = { abort() }) { super.get(url) }
+			.also { DocumentWork.current()?.checkBeforeReading(it) }
 
-	/** Post [content] to [url], or give what it answered to the same request before, within the [budget]. */
+	/**
+	 * Post [content] to [url], or give what it answered to the same request before, within the [budget] and the
+	 * current [DocumentWork].
+	 */
 	override fun post(url: String, content: ByteArray): ByteArray =
 		budget.fetch(url, content, { abort() }) { super.post(url, content) }
+			.also { DocumentWork.current()?.checkBeforeReading(it) }
 
 	/**
 	 * Send [httpRequest] as DSS does, and note how to end it. The [budget] interrupts this thread before it ends
