@@ -225,9 +225,14 @@ the Profiles panel again, or save the change again. A save replaces the file in 
 short by a crash or a full disk leaves the previous configuration in place.
 
 Update the desktop app and the CLI together. An older version reads a file that a newer one wrote, but
-leaves out the settings it does not know and drops them from the file with its next save, without a
-message. Version 1.17.0 of the desktop app and version 1.23.0 of the CLI, and those before them, drop
-the [HTTP proxy](guides/settings.mdx#proxy) this way, and OmniSign then goes online without it. After
-you have gone back to an older version, or used one beside a newer one, check Settings in the newer
-version and set again what is missing.
+works without the settings it does not know. A save keeps them in the file, each with the profile,
+renewal job, trusted list or other part of the configuration it belongs to. What you remove or rename
+there goes with all of its settings, and so do the ones of a timestamp server, proxy or trusted list
+that you replace with one at another address.
+
+Version 1.17.0 of the desktop app and version 1.23.0 of the CLI, and those before them, drop the
+settings they do not know from the file with their next save instead, without a message. The
+[HTTP proxy](guides/settings.mdx#proxy) is lost this way, and OmniSign then goes online without it.
+After you have gone back to one of those versions, or used one beside a newer one, check Settings in the
+newer version and set again what is missing.
 

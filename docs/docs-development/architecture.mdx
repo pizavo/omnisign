@@ -160,6 +160,14 @@ directory can do too: a file that was out of reach for a moment can be read agai
 which would then put those defaults in its place. Nothing locks the file across processes, so of two
 changes saved at the same moment only the later one is kept.
 
+An older version may save a file that a newer one wrote. `FileConfigRepository` therefore puts every
+setting of the file that it does not know back into the block it was in, unless that block was removed.
+It takes an object of a list for the one with the same settings, or else for the one of the same
+`name`. A timestamp server, a proxy or a trusted list whose address changed is a new block, as a
+setting kept for the old address, such as an account, may not be meant for the new one: the server of
+the `url`, the `host` and `port`, or the `source`. These settings are not part of the `AppConfig` it
+returns, so no export holds them.
+
 The names above are patterns, not incidental vocabulary: the repository interfaces are the
 **Repository** pattern, `domain/port/` is **Ports and Adapters**, and the fact that the domain owns
 both is **Dependency Inversion**. [Design patterns](patterns.mdx) walks through each one, what problem

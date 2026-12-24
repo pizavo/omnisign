@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -19,6 +20,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Path
@@ -63,6 +67,11 @@ import kotlin.io.path.setPosixFilePermissions
  * settings that the configuration being saved lacks. The user fixes the file or moves it away, and
  * the next save works.
  *
+ * A setting this version does not know, as a newer one wrote it, is not part of the configuration
+ * that a read answers with, so an export does not hold it, but a save keeps it in the file for as
+ * long as the block it belongs to is there ([withUnknownSettingsOf]): an older version used beside a
+ * newer one, or for a while in its place, does not cost the user its settings.
+ *
  * That refusal does not make the fallback of [getCurrentConfig] safe to build a change on. A file
  * may be out of reach for a moment only, as while another program holds it or while the network
  * folder it is in is away, and be readable again when the change is saved; the fallback, an older
@@ -97,6 +106,9 @@ class FileConfigRepository(
         ignoreUnknownKeys = true
         exceptionsWithDebugInfo = false
     }
+
+    /** Writes the settings that have their default too, which tells them from those this version does not know. */
+    private val everySetting = Json(json) { encodeDefaults = true }
 
     private val mutex = Mutex()
 
@@ -157,7 +169,8 @@ class FileConfigRepository(
 
     /**
      * Save [config] over the configuration file, unless the file exists and cannot be read or
-     * decoded, or is read-only: either way the file is left as it is and an error says why.
+     * decoded, or is read-only: either way the file is left as it is and an error says why. What the
+     * file holds that this version does not know is kept.
      */
     override suspend fun saveConfig(config: AppConfig): OperationResult<Unit> = withContext(ioDispatcher) {
         mutex.withLock {
@@ -169,20 +182,25 @@ class FileConfigRepository(
      * [saveConfig] for a caller that already holds [mutex], as [setActiveProfile] does.
      */
     private fun saveConfigInternal(config: AppConfig): OperationResult<Unit> {
-        if (!isMissing()) {
-            unreadableReason()?.let {
+        val document = if (isMissing()) {
+            json.encodeToJsonElement(config).jsonObject
+        } else {
+            val merged = try {
+                withUnknownSettings(config)
+            } catch (e: Exception) {
                 return ConfigurationError.unreadableNotOverwritten(
                     path = configPath.toAbsolutePath().toString(),
-                    details = it.failureDetails(),
-                    cause = it,
+                    details = e.failureDetails(),
+                    cause = e,
                 ).left()
             }
             if (!configPath.isWritable()) {
                 return ConfigurationError.readOnly(configPath.toAbsolutePath().toString()).left()
             }
+            merged
         }
         return try {
-            writeAtomically(json.encodeToString(config).encodeToByteArray())
+            writeAtomically(json.encodeToString(document).encodeToByteArray())
             lastLoaded = config
             Unit.right()
         } catch (e: Exception) {
@@ -199,19 +217,36 @@ class FileConfigRepository(
         configPath.notExists() ||
             generateSequence(configPath.toAbsolutePath().parent) { it.parent }.any { it.exists() && !it.isDirectory() }
 
-    /**
-     * Why the existing configuration file cannot be loaded, or `null` when it reads and decodes.
-     */
-    private fun unreadableReason(): Exception? =
-        try {
-            decodeFile()
-            null
-        } catch (e: Exception) {
-            e
-        }
-
     /** The configuration the file holds now. The exception for a file that does not decode repeats nothing of it. */
-    private fun decodeFile(): AppConfig = json.decodeDocument(AppConfig.serializer(), configPath.readConfigText())
+    private fun decodeFile(): AppConfig = decode(configPath.readConfigText())
+
+    /** The configuration [text], the text of the configuration file, holds. */
+    private fun decode(text: String): AppConfig = json.decodeDocument(AppConfig.serializer(), text)
+
+    /**
+     * What a save of [config] writes over the file: its settings, and those of the file that this
+     * version does not know. Throws what [decodeFile] throws when the file cannot be read or decoded.
+     */
+    private fun withUnknownSettings(config: AppConfig): JsonObject {
+        val text = configPath.readConfigText()
+        return json.encodeToJsonElement(config).jsonObject.withUnknownSettingsOf(
+            stored = json.decodeDocument(JsonObject.serializer(), text),
+            read = everySettingOf(decode(text)),
+            saved = everySettingOf(config),
+        )
+    }
+
+    /**
+     * Every setting of [config], also one that has its default. The validation section of a profile is
+     * there even when it is `null`: a profile that is saved while nothing is left in that section loses
+     * it, though nobody removed it, and an empty one means the same.
+     */
+    private fun everySettingOf(config: AppConfig): JsonObject {
+        val profiles = config.profiles.mapValues { (_, profile) ->
+            profile.copy(validation = profile.validation ?: ValidationConfig())
+        }
+        return everySetting.encodeToJsonElement(config.copy(profiles = profiles)).jsonObject
+    }
 
     /**
      * Replace the configuration file with [bytes] in one step.

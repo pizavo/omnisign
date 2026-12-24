@@ -19,11 +19,16 @@ Configuration is stored as JSON at a platform-specific location:
 | Windows | `%APPDATA%\omnisign\config.json`                     |
 
 The desktop app reads and saves the same file, so update the CLI and the desktop app together. An older
-version reads a file that a newer one wrote, but leaves out the settings it does not know and drops them
-from the file with its next save, without a message. Version 1.23.0 of the CLI and version 1.17.0 of the
-desktop app, and those before them, drop the HTTP proxy this way, and OmniSign then goes online without
-it. After you have gone back to an older version, or used one beside a newer one, check
-`omnisign config show` in the newer version and set again what is missing.
+version reads a file that a newer one wrote, but works without the settings it does not know. A save
+keeps them in the file, each with the profile, renewal job, trusted list or other part of the
+configuration it belongs to. What you remove or rename there goes with all of its settings, and so do
+the ones of a timestamp server, proxy or trusted list that you replace with one at another address.
+
+Version 1.23.0 of the CLI and version 1.17.0 of the desktop app, and those before them, drop the
+settings they do not know from the file with their next save instead, without a message. The HTTP proxy
+is lost this way, and OmniSign then goes online without it. After you have gone back to one of those
+versions, or used one beside a newer one, check `omnisign config show` in the newer version and set
+again what is missing.
 
 TSA passwords are **never** stored in the configuration file — they are persisted exclusively
 in the OS-native credential store (Windows Credential Manager, macOS Keychain, or on Linux a
