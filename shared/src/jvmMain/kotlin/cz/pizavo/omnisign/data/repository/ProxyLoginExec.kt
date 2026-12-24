@@ -15,10 +15,14 @@ import java.util.concurrent.ConcurrentHashMap
  * proxy took it, by putting a [ProxyLoginAttempt] into the request's context.
  *
  * A [ProxyAuthDataLoader] puts it in front of the step that sends a request again after a broken
- * connection, so that one attempt covers every try: HttpClient keeps the login for the next try, and a
- * proxy that closes the connection after its `407` takes it only then. Each redirect starts another
- * attempt. A final `407` that is a verdict on the login becomes a [ProxyLoginRefusedException]; any
- * other answer goes on to the caller.
+ * connection, so that one attempt covers every try: HttpClient keeps the login for the next try, and over
+ * `http` a proxy that closes the connection after its `407` takes it only then. A `CONNECT` the proxy left
+ * without an answer is not tried again ([ProxyNoAnswerException]). Each redirect starts another attempt.
+ * A final `407` that is a verdict on the login becomes a [ProxyLoginRefusedException]; any other answer
+ * goes on to the caller.
+ *
+ * A proxy without a login gets no attempt. When it asks for one over `http`, the request ends with a
+ * [ProxyLoginRequiredException], unless the server may have sent that answer.
  *
  * Over `http` the attempt after a redirect keeps to the scheme the proxy was answered in before, and to
  * `Basic` only when it was answered in no other. The proxy may let the request through without a login,
@@ -55,7 +59,8 @@ class ProxyLoginExec(
 	): ClassicHttpResponse {
 		val route = scope.route
 		if (loginAt(route.targetHost) != null) scope.clientContext.forgetLogins()
-		val login = route.proxyHost?.let(::loginAt) ?: return chain.proceed(request, scope)
+		val proxy = route.proxyHost ?: return chain.proceed(request, scope)
+		val login = loginAt(proxy) ?: return proceedWithoutLogin(request, scope, chain, proxy)
 		val attempt = ProxyLoginAttempt(
 			login = login,
 			guard = guard,
@@ -82,6 +87,25 @@ class ProxyLoginExec(
 			attempt.close()
 			scope.clientContext.removeAttribute(ProxyLoginAttempt.ATTRIBUTE)
 		}
+	}
+
+	/**
+	 * Send [request] through [proxy], for which there is no login. Kerberos may still have answered it.
+	 *
+	 * @throws ProxyLoginRequiredException When the final answer is the proxy's `407`. The one to a `CONNECT` is
+	 *   up to [ProxyTunnelExec].
+	 */
+	private fun proceedWithoutLogin(
+		request: ClassicHttpRequest,
+		scope: ExecChain.Scope,
+		chain: ExecChain,
+		proxy: HttpHost,
+	): ClassicHttpResponse {
+		val response = chain.proceed(request, scope)
+		val asksForLogin = response.code == HttpStatus.SC_PROXY_AUTHENTICATION_REQUIRED
+		if (!asksForLogin || scope.route.isTunnelled || documentNamesServer) return response
+		response.close()
+		throw ProxyLoginRequiredException(proxy)
 	}
 
 	/** The login of the proxy at [host], or `null` when no proxy with a login is there. */

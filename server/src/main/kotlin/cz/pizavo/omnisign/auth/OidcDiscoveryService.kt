@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.auth
 
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -83,6 +84,9 @@ class OidcDiscoveryService(
      * failure: the cancellation propagates, and the entry is left for the next call to
      * refresh.
      *
+     * The log and the failure show the document's URL without the credentials it may hold
+     * ([shownUrl], [discoveryFailure]).
+     *
      * @param provider OIDC provider configuration.
      * @return Parsed [OidcDiscoveryDocument].
      * @throws IllegalStateException if the discovery URL cannot be determined, as for a
@@ -105,7 +109,7 @@ class OidcDiscoveryService(
 
             val url = resolveDiscoveryUrl(provider)
             val verb = if (current == null) "Fetching" else "Refreshing"
-            logger.info { "$verb OIDC discovery document for '${provider.name}' from $url" }
+            logger.info { "$verb OIDC discovery document for '${provider.name}' from ${shownUrl(url)}" }
 
             try {
                 val response = httpClient.get(url)
@@ -119,8 +123,9 @@ class OidcDiscoveryService(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val failure = discoveryFailure(url, e)
                 if (current != null) {
-                    logger.warn(e) {
+                    logger.warn(failure) {
                         "Failed to refresh OIDC discovery document for '${provider.name}' " +
                             "(fetched at ${current.fetchedAt}); serving last-known-good entry " +
                             "and will retry in $DISCOVERY_RETRY_DELAY"
@@ -128,7 +133,7 @@ class OidcDiscoveryService(
                     cache[provider.name] = current.copy(freshUntil = clock.now() + DISCOVERY_RETRY_DELAY)
                     current.document
                 } else {
-                    throw e
+                    throw failure
                 }
             }
         }

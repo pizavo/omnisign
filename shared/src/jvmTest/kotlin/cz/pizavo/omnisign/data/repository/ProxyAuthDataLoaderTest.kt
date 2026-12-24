@@ -107,6 +107,31 @@ class ProxyAuthDataLoaderTest : FunSpec({
 		}
 	}
 
+	test("an NTLM login opens a tunnel on one connection, also when the proxy closed the one it asked for it on") {
+		listOf(false, true).forEach { closesAfterChallenge ->
+			withClue("closes after its first 407: $closesAfterChallenge") {
+				FakeAuthProxy(
+					listOf("NTLM"),
+					ntlmPassword = PASSWORD,
+					body = BODY,
+					closesAfterChallenge = closesAfterChallenge,
+					opensTunnels = true,
+				).use { proxy ->
+					val loader = loader(proxy, "CORP\\alice", PASSWORD)
+						.apply { setTrustStrategy(TrustAllStrategy.INSTANCE) }
+
+					loader.get("https://ca.test/ca.crl") shouldBe BODY
+
+					proxy.schemesUsed shouldContainExactly listOf("NTLM", "NTLM")
+					proxy.ntlmLogins shouldContainExactly
+							listOf(FakeAuthProxy.NtlmLogin("alice", "CORP", connection = proxy.connectionCount))
+					proxy.requests shouldContainExactly
+							listOf("CONNECT ca.test:443 HTTP/1.1", "GET /ca.crl HTTP/1.1")
+				}
+			}
+		}
+	}
+
 	test("an NTLM proxy gets a user@domain username as written, with no domain") {
 		FakeAuthProxy(listOf("NTLM"), ntlmPassword = PASSWORD, body = BODY).use { proxy ->
 			loader(proxy, "alice@corp.example", PASSWORD).get("$target/ca.crl") shouldBe BODY

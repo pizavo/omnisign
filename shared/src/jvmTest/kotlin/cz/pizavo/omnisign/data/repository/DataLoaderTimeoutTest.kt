@@ -1,13 +1,16 @@
 package cz.pizavo.omnisign.data.repository
 
+import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.model.x509.CertificateToken
@@ -63,6 +66,7 @@ class DataLoaderTimeoutTest : FunSpec({
 
 	val leaf = certificateWithRevocationAt(silentServer.url)
 	val issuer = selfSignedCertificate()
+	val anchors = listOf(trustAnchor(issuer))
 
 	/**
 	 * A configuration that checks revocation, using no trusted list but [customTrustedLists], whose
@@ -84,9 +88,9 @@ class DataLoaderTimeoutTest : FunSpec({
 
 	/** Each verifier [factory] builds from [config] that fetches revocation data, by a name for the clues. */
 	fun configuredVerifiers(config: ResolvedConfig): Map<String, CommonCertificateVerifier> = mapOf(
-		"signing" to factory.buildSigningCertificateVerifier(config).verifier,
-		"extension" to factory.buildExtendCertificateVerifier(config).verifier,
-		"validation" to factory.buildValidationCertificateVerifier(config).verifier,
+		"signing" to factory.buildSigningCertificateVerifier(config, anchors).verifier,
+		"extension" to factory.buildExtendCertificateVerifier(config, anchors).verifier,
+		"validation" to factory.buildValidationCertificateVerifier(config, anchors).verifier,
 	)
 
 	/** How long [fetch] waited, once [silentServer] is known to have taken its connection. */
@@ -225,5 +229,12 @@ class DataLoaderTimeoutTest : FunSpec({
 
 		/** A self-signed certificate named `CN=Test`, the issuer [certificateWithRevocationAt] names. */
 		fun selfSignedCertificate(): CertificateToken = CertificateToken(DssServiceFactoryTest.generateSelfSignedCert())
+
+		/**
+		 * [certificate] as an anchor of the trust store, which makes it an issuer whose certificates' revocation
+		 * addresses a verifier asks.
+		 */
+		fun trustAnchor(certificate: CertificateToken) =
+			ResolvedTrustAnchor(certFingerprint(certificate.encoded), TrustedCertificateType.CA, certificate.encoded)
 	}
 }

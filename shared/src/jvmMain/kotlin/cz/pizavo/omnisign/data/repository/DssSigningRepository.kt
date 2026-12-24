@@ -238,7 +238,7 @@ class DssSigningRepository(
 					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
 				).getOrElse { return it.left() }
 				val statusAlert = CollectingStatusAlert()
-				val (service, verifier, tlWarnings) = buildSigningService(
+				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,
 					dssSignatureLevel,
 					statusAlert
@@ -266,7 +266,7 @@ class DssSigningRepository(
 						statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
 						certIdNames,
 						SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings + tlWarnings,
+						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
 					)
 					
 					val outputBytes = withContext(Dispatchers.IO) {
@@ -703,7 +703,7 @@ class DssSigningRepository(
 		statusAlert: CollectingStatusAlert,
 	): SigningService {
 		val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { emptyList() }
-		val (cv, tlWarnings) = dssServiceFactory.buildSigningCertificateVerifier(
+		val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildSigningCertificateVerifier(
 			resolvedConfig,
 			anchors
 		) { statusAlert }
@@ -711,9 +711,10 @@ class DssSigningRepository(
 			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 			resolvedConfig.timestampServer
 				?.takeIf { signatureLevel != DssSignatureLevel.PAdES_BASELINE_B }
-				?.let { setTspSource(dssServiceFactory.buildTspSource(it)) }
+				?.let { dssServiceFactory.buildTspSource(it) }
+				?.let { setTspSource(RevocationRefreshingTspSource(it, revocationDownloads)) }
 		}
-		return SigningService(service, cv, tlWarnings)
+		return SigningService(service, cv, tlWarnings, revocationDownloads)
 	}
 
 	/**
@@ -727,11 +728,13 @@ class DssSigningRepository(
 	 * @property service The service to sign with.
 	 * @property verifier The verifier the service validates against.
 	 * @property warnings TL-loading warnings, which a frontend shows in its user's language.
+	 * @property revocationDownloads The revocation data the signature fetches.
 	 */
 	private data class SigningService(
 		val service: PAdESService,
 		val verifier: CertificateVerifier,
 		val warnings: List<LocalizableText>,
+		val revocationDownloads: RevocationDownloadBudget,
 	)
 
 	/**

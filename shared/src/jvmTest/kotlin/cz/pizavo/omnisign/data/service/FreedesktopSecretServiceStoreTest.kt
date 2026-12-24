@@ -423,6 +423,39 @@ class FreedesktopSecretServiceStoreTest : FunSpec({
 		failedWarnings.single() shouldBe expected
 	}
 
+	test("names the entry in every warning on one line and without the credentials in the server's URL") {
+		val account = "alice\r\nWARN@https://user:secret@host/path?key=token#x"
+		val entry = "service=omnisign-tsa account=alice\\u000d\\u000aWARN@https://...@host/path?..."
+
+		/** The warning [call] logs on a store whose [provider] holds the item of [account]. */
+		fun warningOf(provider: Provider, call: FreedesktopSecretServiceStore.() -> Unit): String {
+			every { provider.client.searchItems(collection, any()) } returns DBusResult.Success(listOf(item))
+			return warningsIn(eventsLoggedDuring { provider.store().call() }).single()
+		}
+		val failing = Provider().apply {
+			every { client.getSecret(item, sessionPath) } throws DBusCallException("bus gone", null)
+			every { client.deleteItem(item) } throws DBusCallException("bus gone", null)
+		}
+		val refusing = Provider().apply {
+			every { client.deleteItem(item) } returns DBusResult.Failure(DBusCallException("refused", null))
+		}
+		val unconfirmed = Provider(confirms = false).apply {
+			every { client.deleteItem(item) } returns DBusResult.Success(prompt)
+		}
+		val locked = Provider(itemLocked = true, confirms = false)
+
+		warningOf(failing) { getPassword("omnisign-tsa", account) } shouldBe
+			"Failed to lookup credential via Secret Service for $entry"
+		warningOf(failing) { deletePassword("omnisign-tsa", account) } shouldBe
+			"Failed to delete credential via Secret Service for $entry"
+		warningOf(refusing) { deletePassword("omnisign-tsa", account) } shouldBe
+			"Failed to delete credential via Secret Service for $entry"
+		warningOf(unconfirmed) { deletePassword("omnisign-tsa", account) } shouldBe
+			"Did not delete credential via Secret Service for $entry: the deletion was not confirmed"
+		warningOf(locked) { getPassword("omnisign-tsa", account) } shouldBe
+			"Did not read credential via Secret Service for $entry: its item stayed locked"
+	}
+
 	test("stores a password in the default collection, replacing the item that held the old one") {
 		val provider = Provider()
 		every { provider.client.createItem(collection, "omnisign-tsa/alice", attributes, any(), true) } returns

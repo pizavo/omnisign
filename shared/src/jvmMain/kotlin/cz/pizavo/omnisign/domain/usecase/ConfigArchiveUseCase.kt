@@ -5,6 +5,8 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.archive.TrustArchiveEntry
 import cz.pizavo.omnisign.data.archive.TrustArchiveManifest
+import cz.pizavo.omnisign.data.serializer.decodeDocument
+import cz.pizavo.omnisign.data.serializer.withoutByteOrderMark
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -16,6 +18,7 @@ import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.repository.ownedProfileScopeNames
 import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.toJavaLocalDateTime
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -314,7 +317,7 @@ class ConfigArchiveUseCase(
 
 	/** The whole-number version the manifest [bytes] name, or `null` when they name none or are not JSON. */
 	private fun manifestVersion(bytes: ByteArray): Long? = try {
-		val manifest = json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
+		val manifest = json.parseToJsonElement(bytes.decodeToString().withoutByteOrderMark()) as? JsonObject
 		(manifest?.get(MANIFEST_VERSION_FIELD) as? JsonPrimitive)?.longOrNull
 	} catch (_: SerializationException) {
 		null
@@ -331,7 +334,8 @@ class ConfigArchiveUseCase(
 	private fun readManifest(entries: Map<String, ByteArray>): OperationResult<TrustArchiveManifest> {
 		val bytes = entries[MANIFEST_ENTRY] ?: return ConfigurationError.archiveMissingManifest().left()
 		return try {
-			json.decodeFromString(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
+			val text = bytes.decodeToString().withoutByteOrderMark()
+			json.decodeDocument(TrustArchiveManifest.serializer(), text).right()
 		} catch (e: SerializationException) {
 			ConfigurationError.archiveCorruptManifest(details = e.message).left()
 		}
@@ -453,7 +457,14 @@ class ConfigArchiveUseCase(
 		/** How many bytes an archive may unpack to before an import refuses it. */
 		private const val MAX_UNPACKED_BYTES = MAX_UNPACKED_MIB * 1024 * 1024
 
-		/** Pretty-printed JSON for the human-inspectable manifest. */
-		private val json = Json { prettyPrint = true }
+		/**
+		 * Pretty-printed JSON for the human-inspectable manifest. The error for one that cannot be read, which
+		 * [decodeDocument] words, repeats none of the fingerprints and profile names it lists.
+		 */
+		@OptIn(ExperimentalSerializationApi::class)
+		private val json = Json {
+			prettyPrint = true
+			exceptionsWithDebugInfo = false
+		}
 	}
 }

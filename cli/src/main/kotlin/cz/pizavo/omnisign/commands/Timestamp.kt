@@ -103,7 +103,9 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 			failWith(error, "Configuration Error")
 		}
 		val resolvedConfig = resolvedConfigResult.getOrNull()!!
-		if (configOverrides.setsTimestampServer) warnIfTimestampPasswordInClear(listOf(resolvedConfig.timestampServer))
+		if (configOverrides.setsTimestampServer) {
+			resolvedConfig.timestampServer.let { warnIfTimestampPasswordInClear(it?.url, it?.username) }
+		}
 		
 		val parameters = ArchivingParameters(
 			inputBytes = inputFile.readDocument(),

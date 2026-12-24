@@ -13,9 +13,16 @@ enum class TimestampFailureKind {
 
     /**
      * The request never reached the server — a connect or read timeout, a refused or reset
-     * connection, an unresolvable host, or a TLS failure.
+     * connection, an unresolvable host, a TLS failure, or a proxy that could not be reached itself or
+     * did not pass the request on.
      */
     UNREACHABLE,
+
+    /**
+     * The server answered that it has no time for the request, with the HTTP status 429 or 503. The next
+     * request of a batch would only add to its load.
+     */
+    BUSY,
 
     /**
      * The server answered, but with something that is not a timestamp token: an error page from a

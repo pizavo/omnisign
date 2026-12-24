@@ -1,9 +1,11 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.file.replaceStateFile
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.port.RenewalRunRecordStore
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
 import kotlin.io.path.deleteIfExists
@@ -48,7 +50,7 @@ class FileRenewalRunRecordStore(
 	override fun load(): RenewalRunRecord? {
 		if (!file.exists()) return null
 		val record = try {
-			JSON.decodeFromString(RenewalRunRecord.serializer(), file.readText())
+			JSON.decodeDocument(RenewalRunRecord.serializer(), file.readText())
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not read the renewal run record at $file" }
 			return null
@@ -65,11 +67,18 @@ class FileRenewalRunRecordStore(
 		saveFirstRunAt(record)
 	}
 
-	/** The first run's time [firstRunFile] keeps, or `null` when it keeps none or cannot be read. */
+	/**
+	 * The first run's time [firstRunFile] keeps, or `null` when it keeps none or cannot be read. The log does not
+	 * repeat what the file holds instead.
+	 */
 	private fun loadFirstRunAt(): Instant? {
 		if (!firstRunFile.exists()) return null
 		return try {
-			Instant.parse(firstRunFile.readText().trim())
+			val firstRunAt = Instant.parseOrNull(firstRunFile.readText().trim())
+			if (firstRunAt == null) {
+				logger.warn { "$firstRunFile, which should keep the time of the first renewal run, holds no time" }
+			}
+			firstRunAt
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not read the first renewal run's time at $firstRunFile" }
 			null
@@ -97,11 +106,17 @@ class FileRenewalRunRecordStore(
 		/** Name of the file, beside the record, that keeps the first run's time. */
 		const val FIRST_RUN_FILE_NAME: String = "first-renewal-run.txt"
 
-		/** JSON format for the record file: pretty-printed and tolerant of unknown keys. */
+		/**
+		 * JSON format for the record file: pretty-printed and tolerant of unknown keys. The file is read through
+		 * [decodeDocument], whose errors, which the log keeps, repeat nothing of it: the messages an earlier version
+		 * recorded hold the whole URL of a timestamp server, and with it the credentials in that URL.
+		 */
+		@OptIn(ExperimentalSerializationApi::class)
 		private val JSON = Json {
 			prettyPrint = true
 			ignoreUnknownKeys = true
 			encodeDefaults = true
+			exceptionsWithDebugInfo = false
 		}
 	}
 }

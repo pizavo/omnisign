@@ -229,6 +229,21 @@ enum class MessageKey {
 	/** The timestamp server could not be reached (arg: its URL). */
 	TIMESTAMP_SERVER_UNREACHABLE,
 
+	/** The proxy the timestamp request goes through could not be reached (arg: the timestamp server's URL). */
+	TIMESTAMP_PROXY_UNREACHABLE,
+
+	/** The proxy did not pass the timestamp request on (arg: the timestamp server's URL). */
+	TIMESTAMP_PROXY_REFUSED,
+
+	/** The timestamp server has no time for the request at the moment (arg: its URL). */
+	TIMESTAMP_SERVER_BUSY,
+
+	/**
+	 * The timestamp server has no time for the request at the moment (args: its URL, the time after which it
+	 * wants to be asked again).
+	 */
+	TIMESTAMP_SERVER_BUSY_UNTIL,
+
 	/** The timestamp server answered with something other than an RFC 3161 timestamp token (arg: its URL). */
 	TIMESTAMP_MALFORMED_RESPONSE,
 
@@ -603,6 +618,12 @@ enum class MessageKey {
 
 	/** Sanitized warning: CRL/OCSP revocation data could not be retrieved (arg: affected-count phrase). */
 	WARNING_REVOCATION_NOT_FOUND,
+
+	/**
+	 * Revocation data was left out because the document needs more of it than one operation fetches, which is a
+	 * fact about the document rather than about certain certificates.
+	 */
+	WARNING_REVOCATION_DOWNLOADS_LIMITED,
 
 	/**
 	 * Sanitized warning: revocation data was retrieved but rejected because it was issued after the

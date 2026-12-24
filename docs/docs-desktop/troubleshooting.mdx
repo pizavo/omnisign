@@ -55,7 +55,11 @@ signature stack and Apache) to debug level. This is very verbose and is only
 useful when specifically asked for during deep diagnosis — leave it off
 otherwise. It is only available while **Debug logging** is on. Even then, the
 request headers and raw traffic of the HTTP client stay out of the log, because
-they can carry the HTTP Basic credentials of a timestamp server.
+they can carry the HTTP Basic credentials of a timestamp server. The libraries do
+log the whole URL of each request then, with any password or access key in it, so
+look through such a log before you share it. Without **Extended logs**, the log
+shows the URL of a timestamp server or a trusted list without its user name and
+password and without its query, as `https://...@tsa.example.com/tsr?...`.
 
 ## Where the logs are
 
@@ -104,6 +108,13 @@ proxy, or any other that OmniSign should use instead of the operating system's, 
 [Settings → Network → Proxy](guides/settings.mdx#proxy), which takes the username and password and
 overrides the operating system's settings. When timestamps, revocation data or trusted lists fail
 only on such a network, check the proxy set there, or the one the operating system is set to use.
+
+When a timestamp fails because of the proxy, the error says so: the proxy could not be reached, or it
+did not pass the request on to the timestamp server. Its details name the proxy and give the reason,
+such as the HTTP status the proxy answered with. `403` usually means that the proxy does not allow the
+server, and `502` or `504` that the proxy cannot reach it, both of which are for whoever runs the proxy
+to solve. When the proxy gave no valid answer or did not answer in time, check its host and port first:
+something other than an HTTP proxy, such as a SOCKS one, may be there.
 
 When the error says that the proxy refused the username and password, enter the current password in
 [Settings → Network → Proxy](guides/settings.mdx#proxy). OmniSign does not send refused ones again for

@@ -7,11 +7,8 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
-import java.io.InterruptedIOException
-import java.net.SocketException
 import java.net.URISyntaxException
-import java.net.UnknownHostException
-import javax.net.ssl.SSLException
+import kotlin.time.Instant
 
 /**
  * Detects TSP (Time-Stamp Protocol) related exceptions thrown by the EU DSS library
@@ -97,8 +94,10 @@ class TspErrorDetector {
 	 * shape [isTspException] does not recognize, such as an HTTP error status the server answered
 	 * with: a refused login or a missing page.
 	 *
-	 * One of three things in the cause chain attributes the failure to the timestamp request.
+	 * One of four things in the cause chain attributes the failure to the timestamp request.
 	 *
+	 * - It holds a [TimestampRequestException], which stands in for the others when [tsaUrl] holds what a
+	 *   message must not show.
 	 * - A message names [tsaUrl] between square brackets. DSS's `CommonsDataLoader` reports every
 	 *   request it could not complete as a `DSSExternalResourceException` reading
 	 *   `Unable to process POST call for url [...]. Reason : [...]`, an HTTP error status included,
@@ -119,7 +118,8 @@ class TspErrorDetector {
 	 * @return `true` when the failure came from the timestamp request.
 	 */
 	fun isTimestampRequestFailure(exception: Throwable, tsaUrl: String?): Boolean =
-		namesTsa(exception, tsaUrl) || isAttributableToTsp(exception) || isNoUri(exception, tsaUrl)
+		failedRequest(exception) != null || namesTsa(exception, tsaUrl) || isAttributableToTsp(exception) ||
+				isNoUri(exception, tsaUrl)
 
 	/**
 	 * Determines whether [exception] means the TSA at [tsaUrl] could not be reached, as opposed to
@@ -130,10 +130,12 @@ class TspErrorDetector {
 	 * `Unable to process POST call for url [...]. Reason : [...]`, and produces that same shape for an
 	 * OCSP or CRL fetch.
 	 *
-	 * - The cause chain must contain a transport exception — a timeout, a refused or reset connection,
-	 *   an unresolvable host, or a TLS failure — which rules out a server that answered.
+	 * - The cause chain must say that the server or a proxy on the way to it was not reached, or that the
+	 *   proxy did not pass the request on ([TransportFailure]), which rules out a server that answered.
 	 * - A message must name [tsaUrl] between square brackets, which rules out a revocation endpoint
 	 *   failing while the TSA is fine, one under the TSA's own address included.
+	 *
+	 * A [TimestampRequestException] says itself what kept the request from the TSA.
 	 *
 	 * [isTspException] does not cover this case, because it looks for TSP wording that a transport
 	 * failure never carries: the request never reached the protocol layer.
@@ -144,12 +146,32 @@ class TspErrorDetector {
 	 * @return `true` when the TSA could not be reached at all.
 	 */
 	fun isServerUnreachable(exception: Throwable, tsaUrl: String?): Boolean =
-		namesTsa(exception, tsaUrl) && generateSequence(exception) { it.cause }.any { e ->
-			e is InterruptedIOException ||
-					e is SocketException ||
-					e is UnknownHostException ||
-					e is SSLException
+		transportFailure(exception, tsaUrl) != null
+
+	/**
+	 * What kept the request of [exception] from the TSA at [tsaUrl], or `null` when the TSA answered or the
+	 * failure cannot be put down to it ([isServerUnreachable]).
+	 */
+	private fun transportFailure(exception: Throwable, tsaUrl: String?): TransportFailure? {
+		val request = failedRequest(exception)
+		return when {
+			request != null -> request.transportFailure
+			namesTsa(exception, tsaUrl) -> exception.transportFailure()
+			else -> null
 		}
+	}
+
+	/** The [TimestampRequestException] in the [exception] cause chain, or `null` when there is none. */
+	private fun failedRequest(exception: Throwable): TimestampRequestException? =
+		generateSequence(exception) { it.cause }.firstNotNullOfOrNull { it as? TimestampRequestException }
+
+	/**
+	 * The answer of a timestamp server that had no time for the request, which a [TimestampRequestException]
+	 * holds itself and which is otherwise among the causes of [exception], or `null` when that is not why the
+	 * request failed.
+	 */
+	private fun busyServer(exception: Throwable): TimestampServerBusyException? =
+		failedRequest(exception)?.busyServer ?: exception.busyServer()
 
 	/**
 	 * Whether a message in the [exception] cause chain names [tsaUrl] between the square brackets
@@ -176,9 +198,9 @@ class TspErrorDetector {
 	 * the server again is worth anything, which
 	 * [TimestampFailureKind.isServerWide][cz.pizavo.omnisign.domain.model.error.isServerWide] answers.
 	 * An operator asks which problem it was, since [TimestampFailureKind.UNREACHABLE] is an outage to
-	 * wait out while [TimestampFailureKind.MALFORMED_RESPONSE] is usually a URL that does not point at
-	 * an RFC 3161 endpoint, and [TimestampFailureKind.UNSUPPORTED_ALGORITHM] a hash algorithm the
-	 * server does not support.
+	 * wait out, as [TimestampFailureKind.BUSY] is, while [TimestampFailureKind.MALFORMED_RESPONSE] is
+	 * usually a URL that does not point at an RFC 3161 endpoint, and
+	 * [TimestampFailureKind.UNSUPPORTED_ALGORITHM] a hash algorithm the server does not support.
 	 *
 	 * [TimestampFailureKind.MALFORMED_RESPONSE] additionally requires wording from
 	 * [TSP_SOURCE_MARKERS], so that an ASN.1 parse failure coming from a revocation response is not
@@ -192,6 +214,7 @@ class TspErrorDetector {
 	 * @return The kind of failure [exception] represents.
 	 */
 	fun classify(exception: Throwable, tsaUrl: String?): TimestampFailureKind = when {
+		busyServer(exception) != null -> TimestampFailureKind.BUSY
 		isServerUnreachable(exception, tsaUrl) -> TimestampFailureKind.UNREACHABLE
 		isMalformedResponse(exception) && isAttributableToTsp(exception) ->
 			TimestampFailureKind.MALFORMED_RESPONSE
@@ -226,6 +249,12 @@ class TspErrorDetector {
 	 * because the server sends the message to its clients, and the failures the timestamp server
 	 * named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
 	 * (e.g., the TSA returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
+	 * A server that has no time for the request is named as busy, with the time after which it wants to be
+	 * asked again when its answer gives one.
+	 *
+	 * When a proxy kept the request from the server, because it could not be reached itself or did not
+	 * pass the request on, the message says so. It does not name the proxy, which clients of the server
+	 * have no business to know; the message of the exception does.
 	 *
 	 * A refusal that names `badAlg` gets the remedy along: the server does not support
 	 * [hashAlgorithm], the hash algorithm set for the timestamp server, so another one is to be set,
@@ -239,9 +268,19 @@ class TspErrorDetector {
 	 */
 	fun userMessage(exception: Throwable, tsaUrl: String, hashAlgorithm: HashAlgorithm? = null): LocalizableText.Keyed {
 		val server = shownUrl(tsaUrl)
-		if (isServerUnreachable(exception, tsaUrl)) {
-			return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, server)
+		busyServer(exception)?.let { busy ->
+			val time = busy.askAgainAt ?: return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, server)
+			return LocalizableText.of(
+				MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, server, Instant.fromEpochSeconds(time.epochSeconds).toString(),
+			)
 		}
+		val notReached = when (transportFailure(exception, tsaUrl)) {
+			TransportFailure.SERVER_UNREACHABLE -> MessageKey.TIMESTAMP_SERVER_UNREACHABLE
+			TransportFailure.PROXY_UNREACHABLE -> MessageKey.TIMESTAMP_PROXY_UNREACHABLE
+			TransportFailure.PROXY_REFUSED -> MessageKey.TIMESTAMP_PROXY_REFUSED
+			null -> null
+		}
+		if (notReached != null) return LocalizableText.of(notReached, server)
 
 		if (isMalformedResponse(exception)) {
 			return LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, server)

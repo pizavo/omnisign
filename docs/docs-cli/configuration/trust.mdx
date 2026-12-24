@@ -23,6 +23,12 @@ trusts counts for both roles, whatever its role here. The anchor is the first tr
 in the chain, counting from the signer, because validation stops there: when you trust an issuing
 CA, the role you give the root above it does not count.
 
+The revocation data of a chain is fetched when each issuer in it, up to the anchor, states that it is a
+certificate authority or is trusted here itself. A private CA therefore needs only its root here, unless
+the certificate of a CA below it doesn't state that it is one. The log then names that certificate in a
+warning. Trust it as well if it belongs to your own CA, and leave it out if it doesn't, as the document
+then holds forged certificates.
+
 A subcommand that fails says why on stderr and exits with status 1, whether the file is not a
 certificate or the trust store cannot be read or written.
 

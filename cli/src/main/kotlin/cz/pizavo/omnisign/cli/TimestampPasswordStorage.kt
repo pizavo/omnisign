@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.ProgramResult
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.service.CredentialStore
 
@@ -155,20 +156,21 @@ const val PROFILE_TIMESTAMP_USERNAME_NOTE: String =
  * ([TimestampServerConfig.credentialKeyKeptFor]), so the user gives the new server's with `--timestamp-password`.
  * A password that an earlier version stored while no URL was set is left behind the same way once one is set, and
  * one that belonged to another server than [before]'s already ([TimestampServerConfig.ownCredentialKey]), as an
- * imported configuration may name it, is left behind by any save that sets the timestamp server.
+ * imported configuration may name it, is left behind by any save that sets the timestamp server. The warning shows
+ * both URLs without the credentials they may hold ([shownUrl]).
  *
  * @param before The timestamp server configuration as it was before the save.
  * @param after The timestamp server configuration the save wrote.
  */
 fun CliktCommand.warnIfTimestampPasswordLeftBehind(before: TimestampServerConfig?, after: TimestampServerConfig?) {
 	if (before?.credentialKey == null || after == null || after.credentialKey != null) return
+	val server = shownUrl(after.url)
 	val leftBehind = when {
 		before.ownCredentialKey() == null ->
-			"the configuration named belonged to another server, so it no longer names it and none is sent to " +
-					after.url
+			"the configuration named belonged to another server, so it no longer names it and none is sent to $server"
 		TimestampServerConfig.sameServer(after.url, before.url) -> return
-		before.url.isBlank() -> "stored while no server URL was set is not sent to ${after.url}"
-		else -> "stored for ${before.url} is not sent to ${after.url}, which is another server"
+		before.url.isBlank() -> "stored while no server URL was set is not sent to $server"
+		else -> "stored for ${shownUrl(before.url)} is not sent to $server, which is another server"
 	}
 	echo(
 		"⚠️ The timestamp server password $leftBehind. To use one there, run the command again with " +

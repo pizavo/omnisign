@@ -110,6 +110,15 @@ class TrustedSourceRegistry(
 		val lock = ReentrantLock()
 
 		/**
+		 * How a log line names this source: a custom list by its [displayName] and its address, which
+		 * [shownUrl] shows without the credentials it may hold.
+		 */
+		val label: String = when (id) {
+			is TrustedSourceId.EuLotl -> "the EU LOTL"
+			is TrustedSourceId.CustomList -> "'$displayName' (${shownUrl(id.url)})"
+		}
+
+		/**
 		 * Decides which of this source's lists supply trust, for every job built for it.
 		 *
 		 * A list whose signature could not be verified is left out: the EU LOTL, verified against
@@ -357,10 +366,11 @@ class TrustedSourceRegistry(
 			if (useEuLotl) add(TrustedSourceId.EuLotl)
 			customTls.forEach { add(customListId(it)) }
 		}
-		val unused = entries.keys.filterNot { it in configured }
+		val unused = entries.filterKeys { it !in configured }
 		if (unused.isNotEmpty()) {
-			entries.keys.removeAll(unused.toSet())
-			logger.info { "Let go of ${unused.size} trusted source(s) the configuration no longer uses: $unused" }
+			entries.keys.removeAll(unused.keys)
+			val labels = unused.values.joinToString { it.label }
+			logger.info { "Let go of ${unused.size} trusted source(s) the configuration no longer uses: $labels" }
 		}
 		if (useEuLotl) acquireLotl()
 		customTls.forEach { acquireCustom(it) }
@@ -461,7 +471,7 @@ class TrustedSourceRegistry(
 			entry.lock.withLock {
 				signal.begin(entry.id)
 				try {
-					logger.info { "Hard-refreshing ${entry.id} (fresh job, forced network re-download)" }
+					logger.info { "Hard-refreshing ${entry.label} (fresh job, forced network re-download)" }
 					val freshJob = buildJobFor(entry) {
 						newOnlineLoader(entry).apply { setCacheExpirationTime(FORCE_REFRESH_EXPIRATION_MS) }
 					}
@@ -791,9 +801,9 @@ class TrustedSourceRegistry(
 		val elapsed = kotlin.system.measureTimeMillis {
 			runCatching { job.onlineRefresh() }
 				.onSuccess { completed = true }
-				.onFailure { logger.warn(it) { "Online TL refresh of ${entry.id} failed; serving last good trust" } }
+				.onFailure { logger.warn(it) { "Online TL refresh of ${entry.label} failed; serving last good trust" } }
 		}
-		logger.info { "onlineRefresh(${entry.id}) took ${elapsed}ms" }
+		logger.info { "onlineRefresh of ${entry.label} took ${elapsed}ms" }
 		recordWarnings(entry, job)
 		return completed && DssServiceFactory.downloadedAnySource(job.summary)
 	}
@@ -812,7 +822,7 @@ class TrustedSourceRegistry(
 	 */
 	private fun loadUndownloadedFromCache(entry: RetainedTl, job: TLValidationJob) {
 		runCatching { job.offlineRefresh() }
-			.onFailure { logger.warn(it) { "Loading the cached copies of the lists of ${entry.id} failed" } }
+			.onFailure { logger.warn(it) { "Loading the cached copies of the lists of ${entry.label} failed" } }
 	}
 
 	/**

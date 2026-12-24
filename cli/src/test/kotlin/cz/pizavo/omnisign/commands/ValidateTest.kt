@@ -976,6 +976,26 @@ class ValidateTest : FunSpec({
 		trustedListsOfRun("--no-global-tls") shouldBe listOf("university-tl")
 	}
 
+	test("validate --detailed names each trusted list with its address, but not the credentials in the address") {
+		val trustedLists = listOf(
+			CustomTrustedListConfig(name = "secret-tl", source = "https://user:secret@host/path?key=token#x"),
+			CustomTrustedListConfig(name = "plain-tl", source = "https://tl.example/global.xml"),
+		)
+		coEvery { configRepository.getCurrentConfig() } returns defaultConfig.copy(
+			global = defaultConfig.global.copy(validation = ValidationConfig(customTrustedLists = trustedLists)),
+		)
+		coEvery { validationRepository.validateDocument(any()) } returns sampleReport.right()
+
+		val result = Omnisign().test(
+			listOf("validate", "-f", tmpFile("shown-lists.pdf").absolutePath, "--detailed")
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "• secret-tl (https://...@host/path?...)"
+		result.stdout shouldContain "• plain-tl (https://tl.example/global.xml)"
+		listOf("user:", "secret@", "token", "#x").forEach { result.output shouldNotContain it }
+	}
+
 	test("a document that is gone when it is read ends the command with its path and why") {
 		val input = tmpFile("gone.pdf")
 		coEvery { configRepository.getCurrentConfig() } answers {

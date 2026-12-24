@@ -101,6 +101,22 @@ class TimestampPasswordStorageTest : FunSpec({
 		warning(foreign, foreign) shouldBe ""
 	}
 
+	test("shows neither server's URL with the credentials it holds") {
+		val before = TimestampServerConfig(
+			url = "https://user:secret@host/path?key=token#x",
+			username = "tsa-user",
+			credentialKey = "tsa-user@https://user:secret@host/path?key=token#x",
+		)
+		val after = before.copy(url = "https://user:secret@other.example.com/path?key=token#x", credentialKey = null)
+
+		val moved = warning(before, after)
+		val foreign = warning(stored.copy(credentialKey = "tsa-user@https://third.example.com"), after)
+
+		moved shouldContain "stored for https://...@host/path?... is not sent to https://...@other.example.com/path?..."
+		foreign shouldContain "none is sent to https://...@other.example.com/path?...."
+		listOf("secret", "token", "user:", "#x").forEach { (moved + foreign) shouldNotContain it }
+	}
+
 	test("says nothing when the saved configuration stays on the server, names a key or has no timestamp server") {
 		listOf(
 			stored.copy(url = "HTTPS://TSA.example.com:443/other", credentialKey = null),

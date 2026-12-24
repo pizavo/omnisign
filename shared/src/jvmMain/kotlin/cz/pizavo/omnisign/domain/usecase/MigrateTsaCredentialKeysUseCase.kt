@@ -4,6 +4,9 @@ import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
+import cz.pizavo.omnisign.domain.model.text.shownInReport
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -129,15 +132,18 @@ class MigrateTsaCredentialKeysUseCase(
 		changes: MutableMap<NamedServer, String?>,
 	): Boolean {
 		val password = store.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, oldKey) ?: run {
-			logger.info { "The timestamp server password stored for '$oldKey' could not be read; it is moved later" }
+			logger.info {
+				"The timestamp server password stored for '${shownKey(oldKey)}' could not be read; it is moved later"
+			}
 			return false
 		}
 		val newKeys = sharing.mapNotNull { named -> named.newKey?.let { named to it } }
 		for (newKey in newKeys.map { it.second }.distinct()) {
 			store.setPassword(TimestampServerConfig.CREDENTIAL_SERVICE, newKey, password).leftOrNull()?.let { error ->
 				logger.warn {
-					"The timestamp server password stored for '$oldKey' stays there, as it could not be stored " +
-						"for '$newKey': ${error.message.removeSuffix(".")}" + error.details?.let { " ($it)" }.orEmpty()
+					"The timestamp server password stored for '${shownKey(oldKey)}' stays there, as it could not be " +
+						"stored for '${shownKey(newKey)}': ${error.message.removeSuffix(".")}" +
+						error.details?.let { " ($it)" }.orEmpty()
 				}
 				return false
 			}
@@ -156,16 +162,22 @@ class MigrateTsaCredentialKeysUseCase(
 			val names = group.joinToString { it.label }
 			logger.warn {
 				if (key != null && TimestampServerConfig.isUsernameAlone(key)) {
-					"Configurations on different timestamp servers shared the password stored for '$key': $names. " +
-						"As it cannot be told whose it is, none of them uses it any more; enter each one's password " +
-						"again."
+					"Configurations on different timestamp servers shared the password stored for '${shownKey(key)}': " +
+						"$names. As it cannot be told whose it is, none of them uses it any more; enter each one's " +
+						"password again."
 				} else {
-					"The timestamp server password stored for '$key' belongs to another server than those of $names, " +
-						"so they no longer name it; enter each one's password again."
+					"The timestamp server password stored for '${shownKey(key)}' belongs to another server than those " +
+						"of $names, so they no longer name it; enter each one's password again."
 				}
 			}
 		}
 	}
+
+	/**
+	 * The credential key [key] as a log line shows it: without the credentials the URL in it may hold
+	 * ([shownCredentialKey]), and with what garbles a line escaped ([shownInReport]).
+	 */
+	private fun shownKey(key: String?): String = shownInReport(shownCredentialKey(key.orEmpty()))
 
 	/**
 	 * The timestamp servers [config] names: the global one first, then each profile's.
@@ -195,9 +207,10 @@ class MigrateTsaCredentialKeysUseCase(
 	 * @property server The timestamp server as the configuration was read.
 	 */
 	private data class NamedServer(val profile: String?, val server: TimestampServerConfig) {
-		/** How a log message names the configuration and its server. */
+		/** How a log message names the configuration and its server, whose URL it shows as [shownUrl] does. */
 		val label: String
-			get() = (profile?.let { "profile '$it'" } ?: "the global configuration") + " (${server.url})"
+			get() = (profile?.let { "profile '${shownInReport(it)}'" } ?: "the global configuration") +
+				" (${shownUrl(server.url)})"
 
 		/**
 		 * The key of the [server] and its username, to which a password named by a username alone moves, or `null`

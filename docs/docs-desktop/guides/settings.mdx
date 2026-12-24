@@ -73,7 +73,9 @@ Configure the RFC 3161 timestamp server (TSA) used for B-T, B-LT, and B-LTA sign
 The password goes to the server with every request, by HTTP Basic authentication. While the TSA URL
 starts with `http://` and a username is set, a warning below the username says that the password
 crosses the network in clear text. The settings are saved all the same; use the server's `https://`
-URL where it has one.
+URL where it has one. A timestamp request to an `https://` URL stays encrypted: when the server
+redirects it to an `http://` address, OmniSign does not follow, and the error says where the redirect
+led. The password goes only to the scheme, host and port the URL names.
 
 :::note
 The TSA password is stored in the operating system's native credential store
@@ -141,13 +143,17 @@ OmniSign has to use another, or one that asks for a username and password.
 | Port                   | The proxy's port, from 1 to 65535                                                                                                          |
 | Username               | The username the proxy asks for, if it asks for one; `DOMAIN\user` or `user@domain` for a proxy that takes a Windows login (NTLM)         |
 | Password               | The password the proxy asks for                                                                                                            |
-| Hosts reached directly | Hosts the requests reach without the proxy, separated by commas: a host name or IPv4 address, `*.example.com` for every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for every host. No host is reached directly unless the list names it, not even `localhost`. An IPv6 address is not supported here, so a request to one always goes through the proxy |
+| Hosts reached directly | Hosts the requests reach without the proxy, separated by commas: a host name or IP address, `*.example.com` for every name in a domain (but not `example.com` itself, which needs an entry of its own), or `*` for every host. No host is reached directly unless the list names it, not even `localhost`. Write an address as the URL has it, an IPv6 address without the brackets: `fd00::1` for `http://[fd00::1]/ocsp`, which `fd00:0::1` does not match |
 
 Every online request then goes through the proxy, `http://` and `https://` addresses alike: an
 `https://` request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what
-it sends through it, so the proxy relays the request without reading it. One proxy serves both, as
-nearly every proxy does; where `https://` addresses need a proxy of their own, leave this off and
-set both in the operating system's proxy settings. The proxy is a global setting, which every
+it sends through it, so the proxy relays the request without reading it. A proxy that answers with a
+redirect, a page or an error instead of opening the tunnel fails the request, and the error names
+the proxy and its HTTP status: OmniSign never takes such an answer for the server's. Nor does it
+take anything the proxy sends through the tunnel before the encrypted connection to the server
+begins. The error also names a proxy that cannot be reached or gives no proper answer. One proxy serves
+both, as nearly every proxy does; where `https://` addresses need a proxy of their own, leave this off
+and set both in the operating system's proxy settings. The proxy is a global setting, which every
 profile uses. The connection to the proxy itself is plain HTTP, so the password crosses the network
 between the computer and the proxy as the proxy's authentication scheme sends it, in clear text for
 `Basic`.
@@ -300,7 +306,8 @@ loaded: validations go on without it and name it under their **Trusted List Warn
 refreshing the lists reports it as failed. The same happens, with or without a signing certificate,
 when the content cannot be read as a trusted list. If the source supplied a trusted list before,
 though, and now supplies something else, such as the sign-in page of a network, OmniSign keeps using
-its last good copy and reports the list as not refreshed.
+its last good copy and reports the list as not refreshed. When the server of an HTTPS source
+redirects the download to an `http://` address, OmniSign does not follow, and the download fails.
 
 Within 5 minutes of saving, a list added here or to a profile is loaded in the background, and a
 list that neither these settings nor any profile uses any longer, the EU LOTL included, is no

@@ -87,7 +87,10 @@ global:
 A `timestampServer` with a `username` sends its password with every timestamp request, by HTTP Basic
 authentication. Over a plain `http://` URL that password crosses the network in clear text, so the
 server logs a warning at startup for each such TSA, the global one and each profile's own, and then
-uses it all the same. Give the TSA's `https://` URL where it has one.
+uses it all the same. Give the TSA's `https://` URL where it has one. The server does not follow a
+redirect from an `https://` address to an `http://` one, neither for a timestamp request nor for the
+download of a trusted list: the request fails, and the error in the log says where the redirect led.
+The password goes only to the scheme, host and port the TSA's URL names.
 
 Write the `password` as a `${VAR}` reference. One written out in this file or a profile file works too,
 but the server warns of each at every start, naming the file and the profile but not the password.
@@ -250,7 +253,10 @@ directory.
 The web app's settings show the policy as well, which it reads from the other `/api/v1/config`
 endpoints. Those leave out `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds` and
 `trustedListRefreshIntervalHours`, as well as the proxy that `server.yml` sets, and name every other
-file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`.
+file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`. The
+warnings that come with a validation report, a signed document or an extended one do the same when they
+name a file of a trusted list, such as a `signingCertPath` that cannot be read. The server's own log
+gives the whole path.
 
 ### Credentials in a URL
 
@@ -260,7 +266,7 @@ key.
 `https://user:secret@tl.example.gov/tl.xml?token=abc` is shown as
 `https://...@tl.example.gov/tl.xml?...`, in the web app's settings, in the errors and warnings that
 name a TSA or a trusted list, and in the raw reports of a validation. The server itself uses the whole
-URL, and its own log may hold it.
+URL, but its log shows it shortened in the same way.
 
 Where an `@` further on may end a password that holds a `/`, `?` or `#`, as in
 `https://user:12/34@tl.example.gov/tl.xml`, only `https://...` is shown. That also hides a harmless URL

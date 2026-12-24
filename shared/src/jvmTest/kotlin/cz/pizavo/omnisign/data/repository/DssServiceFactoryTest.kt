@@ -36,6 +36,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -495,11 +496,17 @@ class DssServiceFactoryTest : FunSpec({
 
 	val issuerDer = generateSelfSignedCert().encoded
 	val issuerRequests = AtomicInteger()
+	val missingIssuerRequests = CopyOnWriteArrayList<String>()
 	val issuerServer = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/issuer.cer") { exchange ->
 			issuerRequests.incrementAndGet()
 			exchange.sendResponseHeaders(200, issuerDer.size.toLong())
 			exchange.responseBody.use { it.write(issuerDer) }
+		}
+		createContext("/missing/") { exchange ->
+			missingIssuerRequests += "${exchange.requestURI}"
+			exchange.sendResponseHeaders(404, -1)
+			exchange.close()
 		}
 		start()
 	}
@@ -546,6 +553,20 @@ class DssServiceFactoryTest : FunSpec({
 		everyVerifier(DssServiceFactory(credentialStore, aiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = true)))
 			.forEach { (name, verifier) ->
 				withClue(name) { verifier.aiaSource.getCertificatesByAIA(leaf) shouldHaveSize 1 }
+			}
+	}
+
+	test("every verifier asks only the first addresses of a certificate, and does so anew in each operation") {
+		val server = "http://127.0.0.1:${issuerServer.address.port}"
+		val leaf = certificateWithCaIssuers(*Array(7) { "$server/missing/$it.cer" })
+
+		everyVerifier(DssServiceFactory(credentialStore, aiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = true)))
+			.forEach { (name, verifier) ->
+				missingIssuerRequests.clear()
+				withClue(name) {
+					repeat(2) { verifier.aiaSource.getCertificatesByAIA(leaf).shouldBeEmpty() }
+					missingIssuerRequests shouldContainExactly List(5) { "/missing/$it.cer" }
+				}
 			}
 	}
 

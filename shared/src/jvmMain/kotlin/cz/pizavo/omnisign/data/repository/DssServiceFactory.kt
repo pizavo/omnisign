@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
 import cz.pizavo.omnisign.domain.model.text.shownInReport
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.model.trust.TrustedListRefreshFailure
@@ -28,11 +29,9 @@ import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
-import eu.europa.esig.dss.service.crl.OnlineCRLSource
 import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
-import eu.europa.esig.dss.service.ocsp.OnlineOCSPSource
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
@@ -81,11 +80,14 @@ private val logger = KotlinLogging.logger {}
  *
  * @property aiaFetchPolicy Whether AIA downloads may reach internal addresses. The default blocks
  *   them; the Koin bindings decide for each host.
+ * @property revocationDownloadLimits How much revocation data one operation may fetch. The default is that of
+ *   the server; the Koin bindings decide here too.
  */
 class DssServiceFactory(
 	private val credentialStore: CredentialStore,
 	private val trustedSources: TrustedSourceRegistry = TrustedSourceRegistry(),
 	private val aiaFetchPolicy: AiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = false),
+	private val revocationDownloadLimits: RevocationDownloadLimits = RevocationDownloadLimits.FOR_ANYONES_DOCUMENTS,
 ) {
 	
 	private val missingTsaPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -133,7 +135,9 @@ class DssServiceFactory(
 
 	/**
 	 * The DSS proxy settings of [proxy], the same for `http` and `https` URLs, with its
-	 * credentials when it has a username and a password.
+	 * credentials when it has a username and a password. An IPv6 address it is bypassed for stands
+	 * there with the brackets of a URL too, as DSS and [ProxyConfigSelector] compare the entries with
+	 * the host of the request's URL.
 	 */
 	private fun dssProxyConfig(proxy: HttpProxyConfig): ProxyConfig {
 		val username = proxy.username
@@ -141,7 +145,7 @@ class DssServiceFactory(
 		val properties = ProxyProperties().apply {
 			host = proxy.host
 			port = proxy.port
-			excludedHosts = proxy.bypassHosts
+			excludedHosts = proxy.bypassHosts.flatMap { if (':' in it) listOf(it, "[$it]") else listOf(it) }
 			if (username != null && password != null) {
 				user = username
 				setPassword(password.value.toCharArray())
@@ -189,26 +193,22 @@ class DssServiceFactory(
 	 * the injected [CredentialStore] when a credential key is configured on the server and belongs to it
 	 * ([TimestampServerConfig.ownCredentialKey]).
 	 *
-	 * Its data loader passes on a timestamp reply that comes with an HTTP error status (see
-	 * [TimestampReplyResponseHandler]), so that a server's refusal reaches DSS with its failure code.
-	 * It goes through the current proxy, which the verifier the same operation builds first has set
-	 * from the operation's configuration (see [configureProxy]).
+	 * Its data loader ([TimestampDataLoader]) goes through the current proxy, which the verifier the same
+	 * operation builds first has set from the operation's configuration (see [configureProxy]). The password
+	 * is kept for the scheme, the host and the port of the server's URL, so no other address gets it, not
+	 * even the same host and port over `http`.
 	 */
 	fun buildTspSource(tsConfig: TimestampServerConfig): OnlineTSPSource {
 		val password = tsConfig.runtimePassword ?: storedTsaPassword(tsConfig)
-		
-		val dataLoader = ProxyAuthDataLoader(
-			ProxyAuthDataLoader.TIMESTAMP_QUERY,
-			loginGuard = trustedSources.proxyLoginGuard,
-		).apply {
+
+		val dataLoader = TimestampDataLoader(trustedSources.proxyLoginGuard).apply {
 			applyTimeout(this, tsConfig.timeout)
 			applyProxy(this, currentProxy)
-			httpClientResponseHandler = TimestampReplyResponseHandler()
 			if (tsConfig.username != null && password != null) {
-				val uri = java.net.URI.create(tsConfig.url)
-				val port = if (uri.port != -1) uri.port else if (uri.scheme == "https") HTTPS_PORT else HTTP_PORT
+				val uri = hidingTimestampUrl(tsConfig.url) { java.net.URI.create(tsConfig.url) }
+				val defaultPort = if (uri.scheme.equals("https", ignoreCase = true)) HTTPS_PORT else HTTP_PORT
 				addAuthentication(
-					HostConnection(uri.host, port),
+					HostConnection(uri.scheme, uri.host, if (uri.port != -1) uri.port else defaultPort, null, null),
 					UserCredentials(tsConfig.username, password.value.toCharArray())
 				)
 			}
@@ -221,16 +221,17 @@ class DssServiceFactory(
 	 * Look up the stored password of [tsConfig] under its own key, warning once for each key that has
 	 * none, and once for each server whose configuration names the key of another
 	 * ([TimestampServerConfig.ownCredentialKey]), which is never looked up. The request then goes out
-	 * without credentials, and the TSA's refusal would come unexplained.
+	 * without credentials, and the TSA's refusal would come unexplained. The warnings show the server's URL,
+	 * which the key holds too, without the credentials it may hold ([shownUrl], [shownCredentialKey]).
 	 */
 	private fun storedTsaPassword(tsConfig: TimestampServerConfig): Sensitive<String>? {
 		if (tsConfig.username == null || tsConfig.credentialKey == null) return null
 		val key = tsConfig.ownCredentialKey()
 		if (key == null) {
 			if (foreignTsaPasswordKeys.add(tsConfig.credentialKey to tsConfig.url)) logger.warn {
-				"The stored password the configuration names for the timestamp server ${tsConfig.url} belongs " +
-						"to another server, so it is not used and the request is sent without a login. Enter the " +
-						"password of '${tsConfig.username}' for this server again."
+				"The stored password the configuration names for the timestamp server ${shownUrl(tsConfig.url)} " +
+						"belongs to another server, so it is not used and the request is sent without a login. Enter " +
+						"the password of '${shownInReport(tsConfig.username)}' for this server again."
 			}
 			return null
 		}
@@ -239,8 +240,8 @@ class DssServiceFactory(
 			val noKeyring = if (credentialStore.isPersistent) "" else
 				" No keyring service was found, so a password saved in an earlier session cannot be read."
 			logger.warn {
-				"No timestamp server password is saved for '$key' in the credential store, so the " +
-						"request is sent without one.$noKeyring"
+				"No timestamp server password is saved for '${shownInReport(shownCredentialKey(key))}' in the " +
+						"credential store, so the request is sent without one.$noKeyring"
 			}
 		}
 		return password
@@ -392,18 +393,9 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
-		val ocspLoader = RevocationDataLoader(
-			config.ocsp.timeout,
-			ProxyAuthDataLoader.OCSP_REQUEST,
-			trustedSources.proxyLoginGuard,
-		)
-		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
-
+		val downloads = wireRevocationSources(cv, config, proxy)
 		val alert = alertFactory()
 		cv.apply {
-			ocspSource = OnlineOCSPSource().apply { setDataLoader(ocspLoader) }
-			crlSource = OnlineCRLSource().apply { setDataLoader(crlLoader) }
 			isCheckRevocationForUntrustedChains = false
 			alertOnMissingRevocationData = alert.takeIf { reportMissingRevocationData }
 			alertOnUncoveredPOE = alert
@@ -412,7 +404,7 @@ class DssServiceFactory(
 			alertOnRevokedCertificate = alert
 		}
 
-		return CertificateVerifierResult(cv, tlWarnings)
+		return CertificateVerifierResult(cv, tlWarnings, downloads)
 	}
 	
 	/**
@@ -472,23 +464,41 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
-		val ocspLoader = RevocationDataLoader(
-			config.ocsp.timeout,
-			ProxyAuthDataLoader.OCSP_REQUEST,
-			trustedSources.proxyLoginGuard,
-		)
-		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
-
+		val downloads = wireRevocationSources(cv, config, proxy)
 		val alert = alertFactory()
 		cv.apply {
-			ocspSource = OnlineOCSPSource().apply { setDataLoader(ocspLoader) }
-			crlSource = OnlineCRLSource().apply { setDataLoader(crlLoader) }
 			alertOnUncoveredPOE = alert
 			alertOnNoRevocationAfterBestSignatureTime = alert
 		}
 
-		return CertificateVerifierResult(cv, tlWarnings)
+		return CertificateVerifierResult(cv, tlWarnings, downloads)
+	}
+
+	/**
+	 * Give [cv] the sources that fetch revocation data online, through [proxy] and with the timeouts of
+	 * [config]. They ask the addresses a certificate names only when it was issued by a certificate authority
+	 * that is proven to be one, which the [ProvenAuthorities] of [cv] decides from its trust anchors, and the
+	 * addresses of the trusted lists for any certificate.
+	 *
+	 * @return What the two sources fetch, within [revocationDownloadLimits].
+	 */
+	private fun wireRevocationSources(
+		cv: CommonCertificateVerifier,
+		config: ResolvedConfig,
+		proxy: ProxyConfig?,
+	): RevocationDownloadBudget {
+		val downloads = RevocationDownloadBudget(revocationDownloadLimits)
+		val loginGuard = trustedSources.proxyLoginGuard
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = loginGuard, budget = downloads)
+		val ocspLoader =
+			RevocationDataLoader(config.ocsp.timeout, ProxyAuthDataLoader.OCSP_REQUEST, loginGuard, downloads)
+		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
+
+		val authorities = ProvenAuthorities { cv.trustedCertSources.isTrusted(it) }
+		cv.trustAnchorVerifier = authorities
+		cv.ocspSource = AuthorityCheckedOcspSource(ocspLoader, authorities)
+		cv.crlSource = AuthorityCheckedCrlSource(crlLoader, authorities)
+		return downloads
 	}
 
 	/**
@@ -528,9 +538,9 @@ class DssServiceFactory(
 	 * because a trust anchor needs none — and reports B-T for a conformant B-LT document. See
 	 * [readPadesLevel] for the full account.
 	 *
-	 * No [OnlineCRLSource] or [OnlineOCSPSource] is wired, so the inspection never fetches revocation
-	 * data: it must describe the document as it stands, and fetching fresh revocation data would be
-	 * both a side effect the caller did not ask for and a way to report a level the bytes do not carry.
+	 * No CRL or OCSP source is wired, so the inspection never fetches revocation data: it must describe
+	 * the document as it stands, and fetching fresh revocation data would be both a side effect the
+	 * caller did not ask for and a way to report a level the bytes do not carry.
 	 *
 	 * The verifier is not strictly offline, though. Like every verifier built here it carries the AIA
 	 * source from [buildAiaSource]: when DSS cannot find a certificate's issuer in the document or
@@ -597,9 +607,10 @@ class DssServiceFactory(
 	}
 	
 	/**
-	 * Build the AIA source every verifier here carries: DSS's [DefaultAIASource], accepting only
+	 * Build the AIA source every verifier here carries: a [BoundedAiaSource], accepting only
 	 * `http` and `https` URLs, over an [AiaDataLoader] that downloads within [timeoutMillis] and a
 	 * size cap, and reaches internal addresses only when [aiaFetchPolicy] allows it, through [proxy].
+	 * Both serve this one verifier, so the [AiaDownloadBudget] of the loader is that of one operation.
 	 *
 	 * It replaces the source the no-argument [CommonCertificateVerifier] constructor installs, which
 	 * also follows `file`, `ftp` and `ldap` URLs and waits on a server without any time limit. The
@@ -608,7 +619,7 @@ class DssServiceFactory(
 	 * `http` and `https` skips the other URLs quietly; [AiaDataLoader] refuses them as well.
 	 */
 	private fun buildAiaSource(timeoutMillis: Int, proxy: ProxyConfig?): DefaultAIASource =
-		DefaultAIASource(
+		BoundedAiaSource(
 			AiaDataLoader(
 				timeoutMillis,
 				aiaFetchPolicy.allowPrivateAddresses,

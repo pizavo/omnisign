@@ -64,14 +64,22 @@ class ProxyLoginRefusalTest : FunSpec({
 		}
 	}
 
-	/** A loader that logs in as alice with [password] to the proxy at [host] and [port] and shares [guard]. */
+	/**
+	 * A loader that logs in as alice with [password] to the proxy at [host] and [port] and shares [guard]. As
+	 * those of revocation data do, it follows a redirect from `https` to `http`.
+	 */
 	fun loader(
 		host: String,
 		port: Int,
 		guard: ProxyLoginGuard,
 		password: String = PASSWORD,
 		kerberos: ProxyKerberos = noKerberos,
-	) = ProxyAuthDataLoader(kerberos = kerberos, proxySelector = { ProxySelector.of(null) }, loginGuard = guard).apply {
+	) = ProxyAuthDataLoader(
+		kerberos = kerberos,
+		proxySelector = { ProxySelector.of(null) },
+		loginGuard = guard,
+		followsToHttp = true,
+	).apply {
 		DssServiceFactory.applyTimeout(this, TIMEOUT_MS)
 		setTrustStrategy(TrustAllStrategy.INSTANCE)
 		setHostnameVerifier(NoopHostnameVerifier.INSTANCE)
@@ -308,8 +316,14 @@ class ProxyLoginRefusalTest : FunSpec({
 					},
 				).use { proxy ->
 					login = ProxyLogin(proxy.host, proxy.port, "alice", Sensitive(PASSWORD))
+					val loader = loader(proxy.host, proxy.port, guard)
 
-					shouldBeRefused { loader(proxy.host, proxy.port, guard).get(url) }
+					if (url == URL) {
+						shouldBeRefused { loader.get(url) }
+					} else {
+						shouldThrow<DSSExternalResourceException> { loader.get(url) }
+							.message shouldContain "The proxy ${proxy.host}:${proxy.port} gave no valid answer"
+					}
 
 					proxy.schemesUsed shouldContainExactly listOf(offer.substringBefore(' '))
 				}
@@ -369,7 +383,7 @@ class ProxyLoginRefusalTest : FunSpec({
 			proxy.schemesUsed.size shouldBe 1
 
 			others.get(URL) shouldBe BODY
-			issuers.get("http://ca.example/ca.cer") shouldBe BODY
+			issuerLoader(proxy.host, proxy.port, guard).get("http://ca.example/ca.cer") shouldBe BODY
 			proxy.schemesUsed.size shouldBe 3
 		}
 	}

@@ -226,6 +226,19 @@ option in a command's `toString()`.
 
 An empty password is a password: `null`, not `Sensitive("")`, says that there is none.
 
+A URL of the configuration may hold a password or an access key too, but is no secret as a whole. A log
+line, a warning or an error shows it through `shownUrl`, which leaves out its user information and
+everything from the `?` or `#` on, and a credential key, which holds a URL, through
+`shownCredentialKey`. A text that asks the user to correct an entry names its profile or list as well,
+since two URLs can look the same once shortened. The address of a CRL, an OCSP responder or an issuer's
+certificate comes from a certificate, which is public, and is shown whole.
+
+A parser quotes the file it stops at, and a password in it need not look like a URL there: XML takes
+`&pA55` in one for an entity, and YAML ends a text in braces at a comma. So the words of a parser are
+never shown or logged. `decodeDocument` reads the JSON files OmniSign keeps, except the two of
+preferences, which hold no URL, and its exception names the place and the setting in words of its own.
+`parsingFailureDetails` and `bindingFailureDetails` do the same for a document being imported.
+
 :::note[It is a data class, not a value class]
 Despite holding a single property, `Sensitive<T>` is a plain `data class`. Two reasons, both recorded
 in its KDoc: as a generic type argument it erases to the boxed form on the JVM anyway, so `@JvmInline`

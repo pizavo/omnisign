@@ -31,6 +31,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
@@ -3862,6 +3863,31 @@ class RenewBatchUseCaseTest : FunSpec({
         result.jobs.single().files.last().message.shouldNotBeNull() shouldContain "did not return a valid timestamp"
     }
 
+    test("a timestamp server that is too busy trips the breaker, and the reason says so") {
+        val dir = subDir("tsa-busy")
+        listOf("a", "b", "c", "d", "e").forEach { name ->
+            val file = File(dir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, "https://tsa.example.com"),
+            kind = TimestampFailureKind.BUSY,
+        ).left()
+
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+        val result = uc()
+
+        result.shouldNotBeNull()
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 5
+        val reason = result.jobs.single().files.last().message.shouldNotBeNull()
+        reason shouldContain "was too busy to make a timestamp"
+        reason shouldContain "the next run will try again"
+    }
+
     test("the breaker's reason distinguishes an unreachable server from a misconfigured one") {
         val dir = subDir("tsa-kind-message")
         listOf("a", "b", "c", "d").forEach { name ->
@@ -3929,6 +3955,47 @@ class RenewBatchUseCaseTest : FunSpec({
             "the timestamp server https://tsa.example.com refused the hash algorithm SHA512 on the last 3 " +
             "attempts, so this run stopped calling it; the original was left unchanged, and the next run " +
             "will be refused the same way until the timestamp server is set to a hash algorithm it accepts"
+    }
+
+    test("neither a file's message nor the job's log holds the credentials in the timestamp server's URL") {
+        val dir = subDir("tsa-credentials")
+        val log = File(dir, "job.log")
+        listOf("a", "b", "c", "d").forEach { name ->
+            val file = File(dir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.Literal("Timestamp server could not be reached."),
+            kind = TimestampFailureKind.UNREACHABLE,
+        ).left()
+        val server = TimestampServerConfig(url = "https://user:secret@host/path?key=token#x")
+        val config = baseConfig.copy(global = baseGlobal.copy(timestampServer = server))
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+
+        val stopped = useCaseWith(config.copy(renewalJobs = mapOf("j" to job)))()
+            .shouldNotBeNull().jobs.single().files.last().message.shouldNotBeNull()
+
+        val due = Clock.System.now() + 20.days
+        coEvery { archivingRepository.needsArchivalRenewal(any(), any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING, due).right()
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+            outputBytes = "RENEWED".toByteArray(),
+            outputName = "a.pdf",
+            newSignatureLevel = SignatureLevel.PADES_BASELINE_LTA.name,
+            achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+        ).right()
+        val bornDue = useCaseWith(config.copy(renewalJobs = mapOf("j" to job)))()
+            .shouldNotBeNull().jobs.single().files.first().message.shouldNotBeNull()
+
+        stopped shouldContain
+            "the timestamp server https://...@host/path?... could not be reached on the last 3 attempts"
+        bornDue shouldContain "the timestamp server https://...@host/path?... signs with a certificate that expires"
+        val logged = log.readText()
+        logged shouldContain "https://...@host/path?... could not be reached"
+        logged shouldContain "https://...@host/path?... signs with"
+        listOf("secret", "token", "#x").forEach { (stopped + bornDue + logged).contains(it) shouldBe false }
     }
 
     test("a job that sets another hash algorithm for the same timestamp server is not stopped by the breaker another job tripped") {

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.data.file.canMarkFiles
 import cz.pizavo.omnisign.data.file.isMarked
 import cz.pizavo.omnisign.data.file.mark
+import cz.pizavo.omnisign.data.loggedText
 import cz.pizavo.omnisign.domain.model.result.RenewalRunError
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
@@ -13,6 +14,8 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.readText
@@ -29,6 +32,9 @@ import kotlin.time.Instant
  * timestamp and the failure counters the scheduler's whole reporting rests on. The first run's time is
  * kept in a file of its own as well, so that a run of an older version, which drops it from the record,
  * cannot restart the clock the staleness alert measures from while no run has succeeded.
+ *
+ * The log entry about a record that cannot be read quotes no part of it, since the messages an earlier
+ * version recorded hold the whole URL of a timestamp server.
  */
 class FileRenewalRunRecordStoreTest : FunSpec({
 
@@ -142,6 +148,55 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 
 		record.outcome shouldBe RenewalRunOutcome.COMPLETED_WITH_ERRORS
 		record.errorDetails shouldBe listOf(RenewalRunError(path = "/docs/a.pdf", message = "tsa down"))
+	}
+
+	test("the log says where a record cannot be read, without quoting the messages in it, which may hold a URL") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		file.writeText(
+			"""{"errorDetails": [{"path": "a.pdf", "message": "https://user:secret@tsa.example.org/tsr?key=token is"""
+		)
+
+		val logged = loggedText(FileRenewalRunRecordStore::class) {
+			FileRenewalRunRecordStore(file).load().shouldBeNull()
+		}
+
+		logged shouldContain "Could not read the renewal run record at $file"
+		logged shouldContain "The document is not valid JSON at line 1, column 54. What stands there is not"
+		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+	}
+
+	test("the log names the setting in a record that holds something else than belongs there, but not what it holds") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val url = "https://user:secret@tsa.example.org/tsr?key=token"
+		listOf(
+			"""{"lastRunAt": "2030-01-01T00:00:00Z", "outcome": "$url"}""" to "The value of outcome is not of the kind",
+			"""{"lastRunAt": "$url", "outcome": "SUCCESS"}""" to "The value of lastRunAt is not of the kind",
+			"""{"lastRunAt": "2030-01-01T00:00:00Z"}""" to "The document has no value for outcome, which needs one.",
+		).forEach { (record, reason) ->
+			file.writeText(record)
+
+			val logged = loggedText(FileRenewalRunRecordStore::class) {
+				FileRenewalRunRecordStore(file).load().shouldBeNull()
+			}
+
+			logged shouldContain "Could not read the renewal run record at $file"
+			logged shouldContain reason
+			listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+		}
+	}
+
+	test("a file of the first run's time that holds no time is ignored, and the log does not repeat what it holds") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val firstRunFile = file.resolveSibling(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME)
+		FileRenewalRunRecordStore(file).save(failedRun(firstRunAt = null))
+		firstRunFile.writeText("https://user:secret@tsa.example.org/tsr?key=token")
+
+		val logged = loggedText(FileRenewalRunRecordStore::class) {
+			FileRenewalRunRecordStore(file).load().shouldNotBeNull().firstRunAt.shouldBeNull()
+		}
+
+		logged shouldContain "$firstRunFile, which should keep the time of the first renewal run, holds no time"
+		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
 	}
 
 	test("the first run's time outlives a run of an older version, which rewrites the record without it") {

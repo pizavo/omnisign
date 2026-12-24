@@ -20,6 +20,10 @@ import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import org.apache.hc.client5.http.ClientProtocolException
+import org.apache.hc.core5.http.HttpHost
+import org.apache.hc.core5.http.NoHttpResponseException
 import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import org.bouncycastle.asn1.cmp.PKIFreeText
@@ -31,6 +35,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
+import kotlin.time.Instant
 
 /**
  * Unit tests for [TspErrorDetector] verifying TSP exception detection,
@@ -182,6 +187,24 @@ class TspErrorDetectorTest : FunSpec({
 		detector.classify(refusal(0), tsa).isServerWide shouldBe true
 		detector.classify(refusal(0, 15), tsa) shouldBe TimestampFailureKind.UNSUPPORTED_ALGORITHM
 		detector.classify(refusal(15), tsa) shouldBe TimestampFailureKind.REJECTED
+	}
+
+	test("a server that has no time for the request is busy, which stops a batch, and the message says until when") {
+		/** The failure DSS reports for a busy server that wants to be asked again at [askAgainAt]. */
+		fun busy(askAgainAt: Instant?) = DSSExternalResourceException(
+			"Unable to process POST call for url [$tsa]. Reason : [IOException : Not acceptable HTTP Status]",
+			TimestampServerBusyException(IOException("Not acceptable HTTP Status"), askAgainAt),
+		)
+		val time = Instant.parse("2026-03-01T12:00:00.789Z")
+
+		listOf(null, time).forEach { askAgainAt ->
+			detector.isTimestampRequestFailure(busy(askAgainAt), tsa) shouldBe true
+			detector.classify(busy(askAgainAt), tsa) shouldBe TimestampFailureKind.BUSY
+			detector.classify(busy(askAgainAt), tsa).isServerWide shouldBe true
+		}
+		detector.userMessage(busy(null), tsa) shouldBe LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, tsa)
+		detector.userMessage(busy(time), tsa) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, tsa, "2026-03-01T12:00:00Z")
 	}
 
 	test("a failure info that sets no bit names no failure") {
@@ -459,6 +482,56 @@ class TspErrorDetectorTest : FunSpec({
 		val msg = detector.userMessage(ex, tsa).english()
 		msg shouldContain "could not be reached"
 		msg shouldContain tsa
+	}
+
+	val proxy = HttpHost("http", "proxy.example", 3128)
+	val proxyFailures = mapOf(
+		ProxyUnreachableException(proxy, ConnectException("Connection refused")) to
+				MessageKey.TIMESTAMP_PROXY_UNREACHABLE,
+		ClientProtocolException(ProxyTunnelRefusedException(proxy, HttpHost("https", "tsa.example.com", 443), 403)) to
+				MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
+			ProxyForgedAnswerException(ProxyTunnelAttempt(proxy, HttpHost("https", "tsa.example.com", 443)))
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
+			ProxyNoAnswerException(
+				ProxyTunnelAttempt(proxy, HttpHost("https", "tsa.example.com", 443)),
+				NoHttpResponseException("tsa.example.com:443 failed to respond"),
+				timedOut = false,
+			)
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
+			ProxyLoginRefusedException(ProxyLogin("proxy.example", 3128, "alice", Sensitive("secret")))
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+	)
+
+	test("a proxy that kept the request from the TSA is named as the cause, and the TSA counts as unreachable") {
+		proxyFailures.forEach { (failure, key) ->
+			withClue(failure) {
+				val ex = RuntimeException(
+					"Unable to process POST call for url [$tsa]. Reason : [${failure.message}]", failure,
+				)
+
+				detector.isServerUnreachable(ex, tsa) shouldBe true
+				detector.classify(ex, tsa) shouldBe TimestampFailureKind.UNREACHABLE
+				detector.userMessage(ex, tsa) shouldBe LocalizableText.of(key, tsa)
+				detector.userMessage(ex, tsa).english() shouldNotContain "proxy.example"
+			}
+		}
+	}
+
+	test("a proxy that kept a CRL's request from its server is not blamed on the TSA") {
+		proxyFailures.keys.forEach { failure ->
+			withClue(failure) {
+				val ex = RuntimeException(
+					"Unable to process GET call for url [$tsa/ca.crl]. Reason : [${failure.message}]", failure,
+				)
+
+				detector.isServerUnreachable(ex, tsa) shouldBe false
+				detector.isTimestampRequestFailure(ex, tsa) shouldBe false
+				detector.classify(ex, tsa).isServerWide shouldBe false
+			}
+		}
 	}
 
 	val unauthorized = "Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)"

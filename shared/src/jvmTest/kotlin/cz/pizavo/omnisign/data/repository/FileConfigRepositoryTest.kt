@@ -13,13 +13,17 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -278,6 +282,43 @@ class FileConfigRepositoryTest : FunSpec({
 		error.text shouldBe unreadable(path)
 		error.details shouldBe error.cause.shouldBeInstanceOf<SerializationException>().message
 		path.readText() shouldBe text
+	}
+
+	test("the error for a config file that does not decode says where, in words that quote nothing of the file") {
+		val url = "https://user:secret@host/path?key=token#x"
+		mapOf(
+			"""{"global": {"timestampServer": {"url": "$url", "timeout": "soon"}}}""" to
+				"The value of global.timestampServer.timeout at line 1, column ",
+			"""{"global": {"timestampServer": "$url"}}""" to
+				"The value of global.timestampServer at line 1, column ",
+			"""{"global": {"timestampServer": {"url": "$url"""" to
+				"The document is not valid JSON at line 1, column ",
+		).entries.forEachIndexed { index, (text, reason) ->
+			withClue(text) {
+				val error = repoAtPath(fileWith("quoted-$index", text)).loadConfig().shouldBeLeft()
+
+				error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+				error.details.shouldNotBeNull() shouldContain reason
+				val shown = error.details + error.cause?.stackTraceToString()
+				listOf("secret", "key=", "user:", "#x", "soon").forEach { shown shouldNotContain it }
+			}
+		}
+	}
+
+	test("a URL where a setting takes a name is hidden in the errors of a load and a save, which name the setting") {
+		val url = "https://user:secret@host/path?key=token#x"
+		val repository = repoAtPath(fileWith("url-for-a-name", """{"global": {"defaultHashAlgorithm": "$url"}}"""))
+
+		listOf(
+			repository.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>(),
+			repository.saveConfig(AppConfig(global = GlobalConfig())).shouldBeLeft()
+				.shouldBeInstanceOf<ConfigurationError.SaveFailed>(),
+		).forEach { error ->
+			error.details.shouldNotBeNull() shouldContain "The value of global.defaultHashAlgorithm is not of the kind"
+			val cause = error.cause.shouldBeInstanceOf<SerializationException>()
+			cause.message shouldBe error.details
+			listOf("secret", "token", "user:", "#x").forEach { cause.stackTraceToString() shouldNotContain it }
+		}
 	}
 
 	test("a config file this user may not read fails to load and is not replaced, the error naming the denied access").config(

@@ -193,7 +193,9 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 					it
 				}
 			}
-		if (configOverrides.setsTimestampServer) warnIfTimestampPasswordInClear(listOf(resolvedConfig.timestampServer))
+		if (configOverrides.setsTimestampServer) {
+			resolvedConfig.timestampServer.let { warnIfTimestampPasswordInClear(it?.url, it?.username) }
+		}
 
 		val outputPath = outputFile.toAbsolutePath().toString()
 		val resolvedKeystorePassword = keystore?.let {

@@ -22,6 +22,7 @@ import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
 import io.ktor.http.HttpStatusCode
@@ -224,7 +225,10 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
             }
 
             val pkceLabel = if (provider.pkce) " — PKCE enabled" else " — PKCE disabled"
-            logger.info { "Registered OIDC provider '${provider.name}' (${provider.displayName}) — redirect: $redirectUrl$pkceLabel" }
+            logger.info {
+                "Registered OIDC provider '${provider.name}' (${provider.displayName}) — redirect: " +
+                    "${shownUrl(redirectUrl)}$pkceLabel"
+            }
         }
     }
 }

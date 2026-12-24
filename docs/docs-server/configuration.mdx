@@ -321,7 +321,8 @@ Where the server may download a missing issuer certificate from. When a certific
 neither in the document nor among the trusted certificates, the server downloads it from the URL in
 the certificate's Authority Information Access (AIA) extension. That URL comes from whoever made the
 document, so by default the server refuses to download from loopback, private-network, link-local and
-other non-public addresses. See [Security → Issuer downloads](security#aia).
+other non-public addresses. The time, number and size of the downloads for one document are limited,
+too, and no setting changes that. See [Security → Issuer downloads](security#aia).
 
 ```yaml
 aia:
@@ -347,14 +348,15 @@ outboundProxy:
     - "*.intra.example.org"    # every name in the domain, not intra.example.org itself
 ```
 
-A `bypassHosts` entry is a host name or IPv4 address, `*.` and a domain, or `*` for every host; no
-host is reached directly unless the list names it, not even `localhost`. An IPv6 address is not
-supported there, so a request to one always goes through the proxy. One proxy serves `http://` and
-`https://` URLs alike; where they need different proxies, leave this block out and use the Java
-properties of [Deployment → Outbound proxy](deployment#outbound-proxy). Startup fails on a host with
-a scheme or a port, a port outside 1 to 65535, a blank username, an entry of any other form, and a
-`password` key, whose value belongs in `OMNISIGN_PROXY_PASSWORD` (see [Secrets](#secrets)). The proxy
-cannot be set in [`signing.yml`](signing-policy), and the configuration the server exports at
+A `bypassHosts` entry is a host name or IP address, `*.` and a domain, or `*` for every host; no
+host is reached directly unless the list names it, not even `localhost`. Write an address as the URL
+has it, an IPv6 address without the brackets and in quotes: `"fd00::1"` for `http://[fd00::1]/ocsp`,
+which `"fd00:0::1"` does not match. One proxy serves `http://` and `https://` URLs alike; where they
+need different proxies, leave this block out and use the Java properties of
+[Deployment → Outbound proxy](deployment#outbound-proxy). Startup fails on a host with a scheme or a
+port, a port outside 1 to 65535, a blank username, an entry of any other form, and a `password` key,
+whose value belongs in `OMNISIGN_PROXY_PASSWORD` (see [Secrets](#secrets)). The proxy cannot be set in
+[`signing.yml`](signing-policy), and the configuration the server exports at
 `GET /api/v1/config/export` leaves it out.
 
 With a `username` and `OMNISIGN_PROXY_PASSWORD`, the proxy gets them in the first of `NTLM`, `Digest`

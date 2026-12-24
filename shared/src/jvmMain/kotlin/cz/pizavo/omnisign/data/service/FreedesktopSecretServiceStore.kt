@@ -121,7 +121,9 @@ class FreedesktopSecretServiceStore internal constructor(
                 result
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Failed to lookup credential via Secret Service for service=$service account=$account" }
+            logger.warn(e) {
+                "Failed to lookup credential via Secret Service for ${shownCredentialEntry(service, account)}"
+            }
             null
         }
     }
@@ -136,18 +138,20 @@ class FreedesktopSecretServiceStore internal constructor(
                     val prompt = result.value()
                     if (prompt.path != NO_OBJECT && completePrompt(prompt) == null) {
                         logger.warn {
-                            "Did not delete credential via Secret Service for service=$service account=$account: " +
-                                    "the deletion was not confirmed"
+                            "Did not delete credential via Secret Service for " +
+                                    "${shownCredentialEntry(service, account)}: the deletion was not confirmed"
                         }
                     }
                 }
 
                 is DBusResult.Failure -> logger.warn(result.error()) {
-                    "Failed to delete credential via Secret Service for service=$service account=$account"
+                    "Failed to delete credential via Secret Service for ${shownCredentialEntry(service, account)}"
                 }
             }
         } catch (e: Exception) {
-            logger.warn(e) { "Failed to delete credential via Secret Service for service=$service account=$account" }
+            logger.warn(e) {
+                "Failed to delete credential via Secret Service for ${shownCredentialEntry(service, account)}"
+            }
         }
     }
 
@@ -185,8 +189,8 @@ class FreedesktopSecretServiceStore internal constructor(
         val locked = client.isItemLocked(itemPath).valueOrNull() == true
         if (locked && !unlock(itemPath) { client.isItemLocked(itemPath) }) {
             logger.warn {
-                "Did not $operation credential via Secret Service for service=$service account=$account: " +
-                        "its item stayed locked"
+                "Did not $operation credential via Secret Service for " +
+                        "${shownCredentialEntry(service, account)}: its item stayed locked"
             }
             return null
         }

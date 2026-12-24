@@ -177,7 +177,10 @@ carries it, as `signatureId` and `timestampId`.
 Lines starting with `⚠` right below the report's header say what limits the report as a whole. When
 the [trust store](../configuration/trust) could not be read, one says so: the validation went on
 without the certificates the store holds, so a signature or timestamp that relies on one of them is
-not trusted. Repair the store, and validate the document again. A warning that concerns no signature
+not trusted. Repair the store, and validate the document again. Another says that the document needs
+more revocation data than OmniSign fetches for one document, which is 2000 requests, 256 MiB or 15
+minutes of waiting. No ordinary document comes near that. Certificates whose revocation data was left
+out could not be checked for revocation. A warning that concerns no signature
 or timestamp of the document, such as one about revocation data missing for a certificate outside
 their chains, is printed there too.
 

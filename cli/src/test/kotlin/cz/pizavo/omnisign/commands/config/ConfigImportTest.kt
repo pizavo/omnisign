@@ -176,12 +176,12 @@ class ConfigImportTest : FunSpec({
 
 		result.statusCode shouldBe 0
 		result.stderr.lines().filter { "clear text" in it } shouldBe listOf(
-			"⚠️ The timestamp server http://tsa.example.com is reached over plain http, so the password of " +
-				"'alice' goes over the network in clear text with every request. Use an https URL if the server " +
-				"offers one.",
-			"⚠️ The timestamp server http://tsa.example.com is reached over plain http, so the password of " +
-				"'bob' goes over the network in clear text with every request. Use an https URL if the server " +
-				"offers one.",
+			"⚠️ The timestamp server http://tsa.example.com (set in the global configuration, profile 'same') is " +
+				"reached over plain http, so the password of 'alice' goes over the network in clear text with " +
+				"every request. Use an https URL if the server offers one.",
+			"⚠️ The timestamp server http://tsa.example.com (set in profile 'other') is reached over plain http, " +
+				"so the password of 'bob' goes over the network in clear text with every request. Use an https " +
+				"URL if the server offers one.",
 		)
 	}
 

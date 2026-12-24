@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.domain.model.config.ConfigLayer
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigDocumentKind
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
 import cz.pizavo.omnisign.domain.model.text.shownInMessage
 
 /**
@@ -134,12 +135,13 @@ sealed interface ConfigurationError : OperationError, LocalizableError {
 		/**
 		 * A password was to be stored under [account], which holds a NUL character, so no keychain was asked
 		 * to. The account is made of a username and an address, which a file may have given, so the details
-		 * show it as [shownInMessage] writes it.
+		 * show it as [shownInMessage] writes it, without the credentials the address may hold
+		 * ([shownCredentialKey]).
 		 */
 		fun passwordNameInvalid(account: String): SaveFailed =
 			SaveFailed(
 				LocalizableText.of(MessageKey.CONFIG_PASSWORD_NAME_INVALID),
-				"The password would be stored under '${shownInMessage(account)}'",
+				"The password would be stored under '${shownInMessage(shownCredentialKey(account))}'",
 			)
 
 		/** The trust store lacks the bytes for certificate [fingerprint] referenced by the archive. */

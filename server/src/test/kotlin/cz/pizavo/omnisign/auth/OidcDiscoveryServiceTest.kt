@@ -11,8 +11,10 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -31,6 +33,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
+import java.io.IOException
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -64,8 +67,8 @@ class OidcDiscoveryServiceTest : FunSpec({
         }
     """.trimIndent()
 
-    /** Run [block] and return the warnings the auth package logged meanwhile. */
-    fun warningsLoggedBy(block: () -> Unit): List<String> {
+    /** Run [block] and return the events the auth package logged meanwhile. */
+    fun eventsLoggedBy(block: () -> Unit): List<ILoggingEvent> {
         val appender = ListAppender<ILoggingEvent>().apply { start() }
         val auth = LoggerFactory.getLogger("cz.pizavo.omnisign.auth") as Logger
         auth.addAppender(appender)
@@ -74,8 +77,12 @@ class OidcDiscoveryServiceTest : FunSpec({
         } finally {
             auth.detachAppender(appender)
         }
-        return appender.list.filter { it.level == Level.WARN }.map { it.formattedMessage }
+        return appender.list.toList()
     }
+
+    /** Run [block] and return the warnings the auth package logged meanwhile. */
+    fun warningsLoggedBy(block: () -> Unit): List<String> =
+        eventsLoggedBy(block).filter { it.level == Level.WARN }.map { it.formattedMessage }
 
     /**
      * An HTTP client that answers each request with the status and body [responder] returns for the request's
@@ -333,5 +340,83 @@ class OidcDiscoveryServiceTest : FunSpec({
         shouldThrow<Exception> {
             runBlocking { service.discover(provider) }
         }
+    }
+
+    /**
+     * A service whose IdP answers the requests [failing] counts, from one, with [failure], which gets the whole
+     * URL of the request as the HTTP client's own exceptions do, and every other with the document.
+     */
+    fun serviceFailing(clock: FixedClock, failing: Set<Int>, failure: (String) -> Exception): OidcDiscoveryService {
+        var callCount = 0
+        val engine = MockEngine { request ->
+            callCount += 1
+            if (callCount in failing) throw failure(request.url.toString())
+            respond(
+                content = ByteReadChannel(discoveryJson),
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
+            )
+        }
+        return OidcDiscoveryService(
+            HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } },
+            clock,
+        )
+    }
+
+    val secrets = listOf("secret", "token", "user:", "#x")
+
+    test("neither the log nor a failure shows the credentials in the document's URL") {
+        val withCredentials = provider.copy(discoveryUrl = "https://user:secret@host/path?key=token#x")
+        val timeout = { url: String -> IOException("Request timeout has expired [url=$url, request_timeout=10000 ms]") }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val service = serviceFailing(clock, setOf(1, 3), timeout)
+
+        val events = eventsLoggedBy {
+            val failure = shouldThrow<OidcDiscoveryFetchException> {
+                runBlocking { service.discover(withCredentials) }
+            }
+            failure.message shouldBe
+                "The OIDC discovery document could not be fetched from https://...@host/path?...: IOException"
+            secrets.forEach { failure.stackTraceToString() shouldNotContain it }
+
+            runBlocking { service.discover(withCredentials) }
+            clock.advance(25.hours)
+            runBlocking { service.discover(withCredentials) }
+        }
+
+        events.map { it.formattedMessage }.take(2) shouldBe
+            List(2) { "Fetching OIDC discovery document for 'test-idp' from https://...@host/path?..." }
+        val refreshFailure = events.single { it.level == Level.WARN }.throwableProxy
+        refreshFailure.message shouldContain "from https://...@host/path?...: IOException"
+        refreshFailure.cause.shouldBeNull()
+        events.forEach { event -> secrets.forEach { event.formattedMessage shouldNotContain it } }
+    }
+
+    test("a failure says why, unless its reason may name the host of a URL of which only the scheme is shown") {
+        val refused = { _: String -> IOException("Connection refused: host") }
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+
+        /** The message of the failure to fetch the document at [url] when the connection is refused. */
+        fun messageFor(url: String): String? = shouldThrow<OidcDiscoveryFetchException> {
+            runBlocking { serviceFailing(clock, setOf(1), refused).discover(provider.copy(discoveryUrl = url)) }
+        }.message
+
+        messageFor("https://host/path?key=token") shouldBe "The OIDC discovery document could not be fetched from " +
+            "https://host/path?...: IOException (Connection refused: host)"
+        messageFor("https://host/secret==@idp.example/path") shouldBe
+            "The OIDC discovery document could not be fetched from https://...: IOException"
+    }
+
+    test("a URL without credentials is logged whole, and its failure is the one the HTTP client raised") {
+        val raised = IOException("Request timeout has expired [url=${provider.discoveryUrl}]")
+        val service =
+            serviceFailing(FixedClock(Instant.fromEpochSeconds(1_700_000_000)), setOf(1)) { raised }
+
+        val events = eventsLoggedBy {
+            shouldThrow<IOException> { runBlocking { service.discover(provider) } }.message shouldBe raised.message
+        }
+
+        events.single().formattedMessage shouldBe
+            "Fetching OIDC discovery document for 'test-idp' from https://idp.example/.well-known/openid-configuration"
     }
 })

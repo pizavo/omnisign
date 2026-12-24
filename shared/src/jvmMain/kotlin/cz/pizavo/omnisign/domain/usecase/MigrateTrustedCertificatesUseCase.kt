@@ -5,6 +5,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.repository.readConfigText
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -12,8 +13,10 @@ import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -104,7 +107,9 @@ class MigrateTrustedCertificatesUseCase(
 	 */
 	private fun readLegacyInlineCerts(): Map<TrustScope, List<LegacyInlineCert>> {
 		if (!configPath.exists()) return emptyMap()
-		val root = runCatching { Json.parseToJsonElement(configPath.readConfigText()) as? JsonObject }.getOrElse {
+		val root = runCatching {
+			JSON.decodeDocument(JsonElement.serializer(), configPath.readConfigText()) as? JsonObject
+		}.getOrElse {
 			logger.warn(it) { "Could not parse $configPath for legacy trusted-certificate migration; skipping" }
 			null
 		} ?: return emptyMap()
@@ -165,6 +170,13 @@ class MigrateTrustedCertificatesUseCase(
 		 * Provenance recorded in the trust-store index for certificates moved from inline config.
 		 */
 		private const val MIGRATION_SOURCE = "inline"
+
+		/**
+		 * The parser of the config file, which is read through [decodeDocument]: its errors, which the log keeps,
+		 * repeat nothing of the file, whose URLs may hold credentials.
+		 */
+		@OptIn(ExperimentalSerializationApi::class)
+		private val JSON = Json { exceptionsWithDebugInfo = false }
 
 		/** The decoder of the inline certificates, which reads their Base64 with or without its padding. */
 		private val INLINE_BASE64 = Base64.Default.withPadding(Base64.PaddingOption.PRESENT_OPTIONAL)

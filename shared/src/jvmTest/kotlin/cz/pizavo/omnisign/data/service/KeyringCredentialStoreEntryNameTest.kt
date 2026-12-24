@@ -16,6 +16,7 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -191,5 +192,30 @@ class KeyringCredentialStoreEntryNameTest : FunSpec({
 		event.formattedMessage shouldEndWith "service=omnisign-tsa account=alice\\u000d\\u000aWARN"
 		event.throwableProxy.message shouldBe "Error code 1168"
 		verify(exactly = 1) { refusing.deletePassword("omnisign-tsa", "alice\r\nWARN") }
+	}
+
+	test("the error and the log show the server's URL in a name without the credentials in it") {
+		val account = "alice@https://user:secret@host/path?key=token#x"
+		val shown = "alice@https://...@host/path?..."
+		val lacking = mockk<Keyring> {
+			every { deletePassword(any(), any()) } answers {
+				val (service, name) = args.map { it.toString() }
+				throw PasswordAccessException("No stored credentials match $service account: $name")
+			}
+		}
+		val store = storeOver(lacking)
+
+		val refused = eventsLoggedDuring { store.deletePassword("omnisign-tsa", account) }.single()
+		val plain = eventsLoggedDuring { store.deletePassword("omnisign-tsa", "alice@https://host/path") }.single()
+		val unnamed = eventsLoggedDuring { store.deletePassword("omnisign-tsa", "$account\u0000") }.single()
+		val error = store.setPassword("omnisign-tsa", "$account\u0000", "s3cret".sensitive()).shouldBeLeft()
+
+		refused.formattedMessage shouldEndWith "service=omnisign-tsa account=$shown"
+		refused.throwableProxy.message shouldBe "No stored credentials match omnisign-tsa account: $shown"
+		refused.throwableProxy.stackTraceElementProxyArray.toList().shouldNotBeEmpty()
+		plain.formattedMessage shouldEndWith "service=omnisign-tsa account=alice@https://host/path"
+		plain.throwableProxy.message shouldBe "No stored credentials match omnisign-tsa account: alice@https://host/path"
+		unnamed.formattedMessage shouldContain "account=$shown: no entry"
+		error.details shouldBe "The password would be stored under '$shown'"
 	}
 })

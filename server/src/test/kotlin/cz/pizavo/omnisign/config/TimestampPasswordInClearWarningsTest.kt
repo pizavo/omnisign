@@ -15,6 +15,8 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.server.testing.*
 import org.slf4j.LoggerFactory
 import kotlin.io.path.writeText
@@ -62,6 +64,23 @@ class TimestampPasswordInClearWarningsTest : FunSpec({
         warnings[1].startsWith("⚠️  The timestamp server of profile 'second', http://tsa.example.org/tsr,") shouldBe
             true
         warnings[1].contains("the password of 'seal'") shouldBe true
+    }
+
+    test("a warning names the entry to correct, but shows its URL without the credentials in it") {
+        val secret = plainHttp.copy(url = " http://user:secret@host/path?key=token#x")
+        val config = AppConfig(
+            global = GlobalConfig(timestampServer = secret),
+            profiles = mapOf("work" to ProfileConfig(name = "work", timestampServer = secret)),
+        )
+
+        val warnings = timestampPasswordInClearWarnings(config)
+
+        warnings shouldHaveSize 2
+        warnings[0] shouldContain "The timestamp server of the global default, http://...@host/path?..., is reached"
+        warnings[1] shouldContain "The timestamp server of profile 'work', http://...@host/path?..., is reached"
+        for (warning in warnings) {
+            listOf("secret", "token", "user:", "#x").forEach { warning shouldNotContain it }
+        }
     }
 
     test("no warning for https, for a timestamp server without a username, or for none at all") {

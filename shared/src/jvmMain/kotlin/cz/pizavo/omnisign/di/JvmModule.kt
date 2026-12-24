@@ -29,7 +29,8 @@ import org.koin.dsl.onClose
  * JVM-specific DI module for repository implementations.
  *
  * Its [AiaFetchPolicy] lets AIA downloads reach internal addresses, which suits the desktop app and
- * the CLI; the server overrides it.
+ * the CLI; the server overrides it. So it does with the [RevocationDownloadLimits], which are those for the
+ * user's own documents here.
  *
  * Its [Pkcs11SessionCache] is closed when Koin stops, which logs out every PKCS#11 token the
  * cache still holds unlocked.
@@ -130,7 +131,8 @@ val jvmRepositoryModule = module {
 	single { ProxyLoginGuard() }
 	single { TrustedSourceRegistry(get(), proxyLoginGuard = get()) }
 	single { AiaFetchPolicy(allowPrivateAddresses = true) }
-	single { DssServiceFactory(get(), get(), get()) }
+	single { RevocationDownloadLimits.FOR_OWN_DOCUMENTS }
+	single { DssServiceFactory(get(), get(), get(), get()) }
 	singleOf(::TrustedListRefreshScheduler)
 	single { DssTrustedListRefreshAdapter(get(), get()) } bind TrustedListRefreshPort::class
 	singleOf(::DssWarningSanitizer)

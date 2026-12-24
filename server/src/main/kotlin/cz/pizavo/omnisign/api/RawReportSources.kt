@@ -7,7 +7,8 @@ import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 /**
  * This report as the server answers a client with it: its raw DSS reports name each trusted list of
  * [config], the configuration the document was validated with, as the `/api/v1/config` endpoints show
- * it, without the user information and the query of its URL or the directories of its file.
+ * it, without the user information and the query of its URL or the directories of its file. Its warnings
+ * and notices name the files of those lists without their directories too ([TrustedListFileNames]).
  *
  * DSS writes the address of every trusted list it used into its reports: as the whole text of the
  * diagnostic data's `Url` element, as the whole `URL` attribute of the detailed report, and there also at
@@ -25,10 +26,13 @@ internal fun ValidationReport.withShownTrustedListSources(config: ResolvedConfig
 			Regex("(?<=>| : )" + Regex.escape(source.escapedInElement()) + "(?=<)") to shownSource.escapedInElement(),
 		)
 	}
+	val fileNames = TrustedListFileNames(config)
 	return copy(
+		tlWarnings = tlWarnings.map(fileNames::shownIn),
 		rawReports = rawReports.mapValues { (_, xml) ->
 			replacements.fold(xml) { text, (source, shownSource) -> text.replace(source) { shownSource } }
 		},
+		notices = notices.map(fileNames::shownIn),
 	)
 }
 

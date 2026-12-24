@@ -37,6 +37,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.result.renewedTag
+import cz.pizavo.omnisign.domain.model.text.shownUrl
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
@@ -169,19 +170,20 @@ private val logger = KotlinLogging.logger {}
  * first parse the archive and collect revocation data, then wait out the connection timeout, before
  * failing.
  *
- * Only failures that would repeat count — the server was unreachable, answered with something that
- * is not a timestamp token, or refused the hash algorithm it is set to with `badAlg`. Any other RFC
- * 3161 rejection concerns one request and never trips the breaker, and any extension that obtained a
- * timestamp resets the count. Refreshing the revocation data of a B-LT document obtains none, as the
- * document already holds its timestamp, so it neither counts nor resets, while sealing the refreshed
- * document in the same run ([sealAfterRefresh]) counts like any other call to the server; otherwise a
- * refresh between failures would keep the breaker from tripping during an outage. Once the breaker has
- * tripped, a refresh still goes ahead, since it needs no timestamp server and the revocation data it
- * embeds may not be obtainable later, and only its seal is left to the next run, as for a seal that
- * fails. The count is kept per server and hash algorithm, as a server that refuses one algorithm may
- * accept the one another job sends it. Skipped documents are recorded as errors rather than skips,
- * because a run of skips would report success, reset the last-success timestamp, and hold off the
- * staleness alert over documents nothing renewed.
+ * Only failures that would repeat count — the server was unreachable, was too busy for the request,
+ * answered with something that is not a timestamp token, or refused the hash algorithm it is set to
+ * with `badAlg`. Any other RFC 3161 rejection concerns one request and never trips the breaker, and
+ * any extension that obtained a timestamp resets the count. Refreshing the revocation data of a
+ * B-LT document obtains none, as the document already holds its timestamp, so it neither counts nor
+ * resets, while sealing the refreshed document in the same run ([sealAfterRefresh]) counts like any
+ * other call to the server; otherwise a refresh between failures would keep the breaker from
+ * tripping during an outage. Once the breaker has tripped, a refresh still goes ahead, since it
+ * needs no timestamp server and the revocation data it embeds may not be obtainable later, and only
+ * its seal is left to the next run, as for a seal that fails. The count is kept per server and hash
+ * algorithm, as a server that refuses one algorithm may accept the one another job sends it.
+ * Skipped documents are recorded as errors rather than skips, because a run of skips would report
+ * success, reset the last-success timestamp, and hold off the staleness alert over documents
+ * nothing renewed.
  *
  * The same goes for documents a job cannot reach at all. A glob whose folder does not exist or cannot
  * be read, a search of that folder that stops early, and a listed file that is no longer there are
@@ -848,7 +850,7 @@ class RenewBatchUseCase(
                         if (targetLevel == SignatureLevel.PADES_BASELINE_LTA && givenUp != null) {
                             totalErrors++
                             jobErrors++
-                            val reason = "the timestamp server $tsaUrl " +
+                            val reason = "${timestampServer(tsaUrl)} " +
                                 "${tsaFailureDescription(tsaFailureKinds[givenUp], givenUp.second)} on the last " +
                                 "$TSA_FAILURE_LIMIT attempts, so this run stopped calling it; " +
                                 tsaBreakerOutlook(tsaFailureKinds[givenUp])
@@ -1204,9 +1206,9 @@ class RenewBatchUseCase(
 
     /**
      * How to describe a TSA the breaker has given up on. An unreachable server is an outage to wait
-     * out; one that answers without producing a timestamp is usually a URL pointing somewhere that
-     * does not speak RFC 3161, and one that refuses the hash algorithm needs another one set for it,
-     * both configuration changes instead.
+     * out, and so is one that is too busy; one that answers without producing a timestamp is
+     * usually a URL pointing somewhere that does not speak RFC 3161, and one that refuses the hash
+     * algorithm needs another one set for it, both configuration changes instead.
      *
      * @param kind The kind of the most recent failure, or `null` if none was recorded.
      * @param hashAlgorithm The hash algorithm the requests digested with.
@@ -1214,6 +1216,7 @@ class RenewBatchUseCase(
     private fun tsaFailureDescription(kind: TimestampFailureKind?, hashAlgorithm: HashAlgorithm): String =
         when (kind) {
             TimestampFailureKind.UNREACHABLE -> "could not be reached"
+            TimestampFailureKind.BUSY -> "was too busy to make a timestamp"
             TimestampFailureKind.MALFORMED_RESPONSE -> "did not return a valid timestamp"
             TimestampFailureKind.UNSUPPORTED_ALGORITHM -> "refused the hash algorithm ${hashAlgorithm.name}"
             else -> "failed"
@@ -1962,9 +1965,12 @@ class RenewBatchUseCase(
                 "$bufferDays-day renewal buffer"
         }
 
-    /** How a message names the timestamp server at [tsaUrl], which is unknown when `null`. */
+    /**
+     * How a message names the timestamp server at [tsaUrl], which is unknown when `null`. The messages reach the
+     * job's log and the run's record, so the URL is written as [shownUrl] shows it, without its credentials.
+     */
     private fun timestampServer(tsaUrl: String?): String =
-        tsaUrl?.let { "the timestamp server $it" } ?: "the timestamp server"
+        tsaUrl?.let { "the timestamp server ${shownUrl(it)}" } ?: "the timestamp server"
 
     /**
      * Seal a document that has just been refreshed, in the same run.

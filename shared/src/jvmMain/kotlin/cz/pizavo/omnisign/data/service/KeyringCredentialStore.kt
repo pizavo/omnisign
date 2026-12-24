@@ -7,6 +7,7 @@ import com.github.javakeyring.Keyring
 import com.github.javakeyring.PasswordAccessException
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
 import cz.pizavo.omnisign.domain.model.text.shownInMessage
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.value.sensitive
@@ -134,20 +135,33 @@ class KeyringCredentialStore : CredentialStore {
     override fun deletePassword(service: String, account: String) {
         when {
             !namesEntry(service, account) -> logger.warn {
-                "Did not delete credential for service=${shownInMessage(service)} " +
-                        "account=${shownInMessage(account)}: no entry has a name with a NUL character"
+                "Did not delete credential for ${shownCredentialEntry(service, account)}: " +
+                        "no entry has a name with a NUL character"
             }
             keyring != null -> try {
                 keyring.deletePassword(service, account)
             } catch (e: PasswordAccessException) {
-                logger.warn(e) {
-                    "Failed to delete credential via the OS keychain for service=${shownInMessage(service)} " +
-                            "account=${shownInMessage(account)}"
+                logger.warn(e.showingAccount(account)) {
+                    "Failed to delete credential via the OS keychain for ${shownCredentialEntry(service, account)}"
                 }
             }
             secretServiceFallback != null -> secretServiceFallback.deletePassword(service, account)
             else -> memoryFallback.remove("$service/$account")
         }
+    }
+
+    /**
+     * This exception with [account] in its message written as the log line writes it, since java-keyring names
+     * the entry the keychain of macOS lacks by its whole account. An exception that does not name it, or whose
+     * account is shown as it is, is returned unchanged.
+     */
+    private fun PasswordAccessException.showingAccount(account: String): PasswordAccessException {
+        val shownAccount = shownInMessage(shownCredentialKey(account))
+        val reason = message.orEmpty()
+        if (shownAccount == account || account !in reason) return this
+        val shown = PasswordAccessException(reason.replace(account, shownAccount))
+        shown.stackTrace = stackTrace
+        return shown
     }
 
     /** Whether [service] and [account] can name an entry of a keychain: neither holds a [NAME_TERMINATOR]. */

@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
+import com.sun.net.httpserver.HttpServer
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListConfig
 import cz.pizavo.omnisign.domain.model.config.CustomTrustedListDraft
@@ -38,6 +39,8 @@ import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.inspectors.forAll
+import io.kotest.inspectors.forAtLeastOne
+import io.kotest.inspectors.forOne
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
@@ -46,6 +49,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
@@ -55,11 +59,13 @@ import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.FileInputStream
 import java.math.BigInteger
+import java.net.InetSocketAddress
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.cert.X509Certificate
 import java.util.Date
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.io.encoding.Base64
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -117,9 +123,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * configuration no longer uses, the EU LOTL among them with the lists it named, and keeps those it
  * still uses without loading them again, and shutdown stops the refresh threads even once every
  * source has been let go of. These lists are compiled by
- * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs and cached in
- * directories of the spec's own, so they reach no network either, and every registry that loads one is
- * shut down after its test.
+ * [TrustedListCompiler], signed or left unsigned by the test, read from `file:` URLs, or from a server
+ * on the loopback interface where the test checks the address asked for, and cached in directories of
+ * the spec's own, so they reach no network either, and every registry that loads one is shut down after
+ * its test.
  */
 class TrustedSourceRegistryTest : FunSpec({
 
@@ -1216,6 +1223,59 @@ class TrustedSourceRegistryTest : FunSpec({
 		events.single { it.level == Level.INFO }.formattedMessage shouldContain "https://tl.omnisign.test/tl.xml"
 		registry.hasIncompleteTrust() shouldBe false
 		registry.forceRefreshAll() shouldBe null
+	}
+
+	test("the log names a list by its name and its address, without the credentials in the address") {
+		val registry = isolatedRegistry()
+		val withCredentials =
+			CustomTrustedListConfig("shared-tl", "http://user:secret@127.0.0.1:1/path?key=token#x", null)
+		val plain = CustomTrustedListConfig("plain-tl", "http://127.0.0.1:1/path", null)
+
+		val events = eventsLoggedDuring {
+			registry.warmUp(useEuLotl = false, customTls = listOf(withCredentials, plain))
+			registry.forceRefreshAll()
+			registry.warmUp(useEuLotl = false, customTls = emptyList())
+		}
+
+		val logged = events.map { it.formattedMessage }
+		for (label in listOf("'shared-tl' (http://...@127.0.0.1:1/path?...)", "'plain-tl' (http://127.0.0.1:1/path)")) {
+			logged.forOne { it shouldContain "Hard-refreshing $label" }
+			logged.forAtLeastOne { it shouldContain "onlineRefresh of $label took" }
+			logged.forOne {
+				it shouldContain "the configuration no longer uses"
+				it shouldContain label
+			}
+		}
+		events.forAll { event ->
+			listOf("secret", "token", "user:", "#x").forEach { event.formattedMessage shouldNotContain it }
+		}
+	}
+
+	test("a list is downloaded from the whole of its address, the query included") {
+		val listed = generateSelfSignedCert()
+		val content = compiledList(listed).encodeToByteArray()
+		val asked = CopyOnWriteArrayList<String>()
+		val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+			createContext("/") { exchange ->
+				asked += "${exchange.requestURI}"
+				exchange.sendResponseHeaders(200, content.size.toLong())
+				exchange.responseBody.use { it.write(content) }
+			}
+			start()
+		}
+		val url = "http://127.0.0.1:${server.address.port}/lists/tl.xml?key=token"
+		val registry = isolatedRegistry()
+		val cv = CommonCertificateVerifier()
+
+		val warnings = try {
+			registry.composeInto(cv, customListConfig("keyed-tl", url, null)).also { registry.forceRefreshAll() }
+		} finally {
+			server.stop(0)
+		}
+
+		warnings.shouldBeEmpty()
+		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+		asked.distinct() shouldBe listOf("/lists/tl.xml?key=token")
 	}
 
 	test("a warm-up keeps a list the configuration still uses as it is, without loading it again") {

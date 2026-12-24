@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.service
 import cz.pizavo.omnisign.data.file.canMarkFiles
 import cz.pizavo.omnisign.data.file.isMarked
 import cz.pizavo.omnisign.data.file.mark
+import cz.pizavo.omnisign.data.loggedText
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -13,6 +14,8 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.nio.file.Path
@@ -31,6 +34,7 @@ import kotlin.time.TestTimeSource
  * Verifies [FileRenewalCheckCache]: what it stores is there for the next run, however many changes were written
  * at once, it writes its file no more often than every ten seconds and at the end of a run, and neither a run that
  * was killed, a damaged file nor a write that fails leaves anything worse than a document to be checked again.
+ * The log entry about a damaged file names none of the documents it lists.
  *
  * A new instance on the same file stands for the next run. Time is a [TestTimeSource] that the tests move.
  */
@@ -209,6 +213,43 @@ class FileRenewalCheckCacheTest : FunSpec({
 		cache.flush()
 
 		FileRenewalCheckCache(cacheFile).get(target) shouldBe entry(size = 3)
+	}
+
+	test("the log says where a damaged file cannot be read, without quoting the documents it lists") {
+		val cacheFile = tempdir().toPath() / "cache.json"
+		val url = "https://user:secret@tsa.example.org/tsr?key=token"
+		listOf(
+			""""lastModifiedMillis": "contract.pdf"""" to "The value of [...].lastModifiedMillis at line 1, column ",
+			""""lastModifiedMillis": 2, "earliestRenewalAt": "$url"""" to "The value of [...].earliestRenewalAt is not",
+			""""lastModifiedMillis": 2, "earliestRenewalAt": contract.pdf@$url""" to
+				"The document is not valid JSON at ",
+		).forEach { (rest, reason) ->
+			cacheFile.writeText("""{"/docs/contract.pdf": {"sizeBytes": 1, $rest}}""")
+
+			val logged = loggedText(FileRenewalCheckCache::class) {
+				FileRenewalCheckCache(cacheFile).get("/docs/contract.pdf").shouldBeNull()
+			}
+
+			logged shouldContain "Could not read the renewal check cache at $cacheFile"
+			logged shouldContain reason
+			listOf("contract.pdf", "user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+		}
+	}
+
+	test("an entry for a path this system refuses is dropped without a word in the log, and the others are kept") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
+		val stored = cacheFile.readText().removeSurrounding("{", "}")
+		val refused = "https://user:secret@tsa.example.org/\\u0000"
+		cacheFile.writeText("""{$stored, "$refused":${stored.substringAfter("\":")}}""")
+
+		val logged = loggedText(FileRenewalCheckCache::class) {
+			FileRenewalCheckCache(cacheFile).get(target) shouldBe entry()
+		}
+
+		logged shouldBe ""
 	}
 
 	test("a write that fails is tried again after ten seconds and at the end of the run, and never thrown") {

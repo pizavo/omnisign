@@ -151,16 +151,52 @@ source from `buildAiaSource`. The `CommonCertificateVerifier` constructor instal
 would follow `file`, `ftp` and `ldap` URLs too and wait on a server without any time limit, so it is
 always replaced. DSS follows a certificate's AIA URL whenever it cannot find the issuer, before it
 knows whether the chain is trusted, so the URL comes from whoever made the document. The replacement
-is a `DefaultAIASource` limited to `http` and `https`, over an `AiaDataLoader` that also refuses
-other schemes, cancels a download that outlasts the verifier's timeout (connecting, each read and the
-whole download), and aborts a body over 1 MiB without reading the rest. When the Koin-bound
+is a `BoundedAiaSource`, a `DefaultAIASource` that asks only the first 5 addresses a certificate names,
+limited to `http` and `https`, over an `AiaDataLoader` that also refuses other schemes, gives up on a
+download that outlasts the verifier's timeout, follows at most 5 redirects (HttpClient's default is 50),
+and aborts a body over 1 MiB without reading the rest.
+Each download runs on a thread of its own, which the loader stops waiting for when the time is over,
+because cancelling a request ends neither a name lookup nor the pause HttpClient makes when a server
+answers with a `Retry-After` header. When the Koin-bound
 `AiaFetchPolicy` says so, it connects only to public addresses through `PublicAddressDnsResolver`.
 Apache HttpClient asks that resolver for every connection, IP literals and redirects included.
 `jvmRepositoryModule` allows internal addresses for the desktop app and the CLI. The server's module
 overrides the binding from `aia.allowPrivateAddresses` in `server.yml`, which is off by default.
-Revocation sources are left alone: DSS fetches revocation data only for chains that end at a trust
-anchor, so those URLs come from trusted CAs. `buildTspSource()` constructs an `OnlineTSPSource`
-per configured timestamp server, wiring in that server's timeout and credentials.
+
+DSS keeps every certificate of an answer for each certificate that names its address, unless one of
+them is the issuer. The `BoundedAiaSource` therefore reads each answer once and hands out the same
+tokens every time, and treats an answer with more than 100 certificates as a failed download, so that
+the next address of the certificate is asked. It replaces `getCertificatesByAIA` for that, and logs a
+failed address through DSS's own logger in DSS's words, as `DssLogCapture` listens to no other. DSS
+notes only three things on a token: the address, the signer and whether the signature is intact. They
+are the same for every certificate that shares it.
+
+What all the downloads of one operation may take together is up to the loader's `AiaDownloadBudget`: 60
+seconds, 100 addresses and 8 MiB of answers. A redirect does not count as an address, and only the time
+spent on downloads counts, so a slow CRL or a PIN the user has yet to enter costs no issuer. The budget
+also remembers what came of each address, as DSS builds the same chains again for each step of an
+operation, and which servers did not answer, in an `UnreachableServers` like the one of the revocation
+loader below. Each verifier gets a source, a loader and a budget of its own, and each repository call
+builds one verifier, so nothing of this outlives an operation or reaches another one. A refused download
+fails like any other: DSS logs it and leaves the chain incomplete.
+
+DSS fetches revocation data for every chain that ends at a trust anchor, and only the validation
+policy checks, after the download, whether the issuers in it are authorities. So an address comes from
+an authority only when every issuer above it is one. The two sources `wireRevocationSources` gives a
+verifier, `AuthorityCheckedOcspSource` and `AuthorityCheckedCrlSource`, ask `ProvenAuthorities` first:
+each issuer up to the trust anchor has to state that it is an authority (`cA`, and `keyCertSign` where
+it has a key usage) or be an anchor itself. DSS hands a revocation source only the certificate and its
+direct issuer, which may be forged too, so `ProvenAuthorities` is also the verifier's
+`TrustAnchorVerifier`: DSS asks that one about each certificate of a chain, from the lowest up to the
+first trusted one, right before it asks for revocation data, and has checked their signatures by then.
+A certificate without such a proof gets the addresses of the trusted lists alone, and a warning in the
+log names the certificate that lacks the proof. Its own addresses are not asked under the limits of
+the AIA downloads either, since the default policy fails a chain with an issuer that is no authority
+whatever its revocation data says. An authority of one's own whose certificate doesn't state it has to
+be trusted itself.
+
+`buildTspSource()` constructs an `OnlineTSPSource` per configured timestamp server, wiring in that
+server's timeout and credentials.
 Each data loader the factory builds, and the one `TrustedSourceRegistry` downloads trusted lists
 with, gets its timeout from `DssServiceFactory.applyTimeout`, which sets all four of
 `CommonsDataLoader`'s timeouts: connecting, leasing a pooled connection, the response, and each
@@ -169,15 +205,85 @@ before each exchange, so a loader given only the connect and socket timeouts wou
 default of 60 seconds for an answer. The OCSP loader takes the OCSP timeout and the CRL loader the
 CRL timeout; the AIA loader keeps the shorter of the two and sets its timeouts itself.
 
+No loader lets a server decide how long it waits. HttpClient sends a request that was answered with
+`429` or `503` once more, after the pause the `Retry-After` header asks for, however long that is, and
+none of its timeouts covers the pause. `ProxyAuthDataLoader` sets a `ShortRetryStrategy`, which makes
+a pause of at most 5 seconds, and never one longer than the loader's timeout; when the server asks for
+more, there is no second try and the answer counts as the failure it is. A loader also follows at most
+5 redirects.
+
 The OCSP and the CRL loader are each a `RevocationDataLoader`, which keeps servers that no longer
 exist from holding up an operation. DSS asks the URLs one after another, those of the certificate and
 those of the trusted lists, and starts over for the next certificate, and a server that leaves a
 connection unanswered costs about 21 seconds each time on Windows. The loader stops connecting after
-5 seconds, however long the timeout is, and from then on skips a server that accepted no connection.
+5 seconds, however long the timeout is, and from then on skips a server that accepted no connection
+(`UnreachableServers`).
 Each operation gets new loaders, so the next one asks that server again. The loader also applies the
 timeouts to `ldap` and `ftp` URLs, for which `CommonsDataLoader` sets none. A request that takes a
 proxy connects only to the proxy, so there the limit and the skipping hold for the proxy; a server the
 proxy reports as unreachable is asked for again.
+
+Every loader requests through a `ProxyAuthDataLoader`, which adds steps to HttpClient's chain.
+HttpClient asks a proxy for the tunnel to an `https` server with a `CONNECT` and hands any answer but
+200 up as the response to the request itself, although the proxy wrote it, or anyone on the
+unencrypted way there. The steps above would follow its redirect, answer its `401` with the timestamp
+server's password, and read a timestamp reply in its body. `ProxyTunnelExec`, one step in front of the
+one that connects and one behind it, notes whether the request ever reached the tunnel, and ends it
+with a `ProxyTunnelRefusedException` when it did not. A third stands in front of `ProxyLoginExec`,
+which has to see a `407` first. An `http` request has no tunnel: the proxy answers it in the server's
+place, and nothing tells the two apart but a `407`, with which a proxy asks for its login. When none is
+configured, `ProxyLoginExec` ends the request with a `ProxyLoginRequiredException`, unless a document
+names the server, which could send a `407` of its own.
+
+A `200` opens the tunnel, but HttpCore keeps what it has read behind it when the connection turns to
+TLS, and hands that out as the server's answer. TLS begins with the client's message, so nothing may
+arrive there before it. `ProxyTunnelRequestExecutor` looks for a millisecond, and closes a connection
+on which something did, with a `ProxyForgedAnswerException`. What arrives later fails the TLS
+handshake.
+
+HttpClient also reports a proxy it cannot connect to with the exceptions it has for a server, behind
+the server's URL. `ProxyConnectExec` turns those into a `ProxyUnreachableException`, which names the
+proxy. Whatever goes wrong between the `CONNECT` and the `200` is the proxy's failure too, as nothing
+has reached the server by then: a proxy that closes the connection, sends something that is no HTTP or
+stays silent. `ProxyTunnelRequestExecutor` notes in the request's `ProxyTunnelAttempt` when the proxy
+is asked and when it has opened the tunnel, and `ProxyConnectExec` turns a failure in between into a
+`ProxyNoAnswerException`. `TspErrorDetector` recognizes both and the refusals of a proxy, so that the
+error of a timestamp blames the proxy, and counts the timestamp server as unreachable, which ends a
+renewal batch for that server.
+
+All of these but the `ProxyUnreachableException`, which is a `ConnectException`, are `HttpException`s,
+because HttpClient sends a `GET` again after most `IOException`s, and the proxy's login with it. Some
+proxies close the connection after their `407` without saying so, and a login sent on it would get no
+answer. `ProxyConnectionReuseStrategy` therefore has HttpClient answer the first `407` to a `CONNECT`
+on a new connection. The further messages of an `NTLM` login stay on the one they began on.
+
+A `ProxyAuthDataLoader` does not follow a redirect from `https` to `http` either
+(`HttpsKeepingRedirectStrategy`), because `https` alone protects a trusted list configured without a
+signing certificate, and a timestamp request may carry a password. That password is registered for the
+scheme, the host and the port of the server's URL. The OCSP, CRL and AIA loaders set `followsToHttp`:
+what they download is signed and mostly served over `http` anyway.
+
+HttpClient's own errors about a redirect in a circle, or to an address that is not valid, quote the
+address, which often repeats the query of the configured one, and with it a key its owner logs in with.
+The strategy therefore refuses such a redirect itself, with an `UnusableRedirectException` that names
+the server alone.
+
+What the two loaders of a verifier may fetch together is up to a `RevocationDownloadBudget`, with the
+`RevocationDownloadLimits` the Koin binding gives: `FOR_OWN_DOCUMENTS` for the desktop app and the
+CLI, `FOR_ANYONES_DOCUMENTS` for the server. DSS keeps an answer it accepts for the certificates of
+the same issuer, but fetches a list it rejects, or an address that fails, again for each certificate.
+The budget remembers the answers and the failures, so a rejected list costs one request, and a failing
+address two. It forgets the answers after each timestamp (`RevocationRefreshingTspSource`), as DSS
+then wants newer revocation data than it has. When a limit left something out,
+`RevocationDownloadBudget.warnings()` becomes a notice of the validation report or a warning of the
+signing or extension result.
+
+HttpClient's timeouts limit each wait for the next bytes, so a server that sends its answer a byte at a
+time never runs into one. Each request of the two loaders therefore runs on a thread of its own
+(`downloadWithin`, which `AiaDataLoader` uses as well), and the budget gives up on it when the time is
+over: it interrupts the thread and closes the connection. HttpClient also reads the body of a refusal, a
+redirect or a proxy's question for a login to its end, to use the connection again.
+`RevocationDataLoader` gets to it first and reads it within the budget, so that it counts for the size.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
@@ -282,10 +388,15 @@ BouncyCastle's own constants and names every failure whose bit is set.
 Some timestamp authorities send their refusal with an HTTP error status rather than 200, such as the
 Portuguese Cartão de Cidadão server, which answers a request it cannot digest with HTTP 400. DSS's
 `CommonsHttpClientResponseHandler` drops the body of every answer but 200, so the refusal would reach
-the user only as a status code. `DssServiceFactory.buildTspSource` therefore gives the data loader a
-`TimestampReplyResponseHandler`, which hands DSS the body of any answer labelled
+the user only as a status code. `DssServiceFactory.buildTspSource` therefore sends its requests through
+a `TimestampDataLoader`, whose `TimestampReplyResponseHandler` hands DSS the body of any answer labelled
 `application/timestamp-reply` (or the draft name `application/timestamp-response`), whatever its
 status. Any other answer fails as before, with its status in the message.
+
+That message, and those of its causes, hold the server's whole URL, and the server logs the stack trace
+of a failed operation. Where the URL holds a password or an access key, the loader therefore throws a
+`TimestampRequestException` instead, which shows the URL as `shownUrl` does, has no cause, and keeps for
+the detector whether the server was reached.
 
 `badAlg` is the one failure worth acting on rather than retrying. DSS digests the timestamp request with
 SHA-512 unless told otherwise, and `TimestampServerConfig.hashAlgorithm` tells it otherwise:
@@ -295,6 +406,12 @@ was refused and the remedy, and `classify` makes it `TimestampFailureKind.UNSUPP
 trips the renewal breaker, since every later request to that server with that algorithm would be refused
 too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list and the
 expiration dates, as the signature's is held.
+
+A server that answers with `429` or `503` has no time for the request. `TimestampReplyResponseHandler`
+turns that into a `TimestampServerBusyException`, with the time `Retry-After` names, and
+`TspErrorDetector` into a message that says so and into `TimestampFailureKind.BUSY`. That trips the
+renewal breaker as an unreachable server does: the rest of a batch would only add to the server's
+load.
 
 A timestamp failure can be non-fatal: DSS may retry and succeed, in which case it survives only as
 a logged warning that `DssLogCapture` picks up. That is why `TSP_FAILURE` exists as a warning category

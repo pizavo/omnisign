@@ -1,13 +1,16 @@
 package cz.pizavo.omnisign.data.service
 
 import cz.pizavo.omnisign.data.file.replaceStateFile
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
@@ -94,13 +97,23 @@ class FileRenewalCheckCache(
 	private fun loadEntries(): MutableMap<String, RenewalCheckCacheEntry> {
 		if (!file.exists()) return mutableMapOf()
 		return try {
-			JSON.decodeFromString(SERIALIZER, file.readText())
-				.filterKeys { Path.of(it).exists() }
+			JSON.decodeDocument(SERIALIZER, file.readText())
+				.filterKeys { leadsToFile(it) }
 				.toMutableMap()
 		} catch (e: Exception) {
 			logger.warn(e) { "Could not read the renewal check cache at $file" }
 			mutableMapOf()
 		}
+	}
+
+	/**
+	 * Whether a file exists at [path]. There is none at a text that is no path on this system, which only a damaged
+	 * or edited cache holds.
+	 */
+	private fun leadsToFile(path: String): Boolean = try {
+		Path.of(path).exists()
+	} catch (_: InvalidPathException) {
+		false
 	}
 
 	/**
@@ -128,11 +141,14 @@ class FileRenewalCheckCache(
 
 		/**
 		 * JSON format for the cache file: compact, as only OmniSign reads it, and tolerant of unknown keys. It
-		 * reads the indented file of earlier versions too.
+		 * reads the indented file of earlier versions too. The file is read through [decodeDocument], whose errors,
+		 * which the log keeps, repeat nothing of it: it lists the user's documents.
 		 */
+		@OptIn(ExperimentalSerializationApi::class)
 		private val JSON = Json {
 			ignoreUnknownKeys = true
 			encodeDefaults = true
+			exceptionsWithDebugInfo = false
 		}
 	}
 }

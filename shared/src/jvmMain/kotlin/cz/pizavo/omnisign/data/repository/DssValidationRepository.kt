@@ -207,7 +207,7 @@ class DssValidationRepository(
 			val readTrust = readStoredTrust(profileName)
 				.onLeft { logger.warn { "Validating without the trust store: ${it.message} (${it.details})" } }
 			val storedTrust = readTrust.getOrElse { StoredTrust() }
-			val (cv, tlWarnings) = dssServiceFactory.buildValidationCertificateVerifier(
+			val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildValidationCertificateVerifier(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			val validator = SignedDocumentValidator.fromDocument(document)
@@ -272,7 +272,8 @@ class DssValidationRepository(
 				},
 				tlWarnings = euLotlWarning + tlWarnings,
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
-				notices = trustStoreNotice + unattributableSummaries(summariesConcerning, reports),
+				notices = trustStoreNotice + revocationDownloads.warnings() +
+					unattributableSummaries(summariesConcerning, reports),
 			)
 		}.mapLeft { exception ->
 			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {

@@ -32,7 +32,10 @@ import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldContainKey
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -477,10 +480,11 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		destStore.list(TrustScope.Profile("p1")).shouldBeRight().shouldBeEmpty()
 	}
 
-	test("importApp refuses an archive whose manifest cannot be read, and changes nothing") {
+	test("importApp refuses an archive whose manifest cannot be read, saying where, and changes nothing") {
 		val sourceRepo = inMemoryRepo(AppConfig(profiles = mapOf("p1" to ProfileConfig(name = "p1"))))
 		val entries = unzip(archiveUseCase(sourceRepo, newStore()).exportApp(ConfigFormat.JSON).shouldBeRight())
-		val archive = zip(entries + ("trust-manifest.json" to "{".encodeToByteArray()))
+		val manifest = """{"entries": [{"scope": "profile:p1", "fingerprint": ["""
+		val archive = zip(entries + ("trust-manifest.json" to manifest.encodeToByteArray()))
 		val existing = AppConfig(global = GlobalConfig(defaultHashAlgorithm = HashAlgorithm.SHA512))
 		val destRepo = inMemoryRepo(existing)
 
@@ -488,6 +492,8 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
 			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST)
+		error.details.shouldNotBeNull() shouldContain "The document is not valid JSON at line 1, column "
+		error.details.shouldNotBeNull() shouldNotContain "profile:p1"
 		destRepo.getCurrentConfig() shouldBe existing
 	}
 
@@ -993,5 +999,44 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
 		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
 		trusted(destStore, p1) shouldBe listOf(newCa to TrustedCertificateType.TSA)
+	}
+
+	test("an archive whose trust manifest holds a setting this version does not know is refused, saying where") {
+		val export = archiveUseCase(inMemoryRepo(withP1), newStore()).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val archive = withManifest(export) { it + ("signers" to JsonArray(emptyList())) }
+		val destRepo = inMemoryRepo(AppConfig())
+
+		val error = archiveUseCase(destRepo, newStore()).importApp(archive).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST)
+		error.details shouldBe
+			"The document holds a setting at line 1, column 15 that this version of OmniSign does not know."
+		destRepo.getCurrentConfig() shouldBe AppConfig()
+	}
+
+	test("an archive whose configuration and trust manifest start with a byte order mark is read as one without it") {
+		/** [archive] with a byte order mark before each JSON file it holds. */
+		fun marked(archive: ByteArray) = zip(
+			unzip(archive).mapValues { (name, bytes) ->
+				if (name.endsWith(".json")) "\uFEFF".encodeToByteArray() + bytes else bytes
+			},
+		)
+
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val export = archiveUseCase(inMemoryRepo(withP1), sourceStore).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val destRepo = inMemoryRepo(AppConfig())
+		val destStore = newStore()
+
+		archiveUseCase(destRepo, destStore).importApp(marked(export)).shouldBeRight()
+
+		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
+		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
+
+		val newer = marked(withManifest(export) { it + ("version" to JsonPrimitive(2)) })
+		archiveUseCase(destRepo, destStore).importApp(newer).shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_NEWER_VERSION, "2")
 	}
 })

@@ -11,11 +11,13 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateRef
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigDocumentKind
+import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.config.service.HttpProxyConfig
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.text.LEFT_OUT_OF_URL
 import cz.pizavo.omnisign.domain.model.text.shownInMessage
 import cz.pizavo.omnisign.domain.port.ConfigSerializer
 import tools.jackson.databind.BeanProperty
@@ -136,20 +138,27 @@ abstract class JacksonConfigSerializer(
 	 * A YAML document that holds an alias fails as well, as [refuseYamlAliases] explains: the alias
 	 * would be bound as the name of its anchor.
 	 *
-	 * @param text The serialized configuration.
-	 * @param type The class to bind [text] to.
+	 * A byte order mark at the start is skipped in every format, as [withoutByteOrderMark] explains.
+	 *
+	 * @param serialized The serialized configuration.
+	 * @param type The class to bind [serialized] to.
 	 * @param expected The kind of configuration [type] holds.
-	 * @return The bound value; [ConfigurationError.InvalidConfiguration] when [text] holds a
-	 *   configuration of another kind, or none; or [ConfigurationError.LoadFailed] when [text] cannot
-	 *   be read or holds only null.
+	 * @return The bound value; [ConfigurationError.InvalidConfiguration] when [serialized] holds a
+	 *   configuration of another kind, or none; or [ConfigurationError.LoadFailed] when [serialized]
+	 *   cannot be read or holds only null.
 	 */
-	private fun <T : Any> deserialize(text: String, type: Class<T>, expected: ConfigDocumentKind): OperationResult<T> {
+	private fun <T : Any> deserialize(
+		serialized: String,
+		type: Class<T>,
+		expected: ConfigDocumentKind,
+	): OperationResult<T> {
+		val text = serialized.withoutByteOrderMark()
 		val document = runCatching {
 			mapper.refuseYamlAliases(text, "The document")
 			mapper.readTree(text)
-		}.getOrElse { return deserializeError(it).left() }
+		}.getOrElse { return deserializeError(parsingFailureDetails(it, format, text)).left() }
 		if (document is ObjectNode) {
-			val found = kindOf(document).getOrElse { details ->
+			val found = kindOf(document, text).getOrElse { details ->
 				return ConfigurationError.documentKindMismatch(expected, null, details).left()
 			}
 			if (found != expected) return ConfigurationError.documentKindMismatch(expected, found, null).left()
@@ -157,18 +166,15 @@ abstract class JacksonConfigSerializer(
 		return runCatching { mapper.readValue(text, type) }
 			.fold(
 				onSuccess = { value ->
-					value?.right() ?: ConfigurationError.deserializeFailed(
-						format.name,
-						details = "The document holds no configuration, only null",
-					).left()
+					value?.right() ?: deserializeError("The document holds no configuration, only null").left()
 				},
-				onFailure = { deserializeError(it).left() },
+				onFailure = { deserializeError(bindingFailureDetails(it)).left() },
 			)
 	}
 
 	/**
 	 * The kind of configuration [document] holds, or the details of an error that says why it holds
-	 * none.
+	 * none. Those name properties of it, as [listed] writes them for [text], which [document] was read from.
 	 *
 	 * A full configuration shares no top-level property with the other two kinds, so any of its own
 	 * marks one. A profile shares most of its properties with the global settings, so only those the
@@ -188,14 +194,14 @@ abstract class JacksonConfigSerializer(
 	 *
 	 * Lists are not looked into, nor what a property that is not a section holds.
 	 */
-	private fun kindOf(document: ObjectNode): Either<String, ConfigDocumentKind> {
+	private fun kindOf(document: ObjectNode, text: String): Either<String, ConfigDocumentKind> {
 		val names = namesOf(document)
 		if (names.isEmpty()) return NO_NAMED_PROPERTIES.left()
 		val kind = when {
 			names.any { it in appMarkers } -> ConfigDocumentKind.APP
 			names.any { it in profileMarkers } -> ConfigDocumentKind.PROFILE
 			names.any { it in globalMarkers } -> ConfigDocumentKind.GLOBAL
-			else -> return listed("Top-level properties: ", names).left()
+			else -> return listed("Top-level properties: ", names, text).left()
 		}
 		val type = KIND_CLASSES.getValue(kind)
 		val (known, unknown) = names.partition { it in classProperties.getValue(type) }
@@ -205,11 +211,11 @@ abstract class JacksonConfigSerializer(
 				ConfigDocumentKind.GLOBAL -> "the global settings do not have"
 				ConfigDocumentKind.PROFILE -> "a profile does not have"
 			}
-			return listed("Top-level properties $lacking: ", unknown).left()
+			return listed("Top-level properties $lacking: ", unknown, text).left()
 		}
-		foreignSection(document, type, prefix = "")?.let { return it.left() }
+		foreignSection(document, type, text, prefix = "")?.let { return it.left() }
 		if (known.all { holdsNothing(document.get(it)) }) {
-			return listed("Top-level properties that hold nothing: ", known).left()
+			return listed("Top-level properties that hold nothing: ", known, text).left()
 		}
 		return kind.right()
 	}
@@ -224,18 +230,18 @@ abstract class JacksonConfigSerializer(
 	/**
 	 * The details of an error for the first section within [node], an object [type] binds, that holds
 	 * properties but none the section has, or `null` when no section of it does so. [prefix] is the
-	 * path to [node] in the document, to name the section by.
+	 * path to [node] in the document [text], to name the section by.
 	 *
 	 * A section that holds no property is left alone, as the configuration file the app keeps writes
 	 * an override equal to the defaults as an empty object. One with properties this build does not
 	 * know reads while it also holds one it knows, so that a newer build can add some.
 	 */
-	private fun foreignSection(node: ObjectNode, type: Class<*>, prefix: String): String? {
+	private fun foreignSection(node: ObjectNode, type: Class<*>, text: String, prefix: String): String? {
 		for ((name, section) in classSections.getValue(type)) {
 			val value = node.get(name) as? ObjectNode ?: continue
 			val parts = if (section.inMap) {
 				value.properties().mapNotNull { (key, part) ->
-					(part as? ObjectNode)?.let { "$prefix$name.${shownInMessage(key)}" to it }
+					(part as? ObjectNode)?.let { "$prefix$name${shownKey(key, text)}" to it }
 				}
 			} else {
 				listOf("$prefix$name" to value)
@@ -243,9 +249,9 @@ abstract class JacksonConfigSerializer(
 			for ((path, part) in parts) {
 				val partNames = namesOf(part)
 				if (partNames.isNotEmpty() && partNames.none { it in classProperties.getValue(section.type) }) {
-					return listed("$path holds only properties it does not have in a configuration: ", partNames)
+					return listed("$path holds only properties it does not have in a configuration: ", partNames, text)
 				}
-				foreignSection(part, section.type, "$path.")?.let { return it }
+				foreignSection(part, section.type, text, "$path.")?.let { return it }
 			}
 		}
 		return null
@@ -263,12 +269,49 @@ abstract class JacksonConfigSerializer(
 	}
 
 	/**
-	 * [names] after [prefix], for the details of an error that found no configuration in a document;
-	 * at most the first [MAX_LISTED_PROPERTIES] are listed, each as [shownInMessage] writes a name the
-	 * document gives a property or an entry of a map.
+	 * [names], which [text] holds, after [prefix], for the details of an error that found no configuration in
+	 * it; at most the first [MAX_LISTED_PROPERTIES] are listed, each as [shownName] writes it.
 	 */
-	private fun listed(prefix: String, names: List<String>): String =
-		names.joinToString(prefix = prefix, limit = MAX_LISTED_PROPERTIES) { shownInMessage(it) }
+	private fun listed(prefix: String, names: List<String>, text: String): String =
+		names.joinToString(prefix = prefix, limit = MAX_LISTED_PROPERTIES) { shownName(it, text) }
+
+	/**
+	 * [name], which [text] gives a property or an entry of a map, for the details of an error: as it is when a
+	 * configuration has a property of that name, and otherwise without what may be a piece of a URL, which
+	 * [LEFT_OUT_OF_URL] stands for, and as [shownInMessage] writes it.
+	 *
+	 * YAML reads `{url:https://...}`, where the space after the first colon is missing, as one long name, so
+	 * only what stands before its first colon, query or fragment is shown, and nothing of a name with an `@`,
+	 * which may stand after a password. And within braces it ends a text without quotes at each comma and takes
+	 * the rest for the next name, so that a password with a comma leaves half of itself as a name that looks
+	 * like any other. XML does the same with an element that stands in a text. A name is therefore shown only
+	 * where it [startsEntry].
+	 */
+	private fun shownName(name: String, text: String): String = when {
+		classProperties.values.any { name in it } -> name
+		'@' in name || !startsEntry(name, text) -> LEFT_OUT_OF_URL
+		else -> shownInMessage(name.replaceFirst(AFTER_FIRST_WORD, LEFT_OUT_OF_URL))
+	}
+
+	/**
+	 * Whether [name] stands in the document [text] where it cannot be a piece of the text before it: in YAML,
+	 * quoted or not, right after a `{`, or at the start of a line and before a colon; in XML, anywhere but in an
+	 * element right after a text. JSON ends a text only at its quote.
+	 */
+	private fun startsEntry(name: String, text: String): Boolean = when (format) {
+		ConfigFormat.JSON -> true
+		ConfigFormat.YAML -> {
+			val quoted = """["']?${Regex.escape(name)}["']?"""
+			Regex("""(\{\s*$quoted\s*([:,}]|$)|^\s*$quoted\s*:)""", RegexOption.MULTILINE).containsMatchIn(text)
+		}
+
+		ConfigFormat.XML ->
+			!Regex("""[^>\s]\s*<([^<>\s]*:)?${Regex.escape(name)}[\s/>]""").containsMatchIn(text)
+	}
+
+	/** The step that [key], the name [text] gives an entry of a map, adds to a path, as [shownName] writes it. */
+	private fun shownKey(key: String, text: String): String =
+		shownName(key, text).let { if (it == LEFT_OUT_OF_URL) "[$it]" else ".$it" }
 
 	/**
 	 * The property names of [node] that are not blank. No configuration has a blank one, and Jackson
@@ -331,13 +374,19 @@ abstract class JacksonConfigSerializer(
 	private fun serializeError(cause: Throwable): ConfigurationError.SaveFailed =
 		ConfigurationError.serializeFailed(format.name, details = cause.message, cause = cause)
 
-	/** The error for a document [mapper] could not read or bind, carrying [cause] and its message. */
-	private fun deserializeError(cause: Throwable): ConfigurationError.LoadFailed =
-		ConfigurationError.deserializeFailed(format.name, details = cause.message, cause = cause)
+	/**
+	 * The error for a document [mapper] could not read or bind, which [details] explains. It carries no cause: the
+	 * exceptions of the parsers quote the document, whose URLs may hold passwords.
+	 */
+	private fun deserializeError(details: String): ConfigurationError.LoadFailed =
+		ConfigurationError.deserializeFailed(format.name, details = details)
 
 	private companion object {
 		/** How many property names the details of an error that found no configuration list at most. */
 		const val MAX_LISTED_PROPERTIES = 10
+
+		/** What follows the first colon, `?` or `#` of a name, where a URL or its query may stand. */
+		val AFTER_FIRST_WORD = Regex("""(?<=[:?#]).+""", RegexOption.DOT_MATCHES_ALL)
 
 		/** The details of an error for a document none of whose top-level properties has a name. */
 		const val NO_NAMED_PROPERTIES = "The document has no named top-level properties"

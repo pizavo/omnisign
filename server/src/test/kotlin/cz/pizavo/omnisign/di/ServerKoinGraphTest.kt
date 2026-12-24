@@ -16,6 +16,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.ktor.client.engine.HttpClientEngine
 import java.io.File
 import java.nio.file.Path
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.annotation.KoinExperimentalAPI
 import org.koin.test.verify.Verification
@@ -37,8 +38,9 @@ import org.koin.test.verify.injectedParameters
  * injection points. It inspects each definition's constructor and assumes every parameter comes from
  * the graph, but [serverModule] hands several of them literal values closed over from its own
  * arguments: [Sensitive] and [Map] reach `ServerSecrets`, [SessionConfig] reaches `JwtSessionService`,
- * and [HttpClientEngine] reaches the outbound `HttpClient`. [Boolean] reaches `AiaFetchPolicy`, which
- * `jvmRepositoryModule` and the server's override both build from a literal. Each would otherwise be
+ * and [HttpClientEngine] reaches the outbound `HttpClient`. [Boolean] reaches `AiaFetchPolicy`, and
+ * [Duration] `RevocationDownloadLimits`, which `jvmRepositoryModule` and the server's override both build
+ * from literals. Each would otherwise be
  * reported missing. Whitelisting them is safe precisely because nothing declares them: no definition
  * could resolve one from the graph even if it asked. `Pkcs11DiagnosticsService` is given
  * `ProcessBuilder::start` as a literal, a function with no default, so its definition alone is declared
@@ -81,6 +83,7 @@ class ServerKoinGraphTest : FunSpec({
 		HttpClientEngine::class,
 		SessionConfig::class,
 		Boolean::class,
+		Duration::class,
 	)
 
 	val injections = injectedParameters(

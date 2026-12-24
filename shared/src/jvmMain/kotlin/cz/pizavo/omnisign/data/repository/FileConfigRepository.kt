@@ -4,6 +4,7 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.file.moveOverRetrying
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -14,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.Json
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -60,7 +62,9 @@ import kotlin.io.path.setPosixFilePermissions
  * An error that an exception caused carries that exception as its cause. For an I/O failure its
  * details give the exception's class, since the message often holds only the path, as for a file
  * this user may not read or a replace that Windows refused; for any other failure, such as a file
- * that does not decode, they give the message.
+ * that does not decode, they give the message. That message names the place and the setting, but
+ * repeats nothing of the file ([decodeDocument]), whose URLs may hold credentials, as it also ends in
+ * the log of a scheduled renewal.
  *
  * All file access runs on [ioDispatcher], so the repository is safe to call from a UI thread.
  *
@@ -72,9 +76,11 @@ class FileConfigRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ConfigRepository {
 
+    @OptIn(ExperimentalSerializationApi::class)
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
+        exceptionsWithDebugInfo = false
     }
 
     private val mutex = Mutex()
@@ -105,7 +111,7 @@ class FileConfigRepository(
             return defaultConfig.right()
         }
         return try {
-            val config = json.decodeFromString<AppConfig>(configPath.readConfigText())
+            val config = decodeFile()
             lastLoaded = config
             config.right()
         } catch (e: Exception) {
@@ -158,11 +164,14 @@ class FileConfigRepository(
      */
     private fun unreadableReason(): Exception? =
         try {
-            json.decodeFromString<AppConfig>(configPath.readConfigText())
+            decodeFile()
             null
         } catch (e: Exception) {
             e
         }
+
+    /** The configuration the file holds now. The exception for a file that does not decode repeats nothing of it. */
+    private fun decodeFile(): AppConfig = json.decodeDocument(AppConfig.serializer(), configPath.readConfigText())
 
     /**
      * Replace the configuration file with [bytes] in one step.

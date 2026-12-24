@@ -124,8 +124,26 @@ maker of the document put there, and `VALIDATE` is enabled by default. Every suc
 
 - uses only `http` or `https`; `file`, `ftp` and `ldap` URLs are skipped;
 - must finish within the shorter of the OCSP and CRL timeouts in `signing.yml` (30 seconds each by
-  default), so a server that answers a byte at a time is cut off;
-- reads at most 1 MiB of response.
+  default), whatever it waits for: a name lookup, a server that answers a byte at a time, or the pause
+  a server asks for before another try. A server gets at most 5 seconds of it to accept a connection;
+- follows at most 5 redirects;
+- reads at most 1 MiB of response, and takes it only if it holds at most 100 certificates.
+
+A document can hold many certificates, and an answer can hold one that names further URLs, so all the
+downloads for one document together are limited, too:
+
+- they take at most 60 seconds, ask at most 100 URLs, not counting redirects, and stop once their
+  answers hold 8 MiB;
+- of the URLs one certificate names, only the first 5 are asked;
+- a server that could not be reached or did not answer in time is not asked for another URL;
+- a URL is asked once, and what came of it serves every certificate that names it.
+
+No setting changes these limits, and documents from real certificate authorities stay far below them: a
+certificate names one or two URLs, a URL answers with one certificate or up to a few dozen, and a chain
+lacks at most a few issuers. When a limit is reached, the server logs one warning that says which, and
+goes on without the missing issuers, as it does after any download that fails: a chain that needs one
+stays incomplete, and the report says so. The limits belong to one document, so they affect neither the
+next one nor another the server handles at the same time.
 
 The server also refuses to connect to loopback, private-network (RFC 1918 and IPv6 unique-local),
 carrier-grade NAT, link-local and other non-public addresses, which include the cloud metadata
@@ -153,10 +171,9 @@ aia:
   allowPrivateAddresses: true
 ```
 
-The server logs a warning at startup while this is on. Revocation data (CRL and OCSP) is fetched only
-for chains that end at a trusted certificate, so its URLs come from trusted CAs and are not
-restricted this way. The desktop app and the CLI apply the same scheme, time and size limits but allow
-internal addresses, because they process their own user's documents.
+The server logs a warning at startup while this is on. The desktop app and the CLI apply the same
+scheme, time, number and size limits but allow internal addresses, because they process their own
+user's documents.
 
 The JVM can download a missing issuer too, while it checks the TLS certificate of a server OmniSign
 connects to, such as one that publishes a trusted list. Its allowlist,
@@ -164,6 +181,71 @@ connects to, such as one that publishes a trusted list. Its allowlist,
 yourself, in the JDK's `java.security` file or as a system property, OmniSign sets it to DigiCert's
 repository `http://cacerts.digicert.com` alone, which the Irish trusted list's server needs. A list
 you have set is kept as it is, so add that repository to it if the server should download that list.
+
+## Busy servers {/* #busy-servers */}
+
+A server that is asked for a timestamp, revocation data, a trusted list or an issuer can answer that
+it is busy, with the status `429` or `503`, and say in `Retry-After` when it wants to be asked again.
+OmniSign asks once more when that is within 5 seconds and within the timeout set for the request.
+Otherwise the request has failed at once, so no answer can hold up an operation. The error of a
+signature or a timestamp then says that the timestamp server is busy and, where the server said so,
+until when.
+
+## Revocation addresses {/* #revocation-addresses */}
+
+A certificate also names the addresses of its revocation data: an OCSP responder, a certificate
+revocation list (CRL), or both. A private CA often publishes them on an internal address, so they may
+be internal ones and use `http`, `https`, `ldap` or `ftp`. The server therefore asks them only for a
+certificate that a proven certificate authority issued: each issuer, from the certificate up to a
+trusted one, must
+
+- state that it is a certificate authority: `cA` in its basic constraints and, if it has a key usage,
+  `keyCertSign` in it; or
+- be a trusted certificate itself, from `signing.yml` or a trusted list.
+
+A chain that merely ends at a trusted certificate is not enough, as an ordinary certificate in it
+vouches for nothing below it. Validation rejects such a chain, and the server sends no request to the
+addresses in the certificates below the ordinary one. The same rule covers the certificates of
+signers, timestamps and OCSP responders. The addresses that trusted lists give for their services are
+always asked.
+
+A private CA keeps its revocation data once its root is among the
+[trusted certificates](signing-policy#trusted-certificates): the CAs between the root and the signer may
+come from the document alone. Only a CA whose certificate doesn't state that it is one has to be trusted
+itself. The server then logs a warning like this one, which names that certificate and its SHA-256
+fingerprint:
+
+```text
+The revocation data of the certificate 'CN=Jane Doe' is not fetched from the addresses it names, because
+its issuer is not proven to be a certificate authority: the proof is missing for 'CN=Old Internal CA'
+(sha256-1a2b…). …
+```
+
+If the certificate belongs to your own CA, add it to `trustedCertificates` in `signing.yml`. If it
+doesn't, leave it out: the document holds forged certificates. A trusted certificate counts as an
+authority whatever it says of itself, so trust only certificates of CAs and timestamp servers you
+know, not those of single users.
+
+### Limits {/* #revocation-limits */}
+
+A document decides how many certificates it holds, and each may need revocation data. For one document,
+the server therefore
+
+- spends at most 5 minutes on requests for revocation data, sends at most 500 of them, and takes at most
+  128 MiB of answers, refusals and redirects included. A request that is still running when the time is
+  over is given up on, however slowly its answer comes in;
+- asks the same address for the same thing once. After a timestamp it asks again, since a signature
+  needs revocation data that is newer than its timestamp;
+- repeats a request that failed once at most;
+- asks a server nothing more that let two requests in a row run into the OCSP or CRL timeout. One slow
+  answer doesn't cost a document its revocation data, as the next may well arrive in time.
+
+That is enough for a contract with dozens of signatures, each with a timestamp, and yearly archive
+timestamps, on slow public servers. A document that needs more is still processed, without the rest of
+the data. The report of a validation says so at its top, and the result of a signature or a timestamp
+in its warnings, so nobody has to guess why a certificate couldn't be checked for revocation. The
+server logs which limit was reached. The desktop app and the CLI have limits as well, but wider ones:
+15 minutes, 2000 requests and 256 MiB.
 
 ## Other hardening
 

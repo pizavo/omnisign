@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.usecase
 
 import arrow.core.right
+import cz.pizavo.omnisign.data.loggedText
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -16,6 +17,8 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -41,7 +44,7 @@ import kotlin.io.path.writeText
  * is never replaced by the cleared defaults, and one that starts with a byte order mark is migrated.
  * A store that cannot take the certificates, as one whose index cannot be read, stops the migration
  * with the config file left as it was, while a certificate the store rejects as not a certificate
- * is skipped.
+ * is skipped. The log entry about a config file that does not parse quotes no part of it.
  */
 class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 
@@ -239,5 +242,19 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 
 		configPath.readText() shouldBe text
 		store.list(TrustScope.Global).shouldBeRight().single().type shouldBe TrustedCertificateType.CA
+	}
+
+	test("the log says where a config file does not parse, without quoting the URL before that place") {
+		val configPath = createTempDirectory("migrate-test").resolve("config.json")
+		configPath.writeText(
+			"""{"global": {"timestampServer": {"url": "https://user:secret@tsa.example.org/tsr?key=token" "x": 5}}}"""
+		)
+		val migrate = MigrateTrustedCertificatesUseCase(FileConfigRepository(configPath), mockk(), configPath)
+
+		val logged = loggedText(MigrateTrustedCertificatesUseCase::class) { migrate().shouldBeRight() shouldBe 0 }
+
+		logged shouldContain "Could not parse $configPath"
+		logged shouldContain "The document is not valid JSON at line 1, column 93."
+		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
 	}
 })

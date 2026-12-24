@@ -325,7 +325,8 @@ paths:
         '502':
           description: >
             The timestamp server, which signing at PADES_BASELINE_T and above calls, could not be
-            reached, refused the request or answered with something other than a timestamp token.
+            reached, also because of the server's outbound proxy, refused the request or answered with
+            something other than a timestamp token.
           content:
             application/json:
               schema:
@@ -522,9 +523,10 @@ paths:
           $ref: '#/components/responses/InternalError'
         '502':
           description: >
-            The timestamp server could not be reached, refused the request or answered with
-            something other than a timestamp token (`TIMESTAMP_FAILED`), or the revocation data the
-            target level embeds could not be obtained (`REVOCATION_INFO_ERROR`).
+            The timestamp server could not be reached, also because of the server's outbound proxy,
+            refused the request or answered with something other than a timestamp token
+            (`TIMESTAMP_FAILED`), or the revocation data the target level embeds could not be obtained
+            (`REVOCATION_INFO_ERROR`).
           content:
             application/json:
               schema:
@@ -1701,7 +1703,9 @@ components:
 
     AnnotatedWarning:
       type: object
-      description: A categorized warning (as carried in the `X-OmniSign-Result` header) — a summary plus the ids it affects.
+      description: >
+        A categorized warning (as carried in the `X-OmniSign-Result` header) — a summary plus the ids it
+        affects. A summary that concerns a trusted list names a file on the server without its directory.
       required: [summary, affectedIds, idNames]
       properties:
         summary:
@@ -1752,7 +1756,7 @@ components:
           description: >
             Warnings about loading the trusted lists, and about nothing else: a list that could not be
             refreshed or used, or an EU LOTL that is unavailable to a signature or timestamp that may
-            need it.
+            need it. A file on the server is named without its directory.
           items:
             $ref: '#/components/schemas/LocalizableText'
         rawReports:
@@ -1769,9 +1773,10 @@ components:
           type: array
           description: >
             What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
-            could not read its trust store and validated without the certificates it holds, and a warning,
-            such as one about missing revocation data, that concerns no signature or timestamp of the
-            document. Usually empty.
+            could not read its trust store and validated without the certificates it holds,
+            `WARNING_REVOCATION_DOWNLOADS_LIMITED` when the document needs more revocation data than the
+            server fetches for one document, and a warning, such as one about missing revocation data,
+            that concerns no signature or timestamp of the document. Usually empty.
           items:
             $ref: '#/components/schemas/LocalizableText'
 

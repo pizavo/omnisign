@@ -1,16 +1,27 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.model.http.ResponseEnvelope
+import eu.europa.esig.dss.service.http.commons.CommonsHttpClientResponseHandler
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.apache.hc.client5.http.ConnectTimeoutException
+import org.apache.hc.client5.http.auth.StandardAuthScheme
+import org.apache.hc.client5.http.classic.ExecChain
+import org.apache.hc.client5.http.classic.methods.HttpUriRequest
 import org.apache.hc.client5.http.impl.ChainElement
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
-import java.net.ConnectException
-import java.net.NoRouteToHostException
+import org.apache.hc.core5.http.ClassicHttpResponse
+import org.apache.hc.core5.http.HttpEntity
+import org.apache.hc.core5.http.HttpStatus
+import org.apache.hc.core5.http.io.entity.InputStreamEntity
+import java.io.IOException
+import java.io.InputStream
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.UnknownHostException
 import java.util.Hashtable
-import java.util.concurrent.ConcurrentHashMap
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * The data loader of the OCSP source and of the CRL source of every certificate verifier
@@ -28,6 +39,10 @@ import java.util.concurrent.ConcurrentHashMap
  * - holds `ldap` and `ftp` URLs to the timeouts too. DSS sets none for them, so a server that
  *   accepted the connection and never answered would hold up the operation for good.
  *
+ * What all requests of an operation may take together, and which of them are answered from memory, is up to
+ * [budget]. It gives up on a request that is running when the time is over, wherever that request then waits: for
+ * headers that come a byte at a time, for the body of a refusal, or in the pause before another try.
+ *
  * A request that goes through a proxy connects to the proxy alone, so there the first two hold for the
  * proxy. How long the proxy tries a server that is gone is up to the proxy, within the timeout, and a
  * server it could not reach is asked for again, as its answer does not tell one that is gone from one
@@ -37,24 +52,54 @@ import java.util.concurrent.ConcurrentHashMap
  *   than [MAX_CONNECT_TIMEOUT_MILLIS], on connecting.
  * @param contentType The content type of the body the loader posts, or `null` when it only downloads.
  * @param loginGuard Withholds a login the proxy has refused, shared with the other loaders of the program.
+ * @param budget What the operation the loader serves may fetch in all.
  */
 class RevocationDataLoader(
 	timeoutMillis: Int,
 	contentType: String? = null,
 	loginGuard: ProxyLoginGuard = ProxyLoginGuard(),
-) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard) {
+	private val budget: RevocationDownloadBudget = RevocationDownloadBudget(),
+) : ProxyAuthDataLoader(contentType, loginGuard = loginGuard, followsToHttp = true) {
 
-	private val unreachableServers: MutableSet<String> = ConcurrentHashMap.newKeySet()
+	private val unreachableServers = UnreachableServers("accepted no connection")
+
+	/** Ends the HTTP request that was sent last, and closes its connection without reading the rest of the answer. */
+	@Volatile
+	private var abort: () -> Unit = {}
 
 	init {
+		httpClientResponseHandler = BudgetedResponseHandler()
 		DssServiceFactory.applyTimeout(this, timeoutMillis)
 		timeoutConnection = minOf(timeoutMillis, MAX_CONNECT_TIMEOUT_MILLIS)
+	}
+
+	/** Download [url], or give what it answered before, within the [budget]. */
+	override fun get(url: String): ByteArray = budget.fetch(url, abort = { abort() }) { super.get(url) }
+
+	/** Post [content] to [url], or give what it answered to the same request before, within the [budget]. */
+	override fun post(url: String, content: ByteArray): ByteArray =
+		budget.fetch(url, content, { abort() }) { super.post(url, content) }
+
+	/**
+	 * Send [httpRequest] as DSS does, and note how to end it. The [budget] interrupts this thread before it ends
+	 * the request, so a request it gave up on while it was still being prepared gets no connection.
+	 */
+	override fun executeHttpRequest(
+		client: CloseableHttpClient,
+		httpRequest: HttpUriRequest,
+		includeResponseDetails: Boolean,
+		includeResponseBody: Boolean,
+	): ResponseEnvelope {
+		abort = httpRequest::abort
+		return super.executeHttpRequest(client, httpRequest, includeResponseDetails, includeResponseBody)
 	}
 
 	/**
 	 * The client builder [ProxyAuthDataLoader] sets up, with a check for [unreachableServers] just
 	 * before the client connects, where it also covers a server that another one redirects to. The
 	 * server that counts is the one the client connects to: the proxy, where the request takes one.
+	 *
+	 * There the body of an answer that is not the final one is dropped as well ([dropBody]).
 	 */
 	override fun getHttpClientBuilder(url: String): HttpClientBuilder =
 		super.getHttpClientBuilder(url).addExecInterceptorBefore(
@@ -63,14 +108,42 @@ class RevocationDataLoader(
 		) { request, scope, chain ->
 			val route = scope.route
 			val server = route.proxyHost?.let { "The proxy ${it.toURI()}" } ?: route.targetHost.toURI()
-			askUnlessUnreachable(server, { it is ConnectTimeoutException }) {
+			unreachableServers.askUnlessUnreachable(server, { it is ConnectTimeoutException }) {
 				chain.proceed(request, scope)
-			}
+			}.also { dropBody(it, scope) }
 		}
+
+	/**
+	 * Read and drop the body of [response] within the [budget], unless it is the answer itself.
+	 *
+	 * HttpClient reads the body of a redirect, of a refusal and of a proxy's question for a login to its end, to use
+	 * the connection again, and looks at neither its size nor the time that takes. What the body says does not
+	 * matter, so one that cannot be read to its end only costs the connection. In the middle of an `NTLM` login it
+	 * fails the request, as the next message of the login counts on that connection alone: on another one the proxy
+	 * would refuse a good password.
+	 *
+	 * An empty body takes its place, not none: HttpClient follows a redirect to the same server on the connection
+	 * whose answer it has read to the end, and closes that of an answer without a body.
+	 */
+	@Suppress("DEPRECATION")
+	private fun dropBody(response: ClassicHttpResponse, scope: ExecChain.Scope) {
+		val body = response.entity?.takeIf { it.isStreaming } ?: return
+		if (response.code == HttpStatus.SC_OK) return
+		try {
+			body.content.use { budget.skip(it) { scope.execRuntime.disconnectEndpoint() } }
+		} catch (e: IOException) {
+			if (response.continuesProxyLogin(StandardAuthScheme.NTLM)) throw e
+			logger.debug { "The body of an answer with status ${response.code} broke off: ${e.message}" }
+		}
+		response.entity = InputStreamEntity(InputStream.nullInputStream(), 0, null)
+	}
 
 	/** Download [urlString] over LDAP, unless its server is one of the [unreachableServers]. */
 	override fun ldapGet(urlString: String): ByteArray =
-		askUnlessUnreachable(LDAP_SERVER.find(urlString)?.value ?: urlString, { it is SocketTimeoutException }) {
+		unreachableServers.askUnlessUnreachable(
+			LDAP_SERVER.find(urlString)?.value ?: urlString,
+			{ it is SocketTimeoutException },
+		) {
 			super.ldapGet(urlString)
 		}
 
@@ -92,36 +165,17 @@ class RevocationDataLoader(
 			val connection = URI(urlString).toURL().openConnection()
 			connection.connectTimeout = timeoutConnection
 			connection.readTimeout = timeoutSocket
-			connection.getInputStream().use { it.readBytes() }
+			connection.getInputStream().use { budget.read(it) }
 		} catch (e: Exception) {
 			throw DSSExternalResourceException("Unable to retrieve '$urlString': ${e.message}", e)
 		}
 
-	/**
-	 * Run [ask], which asks [server] for data, unless [server] is one of the [unreachableServers]. It
-	 * becomes one when [ask] fails because no connection came about.
-	 *
-	 * @param isConnectTimeout Whether an error says that [server] left the connection unanswered,
-	 *   which HTTP and LDAP report with different exceptions.
-	 * @throws DSSExternalResourceException When [server] accepted no connection before.
-	 */
-	private fun <T> askUnlessUnreachable(
-		server: String,
-		isConnectTimeout: (Throwable) -> Boolean,
-		ask: () -> T,
-	): T {
-		if (server in unreachableServers) {
-			throw DSSExternalResourceException("$server is skipped, as it accepted no connection earlier in this operation")
-		}
-		try {
-			return ask()
-		} catch (e: Exception) {
-			val noConnection = generateSequence<Throwable>(e) { it.cause }.any {
-				it is ConnectException || it is NoRouteToHostException || it is UnknownHostException || isConnectTimeout(it)
-			}
-			if (noConnection) unreachableServers += server
-			throw e
-		}
+	/** DSS's response handler, except that the body is read within the [budget]. */
+	private inner class BudgetedResponseHandler : CommonsHttpClientResponseHandler() {
+
+		/** The body of [responseEntity], unpacked, unless it breaks a limit, which closes the connection. */
+		override fun getContent(responseEntity: HttpEntity): ByteArray =
+			responseEntity.content.use { body -> budget.read(body) { abort() } }
 	}
 
 	companion object {

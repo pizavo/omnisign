@@ -24,8 +24,9 @@ import kotlinx.serialization.Transient
  *   the password, as [credentialKeyFor] makes it, or `null` when none is stored. Any other key is
  *   ignored (see [ownCredentialKey]).
  * @property bypassHosts The hosts reached directly rather than through the proxy, matched against a
- *   request's host name in any case: a name, which matches itself, `*.` and a domain, which matches
- *   every name that ends in the domain, or `*`, which matches every host.
+ *   request's host name in any case: a name or an address, which matches itself, `*.` and a domain,
+ *   which matches every name that ends in the domain, or `*`, which matches every host. An IPv6
+ *   address stands without brackets and matches only a URL that spells it the same way.
  * @property runtimePassword In-memory password for the current process only. Never serialized, and
  *   used before [credentialKey] when set.
  */

@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.platform.PasswordCallback
 import io.kotest.core.spec.style.FunSpec
 import java.io.File
 import java.nio.file.Path
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.core.annotation.KoinExperimentalAPI
 import org.koin.test.verify.Verification
@@ -27,7 +28,8 @@ import org.koin.test.verify.injectedParameters
  * the server's non-interactive null), and `MutableStateFlow` because the PKCS#11 warm-up signal is
  * resolved with `getOrNull` and bound by an entry point only where it runs the warm-up. [Boolean] joins the
  * primitives Koin already whitelists (`String`, `Int`, `Long`, `Double`) because `AiaFetchPolicy`
- * takes its switch as a literal that each entry point sets, not as a value from the graph.
+ * takes its switch as a literal that each entry point sets, not as a value from the graph. So does [Duration]
+ * for `RevocationDownloadLimits`.
  * `Pkcs11DiagnosticsService` is given `ProcessBuilder::start` as a literal too, a function with no
  * default, so its definition alone is declared to take a `Function1` rather than every definition.
  *
@@ -47,6 +49,7 @@ class JvmKoinGraphTest : FunSpec({
 		Path::class,
 		List::class,
 		Boolean::class,
+		Duration::class,
 	)
 
 	val injections = injectedParameters(
