@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.util
 
+import cz.pizavo.omnisign.data.file.isDataFile
 import cz.pizavo.omnisign.domain.model.config.firstRenewalGlobWildcard
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.config.renewalGlobLiteralPath
@@ -13,7 +14,6 @@ import kotlin.io.path.absolute
 import kotlin.io.path.div
 import kotlin.io.path.exists
 import kotlin.io.path.isDirectory
-import kotlin.io.path.isRegularFile
 
 /**
  * Whether [glob]'s root — the literal prefix before its first wildcard (`*`, `?`, `[`, `{`), or the
@@ -153,7 +153,7 @@ internal fun globSelects(glob: String, filePath: String, stored: (Path) -> Path)
 	if (split == null || matcher == null) {
 		val literal = Path(if (split == null) renewalGlobLiteralPath(glob) else glob).toAbsolutePath().normalize()
 		return@runCatching literal.toString().equals(spelled.toString(), ignoreCase = true) &&
-			(split == null || spelled.isRegularFile()) &&
+			(split == null || spelled.isDataFile()) &&
 			stored(literal) == stored(spelled)
 	}
 	val root = Path(split.first).toAbsolutePath().normalize()
@@ -247,8 +247,10 @@ fun globRootExists(glob: String): Boolean {
  * concrete file or end in a pattern (e.g. a recursive PDF glob) — so callers reject it rather than
  * create a chip that silently never matches. The classes [literalRenewalGlob] writes are no
  * wildcards here but the characters they match, so a path written as a glob is checked as the path.
+ * A file that OneDrive or other cloud storage keeps as a placeholder is an existing file here too
+ * ([isDataFile]), as a run renews it.
  */
 fun globNeedsFilePattern(glob: String): Boolean {
 	if (firstRenewalGlobWildcard(glob) != -1) return false
-	return runCatching { !Path(renewalGlobLiteralPath(glob)).isRegularFile() }.getOrDefault(true)
+	return runCatching { !Path(renewalGlobLiteralPath(glob)).isDataFile() }.getOrDefault(true)
 }

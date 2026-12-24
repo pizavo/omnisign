@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.util
 
+import cz.pizavo.omnisign.data.file.withPlaceholder
+import cz.pizavo.omnisign.data.file.withSocketFile
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -309,6 +311,16 @@ class GlobPathsTest : FunSpec({
 		val file = ((base / "raw").createDirectories() / "Faktura [2024-01].pdf").createFile()
 		globSelects(file.toString(), file.toString()).shouldBeTrue()
 		globSelects(file.toString(), (base / "raw" / "Faktura 2.pdf").toString()).shouldBeFalse()
+	}
+
+	test("takes a file that cloud storage keeps as a placeholder for an existing file, and that of a socket not") {
+		withPlaceholder("a.pdf") { globNeedsFilePattern(it.toString()).shouldBeFalse() }
+		withSocketFile("a.pdf") { globNeedsFilePattern(it.toString()).shouldBeTrue() }
+	}
+
+	test("selects through a pattern it cannot parse the placeholder it names as written, and no socket") {
+		withPlaceholder("a [2024-01].pdf") { globSelects(it.toString(), it.toString()).shouldBeTrue() }
+		withSocketFile("a [2024-01].pdf") { globSelects(it.toString(), it.toString()).shouldBeFalse() }
 	}
 
 	test("reads a path written as a glob as that path, and roots a glob in a bracketed folder there") {

@@ -3,10 +3,14 @@ package cz.pizavo.omnisign.domain.usecase
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.file.APP_ALIAS_TAG
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
+import cz.pizavo.omnisign.data.file.withPlaceholder
+import cz.pizavo.omnisign.data.file.withReparseTag
+import cz.pizavo.omnisign.data.file.withSocketFile
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -1453,6 +1457,91 @@ class RenewBatchUseCaseTest : FunSpec({
         resolved.unreachable.shouldBeEmpty()
         log.readText() shouldContain
             "[WARN] skipped link: $link — what it points to does not exist or cannot be reached"
+    }
+
+    test("resolveGlobs takes a document that cloud storage keeps as a placeholder") {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(globDir(placeholder.parent.toFile())))
+                .shouldBeRight()
+
+            resolved.files shouldContainExactly listOf(placeholder.toFile())
+            resolved.unreachable.shouldBeEmpty()
+        }
+    }
+
+    test("resolveGlobs takes a placeholder named directly, and once when a wildcard finds it too").config(
+        enabledIf = { System.getProperty("os.name", "").startsWith("Windows") },
+    ) {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val uc = useCaseWith(baseConfig)
+            val folderGlob = globDir(placeholder.parent.toFile())
+
+            uc.resolveGlobs(listOf(placeholder.toString())).shouldBeRight().files shouldContainExactly
+                listOf(placeholder.toFile())
+            uc.resolveGlobs(listOf(folderGlob, placeholder.toString(), folderGlob)).shouldBeRight()
+                .files shouldContainExactly listOf(placeholder.toFile())
+        }
+    }
+
+    test("resolveGlobs takes a placeholder that a symbolic link stands for, or that lies in a linked folder").config(
+        enabledIf = { links && posix },
+    ) {
+        withPlaceholder("doc.pdf") { placeholder ->
+            val file = File(subDir("linked-placeholder"), "a.pdf").toPath().createSymbolicLinkPointingTo(placeholder)
+            val folder = File(subDir("placeholder-in-link"), "more").toPath()
+                .createSymbolicLinkPointingTo(placeholder.parent)
+            val byFile = file.parent.toString() + "/**/*.pdf"
+            val byFolder = folder.parent.toString() + "/**/*.pdf"
+            val uc = useCaseWith(baseConfig)
+
+            uc.resolveGlobs(listOf(byFile)).shouldBeRight().files shouldContainExactly listOf(file.toFile())
+            uc.resolveGlobs(listOf(byFolder)).shouldBeRight().files shouldContainExactly
+                listOf(folder.resolve("doc.pdf").toFile())
+            uc.resolveGlobs(listOf(byFile, byFolder)).shouldBeRight().files shouldContainExactly listOf(file.toFile())
+        }
+    }
+
+    test("resolveGlobs passes over a socket a wildcard matches, and reports one a job names directly") {
+        withSocketFile("doc.pdf") { socket ->
+            val uc = useCaseWith(baseConfig)
+
+            val matched = uc.resolveGlobs(listOf(globDir(socket.parent.toFile()))).shouldBeRight()
+            matched.files.shouldBeEmpty()
+            matched.unreachable.shouldBeEmpty()
+
+            val named = uc.resolveGlobs(listOf(socket.toString())).shouldBeRight()
+            named.files.shouldBeEmpty()
+            val row = named.unreachable.single()
+            row.path shouldBe socket.toString()
+            row.status shouldBe RenewFileStatus.Status.ERROR
+            row.message shouldBe "it is a device, a pipe, a socket or an app execution alias, which holds no " +
+                "document, so it was not checked"
+        }
+    }
+
+    test("resolveGlobs reports an app execution alias a job names directly as holding no document") {
+        val alias = File(subDir("app-alias"), "alias.pdf")
+
+        withReparseTag(alias.toPath(), APP_ALIAS_TAG) {
+            val resolved = useCaseWith(baseConfig).resolveGlobs(listOf(alias.absolutePath)).shouldBeRight()
+
+            resolved.files.shouldBeEmpty()
+            resolved.unreachable.single().message.shouldNotBeNull() shouldContain "an app execution alias"
+        }
+    }
+
+    test("a placeholder whose data cannot be fetched is reported as failed, so the run is no success") {
+        withPlaceholder("doc.pdf") { placeholder ->
+            dueForRenewal(placeholder.toFile())
+
+            val result = renewIn(placeholder.parent.toFile())
+
+            result.checked shouldBe 1
+            result.errors shouldBe 1
+            result.skipped shouldBe 0
+            result.jobs.single().files.single().status shouldBe RenewFileStatus.Status.ERROR
+            coVerify(exactly = 0) { archivingRepository.extendDocument(any()) }
+        }
     }
 
     test("a document reached through a symbolic link is renewed, and the link is kept").config(

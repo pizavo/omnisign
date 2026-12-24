@@ -76,4 +76,10 @@ internal fun windowsReparseTag(path: Path): Int? {
  * their files, and a file that deduplication or a storage manager moved. A reparse point that names another file, as
  * a link does, holds none, and neither does one of the special files in [SPECIAL_FILE_TAGS].
  */
-internal fun holdsFileData(tag: Int): Boolean = (tag and NAME_SURROGATE) == 0 && tag !in SPECIAL_FILE_TAGS
+internal fun holdsFileData(tag: Int): Boolean = (tag and NAME_SURROGATE) == 0 && !standsForSpecialFile(tag)
+
+/**
+ * Whether a reparse point with [tag] stands for one of the special files in [SPECIAL_FILE_TAGS], such as a socket or an
+ * alias that starts an app, rather than for a file with data or a link to one.
+ */
+internal fun standsForSpecialFile(tag: Int): Boolean = tag in SPECIAL_FILE_TAGS

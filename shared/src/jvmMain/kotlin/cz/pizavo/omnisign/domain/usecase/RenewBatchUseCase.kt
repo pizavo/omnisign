@@ -6,6 +6,8 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.isDataFile
+import cz.pizavo.omnisign.data.file.isSpecialFile
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.util.globRootAndTail
@@ -1357,12 +1359,19 @@ class RenewBatchUseCase(
      * a network share would pay with every run. A link that leads back to a folder the search is
      * already in, or whose target is gone, is logged and skipped like an unreadable folder.
      *
+     * A file that OneDrive or other cloud storage keeps as a placeholder is a document like any other
+     * ([isDataFile]), although Java counts it as no regular file: left out, it would lose its protection
+     * without a word. Finding it reads nothing of it; the renewal check does, and Windows then downloads
+     * what is only in the cloud. When that fails, the document is reported as failed. Java 25 searches a
+     * folder kept so as it does any other. A device, a pipe, a socket and an app execution alias hold no
+     * document, so a wildcard passes over them.
+     *
      * What a pattern cannot reach at all is reported instead, as an error row in
      * [ResolvedGlobs.unreachable]: a root that does not exist or is not a directory, which is how a
      * share that went offline or a renamed folder looks; a root that cannot be read; a walk that
-     * stops early; and a literal path that is not a file. Each is logged like a skipped path. The
-     * caller counts these rows as errors, so a job that could not look at its documents never lets
-     * the run report success.
+     * stops early; and a literal path that is not a file, or that names one which holds no document
+     * ([isSpecialFile]). Each is logged like a skipped path. The caller counts these rows as errors, so a
+     * job that could not look at its documents never lets the run report success.
      *
      * Any other pattern the platform cannot parse at all is reported as a configuration error for the
      * job, which the caller surfaces like an unresolvable profile. Both the root
@@ -1386,10 +1395,15 @@ class RenewBatchUseCase(
             val split = globRootAndTail(glob)
             if (split == null || (!isParseableGlob(glob) && File(glob).isFile)) {
                 val file = File(if (split == null) renewalGlobLiteralPath(glob) else glob).absoluteFile
-                if (!file.isFile) {
+                val special = runCatching { file.toPath().isSpecialFile() }.getOrDefault(false)
+                if (special || !file.isFile) {
                     unreachable += unreachableGlobPath(
                         file.path,
-                        "the file does not exist or cannot be reached",
+                        if (special) {
+                            "it is a device, a pipe, a socket or an app execution alias, which holds no document"
+                        } else {
+                            "the file does not exist or cannot be reached"
+                        },
                         "it was not checked",
                         null,
                         logFile,
@@ -1433,7 +1447,7 @@ class RenewBatchUseCase(
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         if (attrs.isSymbolicLink) {
                             followLink(file)
-                        } else if (attrs.isRegularFile && matcher.matches(rootPath.relativize(file))) {
+                        } else if (matcher.matches(rootPath.relativize(file)) && file.isDataFile(attrs)) {
                             if (file.fileName.toString().endsWith(".pdf", ignoreCase = true)) {
                                 matched.add(file to fileIdentity(file, attrs))
                             } else {

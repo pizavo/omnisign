@@ -217,6 +217,24 @@ a link, such as `/srv/archive` linked to a share mounted elsewhere, and an archi
 links are searched through them. A symbolic link whose target is gone, or that leads back to a
 folder the search is already in, is logged and skipped like a folder that cannot be read.
 
+## Documents kept in the cloud
+
+A document in a folder that OneDrive or another cloud store synchronises is renewed like any other,
+also when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name.
+Checking such a document means reading it, so Windows downloads it, and the first run over a folder
+kept that way downloads every PDF its globs match. The outcome is remembered: a B-LTA document that is
+not due yet is not read again while neither it nor the settings it is judged under change. A document
+that cannot be downloaded, as when there is no connection, is reported as an error, never passed over,
+and the next run tries it again.
+
+A device, a pipe, a socket or an app execution alias holds no document. A wildcard passes over one,
+and a job that names one directly reports it as an error:
+
+```
+[ERROR] C:\archive\a.pdf — it is a device, a pipe, a socket or an app execution alias, which holds
+        no document, so it was not checked
+```
+
 ## When the timestamp server is down
 
 Reaching the TSA is the last thing an extension does, so every document first parses the archive and

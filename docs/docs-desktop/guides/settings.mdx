@@ -448,6 +448,13 @@ with **Notify** enabled raise an OS notification on completion or failure, so un
 stay visible; on Windows one that reports a problem stays on screen until you dismiss it. (This is
 the same batch OmniSign runs when started with the `renew` argument.)
 
+A document in a folder that OneDrive or another cloud store synchronises is renewed like any other, also
+when its data is only in the cloud, which Windows Explorer shows as a cloud beside its name. Checking
+such a document means reading it, so Windows downloads it, and the first run over a folder kept that way
+downloads every PDF the job's patterns match. A B-LTA document that is not due yet is not read again
+while neither it nor the settings it is judged under change. One that cannot be downloaded, as when there
+is no connection, is reported as an error, and the next run tries it again.
+
 A save here stores the program the scheduler starts, and so does the
 [renewal job offer](signing.mdx#7-renewal-job-offer) when it sets the scheduler up. The CLI's
 `schedule install` stores the program, run time and log file it sets the scheduler up with as well,
