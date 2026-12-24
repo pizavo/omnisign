@@ -34,6 +34,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalNeed
 import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
+import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
@@ -3314,6 +3315,7 @@ class RenewBatchUseCaseTest : FunSpec({
             renewalJobs = mapOf(
                 "a" to RenewalJob(name = "a", globs = listOf(globDir(dir)), backupRetention = 0),
                 "b" to RenewalJob(name = "b", globs = listOf(globDir(subDir("one-job-stale-other")))),
+                "c" to RenewalJob(name = "c", globs = listOf(globDir(subDir("one-job-stale-third")))),
             )
         )
         val lastSuccess = Clock.System.now() - 30.days
@@ -3328,7 +3330,8 @@ class RenewBatchUseCaseTest : FunSpec({
 
         val result = useCaseWith(config)(jobName = "a").shouldNotBeNull()
 
-        result.stalenessAlert.shouldNotBeNull().daysWithoutSuccess shouldBe 30
+        result.success shouldBe true
+        result.stalenessAlert shouldBe StalenessAlert(daysWithoutSuccess = 30, jobsLeftOut = listOf("b", "c"))
         val record = saved.last()
         record.lastSuccessAt shouldBe lastSuccess
         record.lastStaleNotifiedAt.shouldNotBeNull()

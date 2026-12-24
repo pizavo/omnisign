@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewJobResult
 import cz.pizavo.omnisign.domain.model.result.StalenessAlert
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.clearMocks
 import io.mockk.mockk
 import io.mockk.verify
@@ -266,11 +267,45 @@ class RenewalNotifierTest : FunSpec({
 		verify(exactly = 1) {
 			notificationService.notify(
 				match { it.contains("OmniSign") && it.contains("needs attention") },
-				match { it.contains("21") },
+				eq(
+					"No run of every renewal job has succeeded in 21 day(s). Documents may not be re-timestamped in " +
+						"time — check the scheduler and the log."
+				),
 				eq(NotificationUrgency.CRITICAL),
 			)
 		}
 		verify(exactly = 1) { notificationService.notify(any(), any(), any()) }
+	}
+
+	test("the staleness notification of a run that worked speaks only of the jobs it left out, in every language") {
+		val bodies = mutableListOf<String>()
+		val result = RenewBatchResult(
+			jobs = listOf(RenewJobResult(name = "contracts", renewed = 1, notify = false)),
+			stalenessAlert = StalenessAlert(daysWithoutSuccess = 21, jobsLeftOut = listOf("Obec {1}", "it's")),
+		)
+		listOf(notifier, czechNotifier, slovakNotifier).forEach { it.notify(result) }
+		verify(exactly = 3) { notificationService.notify(any(), capture(bodies), eq(NotificationUrgency.CRITICAL)) }
+
+		bodies shouldBe listOf(
+			"No run of every renewal job has succeeded in 21 day(s), and this run left out: Obec {1}, it's. Their " +
+				"documents may not be re-timestamped in time — check the scheduler and the log.",
+			"Počet dní, po které neproběhly úspěšně všechny úlohy obnovy: 21. Tento běh vynechal: Obec {1}, it's. " +
+				"Jejich dokumenty se nemusí přerazítkovat včas – zkontrolujte plánovač a protokol.",
+			"Počet dní, počas ktorých neprebehli úspešne všetky úlohy obnovy: 21. Tento beh vynechal: Obec {1}, " +
+				"it's. Ich dokumenty nemusia dostať novú časovú pečiatku včas – skontrolujte plánovač a protokol.",
+		)
+	}
+
+	test("the staleness notification names five of the jobs a run left out at most") {
+		val bodies = mutableListOf<String>()
+		for (count in listOf(5, 6)) {
+			val leftOut = (1..count).map { "job$it" }
+			notifier.notify(RenewBatchResult(stalenessAlert = StalenessAlert(21, jobsLeftOut = leftOut)))
+		}
+		verify(exactly = 2) { notificationService.notify(any(), capture(bodies), any()) }
+
+		bodies[0] shouldContain "left out: job1, job2, job3, job4, job5. Their"
+		bodies[1] shouldContain "left out: job1, job2, job3, job4, job5, …. Their"
 	}
 
 	test("fires the staleness notification on top of a per-job failure") {
@@ -290,7 +325,10 @@ class RenewalNotifierTest : FunSpec({
 		verify(exactly = 1) {
 			notificationService.notify(
 				match { it.contains("Obnova vyžaduje pozornost") },
-				match { it.contains("bez úspěšné obnovy") && it.contains("21") },
+				eq(
+					"Počet dní, po které neproběhly úspěšně všechny úlohy obnovy: 21. Dokumenty se nemusí " +
+						"přerazítkovat včas – zkontrolujte plánovač a protokol."
+				),
 				eq(NotificationUrgency.CRITICAL),
 			)
 		}
@@ -338,8 +376,8 @@ class RenewalNotifierTest : FunSpec({
 		}
 
 		bodies shouldBe listOf(
-			"Pridávanie nových časových pečiatok sa zastavilo. Počet dní bez úspešnej obnovy: 21. " +
-				"Skontrolujte plánovač a protokol.",
+			"Počet dní, počas ktorých neprebehli úspešne všetky úlohy obnovy: 21. Dokumenty nemusia dostať novú " +
+				"časovú pečiatku včas – skontrolujte plánovač a protokol.",
 		)
 	}
 })

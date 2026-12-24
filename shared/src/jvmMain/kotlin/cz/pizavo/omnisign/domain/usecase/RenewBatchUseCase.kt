@@ -432,8 +432,8 @@ class RenewBatchUseCase(
      * When [emitStaleness] is `true` — a run that actually executed, as opposed to a lock or
      * configuration failure reported separately — and renewal has now gone
      * [SchedulerConfig.stalenessThresholdDays] without a success, a [StalenessAlert] is returned (via
-     * [decideStaleness]) and [RenewalRunRecord.lastStaleNotifiedAt] is stamped so the alert re-fires
-     * at most once per threshold window. Staleness is wall-clock time since
+     * [decideStaleness]), naming the jobs this run left out, and [RenewalRunRecord.lastStaleNotifiedAt] is
+     * stamped so the alert re-fires at most once per threshold window. Staleness is wall-clock time since
      * [RenewalRunRecord.lastSuccessAt], or since [RenewalRunRecord.firstRunAt] while no run has
      * succeeded — including time the machine was off, since the renewal buffer expires in real time —
      * yet a powered-off machine never trips it, because staleness is only evaluated when a run actually
@@ -465,6 +465,7 @@ class RenewBatchUseCase(
             val previousNotifiedAt = previous?.lastStaleNotifiedAt
             val staleAlert = if (!advances && emitStaleness) {
                 decideStaleness(now, lastSuccessAt ?: firstRunAt, previousNotifiedAt)
+                    ?.copy(jobsLeftOut = run.jobsLeftOut)
             } else {
                 null
             }
@@ -1202,7 +1203,7 @@ class RenewBatchUseCase(
                 jobs = jobResults,
             ),
             assessedPaths = assessedPaths,
-            partial = jobsToRun.size < appConfig.renewalJobs.size,
+            jobsLeftOut = (appConfig.renewalJobs.keys - jobsToRun.keys).toList(),
         )
     }
 
@@ -2114,14 +2115,19 @@ class RenewBatchUseCase(
      * @property assessedPaths The documents whose renewal check answered in this run. A terminal
      *   document reported before that is not among them was not looked at, by a run of another job, a
      *   job that could not run or a run that could not start, so it stays in the record.
-     * @property partial `true` when the run left configured jobs out, as a run of one job among
-     *   several does: its success says nothing about the jobs it did not run.
+     * @property jobsLeftOut The configured jobs the run did not run, as a run of one job among several
+     *   does, which a [StalenessAlert] names.
      */
     private data class BatchRun(
         val result: RenewBatchResult,
         val assessedPaths: Set<String> = emptySet(),
-        val partial: Boolean = false,
-    )
+        val jobsLeftOut: List<String> = emptyList(),
+    ) {
+
+        /** Whether the run left configured jobs out: its success then says nothing about those. */
+        val partial: Boolean
+            get() = jobsLeftOut.isNotEmpty()
+    }
 
     companion object {
         /**
