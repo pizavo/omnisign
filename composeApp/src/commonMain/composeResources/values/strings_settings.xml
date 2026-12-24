@@ -14,7 +14,10 @@
 	<string name="settings_ocsp_timeout_label">OCSP timeout (ms)</string>
 	<string name="settings_crl_timeout_label">CRL timeout (ms)</string>
 	<string name="settings_validation_policy_label">Validation policy</string>
+	<string name="settings_validation_policy_default_etsi">Default ETSI policy</string>
+	<string name="settings_validation_policy_custom_file">Custom policy file</string>
 	<string name="settings_validation_custom_policy_path_label">Custom policy file path</string>
+	<string name="settings_validation_custom_policy_path_placeholder">/path/to/policy.xml</string>
 	<string name="settings_browse_policy_file_description">Browse for policy file</string>
 	<string name="settings_validation_check_revocation">Check certificate revocation</string>
 	<string name="settings_signing_allow_expired_cert">Allow signing with an expired certificate</string>
@@ -34,6 +37,7 @@
 	<string name="settings_pkcs11_add_name_label">Name</string>
 	<string name="settings_pkcs11_add_name_placeholder">Label</string>
 	<string name="settings_pkcs11_add_path_label">Path</string>
+	<string name="settings_pkcs11_add_path_placeholder">/path/to/library.so</string>
 	<string name="settings_pkcs11_browse_library_description">Browse for PKCS#11 library</string>
 	<string name="settings_appearance_native_title_bar_label">Use native title bar</string>
 	<string name="settings_appearance_native_title_bar_description">Display the toolbar below the native OS title bar instead of merging it into a custom header.</string>

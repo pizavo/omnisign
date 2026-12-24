@@ -7,6 +7,9 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsString
 import kotlin.js.Promise
 import kotlinx.coroutines.await
+import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.label_pdf_document
+import org.jetbrains.compose.resources.getString
 import org.khronos.webgl.Int8Array
 import org.khronos.webgl.toInt8Array
 
@@ -16,10 +19,27 @@ private fun hasFileSystemAccess(): Boolean = js("typeof window.showSaveFilePicke
 /**
  * Save [bytes] through `showSaveFilePicker`, resolving to a `"<status>:<name>"` string where status
  * is `saved` (with the chosen file name), `cancelled`, or `error`. Encoded as a single string rather
- * than a JS object so the Wasm↔JS boundary stays a plain `Promise<JsString>`.
+ * than a JS object so the Wasm↔JS boundary stays a plain `Promise<JsString>`. The picker shows
+ * [typeDescription] as the name of the one file type it offers.
  */
-private fun saveWithPicker(bytes: Int8Array, suggestedName: String): Promise<JsString> =
-	js("(async () => { try { const h = await window.showSaveFilePicker({ suggestedName: suggestedName, types: [{ description: 'PDF document', accept: { 'application/pdf': ['.pdf'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return 'saved:' + h.name; } catch (e) { return (e && e.name === 'AbortError') ? 'cancelled:' : 'error:'; } })()")
+internal fun saveWithPicker(bytes: Int8Array, suggestedName: String, typeDescription: String): Promise<JsString> =
+	js("(async () => { try { const h = await window.showSaveFilePicker({ suggestedName: suggestedName, types: [{ description: typeDescription, accept: { 'application/pdf': ['.pdf'] } }] }); const w = await h.createWritable(); await w.write(bytes); await w.close(); return 'saved:' + h.name; } catch (e) { return (e && e.name === 'AbortError') ? 'cancelled:' : 'error:'; } })()")
+
+/**
+ * What the save picker calls the PDF file type: [readText], by default the app's text in its language, or `PDF`
+ * where that cannot be read, as when the server the texts come from is out of reach, so that the document is saved
+ * all the same.
+ */
+internal suspend fun pdfTypeDescription(
+	readText: suspend () -> String = { getString(Res.string.label_pdf_document) },
+): String =
+	try {
+		readText()
+	} catch (e: CancellationException) {
+		throw e
+	} catch (_: Throwable) {
+		"PDF"
+	}
 
 /**
  * Wasm/JS implementation.
@@ -39,7 +59,7 @@ actual suspend fun saveDocument(
 ): SaveOutcome {
 	val fileName = "$suggestedName.$extension"
 	if (!hasFileSystemAccess()) return downloadBytes(bytes, fileName)
-	val result: JsString = saveWithPicker(bytes.toInt8Array(), fileName).await()
+	val result: JsString = saveWithPicker(bytes.toInt8Array(), fileName, pdfTypeDescription()).await()
 	val raw = result.toString()
 	return when {
 		raw.startsWith("saved:") -> SaveOutcome.Saved(raw.substringAfter(':'))

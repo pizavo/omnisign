@@ -28,6 +28,7 @@
 	<string name="label_optional">Optional</string>
 	<string name="label_output_file">Output file:</string>
 	<string name="label_password">Password</string>
+	<string name="label_pdf_document">PDF document</string>
 	<string name="label_produces_b_lt">Produces PAdES BASELINE B-LT</string>
 	<string name="label_produces_b_lta">Produces PAdES BASELINE B-LTA</string>
 	<string name="label_profile_none">None (global settings only)</string>

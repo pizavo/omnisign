@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.lumo.components.IconButton
 import cz.pizavo.omnisign.lumo.components.IconButtonVariant
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
 import java.awt.Frame
 import java.awt.event.WindowEvent
 import java.awt.event.WindowStateListener
@@ -24,7 +25,8 @@ private val WindowControlButtonPadding = PaddingValues(6.dp)
  * Title Bar does not provide native window-control buttons on X11. This
  * composable is always shown on Linux, injected into
  * [cz.pizavo.omnisign.ui.layout.IslandToolbar] via [LocalWindowControls],
- * and bridges Compose to the underlying AWT [Frame].
+ * and bridges Compose to the underlying AWT [Frame]. The buttons show icons alone, so each has a name
+ * in the app's language, which a screen reader reads out.
  *
  * Window-state changes triggered by the window manager (e.g., maximize via the taskbar)
  * are tracked through a [WindowStateListener] attached for the lifetime of the composable.
@@ -62,7 +64,7 @@ fun LinuxWindowControls(window: Frame) {
         ) {
             Icon(
                 painter = painterResource(Res.drawable.icon_window_minimize),
-                contentDescription = "Minimize",
+                contentDescription = stringResource(Res.string.window_minimize),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -83,7 +85,9 @@ fun LinuxWindowControls(window: Frame) {
                     if (isMaximized) Res.drawable.icon_window_restore
                     else Res.drawable.icon_window_maximize
                 ),
-                contentDescription = if (isMaximized) "Restore" else "Maximize",
+                contentDescription = stringResource(
+                    if (isMaximized) Res.string.window_restore else Res.string.window_maximize
+                ),
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -101,7 +105,7 @@ fun LinuxWindowControls(window: Frame) {
         ) {
             Icon(
                 painter = painterResource(Res.drawable.icon_x),
-                contentDescription = "Close",
+                contentDescription = stringResource(Res.string.action_close),
                 modifier = Modifier.size(18.dp),
             )
         }

@@ -14,7 +14,10 @@
 	<string name="settings_ocsp_timeout_label">Časový limit OCSP (ms)</string>
 	<string name="settings_crl_timeout_label">Časový limit CRL (ms)</string>
 	<string name="settings_validation_policy_label">Politika validácie</string>
+	<string name="settings_validation_policy_default_etsi">Predvolená politika ETSI</string>
+	<string name="settings_validation_policy_custom_file">Vlastný súbor politiky</string>
 	<string name="settings_validation_custom_policy_path_label">Cesta k vlastnému súboru politiky</string>
+	<string name="settings_validation_custom_policy_path_placeholder">/cesta/k/politike.xml</string>
 	<string name="settings_browse_policy_file_description">Vyhľadať súbor politiky</string>
 	<string name="settings_validation_check_revocation">Kontrolovať zrušenie certifikátu</string>
 	<string name="settings_signing_allow_expired_cert">Povoliť podpis certifikátom s expirovanou platnosťou</string>
@@ -34,6 +37,7 @@
 	<string name="settings_pkcs11_add_name_label">Názov</string>
 	<string name="settings_pkcs11_add_name_placeholder">Označenie</string>
 	<string name="settings_pkcs11_add_path_label">Cesta</string>
+	<string name="settings_pkcs11_add_path_placeholder">/cesta/ku/kniznici.so</string>
 	<string name="settings_pkcs11_browse_library_description">Vyhľadať knižnicu PKCS#11</string>
 	<string name="settings_appearance_native_title_bar_label">Použiť natívne záhlavie okna</string>
 	<string name="settings_appearance_native_title_bar_description">Zobraziť panel nástrojov pod natívnym záhlavím okna operačného systému namiesto jeho zlúčenia do vlastného záhlavia.</string>

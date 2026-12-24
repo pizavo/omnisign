@@ -10,6 +10,7 @@
 	<string name="customtl_source_invalid">Zadajte URL, ktorá začína na https://, http:// alebo file:///, alebo absolútnu cestu k súboru.</string>
 	<string name="customtl_cert_unreadable">Podpisový certifikát musí byť čitateľný súbor zadaný absolútnou cestou: %1$s</string>
 	<string name="customtl_cert_label">Podpisový certifikát (voliteľné)</string>
+	<string name="customtl_cert_placeholder">/cesta/k/podpisovemu-certifikatu.pem</string>
 	<string name="customtl_browse_cert_description">Vyhľadať podpisový certifikát</string>
 	<string name="customtl_cert_path">Certifikát: %1$s</string>
 	<string name="customtl_remove_description">Odstrániť %1$s</string>
