@@ -89,6 +89,7 @@ private val logger = run {
  */
 fun main(args: Array<String>) {
 	cz.pizavo.omnisign.data.repository.DssServiceFactory.enableAiaCaIssuerFetching()
+	cz.pizavo.omnisign.data.repository.LimitedKeyConverter.limitModulusSizes()
 	cz.pizavo.omnisign.data.util.routeJavaUtilLoggingToSlf4j()
 	cz.pizavo.omnisign.data.util.allowSystemKerberosLogin()
 

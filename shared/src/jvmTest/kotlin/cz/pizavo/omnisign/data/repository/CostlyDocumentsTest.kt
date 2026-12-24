@@ -95,6 +95,7 @@ class CostlyDocumentsTest : FunSpec({
 		Triple("revocation lists", costly.revocationLists(3), "ListRevocationSource.getRevocationTokens"),
 		Triple("OCSP answers", costly.ocspAnswers(30), "SignatureValidationContext.getAllCertificateSources"),
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
+		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),
 	)
 	for ((name, document, step) in cases) {
 		test("$name end every operation in $step") {

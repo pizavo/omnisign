@@ -34,6 +34,7 @@ import org.bouncycastle.cert.ocsp.RespID
 import org.bouncycastle.cms.CMSProcessableByteArray
 import org.bouncycastle.cms.CMSSignedDataGenerator
 import org.bouncycastle.cms.SignerInfoGeneratorBuilder
+import org.bouncycastle.operator.ContentSigner
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import org.bouncycastle.tsp.TimeStampRequestGenerator
@@ -43,6 +44,7 @@ import java.io.ByteArrayOutputStream
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.interfaces.RSAPrivateKey
 import java.security.MessageDigest
 import java.security.spec.ECGenParameterSpec
 import java.util.Calendar
@@ -72,6 +74,7 @@ class CostlyDocuments {
 	private val signerKey = key()
 	private val timestampKey = key()
 	private val strangerKey = key()
+	private val rsaKey by lazy { KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair() }
 
 	private val authority = certificate("CN=authority", authorityKey, "CN=authority", authorityKey, authority = true)
 	private val signer = certificate("CN=signer", signerKey, "CN=authority", authorityKey)
@@ -132,11 +135,19 @@ class CostlyDocuments {
 		}
 	})
 
-	/** [signed] with a certificate for each of [keys], under the name that [name] gives it. */
+	/**
+	 * A signed document with a certificate for each of [keys], under the name that [name] gives it. All of them and
+	 * the signer's name CN=stranger as their issuer, and an RSA key that is not among [keys] signed them.
+	 */
 	fun certificatesFor(keys: List<SubjectPublicKeyInfo>, name: (Int) -> String = { "CN=holder $it" }): ByteArray =
 		withRevocationMaterial(
-			keys.mapIndexed { index, key -> certificate(name(index), key, "CN=stranger", strangerKey) }
+			keys.mapIndexed { index, key -> certificate(name(index), key, "CN=stranger", rsaKey) },
+			document = sign(blank(), listOf(certificate("CN=signer", signerKey, "CN=stranger", rsaKey))),
 		)
+
+	/** A document of one page with a signature made with [key], whose certificate the authority issued. */
+	fun signedWith(key: KeyPair): ByteArray =
+		sign(blank(), listOf(certificate("CN=signer", key, "CN=authority", authorityKey), authority), key)
 
 	/** A key pair on the curve P-256. */
 	private fun key(): KeyPair =
@@ -198,14 +209,15 @@ class CostlyDocuments {
 		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
 	}
 
-	/** [document] signed with [signerKey], in a signature that carries [certificates], the signer's first. */
+	/** [document] signed with [key], in a signature that carries [certificates], the signer's first. */
 	private fun sign(
 		document: ByteArray,
 		certificates: List<X509CertificateHolder> = listOf(signer, authority),
+		key: KeyPair = signerKey,
 	): ByteArray = withSignature(document, "ETSI.CAdES.detached", null) { content ->
 		CMSSignedDataGenerator().apply {
 			addSignerInfoGenerator(
-				SignerInfoGeneratorBuilder(digests).build(contentSigner(signerKey), certificates.first())
+				SignerInfoGeneratorBuilder(digests).build(contentSigner(key), certificates.first())
 			)
 			addCertificates(CollectionStore(certificates))
 		}.generate(CMSProcessableByteArray(content), false).encoded
@@ -270,7 +282,10 @@ class CostlyDocuments {
 	}
 
 	/** Signs what BouncyCastle builds with [key]. */
-	private fun contentSigner(key: KeyPair) = JcaContentSignerBuilder("SHA256withECDSA").build(key.private)
+	private fun contentSigner(key: KeyPair): ContentSigner {
+		val algorithm = if (key.private is RSAPrivateKey) "SHA256withRSA" else "SHA256withECDSA"
+		return JcaContentSignerBuilder(algorithm).build(key.private)
+	}
 
 	companion object {
 		private const val SIGNATURE_BYTES = 2_600

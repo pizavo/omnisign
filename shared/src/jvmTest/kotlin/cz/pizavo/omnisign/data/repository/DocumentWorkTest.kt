@@ -5,7 +5,9 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.kotest.matchers.types.shouldBeSameInstanceAs
+import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 import kotlin.time.Duration
@@ -182,6 +184,13 @@ class DocumentWorkTest : FunSpec({
 			elsewhere.shouldBeNull()
 		}
 		DocumentWork.current().shouldBeNull()
+	}
+
+	test("keys are read through the limits, also after another provider was created") {
+		val key = CostlyKeys().rsa(exponentBits = 65)
+		BouncyCastleProvider()
+
+		work(WorkClock()).run { BouncyCastleProvider.getPublicKey(key) }.shouldBeInstanceOf<UnusableKey>()
 	}
 
 	test("without a clock of its own it measures what the thread computes") {

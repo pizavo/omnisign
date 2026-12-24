@@ -405,11 +405,21 @@ go on, in every place where a document can make DSS repeat a step very often:
 | `WorkCheckingCertificateSource`      | The search for issuers among many certificates or OCSP answers   |
 | `WorkCheckingRevocationDataVerifier` | The check of many revocation lists                               |
 | `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
+| `LimitedKeyConverter`                | The reading of many public keys                                  |
 
 None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
 step that calls nothing back until it is done, such as the comparison of annotations, is refused
 beforehand when it would take longer than the time that is left. When you upgrade DSS, run
 `CostlyDocumentsTest`: it fails when a step has lost its check.
+
+Reading one public key and verifying one signature with it cannot be interrupted at all, and a
+certificate can hold a key made to be slow. `DocumentWork.run` therefore has BouncyCastle read the keys
+through a `LimitedKeyConverter`. A key with an RSA, DSA or Diffie-Hellman number above 8192 bits, an RSA
+exponent above 64 bits, or a curve of its own with parameters no real curve has becomes an
+`UnusableKey`: DSS still lists the certificate, but verifies nothing with it. BouncyCastle has one table
+of converters for the whole process, and each new `BouncyCastleProvider` writes its own back, so never
+create one in product code. Keys read outside an operation, such as those of a trusted list, fall under
+the size limits that `LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size

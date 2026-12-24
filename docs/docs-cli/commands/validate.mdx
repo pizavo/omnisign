@@ -225,6 +225,10 @@ same limit holds for [`renew`](renew#per-file-outcomes), `timestamp`, and `sign`
 and no ordinary document comes near it: on a recent processor, one with twenty signatures and ten
 archive timestamps takes less than twenty seconds.
 
+A certificate can also hold a key that is only there to be slow, such as an RSA key above 8192 bits. The
+report lists such a certificate, but a signature made with its key is not valid. Certificate authorities
+issue no such keys.
+
 ### Trusted list notices
 
 If one or more EU member-state trusted lists cannot be reached at validation time (e.g., due to

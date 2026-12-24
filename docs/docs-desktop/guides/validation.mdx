@@ -45,7 +45,8 @@ it would take hours. OmniSign therefore spends at most 15 minutes of computing t
 not counting the time it waits for servers. When a document needs more, the panel shows the error *"The
 document takes too much computing time to check"* instead of a result. The Sign and Timestamp dialogs
 and the renewal of archived documents have the same limit. No ordinary document comes near it, so don't
-trust one that does.
+trust one that does. A signature made with a key that is only there to be slow, such as an RSA key above
+8192 bits, is not valid either. Certificate authorities issue no such keys.
 
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/validation-refresh.avif')} alt="Refreshing the Signature panel to validate the document" />
