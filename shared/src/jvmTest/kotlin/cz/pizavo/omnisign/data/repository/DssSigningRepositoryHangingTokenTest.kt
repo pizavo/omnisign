@@ -4,6 +4,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.TokenListingAccess
 import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -29,6 +30,7 @@ import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -54,7 +56,8 @@ import kotlin.time.Instant
  * token whose session is still closing is not asked at all. Either way a warning names the token and says that it does
  * not answer. The token is not reported as locked, so nobody is asked for its PIN, neither by an unlock nor by a
  * signature, and a stored PIN that it refuses only after its listing was given up is not submitted to it again. The
- * same goes for a certificate store of the system, while the time in which the user types a PIN never counts.
+ * same goes for a certificate store of the system, while the time in which the user types a PIN never counts. A PIN is
+ * not asked for again while the listing with the one typed before hangs.
  *
  * The [TokenService] is a mock whose listing of the hanging token ignores its cancellation, as a call into a PKCS#11
  * library does. No time limit of a test can end such a listing, so it fails by itself after ten seconds.
@@ -94,14 +97,16 @@ class DssSigningRepositoryHangingTokenTest : FunSpec({
 		coEvery { tokenService.requestPin(any()) } returns pin
 	}
 
-	/** A repository that gives up on the listing of a token or a store after 200 milliseconds. */
-	fun repository() = DssSigningRepository(
+	/** A repository that lists under [limit], which gives up on a token or a store after 200 milliseconds. */
+	fun repository(
+		limit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(200.milliseconds, 200.milliseconds),
+	) = DssSigningRepository(
 		tokenService, mockk { coEvery { getCurrentConfig() } returns AppConfig(global = GlobalConfig()) },
 		mockk<CredentialStore> { every { getPassword(any(), any()) } answers { pin.takeIf { storedPin } } },
 		mockk(relaxed = true), AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(), trustStore,
 		DocumentInputErrorDetector(), sessions, SignatureSpaceErrorDetector(), DssLogCapture(),
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
-		TokenListingLimit(200.milliseconds, 200.milliseconds),
+		limit,
 	)
 
 	/** Wait for [answer], ignoring a cancellation as a call into a library does, and fail after ten seconds. */
@@ -215,19 +220,45 @@ class DssSigningRepositoryHangingTokenTest : FunSpec({
 		}
 	}
 
-	test("a token that hangs once its PIN was typed is named in a warning, and the next one is asked for its PIN") {
+	test("a token that hangs once its PIN was typed is named in a warning, and its PIN is not asked for again") {
 		val answer = CompletableDeferred<OperationResult<List<CertificateEntry>>>()
 		storedPin = false
 		coEvery { tokenService.loadCertificates(hanging, pin) } coAnswers {
 			hangUntil(answer)
 		}
 		coEvery { tokenService.loadCertificates(other, pin) } returns listOf(otherCertificate).right()
+		val repository = repository()
 
 		try {
-			shouldWarnOfHangingToken(repository().list())
+			repeat(2) { shouldWarnOfHangingToken(repository.list()) }
+
+			coVerify(exactly = 1) { tokenService.requestPin(hanging) }
+			coVerify(exactly = 1) { tokenService.loadCertificates(hanging, any()) }
+			coVerify(exactly = 2) { tokenService.requestPin(other) }
 		} finally {
 			answer.complete(notAnswering.left())
 		}
+	}
+
+	test("the limit learns which PIN a listing logs in with, so that searches with different ones share none") {
+		val store = TokenInfo("windows-my", "Windows Certificate Store (MY)", TokenType.WINDOWS_MY, requiresPin = false)
+		val listings = mutableListOf<Pair<TokenInfo, TokenListingAccess>>()
+		val limit = mockk<TokenListingLimit<List<CertificateEntry>?>> {
+			coEvery { awaitEarlier(any()) } returns null
+			coEvery { run(any(), any(), any()) } answers {
+				listings += firstArg<TokenInfo>() to secondArg<TokenListingAccess>()
+				null.right()
+			}
+		}
+		coEvery { tokenService.discoverTokens() } returns listOf(store, other).right()
+
+		repository(limit).list()
+
+		listings shouldContainExactlyInAnyOrder listOf(
+			store to TokenListingAccess.NoPin,
+			other to TokenListingAccess.StoredPin(pin),
+			other to TokenListingAccess.TypedPin(pin),
+		)
 	}
 
 	listOf(true, false).forEach { ownPinPad ->

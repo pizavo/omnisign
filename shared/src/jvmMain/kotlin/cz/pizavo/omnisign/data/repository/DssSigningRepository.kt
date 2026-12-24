@@ -6,6 +6,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.TokenListingAccess
 import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.service.missingTokenPin
 import cz.pizavo.omnisign.data.util.toKotlinInstant
@@ -93,7 +94,7 @@ class DssSigningRepository(
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 	private val tokenLocks: Pkcs11TokenLocks,
-	private val listingLimit: TokenListingLimit = TokenListingLimit(),
+	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -403,14 +404,18 @@ class DssSigningRepository(
 	 *
 	 * Only what follows the entry of the PIN is given up after a while ([TokenListingLimit]). A token of a library
 	 * the user marked as having its own PIN pad has no limit, as nothing tells when the PIN was typed there.
+	 *
+	 * The PIN is not asked for while an earlier listing of the token hangs, as nothing would log in with it.
 	 */
 	private suspend fun loadPromptedCertificates(token: TokenInfo): OperationResult<List<CertificateEntry>> {
+		listingLimit.awaitEarlier(token)?.let { return it.left() }
 		if (tokenService.hasOwnPinPad(token)) return tokenService.loadCertificates(token, null)
 		currentCoroutineContext().ensureActive()
 		val pin = tokenService.requestPin(token)
 		currentCoroutineContext().ensureActive()
 		if (pin == null) return SigningError.pinEntryCancelled(token.name).left()
-		return listingLimit.run(token) { tokenService.loadCertificates(token, pin) }
+		return listingLimit.run(token, TokenListingAccess.TypedPin(pin)) { tokenService.loadCertificates(token, pin) }
+			.map { it.orEmpty() }
 	}
 
 	/**
@@ -446,7 +451,7 @@ class DssSigningRepository(
 		if (token.requiresPin) {
 			val storedPin = readStoredPin(token) ?: return discoverWithoutLogin(token)
 			currentCoroutineContext().ensureActive()
-			return listingLimit.run(token) {
+			return listingLimit.run(token, TokenListingAccess.StoredPin(storedPin)) {
 				loginWithStoredPin(token, storedPin, refusalIn = { it.leftOrNull()?.cause }) {
 					tokenService.loadCertificatesSilent(token, storedPin)
 				} ?: null.right()
@@ -458,10 +463,12 @@ class DssSigningRepository(
 				},
 			)
 		}
-		return listingLimit.run(token) { tokenService.loadCertificatesSilent(token, null) }.fold(
+		return listingLimit.run(token, TokenListingAccess.NoPin) {
+			tokenService.loadCertificatesSilent(token, null)
+		}.fold(
 			ifLeft = { error -> inaccessible(token, error) },
 			ifRight = { certs ->
-				CertificateDiscoveryResult(certificates = certs.toAvailableCertificateInfoList(token))
+				CertificateDiscoveryResult(certificates = certs.orEmpty().toAvailableCertificateInfoList(token))
 			},
 		)
 	}

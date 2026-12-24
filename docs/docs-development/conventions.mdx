@@ -167,8 +167,17 @@ Nothing may wait for a token between `beginDiscovery` and `endDiscovery`, as eve
 waits for `discoveryRunning`: a call that can hang there, such as one to PC/SC, runs on a thread of its
 own that is given up after a while (`Pkcs11PcscCalaisResolver`). A search lists each token it logs in
 to, and each store of the operating system, under `TokenListingLimit`, so that one that hangs keeps no
-other from being listed. Leave the time in which the user types a PIN out of it. A store has a longer
-limit, as the system may ask the user in a window of its own while the store is listed.
+other from being listed. Leave the time in which the user types a PIN out of it, and ask
+`awaitEarlier` before you ask the user for one, so that nobody types a PIN for a token that hangs. A
+store has a longer limit, as the system may ask the user in a window of its own while the store is
+listed.
+
+`TokenListingLimit` runs one listing of a token or a store at a time, as a cancelled search cannot end
+a call that hangs. A later search waits for the listing under way, for what is left of that one's time,
+and does not take its answer over, which may be older than the card in the reader. Searches that waited
+share the next listing only if they use the same PIN, stored or typed alike (`TokenListingAccess`). The
+listings run on threads of their own, apart from those of `Dispatchers.IO` and from the timer that ends
+the wait for them.
 
 Each close the cache learns of (`invalidate`, which a connection opened for one signature or one
 listing reports once it has closed, `invalidateAll` and the idle countdown) moves the token's

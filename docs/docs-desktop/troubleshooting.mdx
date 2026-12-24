@@ -174,7 +174,8 @@ back in, or restart OmniSign.
 The Windows Certificate Store and the macOS Keychain can stop answering too, as Windows asks for the
 key of each certificate, also of one on a card. The system may ask you for a card, a password or your
 consent in a window of its own while they are listed, so OmniSign waits for them for five minutes. If
-such a window is open, answer it and use **Rescan tokens**.
+such a window is open, answer it and use **Rescan tokens**. Closing the signing dialog and opening it
+again does not start the five minutes anew.
 
 On Windows, a card reader that does not answer within 10 seconds is left out of the search too. The
 log then names it: open the log folder with **Open folder** in the Help panel's
