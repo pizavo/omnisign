@@ -395,6 +395,16 @@ had. `RefusedAnswerExtensionTest` checks that.
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.
 
+The factory also turns off DSS's visual comparison. That is the only check that tells of a changed look
+of a form field or an annotation, but DSS draws both states of every page for it, and PDFBox reserves
+whatever memory a page asks for, which a few kilobytes can bring to gigabytes. Nothing except a
+validation report says what it finds, so `DssValidationRepository` alone sets a `PageComparison`
+instead. It hashes what each state of a page is drawn from (`PageFingerprints`): size, contents,
+resources, layers, and the look of its annotations, with streams as they lie in the file, packed. No
+page is ever drawn, and no stream unpacked but for the few bytes that show that an empty signature
+field had no look. So documents of any number of pages are compared, where DSS stops at ten. In return
+a page that was written anew and looks the same counts as changed, and so does one that cannot be read.
+
 ## How a DSS warning becomes a sentence
 
 DSS reports problems in two incompatible ways: through *alerts* on the `CertificateVerifier`, and by

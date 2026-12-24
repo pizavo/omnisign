@@ -6,6 +6,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.file.isReadableDataFile
+import cz.pizavo.omnisign.data.pdf.PageComparison
 import cz.pizavo.omnisign.data.trust.certFingerprint
 import cz.pizavo.omnisign.data.util.extractCertificateDetails
 import cz.pizavo.omnisign.data.util.readableDistinguishedName
@@ -232,7 +233,8 @@ class DssValidationRepository(
 					val requested = parameters.language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
 					setLocale(dssMessageLocale(requested))
 					if (this is PDFDocumentValidator) {
-						setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
+						val pdf = dssServiceFactory.buildPdfObjectFactory()
+						setPdfObjFactory(pdf.apply { setPdfDifferencesFinder(PageComparison()) })
 					}
 				}
 

@@ -253,6 +253,7 @@ class LoopbackPki : AutoCloseable {
 	 * @param level The level the signature is made at.
 	 * @param verifier Gives DSS the revocation data that [level] needs, if any.
 	 * @param document The PDF to sign, by default one without a signature.
+	 * @param adjust Changes the parameters of the signature, for example to give it a look.
 	 */
 	fun signedPdf(
 		signer: Member,
@@ -262,12 +263,14 @@ class LoopbackPki : AutoCloseable {
 			if (timestamps == null) SignatureLevel.PAdES_BASELINE_B else SignatureLevel.PAdES_BASELINE_T,
 		verifier: CertificateVerifier = CommonCertificateVerifier(true),
 		document: ByteArray = unsignedPdf(),
+		adjust: PAdESSignatureParameters.() -> Unit = {},
 	): ByteArray {
 		val parameters = PAdESSignatureParameters().apply {
 			signingCertificate = signer.token
 			certificateChain = included.map { it.token }
 			signatureLevel = level
 			digestAlgorithm = DigestAlgorithm.SHA256
+			adjust()
 		}
 		val service = PAdESService(verifier).apply {
 			setPdfObjFactory(PdfBoxNativeObjectFactory())

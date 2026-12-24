@@ -113,8 +113,10 @@ class DocumentOperations(
 		)
 	)
 
-	/** Validate [document]. */
+	/** Validate [document], for a report in English. */
 	suspend fun validate(document: ByteArray): OperationResult<ValidationReport> = validation.validateDocument(
-		ValidationParameters(inputBytes = document, inputName = "signed.pdf", resolvedConfig = config)
+		ValidationParameters(
+			inputBytes = document, inputName = "signed.pdf", resolvedConfig = config, language = "en",
+		)
 	)
 }

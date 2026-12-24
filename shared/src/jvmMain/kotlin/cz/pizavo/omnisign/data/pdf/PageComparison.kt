@@ -1,0 +1,72 @@
+package cz.pizavo.omnisign.data.pdf
+
+import eu.europa.esig.dss.pdf.PdfDocumentReader
+import eu.europa.esig.dss.pdf.modifications.CommonPdfModification
+import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
+import eu.europa.esig.dss.pdf.modifications.PdfDifferencesFinder
+import eu.europa.esig.dss.pdf.modifications.PdfModification
+import eu.europa.esig.dss.pdf.pdfbox.PdfBoxDocumentReader
+import io.github.oshai.kotlinlogging.KotlinLogging
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotation
+
+private val logger = KotlinLogging.logger {}
+
+/**
+ * Tells which pages of a document look different now from when it was signed, by what they are drawn from.
+ *
+ * DSS's [DefaultPdfDifferencesFinder] draws both states of each page to find that out, and nothing else in a report
+ * tells that the look of a form field or of an annotation was changed after signing. PDFBox reserves whatever memory
+ * a page asks for, though, so a small document could take up all there is. Here no page is drawn: a page looks
+ * different when its [PageFingerprints] do. That also holds for a page that was written anew and looks the same, and
+ * for one that cannot be read in one of the states or in both.
+ *
+ * DSS leaves out documents of more than ten pages, as drawing is slow, and here all pages are compared. As with DSS,
+ * what was added on top of a page after signing does not count, as other checks tell of it.
+ *
+ * One comparison serves one validation, which compares each signature's state of the document with the last one.
+ */
+class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
+
+	private var last: Pair<PdfDocumentReader, PageFingerprints>? = null
+
+	override fun getVisualDifferences(
+		signedRevisionReader: PdfDocumentReader,
+		finalRevisionReader: PdfDocumentReader,
+	): List<PdfModification> {
+		val signed = signedRevisionReader as PdfBoxDocumentReader
+		val final = finalRevisionReader as PdfBoxDocumentReader
+		val before = PageFingerprints(signed.pdDocument)
+		val now = last?.takeIf { it.first === final }?.second
+			?: PageFingerprints(final.pdDocument).also { last = final to it }
+		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
+			try {
+				before.of(signed.getPDPage(number), signed.getPDPage(number).annotations) !=
+					now.of(final.getPDPage(number), annotationsKept(number, signed, final))
+			} catch (e: Exception) {
+				unreadable(number, e)
+			} catch (e: StackOverflowError) {
+				unreadable(number, e)
+			}
+		}.map { CommonPdfModification(it) }
+	}
+
+	/** Take the page with [number] for one that looks different, as [cause] keeps it from being read. */
+	private fun unreadable(number: Int, cause: Throwable): Boolean {
+		logger.warn { "Page $number cannot be read to compare it with its signed state: ${cause.message ?: cause}" }
+		return true
+	}
+
+	/**
+	 * The annotations on the page with [number] of [final], in their order, without those that are not in [signed], by
+	 * the place, the name and the state that DSS tells them apart by.
+	 */
+	private fun annotationsKept(
+		number: Int,
+		signed: PdfBoxDocumentReader,
+		final: PdfBoxDocumentReader,
+	): List<PDAnnotation> {
+		val known = signed.getPdfAnnotations(number).toSet()
+		val withPlace = final.getPdfAnnotations(number).iterator()
+		return final.getPDPage(number).annotations.filter { it.rectangle == null || withPlace.next() in known }
+	}
+}

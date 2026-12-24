@@ -28,6 +28,7 @@ import eu.europa.esig.dss.model.tsl.TLInfo
 import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
+import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
@@ -666,6 +667,11 @@ class DssServiceFactory(
 	 * Build a memory-efficient [PdfBoxNativeObjectFactory] that spills large documents to a
 	 * temporary file once the in-heap limit is exceeded, and whose services check a document's
 	 * permissions with a [SignatureRestrictionChecker].
+	 *
+	 * DSS would draw the pages of a signed document to compare how they look now with their signed
+	 * state, with whatever memory they ask for. The factory turns that off. Only a validation report
+	 * says what the comparison finds, so [DssValidationRepository] alone sets another, which draws
+	 * nothing: [PageComparison][cz.pizavo.omnisign.data.pdf.PageComparison].
 	 */
 	fun buildPdfObjectFactory(): PdfBoxNativeObjectFactory =
 		PdfBoxNativeObjectFactory().apply {
@@ -673,6 +679,9 @@ class DssServiceFactory(
 				PdfMemoryUsageSetting.mixed(MEMORY_LIMIT_BYTES, TEMP_FILE_LIMIT_BYTES)
 			)
 			setPdfPermissionsChecker(SignatureRestrictionChecker())
+			setPdfDifferencesFinder(
+				DefaultPdfDifferencesFinder().apply { setMaximalPagesAmountForVisualComparison(0) }
+			)
 		}
 	
 	/**
