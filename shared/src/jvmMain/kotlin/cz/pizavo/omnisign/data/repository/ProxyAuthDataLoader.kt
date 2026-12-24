@@ -28,6 +28,10 @@ import java.net.ProxySelector
  * follow, which then fail with a [ProxyLoginRefusedException] unless the proxy lets them through
  * without it ([ProxyLoginExec], [ProxyLoginGuard]).
  *
+ * Over `https` only the server at the end of the proxy's tunnel can answer a request. When the proxy
+ * opens none, the request fails with a [ProxyTunnelRefusedException], whatever the proxy answered
+ * ([ProxyTunnelExec]).
+ *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
  * and none for downloads.
@@ -63,6 +67,9 @@ open class ProxyAuthDataLoader(
 			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))
 			.setRequestExecutor(ProxyLoginRequestExecutor())
 			.addExecInterceptorBefore(
+				ChainElement.RETRY.name, "tunnel-login", ProxyTunnelExec(ProxyTunnelExec.Position.BEFORE_LOGIN)
+			)
+			.addExecInterceptorBefore(
 				ChainElement.RETRY.name,
 				"proxy-login",
 				ProxyLoginExec(proxyLogins(selector), loginGuard, documentNamesServer),
@@ -72,6 +79,12 @@ open class ProxyAuthDataLoader(
 			)
 			.addExecInterceptorBefore(
 				ChainElement.MAIN_TRANSPORT.name, "tunnel-schemes", ProxySchemesExec(tunnelUp = true)
+			)
+			.addExecInterceptorBefore(
+				ChainElement.CONNECT.name, "tunnel-answer", ProxyTunnelExec(ProxyTunnelExec.Position.BEFORE_CONNECT)
+			)
+			.addExecInterceptorBefore(
+				ChainElement.MAIN_TRANSPORT.name, "tunnel-up", ProxyTunnelExec(ProxyTunnelExec.Position.IN_TUNNEL)
 			)
 	}
 

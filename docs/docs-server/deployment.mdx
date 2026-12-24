@@ -311,11 +311,13 @@ outboundProxy:
 
 Every online request then goes through it, `http://` and `https://` URLs alike: an `https://`
 request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
-through it, so the proxy relays the request without reading it. The password of a proxy that asks for
-a username comes from `OMNISIGN_PROXY_PASSWORD` (see [Secrets](configuration#secrets)), never from
-`server.yml`. The connection to the proxy itself is plain HTTP, so the password crosses the network
-between the server and the proxy as the proxy's authentication scheme sends it, in clear text for
-`Basic`.
+through it, so the proxy relays the request without reading it. A proxy that answers with a
+redirect, a page or an error instead of opening the tunnel fails the request, and the error in the
+log names the proxy and its HTTP status: OmniSign never takes such an answer for the server's. The
+password of a proxy that asks for a username comes from `OMNISIGN_PROXY_PASSWORD` (see
+[Secrets](configuration#secrets)), never from `server.yml`. The connection to the proxy itself is
+plain HTTP, so the password crosses the network between the server and the proxy as the proxy's
+authentication scheme sends it, in clear text for `Basic`.
 
 Without an `outboundProxy` block, the server follows the proxy that Java system properties name: in
 `JAVA_OPTS` for the launcher of `installDist`, in the same assignment as `-Duser.home`, and in

@@ -145,12 +145,14 @@ OmniSign has to use another, or one that asks for a username and password.
 
 Every online request then goes through the proxy, `http://` and `https://` addresses alike: an
 `https://` request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what
-it sends through it, so the proxy relays the request without reading it. One proxy serves both, as
-nearly every proxy does; where `https://` addresses need a proxy of their own, leave this off and
-set both in the operating system's proxy settings. The proxy is a global setting, which every
-profile uses. The connection to the proxy itself is plain HTTP, so the password crosses the network
-between the computer and the proxy as the proxy's authentication scheme sends it, in clear text for
-`Basic`.
+it sends through it, so the proxy relays the request without reading it. A proxy that answers with a
+redirect, a page or an error instead of opening the tunnel fails the request, and the error names
+the proxy and its HTTP status: OmniSign never takes such an answer for the server's. One proxy
+serves both, as nearly every proxy does; where `https://` addresses need a proxy of their own, leave
+this off and set both in the operating system's proxy settings. The proxy is a global setting, which
+every profile uses. The connection to the proxy itself is plain HTTP, so the password crosses the
+network between the computer and the proxy as the proxy's authentication scheme sends it, in clear
+text for `Basic`.
 
 A proxy whose username and password you set here gets them in the first of `NTLM`, `Digest` and
 `Basic` that it offers, and your Kerberos login (`Negotiate`) only when it offers none of the three. A

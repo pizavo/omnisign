@@ -68,7 +68,7 @@ class FakeChallengingServer(
 	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
 	private val received = CopyOnWriteArrayList<Received>()
 	private val proxyLogins = AtomicInteger()
-	private val tls: SSLContext by lazy(::serverTls)
+	private val tls: SSLContext by lazy { serverTls(TUNNEL_HOST) }
 
 	/** The host the server listens on. */
 	val host: String = LOOPBACK
@@ -191,11 +191,11 @@ class FakeChallengingServer(
 		/** The header value of a `Basic` login with [login], a `user:password`. */
 		fun basic(login: String): String = "Basic ${Base64.encode(login.encodeToByteArray())}"
 
-		/** The TLS set-up of the server behind the tunnel, with a self-signed certificate made for it. */
-		private fun serverTls(): SSLContext {
+		/** The TLS set-up of the server [host] behind a tunnel, with a self-signed certificate made for it. */
+		fun serverTls(host: String): SSLContext {
 			val keyPair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
 			val now = Clock.System.now()
-			val name = X500Name("CN=$TUNNEL_HOST")
+			val name = X500Name("CN=$host")
 			val certificate = JcaX509v3CertificateBuilder(
 				name,
 				BigInteger.ONE,

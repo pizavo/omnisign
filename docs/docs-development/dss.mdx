@@ -179,6 +179,16 @@ timeouts to `ldap` and `ftp` URLs, for which `CommonsDataLoader` sets none. A re
 proxy connects only to the proxy, so there the limit and the skipping hold for the proxy; a server the
 proxy reports as unreachable is asked for again.
 
+Every loader requests through a `ProxyAuthDataLoader`, which adds steps to HttpClient's chain.
+HttpClient asks a proxy for the tunnel to an `https` server with a `CONNECT` and hands any answer but
+200 up as the response to the request itself, although the proxy wrote it, or anyone on the
+unencrypted way there. The steps above would follow its redirect, answer its `401` with the timestamp
+server's password, and read a timestamp reply in its body. `ProxyTunnelExec`, one step in front of the
+one that connects and one behind it, notes whether the request ever reached the tunnel, and ends it
+with a `ProxyTunnelRefusedException` when it did not. A third stands in front of `ProxyLoginExec`,
+which has to see a `407` first. An `http` request has no tunnel: the proxy answers it in the server's
+place, and nothing tells the two apart.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.
