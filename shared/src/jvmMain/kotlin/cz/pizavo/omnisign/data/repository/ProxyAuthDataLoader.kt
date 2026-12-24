@@ -31,9 +31,10 @@ import java.net.ProxySelector
  *
  * Over `https` only the server at the end of the proxy's tunnel can answer a request. When the proxy
  * opens none, the request fails with a [ProxyTunnelRefusedException], whatever the proxy answered
- * ([ProxyTunnelExec]). Nor does the loader follow a redirect from `https` to `http`
- * ([HttpsKeepingRedirectStrategy]), unless [followsToHttp] says that its downloads need no protection
- * on their way.
+ * ([ProxyTunnelExec]), and with a [ProxyForgedAnswerException] when the proxy opens one and sends an
+ * answer of its own through it ([ProxyTunnelRequestExecutor]). Nor does the loader follow a redirect
+ * from `https` to `http` ([HttpsKeepingRedirectStrategy]), unless [followsToHttp] says that its
+ * downloads need no protection on their way.
  *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
@@ -74,7 +75,7 @@ open class ProxyAuthDataLoader(
 			.setProxySelector(selector)
 			.setDefaultAuthSchemeRegistry(proxyAuthSchemeRegistry(kerberos))
 			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))
-			.setRequestExecutor(ProxyLoginRequestExecutor())
+			.setRequestExecutor(ProxyTunnelRequestExecutor(ProxyLoginRequestExecutor()))
 			.addExecInterceptorBefore(
 				ChainElement.RETRY.name, "tunnel-login", ProxyTunnelExec(ProxyTunnelExec.Position.BEFORE_LOGIN)
 			)

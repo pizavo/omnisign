@@ -18,7 +18,8 @@ import kotlin.concurrent.thread
  * It opens a tunnel or refuses it, as [tunnels] says. A tunnel goes on under TLS with a self-signed
  * certificate for the host the `CONNECT` names, and the server at its end answers with [server]. A
  * request in absolute form, `GET http://host/`, gets [http]. It closes each connection after its answer,
- * so a request sent again needs a new connection, and over `https` a new tunnel.
+ * so a request sent again needs a new connection, and over `https` a new tunnel. Only one that
+ * [renewsNonce] keeps a connection on which it has asked for a login.
  *
  * @property tunnels What each `CONNECT` in turn is answered with, the last one's answer going to those
  *   after it too: `null` opens the tunnel.
@@ -26,26 +27,36 @@ import kotlin.concurrent.thread
  * @property http What it answers a request for an `http` URL.
  * @property credentials The `user:password` it asks for in `Basic` before it answers anything else, or
  *   `null` for none.
+ * @property renewsNonce Whether it asks for a login in `Digest` instead, and once more, with a new nonce,
+ *   on the connection the login came on, as a proxy does whose nonces run out. It checks neither login.
+ * @property behind What it sends in clear text right behind the `200` that opens a tunnel, in one write
+ *   with it.
+ * @property late What it answers the client's part of the TLS handshake with, in clear text and in the
+ *   server's place, or `null` to let the server answer.
  */
 class FakeTunnelProxy(
 	private val tunnels: List<Answer?>,
 	private val server: Answer = Answer("200 OK"),
 	private val http: Answer = Answer("200 OK"),
 	private val credentials: String? = null,
+	private val renewsNonce: Boolean = false,
+	private val behind: ByteArray = ByteArray(0),
+	private val late: ByteArray? = null,
 ) : AutoCloseable {
 
 	/** An answer: its status with the reason phrase, its headers, each a whole line, and its body. */
 	class Answer(val status: String, val headers: List<String> = emptyList(), val body: ByteArray = ByteArray(0))
 
 	/**
-	 * A request it received: its request line, whether it came through a tunnel, and its `Authorization`
-	 * and `Proxy-Authorization` headers.
+	 * A request it received: its request line, whether it came through a tunnel, its `Authorization` and
+	 * `Proxy-Authorization` headers, and the port of the client's end of the connection it came on.
 	 */
 	data class Received(
 		val line: String,
 		val inTunnel: Boolean,
 		val authorization: String?,
 		val proxyAuthorization: String?,
+		val clientPort: Int,
 	)
 
 	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
@@ -77,14 +88,23 @@ class FakeTunnelProxy(
 
 	/** Answer the request that comes on [connection], and the one that comes through the tunnel it opens. */
 	private fun serve(connection: Socket) {
-		val request = receive(connection, inTunnel = false) ?: return
-		if (credentials != null && request.proxyAuthorization != FakeChallengingServer.basic(credentials)) {
-			return send(connection, ASKS_FOR_LOGIN)
+		var request = receive(connection, inTunnel = false) ?: return
+		while (true) {
+			val challenge = challengeTo(request.proxyAuthorization) ?: break
+			val answer = Answer("407 Proxy Authentication Required", listOf("Proxy-Authenticate: $challenge"))
+			send(connection, answer, keeps = renewsNonce)
+			if (!renewsNonce) return
+			request = receive(connection, inTunnel = false) ?: return
 		}
 		if (!request.line.startsWith("CONNECT ")) return send(connection, http)
 		val refusal = tunnels[asked.getAndIncrement().coerceAtMost(tunnels.lastIndex)]
 		if (refusal != null) return send(connection, refusal)
-		connection.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".encodeToByteArray())
+		connection.getOutputStream().write("HTTP/1.1 200 Connection established\r\n\r\n".encodeToByteArray() + behind)
+		if (late != null) {
+			connection.getInputStream().read()
+			connection.getOutputStream().write(late)
+			return connection.shutdownOutput()
+		}
 		val tls = certificates.computeIfAbsent(
 			request.line.removePrefix("CONNECT ").substringBefore(':'),
 			FakeChallengingServer::serverTls,
@@ -94,9 +114,20 @@ class FakeTunnelProxy(
 		tunnel.use { secure -> receive(secure, inTunnel = true)?.let { send(secure, server) } }
 	}
 
-	/** Send [answer] on [connection]. */
-	private fun send(connection: Socket, answer: Answer) {
-		val headers = answer.headers + "Content-Length: ${answer.body.size}" + "Connection: close"
+	/** The challenge that answers a request with this [login], or `null` when the proxy lets it through. */
+	private fun challengeTo(login: String?): String? = when {
+		renewsNonce && login == null -> "Digest realm=\"proxy\", nonce=\"first\", qop=\"auth\""
+		renewsNonce && "nonce=\"first\"" in login.orEmpty() ->
+			"Digest realm=\"proxy\", nonce=\"second\", qop=\"auth\", stale=true"
+
+		credentials != null && login != FakeChallengingServer.basic(credentials) -> "Basic realm=\"proxy\""
+		else -> null
+	}
+
+	/** Send [answer] on [connection], and say in it whether the proxy [keeps] the connection. */
+	private fun send(connection: Socket, answer: Answer, keeps: Boolean = false) {
+		val headers = answer.headers + "Content-Length: ${answer.body.size}" +
+				"Connection: ${if (keeps) "keep-alive" else "close"}"
 		connection.getOutputStream().run {
 			write("HTTP/1.1 ${answer.status}\r\n${headers.joinToString("\r\n")}\r\n\r\n".encodeToByteArray())
 			write(answer.body)
@@ -111,7 +142,7 @@ class FakeTunnelProxy(
 		val headers = generateSequence { readLine(input)?.takeIf { it.isNotEmpty() } }
 			.associate { it.substringBefore(':').trim().lowercase() to it.substringAfter(':').trim() }
 		headers["content-length"]?.toIntOrNull()?.let { input.readNBytes(it) }
-		return Received(line, inTunnel, headers["authorization"], headers["proxy-authorization"])
+		return Received(line, inTunnel, headers["authorization"], headers["proxy-authorization"], connection.port)
 			.also { received += it }
 	}
 
@@ -131,10 +162,6 @@ class FakeTunnelProxy(
 	}
 
 	companion object {
-		/** What it answers a request without the right login with. */
-		private val ASKS_FOR_LOGIN =
-			Answer("407 Proxy Authentication Required", listOf("Proxy-Authenticate: Basic realm=\"proxy\""))
-
 		/** The address the proxy listens on. */
 		private const val LOOPBACK = "127.0.0.1"
 

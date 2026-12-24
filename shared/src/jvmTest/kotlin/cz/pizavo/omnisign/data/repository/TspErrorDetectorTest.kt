@@ -471,6 +471,9 @@ class TspErrorDetectorTest : FunSpec({
 		ClientProtocolException(ProxyTunnelRefusedException(proxy, HttpHost("https", "tsa.example.com", 443), 403)) to
 				MessageKey.TIMESTAMP_PROXY_REFUSED,
 		ClientProtocolException(
+			ProxyForgedAnswerException(ProxyTunnelAttempt(proxy, HttpHost("https", "tsa.example.com", 443)))
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
 			ProxyLoginRefusedException(ProxyLogin("proxy.example", 3128, "alice", Sensitive("secret")))
 		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
 	)

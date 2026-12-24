@@ -298,13 +298,14 @@ Every online request then goes through it, `http://` and `https://` URLs alike: 
 request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
 through it, so the proxy relays the request without reading it. A proxy that answers with a
 redirect, a page or an error instead of opening the tunnel fails the request, and the error names
-the proxy and its HTTP status: OmniSign never takes such an answer for the server's. The error of a
-request whose proxy cannot be reached names the proxy too. One proxy serves both because nearly
-every proxy does; where `https://` URLs need a proxy of their own, use the environment variables or
-the Java properties below instead. The proxy is a global setting, which every profile uses, and
-`config show` lists it. Only the options given change it, as with the other settings of
-`config set`; the host and the port are needed, in the same command or an earlier one, and
-`--clear-proxy` removes the proxy.
+the proxy and its HTTP status: OmniSign never takes such an answer for the server's. Nor does it
+take anything the proxy sends through the tunnel before the encrypted connection to the server
+begins. The error of a request whose proxy cannot be reached names the proxy too. One proxy serves
+both because nearly every proxy does; where `https://` URLs need a proxy of their own, use the
+environment variables or the Java properties below instead. The proxy is a global setting, which
+every profile uses, and `config show` lists it. Only the options given change it, as with the other
+settings of `config set`; the host and the port are needed, in the same command or an earlier one,
+and `--clear-proxy` removes the proxy.
 
 `--proxy-username` and `--proxy-password` give the username and password a proxy asks for. The
 password is stored in the OS credential store, as a timestamp server's is, for the username, host

@@ -191,6 +191,12 @@ place, and nothing tells the two apart but a `407`, with which a proxy asks for 
 configured, `ProxyLoginExec` ends the request with a `ProxyLoginRequiredException`, unless a document
 names the server, which could send a `407` of its own.
 
+A `200` opens the tunnel, but HttpCore keeps what it has read behind it when the connection turns to
+TLS, and hands that out as the server's answer. TLS begins with the client's message, so nothing may
+arrive there before it. `ProxyTunnelRequestExecutor` looks for a millisecond, and closes a connection
+on which something did, with a `ProxyForgedAnswerException`. What arrives later fails the TLS
+handshake.
+
 HttpClient also reports a proxy it cannot connect to with the exceptions it has for a server, behind
 the server's URL. `ProxyConnectExec` turns those into a `ProxyUnreachableException`, which names the
 proxy. `TspErrorDetector` recognizes it and the refusals of a proxy, so that the error of a timestamp

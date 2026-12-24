@@ -18,6 +18,9 @@ import java.net.UnknownHostException
  * step, only the proxy is ever connected to where the route has one, and it looks up no other host. An
  * exception that means no connection therefore becomes a [ProxyUnreachableException] there.
  *
+ * For a request that needs a tunnel, it notes in the request's context which proxy is asked for one to
+ * which server ([ProxyTunnelAttempt]).
+ *
  * A [ProxyAuthDataLoader] puts it in front of the step that connects.
  */
 class ProxyConnectExec : ExecChainHandler {
@@ -27,7 +30,11 @@ class ProxyConnectExec : ExecChainHandler {
 		scope: ExecChain.Scope,
 		chain: ExecChain,
 	): ClassicHttpResponse {
-		val proxy = scope.route.proxyHost ?: return chain.proceed(request, scope)
+		val route = scope.route
+		val proxy = route.proxyHost ?: return chain.proceed(request, scope)
+		if (route.isTunnelled) {
+			scope.clientContext.setAttribute(ProxyTunnelAttempt.ATTRIBUTE, ProxyTunnelAttempt(proxy, route.targetHost))
+		}
 		return try {
 			chain.proceed(request, scope)
 		} catch (e: IOException) {

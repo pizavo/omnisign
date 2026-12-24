@@ -20,8 +20,8 @@ enum class TransportFailure {
 	PROXY_UNREACHABLE,
 
 	/**
-	 * A proxy that was reached did not pass the request on: it opened no tunnel to the server, or it refused
-	 * the proxy login or asked for one that is not configured.
+	 * A proxy that was reached did not pass the request on: it opened no tunnel to the server, sent an answer
+	 * of its own through one, or refused the proxy login or asked for one that is not configured.
 	 */
 	PROXY_REFUSED,
 }
@@ -36,7 +36,8 @@ internal fun Throwable.transportFailure(): TransportFailure? {
 		causes.any { it is ProxyUnreachableException } -> TransportFailure.PROXY_UNREACHABLE
 
 		causes.any {
-			it is ProxyTunnelRefusedException || it is ProxyLoginRefusedException || it is ProxyLoginRequiredException
+			it is ProxyTunnelRefusedException || it is ProxyForgedAnswerException ||
+					it is ProxyLoginRefusedException || it is ProxyLoginRequiredException
 		} -> TransportFailure.PROXY_REFUSED
 
 		causes.any {

@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeSameInstanceAs
 import io.mockk.every
@@ -51,12 +52,12 @@ class ProxyConnectExecTest : FunSpec({
 		IOException("Broken"),
 	)
 
-	/** Run a request on [route] through the step, with [rest] behind it. */
-	fun execute(route: HttpRoute, rest: () -> ClassicHttpResponse): ClassicHttpResponse {
+	/** Run a request on [route] through the step, with [rest] behind it, which gets the request's context. */
+	fun execute(route: HttpRoute, rest: (HttpClientContext) -> ClassicHttpResponse): ClassicHttpResponse {
 		val request = HttpGet("https://tsa.test/tsr")
-		val chain = mockk<ExecChain> { every { proceed(any(), any()) } answers { rest() } }
-		return ProxyConnectExec()
-			.execute(request, ExecChain.Scope("test", route, request, mockk(), HttpClientContext.create()), chain)
+		val context = HttpClientContext.create()
+		val chain = mockk<ExecChain> { every { proceed(any(), any()) } answers { rest(context) } }
+		return ProxyConnectExec().execute(request, ExecChain.Scope("test", route, request, mockk(), context), chain)
 	}
 
 	test("where the route has a proxy, a connection that did not come about is the proxy's, and says why") {
@@ -92,6 +93,22 @@ class ProxyConnectExecTest : FunSpec({
 			(noConnection + brokenConnection).forEach { failure ->
 				withClue("$route, $failure") {
 					shouldThrow<IOException> { execute(route) { throw failure } } shouldBeSameInstanceAs failure
+				}
+			}
+		}
+	}
+
+	test("only a request that needs a tunnel says which proxy is asked for one, and to which server") {
+		(proxied + direct).forEach { route ->
+			withClue(route) {
+				execute(route) { context ->
+					if (route.isTunnelled) {
+						ProxyTunnelAttempt.of(context).proxy shouldBe proxy
+						ProxyTunnelAttempt.of(context).target shouldBe https
+					} else {
+						context.getAttribute(ProxyTunnelAttempt.ATTRIBUTE).shouldBeNull()
+					}
+					mockk()
 				}
 			}
 		}
