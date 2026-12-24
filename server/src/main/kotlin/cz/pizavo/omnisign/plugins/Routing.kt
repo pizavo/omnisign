@@ -38,6 +38,7 @@ fun Application.configureRouting(
 	secureCookies: Boolean = false,
 ) {
 	val rateLimitEnabled = rateLimitConfig != null
+	val authEnabled = authConfig?.enabled == true
 	routing {
 		systemRoutes()
 
@@ -46,8 +47,8 @@ fun Application.configureRouting(
 		}
 
 		rateLimitedIf(API_RATE_LIMIT_NAME, rateLimitEnabled) {
-			logoutRoute(secureCookies)
-			if (authConfig?.enabled == true) {
+			logoutRoute(authEnabled, secureCookies)
+			if (authEnabled) {
 				authenticate(JwtSessionService.AUTH_NAME_JWT) {
 					configRoutes()
 					certificateRoutes()

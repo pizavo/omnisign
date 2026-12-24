@@ -2358,6 +2358,37 @@ class AuthRoutesTest : FunSpec({
 		}
 	}
 
+	test("without sign-in, no /auth route opens the sessions database, and a sign-out still clears the cookie") {
+		listOf(null, authConfig.copy(enabled = false)).forEach { auth ->
+			withClue("auth block: ${auth != null}") {
+				withTempSessionsDb { tempDb ->
+					testApplication {
+						application { module(authTestConfig(auth), authTestSecrets().copy(jwtSecret = null)) }
+						suspend fun send(path: String, body: String) = client.post(path) {
+							contentType(ContentType.Application.Json)
+							setBody(body)
+						}
+
+						val logout = send("/auth/logout", """{"refreshToken":"a-refresh-token"}""")
+
+						logout.status shouldBe HttpStatusCode.NoContent
+						logout.headers[HttpHeaders.SetCookie].shouldNotBeNull().run {
+							this shouldContain "omnisign_refresh="
+							this shouldContain "Max-Age=0"
+						}
+						listOf(
+							client.get("/auth/login"),
+							send("/auth/refresh", """{"refreshToken":"a-refresh-token"}"""),
+							send("/auth/exchange", """{"code":"a-code","codeVerifier":"a-verifier"}"""),
+						).forEach { it.status shouldBe HttpStatusCode.ServiceUnavailable }
+					}
+
+					tempDb.exists() shouldBe false
+				}
+			}
+		}
+	}
+
 	test("POST /auth/logout counts against the api rate-limit zone, so a spent auth zone does not block it") {
 		withTempSessionsDb {
 			testApplication {

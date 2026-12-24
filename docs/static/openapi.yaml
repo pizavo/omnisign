@@ -1197,6 +1197,8 @@ paths:
         Counted against the `api` rate limit rather than `auth`, so that spent sign-in requests cannot
         block it. Only a `204` means the tokens have been revoked and the cookie cleared: after a `429`,
         any other answer, or none, they may still be valid, so a client should keep them and try again.
+        While authentication is off, the server accepts no refresh token, so it revokes none and answers
+        with the same `204`.
       operationId: logout
       security: []
       requestBody:

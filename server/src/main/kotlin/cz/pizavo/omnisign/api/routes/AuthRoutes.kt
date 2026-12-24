@@ -504,10 +504,14 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  * behind one address, so a sign-out counted against it could be turned away with `429`, leaving
  * alive a session its user meant to end.
  *
+ * While authentication is off, the server issues no refresh token and accepts none, so it deletes none either: the
+ * answer is the same, and the sessions database is not opened, which would also create one where there is none.
+ *
+ * @param authEnabled Whether the server's configuration turns authentication on.
  * @param secureCookies Whether the refresh cookie is marked `Secure`, as [authRoutes] sets it; the
  *   cookie that clears it has to match.
  */
-fun Route.logoutRoute(secureCookies: Boolean = false) {
+fun Route.logoutRoute(authEnabled: Boolean, secureCookies: Boolean = false) {
     val refreshTokenStore by inject<RefreshTokenStore>()
 
     route("/auth/logout") {
@@ -515,7 +519,7 @@ fun Route.logoutRoute(secureCookies: Boolean = false) {
 
         post {
             val request = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
-            if (request != null && request.refreshToken.isNotBlank()) {
+            if (authEnabled && request != null && request.refreshToken.isNotBlank()) {
                 refreshTokenStore.deleteLogin(request.refreshToken)
             }
             call.response.clearRefreshCookie(secureCookies)

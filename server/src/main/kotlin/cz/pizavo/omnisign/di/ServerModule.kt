@@ -129,8 +129,8 @@ import java.nio.file.Path
  *   and then finds the token used.
  * - [RefreshTokenStore] (concrete [ExposedRefreshTokenStore]) for persisting refresh
  *   tokens across server restarts. Schema is initialised on first injection; the
- *   binding is lazy so deployments that never reach `/auth/refresh` or `/auth/logout`
- *   never touch SQLite or write the file to disk.
+ *   binding is lazy, and no route uses it while authentication is off, so such a deployment
+ *   never touches SQLite or writes the file to disk.
  * - [PkceVerifierStore] (concrete [ExposedPkceVerifierStore]) for persisting in-flight
  *   PKCE code verifiers across the redirect → IdP → callback hop. Shares the same
  *   sessions database file as [RefreshTokenStore]; schema is initialised on first
