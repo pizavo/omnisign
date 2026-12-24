@@ -12,6 +12,7 @@ import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempfile
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -55,6 +56,7 @@ class AiaDataLoaderTest : FunSpec({
 	val issuerRequests = AtomicInteger()
 	val missingRequests = CopyOnWriteArrayList<String>()
 	val hops = CopyOnWriteArrayList<Int>()
+	val dripping = AtomicInteger()
 	val handlers = Executors.newCachedThreadPool()
 	val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		executor = handlers
@@ -101,6 +103,7 @@ class AiaDataLoaderTest : FunSpec({
 			}
 		}
 		createContext("/drip") { exchange ->
+			dripping.incrementAndGet()
 			exchange.sendResponseHeaders(200, 0)
 			streamUntilClosed(exchange) { out ->
 				while (true) {
@@ -109,6 +112,7 @@ class AiaDataLoaderTest : FunSpec({
 					Thread.sleep(DRIP_INTERVAL_MILLIS)
 				}
 			}
+			dripping.decrementAndGet()
 		}
 		start()
 	}
@@ -286,6 +290,37 @@ class AiaDataLoaderTest : FunSpec({
 	test("a server that asks for an hour's pause before another try is given up on when the time is over") {
 		failureOf { loader(timeoutMillis = RETRY_TIMEOUT_MILLIS).get("$base/busy") } shouldContain
 			"took longer than $RETRY_TIMEOUT_MILLIS ms"
+	}
+
+	test("a download that is given up on closes its connection and ends its thread soon after") {
+		eventually(ACCEPT_GRACE) { dripping.get() shouldBe 0 }
+		val before = downloadThreads()
+		val failure = CompletableFuture.supplyAsync {
+			failureOf { loader(timeoutMillis = DRIP_TIMEOUT_MILLIS).get("$base/drip") }
+		}
+		eventually(ACCEPT_GRACE) {
+			dripping.get() shouldBe 1
+			downloadThreads() - before shouldHaveSize 1
+		}
+
+		failure.get(WAIT_LIMIT.inWholeMilliseconds, TimeUnit.MILLISECONDS) shouldContain "took longer"
+
+		eventually(ACCEPT_GRACE) {
+			dripping.get() shouldBe 0
+			(downloadThreads() - before).shouldBeEmpty()
+		}
+	}
+
+	test("a download that is given up on during the pause before another try ends its thread soon after") {
+		val before = downloadThreads()
+		val failure = CompletableFuture.supplyAsync {
+			failureOf { loader(timeoutMillis = RETRY_TIMEOUT_MILLIS).get("$base/busy") }
+		}
+		eventually(ACCEPT_GRACE) { downloadThreads() - before shouldHaveSize 1 }
+
+		failure.get(WAIT_LIMIT.inWholeMilliseconds, TimeUnit.MILLISECONDS) shouldContain "took longer"
+
+		eventually(ACCEPT_GRACE) { (downloadThreads() - before).shouldBeEmpty() }
 	}
 
 	test("a name lookup that does not end is given up on when the time is over") {
@@ -507,8 +542,15 @@ class AiaDataLoaderTest : FunSpec({
 		/** What the message of an address says that was not asked, as its server did not answer before. */
 		private const val SKIPPED = "did not answer in time earlier in this operation"
 
-		/** How long a [SilentServer]'s accepting thread may take to count a connection. */
+		/**
+		 * How long a [SilentServer]'s accepting thread may take to count a connection, and the thread and the
+		 * connection of a download to start or to end.
+		 */
 		private val ACCEPT_GRACE = 5.seconds
+
+		/** The threads that are downloading an issuer now. */
+		private fun downloadThreads(): Set<Thread> =
+			Thread.getAllStackTraces().keys.filter { it.name == "aia-download" }.toSet()
 
 		/** A port of the loopback interface nothing listens on, so that it refuses a connection. */
 		private fun unusedPort(): Int = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
