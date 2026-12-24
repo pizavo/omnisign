@@ -962,7 +962,7 @@ with which settings (TSA profile, buffer window, notification behavior).
 |-------------------------|----------------------------------------------------------------------------------------------------------|
 | `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch. A relative one is read from the current directory and stored as an absolute one |
 | `-b, --buffer-days <n>` | Days before timestamp certificate expiry at which re-timestamping is triggered. Default: `90`            |
-| `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written. Default: `3` |
+| `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file. No copy replaces a file that is already there. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written. Default: `3` |
 | `--profile <name>`      | Named configuration profile to use for TSA and revocation settings                                       |
 | `--log-file <path>`     | Path to an append-only log file for this job's renewal output. A relative one is read from the current directory and stored as an absolute path |
 | `--no-notify`           | Disable OS desktop notifications for this job (recommended for headless deployments)                     |

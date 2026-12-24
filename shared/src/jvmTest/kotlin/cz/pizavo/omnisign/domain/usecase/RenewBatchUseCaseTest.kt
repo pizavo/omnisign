@@ -5,6 +5,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.denyReading
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
+import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.service.FileRenewalRunRecordStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -71,6 +72,8 @@ import java.nio.file.FileSystems
 import java.nio.file.attribute.DosFileAttributeView
 import java.nio.file.attribute.DosFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
@@ -142,10 +145,10 @@ class RenewBatchUseCaseTest : FunSpec({
     )
     val baseConfig = AppConfig(global = baseGlobal)
 
-    /** The use case under test, reading [appConfig] as the configuration and the shared mocks for the rest. */
-    fun useCaseWith(appConfig: AppConfig): RenewBatchUseCase {
+    /** The use case under test, reading [appConfig] and [clock], and the shared mocks for the rest. */
+    fun useCaseWith(appConfig: AppConfig, clock: Clock = Clock.System): RenewBatchUseCase {
         coEvery { configRepository.getCurrentConfig() } returns appConfig
-        return RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore)
+        return RenewBatchUseCase(checkRenewal, extend, configRepository, grantingLock, runRecordStore, clock = clock)
     }
 
     /** Have the archive find [file] due for a re-timestamp, which turns it into a B-LTA document holding [renewed]. */
@@ -1487,39 +1490,6 @@ class RenewBatchUseCaseTest : FunSpec({
         dir.listFiles { f -> f.isFile }!!.map { it.name } shouldContainExactly listOf("occupied")
     }
 
-    test("writeAtomically replaces existing file content and leaves no temporary files") {
-        val dir = subDir("atomic-replace")
-        val target = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
-
-        val uc = useCaseWith(baseConfig)
-        uc.writeAtomically(target, "RENEWED".toByteArray())
-
-        target.readText() shouldBe "RENEWED"
-        dir.listFiles()!!.map { it.name } shouldContainExactly listOf("doc.pdf")
-    }
-
-    test("writeAtomically creates the target when it does not yet exist") {
-        val dir = subDir("atomic-create")
-        val target = File(dir, "fresh.pdf")
-
-        val uc = useCaseWith(baseConfig)
-        uc.writeAtomically(target, "DATA".toByteArray())
-
-        target.readText() shouldBe "DATA"
-    }
-
-    test("writeAtomically preserves the original and cleans up its temp file when the move fails") {
-        val dir = subDir("atomic-fail")
-        val unreplaceableTarget = File(dir, "occupied").apply { mkdirs() }
-        val sentinel = File(unreplaceableTarget, "keep.txt").apply { writeText("ORIGINAL") }
-
-        val uc = useCaseWith(baseConfig)
-        shouldThrow<Exception> { uc.writeAtomically(unreplaceableTarget, "RENEWED".toByteArray()) }
-
-        sentinel.readText() shouldBe "ORIGINAL"
-        dir.listFiles { f -> f.isFile }!!.toList().shouldBeEmpty()
-    }
-
     test("a renewed document keeps its POSIX permissions, rather than becoming readable by the renewing account alone")
         .config(enabledIf = { posix }) {
             val dir = subDir("keep-permissions")
@@ -1884,6 +1854,172 @@ class RenewBatchUseCaseTest : FunSpec({
         stamp shouldBeGreaterThanOrEqualTo before
         stamp shouldBeLessThanOrEqualTo after
         backup.readText() shouldBe "ORIGINAL"
+    }
+
+    val backupSecond = "20260614T020000Z"
+
+    /** A clock that stands still within the second [backupSecond] names, so that every backup is made in it. */
+    val stoppedClock = object : Clock {
+        override fun now(): Instant = Instant.parse("2026-06-14T02:00:00.900Z")
+    }
+
+    /** What each backup in [dir] holds, by its file name. */
+    fun backupsIn(dir: File): Map<String, String> =
+        dir.listFiles { f -> f.name.endsWith(".bak") }!!.associate { it.name to it.readText() }
+
+    test("backups of one document made within one second each keep a name of their own") {
+        val dir = subDir("backup-one-second")
+        val file = File(dir, "doc.pdf")
+        val uc = useCaseWith(baseConfig, stoppedClock)
+
+        val names = listOf("FIRST", "SECOND", "THIRD").map { uc.writeBackup(file, it.toByteArray()).name }
+
+        names shouldContainExactly
+            listOf("doc.pdf.$backupSecond.bak", "doc.pdf.${backupSecond}_2.bak", "doc.pdf.${backupSecond}_3.bak")
+        backupsIn(dir) shouldBe names.zip(listOf("FIRST", "SECOND", "THIRD")).toMap()
+        dir.list()!!.toList() shouldHaveSize 3
+    }
+
+    test("a backup replaces no file that has its name, whoever made it") {
+        val dir = subDir("backup-name-taken")
+        val file = File(dir, "doc.pdf")
+        val mine = File(dir, "doc.pdf.$backupSecond.bak").apply { writeText("MINE") }
+        val numbered = File(dir, "doc.pdf.${backupSecond}_2.bak").apply { writeText("MINE TOO") }
+
+        val backup = useCaseWith(baseConfig, stoppedClock).writeBackup(file, "ORIGINAL".toByteArray())
+
+        backup.name shouldBe "doc.pdf.${backupSecond}_3.bak"
+        backup.readText() shouldBe "ORIGINAL"
+        mine.readText() shouldBe "MINE"
+        numbered.readText() shouldBe "MINE TOO"
+        dir.list()!!.toList() shouldHaveSize 3
+    }
+
+    test("backups written at the same time by several runs all survive") {
+        val dir = subDir("backup-contended")
+        val file = File(dir, "doc.pdf")
+        val contents = (1..40).map { "CONTENT-$it" }
+        val uc = useCaseWith(baseConfig, stoppedClock)
+
+        val written = Executors.newFixedThreadPool(8).use { pool ->
+            pool.invokeAll(
+                contents.map { content ->
+                    Callable { uc.writeBackup(file, content.toByteArray()).name }
+                }
+            ).map { it.get() }
+        }
+
+        backupsIn(dir) shouldBe written.zip(contents).toMap()
+        dir.list()!!.toList() shouldHaveSize contents.size
+    }
+
+    test("a backup that cannot be moved into place leaves nothing behind") {
+        val dir = subDir("backup-move-refused")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val uc = useCaseWith(baseConfig, stoppedClock)
+
+        mockkStatic(fileReplacement)
+        val error = try {
+            every { moveOver(any(), any()) } throws IOException("Input/output error")
+            shouldThrow<IOException> { uc.writeBackup(file, "ORIGINAL".toByteArray()) }
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        error.message shouldBe "Input/output error"
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
+    test("a backup is readable and writable by the renewing account alone").config(enabledIf = { posix }) {
+        val file = File(subDir("backup-permissions"), "doc.pdf")
+
+        val backup = useCaseWith(baseConfig).writeBackup(file, "ORIGINAL".toByteArray())
+
+        PosixFilePermissions.toString(backup.toPath().getPosixFilePermissions()) shouldBe "rw-------"
+    }
+
+    /**
+     * Run the jobs `first` and `second`, which keep [firstBackups] and [secondBackups] backups, over the one
+     * document in [dir] within a single second. The document is due for both; each turns it into a document
+     * that holds the name of the extension that renewed it, `RENEWED-1` and `RENEWED-2`.
+     */
+    suspend fun renewTwiceWithinOneSecond(dir: File, firstBackups: Int, secondBackups: Int): RenewBatchResult {
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        var extensions = 0
+        coEvery { archivingRepository.extendDocument(match { it.inputName == file.name }) } coAnswers {
+            ArchivingResult(
+                outputBytes = "RENEWED-${++extensions}".toByteArray(),
+                outputName = file.name,
+                newSignatureLevel = "PAdES-BASELINE-LTA",
+                achievedLevel = SignatureLevel.PADES_BASELINE_LTA,
+            ).right()
+        }
+        val jobs = mapOf("first" to firstBackups, "second" to secondBackups).mapValues { (name, backups) ->
+            RenewalJob(name = name, globs = listOf(globDir(dir)), backupRetention = backups)
+        }
+        return useCaseWith(baseConfig.copy(renewalJobs = jobs), stoppedClock)().shouldNotBeNull()
+    }
+
+    test("two jobs that renew one document within one second keep the original and the document between them") {
+        val dir = subDir("two-jobs-backups")
+
+        val result = renewTwiceWithinOneSecond(dir, firstBackups = 3, secondBackups = 3)
+
+        result.renewed shouldBe 2
+        File(dir, "doc.pdf").readText() shouldBe "RENEWED-2"
+        backupsIn(dir) shouldBe mapOf(
+            "doc.pdf.$backupSecond.bak" to "ORIGINAL",
+            "doc.pdf.${backupSecond}_2.bak" to "RENEWED-1",
+        )
+    }
+
+    test("a job that keeps no backups leaves the backup another job made within the same second") {
+        val dir = subDir("two-jobs-one-backup")
+
+        val result = renewTwiceWithinOneSecond(dir, firstBackups = 3, secondBackups = 0)
+
+        result.renewed shouldBe 2
+        File(dir, "doc.pdf").readText() shouldBe "RENEWED-2"
+        backupsIn(dir) shouldBe mapOf("doc.pdf.$backupSecond.bak" to "ORIGINAL")
+    }
+
+    test("a failed write names the copy to restore the document from by the name it was given") {
+        val dir = subDir("restore-numbered")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        File(dir, "doc.pdf.$backupSecond.bak").writeText("MINE")
+        dueForRenewal(file)
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), backupRetention = 1)
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { replaceFileContentsIfUnchanged(any(), any(), any()) } answers {
+                file.writeText("ORIG")
+                throw IncompleteWriteException(file.toPath(), IOException("No space left on device"))
+            }
+            useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)), stoppedClock)().shouldNotBeNull()
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        result.jobs.single().files.single().message.shouldNotBeNull() shouldEndWith
+            "restore it from its backup doc.pdf.${backupSecond}_2.bak"
+        backupsIn(dir) shouldBe
+            mapOf("doc.pdf.$backupSecond.bak" to "MINE", "doc.pdf.${backupSecond}_2.bak" to "ORIGINAL")
+    }
+
+    test("pruneBackups orders backups by their time and then by their number, and leaves names it never writes") {
+        val dir = subDir("backup-prune-numbered")
+        val file = File(dir, "doc.pdf")
+        val oldest = listOf("20250101T000000Z_12", backupSecond, "${backupSecond}_2")
+        val newest = listOf("${backupSecond}_9", "${backupSecond}_10", "20260614T020001Z")
+        val foreign = listOf("${backupSecond}_1", "${backupSecond}_02", "${backupSecond}_", "$backupSecond-2")
+        (oldest + newest + foreign).forEach { File(dir, "doc.pdf.$it.bak").writeText(it) }
+        val otherDocument = File(dir, "docxpdf.$backupSecond.bak").apply { writeText("other") }
+
+        useCaseWith(baseConfig).pruneBackups(file, 3, File(dir, "doc.pdf.20260614T020001Z.bak"))
+
+        backupsIn(dir).values.sorted() shouldBe (newest + foreign + otherDocument.readText()).sorted()
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {

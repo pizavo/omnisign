@@ -6,6 +6,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
+import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
@@ -54,23 +55,23 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AccessDeniedException
-import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileSystemException
 import java.nio.file.FileSystemLoopException
 import java.nio.file.FileVisitResult
 import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.BasicFileAttributes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.io.path.Path
 import kotlin.io.path.absolutePathString
+import kotlin.io.path.createFile
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
+import kotlin.io.path.div
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
-import kotlin.io.path.moveTo
 import kotlin.io.path.readAttributes
 import kotlin.io.path.visitFileTree
 import kotlin.io.path.writeBytes
@@ -125,7 +126,8 @@ private val logger = KotlinLogging.logger {}
  * to restore the document from. A renewal that ends before its write deletes the copy again, as the
  * original is then as it was, whether the job keeps backups or not. When the write fails all the same,
  * that copy is deleted again where the original still holds what it held before the write, and kept
- * otherwise, whatever the writer threw ([settleFailedWrite]).
+ * otherwise, whatever the writer threw ([settleFailedWrite]). No copy ever replaces another file, so jobs
+ * and runs that renew one document within the same second each have a copy of their own.
  *
  * The timestamp call can take seconds, and another program may save the document meanwhile. So the
  * renewed bytes replace it only while it still holds the bytes renewal read, which
@@ -217,6 +219,8 @@ private val logger = KotlinLogging.logger {}
  *   it is being killed. `null` where nothing can notify, leaving the condition recorded but silent.
  * @param renewalCheckCache The cache in which [checkRenewalUseCase] keeps its verdicts. A run flushes it
  *   when it ends, whichever way. `null` where the verdicts are not cached.
+ * @param clock Tells the time by which runs are recorded, deadlines judged and backups named. Specs pass
+ *   one that stands still.
  */
 class RenewBatchUseCase(
     private val checkRenewalUseCase: CheckArchivalRenewalUseCase,
@@ -226,6 +230,7 @@ class RenewBatchUseCase(
     private val runRecordStore: RenewalRunRecordStore,
     private val alertSink: RenewalAlertSink? = null,
     private val renewalCheckCache: RenewalCheckCache? = null,
+    private val clock: Clock = Clock.System,
 ) {
 
     /**
@@ -339,7 +344,7 @@ class RenewBatchUseCase(
      */
     private suspend fun markRunStarted() {
         try {
-            val now = Clock.System.now()
+            val now = clock.now()
             val previous = runRecordStore.load()
             val deadRunStartedAt = previous?.runStartedAt
             if (previous == null) {
@@ -437,7 +442,7 @@ class RenewBatchUseCase(
     private suspend fun recordRun(run: BatchRun, emitStaleness: Boolean): StalenessAlert? {
         val result = run.result
         return try {
-            val now = Clock.System.now()
+            val now = clock.now()
             val previous = runRecordStore.load()
             val outcome = when {
                 result.lockError != null || result.configError != null -> RenewalRunOutcome.FAILED
@@ -569,7 +574,7 @@ class RenewBatchUseCase(
     private suspend fun recordSkippedRun(): StalenessAlert? {
         return try {
             val previous = runRecordStore.load() ?: return null
-            val now = Clock.System.now()
+            val now = clock.now()
             val staleAlert = decideStaleness(
                 now,
                 previous.lastSuccessAt ?: previous.firstRunAt,
@@ -957,7 +962,7 @@ class RenewBatchUseCase(
                                 if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) resetTimestampFailures()
                                 if (result.revocationDataMissing && obtainsMaterial(assessment.reason)) {
                                     val deadline = assessment.dueAt
-                                    if (assessment.deadlineIsFinal && deadline != null && deadline <= Clock.System.now()) {
+                                    if (assessment.deadlineIsFinal && deadline != null && deadline <= clock.now()) {
                                         recordTerminal(
                                             path,
                                             "the attempt confirmed no usable revocation data can be obtained: the " +
@@ -1568,65 +1573,83 @@ class RenewBatchUseCase(
     }
 
     /**
-     * Atomically replace [target]'s contents with [bytes], as [writeBackup] writes a backup.
+     * Write a timestamped copy of [originalBytes] beside [file] before the timestamp server is called for
+     * it, so that a copy that cannot be written, as on a full disk, costs no timestamp, and a renewal can be
+     * rolled back: a backup the job keeps, or, in a job that keeps none, a copy deleted once the write has
+     * succeeded, as a write in place that fails part way or is killed would otherwise leave nothing to
+     * restore the document from.
      *
-     * The bytes are written and flushed to a temporary file in [target]'s own directory and
-     * then moved over [target] with [StandardCopyOption.ATOMIC_MOVE]. The existing file is never
-     * truncated in place, so an interrupted run — a crash, a kill, power loss, or a full disk —
-     * can never leave a half-written or empty file under [target]'s name. The temporary file shares
-     * the target's directory so the move stays on one filesystem (a cross-device move cannot be
-     * atomic) and is removed again if any step fails.
+     * The copy never replaces a file, as it takes a name nothing else has ([reserveBackupName]). Two jobs
+     * can renew one document within a second, and so can two runs that do not share a [RenewalLock], as
+     * those of two accounts or two computers on one archive. Each then keeps a copy of its own, and the one
+     * a job without backups deletes again is never another job's backup.
      *
-     * The file it leaves belongs to the renewing account and is readable and writable by it alone,
-     * as a new temporary file is, which keeps a backup of a confidential document from reaching
-     * anyone else. A renewed document is written through [replaceFileContents] instead, which keeps
-     * the original's owner, group and permissions.
+     * The bytes are written and flushed to a temporary file in the same directory, which is then moved over
+     * the empty file that holds the name ([moveOver]), so no copy is ever cut short: a run killed just
+     * between the two leaves an empty file, while [file] is still as it was. Both are removed again when a
+     * step fails.
      *
-     * @param target The file whose contents are replaced.
-     * @param bytes The complete contents.
-     */
-    internal fun writeAtomically(target: File, bytes: ByteArray) {
-        val targetPath = target.toPath()
-        val directory = requireNotNull(targetPath.toAbsolutePath().parent) {
-            "Cannot resolve a parent directory for $target"
-        }
-        val tempFile = createTempFile(directory, ".${target.name}.", ".tmp")
-        try {
-            FileChannel.open(tempFile, StandardOpenOption.WRITE).use { channel ->
-                val buffer = ByteBuffer.wrap(bytes)
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer)
-                }
-                channel.force(true)
-            }
-            try {
-                tempFile.moveTo(targetPath, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            } catch (_: AtomicMoveNotSupportedException) {
-                tempFile.moveTo(targetPath, StandardCopyOption.REPLACE_EXISTING)
-            }
-        } finally {
-            tempFile.deleteIfExists()
-        }
-    }
-
-    /**
-     * Write a timestamped copy of [originalBytes] beside [file] as `<name>.<utc>.bak` before the timestamp
-     * server is called for it, so that a copy that cannot be written, as on a full disk, costs no
-     * timestamp, and a renewal can be rolled back: a backup the job keeps, or, in a job that keeps none, a
-     * copy deleted once the write has succeeded, as a write in place that fails part way or is killed
-     * would otherwise leave nothing to restore the document from. The name embeds a UTC instant in basic
-     * ISO form (no `:`, so it is a valid filename on Windows). Written via [writeAtomically], so the copy
-     * is always complete or absent.
+     * The copy belongs to the renewing account and is readable and writable by it alone, as a new temporary
+     * file is, which keeps a backup of a confidential document from reaching anyone else. A renewed document
+     * is written through [replaceFileContentsIfUnchanged] instead, which keeps the original's owner, group
+     * and permissions.
      *
      * @param file The document about to be renewed.
      * @param originalBytes The pre-renewal content to preserve.
      * @return The copy that was written.
      */
     internal fun writeBackup(file: File, originalBytes: ByteArray): File {
-        val timestamp = BACKUP_TIMESTAMP.format(Clock.System.now().toLocalDateTime(TimeZone.UTC))
-        val backupFile = File(file.absoluteFile.parentFile, "${file.name}.$timestamp.bak")
-        writeAtomically(backupFile, originalBytes)
-        return backupFile
+        val directory = requireNotNull(file.absoluteFile.toPath().parent) {
+            "Cannot resolve a parent directory for $file"
+        }
+        val tempFile = createTempFile(directory, ".${file.name}.backup.", ".tmp")
+        try {
+            FileChannel.open(tempFile, StandardOpenOption.WRITE).use { channel ->
+                val buffer = ByteBuffer.wrap(originalBytes)
+                while (buffer.hasRemaining()) {
+                    channel.write(buffer)
+                }
+                channel.force(true)
+            }
+            val backup = reserveBackupName(directory, file.name)
+            try {
+                moveOver(tempFile, backup)
+            } catch (e: Throwable) {
+                runCatching { backup.deleteIfExists() }.onFailure { e.addSuppressed(it) }
+                throw e
+            }
+            return backup.toFile()
+        } finally {
+            tempFile.deleteIfExists()
+        }
+    }
+
+    /**
+     * Reserve the name of a new backup in [directory] by creating an empty file under it, which the file
+     * system refuses in one step where the name is taken. So no two backups can end up with one name,
+     * whichever jobs, runs or computers write them.
+     *
+     * The name is `<documentName>.<utc>.bak`, with the UTC time to the second in basic ISO form (no `:`, so
+     * it is a valid filename on Windows). Where a file has that name already, the first free one
+     * of `<documentName>.<utc>_2.bak`, `<documentName>.<utc>_3.bak` and so on is taken.
+     *
+     * @param directory The directory of the document.
+     * @param documentName The file name of the document.
+     * @return The empty file that holds the name.
+     * @throws IOException when a file cannot be created there for another reason than a taken name.
+     */
+    private fun reserveBackupName(directory: Path, documentName: String): Path {
+        val stem = "$documentName.${BACKUP_TIMESTAMP.format(clock.now().toLocalDateTime(TimeZone.UTC))}"
+        return generateSequence(1) { it + 1 }
+            .map { number -> directory / if (number == 1) "$stem.bak" else "${stem}_$number.bak" }
+            .first { name ->
+                try {
+                    name.createFile()
+                    true
+                } catch (_: FileAlreadyExistsException) {
+                    false
+                }
+            }
     }
 
     /**
@@ -1634,22 +1657,22 @@ class RenewBatchUseCase(
      * made, and the newest others up to [retention] in all. [fresh] is kept whatever its name: after the
      * clock has gone back, an older backup may bear a later instant, and keeping the newest names alone
      * would delete the backup of what the document held just before it was renewed. Only the backups
-     * this class writes — named `<file.name>.<utc-timestamp>.bak` — are considered, so an unrelated
-     * `.bak` file is never touched; basic-ISO timestamps sort chronologically by name.
+     * this class writes, named as [reserveBackupName] names them, are considered, so an unrelated `.bak`
+     * file is never touched. They are ordered by the time in their name and, within one second, by the
+     * number after it, the one without a number first.
      *
      * @param file The renewed document whose sibling backups should be pruned.
      * @param retention The number of backups to keep, [fresh] among them; at least 1.
      * @param fresh The backup this renewal made ([writeBackup]).
      */
     internal fun pruneBackups(file: File, retention: Int, fresh: File) {
-        val pattern = Regex("^${Regex.escape(file.name)}\\.\\d{8}T\\d{6}Z\\.bak$")
+        val pattern = Regex("${Regex.escape(file.name)}\\.(\\d{8}T\\d{6}Z)(?:_([2-9]|[1-9]\\d+))?\\.bak")
         val others = file.absoluteFile.parentFile
-            ?.listFiles { candidate ->
-                candidate.isFile && candidate.name != fresh.name && pattern.matches(candidate.name)
-            }
-            ?.sortedBy { it.name }
+            ?.listFiles { candidate -> candidate.isFile && candidate.name != fresh.name }
+            ?.mapNotNull { candidate -> pattern.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
+            ?.sortedWith(compareBy({ it.second[1] }, { it.second[2].length }, { it.second[2] }))
             ?: return
-        others.dropLast(retention - 1).forEach { it.delete() }
+        others.dropLast(retention - 1).forEach { (backup, _) -> backup.delete() }
     }
 
     /**
@@ -1990,7 +2013,7 @@ class RenewBatchUseCase(
         if (logFile == null) return
         try {
             File(logFile).apply { parentFile?.mkdirs() }
-                .appendText("${Clock.System.now()} $message\n")
+                .appendText("${clock.now()} $message\n")
         } catch (e: Exception) {
             logger.warn(e) { "Could not write to renewal log file $logFile" }
         }
