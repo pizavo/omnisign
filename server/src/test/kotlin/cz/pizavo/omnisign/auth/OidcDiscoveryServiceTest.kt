@@ -294,6 +294,27 @@ class OidcDiscoveryServiceTest : FunSpec({
         callCount() shouldBe 0
     }
 
+    test("an answer with an error status is no discovery document, even when its body is one") {
+        val movedJson = discoveryJson.replace("https://idp.example/token", "https://elsewhere.example/token")
+        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+        val (failingClient, _) = mockClient { _ -> HttpStatusCode.ServiceUnavailable to movedJson }
+
+        val failure = shouldThrow<IllegalStateException> {
+            runBlocking { OidcDiscoveryService(failingClient, clock).discover(provider) }
+        }
+        failure.message shouldBe "The discovery endpoint answered with HTTP 503"
+
+        val (client, callCount) = mockClient { callIndex ->
+            if (callIndex == 1) HttpStatusCode.OK to discoveryJson else HttpStatusCode.ServiceUnavailable to movedJson
+        }
+        val service = OidcDiscoveryService(client, clock)
+        val first = runBlocking { service.discover(provider) }
+        clock.advance(25.hours)
+
+        runBlocking { service.discover(provider) } shouldBe first
+        callCount() shouldBe 2
+    }
+
     test("first-fetch failure with no cached entry propagates the exception") {
         val (client, _) = mockClient { _ -> HttpStatusCode.InternalServerError to null }
         val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))

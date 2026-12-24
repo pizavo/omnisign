@@ -23,6 +23,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -108,7 +109,9 @@ class RefusedLoginTest : FunSpec({
 	 * A login the server refuses with [refusal], and with [status] when it answers the browser itself.
 	 *
 	 * @property token The identity provider's answer to the code, or `null` when it does not redeem it.
+	 * @property tokenStatus The status it sends [token] with.
 	 * @property userInfo Its answer about the user, or `null` when it fails.
+	 * @property userInfoStatus The status it sends [userInfo] with.
 	 * @property verified What the id_token says, or `null` for the server's own verifier, which refuses the one in
 	 *   [token].
 	 */
@@ -117,7 +120,9 @@ class RefusedLoginTest : FunSpec({
 		val status: HttpStatusCode,
 		val provider: OidcProviderConfig,
 		val token: String? = """{"access_token":"t","token_type":"Bearer","id_token":"not-a-jwt"}""",
+		val tokenStatus: HttpStatusCode = HttpStatusCode.OK,
 		val userInfo: String? = octocat,
+		val userInfoStatus: HttpStatusCode = HttpStatusCode.OK,
 		val verified: VerifiedIdToken? = null,
 	)
 
@@ -167,10 +172,10 @@ class RefusedLoginTest : FunSpec({
 				headers = json,
 			)
 
-			"$idp/token" -> login.token?.let { respond(it, headers = json) }
+			"$idp/token" -> login.token?.let { respond(it, login.tokenStatus, json) }
 				?: respond("""{"error":"invalid_client"}""", HttpStatusCode.BadRequest, json)
 
-			"$idp/userinfo" -> login.userInfo?.let { respond(it, headers = json) }
+			"$idp/userinfo" -> login.userInfo?.let { respond(it, login.userInfoStatus, json) }
 				?: respond("no such user", HttpStatusCode.InternalServerError)
 
 			else -> respond("unexpected request: ${request.url}", HttpStatusCode.InternalServerError)
@@ -297,6 +302,72 @@ class RefusedLoginTest : FunSpec({
 					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
 				}
 			}
+		}
+	}
+
+	test("signs nobody in on an error answer of the identity provider, or on one that names no user") {
+		val failure = HttpStatusCode.ServiceUnavailable
+		val answers = mapOf(
+			"a token with an error status" to
+				Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.Unauthorized, provider(), tokenStatus = failure),
+			"a user with an error status" to
+				Refused(
+					LoginRefusal.USERINFO_FAILED,
+					HttpStatusCode.Unauthorized,
+					provider(),
+					userInfoStatus = failure,
+				),
+			"an id and a login without a sub" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"id":"request-4711","login":"gateway","email":"octocat@example.com"}""",
+			),
+			"an empty sub" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"","id":"request-4711","email":"octocat@example.com"}""",
+			),
+		)
+		answers.forEach { (answer, login) ->
+			withClue(answer) {
+				serve(login) {
+					val browser = browser()
+
+					callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+						"$app?error=${login.refusal.name}"
+					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
+				}
+			}
+		}
+	}
+
+	test("logs the status of an error answer about the user, and nothing of its body") {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+		server.addAppender(appender)
+		try {
+			val login = Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"id":"request-4711","message":"backend db-7 is down"}""",
+				userInfoStatus = HttpStatusCode.ServiceUnavailable,
+			)
+			serve(login) {
+				val browser = browser()
+				callBack(browser, start(browser, returnTo = null))
+			}
+		} finally {
+			server.detachAppender(appender)
+		}
+
+		val failure = appender.list.single { "Failed to resolve user info for provider 'idp'" in it.formattedMessage }
+		failure.throwableProxy.message shouldBe "The user-info endpoint answered with HTTP 503"
+		appender.list.forEach { event ->
+			"${event.formattedMessage} ${event.throwableProxy?.message}" shouldNotContain "4711"
+			"${event.formattedMessage} ${event.throwableProxy?.message}" shouldNotContain "db-7"
 		}
 	}
 

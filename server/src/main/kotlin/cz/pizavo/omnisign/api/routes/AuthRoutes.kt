@@ -539,7 +539,8 @@ private suspend fun RoutingCall.refuseLogin(
  * Fetch OIDC user claims and map them to an [OidcAuthResult].
  *
  * Uses the [OidcDiscoveryService] to find the UserInfo endpoint, then calls
- * [OidcUserInfoService.fetchRawClaims] with the access token from [oauthToken].
+ * [OidcUserInfoService.fetchRawClaims] with the access token from [oauthToken]. Any status
+ * but a success is a failure, whatever the body says.
  * Falls back to the GitHub user API for providers with [SsoProviderPreset.GITHUB].
  * The raw [JsonObject][kotlinx.serialization.json.JsonObject] claims are
  * preserved in [OidcAuthResult] so that post-login filters such as
@@ -576,7 +577,7 @@ private suspend fun resolvePrincipalFromOidc(
             val doc = discoveryService.discover(provider)
             doc.userInfoEndpoint ?: return verifiedIdToken?.let { token ->
                 OidcAuthResult(
-                    principal = userInfoService.toPrincipal(token.claims, provider.name),
+                    principal = userInfoService.toPrincipal(token.claims, provider),
                     claims = token.claims,
                     emailVerified = token.emailVerified,
                 )
@@ -589,7 +590,7 @@ private suspend fun resolvePrincipalFromOidc(
         }
 
         val rawClaims = userInfoService.fetchRawClaims(userInfoUrl, oauthToken.accessToken)
-        val principal = userInfoService.toPrincipal(rawClaims, provider.name)
+        val principal = userInfoService.toPrincipal(rawClaims, provider)
         when {
             provider.preset != SsoProviderPreset.GITHUB ->
                 OidcAuthResult(principal, rawClaims, userInfoService.emailVerified(rawClaims))

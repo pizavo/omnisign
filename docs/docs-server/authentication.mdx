@@ -203,6 +203,9 @@ completes the login as for any other provider. A user who hides their address si
    names one, and with the [verified-address](#verified-addresses) requirement) and `requiredClaims`.
    (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
    UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
+   The user is identified by `sub`, which every provider has to send; only for `GITHUB`, which has
+   none, the account's `id` stands in for it. When the UserInfo endpoint answers with an error status,
+   or names no user, the login is refused with `401 USERINFO_FAILED`, and the log says why.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
    `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
    the sign-in. A plain callback returns both as JSON.

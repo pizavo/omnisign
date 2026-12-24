@@ -6,6 +6,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
 import io.ktor.client.request.*
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -86,8 +87,9 @@ class OidcDiscoveryService(
      * @return Parsed [OidcDiscoveryDocument].
      * @throws IllegalStateException if the discovery URL cannot be determined, as for a
      *   provider of a preset without a discovery document, [SsoProviderPreset.GITHUB], that
-     *   names no [OidcProviderConfig.discoveryUrl].
-     * @throws Exception on a fetch failure when no prior cached entry exists.
+     *   names no [OidcProviderConfig.discoveryUrl], and, when no prior cached entry exists, if
+     *   the IdP answers with any status but a success, whatever the body holds.
+     * @throws Exception on another fetch failure when no prior cached entry exists.
      */
     suspend fun discover(provider: OidcProviderConfig): OidcDiscoveryDocument {
         val cached = cache[provider.name]
@@ -106,7 +108,11 @@ class OidcDiscoveryService(
             logger.info { "$verb OIDC discovery document for '${provider.name}' from $url" }
 
             try {
-                val fresh: OidcDiscoveryDocument = httpClient.get(url).body()
+                val response = httpClient.get(url)
+                check(response.status.isSuccess()) {
+                    "The discovery endpoint answered with HTTP ${response.status.value}"
+                }
+                val fresh: OidcDiscoveryDocument = response.body()
                 val now = clock.now()
                 cache[provider.name] = CachedDiscovery(fresh, now, now + DISCOVERY_CACHE_TTL)
                 fresh

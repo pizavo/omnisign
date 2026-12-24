@@ -193,6 +193,16 @@ class IdTokenVerifierTest : FunSpec({
         verified.issuer shouldBe discoveryDoc.issuer
     }
 
+    test("verify refuses a token whose sub is empty, which identifies nobody") {
+        listOf("", " ").forEach { empty ->
+            withClue("'$empty'") {
+                shouldThrow<IdTokenVerificationException.ClaimInvalid> {
+                    verifier.verify(provider, signValid(subject = empty))
+                }.claim shouldBe "sub"
+            }
+        }
+    }
+
     test("verify returns every claim of the token as signed, for a provider without UserInfo") {
         val token = signValid(
             flags = mapOf("email_verified" to "true", "is_private_email" to true, "name" to "Žofie Nováková"),

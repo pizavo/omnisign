@@ -62,8 +62,9 @@ private val logger = KotlinLogging.logger {}
  * 4. **`exp` and `iat` claims** — must be present and not null, and `exp` in the future
  *    (30 seconds of clock skew allowed). java-jwt's date checks let a null date pass, so a
  *    null one is refused here.
- * 5. **`sub` claim** — must be present; returned to the caller for cross-checking
- *    against the UserInfo `sub` so any tampering of the UserInfo response is detected.
+ * 5. **`sub` claim** — must be present and not empty; returned to the caller for
+ *    cross-checking against the UserInfo `sub` so any tampering of the UserInfo response is
+ *    detected.
  *
  * The token's `email` claim and whether the token marks that address verified are returned
  * too: the `allowedEmailDomains` check prefers the address the IdP signed to UserInfo's (see
@@ -184,8 +185,8 @@ class IdTokenVerifier(
         requireKeyIssuedFor(jwk, decoded)
         requireAuthorizedParty(decoded, expectedAudience)
 
-        val subject = decoded.subject
-            ?: throw IdTokenVerificationException.ClaimInvalid("sub", "claim is missing")
+        val subject = decoded.subject?.takeIf { it.isNotBlank() }
+            ?: throw IdTokenVerificationException.ClaimInvalid("sub", "claim is missing or empty")
         val email = decoded.getClaim("email").asString()
         val domainOwnerVerified = if (preset == SsoProviderPreset.MICROSOFT) {
             decoded.getClaim("xms_edov").asVerificationFlag()
