@@ -185,6 +185,14 @@ whose signatures carry the same timestamp. A signature whose revocation data can
 back at B-T with a warning, so B-T is a *fallback* rather than a setting. A single request may still
 ask for it in its `signatureLevel` field and is then signed at B-T.
 
+**A signature below the level asked for is still returned**, with status `200`. The
+`X-OmniSign-Result` header then carries the level it reached in `signatureLevel`, `true` in
+`hasRevocationWarnings`, and as its first warning a message that names both levels and the reason. A
+client that needs the level has to compare `signatureLevel` with the one it asked for; the web app does,
+and asks its user before saving. Most often a CRL or OCSP responder cannot be reached, or the CA that
+issued the certificate of the signer or of the timestamp server is not trusted: declare it under
+[`trustedCertificates`](#trusted-certificates).
+
 ### Trusted certificates
 
 `trustedCertificates` are declared **by reference** and reconciled into the server's writable

@@ -37,9 +37,9 @@ class DssWarningSanitizer {
 	 * returned [SanitizedWarnings.categories] set and [SanitizedWarnings.raw] list) but
 	 * are **excluded** from [SanitizedWarnings.annotatedSummaries] and from
 	 * [SanitizedWarnings.hasRevocationWarnings]. This allows callers to silence
-	 * context-dependent noise (e.g. [WarningCategory.REVOCATION_NOT_FOUND] during signing,
-	 * where the PAdES extension process embeds revocation data even when the verifier's
-	 * pre-extension check fires a warning).
+	 * context-dependent noise (e.g. [WarningCategory.REVOCATION_NOT_FOUND] for a signature that
+	 * reached its level, as the PAdES extension process embeds revocation data even when the
+	 * verifier's pre-extension check fires a warning).
 	 *
 	 * @param rawWarnings Raw warning strings from [CollectingStatusAlert] and [DssLogCapture].
 	 * @param certIdNames Optional mapping from DSS certificate/timestamp identifier to a
@@ -564,8 +564,9 @@ class DssWarningSanitizer {
 		 *
 		 * Deliberately a wider set than [isRevocationRelated], because the same DSS condition means
 		 * different things in the two operations. While *signing*, revocation data that cannot be
-		 * retrieved is noise: the alert fires in the verifier's pre-extension check, before the PAdES
-		 * extension embeds anything, and the signing path suppresses it for that reason. While
+		 * retrieved is noise as long as the signature reaches its level: the alert fires in the verifier's
+		 * pre-extension check, before the PAdES extension embeds anything, and the signing path
+		 * suppresses it for that reason, and judges the finished signature by its level. While
 		 * *augmenting an already-signed document*, embedding that data is the entire operation, so the
 		 * same condition means the document did not reach the requested level and the output must not
 		 * be presented as if it had.

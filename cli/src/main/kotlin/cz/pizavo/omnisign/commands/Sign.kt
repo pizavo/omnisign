@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.cli.SigningConfigOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.commandLineOnly
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.failWithIncompleteResult
 import cz.pizavo.omnisign.cli.json.JsonError
 import cz.pizavo.omnisign.cli.json.JsonSigningResult
 import cz.pizavo.omnisign.cli.json.cliJson
@@ -35,8 +36,12 @@ import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretSource
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.OperationError
+import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
+import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -208,6 +213,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 				prompt = "Keystore password",
 			).getOrElse { failWithConfigurationError(it) }
 		}
+		val signatureLevel = if (noTimestamp) SignatureLevel.PADES_BASELINE_B else resolvedConfig.signatureLevel
 		val parameters = SigningParameters(
 			inputBytes = inputFile.readDocument(),
 			inputName = inputFile.fileName.toString(),
@@ -215,7 +221,7 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 			keystoreFile = keystore?.toAbsolutePath()?.toString(),
 			keystorePassword = resolvedKeystorePassword,
 			hashAlgorithm = resolvedConfig.hashAlgorithm,
-			signatureLevel = if (noTimestamp) SignatureLevel.PADES_BASELINE_B else resolvedConfig.signatureLevel,
+			signatureLevel = signatureLevel,
 			reason = reason,
 			location = location,
 			contactInfo = contact,
@@ -240,6 +246,9 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 				failWith(error, "Signing Error")
 			},
 			ifRight = { result ->
+				if (result.fallsShortOf(signatureLevel)) {
+					reportIncompleteSignature(result, signatureLevel)
+				}
 				writeOutputFile(outputFile, result.outputBytes, output.json) { error ->
 					cliJson.encodeToString(JsonSigningResult(success = false, error = error))
 				}
@@ -301,6 +310,24 @@ class Sign : CliktCommand(name = "sign"), KoinComponent {
 		)
 	}
 	
+	/**
+	 * Report a signature that did not reach the [requested] level, or whose level could not be read back
+	 * from the document, and end the command with a failure exit code without writing anything.
+	 *
+	 * [failWithIncompleteResult] tells why such a document is not written. The error is the message about
+	 * the level, which names the one reached, to ask for instead, and its details are the other warnings,
+	 * which name the certificates involved.
+	 */
+	private fun reportIncompleteSignature(result: SigningResult, requested: SignatureLevel): Nothing {
+		val shortfall = result.levelShortfall
+			?: LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, requested.name)
+		val reasons = result.warnings - shortfall.english()
+		val error = SigningError.levelNotReached(shortfall, details = reasons.joinToString("; ").ifBlank { null })
+		failWithIncompleteResult("Signature incomplete", error, reasons, output.json) {
+			cliJson.encodeToString(JsonSigningResult(success = false, error = it))
+		}
+	}
+
 	/**
 	 * Print a formatted summary of the completed signing operation to stdout.
 	 */

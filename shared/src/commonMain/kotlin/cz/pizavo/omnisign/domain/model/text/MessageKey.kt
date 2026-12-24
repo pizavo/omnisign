@@ -686,6 +686,28 @@ enum class MessageKey {
 	/** Sanitized warning: the timestamp server reported a failure (PKIFailureInfo). */
 	WARNING_TSP_FAILURE,
 
+	/**
+	 * Signing: the signature is below the level asked for, because revocation data is missing from the
+	 * document (args: level reached, level asked for).
+	 */
+	WARNING_LEVEL_REVOCATION_DATA_MISSING,
+
+	/**
+	 * Signing: the signature is below the level asked for, because no revocation data was embedded for
+	 * certificates whose chain ends at no trusted one (args: affected-count phrase, level reached, level
+	 * asked for).
+	 */
+	WARNING_LEVEL_CHAIN_UNTRUSTED,
+
+	/**
+	 * Signing: the signature is below the level asked for, because the document lacks a timestamp (args:
+	 * level reached, level asked for).
+	 */
+	WARNING_LEVEL_TIMESTAMP_MISSING,
+
+	/** Signing: the level the signature reached could not be read back from the document (arg: level asked for). */
+	WARNING_LEVEL_UNCONFIRMED,
+
 	/** Trusted-list loading: one or more trusted lists could not be refreshed (arg: count phrase; arg: failed hosts). */
 	WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
 

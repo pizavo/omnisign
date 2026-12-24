@@ -96,7 +96,10 @@ import org.koin.ktor.ext.inject
  * The file is read and signed through the [DocumentOperationLimiter], off the engine's call threads, when it is the
  * turn of the client that sent it ([clientKey]).
  *
- * On success the response is the signed PDF with `application/pdf` content type.
+ * On success the response is the signed PDF with `application/pdf` content type. A signature below the
+ * effective level, for want of revocation data for example, is still a success: the header then carries
+ * the level it reached, a message that names both levels and the reason, and
+ * [SigningResultMeta.hasRevocationWarnings], and the client decides whether to keep the document.
  * A `X-OmniSign-Result` header carries [SigningResultMeta] as JSON, with the characters outside ASCII
  * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back. Its warnings name the files of
  * trusted lists without their directories ([withTrustedListFileNames]).

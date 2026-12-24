@@ -131,7 +131,7 @@ class IslandLayoutProducedDocumentTest : FunSpec({
 			outputBytes = pdfBytes(),
 			outputName = "signed.pdf",
 			signatureId = "S-PRODUCED",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 		val archivingRepository = mockk<ArchivingRepository>()
 		coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns

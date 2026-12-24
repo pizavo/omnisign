@@ -243,6 +243,13 @@ sealed interface SigningError : OperationError, LocalizableError {
 			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP, level))
 
 		/**
+		 * The signature was made, but below the level asked for or at an unknown one, as [text] says, and
+		 * the caller does not take it for that reason. [details] holds the other warnings of the signing.
+		 */
+		fun levelNotReached(text: LocalizableText, details: String? = null): SigningFailed =
+			SigningFailed(text, details)
+
+		/**
 		 * The hash algorithm [algorithm] expired on [expirationDate] per ETSI TS 119 312, and the
 		 * configured level refuses it, with [details] saying what to do instead.
 		 */

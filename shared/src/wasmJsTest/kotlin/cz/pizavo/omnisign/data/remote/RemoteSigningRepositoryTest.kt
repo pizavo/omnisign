@@ -160,6 +160,40 @@ class RemoteSigningRepositoryTest : FunSpec({
 		result.hasRevocationWarnings shouldBe true
 	}
 
+	test("a signature the server could not bring to the level asked for is rebuilt with its level and the reason") {
+		val shortfall = LocalizableText.of(
+			MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING, "PADES_BASELINE_T", "PADES_BASELINE_LT",
+		)
+		for ((level, reached) in listOf("PADES_BASELINE_T" to SignatureLevel.PADES_BASELINE_T, "UNKNOWN" to null)) {
+			val header = Json.encodeToString(
+				SigningResultMeta(
+					signatureId = "sig-1",
+					signatureLevel = level,
+					annotatedWarnings = listOf(AnnotatedWarning(shortfall)),
+					hasRevocationWarnings = true,
+				),
+			)
+			val repository = RemoteSigningRepository(
+				mockApiClient {
+					respond(content = byteArrayOf(1), headers = headersOf("X-OmniSign-Result", header))
+				},
+			)
+
+			val result = repository.signDocument(
+				SigningParameters(
+					inputBytes = "%PDF-1.7".encodeToByteArray(),
+					inputName = "contract.pdf",
+					signatureLevel = SignatureLevel.PADES_BASELINE_LT,
+				),
+			).shouldBeRight()
+
+			result.achievedLevel shouldBe reached
+			result.fallsShortOf(SignatureLevel.PADES_BASELINE_LT) shouldBe true
+			result.levelShortfall shouldBe shortfall
+			result.hasRevocationWarnings shouldBe true
+		}
+	}
+
 	test("sends noTimestamp only when the caller opted out") {
 		var body = ""
 		val repository = RemoteSigningRepository(

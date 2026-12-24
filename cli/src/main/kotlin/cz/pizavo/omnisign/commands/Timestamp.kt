@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.failWithIncompleteResult
 import cz.pizavo.omnisign.cli.json.JsonExtensionResult
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
@@ -160,23 +161,16 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 	 * data that level needs could not be embedded, and end the command with a failure exit code
 	 * without writing anything.
 	 *
-	 * Deliberately handled exactly like an extension that failed outright: the requested level was
-	 * not reached, so writing the bytes and printing "extended successfully" would tell a script the
-	 * archive is stronger than it is. A caller that wants the partial document can ask for the level
-	 * it actually reached. The collected warnings name the certificates involved.
+	 * [failWithIncompleteResult] tells why such a document is not written. The collected warnings name
+	 * the certificates involved.
 	 */
 	private fun reportIncompleteExtension(result: ArchivingResult): Nothing {
 		val error = ArchivingError.revocationInfoFailed(
 			details = result.warnings.joinToString("; ").ifBlank { null },
 		)
-		if (output.json) {
-			echo(cliJson.encodeToString(JsonExtensionResult(success = false, error = error.toJsonError())))
-		} else {
-			echo("❌ Extension incomplete: ${error.message}", err = true)
-			result.warnings.forEach { echo("  • $it", err = true) }
-			echo("Nothing was written; the document did not reach the requested level.", err = true)
+		failWithIncompleteResult("Extension incomplete", error, result.warnings, output.json) {
+			cliJson.encodeToString(JsonExtensionResult(success = false, error = it))
 		}
-		throw ProgramResult(1)
 	}
 
 	/**

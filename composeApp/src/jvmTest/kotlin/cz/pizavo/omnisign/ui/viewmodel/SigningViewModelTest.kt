@@ -282,7 +282,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)
@@ -369,7 +369,7 @@ class SigningViewModelTest : FunSpec({
 					outputBytes = ByteArray(0),
 					outputName = "B-signed.pdf",
 					signatureId = "sig-1",
-					signatureLevel = "PAdES-BASELINE-B",
+					signatureLevel = "PADES_BASELINE_B",
 				).right()
 
 				val vm = newViewModel()
@@ -649,7 +649,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LT",
+						signatureLevel = "PADES_BASELINE_LT",
 						annotatedWarnings = listOf(AnnotatedWarning(LocalizableText.Literal("Revocation data missing"))),
 						hasRevocationWarnings = true,
 					).right()
@@ -663,6 +663,79 @@ class SigningViewModelTest : FunSpec({
 
 			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.RevocationWarning>()
 			state.warnings shouldHaveSize 1
+			state.missedLevel.shouldBeNull()
+		}
+	}
+
+	test("sign asks before saving a signature below the level asked for, or of an unknown one, at every level") {
+		val shortfalls = listOf(
+			SignatureLevel.PADES_BASELINE_B to SigningResult.UNKNOWN_LEVEL,
+			SignatureLevel.PADES_BASELINE_T to SignatureLevel.PADES_BASELINE_B.name,
+			SignatureLevel.PADES_BASELINE_LT to SignatureLevel.PADES_BASELINE_T.name,
+			SignatureLevel.PADES_BASELINE_LTA to SignatureLevel.PADES_BASELINE_LT.name,
+		)
+		val warnings = listOf(AnnotatedWarning(LocalizableText.Literal("Not the level asked for")))
+		for ((requested, reached) in shortfalls) for (flagged in listOf(true, false)) runTest(testDispatcher) {
+			coEvery { configRepository.getCurrentConfig() } returns
+				AppConfig(global = GlobalConfig(defaultSignatureLevel = requested))
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			val signed = slot<SigningParameters>()
+			coEvery { signingRepository.signDocument(capture(signed)) } returns SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "test-signed.pdf",
+				signatureId = "sig-1",
+				signatureLevel = reached,
+				annotatedWarnings = warnings,
+				hasRevocationWarnings = flagged,
+			).right()
+
+			val vm = newViewModel()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+			vm.sign()
+			advanceUntilIdle()
+
+			signed.captured.signatureLevel shouldBe requested
+			vm.state.value shouldBe SigningDialogState.RevocationWarning(
+				warnings = warnings, signatureId = "sig-1", signatureLevel = reached, missedLevel = requested,
+			)
+
+			vm.acceptRevocationWarning()
+			vm.completeSave(SaveOutcome.Saved(signedPath))
+			advanceUntilIdle()
+
+			vm.state.value.shouldBeInstanceOf<SigningDialogState.Success>().signatureLevel shouldBe reached
+		}
+	}
+
+	test("a signature with the level the profile asks for, or above it, is saved without a question") {
+		for (reached in listOf(SignatureLevel.PADES_BASELINE_T, SignatureLevel.PADES_BASELINE_LT)) {
+			runTest(testDispatcher) {
+				coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+					global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
+					profiles = mapOf("p" to ProfileConfig(name = "p", signatureLevel = SignatureLevel.PADES_BASELINE_T)),
+					activeProfile = "p",
+				)
+				coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+				coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+					outputBytes = ByteArray(0),
+					outputName = "test-signed.pdf",
+					signatureId = "sig-1",
+					signatureLevel = reached.name,
+				).right()
+
+				val vm = newViewModel()
+				vm.open(sampleDoc())
+				advanceUntilIdle()
+				vm.updateState { it.copy(selectedAlias = "test-cert") }
+				vm.sign()
+				advanceUntilIdle()
+
+				vm.state.value.shouldBeInstanceOf<SigningDialogState.AwaitingSave>()
+			}
 		}
 	}
 
@@ -675,7 +748,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 						annotatedWarnings = listOf(AnnotatedWarning(LocalizableText.Literal("Revocation data missing"))),
 						hasRevocationWarnings = true,
 					).right()
@@ -711,7 +784,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LT",
+						signatureLevel = "PADES_BASELINE_LT",
 						annotatedWarnings = listOf(AnnotatedWarning(LocalizableText.Literal("Revocation data missing"))),
 						hasRevocationWarnings = true,
 					).right()
@@ -744,7 +817,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)
@@ -770,7 +843,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)
@@ -805,7 +878,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LT",
+						signatureLevel = "PADES_BASELINE_LT",
 						annotatedWarnings = listOf(AnnotatedWarning(LocalizableText.Literal("Revocation data missing"))),
 						hasRevocationWarnings = true,
 					).right()
@@ -840,7 +913,7 @@ class SigningViewModelTest : FunSpec({
 				outputBytes = ByteArray(0),
 				outputName = "test-signed.pdf",
 				signatureId = "sig-1",
-				signatureLevel = "PAdES-BASELINE-LT",
+				signatureLevel = "PADES_BASELINE_LT",
 				hasRevocationWarnings = abort,
 			).right()
 			val vm = SigningViewModel(
@@ -883,7 +956,7 @@ class SigningViewModelTest : FunSpec({
 				outputBytes = ByteArray(0),
 				outputName = "test-signed.pdf",
 				signatureId = "sig-1",
-				signatureLevel = "PAdES-BASELINE-B",
+				signatureLevel = "PADES_BASELINE_B",
 			).right()
 			val vm = SigningViewModel(
 				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
@@ -938,7 +1011,7 @@ class SigningViewModelTest : FunSpec({
 				outputBytes = ByteArray(0),
 				outputName = "test-signed.pdf",
 				signatureId = "sig-1",
-				signatureLevel = "PAdES-BASELINE-B",
+				signatureLevel = "PADES_BASELINE_B",
 			).right()
 			val vm = SigningViewModel(
 				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
@@ -979,7 +1052,7 @@ class SigningViewModelTest : FunSpec({
 				outputBytes = ByteArray(0),
 				outputName = "test-signed.pdf",
 				signatureId = "sig-1",
-				signatureLevel = "PAdES-BASELINE-B",
+				signatureLevel = "PADES_BASELINE_B",
 			).right()
 			val vm = SigningViewModel(
 				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
@@ -1024,7 +1097,7 @@ class SigningViewModelTest : FunSpec({
 				outputBytes = ByteArray(0),
 				outputName = "test-signed.pdf",
 				signatureId = "sig-1",
-				signatureLevel = "PAdES-BASELINE-B",
+				signatureLevel = "PADES_BASELINE_B",
 			).right()
 			val vm = SigningViewModel(
 				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository,
@@ -1073,7 +1146,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LTA",
+						signatureLevel = "PADES_BASELINE_LTA",
 					).right()
 
 			val assigner = RenewalJobAssigner(configRepository)
@@ -1112,7 +1185,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-T",
+						signatureLevel = "PADES_BASELINE_T",
 					).right()
 
 			val assigner = RenewalJobAssigner(configRepository)
@@ -1149,7 +1222,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-T",
+						signatureLevel = "PADES_BASELINE_T",
 					).right()
 
 			val vm = SigningViewModel(
@@ -1193,7 +1266,7 @@ class SigningViewModelTest : FunSpec({
 					outputBytes = ByteArray(0),
 					outputName = "test-signed.pdf",
 					signatureId = "sig-1",
-					signatureLevel = "PAdES-BASELINE-LTA",
+					signatureLevel = "PADES_BASELINE_LTA",
 				).right()
 		val vm = SigningViewModel(
 			signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService,
@@ -1257,7 +1330,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val assigner = RenewalJobAssigner(configRepository)
@@ -1299,7 +1372,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LTA",
+						signatureLevel = "PADES_BASELINE_LTA",
 					).right()
 
 			val assigner = RenewalJobAssigner(configRepository)
@@ -1345,7 +1418,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LTA",
+						signatureLevel = "PADES_BASELINE_LTA",
 					).right()
 
 			/**
@@ -1393,7 +1466,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-LTA",
+						signatureLevel = "PADES_BASELINE_LTA",
 					).right()
 
 			val assigner = RenewalJobAssigner(configRepository)
@@ -1757,7 +1830,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)
@@ -1791,7 +1864,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)
@@ -1847,7 +1920,7 @@ class SigningViewModelTest : FunSpec({
 						outputBytes = ByteArray(0),
 						outputName = "test-signed.pdf",
 						signatureId = "sig-1",
-						signatureLevel = "PAdES-BASELINE-B",
+						signatureLevel = "PADES_BASELINE_B",
 					).right()
 
 			val vm = SigningViewModel(signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService, ioDispatcher = testDispatcher)

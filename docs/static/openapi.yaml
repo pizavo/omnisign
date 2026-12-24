@@ -234,7 +234,11 @@ paths:
                 contentType: application/pdf
       responses:
         '200':
-          description: The signed PDF.
+          description: >
+            The signed PDF. Its signature can be below the level asked for, when the revocation data or
+            the timestamp that level needs could not be embedded: compare `signatureLevel` in the
+            `X-OmniSign-Result` header with the level requested, or with the profile's when the request
+            named none, before you treat the document as one of that level.
           headers:
             X-OmniSign-Result:
               description: '`SigningResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
@@ -1559,17 +1563,32 @@ components:
             The identifier DSS gives the new signature (`S-…`), under which a validation of the
             signed document lists it.
         signatureLevel:
-          allOf:
-            - $ref: '#/components/schemas/SignatureLevel'
+          type: string
+          enum:
+            - PADES_BASELINE_B
+            - PADES_BASELINE_T
+            - PADES_BASELINE_LT
+            - PADES_BASELINE_LTA
+            - UNKNOWN
           description: >
             The PAdES level the new signature reached, read back out of the signed document.
-            Signatures the document already carried do not count, whatever their level.
+            Signatures the document already carried do not count, whatever their level. It is below the
+            level asked for when what that level needs could not be embedded, and `UNKNOWN` when it
+            could not be read back.
         annotatedWarnings:
           type: array
+          description: >
+            Warnings of the signing. When the signature is below the level asked for, or its level is
+            `UNKNOWN`, the first one says so, names the levels and gives the reason. Its key is
+            `WARNING_LEVEL_REVOCATION_DATA_MISSING`, `WARNING_LEVEL_CHAIN_UNTRUSTED`,
+            `WARNING_LEVEL_TIMESTAMP_MISSING` or `WARNING_LEVEL_UNCONFIRMED`.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         hasRevocationWarnings:
           type: boolean
+          description: >
+            Whether revocation data could not be obtained, or the signature is below the level asked for
+            or of an `UNKNOWN` one, so that a client should ask its user before keeping the document.
 
     TimestampResultMeta:
       type: object

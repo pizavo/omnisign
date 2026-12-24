@@ -93,8 +93,9 @@ certificate's subject, serial number and issuer, the revocation date and the rea
 
 A signature made with such a certificate would not validate, so no flag signs anyway. A status the
 issuer does not confirm does not stop the signing: when no revocation data can be obtained, the OCSP
-responder answers *unknown*, or the chain leads to no trusted certificate, `sign` goes ahead as
-before. With revocation checking off, the check is skipped along with every other revocation lookup.
+responder answers *unknown*, or the chain leads to no trusted certificate, `sign` goes ahead, though
+B-LT and B-LTA then [cannot be reached](#when-the-level-is-not-reached). With revocation checking off,
+the check is skipped along with every other revocation lookup.
 
 ## Examples
 
@@ -126,6 +127,33 @@ omnisign sign -f doc.pdf -o doc-signed.pdf -c "My Qualified Certificate" --no-ti
 | `PADES_BASELINE_LT`    | Adds certificate revocation data (CRL/OCSP) for long-term validity |
 | `PADES_BASELINE_LTA`   | Adds an archival document timestamp for long-term archival         |
 
+### When the level is not reached
+
+After signing, `sign` reads the level of the new signature back from the document and compares it with
+the level asked for, whether that came from `--signature-level`, a profile or the global default. If
+the signature is below it, or its level cannot be read back, `sign` writes nothing and exits with
+status 1, as [`timestamp`](timestamp) does. The error names both levels and the reason:
+
+```text
+❌ Signature incomplete: The signature reached level PADES_BASELINE_T, not the PADES_BASELINE_LT
+asked for, because the revocation data (CRL/OCSP) that level needs is missing from the document. …
+```
+
+B-LT and B-LTA need the revocation data of the signing certificate, of the timestamp server's
+certificate and of the CA certificates above them. That data is missing when:
+
+- **The CRL or OCSP responder cannot be reached.** Try again later, and check the network and the
+  [proxy](../configuration/overview#network-proxy).
+- **A chain ends at no trusted certificate**, for which no revocation data is asked for. The error says
+  so. Trust the CA that issued the certificate with
+  [`config trust add`](../configuration/trust), or turn on the EU trusted
+  lists if a CA on them issued it.
+- **Revocation checking is off.** Turn it on with `config set --check-revocation`.
+
+To get the document without that data, ask for the level the error names, usually
+`--signature-level PADES_BASELINE_T`. [`timestamp`](timestamp) can raise such a document to B-LT later,
+once the data can be had and while the signing certificate is valid.
+
 ## Visible signatures
 
 Pass `--visible` to add a visible signature box, with its position (`--vis-x`, `--vis-y`) and size
@@ -153,7 +181,9 @@ omnisign --json sign -f thesis.pdf -o thesis-signed.pdf -c "My Qualified Certifi
 Returns a JSON object with `success`, `outputFile`, `signatureId`, `signatureLevel`, `warnings`,
 `rawWarnings` (the warnings as DSS wrote them, which `warnings` sums up) and `error`. Every key is
 always there: `error` is `null` unless signing failed, and the keys of the signed document are `null`
-when it did. Useful for CI/CD pipelines and scripting.
+when it did. A signature [below the level asked for](#when-the-level-is-not-reached) counts as a
+failure: `error` then holds the reason in `message` and the other warnings in `details`. Useful for
+CI/CD pipelines and scripting.
 
 `signatureId`, like `Signature ID` in the plain output, is the ID that validation reports give the
 new signature (`S-…`), and `signatureLevel` is the level that signature reached, whatever the

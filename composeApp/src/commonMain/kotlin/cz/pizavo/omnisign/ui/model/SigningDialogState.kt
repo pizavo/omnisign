@@ -170,20 +170,26 @@ sealed interface SigningDialogState {
 	) : SigningDialogState
 
 	/**
-	 * Signing produced a document but revocation data could not be obtained.
+	 * Signing produced a document, but its signature is below the level asked for or of an unknown one,
+	 * or revocation data could not be obtained.
 	 *
-	 * Shown when the effective level is ≥ B-LT and the signing result contains revocation-related
-	 * warnings. Nothing has been written yet: the user can abort (discard the signed bytes, back to
-	 * the form) or continue, which advances to [AwaitingSave] to pick a save location.
+	 * Shown when the signature falls short of the effective level, whichever that is, and when that level
+	 * is ≥ B-LT and the signing result contains revocation-related warnings. Nothing has been written yet:
+	 * the user can abort (discard the signed bytes, back to the form) or continue, which advances to
+	 * [AwaitingSave] to pick a save location.
 	 *
 	 * @property warnings Annotated warning summaries with affected certificate IDs.
 	 * @property signatureId Identifier of the created signature.
-	 * @property signatureLevel PAdES level of the created signature.
+	 * @property signatureLevel PAdES level of the created signature, or
+	 *   [cz.pizavo.omnisign.domain.model.result.SigningResult.UNKNOWN_LEVEL].
+	 * @property missedLevel The level asked for when the signature does not reach it or may not, which the
+	 *   dialog then names beside [signatureLevel], or `null` when the signature has the level asked for.
 	 */
 	data class RevocationWarning(
 		val warnings: List<AnnotatedWarning>,
 		val signatureId: String,
 		val signatureLevel: String,
+		val missedLevel: SignatureLevel? = null,
 	) : SigningDialogState
 
 	/**
@@ -191,7 +197,8 @@ sealed interface SigningDialogState {
 	 *
 	 * @property outputFile Path to the signed output file.
 	 * @property signatureId Identifier of the created signature.
-	 * @property signatureLevel PAdES level of the created signature.
+	 * @property signatureLevel PAdES level of the created signature, or
+	 *   [cz.pizavo.omnisign.domain.model.result.SigningResult.UNKNOWN_LEVEL].
 	 * @property warnings Annotated warnings produced during signing.
 	 */
 	data class Success(

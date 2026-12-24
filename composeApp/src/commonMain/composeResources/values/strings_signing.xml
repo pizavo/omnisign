@@ -18,6 +18,11 @@
 	<string name="signing_signature_id_label">Signature ID</string>
 	<string name="signing_signature_level_label">Signature level</string>
 	<string name="signing_revocation_warning_body">The document was signed, but revocation information (CRL/OCSP) could not be embedded. Without this data the signature may not be suitable for long-term validation.</string>
+	<string name="signing_level_not_reached_title">Signature below the level asked for</string>
+	<string name="signing_level_not_reached_body">The document was signed, but its signature does not have the level asked for, or that level could not be confirmed. Continue to save the document as it is, or abort and sign again.</string>
+	<string name="signing_level_reached_label">Level reached</string>
+	<string name="signing_level_requested_label">Level asked for</string>
+	<string name="signing_level_unknown">could not be determined</string>
 	<string name="signing_unlock">Unlock</string>
 	<string name="signing_locked_token_on_server">The server has no valid PIN for this token, so its certificates cannot be listed. The server administrator can set the PIN.</string>
 	<string name="signing_cert_qualified_qscd">Qualified (QSCD)</string>

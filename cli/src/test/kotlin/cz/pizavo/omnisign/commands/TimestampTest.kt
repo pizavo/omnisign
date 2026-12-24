@@ -17,8 +17,10 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
@@ -255,6 +257,45 @@ class TimestampTest : FunSpec({
 			}
 		}
 		result.statusCode shouldBe 1
+	}
+
+	test("an extension without the revocation data its level needs is not written, and the command says why") {
+		val notFound = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "1 certificate")
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = "extended".encodeToByteArray(), outputName = "short.pdf",
+			newSignatureLevel = "PADES_BASELINE_T",
+			annotatedWarnings = listOf(AnnotatedWarning(notFound)),
+			revocationDataMissing = true,
+		).right()
+		val output = File(tmpDir, "short.pdf")
+		val arguments = listOf(
+			"timestamp", "-f", tmpFile("short-input.pdf").absolutePath, "-o", output.absolutePath,
+			"-l", "PADES_BASELINE_LT",
+		)
+
+		val text = Omnisign().test(arguments)
+		val json = Omnisign().test(listOf("--json") + arguments)
+
+		text.statusCode shouldBe 1
+		text.stderr.trimEnd() shouldBe listOf(
+			"❌ Extension incomplete: Failed to obtain revocation information",
+			"  • ${notFound.english()}",
+			"Nothing was written; the document did not reach the requested level.",
+		).joinToString("\n")
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("newLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Failed to obtain revocation information")
+				put("details", notFound.english())
+				put("cause", JsonNull)
+			}
+		}
+		output.exists() shouldBe false
 	}
 
 	test("timestamp reads the timestamp password from OMNISIGN_TIMESTAMP_PASSWORD") {

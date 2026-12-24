@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.domain.model.result
 
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
+
 /**
  * Result of a signing operation.
  *
@@ -20,12 +24,17 @@ package cz.pizavo.omnisign.domain.model.result
  * @property signatureLevel Name of the PAdES level the created signature **reached** (e.g.
  *   `PADES_BASELINE_B`), read back out of the produced bytes rather than echoed from the request, so
  *   that a B-LT request whose revocation data could not be embedded is reported as the B-T it is.
- *   The signatures the document carried before do not count, whatever their level. Falls back to
- *   the requested level only when the level could not be established at all — a document that
- *   cannot be re-parsed — where naming the request is more useful than naming nothing.
- * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display.
+ *   The signatures the document carried before do not count, whatever their level. [UNKNOWN_LEVEL]
+ *   when the level could not be established, because the document cannot be re-parsed or the signature
+ *   has none of the four PAdES baseline levels: the level asked for is never claimed on trust.
+ *   [achievedLevel] is the same, typed.
+ * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display. When the
+ *   signature is below the level asked for, or its level is not known, the first says so, and why
+ *   ([levelShortfall]).
  * @property rawWarnings Original, unsanitized warning strings from DSS for verbose / JSON output.
- * @property hasRevocationWarnings Whether any warnings relate to missing or failed revocation data.
+ * @property hasRevocationWarnings Whether any warnings relate to missing or failed revocation data, or
+ *   the signature is below the level asked for or of an unknown level, so that a caller should ask the
+ *   user before the document is saved. Older web apps know of a shortfall by this flag alone.
  */
 data class SigningResult(
 	val outputBytes: ByteArray,
@@ -42,6 +51,25 @@ data class SigningResult(
 	 */
 	val warnings: List<String>
 		get() = annotatedWarnings.map { it.summary.english() }
+
+	/** The level the signature reached, or `null` when [signatureLevel] names none and the level is thus not known. */
+	val achievedLevel: SignatureLevel?
+		get() = SignatureLevel.entries.find { it.name == signatureLevel }
+
+	/**
+	 * The message among [annotatedWarnings] that says that the signature is below the level asked for, or
+	 * that its level is not known, and why, or `null` when there is none. [fallsShortOf] tells whether it
+	 * is, whether or not a message came along: a server older than the message sends none.
+	 */
+	val levelShortfall: LocalizableText?
+		get() = annotatedWarnings.map { it.summary }
+			.firstOrNull { (it as? LocalizableText.Keyed)?.key in LEVEL_SHORTFALL_KEYS }
+
+	/**
+	 * Whether the signature is below the [requested] level, or may be, as the level it reached is not
+	 * known. A caller must then not present the document as one signed at that level.
+	 */
+	fun fallsShortOf(requested: SignatureLevel): Boolean = achievedLevel?.let { it < requested } ?: true
 
 	override fun equals(other: Any?): Boolean {
 		if (this === other) return true
@@ -64,6 +92,18 @@ data class SigningResult(
 		result = 31 * result + rawWarnings.hashCode()
 		result = 31 * result + hasRevocationWarnings.hashCode()
 		return result
+	}
+
+	companion object {
+		/** The [signatureLevel] of a signature whose level could not be read back from the signed document. */
+		const val UNKNOWN_LEVEL = "UNKNOWN"
+
+		private val LEVEL_SHORTFALL_KEYS = setOf(
+			MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING,
+			MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED,
+			MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING,
+			MessageKey.WARNING_LEVEL_UNCONFIRMED,
+		)
 	}
 }
 

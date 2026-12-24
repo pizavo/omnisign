@@ -73,7 +73,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * the level of the signature just made, as [SigningResult.signatureId] is the identifier DSS gives it:
  * the signatures the document carried before do not count. A
  * signing tool that overstated a conformance level would be worse than one that declined to state
- * it, and the request alone is not evidence of anything.
+ * it, and the request alone is not evidence of anything. The first warning of such a result, and of one
+ * whose level cannot be read back, says so and why ([withLevelShortfall]), and
+ * [SigningResult.hasRevocationWarnings] has the frontends act on it.
  *
  * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
  * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
@@ -261,13 +263,7 @@ class DssSigningRepository(
 				val logSession = logCapture.start()
 				try {
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
-					
-					val sanitized = warningSanitizer.sanitize(
-						statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
-						certIdNames,
-						SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
-					)
+					val signingWarnings = statusAlert.drain() + (keyWarnings + logSession.stop()).distinct()
 					
 					val outputBytes = withContext(Dispatchers.IO) {
 						signedDocument.openStream().use { it.readAllBytes() }
@@ -275,15 +271,23 @@ class DssSigningRepository(
 					
 					val created =
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					val reachedLevel = created?.level
+					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
+					val sanitized = warningSanitizer.sanitize(
+						signingWarnings,
+						certIdNames,
+						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
+						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+					).let { if (fallsShort) it.withLevelShortfall(reachedLevel, effectiveLevel) else it }
 
 					SigningResult(
 						outputBytes = outputBytes,
 						outputName = parameters.inputName,
 						signatureId = created?.id ?: fallbackSignatureId(parameters.inputName),
-						signatureLevel = (created?.level ?: effectiveLevel).name,
+						signatureLevel = reachedLevel?.name ?: SigningResult.UNKNOWN_LEVEL,
 						annotatedWarnings = sanitized.annotatedSummaries,
 						rawWarnings = sanitized.raw,
-						hasRevocationWarnings = sanitized.hasRevocationWarnings,
+						hasRevocationWarnings = fallsShort || sanitized.hasRevocationWarnings,
 					).right()
 				} finally {
 					logSession.stop()
@@ -1223,7 +1227,8 @@ class DssSigningRepository(
 		val PROVIDER_BOUND_TOKENS = setOf(TokenType.PKCS11, TokenType.WINDOWS_MY)
 
 		/**
-		 * Warning categories suppressed during signing.
+		 * Warning categories suppressed for a signature that reached the level asked for;
+		 * [SHORTFALL_SUPPRESSED_CATEGORIES] are those for one that did not.
 		 *
 		 * [DssWarningSanitizer.WarningCategory.REVOCATION_NOT_FOUND] is suppressed because the PAdES
 		 * extension process embeds revocation data independently of the certificate verifier's
@@ -1232,8 +1237,8 @@ class DssSigningRepository(
 		 *
 		 * Suppressing it is only defensible because [SigningResult.signatureLevel] is read back out of
 		 * the signed bytes with [readCreatedSignature] rather than echoed from the request. Should that
-		 * step *not* have closed the gap, the reported level says so — the signature comes back as B-T — so
-		 * hiding the warning hides noise rather than the failure itself.
+		 * step *not* have closed the gap, the signature comes back as B-T, and the warning is kept then: it
+		 * is the reason, and names the certificates concerned.
 		 *
 		 * This holds only while *signing*. Augmenting an already-signed document has no later step to
 		 * close the gap, which is why the archiving path keeps the category — see
@@ -1258,6 +1263,13 @@ class DssSigningRepository(
 			DssWarningSanitizer.WarningCategory.FRESH_REVOCATION_MISSING,
 			DssWarningSanitizer.WarningCategory.CERTIFICATE_PARSE_ERROR,
 		)
+
+		/**
+		 * Warning categories suppressed for a signature below the level asked for, or of an unknown level:
+		 * [SIGNING_SUPPRESSED_CATEGORIES] without the revocation data that could not be retrieved.
+		 */
+		val SHORTFALL_SUPPRESSED_CATEGORIES =
+			SIGNING_SUPPRESSED_CATEGORIES - DssWarningSanitizer.WarningCategory.REVOCATION_NOT_FOUND
 	}
 	
 	/**
