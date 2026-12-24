@@ -33,6 +33,7 @@ import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
+import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
@@ -491,6 +492,10 @@ class DssServiceFactory(
 	 * `NO_CERTIFICATE_CHAIN_FOUND`. Turning revocation checking off removes the OCSP and CRL sources
 	 * and silences the alerts each builder names, but it keeps the anchors.
 	 *
+	 * The anchors also decide whose OCSP answers count: [cv] gets an [OcspResponderVerifier], so that an
+	 * answer whose signer may not answer for the certificate does not keep newer revocation data from being
+	 * downloaded.
+	 *
 	 * @return The loading warnings of the trusted lists [config] uses; none without a config.
 	 */
 	private fun composeTrust(
@@ -498,6 +503,8 @@ class DssServiceFactory(
 		config: ResolvedConfig?,
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor>,
 	): List<LocalizableText> {
+		val stored = directAnchors.map { DSSUtils.loadCertificate(it.der) to it.type }
+		cv.revocationDataVerifier = OcspResponderVerifier(cv.ocspResponderRule(stored)) { cv.trustedCertSources }
 		if (config != null) return trustedSources.composeInto(cv, config, directAnchors)
 		buildTrustedCertSource(directAnchors)?.let { cv.setTrustedCertSources(it) }
 		return emptyList()
@@ -555,7 +562,7 @@ class DssServiceFactory(
 		if (config == null) {
 			return CertificateVerifierResult(cv)
 		}
-		return CertificateVerifierResult(cv, trustedSources.composeInto(cv, config, directAnchors))
+		return CertificateVerifierResult(cv, composeTrust(cv, config, directAnchors))
 	}
 
 	/**

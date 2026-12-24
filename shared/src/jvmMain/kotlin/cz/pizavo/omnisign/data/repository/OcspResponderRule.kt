@@ -81,6 +81,13 @@ internal class OcspResponderRule(
 			hasIssuersName && authorities.any { it.entity == signer.entity }
 	}
 
+	/** The one of the [known] certificates whose holder issued [certificate], or `null` when none did. */
+	fun issuerOf(
+		certificate: CertificateToken,
+		known: (X500PrincipalHelper) -> Collection<CertificateToken>,
+	): CertificateToken? =
+		known(X500PrincipalHelper(certificate.issuerX500Principal)).firstOrNull { it.issued(certificate) }
+
 	/**
 	 * The authorities whose responders may answer for [certificate]: its issuer, the trusted ones above it,
 	 * and those of a renewed key. The holder of [certificate] is none of them, whatever other certificates

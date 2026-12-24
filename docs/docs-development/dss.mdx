@@ -361,6 +361,30 @@ with one that checks every certificate against every authority of its issuer's n
 time without it: `refusedOcspAnswers` finds those answers and `TrustPolicyExecutor` takes them out
 before DSS judges. A CRL needs no such rule, as DSS takes one only from the certificate's issuer.
 
+The second run would come too late for newer revocation data, though. DSS downloads none for a
+certificate when the document holds an answer it calls acceptable and fresh, and asks for no CRL when a
+responder gave it an acceptable answer. So every verifier the factory builds gets an
+`OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
+passes the rule. DSS then goes on as if it did not have the answer, and its alerts say that newer data
+is missing when none can be had. `createDefaultRevocationDataVerifier()` gives a class of its own that
+cannot be extended, so the settings are repeated, and `OcspResponderVerifierTest` compares them with
+DSS's. `NewerRevocationDataTest` counts the requests: honest documents cause the same ones as with DSS's
+own check.
+
+The check and `refusedOcspAnswers` have to agree. If the check let an answer count that the verdict
+then leaves out, nobody would have fetched the revocation list, and the report would say that no
+revocation data was found instead of that the certificate was revoked. So both decide from the same
+certificates (`knownCertificates`): those DSS has processed, which its report names, and the trusted
+ones. A certificate that merely lies in the answer, or in the document, decides nothing. When the
+issuer of the signer is not among them, the check has DSS validate the signer first, which brings its
+chain in. Wherever the specs validate a document, `ResponderDecisions` compares what the two said of
+each answer.
+
+`DssArchivingRepository` judges the documents it reads and makes by the rule too. An answer that fails
+it does not make a B-LT document ready to be sealed. After an extension it counts neither as data the
+document holds nor as newer data, so the result still names every certificate whose data could not be
+had. `RefusedAnswerExtensionTest` checks that.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.

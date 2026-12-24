@@ -65,6 +65,19 @@ class OcspResponderRuleTest : FunSpec({
 		mayAnswer(oldResponder, subject = oldSigner, stored = listOf(old to ca), more = listOf(old)) shouldBe true
 	}
 
+	test("the issuer of a certificate is the known one whose key signed it") {
+		val others = listOf(lab.authority("Issuing CA", root), lab.authority("Other CA", key = lab.keyOf(issuing)))
+		val rule = OcspResponderRule(emptyList()) { emptyList() }
+
+		/** The issuer of the signer when the certificates of [known] are known. */
+		fun issuerAmong(vararg known: TestPki.Leaf): CertificateToken? = rule.issuerOf(signer.token()) { name ->
+			known.map { it.token() }.filter { it.subject.principal == name.principal }
+		}
+
+		issuerAmong(*others.toTypedArray(), issuing) shouldBe issuing.token()
+		issuerAmong(*others.toTypedArray()) shouldBe null
+	}
+
 	test("an authority whose certificate does not say so has no responders unless it is trusted") {
 		val old = lab.versionOne("Old CA", root)
 		val person = lab.certificate("Person", root)

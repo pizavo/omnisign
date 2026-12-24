@@ -196,6 +196,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 			every { diagnosticData } returns mockk {
 				every { signatures } returns listOfNotNull(signature)
 				every { timestampList } returns listOf(archiveTimestamp(imprint))
+				every { usedCertificates } returns emptyList()
 			}
 		}
 	}

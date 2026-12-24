@@ -166,6 +166,7 @@ That holds for the certificates of the signer and the timestamp authorities, and
 authorities above them. The signature or timestamp is also judged as if the document did not hold any
 other response, and gets the stricter of the two results. When that changes its result, the first of its
 errors says so; otherwise a warning does.
+Newer revocation data is downloaded in place of such a response, unless revocation checking is off.
 
 A value the report takes from the document or a certificate, such as the signer's name, a
 distinguished name, a policy notice or a message, is printed as it is, except that a line break, a

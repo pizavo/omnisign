@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.data.repository
 
 import com.sun.net.httpserver.HttpServer
 import cz.pizavo.omnisign.data.trust.FileTrustStore
+import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
@@ -9,6 +10,9 @@ import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
+import cz.pizavo.omnisign.domain.port.RenewalCheckCache
+import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
 import cz.pizavo.omnisign.e2e.LocalTestTsa
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.enumerations.Context
@@ -30,7 +34,10 @@ import eu.europa.esig.dss.spi.x509.revocation.ocsp.ExternalResourcesOCSPSource
 import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.kotest.assertions.arrow.core.shouldBeRight
+import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.bouncycastle.asn1.DERNull
@@ -99,8 +106,13 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	/** The usage of the key of a person. */
 	val personalUsage = KeyUsage.digitalSignature or KeyUsage.nonRepudiation or KeyUsage.cRLSign
 
+	/** How many OCSP answers the verdicts of [validate] judged as the check had while DSS validated. */
+	var comparedAnswers = 0
+		private set
+
 	/** Builds the certificate verifiers of every validation in the lab. */
-	val factory = DssServiceFactory(mockk(relaxed = true))
+	val factory =
+		DssServiceFactory(mockk(relaxed = true), aiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = true))
 
 	private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		createContext("/") { exchange ->
@@ -129,12 +141,17 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 
 	/**
 	 * The revocation list of [issuer], [age] days old, that names the [revoked] certificates, each with the
-	 * time it was revoked.
+	 * time it was revoked. The issuer promises the next one for [until].
 	 */
-	fun revocationList(issuer: TestPki.Leaf, age: Int = 0, vararg revoked: Pair<TestPki.Leaf, Date>): ByteArray =
+	fun revocationList(
+		issuer: TestPki.Leaf,
+		age: Int = 0,
+		vararg revoked: Pair<TestPki.Leaf, Date>,
+		until: Date = day(30),
+	): ByteArray =
 		TestPki(issuer.certificate, issuer.privateKey).buildCrl(
 			day(-age),
-			day(30),
+			until,
 			expiredCertsOnCRL = day(-365),
 			revoked = revoked.associate { (certificate, date) -> certificate.certificate.serialNumber to date },
 		).encoded
@@ -168,6 +185,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 	 *
 	 * Its revocation list is published, unless an OCSP responder at [ocspPath] answers for it, or beside that
 	 * one with [listed]. A certificate for [ocspSigning] needs no revocation data of its own with [noCheck].
+	 * With [issuerPath] it names that path as the one its issuer's certificate is published at.
 	 */
 	fun certificate(
 		name: String,
@@ -178,6 +196,7 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 		ocspSigning: Boolean = false,
 		noCheck: Boolean = ocspSigning,
 		ocspPath: String? = null,
+		issuerPath: String? = null,
 		listed: Boolean = ocspPath == null,
 		until: Date = day(300),
 		key: KeyPair = newKey(),
@@ -203,9 +222,12 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 			KeyPurposeId.id_kp_OCSPSigning.takeIf { ocspSigning },
 		).forEach { builder.addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(it)) }
 		if (noCheck) builder.addExtension(OCSPObjectIdentifiers.id_pkix_ocsp_nocheck, false, DERNull.INSTANCE)
-		ocspPath?.let {
-			val responder = GeneralName(GeneralName.uniformResourceIdentifier, url(it))
-			val access = AuthorityInformationAccess(AccessDescription.id_ad_ocsp, responder)
+		val accesses = listOf(AccessDescription.id_ad_ocsp to ocspPath, AccessDescription.id_ad_caIssuers to issuerPath)
+			.mapNotNull { (method, path) ->
+				path?.let { AccessDescription(method, GeneralName(GeneralName.uniformResourceIdentifier, url(it))) }
+			}
+		if (accesses.isNotEmpty()) {
+			val access = AuthorityInformationAccess(accesses.toTypedArray())
 			builder.addExtension(Extension.authorityInfoAccess, false, access)
 		}
 		issuer?.takeIf { listed }?.let {
@@ -377,24 +399,64 @@ class RevocationLab(private val newFolder: () -> File) : AutoCloseable {
 				.openStream().use { it.readBytes() }
 		}
 
-	/** The report on [pdf] when the trust store holds [trusted], each as the given type. */
+	/** A trust store that holds [trusted], each as the given type. */
+	private suspend fun storeOf(trusted: Array<out Pair<TestPki.Leaf, TrustedCertificateType>>): FileTrustStore {
+		val store = FileTrustStore(newFolder().toPath())
+		trusted.forEach { (leaf, type) -> store.add(TrustScope.Global, leaf.certificate.encoded, type).shouldBeRight() }
+		return store
+	}
+
+	/** What extends and renews documents when the trust store holds [trusted], each as the given type. */
+	suspend fun archiving(
+		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
+		services: DssServiceFactory = factory,
+	): DssArchivingRepository {
+		val cache = mockk<RenewalCheckCache>(relaxed = true)
+		every { cache.get(any()) } returns null
+		return DssArchivingRepository(
+			mockk { coEvery { getCurrentConfig() } returns AppConfig() },
+			services,
+			DssWarningSanitizer(),
+			TspErrorDetector(),
+			RevocationErrorDetector(),
+			DocumentInputErrorDetector(),
+			storeOf(trusted),
+			cache,
+			SignatureSpaceErrorDetector(),
+			DssLogCapture(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		)
+	}
+
+	/**
+	 * The report on [pdf] when the trust store holds [trusted], each as the given type.
+	 *
+	 * It fails where an OCSP answer counted while DSS looked for revocation data and not in the verdict, or
+	 * the other way round (see [ResponderDecisions]).
+	 */
 	suspend fun validate(
 		pdf: ByteArray,
 		vararg trusted: Pair<TestPki.Leaf, TrustedCertificateType>,
 		services: DssServiceFactory = factory,
 		policy: String? = null,
 	): ValidationReport {
-		val store = FileTrustStore(newFolder().toPath())
-		trusted.forEach { (leaf, type) -> store.add(TrustScope.Global, leaf.certificate.encoded, type).shouldBeRight() }
 		val config = ResolvedConfig.resolve(GlobalConfig(validation = ValidationConfig(useEuLotl = false)), null, null)
-		return DssValidationRepository(services, store, DssWarningSanitizer(), DocumentInputErrorDetector())
-			.validateDocument(
-				ValidationParameters(
-					inputBytes = pdf,
-					inputName = "document.pdf",
-					customPolicyPath = policy,
-					resolvedConfig = config.shouldBeRight(),
-				),
-			).shouldBeRight()
+		val decisions = ResponderDecisions(trusted.map { (leaf, type) -> CertificateToken(leaf.certificate) to type })
+		val listening = spyk(factory) {
+			every { buildValidationCertificateVerifier(any(), any(), any()) } answers {
+				services.buildValidationCertificateVerifier(firstArg(), secondArg(), thirdArg())
+					.also { decisions.listenTo(it.verifier) }
+			}
+		}
+		val repository =
+			DssValidationRepository(listening, storeOf(trusted), DssWarningSanitizer(), DocumentInputErrorDetector())
+		val parameters = ValidationParameters(
+			inputBytes = pdf,
+			inputName = "document.pdf",
+			customPolicyPath = policy,
+			resolvedConfig = config.shouldBeRight(),
+		)
+		return decisions.compareDuring { repository.validateDocument(parameters) }.shouldBeRight()
+			.also { comparedAnswers += decisions.compared }
 	}
 }

@@ -245,6 +245,7 @@ certificate in the same way; it must be marked for OCSP signing too. A responder
 names counts without that. A signature or timestamp that rests on any other response is judged without
 it as well and gets the stricter result, and its first error, or a warning when the result is the same,
 says so.
+Newer revocation data is downloaded in place of such a response, unless revocation checking is off.
 
 A timestamp whose anchor has the wrong type, or is no authority, is no proof of when a signature was
 made either: the signature is judged as if nobody trusted that timestamp. It stays valid while its
