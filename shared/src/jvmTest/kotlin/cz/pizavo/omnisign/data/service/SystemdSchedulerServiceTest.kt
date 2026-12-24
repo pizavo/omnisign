@@ -95,13 +95,14 @@ class SystemdSchedulerServiceTest : FunSpec({
 
 	/**
 	 * A service working under the temporary [home], with a stand-in `systemctl` that records its
-	 * calls in `calls.txt` there and exits with [exitCode].
+	 * calls in `calls.txt` there and exits with [exitCode], and without a `loginctl`.
 	 */
 	fun serviceIn(home: Path, exitCode: Int = 0) =
 		SystemdSchedulerService(
 			ProcessBuilder::start,
 			userHome = home,
 			systemctl = fakeSystemctl(home / "bin", home / "calls.txt", exitCode),
+			loginctl = (home / "no-loginctl").toString(),
 		)
 
 	/** The log file the service offers in its messages for a user whose home is [home]. */
@@ -223,17 +224,23 @@ class SystemdSchedulerServiceTest : FunSpec({
 			"StandardOutput=append:$logFile\n"
 	}
 
-	test("uninstall disables the timer and removes both units from the home folder it was given") {
+	test("uninstall stops and disables the timer and removes both units from the home folder it was given") {
 		val home = tempdir().toPath()
-		val systemd = serviceIn(home)
+		val systemd = SystemdSchedulerService(
+			ProcessBuilder::start,
+			userHome = home,
+			systemctl = answering("systemctl", home / "bin", home / "calls.txt", "ActiveState=inactive", 0),
+			loginctl = (home / "no-loginctl").toString(),
+		)
 		systemd.install(exe, 2, 0, null)
 
 		systemd.uninstall()
 
 		systemd.isInstalled().shouldBeFalse()
 		(home / ".config" / "systemd" / "user").listDirectoryEntries().shouldBeEmpty()
-		recorded(home / "calls.txt").takeLast(3) shouldContainExactly listOf(
-			"--user disable --now omnisign-renewal.timer",
+		recorded(home / "calls.txt").takeLast(4) shouldContainExactly listOf(
+			"--user stop omnisign-renewal.timer",
+			"--user disable omnisign-renewal.timer",
 			"--user show omnisign-renewal.timer --property=ActiveState",
 			"--user daemon-reload",
 		)

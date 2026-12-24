@@ -39,8 +39,8 @@ private val logger = KotlinLogging.logger {}
  * reported as failed. Where the former agent is unloaded and cannot be loaded again, the failure says
  * that the job does not run before the next login.
  *
- * An [uninstall] waits for a run in progress to end too, and fails without deleting the property list when
- * launchd still has the agent loaded after that, so that [isInstalled] goes on finding the job.
+ * An [uninstall] stops a run in progress and waits for its end too, and fails without deleting the property
+ * list when launchd still has the agent loaded after that, so that [isInstalled] goes on finding the job.
  *
  * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
  *   It has no default, so that no spec can start a real command by leaving it out.

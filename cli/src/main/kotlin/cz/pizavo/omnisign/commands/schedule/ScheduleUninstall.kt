@@ -11,15 +11,15 @@ import org.koin.core.component.inject
 /**
  * Removes the daily `omnisign renew` OS job if it exists.
  *
- * [OsSchedulerService.uninstall] fails where systemd or launchd goes on running the job. It does not report any
- * other refusal, as the OS scheduler refuses to remove a job that is not there too. So the command asks whether
- * the job is installed before and after: it says that it removed the job only when the job was there and is gone,
- * and that it was not installed when there was none. Leftovers of a job that is turned off, which counts as not
- * installed on Linux, are removed all the same.
+ * [OsSchedulerService.uninstall] fails where systemd or launchd goes on running the job, or systemd may do so but
+ * cannot be asked. It does not report any other refusal, as the OS scheduler refuses to remove a job that is not
+ * there too. So the command asks whether the job is installed before and after: it says that it removed the job only
+ * when the job was there and is gone, and that it was not installed when there was none. Leftovers of a job that is
+ * turned off, which counts as not installed on Linux, are removed all the same.
  *
- * A job that is still there or still loaded afterwards, as when the account may not remove it, and an OS scheduler
- * that cannot be reached or a file of the job that cannot be deleted, end the command with status 1 after one
- * sentence on stderr that says so.
+ * A job that is still there, still loaded or perhaps still loaded afterwards, as when the account may not remove it,
+ * and an OS scheduler that cannot be reached or a file of the job that cannot be deleted, end the command with
+ * status 1 after one sentence on stderr that says so.
  */
 class ScheduleUninstall : CliktCommand(name = "uninstall"), KoinComponent {
 	private val scheduler: OsSchedulerService by inject()

@@ -100,8 +100,19 @@ deleted:
 
 On Linux and macOS it also asks systemd or launchd afterwards. While either still has the job loaded, it
 deletes none of the job's files, and the reason names the command that stops the job, so that you can
-run `schedule uninstall` again after it. On macOS it first waits up to 30 seconds for a renewal in
-progress to end. Without a user session nothing is loaded, and the files are deleted.
+run `schedule uninstall` again after it. On macOS removing the job stops a renewal in progress, and the
+command then waits up to 30 seconds for it to end.
+
+A shell you entered with `su` or `sudo -u` often cannot reach the account's systemd service manager,
+which goes on running the job if the account is logged in elsewhere or [lingers](#lingering). The
+command then deletes nothing either, and exits with status 1. Run it in a login session of that
+account, or tell it where the service manager is:
+
+```bash
+XDG_RUNTIME_DIR=/run/user/$(id -u) omnisign schedule uninstall
+```
+
+Where the account is not logged in and does not linger, nothing runs the job, and its files are deleted.
 
 ## `schedule status`
 

@@ -944,7 +944,8 @@ omnisign schedule uninstall
 
 It says that the job was removed only when it was installed and is gone afterwards, and exits with
 status 1 and the reason on stderr when the OS scheduler keeps the job or cannot be reached. While systemd
-or launchd still has the job loaded, its files are left in place.
+or launchd still has the job loaded, its files are left in place, as they are in a `su` or `sudo -u` shell
+that cannot reach the account's systemd while it may still run the job.
 
 #### `schedule status`
 

@@ -44,7 +44,8 @@ interface SchedulerPort {
 	 * registered too; [isInstalled] tells whether the job is still there.
 	 *
 	 * @throws IllegalStateException When systemd on Linux or launchd on macOS says afterwards that the job
-	 *   is still loaded; nothing of it is deleted then. The message, untranslated, says how to stop it.
+	 *   is still loaded, or systemd runs the user's services but cannot be asked; nothing of it is deleted
+	 *   then. The message, untranslated, says what to do about it.
 	 */
 	fun uninstall()
 
