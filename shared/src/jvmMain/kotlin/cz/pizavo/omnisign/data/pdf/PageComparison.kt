@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.pdf
 
+import eu.europa.esig.dss.pdf.PdfAnnotation
 import eu.europa.esig.dss.pdf.PdfDocumentReader
 import eu.europa.esig.dss.pdf.modifications.CommonPdfModification
 import eu.europa.esig.dss.pdf.modifications.DefaultPdfDifferencesFinder
@@ -17,8 +18,9 @@ private val logger = KotlinLogging.logger {}
  * DSS's [DefaultPdfDifferencesFinder] draws both states of each page to find that out, and nothing else in a report
  * tells that the look of a form field or of an annotation was changed after signing. PDFBox reserves whatever memory
  * a page asks for, though, so a small document could take up all there is. Here no page is drawn: a page looks
- * different when its [PageFingerprints] do. That also holds for a page that was written anew and looks the same, and
- * for one that cannot be read in one of the states or in both.
+ * different when its [PageFingerprints] do. That also holds for a page that was written anew and looks the same, for
+ * one with a form field that has another value and still shows the old one, and for one that cannot be read in one of
+ * the states or in both.
  *
  * DSS leaves out documents of more than ten pages, as drawing is slow, and here all pages are compared. As with DSS,
  * what was added on top of a page after signing does not count, as other checks tell of it.
@@ -65,8 +67,19 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		signed: PdfBoxDocumentReader,
 		final: PdfBoxDocumentReader,
 	): List<PDAnnotation> {
-		val known = signed.getPdfAnnotations(number).toSet()
-		val withPlace = final.getPdfAnnotations(number).iterator()
-		return final.getPDPage(number).annotations.filter { it.rectangle == null || withPlace.next() in known }
+		val known = signed.annotationsOn(number).map { it.second }.toSet()
+		return final.annotationsOn(number).filter { (_, place) -> place == null || place in known }.map { it.first }
+	}
+
+	/**
+	 * The annotations on the page with [number], each with what DSS tells it apart by if it has a place. DSS takes a
+	 * field that has a value for a signed one, which would make another annotation of a field that was filled in.
+	 */
+	private fun PdfBoxDocumentReader.annotationsOn(number: Int): List<Pair<PDAnnotation, PdfAnnotation?>> {
+		val places = getPdfAnnotations(number).iterator()
+		return getPDPage(number).annotations.map { annotation ->
+			val place = if (annotation.rectangle == null) null else places.next()
+			annotation to place?.apply { if (annotation.isFillable()) isSigned = false }
+		}
 	}
 }

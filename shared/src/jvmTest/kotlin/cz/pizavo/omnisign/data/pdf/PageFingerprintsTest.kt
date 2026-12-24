@@ -157,10 +157,37 @@ class PageFingerprintsTest : FunSpec({
 			"not shown on a screen" to annotated("Stamp", look("0.2 g"), "F" to COSInteger.get(32)),
 			"no width" to annotated("Widget", look("0.2 g"), "Rect" to numbers(10, 10, 10, 30)),
 			"no height" to annotated("Widget", look("0.2 g"), "Rect" to numbers(10, 10, 60, 10)),
-			"a form field without a look" to annotated("Widget", "V" to COSString("value")),
+			"a form field without a look or a value" to annotated("Widget", "T" to COSString("name")),
+			"a hidden form field" to annotated("Widget", "V" to COSString("value"), "F" to COSInteger.get(2)),
+			"a form field without room" to
+				annotated("Widget", "V" to COSString("value"), "Rect" to numbers(10, 10, 60, 10)),
 		).forEach { (what, undrawn) ->
 			withClue(what) { undrawn shouldBe plain }
 		}
+	}
+
+	test("a form field is told apart by its value, its own or that of a field above it, and a signature is not") {
+		val value = "V" to COSString("100")
+
+		/** The fingerprints of a page and of a form field that shows the same whatever its [entries] are. */
+		fun field(vararg entries: Pair<String, COSBase>) = annotated("Widget", look("0.2 g"), *entries)
+
+		mapOf(
+			"no value" to field(),
+			"another value" to field("V" to COSString("900")),
+			"a value with another formatting" to field(value, "RV" to COSString("900")),
+			"a value listed with another text" to field(value, "Opt" to COSArray(listOf(COSString("900")))),
+		).forEach { (what, changed) ->
+			withClue(what) { changed shouldNotBe field(value) }
+		}
+		field("Parent" to dictionary("Parent" to dictionary(value))) shouldBe field(value)
+		field(value, "Parent" to dictionary("V" to COSString("900"))) shouldBe field(value)
+		field("Parent" to dictionary().apply { setItem(COSName.PARENT, this) }) shouldBe field()
+		field("FT" to COSName.SIG, value) shouldBe field("FT" to COSName.SIG)
+		field("Parent" to dictionary("FT" to COSName.SIG, value)) shouldBe field("FT" to COSName.SIG)
+		field(value, "F" to COSInteger.get(16)) shouldNotBe field(value)
+		annotated("Widget", look(""), value) shouldHaveSize 2
+		annotated("Stamp", look("0.2 g"), value) shouldBe annotated("Stamp", look("0.2 g"))
 	}
 
 	test("an annotation without a look is told apart by what PDFBox makes one up from") {

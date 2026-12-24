@@ -34,8 +34,8 @@ import java.io.IOException
 
 /**
  * Verifies that [PageComparison] finds what DSS's own comparison finds, which draws the pages, except where a page was
- * written anew and looks the same: that counts as a change, too. It also reads documents of more than ten pages, and
- * takes a page it cannot read for one that changed.
+ * written anew and looks the same, or a form field has another value and does not show it: that counts as a change,
+ * too. It also reads documents of more than ten pages, and takes a page it cannot read for one that changed.
  */
 class PageComparisonTest : FunSpec({
 
@@ -178,6 +178,22 @@ class PageComparisonTest : FunSpec({
 			expect("a field with the look $look", field(look, isSigned = false), signed, changed = false)
 		}
 		expect("a field that said to sign here", field("0.9 g 0 0 9 9 re f", false), signed, changed = true)
+	}
+
+	test("another value in a form field changes a page, even if DSS draws nothing for it") {
+		/** A document with a text field that has no look, and that has the value [value] if there is one. */
+		fun field(value: String?) = document {
+			val field = PDAnnotationWidget().apply {
+				rectangle = PDRectangle(100f, 10f, 60f, 20f)
+				cosObject.setItem(COSName.FT, COSName.TX)
+				value?.let { cosObject.setString(COSName.V, it) }
+			}
+			listOf(field)
+		}
+
+		expect("the same value", field("100"), field("100"), changed = false)
+		expect("another value", field("100"), field("900"), changed = true, seen = false)
+		expect("a value in an empty field", field(null), field("100"), changed = true, seen = false)
 	}
 
 	test("all pages are compared, also those of a document of more than ten") {

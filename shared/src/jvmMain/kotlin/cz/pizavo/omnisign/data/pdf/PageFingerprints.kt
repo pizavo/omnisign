@@ -42,6 +42,8 @@ internal class PageFingerprints(document: PDDocument) {
 	/**
 	 * The fingerprint of all that decides how [annotation] looks, or `null` when nothing is drawn for it. A text
 	 * without a look takes its font from the form of the document, and its style too when it has none of its own.
+	 *
+	 * The value of a form field counts like its look, as some programs draw the field from it.
 	 */
 	private fun of(annotation: PDAnnotation): String? {
 		if (annotation.isHidden || annotation.isNoView) return null
@@ -50,7 +52,8 @@ internal class PageFingerprints(document: PDDocument) {
 		val look = if (hasRoom) annotation.normalAppearanceStream?.cosObject?.takeUnless { it.isBlank() } else null
 		val hasNoLook = annotation.appearance?.normalAppearance == null
 		val source = if (hasNoLook || annotation.isNoRotate) madeUpFrom(annotation) else null
-		if (look == null && source == null) return null
+		val values = if (hasRoom && annotation.isFillable()) annotation.fieldValues() else emptyList()
+		if (look == null && source == null && values.all { it == null }) return null
 		val style = if (source != null && annotation is PDAnnotationFreeText) form else null
 		return fingerprints.of(
 			box?.cosArray,
@@ -61,6 +64,7 @@ internal class PageFingerprints(document: PDDocument) {
 			source,
 			style?.getItem(COSName.DR),
 			style?.getItem(COSName.DA),
+			*values.toTypedArray(),
 		)
 	}
 

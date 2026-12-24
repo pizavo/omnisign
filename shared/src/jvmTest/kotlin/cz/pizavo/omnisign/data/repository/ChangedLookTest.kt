@@ -78,8 +78,8 @@ class ChangedLookTest : FunSpec({
 		}
 
 	/**
-	 * A document of [pages] pages of text, the last of which has the field "Amount", which shows a gray box, and the
-	 * empty signature field "Later".
+	 * A document of [pages] pages of text, the last of which has the field "Amount", which holds 100 and shows a gray
+	 * box, the empty field "Note", and the empty signature field "Later".
 	 */
 	fun unsigned(pages: Int = 3, adjust: PDDocument.() -> Unit = {}): ByteArray = PDDocument().use { document ->
 		val fonts = PDResources().apply { put(COSName.getPDFName("F"), PDType1Font(FontName.HELVETICA)) }
@@ -87,7 +87,9 @@ class ChangedLookTest : FunSpec({
 			val text = "BT /F 12 Tf 50 700 Td (Page $number) Tj ET"
 			document.addPage(PDPage().apply {
 				resources = fonts
-				setContents(PDStream(document).apply { createOutputStream().use { it.write(text.encodeToByteArray()) } })
+				setContents(PDStream(document).apply {
+					createOutputStream().use { it.write(text.encodeToByteArray()) }
+				})
 			})
 		}
 		val form = PDAcroForm(document).also { document.documentCatalog.acroForm = it }
@@ -95,21 +97,30 @@ class ChangedLookTest : FunSpec({
 			partialName = "Amount"
 			widgets.single().rectangle = PDRectangle(50f, 400f, 100f, 20f)
 			widgets.single().appearance = document.look("0.2 g 0 0 100 20 re f")
+			cosObject.setString(COSName.V, "100")
+		}
+		val note = PDTextField(form).apply {
+			partialName = "Note"
+			widgets.single().rectangle = PDRectangle(50f, 350f, 100f, 20f)
+			widgets.single().appearance = document.look("/Tx BMC EMC")
 		}
 		val later = PDSignatureField(form).apply {
 			partialName = "Later"
 			widgets.single().rectangle = PDRectangle(50f, 300f, 100f, 40f)
 			widgets.single().appearance = document.look("")
 		}
-		form.fields = listOf(amount, later)
-		document.getPage(pages - 1).annotations = listOf(amount, later).flatMap { it.widgets }
+		form.fields = listOf(amount, note, later)
+		document.getPage(pages - 1).annotations = form.fields.flatMap { it.widgets }
 		document.adjust()
 		ByteArrayOutputStream().also { document.save(it) }.toByteArray()
 	}
 
+	/** The field of this document with [name]. */
+	fun PDDocument.field(name: String): PDAnnotation =
+		pages.flatMap { it.annotations }.first { it.cosObject.getString(COSName.T) == name }
+
 	/** The field "Amount" of this document. */
-	fun PDDocument.amount(): PDAnnotation =
-		pages.flatMap { it.annotations }.first { it.cosObject.getString(COSName.T) == "Amount" }
+	fun PDDocument.amount(): PDAnnotation = field("Amount")
 
 	/** This document with what [change] does to it in a revision of its own, to what it returns. */
 	fun ByteArray.changed(change: PDDocument.() -> List<COSDictionary>): ByteArray =
@@ -125,10 +136,18 @@ class ChangedLookTest : FunSpec({
 		listOf(field.cosObject)
 	}
 
-	/** The warnings of each signature in this report, the oldest first, that tell of pages that look different. */
-	fun OperationResult<ValidationReport>.warnings(): List<List<String>> = shouldBeRight().signatures.map { signature ->
-		signature.warnings.map { it.english() }.filter { "Visual difference" in it }
+	/** This document with [value] in the field with [name], which shows what it did before. */
+	fun ByteArray.filled(name: String, value: String) = changed {
+		listOf(field(name).cosObject.apply { setString(COSName.V, value) })
 	}
+
+	/** The warnings of each signature in this report, the oldest first. */
+	fun OperationResult<ValidationReport>.allWarnings(): List<List<String>> =
+		shouldBeRight().signatures.map { signature -> signature.warnings.map { it.english() } }
+
+	/** Those of [allWarnings] that tell of pages that look different. */
+	fun OperationResult<ValidationReport>.warnings(): List<List<String>> =
+		allWarnings().map { warnings -> warnings.filter { "Visual difference" in it } }
 
 	/** The warning that names the page with [number]. */
 	fun warning(number: Int) = listOf("Visual difference is detected on page(s) [$number]")
@@ -163,6 +182,39 @@ class ChangedLookTest : FunSpec({
 				differences(signed.repainted()) shouldBe listOf(if (pages > 10) emptyList() else listOf(pages))
 			}
 		}
+	}
+
+	test("another value in a field that still shows the old one is a warning of the signature it came after") {
+		val signed = pki.signedPdf(signer, document = unsigned())
+
+		listOf("Amount", "Note").forEach { name ->
+			withClue(name) {
+				val filled = signed.filled(name, "900")
+
+				operations.validate(filled).warnings() shouldBe listOf(warning(3))
+				operations.validate(pki.signedPdf(second, document = filled)).warnings() shouldBe
+					listOf(warning(3), emptyList())
+				differences(filled) shouldBe listOf(emptyList())
+			}
+		}
+	}
+
+	test("a field that is filled in, with a look that shows it, gives one warning") {
+		val signed = pki.signedPdf(signer, document = unsigned())
+		val before = operations.validate(signed).allWarnings().single()
+
+		operations.validate(signed.filled("Amount", "900").repainted()).allWarnings().single() - before.toSet() shouldBe
+			warning(3)
+	}
+
+	test("a form that asks for new looks of its fields after signing is told of by DSS") {
+		val asking = pki.signedPdf(signer, document = unsigned()).changed {
+			listOf(documentCatalog.getAcroForm(null).cosObject.apply { setBoolean(COSName.NEED_APPEARANCES, true) })
+		}
+		val warnings = operations.validate(asking).allWarnings().single()
+
+		warnings.filter { "undefined object modifications" in it } shouldHaveSize 1
+		warnings.filter { "Visual difference" in it }.shouldBeEmpty()
 	}
 
 	test("each signature is compared with the state of the document it was made on") {
