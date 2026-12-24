@@ -1072,7 +1072,9 @@ paths:
       description: |
         Single-use refresh-token rotation; mints a fresh access + refresh pair preserving the
         original authentication time. The token is read from the JSON body when present, otherwise
-        from the refresh cookie.
+        from the refresh cookie: `__Host-omnisign_refresh` on a server reached over TLS, directly or
+        through a proxy, where a cookie without the prefix does not count, and `omnisign_refresh` over
+        plain HTTP. No other endpoint reads the cookie.
 
         Store the new refresh token before you use it, and never send a used one again: a used token
         that comes back more than ten seconds after its use may have been stolen, so the server then
@@ -1133,8 +1135,9 @@ paths:
       summary: Redeem a login hand-off code
       description: |
         Trades a single-use hand-off code (plus its PKCE verifier) for a real session, returned as
-        the callback's JSON branch returns it, and also sets the `HttpOnly` refresh cookie scoped to
-        `/auth/refresh`.
+        the callback's JSON branch returns it, and also sets the `HttpOnly`, `SameSite=Lax` refresh
+        cookie, on `/` and without `Max-Age`: `__Host-omnisign_refresh`, which is `Secure`, on a server
+        reached over TLS, directly or through a proxy, and `omnisign_refresh` over plain HTTP.
       operationId: exchangeHandoffCode
       security: []
       requestBody:

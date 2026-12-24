@@ -195,7 +195,7 @@ class WebAuthApi(
     /**
      * Revoke the session server-side and, once the server has confirmed it, clear the local tokens.
      *
-     * Sends the refresh token in the body because the cookie is not scoped to `/auth/logout`. Only
+     * Sends the refresh token in the body because the server reads the cookie only on `/auth/refresh`. Only
      * the server's `204` confirms the sign-out: by then it has deleted the refresh token and cleared
      * the refresh cookie. Any other answer, such as a `429` from its rate limiter, or none at all may
      * leave both alive, and the cookie would then resume the session the next time the app is opened

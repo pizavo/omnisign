@@ -206,8 +206,14 @@ completes the login as for any other provider. A user who hides their address si
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
    `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
    the sign-in. A plain callback returns both as JSON.
-   The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
-   `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
+   The refresh token also goes out as an `HttpOnly` cookie, but only from `POST /auth/exchange`
+   (step 5) and `POST /auth/refresh`, which a browser app calls itself. Over TLS, directly or behind a
+   proxy, the cookie is `Secure` and named `__Host-omnisign_refresh`, for the same reason as the login
+   cookie of step 2: no other site under the same parent domain can plant one and so sign a browser in
+   to its own account. Over plain HTTP, as in development, it is named `omnisign_refresh` and has no
+   such protection. The server reads the cookie at `POST /auth/refresh` alone, but the `__Host-` name
+   requires the path `/`, so the browser sends it with every request to the server's host, and also to
+   anything else a reverse proxy serves under the same host name.
    A used refresh token that comes back is refused with `401 INVALID_REFRESH_TOKEN`. When that
    happens more than ten seconds after its use, the token may have been stolen, so OmniSign also
    removes every refresh token of that login and logs a warning naming the user and the provider,
