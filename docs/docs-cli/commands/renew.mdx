@@ -113,6 +113,10 @@ omnisign renew --job university
 
 ## Per-file outcomes
 
+When the [trust store](../configuration/trust) cannot be read, every document is an `[ERROR]` with the
+reason, a document an earlier run had found in no need of renewal included. Its level cannot be judged
+without the certificates you trust, and the renewal it may need would fail for the same reason.
+
 | Tag           | Meaning                                                                                 |
 |---------------|-----------------------------------------------------------------------------------------|
 | `[PROMOTED]`  | The document reached a level it had not held before                                     |

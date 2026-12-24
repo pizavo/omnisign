@@ -117,6 +117,22 @@ class StatusPagesDetailsTest : FunSpec({
 		}
 	}
 
+	test("an unreadable trust store is reported without its path, which the log gives with the remedy") {
+		val unreadable = TrustStoreError.indexUnreadable("/srv/trusted-certs/contents.cbor")
+
+		listOf(false, true).forEach { development ->
+			withClue("development = $development") {
+				val (response, logged) = answerTo(OperationException(unreadable), development)
+
+				response.status shouldBe HttpStatusCode.InternalServerError
+				response.error() shouldBe ApiError(error = "TRUST_STORE_FAILED", message = SERVER_TRUST_STORE_UNREADABLE)
+				val line = logged.single().formattedMessage
+				line shouldContain "/srv/trusted-certs/contents.cbor"
+				line shouldContain "restore the file from a backup"
+			}
+		}
+	}
+
 	test("development mode sends the details of a fault of the server") {
 		serverFaults.keys.forEach { error: OperationError ->
 			withClue(error::class.simpleName) {

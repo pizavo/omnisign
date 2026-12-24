@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
@@ -45,7 +46,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -215,6 +218,24 @@ class SignTest : FunSpec({
 		result.stderr shouldContain "Details: No PKCS#11 token available"
 	}
 	
+	test("an unreadable trust store ends sign with status 1, its file and what to do, and writes nothing") {
+		val input = tmpFile("store-input.pdf")
+		val output = tmpFile("store-output.pdf").apply { delete() }
+		val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+		coEvery { signingRepository.signDocument(any()) } returns unreadable.left()
+		val arguments = listOf("sign", "-c", "my-cert", "-f", input.absolutePath, "-o", output.absolutePath)
+
+		val text = Omnisign().test(arguments)
+		val json = Omnisign().test(listOf("--json") + arguments)
+
+		text.statusCode shouldBe 1
+		text.stderr shouldContain "❌ Signing Error: ${unreadable.message}"
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout).jsonObject.getValue("error").jsonObject.getValue("message") shouldBe
+			JsonPrimitive(unreadable.message)
+		output.exists() shouldBe false
+	}
+
 	test("a document that is gone when it is read ends the command with its path and why") {
 		val input = tmpFile("gone.pdf")
 		coEvery { configRepository.getCurrentConfig() } answers {

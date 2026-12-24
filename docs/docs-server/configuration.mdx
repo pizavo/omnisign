@@ -310,11 +310,15 @@ Use a volume separate from the read-only policy and certificate files. When the 
 `contents.cbor`, cannot be read, because it is damaged or a newer version of OmniSign wrote it,
 the boot-time reconciliation stops the server from starting with an error that names the file,
 and leaves the directory as it is. Without a [`signingConfigFile`](#signingconfigfile) there is
-nothing to reconcile, so the server starts, validates without the directory's certificates, says so in
-the `notices` of each validation report, and answers `GET /api/v1/config/trusted-certificates` and
-`GET /api/v1/config/export` with a `TRUST_STORE_FAILED` error. A certificate file in the directory
-that cannot be read, as one whose owner a restore changed, is kept: the server starts, logs a warning,
-and leaves that certificate out of validation and signing until the file can be read again.
+nothing to reconcile, so the server starts, validates without the directory's certificates and says
+so in the `notices` of each validation report. It answers `POST /api/v1/sign`,
+`POST /api/v1/timestamp`, `POST /api/v1/timestamp/inspect`,
+`GET /api/v1/config/trusted-certificates` and `GET /api/v1/config/export` with
+`500 TRUST_STORE_FAILED`, since a signature made without those certificates could miss that its
+signing certificate is revoked. The answer does not name the file; the server's log does, with how to
+repair it. A certificate file in the directory that cannot be read, as one whose owner a restore
+changed, is kept: the server starts, logs a warning, and leaves that certificate out of validation
+and signing until the file can be read again.
 
 ### `aia`
 

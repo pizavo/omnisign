@@ -1360,8 +1360,10 @@ components:
           example: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
     InternalError:
       description: >
-        Unhandled server error. `details` carries the cause message only when the server runs with
-        `development: true`.
+        A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says
+        that the server cannot read its trusted certificates: nothing is signed, timestamped or
+        inspected for a timestamp until its administrator has repaired the store. `details` carries the
+        cause message only when the server runs with `development: true`.
       content:
         application/json:
           schema:

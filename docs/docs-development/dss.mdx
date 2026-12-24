@@ -450,7 +450,10 @@ deduplicated by fingerprint, and reference-counted so removing the last referenc
 `FileTrustStore` implements it; the desktop, server, and CLI all share the format. Its index,
 `contents.cbor`, always records its format version. An index that cannot be read or decoded, or
 that is in a version the build does not read, fails every operation and is never replaced, and
-certificate files are deleted as orphans only against an index that was read.
+certificate files are deleted as orphans only against an index that was read. Signing, extension and
+the two inspections behind the timestamp dialog and renewal return the store's error, since DSS checks
+no revocation for a chain without a trusted anchor and calls that expected. Only validation goes on
+without the anchors, and says so in the report.
 
 ## Before you conclude DSS cannot do something
 

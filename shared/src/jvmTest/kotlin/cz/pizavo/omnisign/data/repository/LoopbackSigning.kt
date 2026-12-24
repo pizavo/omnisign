@@ -17,6 +17,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -30,6 +31,7 @@ import cz.pizavo.omnisign.e2e.LocalTestTsa
 import cz.pizavo.omnisign.e2e.TestPki
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
@@ -167,6 +169,16 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
 		)
 	}
+
+	/** A repository that extends and inspects documents, trusts what [trustStore] holds and caches in [cache]. */
+	fun archiving(
+		trustStore: TrustStore,
+		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
+	): DssArchivingRepository = DssArchivingRepository(
+		configRepository(), factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+		DocumentInputErrorDetector(), trustStore, cache, SignatureSpaceErrorDetector(), DssLogCapture(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+	)
 
 	/** A configuration repository whose configuration is [global] alone. */
 	fun configRepository(global: GlobalConfig = global()): ConfigRepository = mockk<ConfigRepository>().also {

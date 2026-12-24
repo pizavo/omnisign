@@ -299,6 +299,13 @@ class RemoteSigningRepositoryTest : FunSpec({
 		error.details shouldBe null
 	}
 
+	test("says that the server cannot read its trusted certificates, which only its administrator can correct") {
+		val error = refusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+		error.details shouldBe null
+	}
+
 	test("asks for another hash algorithm when the server refuses an expired one") {
 		val error = refusal("EXPIRED_ALGORITHM", HttpStatusCode.UnprocessableEntity)
 

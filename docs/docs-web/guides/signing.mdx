@@ -104,6 +104,10 @@ While the server checks revocation, as it does by default, it refuses to sign wi
 that has been revoked or suspended, and the dialog reports that signing failed. The server's log
 names the certificate.
 
+When the server cannot read its trusted certificates, it neither signs nor timestamps, as it could
+then miss that a certificate is revoked, and the dialog says so. Only the server's administrator can
+correct that.
+
 ### Signature below the level asked for
 
 The server reads the level of the new signature back from the document. If it is below the level you

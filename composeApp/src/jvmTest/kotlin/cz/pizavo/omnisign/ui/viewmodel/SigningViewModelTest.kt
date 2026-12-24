@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -320,6 +321,28 @@ class SigningViewModelTest : FunSpec({
 
 			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Error>()
 			state.content shouldBe ErrorMessage.Domain(LocalizableText.Literal("Signing error"), "bad key")
+		}
+	}
+
+	test("an unreadable trust store ends signing with an error that names its file and what to do") {
+		runTest(testDispatcher) {
+			val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+			coEvery { signingRepository.listAvailableCertificates(false) } returns
+					CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()
+			coEvery { signingRepository.signDocument(any()) } returns unreadable.left()
+
+			val vm = SigningViewModel(
+				signUseCase, listCertsUseCase, unlockTokenUseCase, loadFileCertsUseCase, configRepository, tokenService,
+				ioDispatcher = testDispatcher,
+			)
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(selectedAlias = "test-cert") }
+			vm.sign()
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<SigningDialogState.Error>()
+			state.content shouldBe ErrorMessage.Domain(unreadable.text, unreadable.details)
 		}
 	}
 

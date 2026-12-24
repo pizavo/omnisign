@@ -35,12 +35,15 @@ certificate or the trust store cannot be read or written.
 The store keeps an index, `contents.cbor`, in the `trusted-certs` directory beside the
 configuration file. When the index cannot be read, because it is damaged or a newer version of
 OmniSign wrote it, every subcommand fails with an error that names it, and nothing in the
-directory is changed or deleted. Validation and signing meanwhile run without the directly
-trusted certificates, and each validation report says so [at its top](../commands/validate#notices).
-Restore the file from a backup, use the newer version if one wrote it, or move the whole
-`trusted-certs` directory elsewhere to start over with no trusted certificates.
-Move the directory rather than the index alone: certificate files left behind without their index
-are deleted once a new index has been written.
+directory is changed or deleted. [`sign`](../commands/sign) and [`timestamp`](../commands/timestamp)
+fail with the same error before a PIN is asked for or a timestamp requested, and
+[`renew`](../commands/renew) reports every document as an `[ERROR]` with it: without the trusted
+certificates, a revoked signing certificate could go unnoticed and a signature lack its revocation data.
+Validation runs without them, and each validation report says so
+[at its top](../commands/validate#notices). Restore the file from a backup, use the newer version if one
+wrote it, or move the whole `trusted-certs` directory elsewhere to start over with no trusted
+certificates. Move the directory rather than the index alone: certificate files left behind without
+their index are deleted once a new index has been written.
 
 ## `config trust add`
 

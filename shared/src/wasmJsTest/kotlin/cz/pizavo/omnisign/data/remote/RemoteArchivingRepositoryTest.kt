@@ -262,6 +262,13 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		listOf(encrypted, malformed).map { it.details } shouldBe listOf(null, null)
 	}
 
+	test("says that the server cannot read its trusted certificates when it extends no document for that") {
+		val error = extensionRefusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+		error.details shouldBe null
+	}
+
 	test("says the server could not obtain a timestamp for the extension, without naming its timestamp server") {
 		val error = extensionRefusal("TIMESTAMP_FAILED", HttpStatusCode.BadGateway)
 

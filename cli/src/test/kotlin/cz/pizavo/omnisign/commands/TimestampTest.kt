@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
@@ -179,6 +180,19 @@ class TimestampTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "❌ Extension Error: TSA unreachable"
 		result.stderr shouldContain "Details: Connection refused"
+	}
+
+	test("an unreadable trust store ends timestamp with status 1, its file and what to do, and writes nothing") {
+		val input = tmpFile("store-input.pdf")
+		val output = tmpFile("store-output.pdf").apply { delete() }
+		val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+		coEvery { archivingRepository.extendDocument(any()) } returns unreadable.left()
+
+		val result = Omnisign().test(listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Extension Error: ${unreadable.message}"
+		output.exists() shouldBe false
 	}
 
 	test("timestamp with --json outputs JSON on success") {

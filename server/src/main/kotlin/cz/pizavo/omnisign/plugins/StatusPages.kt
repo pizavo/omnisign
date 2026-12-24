@@ -35,6 +35,13 @@ internal const val SERVER_KEYSTORE_MISSING =
 	"The server's signing keystore does not exist. The server's log says which file it is."
 
 /**
+ * The message an error about an unreadable trust store is answered with, in place of its own, which
+ * gives the path of the store's index and tells whoever runs the server how to repair it.
+ */
+internal const val SERVER_TRUST_STORE_UNREADABLE =
+	"The server's trust store cannot be read. The server's log says which file it is and how to repair it."
+
+/**
  * The message a request is answered with whose URL holds a `%` that begins no escape, in place of
  * Ktor's, whose words differ between the engines and may quote the URL: at `/auth/callback` the query
  * holds an authorization code and a `state`.
@@ -187,8 +194,9 @@ private suspend fun ApplicationCall.respondRequestError(status: HttpStatusCode, 
  * `signing.yml` names, since no request can name one, so no caller can do anything about it. It is
  * answered with 500 and [SERVER_POLICY_UNUSABLE] alone, without DSS's reason, and logged at ERROR
  * level with the file, the reason and the cause, for the operator who has to fix the file. Nor can a
- * request name the keystore the server signs with, so an error that says it is missing is answered with
- * [SERVER_KEYSTORE_MISSING], while the log gives its path.
+ * request name the keystore the server signs with or its trust store, so an error that says that the
+ * keystore is missing or that the store's index cannot be read is answered with [SERVER_KEYSTORE_MISSING]
+ * or [SERVER_TRUST_STORE_UNREADABLE], while the log gives the path ([messageWithoutPath]).
  */
 private suspend fun ApplicationCall.respondOperationError(error: OperationError, development: Boolean) {
 	val (status, errorType) = when (error) {
@@ -238,14 +246,19 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		status,
 		ApiError(
 			error = errorType,
-			message = if (error.isMissingKeystore()) SERVER_KEYSTORE_MISSING else error.message,
+			message = error.messageWithoutPath() ?: error.message,
 			details = error.details.takeIf { development || !serverFault },
 		),
 	)
 }
 
 /**
- * Whether this error says that a signing keystore does not exist, which it does by its path.
+ * The message to answer with in place of this error's own when that one gives the path of a file of the
+ * server, or `null` when it gives none.
  */
-private fun OperationError.isMissingKeystore(): Boolean =
-	((this as? LocalizableError)?.text as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_FILE_NOT_FOUND
+private fun OperationError.messageWithoutPath(): String? =
+	when (((this as? LocalizableError)?.text as? LocalizableText.Keyed)?.key) {
+		MessageKey.SIGNING_FILE_NOT_FOUND -> SERVER_KEYSTORE_MISSING
+		MessageKey.TRUSTSTORE_INDEX_UNREADABLE -> SERVER_TRUST_STORE_UNREADABLE
+		else -> null
+	}

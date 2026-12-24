@@ -9,6 +9,7 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.collections.shouldNotBeIn
@@ -198,6 +199,20 @@ class TimestampViewModelTest : FunSpec({
 
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Error>()
 			state.content shouldBe ErrorMessage.Domain(LocalizableText.Literal("corrupt file"), null)
+		}
+	}
+
+	test("an unreadable trust store is shown instead of the options for a document whose level it hides") {
+		runTest(testDispatcher) {
+			val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+			coEvery { archivingRepository.getDocumentTimestampInfo(any(), any()) } returns unreadable.left()
+
+			val vm = buildVm()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+
+			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.Error>()
+			state.content shouldBe ErrorMessage.Domain(unreadable.text, unreadable.details)
 		}
 	}
 

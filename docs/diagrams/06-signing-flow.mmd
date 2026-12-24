@@ -24,6 +24,8 @@ sequenceDiagram
   opt signature level above B
     Repo->>Repo: require timestamp server configured
   end
+  Repo->>Repo: read the trusted certificates from the trust store
+  Note over Repo: a store that cannot be read ends the operation here, before any key is opened
 
   Note over Repo,OS: resolve the signing identity (silent pass, then interactive)
   alt keystoreFile supplied (PKCS12)

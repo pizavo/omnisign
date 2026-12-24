@@ -76,9 +76,11 @@ A section without certificates reads *No trusted certificates registered.* Add g
 The trusted certificates are kept in a `trusted-certs` directory beside the configuration file,
 with an index, `contents.cbor`. When the index cannot be read, because it is damaged or a newer
 version of OmniSign wrote it, the panel shows an error that names the file, its sections read as
-empty, and nothing in the directory is changed or deleted. Validation and signing meanwhile run
-without the directly trusted certificates, and a warning at the top of each validation report says so.
-Restore the file from a backup, use the newer version if one wrote it, or move the whole
+empty, and nothing in the directory is changed or deleted. Signing and timestamping stop with the same
+error, before a PIN is asked for, and scheduled renewal reports every document as an error with it:
+without the trusted certificates, a revoked signing certificate could go unnoticed and a signature lack
+its revocation data. Validation runs without them, and a warning at the top of each validation report
+says so. Restore the file from a backup, use the newer version if one wrote it, or move the whole
 `trusted-certs` directory elsewhere to start over with no trusted certificates. Move the directory
 rather than the index alone: certificate files left behind without their index are deleted once a new
 index has been written.

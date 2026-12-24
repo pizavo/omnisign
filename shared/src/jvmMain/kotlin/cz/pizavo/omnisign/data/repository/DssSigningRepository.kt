@@ -27,6 +27,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.*
@@ -142,6 +143,12 @@ class DssSigningRepository(
 	 * Under a WARN level the document is signed with a warning instead. Every timestamp the signature
 	 * gets digests with that algorithm.
 	 *
+	 * Fails with the [TrustStore]'s error before any key is looked up, whatever the level, when the
+	 * certificates trusted for the profile cannot be read. Without them the revocation check below would
+	 * pass over a certificate whose chain they anchor, so a revoked one could sign, and a B-LT or B-LTA
+	 * signature would lack its revocation data. A store that was never used holds no certificates and is
+	 * no failure.
+	 *
 	 * Fails with [SigningError.CertificateRevoked] before the key signs when the revocation data
 	 * fetched for the signing certificate's chain shows the certificate, or one above it, revoked or
 	 * suspended; see [signingChainRevocation]. The check is skipped when the resolved configuration
@@ -214,6 +221,8 @@ class DssSigningRepository(
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
 
+			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
+
 			val keyResult = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters)
 			} else {
@@ -242,6 +251,7 @@ class DssSigningRepository(
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,
+					anchors,
 					dssSignatureLevel,
 					statusAlert
 				)
@@ -694,19 +704,20 @@ class DssSigningRepository(
 	 * would never contact it.
 	 *
 	 * Uses [DssServiceFactory.buildSigningCertificateVerifier], which loads EU LOTL and custom
-	 * trusted-list sources together with the directly-trusted certificates resolved from the
-	 * [TrustStore] for the active scope, so that TSA and certificate chains are properly trusted.
+	 * trusted-list sources together with the directly-trusted certificates, so that TSA and
+	 * certificate chains are properly trusted.
 	 *
+	 * @param anchors The certificates the [TrustStore] holds for [resolvedConfig]'s profile.
 	 * @param statusAlert A [CollectingStatusAlert] that will capture verifier warnings
 	 *   (missing revocation data, uncovered POE, etc.) fired during the signing operation.
 	 * @return The wired [PAdESService], the verifier behind it, and any TL-loading warnings.
 	 */
-	private suspend fun buildSigningService(
+	private fun buildSigningService(
 		resolvedConfig: ResolvedConfig,
+		anchors: List<ResolvedTrustAnchor>,
 		signatureLevel: DssSignatureLevel,
 		statusAlert: CollectingStatusAlert,
 	): SigningService {
-		val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { emptyList() }
 		val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildSigningCertificateVerifier(
 			resolvedConfig,
 			anchors

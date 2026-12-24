@@ -99,6 +99,13 @@ class DssArchivingRepository(
 	private val algorithmDatesByPolicy =
 		ConcurrentHashMap<Pair<AlgorithmConstraintsConfig, String?>, RenewalAlgorithmDates>()
 
+	/**
+	 * Extend the document in [parameters] to the level they ask for (see [ArchivingRepository.extendDocument]).
+	 *
+	 * The trust anchors are read before the document is parsed or the timestamp server is asked for
+	 * anything. An extension without the certificates the user trusts would leave out the revocation data
+	 * of every chain they anchor, and would call that expected.
+	 */
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
 		var tsaUrl: String? = null
@@ -128,10 +135,12 @@ class DssArchivingRepository(
 				return ArchivingError.malformedPdf(details = "input has no %PDF- header").left()
 			}
 
+			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
+
 			val dssLevel = parameters.targetLevel.toDss()
 			val statusAlert = CollectingStatusAlert()
 			val (service, verifier, tlWarnings, revocationDownloads) =
-				buildExtendService(resolvedConfig, tsConfig, statusAlert)
+				buildExtendService(resolvedConfig, anchors, tsConfig, statusAlert)
 			val extendParams = PAdESSignatureParameters().apply {
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
@@ -226,14 +235,17 @@ class DssArchivingRepository(
 	 * dates that decide when its algorithms age out are the ones it was reached with, since an
 	 * algorithm given an earlier date can make the file due at once. It is never replayed when the
 	 * configuration could not be resolved, which leaves the profile unknown, nor when it was cached
-	 * before the profile or the dates were recorded. A cache hit costs no trust-store read: the
-	 * anchors are resolved only when the file is validated. Edits to the profile's own trust anchors
-	 * or trusted lists go unnoticed, so a verdict reached before one is replayed until the file
-	 * changes or, unless it is terminal, until it falls due.
+	 * before the profile or the dates were recorded. Edits to the profile's own trust anchors or
+	 * trusted lists go unnoticed, so a verdict reached before one is replayed until the file changes
+	 * or, unless it is terminal, until it falls due.
 	 *
-	 * When the configuration or its trust anchors could not be resolved, or a trusted list the
-	 * configuration uses failed to load, the file is judged without the anchors that are missing, and
-	 * that verdict is not cached, so it cannot outlive the problem.
+	 * Anchors the trust store cannot read fail the assessment, before a cached verdict is replayed too:
+	 * the renewal the assessment decides on would fail for the same reason, so a run that reported the
+	 * document as not needing one would hide that until the deadline is near or past.
+	 *
+	 * When the configuration could not be resolved, or a trusted list it uses failed to load, the file is
+	 * judged without the anchors that are missing, and that verdict is not cached, so it cannot outlive
+	 * the problem.
 	 */
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun needsArchivalRenewal(
@@ -252,6 +264,7 @@ class DssArchivingRepository(
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val profile = resolved?.profileName
 			val algorithmDates = algorithmDates(resolved)
+			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
 
 			val cached = renewalCheckCache.get(filePath)
 			if (cached != null &&
@@ -271,10 +284,9 @@ class DssArchivingRepository(
 				}
 			}
 
-			val anchors = inspectionAnchors(resolved)
-			val inspection = levelInspection(resolved, anchors.orEmpty())
+			val inspection = levelInspection(resolved, anchors)
 			val cacheable =
-				anchors != null && inspection.tlWarnings.isEmpty() && algorithmDates.fingerprint != null
+				resolved != null && inspection.tlWarnings.isEmpty() && algorithmDates.fingerprint != null
 			val document = FileDocument(file)
 			val validator = PDFDocumentValidator(document).apply {
 				setCertificateVerifier(inspection.verifier)
@@ -792,7 +804,8 @@ class DssArchivingRepository(
 	 * that the dialog reports what the document *is* rather than what its structure hints at. It is
 	 * read under the trust anchors of [resolvedConfig], or of the active profile when it is `null`,
 	 * without which a conformant B-LT document reads as B-T and the dialog offers to add validation
-	 * material the document already carries.
+	 * material the document already carries. Anchors the trust store cannot read therefore fail the
+	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
 	 * The presence of a `/DSS` dictionary is deliberately **not** consulted, not even as a fallback.
 	 * That dictionary can be present and hold nothing usable — certificates but no revocation data,
@@ -802,14 +815,15 @@ class DssArchivingRepository(
 	 * material" when nothing could be established is no, and it errs toward offering the user more
 	 * protection rather than less.
 	 */
-	@Suppress("TooGenericExceptionCaught")
+	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun getDocumentTimestampInfo(
 		inputBytes: ByteArray,
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> {
 		return try {
 			val resolved = resolvedConfig ?: activeResolvedConfig()
-			val verifier = levelInspection(resolved, inspectionAnchors(resolved).orEmpty()).verifier
+			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
+			val verifier = levelInspection(resolved, anchors).verifier
 			Loader.loadPDF(inputBytes).use { pdf ->
 				val hasDocumentTimestamp = pdf.signatureDictionaries.any { sig ->
 					sig.subFilter == PADES_TIMESTAMP_SUBFILTER
@@ -939,24 +953,24 @@ class DssArchivingRepository(
 	/**
 	 * Build a [PAdESService] wired for document extension with revocation and TSA sources.
 	 *
-	 * Loads EU LOTL and custom trusted-list sources together with the directly-trusted certificates
-	 * resolved from the [TrustStore] for the active scope, so that TSA and certificate chains are
-	 * properly trusted during the extension operation.
+	 * Loads EU LOTL and custom trusted-list sources together with the directly-trusted certificates, so
+	 * that TSA and certificate chains are properly trusted during the extension operation.
 	 *
 	 * Uses [DssServiceFactory.buildExtendCertificateVerifier] rather than the signing verifier, so
 	 * that revocation data the target level needs but the extension could not obtain is reported
 	 * instead of silently absent from the output.
 	 *
+	 * @param anchors The certificates the [TrustStore] holds for [config]'s profile.
 	 * @param statusAlert A [CollectingStatusAlert] that will capture verifier warnings
 	 *   fired during the extension operation.
 	 * @return The wired [PAdESService], the verifier behind it, and any TL-loading warnings.
 	 */
-	private suspend fun buildExtendService(
+	private fun buildExtendService(
 		config: ResolvedConfig,
+		anchors: List<ResolvedTrustAnchor>,
 		tsConfig: TimestampServerConfig,
 		statusAlert: CollectingStatusAlert,
 	): ExtendService {
-		val anchors = trustStore.resolve(TrustScope.of(config.profileName)).getOrElse { emptyList() }
 		val (cv, tlWarnings, revocationDownloads) =
 			dssServiceFactory.buildExtendCertificateVerifier(config, anchors) { statusAlert }
 		val service = PAdESService(cv).apply {
@@ -1001,11 +1015,11 @@ class DssArchivingRepository(
 	}.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
 	/**
-	 * The trust anchors the trust store holds for [resolved]'s profile, or `null` when there is no
-	 * configuration or the trust store could not resolve them.
+	 * The trust anchors the trust store holds for [resolved]'s profile, none when there is no
+	 * configuration to name one, or the store's error when it cannot be read.
 	 */
-	private suspend fun inspectionAnchors(resolved: ResolvedConfig?): List<ResolvedTrustAnchor>? =
-		resolved?.let { trustStore.resolve(TrustScope.of(it.profileName)).getOrNull() }
+	private suspend fun inspectionAnchors(resolved: ResolvedConfig?): OperationResult<List<ResolvedTrustAnchor>> =
+		resolved?.let { trustStore.resolve(TrustScope.of(it.profileName)) } ?: emptyList<ResolvedTrustAnchor>().right()
 
 	/**
 	 * A verifier for the inspections that run on their own, outside any signing or augmenting
@@ -1019,11 +1033,12 @@ class DssArchivingRepository(
 	 * configuration of the extension the inspection decides on keeps them agreeing with that
 	 * extension, which validates the document under the same anchors.
 	 *
-	 * A `null` [resolved], for a configuration that could not be read or resolved, or anchors the
-	 * trust store could not resolve, yield a verifier short of anchors rather than an error. That
-	 * understates the level — a document may be reported as B-T when it is B-LT — which errs toward
-	 * offering the user more protection and toward attempting a renewal that turns out to be
-	 * unnecessary, rather than toward sealing or skipping something on a level it does not have.
+	 * A `null` [resolved], for a configuration that could not be read or resolved, yields a verifier
+	 * short of anchors rather than an error. That understates the level — a document may be reported as
+	 * B-T when it is B-LT — which errs toward offering the user more protection and toward attempting a
+	 * renewal that turns out to be unnecessary, rather than toward sealing or skipping something on a
+	 * level it does not have. Anchors the trust store cannot read never get here: they fail the inspection
+	 * ([inspectionAnchors]).
 	 */
 	private fun levelInspection(
 		resolved: ResolvedConfig?,

@@ -393,18 +393,19 @@ class DssArchivingRepositoryTest : FunSpec({
 		).map { needAfter(it) } shouldBe List(4) { RenewalNeed.NO_SIGNATURE }
 	}
 
-	test("a cached verdict replays without reading the trust store, so an unreadable one cannot spoil it") {
+	test("a cached verdict is not replayed while the trust store cannot be read, whose error comes instead") {
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
+		val unreadable = TrustStoreError.storageFailed("unreadable")
 		val trustStore = mockk<TrustStore>()
-		coEvery { trustStore.resolve(any()) } returns TrustStoreError.storageFailed("unreadable").left()
+		coEvery { trustStore.resolve(any()) } returns unreadable.left()
 		val cache = FileRenewalCheckCache(tempdir().toPath().resolve("cache.json"))
 		val (repo, _) = inspectingRepository(trustStore, cache)
 		val pdf = createPlainPdf("cached-no-anchors.pdf")
 		cache.put(pdf.absolutePath, cachedNotNeeded(pdf, profile = "corp"))
 
-		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeRight()
-			.need shouldBe RenewalNeed.NOT_NEEDED
-		coVerify(exactly = 0) { trustStore.resolve(any()) }
+		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeLeft() shouldBe
+			unreadable
+		cache.get(pdf.absolutePath) shouldBe cachedNotNeeded(pdf, profile = "corp")
 	}
 
 	test("a document below B-LT whose signing certificate is unknown is not reported as one that can wait") {
