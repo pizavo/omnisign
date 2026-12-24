@@ -162,6 +162,14 @@ Apache HttpClient asks that resolver for every connection, IP literals and redir
 `jvmRepositoryModule` allows internal addresses for the desktop app and the CLI. The server's module
 overrides the binding from `aia.allowPrivateAddresses` in `server.yml`, which is off by default.
 
+DSS keeps every certificate of an answer for each certificate that names its address, unless one of
+them is the issuer. The `BoundedAiaSource` therefore reads each answer once and hands out the same
+tokens every time, and treats an answer with more than 100 certificates as a failed download, so that
+the next address of the certificate is asked. It replaces `getCertificatesByAIA` for that, and logs a
+failed address through DSS's own logger in DSS's words, as `DssLogCapture` listens to no other. DSS
+notes only three things on a token: the address, the signer and whether the signature is intact. They
+are the same for every certificate that shares it.
+
 What all the downloads of one operation may take together is up to the loader's `AiaDownloadBudget`: 60
 seconds, 100 addresses and 8 MiB of answers. Only the time spent on downloads counts, so a slow CRL or a
 PIN the user has yet to enter costs no issuer. The budget also remembers what came of each address, as

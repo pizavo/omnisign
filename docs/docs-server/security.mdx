@@ -126,7 +126,7 @@ maker of the document put there, and `VALIDATE` is enabled by default. Every suc
 - must finish within the shorter of the OCSP and CRL timeouts in `signing.yml` (30 seconds each by
   default), whatever it waits for: a name lookup, a server that answers a byte at a time, or the pause
   a server asks for before another try. A server gets at most 5 seconds of it to accept a connection;
-- reads at most 1 MiB of response.
+- reads at most 1 MiB of response, and takes it only if it holds at most 100 certificates.
 
 A document can hold many certificates, and an answer can hold one that names further URLs, so all the
 downloads for one document together are limited, too:
@@ -137,10 +137,11 @@ downloads for one document together are limited, too:
 - a URL is asked once, and what came of it serves every certificate that names it.
 
 No setting changes these limits, and documents from real certificate authorities stay far below them: a
-certificate names one or two URLs, and a chain lacks at most a few issuers. When a limit is reached, the
-server logs one warning that says which, and goes on without the missing issuers, as it does after any
-download that fails: a chain that needs one stays incomplete, and the report says so. The limits belong
-to one document, so they affect neither the next one nor another the server handles at the same time.
+certificate names one or two URLs, a URL answers with one certificate or up to a few dozen, and a chain
+lacks at most a few issuers. When a limit is reached, the server logs one warning that says which, and
+goes on without the missing issuers, as it does after any download that fails: a chain that needs one
+stays incomplete, and the report says so. The limits belong to one document, so they affect neither the
+next one nor another the server handles at the same time.
 
 The server also refuses to connect to loopback, private-network (RFC 1918 and IPv6 unique-local),
 carrier-grade NAT, link-local and other non-public addresses, which include the cloud metadata
