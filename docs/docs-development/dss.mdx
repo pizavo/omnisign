@@ -318,10 +318,14 @@ uses, overwrites the bundled copy; a download that fails either way leaves the b
 was. Commit the result — it is a build input, not a cache.
 
 Downloaded lists are cached on disk, so that a later start has their trust before, or without, a
-download. DSS stores whatever a list's address supplies and only then looks at it, so
-`TrustedListCacheLoader` refuses to store bytes that are no trusted list, judged by the root element of
-a well-formed document, over a copy that is one. The download then counts as failed. It does not look
-at the signature: DSS verifies that afterwards, and a list with a bad one is reported as such.
+download. DSS empties the copy and stores whatever a list's address supplies, and only then looks at it.
+`TrustedListCacheLoader` stores nothing but trusted lists, judged by the root element of a well-formed
+document, and puts each in the place of the old copy in one step. While there is a copy to go on with, any
+other download counts as failed, and so does a list that cannot be stored, as on a full disk: every later
+refresh and start reads the copy again, and would go back to it without a word. Without a copy, DSS gets
+the download all the same: it uses a list that was not stored and says what is wrong with anything else,
+and the next refresh asks the address again. The loader does not look at the signature: DSS verifies that
+afterwards, and a list with a bad one is reported as such.
 
 Beyond the EU LOTL, OmniSign supports custom Trusted Lists and directly-trusted certificates. The
 trust store is app-managed and content-addressed: certificates are stored as `sha256-<hex>.der` files,

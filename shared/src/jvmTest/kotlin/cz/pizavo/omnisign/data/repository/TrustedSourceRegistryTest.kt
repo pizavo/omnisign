@@ -53,6 +53,7 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.FileInputStream
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -93,7 +94,10 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * refresh the scheduled refresh carries on from the copies the hard refresh loaded, reading them
  * from the cache again. A hard refresh that downloads no list keeps the job that loaded the list;
  * the test tells that job from the hard refresh's own by the signing certificate each read when it
- * was built. Last, it verifies how a list is loaded from the cache: a copy older than the refresh
+ * was built. Content that is no trusted list is not cached either where no list was downloaded before, so
+ * a start or a scheduled refresh soon afterwards asks the address again.
+ *
+ * Last, it verifies how a list is loaded from the cache: a copy older than the refresh
  * interval is replaced when its source can be read and still served, with a warning, when it
  * cannot. A younger copy of a list downloaded from the network, as the lists standing in for the
  * EU LOTL's are, is served without reading the source until a scheduled refresh finds it older
@@ -819,6 +823,48 @@ class TrustedSourceRegistryTest : FunSpec({
 		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(after))
 	}
 
+	/**
+	 * Run [block] while no new file can take the place of [copy], which can still be read. Windows refuses that while
+	 * a program has the file open without sharing its deletion; elsewhere its directory takes no new file meanwhile.
+	 */
+	fun whileIrreplaceable(copy: File, block: () -> Unit) {
+		if (System.getProperty("os.name").startsWith("Windows")) return FileInputStream(copy).use { block() }
+		copy.parentFile.setWritable(false)
+		try {
+			block()
+		} finally {
+			copy.parentFile.setWritable(true)
+		}
+	}
+
+	test("a list that cannot be cached counts as not refreshed, and its copy stays in use until it can be").config(
+		enabledIf = { System.getProperty("user.name") != "root" },
+	) {
+		val first = generateSelfSignedCert()
+		val second = generateSelfSignedCert()
+		val url = listUrl("uncached.xml", compiledList(first))
+		val config = customListConfig("uncached-tl", url, null)
+		val cacheDir = cacheDirNamed("uncached")
+		val registry = registryOver(cacheDir)
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(first))
+
+		listUrl("uncached.xml", compiledList(second))
+		whileIrreplaceable(cacheDir.listFiles().orEmpty().single()) {
+			failedListName(registry.forceRefreshAll()) shouldBe "uncached-tl"
+			registry.refreshAll()
+		}
+		val cv = CommonCertificateVerifier()
+		registry.composeInto(cv, config) shouldBe listOf(
+			LocalizableText.of(MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE, "1 trusted list", url)
+		)
+		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(first))
+		registry.hasIncompleteTrust() shouldBe true
+
+		registry.refreshAll()
+		certificatesUsed(registry, config) shouldBe listOf(CertificateToken(second))
+		registry.hasIncompleteTrust() shouldBe false
+	}
+
 	test("a cached copy younger than the refresh interval is served without reading the source") {
 		val cacheDir = cacheDirNamed("fresh")
 		val signer = generateKeyPair()
@@ -835,6 +881,25 @@ class TrustedSourceRegistryTest : FunSpec({
 
 		warnings.shouldBeEmpty()
 		cv.trustedCertSources.certificates shouldBe listOf(CertificateToken(listed))
+	}
+
+	test("a list whose address first supplied a page is asked for again by the next start and the next refresh") {
+		val cacheDir = cacheDirNamed("page-first")
+		val signer = generateKeyPair()
+		val signerCertificate = selfSignedCertificate(signer, "TL Signer")
+		val listed = generateSelfSignedCert()
+		val source = File(listDir, "page-first.xml").apply { writeText("<html><body>Sign in</body></html>") }
+		val running = euLotlStandIn(cacheDir, signerCertificate, source)
+		certificatesUsed(running, euLotlConfig).shouldBeEmpty()
+
+		source.writeText(signed(compiledList(listed), signer, signerCertificate))
+		val restarted = euLotlStandIn(cacheDir, signerCertificate, source)
+		cacheDir.listFiles().orEmpty().toList().shouldBeEmpty()
+		running.refreshAll()
+
+		listOf(running, restarted).forEach {
+			certificatesUsed(it, euLotlConfig) shouldBe listOf(CertificateToken(listed))
+		}
 	}
 
 	test("a scheduled refresh downloads again the copies older than an interval lowered since the lists were loaded") {

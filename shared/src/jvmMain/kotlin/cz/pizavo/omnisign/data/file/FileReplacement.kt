@@ -422,7 +422,7 @@ private fun writeInPlace(channel: FileChannel, path: Path, bytes: ByteArray, syn
 }
 
 /** Write all of [bytes] through this channel, and force them to disk when [sync] is set. */
-private fun FileChannel.writeFully(bytes: ByteArray, sync: Boolean) {
+internal fun FileChannel.writeFully(bytes: ByteArray, sync: Boolean) {
 	val buffer = ByteBuffer.wrap(bytes)
 	while (buffer.hasRemaining()) {
 		write(buffer)

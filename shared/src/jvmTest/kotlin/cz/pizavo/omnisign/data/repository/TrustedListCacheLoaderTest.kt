@@ -1,5 +1,9 @@
 package cz.pizavo.omnisign.data.repository
 
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import eu.europa.esig.dss.service.http.commons.FileCacheDataLoader
 import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.client.http.MemoryDataLoader
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
@@ -7,16 +11,25 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldNotContain
+import org.slf4j.LoggerFactory
 import java.io.File
+import java.io.IOException
+import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 
 /**
- * Verifies that [TrustedListCacheLoader] stores what a list's address supplies over the cached copy,
- * unless that copy is a trusted list and the download is none, which fails and leaves the copy as it was.
- * A web page, half a list, other XML, a document with a DTD and one of an unreasonable size are no
+ * Verifies that [TrustedListCacheLoader] caches trusted lists and nothing else. A download that is none fails
+ * where the copy is a trusted list, and is handed on where no copy is one; either way the cache stays as it
+ * was. A web page, half a list, other XML, a document with a DTD and one of an unreasonable size are no
  * trusted lists. A list whose signature cannot be right is one, as is a list of trusted lists. The failure
  * names the list without the credentials its address may hold.
+ *
+ * A list takes the place of the copy in one step, so a program that is reading the copy meanwhile reads the old
+ * list to its end. A list that cannot be stored fails too where the copy is a trusted list, which stays as it was,
+ * and is handed on where no copy is one. Either way the reason is told without the credentials.
  *
  * Every download comes from memory and every copy lies in a directory of the test's own.
  */
@@ -29,17 +42,44 @@ class TrustedListCacheLoaderTest : FunSpec({
 	fun trustedList(content: String = "") =
 		"<TrustServiceStatusList xmlns=\"$namespace\">$content</TrustServiceStatusList>"
 
-	/** Download the list at [url] again into [cacheDir] while its address supplies [supplied]. */
-	fun download(cacheDir: File, supplied: ByteArray, url: String = address): ByteArray =
-		TrustedListCacheLoader().run {
+	/** Download the list at [url] again through [loader] while its address supplies [supplied]. */
+	fun download(loader: TrustedListCacheLoader, supplied: ByteArray, url: String = address): ByteArray =
+		loader.run {
 			setDataLoader(MemoryDataLoader(mapOf(url to supplied)))
-			setFileCacheDirectory(cacheDir)
 			setCacheExpirationTime(0)
 			DSSUtils.toByteArray(getDocument(url))
 		}
 
+	/** Download the list at [url] again into [cacheDir] while its address supplies [supplied]. */
+	fun download(cacheDir: File, supplied: ByteArray, url: String = address): ByteArray =
+		download(TrustedListCacheLoader(cacheDir), supplied, url)
+
+	/** A loader over [cacheDir], which holds what it can, that finds no room to store a list there. */
+	fun loaderWithoutRoom(cacheDir: File) = TrustedListCacheLoader(cacheDir) { _: Path, _: ByteArray ->
+		throw IOException("No space left on device")
+	}
+
+	/** The one copy in [cacheDir]. */
+	fun copyFileIn(cacheDir: File): File = cacheDir.listFiles().orEmpty().single()
+
 	/** The content of the one copy in [cacheDir]. */
-	fun copyIn(cacheDir: File): String = cacheDir.listFiles().orEmpty().single().readText()
+	fun copyIn(cacheDir: File): String = copyFileIn(cacheDir).readText()
+
+	/** Run [block] and return the messages [TrustedListCacheLoader] logged meanwhile. */
+	fun messagesLoggedDuring(block: () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger(TrustedListCacheLoader::class.java) as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		try {
+			block()
+		} finally {
+			logger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.map { it.formattedMessage }
+	}
 
 	/** What is no trusted list, by what it is. */
 	val noLists = mapOf(
@@ -107,15 +147,76 @@ class TrustedListCacheLoaderTest : FunSpec({
 		}
 	}
 
-	test("whatever the address supplies is stored where there is no copy, or one that is no trusted list") {
+	test("a download that is no trusted list is handed on, but not stored, where no copy is a trusted list") {
 		noLists.forEach { (what, supplied) ->
 			withClue(what) {
 				val cacheDir = tempdir()
 
 				download(cacheDir, supplied.encodeToByteArray()).decodeToString() shouldBe supplied
-				download(cacheDir, "Bad Gateway".encodeToByteArray()).decodeToString() shouldBe "Bad Gateway"
+				cacheDir.listFiles().orEmpty().toList().shouldBeEmpty()
+
+				FileCacheDataLoader().apply { setFileCacheDirectory(cacheDir) }
+					.createFile(address, "Bad Gateway".encodeToByteArray())
+				download(cacheDir, supplied.encodeToByteArray()).decodeToString() shouldBe supplied
 				copyIn(cacheDir) shouldBe "Bad Gateway"
+
 				download(cacheDir, trustedList().encodeToByteArray()).decodeToString() shouldBe trustedList()
+				copyIn(cacheDir) shouldBe trustedList()
+			}
+		}
+	}
+
+	test("a program that is reading the copy while a list takes its place reads the old list to its end") {
+		val cacheDir = tempdir()
+		download(cacheDir, trustedList("before").encodeToByteArray())
+		val copy = copyFileIn(cacheDir).inputStream()
+		val read = CompletableFuture.supplyAsync {
+			Thread.sleep(100)
+			copy.use { it.readBytes().decodeToString() }
+		}
+
+		download(cacheDir, trustedList("after").encodeToByteArray())
+
+		read.join() shouldBe trustedList("before")
+		copyIn(cacheDir) shouldBe trustedList("after")
+	}
+
+	test("a list that cannot be stored fails and leaves the copy of a trusted list as it was") {
+		val cacheDir = tempdir()
+		val url = "https://user:secret@tl.omnisign.test/list.xml?key=token"
+		download(cacheDir, trustedList("before").encodeToByteArray(), url)
+
+		val messages = messagesLoggedDuring {
+			shouldThrow<DSSExternalResourceException> {
+				download(loaderWithoutRoom(cacheDir), trustedList("after").encodeToByteArray(), url)
+			}.message shouldBe "The new trusted list could not be cached (No space left on device), " +
+				"so the last copy of the list stays in use: https://...@tl.omnisign.test/list.xml?..."
+		}
+
+		messages.shouldBeEmpty()
+		copyIn(cacheDir) shouldBe trustedList("before")
+	}
+
+	test("a list that cannot be stored is handed on where no copy is a trusted list, and the log says why") {
+		val url = "https://user:secret@tl.omnisign.test/list.xml?key=token"
+		val copies = mapOf<String, (File) -> Unit>(
+			"no copy" to {},
+			"a copy that is no trusted list" to { it.writeText("Bad Gateway") },
+			"a copy that cannot be read" to { it.mkdirs() },
+		)
+
+		copies.forEach { (what, prepare) ->
+			withClue(what) {
+				val cacheDir = tempdir()
+				prepare(File(cacheDir, DSSUtils.getNormalizedString(url)))
+
+				messagesLoggedDuring {
+					download(loaderWithoutRoom(cacheDir), trustedList().encodeToByteArray(), url)
+						.decodeToString() shouldBe trustedList()
+				} shouldBe listOf(
+					"The trusted list at https://...@tl.omnisign.test/list.xml?... is used but could not be cached: " +
+						"No space left on device"
+				)
 			}
 		}
 	}

@@ -108,9 +108,9 @@ omnisign config tl refresh
 ```
 
 When a list cannot be refreshed, the command names it on stderr and exits with status 1, after
-refreshing the others. That includes a list it cannot download, for instance offline, or whose
-address supplies something other than a trusted list, though other commands still use the copy in the
-cache:
+refreshing the others. That includes a list it cannot download, for instance offline, whose address
+supplies something other than a trusted list, or that it cannot write to the cache, as on a full disk,
+though other commands still use the copy in the cache:
 
 ```text
 ❌ 2 trusted lists could not be refreshed:
