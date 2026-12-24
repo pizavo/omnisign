@@ -13,10 +13,13 @@ import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationSquare
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.PDSignature
 import org.apache.pdfbox.pdmodel.interactive.digitalsignature.SignatureOptions
 import org.bouncycastle.asn1.ASN1Encodable
+import org.bouncycastle.asn1.ASN1Integer
 import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.DERSequence
 import org.bouncycastle.asn1.DERUTF8String
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.PKCSObjectIdentifiers
+import org.bouncycastle.asn1.pkcs.RSASSAPSSparams
 import org.bouncycastle.asn1.x500.RDN
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.BCStyle
@@ -57,6 +60,8 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
 import java.security.MessageDigest
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.MGF1ParameterSpec
+import java.security.spec.PSSParameterSpec
 import java.util.Calendar
 import java.util.Date
 import kotlin.time.Clock
@@ -238,6 +243,19 @@ class CostlyDocuments {
 		return withRevocationMaterial(listOf(leaf, link, authority), document = sign(blank(), listOf(leaf)))
 	}
 
+	/**
+	 * A document whose signature and whose signer's certificate are both made with RSASSA-PSS and a salt of
+	 * [saltLength] bytes. Both are valid when the RSA key, of 2048 bits, has room for that salt, and the document
+	 * still names it when not.
+	 */
+	fun saltOf(saltLength: Int): ByteArray {
+		val issuer = certificate("CN=salt", rsaKey, "CN=salt", rsaKey, authority = true)
+		val leaf = certificate(
+			X500Name("CN=signer"), rsaKey.info(), X500Name("CN=salt"), rsaKey, signedBy = saltedSigner(saltLength),
+		)
+		return sign(blank(), listOf(leaf, issuer), signedBy = saltedSigner(saltLength))
+	}
+
 	/** A document of one page with a signature made with [key], whose certificate the authority issued. */
 	fun signedWith(key: KeyPair): ByteArray =
 		sign(blank(), listOf(certificate("CN=signer", key, "CN=authority", authorityKey), authority), key)
@@ -281,6 +299,7 @@ class CostlyDocuments {
 		authority: Boolean = false,
 		purpose: KeyPurposeId? = null,
 		extensions: List<Extension> = emptyList(),
+		signedBy: ContentSigner = contentSigner(issuerKey),
 	): X509CertificateHolder =
 		X509v3CertificateBuilder(issuer, BigInteger.valueOf(serial++), from, until, subject, key)
 			.apply {
@@ -290,7 +309,7 @@ class CostlyDocuments {
 				}
 				purpose?.let { addExtension(Extension.extendedKeyUsage, true, ExtendedKeyUsage(it)) }
 				extensions.forEach(::addExtension)
-			}.build(contentSigner(issuerKey))
+			}.build(signedBy)
 
 	/** The [number]th revocation list of [authority], which names no certificate. */
 	private fun revocationList(number: Long): ByteArray =
@@ -318,17 +337,18 @@ class CostlyDocuments {
 		ByteArrayOutputStream().also { document.save(it, CompressParameters.NO_COMPRESSION) }.toByteArray()
 	}
 
-	/** [document] signed with [key], in a signature that carries [certificates], the signer's first. */
+	/** [document] signed with [key], or by [signedBy], in a signature with [certificates], the signer's first. */
 	private fun sign(
 		document: ByteArray,
 		certificates: List<X509CertificateHolder> = listOf(signer, authority),
 		key: KeyPair = signerKey,
+		signedBy: ContentSigner = contentSigner(key),
 	): ByteArray {
 		val bytes = SIGNATURE_BYTES + certificates.sumOf { it.encoded.size }
 		return withSignature(document, "ETSI.CAdES.detached", null, bytes) { content ->
 			CMSSignedDataGenerator().apply {
 				addSignerInfoGenerator(
-					SignerInfoGeneratorBuilder(digests).build(contentSigner(key), certificates.first())
+					SignerInfoGeneratorBuilder(digests).build(signedBy, certificates.first())
 				)
 				addCertificates(CollectionStore(certificates))
 			}.generate(CMSProcessableByteArray(content), false).encoded
@@ -405,7 +425,24 @@ class CostlyDocuments {
 		return JcaContentSignerBuilder(algorithm).build(key.private)
 	}
 
+	/** Signs with [rsaKey] and names a salt of [length] bytes, though the salt is shorter when the key has no room. */
+	private fun saltedSigner(length: Int): ContentSigner {
+		val salt = PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, minOf(length, LONGEST_SALT), 1)
+		val signer = JcaContentSignerBuilder("SHA256withRSAandMGF1", salt).build(rsaKey.private)
+		if (length <= LONGEST_SALT) return signer
+		val parameters = RSASSAPSSparams.getInstance(signer.algorithmIdentifier.parameters)
+		val named = RSASSAPSSparams(
+			parameters.hashAlgorithm, parameters.maskGenAlgorithm, ASN1Integer(length.toLong()), ASN1Integer(1),
+		)
+		return object : ContentSigner by signer {
+			override fun getAlgorithmIdentifier() = AlgorithmIdentifier(PKCSObjectIdentifiers.id_RSASSA_PSS, named)
+		}
+	}
+
 	companion object {
+		/** The longest salt for which an RSA key of 2048 bits has room beside a digest of 32 bytes. */
+		const val LONGEST_SALT = 222
+
 		private const val SIGNATURE_BYTES = 2_600
 		private val NAME = COSName.getPDFName("X")
 		private val ANY_POLICY = ASN1ObjectIdentifier("2.5.29.32.0")

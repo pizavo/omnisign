@@ -280,7 +280,8 @@ A certificate can also hold a key that is only there to be slow. The server uses
 Diffie-Hellman key above 8192 bits, no RSA key with a public exponent above 256 bits, or above 64 bits
 when the key itself is above 3072 bits, and no elliptic-curve key that brings a curve of its own with
 parameters no real curve has. The report still lists such a certificate, but a signature made with its
-key is not valid. Certificate authorities issue no such keys.
+key is not valid. Certificate authorities issue no such keys. An RSASSA-PSS signature that names a salt
+of more than 1024 bytes, which no key within these limits has room for, is not valid either.
 
 No setting changes these limits. The one on time bounds how long one document holds a turn; how the
 server shares the turns among its clients is described under [Other hardening](#other-hardening).

@@ -439,6 +439,10 @@ one, which reads certificates through the `WorkCheckingCertificateFactory`, and 
 BouncyCastle and Java. Keys read outside an operation, such as those of a trusted list, fall under the
 size limits that `LimitedKeyConverter.limitModulusSizes()` sets when an app starts.
 
+That provider also reads the parameters of RSASSA-PSS signatures through `LimitedPssParameters`, which
+refuses a salt of more than 1024 bytes. BouncyCastle would make room for two salts of the length the
+signature names before it looks at the signature, and a certificate can name two gigabytes.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.

@@ -6,7 +6,8 @@ import org.bouncycastle.jce.provider.BouncyCastleProvider
 import java.security.Security
 
 /**
- * BouncyCastle's provider of cryptography, except that certificates are read by a [WorkCheckingCertificateFactory].
+ * BouncyCastle's provider of cryptography, except that certificates are read by a [WorkCheckingCertificateFactory]
+ * and the parameters of RSASSA-PSS signatures by [LimitedPssParameters].
  *
  * It is one that OmniSign makes, because a provider never looks for another service of a kind that it has once
  * given out.
@@ -14,6 +15,7 @@ import java.security.Security
 private val limitedProvider by lazy {
 	BouncyCastleProvider().apply {
 		put("CertificateFactory.X.509", WorkCheckingCertificateFactory::class.java.name)
+		put("AlgorithmParameters.PSS", LimitedPssParameters::class.java.name)
 	}
 }
 
