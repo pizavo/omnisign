@@ -153,7 +153,8 @@ always replaced. DSS follows a certificate's AIA URL whenever it cannot find the
 knows whether the chain is trusted, so the URL comes from whoever made the document. The replacement
 is a `BoundedAiaSource`, a `DefaultAIASource` that asks only the first 5 addresses a certificate names,
 limited to `http` and `https`, over an `AiaDataLoader` that also refuses other schemes, gives up on a
-download that outlasts the verifier's timeout, and aborts a body over 1 MiB without reading the rest.
+download that outlasts the verifier's timeout, follows at most 5 redirects (HttpClient's default is 50),
+and aborts a body over 1 MiB without reading the rest.
 Each download runs on a thread of its own, which the loader stops waiting for when the time is over,
 because cancelling a request ends neither a name lookup nor the pause HttpClient makes when a server
 answers with a `Retry-After` header. When the Koin-bound
@@ -171,13 +172,13 @@ notes only three things on a token: the address, the signer and whether the sign
 are the same for every certificate that shares it.
 
 What all the downloads of one operation may take together is up to the loader's `AiaDownloadBudget`: 60
-seconds, 100 addresses and 8 MiB of answers. Only the time spent on downloads counts, so a slow CRL or a
-PIN the user has yet to enter costs no issuer. The budget also remembers what came of each address, as
-DSS builds the same chains again for each step of an operation, and which servers did not answer, in
-an `UnreachableServers` like the one of the revocation loader below. Each verifier gets a source, a
-loader and a budget of its own, and each repository call builds one verifier, so nothing of this
-outlives an operation or reaches another one. A refused download fails like any other: DSS logs it and
-leaves the chain incomplete.
+seconds, 100 addresses and 8 MiB of answers. A redirect does not count as an address, and only the time
+spent on downloads counts, so a slow CRL or a PIN the user has yet to enter costs no issuer. The budget
+also remembers what came of each address, as DSS builds the same chains again for each step of an
+operation, and which servers did not answer, in an `UnreachableServers` like the one of the revocation
+loader below. Each verifier gets a source, a loader and a budget of its own, and each repository call
+builds one verifier, so nothing of this outlives an operation or reaches another one. A refused download
+fails like any other: DSS logs it and leaves the chain incomplete.
 
 Revocation sources are left alone: DSS fetches revocation data only for chains that end at a trust
 anchor, so those URLs come from trusted CAs. `buildTspSource()` constructs an `OnlineTSPSource`

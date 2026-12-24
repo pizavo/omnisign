@@ -54,6 +54,7 @@ class AiaDataLoaderTest : FunSpec({
 	val issuer = ByteArray(ISSUER_BYTES) { it.toByte() }
 	val issuerRequests = AtomicInteger()
 	val missingRequests = CopyOnWriteArrayList<String>()
+	val hops = CopyOnWriteArrayList<Int>()
 	val handlers = Executors.newCachedThreadPool()
 	val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
 		executor = handlers
@@ -74,6 +75,13 @@ class AiaDataLoaderTest : FunSpec({
 			exchange.close()
 		}
 		createContext("/broken") { exchange -> exchange.close() }
+		createContext("/hops/") { exchange ->
+			val left = exchange.requestURI.path.substringAfterLast('/').toInt()
+			hops += left
+			if (left > 0) exchange.responseHeaders.add("Location", "/hops/${left - 1}")
+			exchange.sendResponseHeaders(if (left > 0) 302 else 200, if (left > 0) -1 else issuer.size.toLong())
+			exchange.responseBody.use { if (left == 0) it.write(issuer) }
+		}
 		createContext("/busy") { exchange ->
 			exchange.responseHeaders.add("Retry-After", "3600")
 			exchange.sendResponseHeaders(503, -1)
@@ -367,6 +375,15 @@ class AiaDataLoaderTest : FunSpec({
 			loader.get("$base/issuer.cer") shouldBe issuer
 			eventually(ACCEPT_GRACE) { silent.accepted shouldBe 1 }
 		}
+	}
+
+	test("five redirects are followed for one address, and no more") {
+		loader().get("$base/hops/5") shouldBe issuer
+		hops shouldContainExactly listOf(5, 4, 3, 2, 1, 0)
+		hops.clear()
+
+		failureOf { loader().get("$base/hops/60") } shouldContain "Maximum redirects (5) exceeded"
+		hops shouldContainExactly listOf(60, 59, 58, 57, 56, 55)
 	}
 
 	test("a server is the same one with its default port written out, and a skipped address does not count") {
