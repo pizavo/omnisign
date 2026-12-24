@@ -97,8 +97,8 @@ of which download through the browser:
 
 The four XML variants come straight from the validation engine, and the web client asks the server for
 all of them up front — so they are available as soon as validation succeeds, without a second request.
-They hold what the engine makes of the whole document, without the types the server's administrator
-gave the trusted certificates, so they can still count a timestamp that the report on screen does not
+They hold what the engine makes of the whole document, without the rules for the certificates the
+server trusts, so they can still count a timestamp or a certificate that the report on screen does not
 (see [Trust is per role](/desktop/guides/validation#adding-a-certificate-to-your-trusted-certificates)).
 The Plain Text report writes its dates in the **Date format** chosen in
 [Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.

@@ -1952,6 +1952,8 @@ components:
           description: >
             Whether the signature's trust anchor is a trusted certificate of the server's policy with the
             type `TSA`. Such a signature keeps its `indication`, but `overallResult` is never `VALID` with it.
+            A signature that only a trusted certificate which is no certificate authority vouches for is
+            `INDETERMINATE` instead, and the first of its `errors` says why.
         revocations:
           type: array
           items:
@@ -2012,9 +2014,10 @@ components:
           type: boolean
           description: >
             Whether the timestamp's trust anchor is a trusted certificate of the server's policy with the
-            type `CA`. Such a timestamp proves nothing about the signatures it covers: their `indication`
-            is the one they would have if nobody trusted it, unless the validation gives a stricter one.
-            The raw reports know nothing of these types and still count it.
+            type `CA`, or one that is no certificate authority while the validation policy lets a timestamp
+            without a trusted chain pass. Such a timestamp proves nothing about the signatures it covers:
+            their `indication` is the one they would have if nobody trusted it, unless the validation gives
+            a stricter one. The raw reports know nothing of these rules and still count it.
         chain:
           type: array
           items:

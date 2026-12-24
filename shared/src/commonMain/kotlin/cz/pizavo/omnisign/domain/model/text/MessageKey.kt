@@ -753,6 +753,12 @@ enum class MessageKey {
 	/** Validation: a signature's verdict was reached without a timestamp the trust policy rejects. No arguments. */
 	VALIDATION_REJECTED_TIMESTAMP_NO_PROOF,
 
+	/**
+	 * Validation: a signature or timestamp rests on a trusted certificate that is no certificate authority and
+	 * did not sign it itself. No arguments.
+	 */
+	VALIDATION_ISSUED_BY_NON_AUTHORITY,
+
 	/** Validation: the signature's hash algorithm is disabled in the active configuration (arg: algorithm). */
 	VALIDATION_HASH_DISABLED,
 

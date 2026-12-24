@@ -43,6 +43,8 @@ import kotlin.time.Instant
  * @property policyUntrusted True when DSS validated the signature but the active scope's
  *   per-reference trust policy distrusts its terminating anchor for signing (it is trusted for
  *   timestamping only). Distinct from a cryptographic failure; the reason is appended to [errors].
+ *   A signature that only a trusted certificate which is no certificate authority vouches for is not
+ *   marked: it has the [indication] of one whose chain reaches no trusted certificate.
  * @property revocations Every revocation check DSS found or performed for the signing certificate
  *   (method, responder, times, and whether the data was embedded in the document and timestamp-
  *   sealed). Often holds both an embedded token and a fresh online one; all are surfaced rather

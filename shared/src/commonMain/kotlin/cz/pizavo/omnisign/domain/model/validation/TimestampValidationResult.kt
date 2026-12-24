@@ -29,6 +29,8 @@ import kotlin.time.Instant
  *   policy distrusts its terminating anchor for timestamping (it is trusted as a CA only).
  *   Distinct from a cryptographic failure; the reason is appended to [errors]. Such a timestamp keeps
  *   the [indication] DSS gives it, but it proves nothing about the signatures and timestamps it covers.
+ *   Also true for a timestamp a custom policy lets pass although only a trusted certificate which is no
+ *   certificate authority vouches for it; the reason is the first of the [errors] then.
  * @property chain The TSA certificate's full certificate chain, each entry parsed into a complete
  *   dump of every field and extension for the full-certificate view. Ordered leaf-first (the TSA
  *   signing certificate) up to the trust anchor last. Populated on the JVM from each certificate's

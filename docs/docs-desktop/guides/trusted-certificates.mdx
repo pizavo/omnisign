@@ -52,6 +52,21 @@ root among the trusted certificates, unless the certificate of a CA below it doe
 one. The log then names that certificate in a warning. Trust it as well if it belongs to your own CA,
 and leave it out if it doesn't, as the document then holds forged certificates.
 
+## What a certificate vouches for
+
+A certificate of a certificate authority vouches for the certificates the authority issued, in the role
+you gave it: signatures and timestamps made with them are trusted. OmniSign takes a certificate for an
+authority's when its basic constraints say `cA=TRUE` and its key usage, if it has one, includes
+certificate signing. A certificate of version 1 cannot say either and counts as an authority's.
+
+Any other certificate, such as a colleague's own, vouches only for what is signed with that very
+certificate. A signature or timestamp made with a certificate it issued shows as `INDETERMINATE`, like
+one whose chain reaches no trusted certificate, and the first of its **Errors** says why. A certificate
+that one of your trusted lists also trusts vouches for others whatever it is.
+
+If your organization's own root certificate lacks these extensions, trust the certificates it issued
+one by one, or ask whoever runs the authority for a root certificate that has them.
+
 ## Adding a certificate from a validation report
 
 You can trust a certificate straight from a validation report, without opening Settings or a profile
@@ -65,6 +80,10 @@ same role is left as it is, with a message saying it is already trusted, and one
 other role becomes **ANY**. In a profile, the role the global store gives a certificate counts as
 a role it has. Unlike the profile editor and Settings, this commits immediately (there is no
 staging), and this panel, when it is open, lists the change at once.
+
+The view opens at the signer's or the timestamp authority's own certificate, and trusting that one
+vouches only for what is signed with it. To have everything trusted that its authority issued, select
+the authority's certificate in the chain first.
 
 ## When a section is empty
 

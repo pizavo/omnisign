@@ -115,11 +115,14 @@ internal fun euLotlUnavailableWarranted(
  * against is a store anchor trusted only for the other role, and no trusted list trusts that
  * anchor at the validation time (see [managedAnchorType] and [isDowngradedByPolicy]).
  *
- * DSS knows nothing of these roles, so it lets a downgraded timestamp prove when a signature existed. A
- * document that has one is therefore validated a second time, in which those timestamps prove nothing, and
- * the signatures and the other timestamps take their results from there (see [TrustPolicyExecutor]
- * and [underTrustPolicy]). The raw reports stay those of the first time: what DSS makes of the document
- * without OmniSign's trust policy.
+ * DSS knows nothing of these roles, so it lets a downgraded timestamp prove when a signature existed. It
+ * also stops a chain at the first trusted certificate without asking whether that one is an authority, so
+ * it takes what any trusted certificate has issued for trusted. A document that has such a timestamp, or
+ * a signature, timestamp or revocation data that only a trusted certificate which is no authority vouches
+ * for (see [vouchedForByNonAuthority]), is therefore validated a second time, in which nobody trusts the
+ * authorities of these and none of these timestamps proves anything, and the signatures and the other
+ * timestamps take their results from there (see [TrustPolicyExecutor] and [underTrustPolicy]). The raw
+ * reports stay those of the first time: what DSS makes of the document without OmniSign's trust policy.
  *
  * A trust store that cannot be read never stops the validation: it goes on without any of the store's
  * certificates, and so without the roles the store limits them to, and the report says so in
@@ -236,25 +239,29 @@ class DssValidationRepository(
 
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
-			val anchorTypes = anchorTypeByDssId(storedTrust.anchors)
+			val storedCertificates = storedTrust.anchors.map { DSSUtils.loadCertificate(it.der) to it.type }
+			val anchorTypes = anchorTypesOf(storedCertificates)
 			val trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource> = { cert ->
 				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
+
+			/** Whether a trusted list trusts [cert] at the time [reports] validated the document. */
+			fun trustedByList(reports: Reports, cert: CertificateWrapper): Boolean = cert.binaries?.let {
+				val validationTime = reports.diagnosticData.validationDate
+				isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
+			} == true
 
 			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
 			fun judge(): Pair<Reports, ValidationReport> {
 				val reports = validator.validateDocument(policy)
 				val verifierMessages = statusAlert.drain()
 				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
-					warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
+					warningSanitizer.sanitize(verifierMessages, concerns = concerns)
+						.annotatedSummaries.map { it.summary }
 				}
-				val validationTime = reports.diagnosticData.validationDate
-				val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
-					cert.binaries?.let {
-						isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
-					} == true
+				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
+					trustedByList(reports, it)
 				}
-				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf, trustedByList)
 				return reports to report.copy(
 					signatures = report.signatures.map { sig ->
 						annotateRevocationCoverage(
@@ -269,14 +276,19 @@ class DssValidationRepository(
 			}
 
 			val (reports, dssVerdicts) = judge()
-			val rejected = dssVerdicts.rejectedTimestamps()
-			val report = if (rejected.isEmpty()) {
+			val nonAuthorities = nonAuthoritiesAmong(storedCertificates.map { (certificate, _) -> certificate })
+			val unvouched = reports.diagnosticData.vouchedForByNonAuthority(nonAuthorities) {
+				trustedByList(reports, it)
+			}
+			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
+			val distrusted = rejected + unvouched
+			val report = if (distrusted.isEmpty()) {
 				dssVerdicts
 			} else {
-				cv.timestampTokenVerifier = RejectedTimestampVerifier(rejected)
-				validator.setProcessExecutor(TrustPolicyExecutor(rejected))
+				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
+				validator.setProcessExecutor(TrustPolicyExecutor(distrusted))
 				validator.setEnableEtsiValidationReport(false)
-				dssVerdicts.underTrustPolicy(rejected, judge().second)
+				dssVerdicts.underTrustPolicy(rejected, unvouched, judge().second)
 			}
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(
@@ -392,8 +404,8 @@ class DssValidationRepository(
 	 * A date DSS does not give stays `null`, such as the validity of the signing certificate of a
 	 * signature that carries none. No other date is ever put in its place.
 	 *
-	 * @param anchorTypes DSS certificate id → per-reference trust type for the store-managed anchors,
-	 *   used to apply the post-validation downgrade.
+	 * @param anchorTypes The per-reference trust types of the store-managed anchors, as [anchorTypesOf] finds
+	 *   them, used to apply the post-validation downgrade.
 	 * @param trustedByList Whether a trusted list trusts a certificate at the validation time, which
 	 *   exempts a store anchor from the downgrade (see [managedAnchorType]).
 	 */
@@ -535,7 +547,7 @@ class DssValidationRepository(
 		
 		val tsaSubjectDN = tsw.signingCertificate?.getCertificateDN()?.let(::readableDistinguishedName)
 		val policyUntrusted = isDowngradedByPolicy(
-			managedAnchorType(tsw.certificateChain, bbb?.xcv, anchorTypes, trustedByList),
+			managedAnchorType(tsw.signingCertificate, bbb?.xcv, anchorTypes, trustedByList),
 			TrustedCertificateType.TSA,
 		)
 
@@ -609,7 +621,7 @@ class DssValidationRepository(
 		} ?: emptyList()
 		val policyUntrusted = isDowngradedByPolicy(
 			managedAnchorType(
-				sigWrapper?.certificateChain ?: emptyList(),
+				signingCert,
 				detailedReport.getBasicBuildingBlockById(signatureId)?.xcv,
 				anchorTypes,
 				trustedByList,
@@ -950,17 +962,5 @@ class DssValidationRepository(
 				.getOrNull()
 				?.let { put(format, it) }
 		}
-	}
-
-	/**
-	 * Map each resolved anchor's DSS certificate id to its per-reference trust type, so the trust
-	 * anchor a component's chain ends at can be matched back to the policy it carries.
-	 */
-	private fun anchorTypeByDssId(
-		anchors: List<ResolvedTrustAnchor>,
-	): Map<String, TrustedCertificateType> = anchors.associate { anchor ->
-		val x509 = java.security.cert.CertificateFactory.getInstance("X.509")
-			.generateCertificate(anchor.der.inputStream()) as java.security.cert.X509Certificate
-		CertificateToken(x509).getDSSIdAsString() to anchor.type
 	}
 }

@@ -2,9 +2,11 @@ package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
+import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificateRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
 import eu.europa.esig.dss.diagnostic.jaxb.XmlDiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlFoundTimestamp
+import eu.europa.esig.dss.diagnostic.jaxb.XmlRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlSignature
 import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestamp
@@ -17,8 +19,9 @@ import io.kotest.matchers.shouldBe
 
 /**
  * Verifies what [TrustPolicyExecutor] changes in DSS's diagnostic data before DSS judges it: only the
- * certificates and the proofs of the rejected timestamps. The data is made by hand and says too little for a
- * validation, so the executor fails after its changes; [RejectedTimestampVerdictTest] checks the verdicts.
+ * certificates of the rejected tokens and the proofs of the rejected timestamps. The data is made by hand
+ * and says too little for a validation, so the executor fails after its changes;
+ * [RejectedTimestampVerdictTest] and [TrustedNonAuthorityTest] check the verdicts.
  */
 class TrustPolicyExecutorTest : FunSpec({
 
@@ -49,13 +52,16 @@ class TrustPolicyExecutorTest : FunSpec({
 		}
 	}
 
-	/** Whether each certificate DSS can reach from this timestamp is trusted, by its id. */
-	fun XmlTimestamp.trust(): Map<String, Boolean> {
-		val certificates = listOfNotNull(signingCertificate?.certificate) + certificateChain.map { it.certificate }
+	/** Whether each certificate DSS can reach from a token's [signer] and [chain] is trusted, by its id. */
+	fun trust(signer: XmlSigningCertificate?, chain: List<XmlChainItem>): Map<String, Boolean> {
+		val certificates = listOfNotNull(signer?.certificate) + chain.map { it.certificate }
 		return certificates.flatMap { listOf(it) + it.certificateChain.map { item -> item.certificate } }
 			.groupBy { it.id }
 			.mapValues { (_, same) -> same.map { it.trusted.isValue }.distinct().single() }
 	}
+
+	/** Whether each certificate DSS can reach from this timestamp is trusted, by its id. */
+	fun XmlTimestamp.trust(): Map<String, Boolean> = trust(signingCertificate, certificateChain)
 
 	test("no certificate a rejected timestamp leads to stays trusted, and every other one does") {
 		val root = certificate("root")
@@ -94,6 +100,54 @@ class TrustPolicyExecutorTest : FunSpec({
 			signature.foundTimestamps.map { it.timestamp.id } shouldBe
 				if (kept) listOf("rejected", "accepted") else listOf("accepted")
 		}
+	}
+
+	test("a rejected signature and rejected revocation data lose the trust in their certificates, and no other does") {
+		val root = certificate("root")
+		/** The signing certificate [id], which [root] issued. */
+		fun signedBy(id: String) = XmlSigningCertificate().apply { certificate = certificate(id, root) }
+		/** A chain of a token's certificates that holds [root] alone. */
+		fun rootChain() = listOf(XmlChainItem().apply { certificate = root })
+		val signatures = listOf("rejected", "other").map { id ->
+			XmlSignature().apply { setId(id); signingCertificate = signedBy(id); certificateChain = rootChain() }
+		}
+		val revocations = listOf("refused", "accepted").map { id ->
+			XmlRevocation().apply { setId(id); signingCertificate = signedBy(id); certificateChain = rootChain() }
+		}
+		val data = XmlDiagnosticData().apply {
+			this.signatures = signatures
+			usedRevocations = revocations
+		}
+
+		change(data, setOf("rejected", "refused"))
+
+		signatures.map { trust(it.signingCertificate, it.certificateChain) } shouldBe
+			listOf(mapOf("rejected" to false, "root" to false), mapOf("other" to true, "root" to true))
+		revocations.map { trust(it.signingCertificate, it.certificateChain) } shouldBe
+			listOf(mapOf("refused" to false, "root" to false), mapOf("accepted" to true, "root" to true))
+	}
+
+	test("the copy of a rejected signature's certificate comes with the distrusted revocation data") {
+		val refused = XmlRevocation().apply {
+			setId("refused")
+			signingCertificate = XmlSigningCertificate().apply { certificate = certificate("responder") }
+		}
+		val signer = certificate("signer").apply {
+			revocations = listOf(XmlCertificateRevocation().apply { revocation = refused })
+		}
+		val signature = XmlSignature().apply {
+			setId("rejected")
+			signingCertificate = XmlSigningCertificate().apply { certificate = signer }
+		}
+		val data = XmlDiagnosticData().apply {
+			signatures = listOf(signature)
+			usedRevocations = listOf(refused)
+		}
+
+		change(data, setOf("rejected", "refused"))
+
+		signature.signingCertificate.certificate.revocations.single()
+			.revocation.signingCertificate.certificate.trusted.isValue shouldBe false
 	}
 
 	test("a timestamp that is not rejected changes nothing") {

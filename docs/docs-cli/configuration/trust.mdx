@@ -29,12 +29,21 @@ the certificate of a CA below it doesn't state that it is one. The log then name
 warning. Trust it as well if it belongs to your own CA, and leave it out if it doesn't, as the document
 then holds forged certificates.
 
-A timestamp whose anchor has the wrong role is no proof of when a signature was made either: the
-signature is judged as if nobody trusted that timestamp. It stays valid while its certificate is, or
-when another timestamp that counts proves its time. Once its certificate has expired or been revoked,
-or one of its algorithms is no longer accepted, its validation ends `INDETERMINATE`. The raw reports
-of [`validate --report-out`](../commands/validate) know nothing of these roles: they hold what DSS
-makes of the whole document, in which such a timestamp still counts.
+A trusted certificate vouches for the certificates it issued only when it belongs to a certificate
+authority: its basic constraints say `cA=TRUE`, and its key usage, if it has one, includes certificate
+signing. A certificate of version 1 cannot say either and counts as an authority. If you trust any other
+certificate, such as a colleague's own, what is signed with that very certificate is trusted, as the
+role you give it allows. What is signed with a certificate it issued is not: such a signature or
+timestamp is reported like one whose chain reaches no trusted certificate, and the first of its errors
+says why. An anchor that a trusted list also trusts vouches for others whatever it is.
+
+A timestamp whose anchor has the wrong role, or is no authority, is no proof of when a signature was
+made either: the signature is judged as if nobody trusted that timestamp. It stays valid while its
+certificate is, or when another timestamp that counts proves its time. Once its certificate has
+expired or been revoked, or one of its algorithms is no longer accepted, its validation ends
+`INDETERMINATE`. The raw reports of [`validate --report-out`](../commands/validate) know nothing of
+these rules: they hold what DSS makes of the whole document, in which such a timestamp, and such a
+certificate, still count.
 
 A subcommand that fails says why on stderr and exits with status 1, whether the file is not a
 certificate or the trust store cannot be read or written.

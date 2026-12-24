@@ -30,51 +30,67 @@ internal fun ValidationReport.rejectedTimestamps(): Set<String> =
 	allTimestamps().filter { it.policyUntrusted }.map { it.timestampId }.toSet()
 
 /**
- * This report with the verdicts of [rerun], the report on the same document in which the [rejected]
- * timestamps prove nothing. A rejected timestamp keeps the result, the mark and the message it has here;
- * every signature and every other timestamp takes the result it has in [rerun].
+ * This report with the verdicts of [rerun], the report on the same document in which what the trust policy
+ * rejects is not trusted and its timestamps prove nothing. A [rejected] timestamp keeps the result, the mark
+ * and the message it has here; every signature and every other timestamp takes the result it has in [rerun].
  *
- * A verdict only ever becomes stricter: a signature or timestamp whose indication [rerun] raises keeps the
- * one it has here. DSS holds a rejected timestamp against a signature too, for example when it is older
- * than the signing certificate, and distrusting the timestamp does not clear that up. The revocation data
- * of such a signature still comes from [rerun], where a rejected timestamp seals none of it.
+ * A verdict only ever becomes stricter: a signature or timestamp whose result would be a better one in
+ * [rerun] keeps the one it has here. DSS holds a rejected timestamp against a signature too, for example
+ * when it is older than the signing certificate, and distrusting the timestamp does not clear that up. The
+ * revocation data of such a signature still comes from [rerun], where a rejected timestamp seals none of it.
  *
  * A signature whose indication or sub-indication changes says so first of its errors, because DSS's own
  * messages only say what the signature lacks then, not that the document has a timestamp which would have
- * proven it.
+ * proven it, or a trusted certificate that must not vouch for it. An [unvouched] timestamp always says why
+ * it is distrusted, and is marked when a custom policy lets it pass all the same, since it proves nothing.
  *
+ * @param rejected The timestamps whose authority is not trusted for timestamping (see [rejectedTimestamps]).
+ * @param unvouched The signatures, timestamps and revocation data that only a certificate which is no
+ *   authority vouches for (see [vouchedForByNonAuthority]).
  * @throws NoSuchElementException When [rerun] lacks a signature or an accepted timestamp of this report,
  *   which would otherwise keep a verdict that may rest on a rejected timestamp.
  */
-internal fun ValidationReport.underTrustPolicy(rejected: Set<String>, rerun: ValidationReport): ValidationReport {
+internal fun ValidationReport.underTrustPolicy(
+	rejected: Set<String>,
+	unvouched: Set<String>,
+	rerun: ValidationReport,
+): ValidationReport {
 	val rerunSignatures = rerun.signatures.associateBy { it.signatureId }
 	val rerunTimestamps = rerun.allTimestamps().associateBy { it.timestampId }
+	val losesTimestamps = rejected.isNotEmpty() || allTimestamps().any { it.timestampId in unvouched }
 
 	/** The result [timestamp] takes. */
-	fun judged(timestamp: TimestampValidationResult): TimestampValidationResult =
-		if (timestamp.timestampId in rejected) {
-			timestamp
+	fun judged(timestamp: TimestampValidationResult): TimestampValidationResult {
+		if (timestamp.timestampId in rejected) return timestamp
+		val other = rerunTimestamps.getValue(timestamp.timestampId)
+		val result = if (other.strictness >= timestamp.strictness) other else timestamp
+		if (timestamp.timestampId !in unvouched) return result
+		return result.copy(
+			errors = listOf(LocalizableText.of(MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY)) + result.errors,
+			policyUntrusted = result.policyUntrusted || result.indication == ValidationIndication.TOTAL_PASSED,
+		)
+	}
+
+	/** Why the result of [signature] changes: for its own certificate, or for a timestamp it loses. */
+	fun reason(signature: SignatureValidationResult): LocalizableText = LocalizableText.of(
+		if (signature.signatureId in unvouched || !losesTimestamps) {
+			MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY
 		} else {
-			rerunTimestamps.getValue(timestamp.timestampId)
-				.takeIf { it.indication.strictness >= timestamp.indication.strictness }
-				?: timestamp
-		}
+			MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF
+		},
+	)
 
 	/** The result [signature] takes. */
 	fun judged(signature: SignatureValidationResult): SignatureValidationResult {
 		val other = rerunSignatures.getValue(signature.signatureId)
-		val result = if (other.indication.strictness >= signature.indication.strictness) {
+		val result = if (other.strictness >= signature.strictness) {
 			other
 		} else {
 			signature.copy(revocations = other.revocations)
 		}
 		val changed = result.indication != signature.indication || result.subIndication != signature.subIndication
 		return result.copy(
-			errors = if (changed) {
-				listOf(LocalizableText.of(MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF)) + result.errors
-			} else {
-				result.errors
-			},
+			errors = if (changed) listOf(reason(signature)) + result.errors else result.errors,
 			timestamps = signature.timestamps.map(::judged),
 		)
 	}
@@ -92,10 +108,15 @@ internal fun ValidationReport.underTrustPolicy(rejected: Set<String>, rerun: Val
 private fun ValidationReport.allTimestamps(): List<TimestampValidationResult> =
 	timestamps + signatures.flatMap { it.timestamps }
 
-/** How strict a verdict this indication is, the lowest for a pass and the highest for a failure. */
-private val ValidationIndication.strictness: Int
-	get() = when (this) {
-		ValidationIndication.TOTAL_PASSED -> 0
-		ValidationIndication.INDETERMINATE -> 1
-		ValidationIndication.TOTAL_FAILED -> 2
-	}
+/** How strict the verdict on this signature is (see [strictnessOf]). */
+private val SignatureValidationResult.strictness: Int get() = strictnessOf(indication, policyUntrusted)
+
+/** How strict the verdict on this timestamp is (see [strictnessOf]). */
+private val TimestampValidationResult.strictness: Int get() = strictnessOf(indication, policyUntrusted)
+
+/** How strict a verdict [indication] is, from a pass up to a failure; a [distrusted] pass is stricter than one. */
+private fun strictnessOf(indication: ValidationIndication, distrusted: Boolean): Int = when (indication) {
+	ValidationIndication.TOTAL_PASSED -> if (distrusted) 1 else 0
+	ValidationIndication.INDETERMINATE -> 2
+	ValidationIndication.TOTAL_FAILED -> 3
+}

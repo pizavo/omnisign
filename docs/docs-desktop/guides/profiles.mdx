@@ -149,6 +149,10 @@ and drops that new addition. Profile certificates are merged with
 the global trusted certificates during config resolution. Deleting the profile removes them too,
 so a profile created later under the same name starts without them.
 
+Trust a certificate authority to have the certificates it issued trusted too. A certificate that belongs
+to none, such as a colleague's own, [vouches only for what is signed with
+it](trusted-certificates.mdx#what-a-certificate-vouches-for).
+
 ### Custom trusted lists
 
 Register profile-scoped ETSI Trusted List XML sources. A **Build Custom TL** button opens the

@@ -3,7 +3,6 @@ package cz.pizavo.omnisign.data.repository
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
 import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
-import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestamp
 import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.Level
@@ -16,26 +15,46 @@ import java.io.ObjectOutputStream
 import java.io.Serializable
 
 /**
- * DSS's validation process, run as if nobody trusted the authorities of the timestamps the trust policy
- * rejects, so that such a timestamp proves nothing about the signatures and timestamps it covers.
+ * DSS's validation process, run as if nobody trusted the authorities of what the trust policy rejects: the
+ * timestamps whose authority is not trusted for timestamping, and the signatures, timestamps and revocation
+ * data whose authority is none (see [vouchedForByNonAuthority]). A rejected timestamp then proves nothing
+ * about the signatures and timestamps it covers, and rejected revocation data nothing about a certificate.
  *
- * It takes the trust away from the certificates of those timestamps alone, in the diagnostic data it is
- * given and changes: the same certificate stays trusted where it vouches for a signer. DSS then judges
- * the timestamps, and what they cover, by its own rules, and reaches the indication and sub-indication it
- * reaches for a document whose timestamp authority it does not know. Deleting the timestamps instead
- * would be too lenient: a policy file may demand that every timestamp is valid, and DSS would no longer
- * see the one that is not.
+ * It takes the trust away from the certificates of these tokens alone, in the diagnostic data it is given
+ * and changes: the same certificate stays trusted where it vouches for another signer. DSS then judges the
+ * tokens, and what they cover, by its own rules, and reaches the indication and sub-indication it reaches
+ * for a document whose authorities it does not know. Deleting the timestamps instead would be too lenient:
+ * a policy file may demand that every timestamp is valid, and DSS would no longer see the one that is not.
  *
  * A custom policy may let a timestamp pass without a trusted chain. Under such a policy the timestamps are
  * taken out of the signatures as well, together with what they prove.
  *
- * @param rejected The DSS identifiers of the rejected timestamps.
+ * @param rejected The DSS identifiers of the rejected tokens.
  */
 internal class TrustPolicyExecutor(private val rejected: Set<String>) : DefaultSignatureProcessExecutor() {
 
+	/**
+	 * Judge the diagnostic data without the trust in what is [rejected]. The revocation data comes first,
+	 * because the copy of a certificate that a signature or timestamp gets includes the certificate's
+	 * revocation data as it is then.
+	 */
 	override fun execute(): Reports {
+		jaxbDiagnosticData.usedRevocations.filter { it.id in rejected }.forEach { revocation ->
+			val chain = distrusted(revocation.signingCertificate, revocation.certificateChain)
+			revocation.signingCertificate = chain.signingCertificate
+			revocation.certificateChain = chain.items
+		}
 		val timestamps = jaxbDiagnosticData.usedTimestamps.filter { it.id in rejected }
-		timestamps.forEach(::distrust)
+		timestamps.forEach { timestamp ->
+			val chain = distrusted(timestamp.signingCertificate, timestamp.certificateChain)
+			timestamp.signingCertificate = chain.signingCertificate
+			timestamp.certificateChain = chain.items
+		}
+		jaxbDiagnosticData.signatures.filter { it.id in rejected }.forEach { signature ->
+			val chain = distrusted(signature.signingCertificate, signature.certificateChain)
+			signature.signingCertificate = chain.signingCertificate
+			signature.certificateChain = chain.items
+		}
 		if (policy.getProspectiveCertificateChainConstraint(Context.TIMESTAMP)?.level != Level.FAIL) {
 			timestamps.forEach { it.timestampedObjects.clear() }
 			jaxbDiagnosticData.signatures.forEach { signature ->
@@ -46,19 +65,16 @@ internal class TrustPolicyExecutor(private val rejected: Set<String>) : DefaultS
 	}
 
 	/**
-	 * Give [timestamp] a copy of its certificates in which none is trusted, each with an [XmlTrusted] that
-	 * does not say it is. A copy, because DSS keeps one object for each certificate of the document, which a
-	 * signature's chain may share.
+	 * A copy of a token's certificates, the one that signed it and the ones in its [chain], in which none is
+	 * trusted, each with an [XmlTrusted] that does not say it is. A copy, because DSS keeps one object for
+	 * each certificate of the document, which the chain of another token may share.
 	 */
-	private fun distrust(timestamp: XmlTimestamp) {
-		val chain = copyOf(SigningChain(timestamp.signingCertificate, ArrayList(timestamp.certificateChain)))
-		(listOfNotNull(chain.signingCertificate?.certificate) + chain.items.mapNotNull { it.certificate })
-			.flatMap { listOf(it) + it.issuers() }
-			.forEach { it.trusted = XmlTrusted() }
-		timestamp.signingCertificate = chain.signingCertificate
-		timestamp.certificateChain.clear()
-		timestamp.certificateChain.addAll(chain.items)
-	}
+	private fun distrusted(signingCertificate: XmlSigningCertificate?, chain: List<XmlChainItem>): SigningChain =
+		copyOf(SigningChain(signingCertificate, ArrayList(chain))).also { copy ->
+			(listOfNotNull(copy.signingCertificate?.certificate) + copy.items.mapNotNull { it.certificate })
+				.flatMap { listOf(it) + it.issuers() }
+				.forEach { it.trusted = XmlTrusted() }
+		}
 
 	/** The certificates of this certificate's own chain, as the diagnostic data lists them. */
 	private fun XmlCertificate.issuers(): List<XmlCertificate> = certificateChain.mapNotNull { it.certificate }
@@ -70,9 +86,9 @@ internal class TrustPolicyExecutor(private val rejected: Set<String>) : DefaultS
 	}
 
 	/**
-	 * What the diagnostic data holds of a timestamp's certificates, copied in one go.
+	 * What the diagnostic data holds of a token's certificates, copied in one go.
 	 *
-	 * @property signingCertificate The certificate that signed the timestamp, `null` when DSS found none.
+	 * @property signingCertificate The certificate that signed the token, `null` when DSS found none.
 	 * @property items The certificates from that one up to the last issuer DSS found.
 	 */
 	private class SigningChain(

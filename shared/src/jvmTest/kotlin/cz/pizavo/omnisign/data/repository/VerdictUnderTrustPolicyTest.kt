@@ -27,6 +27,7 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 	val undetermined = ValidationIndication.INDETERMINATE
 	val failed = ValidationIndication.TOTAL_FAILED
 	val noProof = LocalizableText.of(MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF)
+	val noAuthority = LocalizableText.of(MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY)
 
 	/** The timestamp [id] with the result [indication], whose errors are [errors]. */
 	fun timestamp(
@@ -95,7 +96,7 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 		val first = report(listOf(signature("a"), signature("b")))
 		val rerun = report(listOf(signature("b"), signature("a", undetermined, "NO_POE", errors = arrayOf("Expired"))))
 
-		val merged = first.underTrustPolicy(setOf("t"), rerun)
+		val merged = first.underTrustPolicy(setOf("t"), emptySet(), rerun)
 
 		merged.signatures.map { it.signatureId } shouldBe listOf("a", "b")
 		merged.signatures.first() shouldBe
@@ -108,7 +109,7 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 		val first = report(listOf(signature("a", undetermined, "REVOKED"), signature("b", undetermined, "EXPIRED")))
 		val rerun = report(listOf(signature("a", undetermined, "REVOKED"), signature("b", undetermined, "NO_POE")))
 
-		val merged = first.underTrustPolicy(setOf("t"), rerun)
+		val merged = first.underTrustPolicy(setOf("t"), emptySet(), rerun)
 
 		merged.signatures.map { it.subIndication } shouldBe listOf("REVOKED", "NO_POE")
 		merged.signatures.map { it.errors } shouldBe listOf(emptyList(), listOf(noProof))
@@ -122,7 +123,7 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 			)
 			val rerun = report(listOf(signature("s", lenient)), listOf(timestamp("t", lenient)))
 
-			first.underTrustPolicy(setOf("rejected"), rerun) shouldBe first
+			first.underTrustPolicy(setOf("rejected"), emptySet(), rerun) shouldBe first
 		}
 	}
 
@@ -141,7 +142,7 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 		val first = report(listOf(signature("s", failed).copy(revocations = revocations(sealed = true))))
 		val rerun = report(listOf(signature("s", undetermined).copy(revocations = revocations(sealed = false))))
 
-		first.underTrustPolicy(setOf("rejected"), rerun).signatures.single() shouldBe
+		first.underTrustPolicy(setOf("rejected"), emptySet(), rerun).signatures.single() shouldBe
 			signature("s", failed).copy(revocations = revocations(sealed = false))
 	}
 
@@ -157,27 +158,81 @@ class VerdictUnderTrustPolicyTest : FunSpec({
 			listOf(timestamp("r", undetermined), timestamp("b", failed), unproven),
 		)
 
-		val merged = first.underTrustPolicy(setOf("r"), rerun)
+		val merged = first.underTrustPolicy(setOf("r"), emptySet(), rerun)
 
 		merged.signatures.single().timestamps shouldBe listOf(timestamp("a", undetermined), rejected)
 		merged.timestamps shouldBe listOf(rejected, timestamp("b", failed), unproven)
 		merged.overallResult shouldBe ValidationResult.VALID
 	}
 
+	test("a signature only a certificate that is no authority vouches for takes the stricter result and says why") {
+		val first = report(listOf(signature("s").copy(policyUntrusted = true)), listOf(timestamp("t", rejected = true)))
+		val rerun = report(
+			listOf(signature("s", undetermined, "NO_CERTIFICATE_CHAIN_FOUND", errors = arrayOf("No chain"))),
+			listOf(timestamp("t", undetermined)),
+		)
+
+		first.underTrustPolicy(setOf("t"), setOf("s"), rerun).signatures.single() shouldBe
+			rerun.signatures.single().copy(errors = listOf(noAuthority, LocalizableText.Literal("No chain")))
+	}
+
+	test("a signature that loses only its revocation data says that no authority vouches for that") {
+		val first = report(listOf(signature("s")))
+		val rerun = report(listOf(signature("s", undetermined, "TRY_LATER")))
+
+		first.underTrustPolicy(emptySet(), setOf("r"), rerun).signatures.single().errors shouldBe listOf(noAuthority)
+	}
+
+	test("a signature that loses a timestamp only a certificate that is no authority vouches for says so") {
+		val first = report(listOf(signature("s", timestamps = listOf(timestamp("t")))))
+		val rerun = report(listOf(signature("s", undetermined, "NO_POE", listOf(timestamp("t", undetermined)))))
+
+		val merged = first.underTrustPolicy(emptySet(), setOf("t"), rerun).signatures.single()
+
+		merged.errors shouldBe listOf(noProof)
+		merged.timestamps.single() shouldBe timestamp("t", undetermined).copy(errors = listOf(noAuthority))
+	}
+
+	test("a timestamp only a certificate that is no authority vouches for is marked when it passes all the same") {
+		val first = report(
+			listOf(signature("s")),
+			listOf(timestamp("p"), timestamp("f", failed, errors = arrayOf("Broken"))),
+		)
+		val rerun = report(listOf(signature("s")), listOf(timestamp("p"), timestamp("f")))
+
+		first.underTrustPolicy(emptySet(), setOf("p", "f"), rerun).timestamps shouldBe listOf(
+			timestamp("p", rejected = true).copy(errors = listOf(noAuthority)),
+			timestamp("f", failed).copy(errors = listOf(noAuthority, LocalizableText.Literal("Broken"))),
+		)
+	}
+
+	test("a distrusted pass is stricter than a pass and more lenient than any other result") {
+		val distrusted = signature("s").copy(policyUntrusted = true)
+
+		listOf(distrusted to signature("s"), signature("s", undetermined) to distrusted).forEach { (strict, lenient) ->
+			report(listOf(strict)).underTrustPolicy(emptySet(), setOf("r"), report(listOf(lenient)))
+				.signatures.single().policyUntrusted shouldBe strict.policyUntrusted
+			report(listOf(lenient)).underTrustPolicy(emptySet(), setOf("r"), report(listOf(strict)))
+				.signatures.single().policyUntrusted shouldBe strict.policyUntrusted
+		}
+	}
+
 	test("the notices of both reports are kept, each once") {
 		val first = report(listOf(signature("s")), notices = listOf("Both", "First"))
 		val rerun = report(listOf(signature("s")), notices = listOf("Both", "Second"))
 
-		first.underTrustPolicy(setOf("t"), rerun).notices shouldBe
+		first.underTrustPolicy(setOf("t"), emptySet(), rerun).notices shouldBe
 			listOf("Both", "First", "Second").map { LocalizableText.Literal(it) }
 	}
 
 	test("a signature or a timestamp the second report lacks keeps no result that may rest on a rejected one") {
 		val empty = report(emptyList())
 
-		shouldThrow<NoSuchElementException> { report(listOf(signature("s"))).underTrustPolicy(setOf("t"), empty) }
 		shouldThrow<NoSuchElementException> {
-			report(emptyList(), listOf(timestamp("a"))).underTrustPolicy(setOf("t"), empty)
+			report(listOf(signature("s"))).underTrustPolicy(setOf("t"), emptySet(), empty)
+		}
+		shouldThrow<NoSuchElementException> {
+			report(emptyList(), listOf(timestamp("a"))).underTrustPolicy(setOf("t"), emptySet(), empty)
 		}
 	}
 })

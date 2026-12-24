@@ -299,6 +299,11 @@ certificate has expired since is then `INDETERMINATE`, for example, unless anoth
 that it was made before. The raw report of `--report-out` knows nothing of the trust store's roles: it
 holds what DSS makes of the whole document, so it can call such a signature `TOTAL_PASSED`.
 
+What only a trusted certificate that is no certificate authority vouches for, because that certificate
+issued the signer's or the timestamp authority's (see
+[trusted certificates](../configuration/trust)), is `INDETERMINATE` rather than marked, and the first of
+its `errors` says so. Such a timestamp proves nothing either.
+
 A chain entry's `details` hold the text the full-certificate view shows, so a control character in a
 value the certificate holds appears there as a `\u` escape, as in the text report; every other string
 holds its value as it is. When the operation fails, `report` is null and `error` holds `message`,

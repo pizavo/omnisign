@@ -207,6 +207,10 @@ trusted certificate in the chain, counting from the signer, because validation s
 you trust an issuing CA, the role of the root above it does not count. The role of each trusted
 certificate shows in the [Trusted Certificates](trusted-certificates.mdx) panel.
 
+The signer's or the timestamp authority's own certificate, at the start of the chain, vouches only for
+what is signed with it. To trust what an authority issued, trust the authority's certificate above it
+(see [What a certificate vouches for](trusted-certificates.mdx#what-a-certificate-vouches-for)).
+
 A timestamp that the roles do not let count is no proof of when a signature was made either: the
 signature is judged as if nobody trusted that timestamp. It stays valid while its certificate is, or
 when another timestamp that counts proves its time. Once its certificate has expired or been revoked,
@@ -286,8 +290,9 @@ Its dates follow the **Date format** chosen in
 After selecting a format, a save dialog lets you choose the output location.
 
 The four XML reports are DSS's own and hold what it makes of the whole document. DSS knows nothing of
-the [roles of your trusted certificates](#adding-a-certificate-to-your-trusted-certificates), so a
-timestamp those roles do not let count still counts in them, and they can call a signature
+the [roles of your trusted certificates](#adding-a-certificate-to-your-trusted-certificates), nor of
+[what each vouches for](trusted-certificates.mdx#what-a-certificate-vouches-for), so a timestamp
+or a certificate that does not count here still counts in them, and they can call a signature
 `TOTAL_PASSED` that the panel, the Plain Text report and the JSON report show as `INDETERMINATE`.
 
 The Plain Text report is in the language of the app: its headings and labels, OmniSign's messages, and
