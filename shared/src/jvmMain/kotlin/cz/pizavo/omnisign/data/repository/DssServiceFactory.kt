@@ -80,11 +80,14 @@ private val logger = KotlinLogging.logger {}
  *
  * @property aiaFetchPolicy Whether AIA downloads may reach internal addresses. The default blocks
  *   them; the Koin bindings decide for each host.
+ * @property revocationDownloadLimits How much revocation data one operation may fetch. The default is that of
+ *   the server; the Koin bindings decide here too.
  */
 class DssServiceFactory(
 	private val credentialStore: CredentialStore,
 	private val trustedSources: TrustedSourceRegistry = TrustedSourceRegistry(),
 	private val aiaFetchPolicy: AiaFetchPolicy = AiaFetchPolicy(allowPrivateAddresses = false),
+	private val revocationDownloadLimits: RevocationDownloadLimits = RevocationDownloadLimits.FOR_ANYONES_DOCUMENTS,
 ) {
 	
 	private val missingTsaPasswordKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -390,7 +393,7 @@ class DssServiceFactory(
 			)
 		}
 
-		wireRevocationSources(cv, config, proxy)
+		val downloads = wireRevocationSources(cv, config, proxy)
 		val alert = alertFactory()
 		cv.apply {
 			isCheckRevocationForUntrustedChains = false
@@ -401,7 +404,7 @@ class DssServiceFactory(
 			alertOnRevokedCertificate = alert
 		}
 
-		return CertificateVerifierResult(cv, tlWarnings)
+		return CertificateVerifierResult(cv, tlWarnings, downloads)
 	}
 	
 	/**
@@ -461,14 +464,14 @@ class DssServiceFactory(
 			)
 		}
 
-		wireRevocationSources(cv, config, proxy)
+		val downloads = wireRevocationSources(cv, config, proxy)
 		val alert = alertFactory()
 		cv.apply {
 			alertOnUncoveredPOE = alert
 			alertOnNoRevocationAfterBestSignatureTime = alert
 		}
 
-		return CertificateVerifierResult(cv, tlWarnings)
+		return CertificateVerifierResult(cv, tlWarnings, downloads)
 	}
 
 	/**
@@ -476,20 +479,26 @@ class DssServiceFactory(
 	 * [config]. They ask the addresses a certificate names only when it was issued by a certificate authority
 	 * that is proven to be one, which the [ProvenAuthorities] of [cv] decides from its trust anchors, and the
 	 * addresses of the trusted lists for any certificate.
+	 *
+	 * @return What the two sources fetch, within [revocationDownloadLimits].
 	 */
-	private fun wireRevocationSources(cv: CommonCertificateVerifier, config: ResolvedConfig, proxy: ProxyConfig?) {
-		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
-		val ocspLoader = RevocationDataLoader(
-			config.ocsp.timeout,
-			ProxyAuthDataLoader.OCSP_REQUEST,
-			trustedSources.proxyLoginGuard,
-		)
+	private fun wireRevocationSources(
+		cv: CommonCertificateVerifier,
+		config: ResolvedConfig,
+		proxy: ProxyConfig?,
+	): RevocationDownloadBudget {
+		val downloads = RevocationDownloadBudget(revocationDownloadLimits)
+		val loginGuard = trustedSources.proxyLoginGuard
+		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = loginGuard, budget = downloads)
+		val ocspLoader =
+			RevocationDataLoader(config.ocsp.timeout, ProxyAuthDataLoader.OCSP_REQUEST, loginGuard, downloads)
 		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
 		val authorities = ProvenAuthorities { cv.trustedCertSources.isTrusted(it) }
 		cv.trustAnchorVerifier = authorities
 		cv.ocspSource = AuthorityCheckedOcspSource(ocspLoader, authorities)
 		cv.crlSource = AuthorityCheckedCrlSource(crlLoader, authorities)
+		return downloads
 	}
 
 	/**

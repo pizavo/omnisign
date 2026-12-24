@@ -50,6 +50,8 @@ import kotlin.io.encoding.Base64
  *   self-signed certificate for the host it names, and at whose end the server answers with [body].
  * @property onDroppedLogin What happens when the first login comes, which it then leaves unanswered and
  *   closes the connection, or `null` to answer every login.
+ * @property challengeBody The body of each `407`, such as the page a browser would show.
+ * @property breaksOffLogin Whether the body of its first type 2 message breaks off, and the connection with it.
  */
 class FakeAuthProxy(
 	private val offers: List<String>,
@@ -62,6 +64,8 @@ class FakeAuthProxy(
 	@Volatile var redirects: Map<String, String> = emptyMap(),
 	private val opensTunnels: Boolean = false,
 	private val onDroppedLogin: (() -> Unit)? = null,
+	private val challengeBody: ByteArray = ByteArray(0),
+	private val breaksOffLogin: Boolean = false,
 ) : AutoCloseable {
 
 	/** The user and domain a type 3 message named, and the connection it came on. */
@@ -70,6 +74,7 @@ class FakeAuthProxy(
 	private val socket = ServerSocket(0, BACKLOG, InetAddress.getByName(LOOPBACK))
 	private val connections = AtomicInteger()
 	private val hasDroppedLogin = AtomicBoolean()
+	private val hasBrokenOff = AtomicBoolean()
 	private val schemes = CopyOnWriteArrayList<String>()
 	private val logins = CopyOnWriteArrayList<NtlmLogin>()
 	private val tokens = CopyOnWriteArrayList<ByteArray>()
@@ -151,7 +156,9 @@ class FakeAuthProxy(
 					val ntlm = scheme.equals("NTLM", ignoreCase = true)
 					if (ntlm && messageType(credentials) == 1) {
 						val nonce = ByteArray(8) { index -> (index * 31 + 7).toByte() }.also { sent = it }
-						challenge(output, listOf("NTLM ${Base64.encode(type2(nonce))}"))
+						val breaksOff = breaksOffLogin && hasBrokenOff.compareAndSet(false, true)
+						challenge(output, listOf("NTLM ${Base64.encode(type2(nonce))}"), if (breaksOff) 1 else 0)
+						if (breaksOff) return
 						continue
 					}
 					val negotiate = scheme.equals("Negotiate", ignoreCase = true)
@@ -204,11 +211,15 @@ class FakeAuthProxy(
 		output.flush()
 	}
 
-	/** Answer `407 Proxy Authentication Required` with one `Proxy-Authenticate` header for each of [values]. */
-	private fun challenge(output: OutputStream, values: List<String>) {
+	/**
+	 * Answer `407 Proxy Authentication Required` with one `Proxy-Authenticate` header for each of [values], and with
+	 * a body that lacks the last [missing] of the bytes it announces.
+	 */
+	private fun challenge(output: OutputStream, values: List<String>, missing: Int = 0) {
 		val headers = values.joinToString("") { value -> "Proxy-Authenticate: $value\r\n" }
-		val response = "HTTP/1.1 407 Proxy Authentication Required\r\n${headers}Content-Length: 0\r\n\r\n"
-		output.write(response.encodeToByteArray())
+		val length = "Content-Length: ${challengeBody.size + missing}\r\n"
+		output.write("HTTP/1.1 407 Proxy Authentication Required\r\n$headers$length\r\n".encodeToByteArray())
+		output.write(challengeBody)
 		output.flush()
 	}
 

@@ -268,6 +268,23 @@ address, which often repeats the query of the configured one, and with it a key 
 The strategy therefore refuses such a redirect itself, with an `UnusableRedirectException` that names
 the server alone.
 
+What the two loaders of a verifier may fetch together is up to a `RevocationDownloadBudget`, with the
+`RevocationDownloadLimits` the Koin binding gives: `FOR_OWN_DOCUMENTS` for the desktop app and the
+CLI, `FOR_ANYONES_DOCUMENTS` for the server. DSS keeps an answer it accepts for the certificates of
+the same issuer, but fetches a list it rejects, or an address that fails, again for each certificate.
+The budget remembers the answers and the failures, so a rejected list costs one request, and a failing
+address two. It forgets the answers after each timestamp (`RevocationRefreshingTspSource`), as DSS
+then wants newer revocation data than it has. When a limit left something out,
+`RevocationDownloadBudget.warnings()` becomes a notice of the validation report or a warning of the
+signing or extension result.
+
+HttpClient's timeouts limit each wait for the next bytes, so a server that sends its answer a byte at a
+time never runs into one. Each request of the two loaders therefore runs on a thread of its own
+(`downloadWithin`, which `AiaDataLoader` uses as well), and the budget gives up on it when the time is
+over: it interrupts the thread and closes the connection. HttpClient also reads the body of a refusal, a
+redirect or a proxy's question for a login to its end, to use the connection again.
+`RevocationDataLoader` gets to it first and reads it within the budget, so that it counts for the size.
+
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.

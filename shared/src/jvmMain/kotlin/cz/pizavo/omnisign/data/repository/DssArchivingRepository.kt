@@ -128,7 +128,8 @@ class DssArchivingRepository(
 
 			val dssLevel = parameters.targetLevel.toDss()
 			val statusAlert = CollectingStatusAlert()
-			val (service, verifier, tlWarnings) = buildExtendService(resolvedConfig, tsConfig, statusAlert)
+			val (service, verifier, tlWarnings, revocationDownloads) =
+				buildExtendService(resolvedConfig, tsConfig, statusAlert)
 			val extendParams = PAdESSignatureParameters().apply {
 				setSignatureLevel(dssLevel)
 				dssServiceFactory.applyTimestampContentSize(this)
@@ -162,7 +163,7 @@ class DssArchivingRepository(
 					} else {
 						mapOf(DssWarningSanitizer.WarningCategory.REVOCATION_AFTER_CERTIFICATE_EXPIRY to unusableRevocation)
 					},
-					ownWarnings = hashWarnings + tlWarnings,
+					ownWarnings = hashWarnings + tlWarnings + revocationDownloads.warnings(),
 				)
 
 				ArchivingResult(
@@ -896,12 +897,13 @@ class DssArchivingRepository(
 		statusAlert: CollectingStatusAlert,
 	): ExtendService {
 		val anchors = trustStore.resolve(TrustScope.of(config.profileName)).getOrElse { emptyList() }
-		val (cv, tlWarnings) = dssServiceFactory.buildExtendCertificateVerifier(config, anchors) { statusAlert }
+		val (cv, tlWarnings, revocationDownloads) =
+			dssServiceFactory.buildExtendCertificateVerifier(config, anchors) { statusAlert }
 		val service = PAdESService(cv).apply {
 			setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
-			setTspSource(dssServiceFactory.buildTspSource(tsConfig))
+			setTspSource(RevocationRefreshingTspSource(dssServiceFactory.buildTspSource(tsConfig), revocationDownloads))
 		}
-		return ExtendService(service, cv, tlWarnings)
+		return ExtendService(service, cv, tlWarnings, revocationDownloads)
 	}
 
 	/**
@@ -915,11 +917,13 @@ class DssArchivingRepository(
 	 * @property service The service to extend with.
 	 * @property verifier The verifier the service validates against.
 	 * @property warnings TL-loading warnings, which a frontend shows in its user's language.
+	 * @property revocationDownloads The revocation data the extension fetches.
 	 */
 	private data class ExtendService(
 		val service: PAdESService,
 		val verifier: CertificateVerifier,
 		val warnings: List<LocalizableText>,
+		val revocationDownloads: RevocationDownloadBudget,
 	)
 
 	/**

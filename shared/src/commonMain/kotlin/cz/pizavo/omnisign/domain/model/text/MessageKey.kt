@@ -620,6 +620,12 @@ enum class MessageKey {
 	WARNING_REVOCATION_NOT_FOUND,
 
 	/**
+	 * Revocation data was left out because the document needs more of it than one operation fetches, which is a
+	 * fact about the document rather than about certain certificates.
+	 */
+	WARNING_REVOCATION_DOWNLOADS_LIMITED,
+
+	/**
 	 * Sanitized warning: revocation data was retrieved but rejected because it was issued after the
 	 * certificate expired, so its issuer no longer vouches for that period (arg: affected-count phrase).
 	 */

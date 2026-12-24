@@ -1773,9 +1773,10 @@ components:
           type: array
           description: >
             What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
-            could not read its trust store and validated without the certificates it holds, and a warning,
-            such as one about missing revocation data, that concerns no signature or timestamp of the
-            document. Usually empty.
+            could not read its trust store and validated without the certificates it holds,
+            `WARNING_REVOCATION_DOWNLOADS_LIMITED` when the document needs more revocation data than the
+            server fetches for one document, and a warning, such as one about missing revocation data,
+            that concerns no signature or timestamp of the document. Usually empty.
           items:
             $ref: '#/components/schemas/LocalizableText'
 

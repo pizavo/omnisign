@@ -459,6 +459,9 @@ internal object EnglishMessages {
 		MessageKey.WARNING_REVOCATION_NOT_FOUND ->
 			"Revocation data (CRL/OCSP) could not be retrieved for %1\$s. " +
 				"Long-term signature validity may be affected."
+		MessageKey.WARNING_REVOCATION_DOWNLOADS_LIMITED ->
+			"This document needs more revocation data (CRL/OCSP) than is fetched for one document, so some " +
+				"of it was left out. Certificates without it could not be checked for revocation."
 		MessageKey.WARNING_REVOCATION_AFTER_CERTIFICATE_EXPIRY ->
 			"Revocation data for %1\$s was issued after the certificate expired and cannot be used: " +
 				"the issuer no longer vouches for that period. Long-term validation material has to " +

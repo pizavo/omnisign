@@ -208,6 +208,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.TRUST_TIER_NOT_QUALIFIED to Res.string.trust_tier_not_qualified,
 	MessageKey.SIGNATURE_QSCD_RESIDENCE to Res.string.signature_qscd_residence,
 	MessageKey.WARNING_REVOCATION_NOT_FOUND to Res.string.warning_revocation_not_found,
+	MessageKey.WARNING_REVOCATION_DOWNLOADS_LIMITED to Res.string.warning_revocation_downloads_limited,
 	MessageKey.WARNING_REVOCATION_AFTER_CERTIFICATE_EXPIRY to Res.string.warning_revocation_after_certificate_expiry,
 	MessageKey.WARNING_REVOCATION_ACCESS_POINT_MISSING to Res.string.warning_revocation_access_point_missing,
 	MessageKey.WARNING_REVOCATION_UNTRUSTED_CHAIN to Res.string.warning_revocation_untrusted_chain,

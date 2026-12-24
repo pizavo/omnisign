@@ -1,12 +1,16 @@
 package cz.pizavo.omnisign.data.repository
 
 import com.sun.net.httpserver.HttpServer
+import cz.pizavo.omnisign.data.repository.RawHttpServer.Companion.drip
+import cz.pizavo.omnisign.data.repository.RawHttpServer.Companion.send
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
@@ -17,12 +21,15 @@ import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.mockk
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
@@ -30,14 +37,18 @@ import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlin.time.measureTime
 
 /**
  * Verifies that [RevocationDataLoader] does not let a server that is gone hold up an operation: how
  * long it waits for a connection, that it asks a server that accepted none only once, that it goes on
  * asking every other server, that behind a proxy all this holds for the proxy, and that LDAP and FTP
- * downloads end at the timeout too. The last tests send requests through the sources of the verifiers
- * [DssServiceFactory] builds.
+ * downloads end at the timeout too. The tests after them verify that no answer holds up an operation for
+ * longer than its [RevocationDownloadBudget] allows, whichever part of it a server stretches ([RawHttpServer]).
+ * The last ones send requests through the sources of the verifiers [DssServiceFactory] builds.
  *
  * Two kinds of server stand for one that is gone: a port nothing listens on, which refuses a
  * connection, and [withFullServer], which leaves it unanswered on most systems. A skipped request is
@@ -50,8 +61,10 @@ class RevocationDataLoaderTest : FunSpec({
 	val ocspContentTypes = CopyOnWriteArrayList<String>()
 	val redirects = CopyOnWriteArrayList<String>()
 	val askedAsProxy = CopyOnWriteArrayList<String>()
+	val connections = CopyOnWriteArrayList<InetSocketAddress>()
 	val server = HttpServer.create(InetSocketAddress(LOOPBACK, 0), 0).apply {
 		createContext("/ca.crl") { exchange ->
+			connections += exchange.remoteAddress
 			exchange.sendResponseHeaders(200, crl.size.toLong())
 			exchange.responseBody.use { it.write(crl) }
 		}
@@ -66,6 +79,13 @@ class RevocationDataLoaderTest : FunSpec({
 			exchange.responseHeaders.add("Location", "http://$LOOPBACK:$port/ca.crl")
 			exchange.sendResponseHeaders(302, -1)
 			exchange.close()
+		}
+		createContext("/moved-here") { exchange ->
+			connections += exchange.remoteAddress
+			val body = ByteArray(20_000) { ' '.code.toByte() }
+			exchange.responseHeaders.add("Location", "/ca.crl")
+			exchange.sendResponseHeaders(302, body.size.toLong())
+			exchange.responseBody.use { it.write(body) }
 		}
 		createContext("/gone/") { exchange ->
 			askedAsProxy += "${exchange.requestURI}"
@@ -214,6 +234,131 @@ class RevocationDataLoaderTest : FunSpec({
 		file.delete() shouldBe true
 	}
 
+	STRETCHED.forEach { (part, answer) ->
+		test("a server that stretches $part is given up on when the time of the operation is over") {
+			val before = downloadThreads()
+			RawHttpServer(answer).use { stretching ->
+				val budget = RevocationDownloadBudget(RevocationDownloadLimits(1.seconds, 1_000, 1_000_000))
+				val loader = RevocationDataLoader(LONG_TIMEOUT_MILLIS, budget = budget)
+
+				measureTime {
+					failureOf { loader.get("${stretching.url}/ca.crl") } shouldContain "the requests took 1s"
+				} shouldBeLessThan SOON
+
+				budget.warnings() shouldContainExactly limited
+				eventually(ACCEPT_GRACE) {
+					stretching.openConnections shouldBe 0
+					(downloadThreads() - before).shouldBeEmpty()
+				}
+			}
+		}
+	}
+
+	test("the body of a refusal counts for the size, and the connection is closed where it breaks it") {
+		val refusal: OutputStream.() -> Unit = {
+			send("HTTP/1.1 404 Not Found\r\nContent-Length: 1000000\r\n\r\n")
+			write(ByteArray(200_000))
+			flush()
+		}
+		RawHttpServer(refusal).use { talkative ->
+			val budget = RevocationDownloadBudget(RevocationDownloadLimits(10.minutes, 1_000, maxBytes = 100_000))
+			val loader = RevocationDataLoader(LONG_TIMEOUT_MILLIS, budget = budget)
+
+			measureTime {
+				failureOf { loader.get("${talkative.url}/ca.crl") } shouldContain "the answers hold 100000 bytes"
+			} shouldBeLessThan SOON
+
+			budget.warnings() shouldContainExactly limited
+			eventually(ACCEPT_GRACE) { talkative.openConnections shouldBe 0 }
+		}
+	}
+
+	test("a redirect with a body is followed on the connection it came on") {
+		connections.clear()
+
+		RevocationDataLoader(LONG_TIMEOUT_MILLIS).get("$base/moved-here") shouldBe crl
+
+		connections.size shouldBe 2
+		connections.distinct().size shouldBe 1
+	}
+
+	test("a refusal whose body breaks off is still that refusal") {
+		RawHttpServer { send("HTTP/1.1 404 Not Found\r\nContent-Length: 1000\r\n\r\nNo such list") }.use { server ->
+			val budget = RevocationDownloadBudget()
+
+			failureOf { RevocationDataLoader(TIMEOUT_MILLIS, budget = budget).get("${server.url}/ca.crl") } shouldContain
+				"HTTP status code : 404"
+			budget.warnings().shouldBeEmpty()
+		}
+	}
+
+	test("a request that is given up on while it is being prepared is never sent") {
+		val before = downloadThreads()
+		val stuck = object : ProxyConfig() {
+			/** No proxy, but only once the thread is interrupted, whose flag it leaves set. */
+			override fun getHttpProperties(): ProxyProperties? {
+				val end = TimeSource.Monotonic.markNow() + SOON
+				while (!Thread.currentThread().isInterrupted && end.hasNotPassedNow()) Thread.onSpinWait()
+				return null
+			}
+		}
+		SilentServer().use { silent ->
+			val budget = RevocationDownloadBudget(RevocationDownloadLimits(1.seconds, 1_000, 1_000_000))
+			val loader = RevocationDataLoader(TIMEOUT_MILLIS, budget = budget).apply { proxyConfig = stuck }
+
+			failureOf { loader.get("${silent.url}/ca.crl") } shouldContain "Refused to wait any longer"
+
+			eventually(ACCEPT_GRACE) { (downloadThreads() - before).shouldBeEmpty() }
+			silent.accepted shouldBe 0
+		}
+	}
+
+	test("a file that breaks the size is not read to its end") {
+		val file = tempdir().resolve("large.crl").apply { writeBytes(ByteArray(200_000)) }
+		val budget = RevocationDownloadBudget(RevocationDownloadLimits(10.minutes, 1_000, maxBytes = 100_000))
+
+		failureOf { RevocationDataLoader(TIMEOUT_MILLIS, budget = budget).get(file.toURI().toString()) } shouldContain
+			"the answers hold 100000 bytes"
+		budget.warnings() shouldContainExactly limited
+	}
+
+	test("a login at a proxy is made on one connection, also when the question for it has a body") {
+		mapOf(
+			"NTLM" to "CORP\\alice",
+			"Basic realm=\"proxy\"" to "alice",
+		).forEach { (offer, username) ->
+			withClue(offer) {
+				FakeAuthProxy(
+					listOf(offer),
+					ntlmPassword = PASSWORD,
+					basicCredentials = "$username:$PASSWORD",
+					body = crl,
+					challengeBody = ByteArray(20_000) { ' '.code.toByte() },
+				).use { proxy ->
+					val loader = RevocationDataLoader(LONG_TIMEOUT_MILLIS)
+						.behindProxy(proxy.port, username = username, password = PASSWORD)
+
+					loader.get("http://$LOOPBACK:${unusedPort()}/ca.crl") shouldBe crl
+
+					proxy.connectionCount shouldBe 1
+				}
+			}
+		}
+	}
+
+	test("a login the proxy breaks off half way fails the request, and the next one logs in again") {
+		FakeAuthProxy(listOf("NTLM"), ntlmPassword = PASSWORD, body = crl, breaksOffLogin = true).use { proxy ->
+			val loader = RevocationDataLoader(LONG_TIMEOUT_MILLIS)
+				.behindProxy(proxy.port, username = "CORP\\alice", password = PASSWORD)
+			val url = "http://$LOOPBACK:${unusedPort()}/ca.crl"
+
+			failureOf { loader.get(url) } shouldContain "Premature end"
+
+			loader.get(url) shouldBe crl
+			proxy.ntlmLogins.size shouldBe 1
+		}
+	}
+
 	test("every verifier sends its OCSP requests with the content type of one") {
 		val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt(base)
 		val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
@@ -254,8 +399,58 @@ class RevocationDataLoaderTest : FunSpec({
 		/** How long a request may take before the test calls it unbounded. */
 		private val WAIT_LIMIT = 20.seconds
 
-		/** How long a [SilentServer]'s accepting thread may take to count a connection. */
+		/** A timeout longer than [SOON], so that it does not end a request that the budget should end. */
+		private const val LONG_TIMEOUT_MILLIS = 12_000
+
+		/** More than a request takes that is given up on, and less than any server under test holds one up. */
+		private val SOON = 8.seconds
+
+		/**
+		 * How long a server's accepting thread may take to count a connection, and the thread and the connection
+		 * of a request that was given up on to end.
+		 */
 		private val ACCEPT_GRACE = 5.seconds
+
+		/** The password the proxies with a login take. */
+		private const val PASSWORD = "proxy-secret"
+
+		/** What the user is told when a limit left something out. */
+		private val limited = listOf(LocalizableText.of(MessageKey.WARNING_REVOCATION_DOWNLOADS_LIMITED))
+
+		/** The threads that are sending a request now. */
+		private fun downloadThreads(): Set<Thread> =
+			Thread.getAllStackTraces().keys.filter { it.name == "revocation-download" }.toSet()
+
+		/**
+		 * Answers a server can stretch for longer than an operation may take, without ever leaving the client
+		 * waiting for its timeout, by what it stretches. Each goes on for much longer than [SOON].
+		 */
+		private val STRETCHED: Map<String, OutputStream.() -> Unit> = mapOf(
+			"the headers of its answer" to {
+				send("HTTP/1.1 200 OK\r\nX-Slow: ")
+				drip()
+			},
+			"its answer" to {
+				send("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+				drip()
+			},
+			"the time before its answer" to { drip("HTTP/1.1 103 Early Hints\r\n\r\n") },
+			"the body of a refusal" to {
+				send("HTTP/1.1 404 Not Found\r\nContent-Length: 100000\r\n\r\n")
+				drip()
+			},
+			"the body of a redirect" to {
+				send("HTTP/1.1 302 Found\r\nLocation: /moved.crl\r\nContent-Length: 100000\r\n\r\n")
+				drip()
+			},
+			"the body of an answer that asks for another try" to {
+				send("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 0\r\nContent-Length: 100000\r\n\r\n")
+				drip()
+			},
+			"the pause before another try" to {
+				send("HTTP/1.1 503 Service Unavailable\r\nRetry-After: 5\r\nContent-Length: 0\r\n\r\n")
+			},
+		)
 
 		/** The requests a verifier's sources send, each to the port it is given, by a name for the test titles. */
 		private val REQUESTS: Map<String, RevocationDataLoader.(Int) -> Any?> = mapOf(
@@ -264,12 +459,22 @@ class RevocationDataLoaderTest : FunSpec({
 			"a CRL download over LDAP" to { port -> get("ldap://$LOOPBACK:$port/cn=Test CA?certificateRevocationList;binary") },
 		)
 
-		/** Have this loader send its requests through the proxy at [port], except those to [bypassed]. */
-		private fun RevocationDataLoader.behindProxy(port: Int, bypassed: List<String> = emptyList()) = apply {
+		/**
+		 * Have this loader send its requests through the proxy at [port], except those to [bypassed], and log in
+		 * there as [username] unless that is `null`.
+		 */
+		private fun RevocationDataLoader.behindProxy(
+			port: Int,
+			bypassed: List<String> = emptyList(),
+			username: String? = null,
+			password: String? = null,
+		) = apply {
 			val properties = ProxyProperties().apply {
 				host = LOOPBACK
 				this.port = port
 				excludedHosts = bypassed
+				user = username
+				setPassword(password?.toCharArray())
 			}
 			DssServiceFactory.applyProxy(this, ProxyConfig().apply { httpProperties = properties })
 		}

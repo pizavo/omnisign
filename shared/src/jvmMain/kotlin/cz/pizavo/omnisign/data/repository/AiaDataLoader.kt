@@ -26,12 +26,8 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.FutureTask
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicReference
-import kotlin.concurrent.thread
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -190,28 +186,21 @@ class AiaDataLoader(
 			}
 			val server = serverOf(getHttpHost(request))
 			return budget.download(urlString, server) { timeLeft ->
-				downloadWithin(minOf(timeoutMillis.milliseconds, timeLeft), urlString, request, server)
+				downloadInTime(minOf(timeoutMillis.milliseconds, timeLeft), urlString, request, server)
 			}
 		}
 
 		/**
-		 * Download [urlString] with [request] on a thread of its own, and give up on it once [limit] has
-		 * passed. That cancels the request, which closes its connection, and interrupts the thread, which
-		 * ends a pause before another try. A name lookup can be ended by neither, so the thread may finish
-		 * one after the caller has gone on.
+		 * Download [urlString] with [request], and give up on it once [limit] has passed ([downloadWithin]).
 		 *
 		 * The server the download was then waiting for, [server] or one it redirected to, is not asked
 		 * again. When it was the proxy's answer the download still waited for, the error says so
 		 * ([ProxyNoAnswerException]).
 		 */
-		private fun downloadWithin(limit: Duration, urlString: String, request: HttpGet, server: String): ByteArray {
+		private fun downloadInTime(limit: Duration, urlString: String, request: HttpGet, server: String): ByteArray {
 			val step = AtomicReference(DownloadStep(server))
-			val download = FutureTask { execute(urlString, request, step) }
-			thread(isDaemon = true, name = "aia-download") { download.run() }
 			try {
-				return download.get(limit.inWholeNanoseconds, TimeUnit.NANOSECONDS)
-			} catch (e: ExecutionException) {
-				throw e.cause ?: e
+				return downloadWithin(limit, "aia-download", { request.cancel() }) { execute(urlString, request, step) }
 			} catch (e: TimeoutException) {
 				val reached = step.get()
 				budget.unreachableServers.add(reached.server)
@@ -225,9 +214,6 @@ class AiaDataLoader(
 			} catch (e: InterruptedException) {
 				Thread.currentThread().interrupt()
 				throw DSSExternalResourceException("Unable to download '$urlString': the operation was cancelled", e)
-			} finally {
-				request.cancel()
-				download.cancel(true)
 			}
 		}
 

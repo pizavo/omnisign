@@ -226,6 +226,27 @@ doesn't, leave it out: the document holds forged certificates. A trusted certifi
 authority whatever it says of itself, so trust only certificates of CAs and timestamp servers you
 know, not those of single users.
 
+### Limits {/* #revocation-limits */}
+
+A document decides how many certificates it holds, and each may need revocation data. For one document,
+the server therefore
+
+- spends at most 5 minutes on requests for revocation data, sends at most 500 of them, and takes at most
+  128 MiB of answers, refusals and redirects included. A request that is still running when the time is
+  over is given up on, however slowly its answer comes in;
+- asks the same address for the same thing once. After a timestamp it asks again, since a signature
+  needs revocation data that is newer than its timestamp;
+- repeats a request that failed once at most;
+- asks a server nothing more that let two requests in a row run into the OCSP or CRL timeout. One slow
+  answer doesn't cost a document its revocation data, as the next may well arrive in time.
+
+That is enough for a contract with dozens of signatures, each with a timestamp, and yearly archive
+timestamps, on slow public servers. A document that needs more is still processed, without the rest of
+the data. The report of a validation says so at its top, and the result of a signature or a timestamp
+in its warnings, so nobody has to guess why a certificate couldn't be checked for revocation. The
+server logs which limit was reached. The desktop app and the CLI have limits as well, but wider ones:
+15 minutes, 2000 requests and 256 MiB.
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable
