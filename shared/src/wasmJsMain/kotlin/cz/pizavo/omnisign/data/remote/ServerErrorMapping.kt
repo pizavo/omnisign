@@ -40,7 +40,8 @@ suspend fun Throwable.serverErrorCode(): String? {
  * on, a [profileName] the server has no profile for, an upload larger than the server accepts (as a
  * file, `FILE_TOO_LARGE`, or as a whole request, `PAYLOAD_TOO_LARGE`, which a browser's upload meets
  * first, as it declares its length), which names the [maxFileSize] the server accepts when it is
- * known, and the server's rate limit — and for trusted certificates the server cannot read, which only
+ * known, a document whose compressed data unpacks to more than the server reads from one, and the
+ * server's rate limit — and for trusted certificates the server cannot read, which only
  * its administrator can put right. Returns `null` for every other code (operation-specific
  * refusals, unclassified server or DSS failures, transport errors), signalling the caller to map it
  * itself or to use its own generic remote-failure message; either way the server's free-form text is
@@ -61,6 +62,7 @@ fun serverErrorText(code: String?, profileName: String? = null, maxFileSize: Lon
         in UPLOAD_TOO_LARGE_CODES -> maxFileSize
             ?.let { LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, byteSizeText(it)) }
             ?: LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
+        "OVERSIZED_DOCUMENT" -> LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE)
         "RATE_LIMIT_EXCEEDED" -> LocalizableText.of(MessageKey.SERVER_RATE_LIMIT_EXCEEDED)
         "TRUST_STORE_FAILED" -> LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
         "PROFILE_NOT_FOUND" -> profileName?.let { LocalizableText.of(MessageKey.CONFIG_PROFILE_NOT_FOUND, it) }

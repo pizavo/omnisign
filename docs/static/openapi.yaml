@@ -305,8 +305,9 @@ paths:
             Invalid resolved configuration (including a requested hashAlgorithm that is disabled),
             an encrypted document, a document that does not accept further signatures because it
             was certified with no changes allowed or an earlier signature locked it
-            (`LOCKED_DOCUMENT`), a level above `PADES_BASELINE_B`, which carries a timestamp, while
-            TIMESTAMP is disabled, the hash
+            (`LOCKED_DOCUMENT`), a document whose compressed data unpacks to more than the server
+            reads from one document (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
+            carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
             and size past theirs under such a level (`EXPIRED_KEY`), or the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended.
@@ -441,7 +442,18 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          $ref: '#/components/responses/InvalidConfiguration'
+          description: >
+            Invalid resolved configuration, or a document whose compressed data unpacks to more than
+            the server reads from one document (`OVERSIZED_DOCUMENT`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+              examples:
+                invalidConfiguration:
+                  value: { error: INVALID_CONFIGURATION, message: "..." }
+                oversized:
+                  value: { error: OVERSIZED_DOCUMENT, message: "The document holds compressed data that would take up too much memory once unpacked, so it was not processed" }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -540,7 +552,9 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: Invalid resolved configuration, or an encrypted document.
+          description: >
+            Invalid resolved configuration, an encrypted document, or a document whose compressed data
+            unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`).
           content:
             application/json:
               schema:
@@ -636,9 +650,10 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), or the requested profile's
-            configuration does not resolve (`INVALID_CONFIGURATION`). An encrypted PDF that opens
-            without a password is inspected.
+            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), the requested profile's
+            configuration does not resolve (`INVALID_CONFIGURATION`), or the compressed data in the
+            document unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`).
+            An encrypted PDF that opens without a password is inspected.
           content:
             application/json:
               schema:

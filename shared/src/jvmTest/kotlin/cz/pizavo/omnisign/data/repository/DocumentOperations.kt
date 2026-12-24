@@ -16,8 +16,11 @@ import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.value.sensitive
@@ -87,11 +90,12 @@ class DocumentOperations(
 	private val validation =
 		DssValidationRepository(factory, trustStore, DssWarningSanitizer(), DocumentInputErrorDetector())
 
-	/** Sign [document] at [level] as [signer]. */
+	/** Sign [document] at [level] as [signer], with a signature that shows as [look] says, if it does. */
 	suspend fun sign(
 		signer: LoopbackPki.Member,
 		document: ByteArray = LoopbackPki.unsignedPdf(),
 		level: SignatureLevel = SignatureLevel.PADES_BASELINE_LT,
+		look: VisibleSignatureParameters? = null,
 	): OperationResult<SigningResult> = signing.signDocument(
 		SigningParameters(
 			inputBytes = document,
@@ -99,6 +103,7 @@ class DocumentOperations(
 			keystoreFile = File(directory, "${signer.name}.p12").apply { writeBytes(signer.p12()) }.path,
 			keystorePassword = LoopbackPki.PASSWORD.sensitive(),
 			signatureLevel = level,
+			visibleSignature = look,
 			resolvedConfig = config,
 		)
 	)
@@ -112,6 +117,16 @@ class DocumentOperations(
 			resolvedConfig = config,
 		)
 	)
+
+	/** Read which timestamps [document] has and at which level it is, for the dialog that extends it. */
+	suspend fun inspect(document: ByteArray): OperationResult<DocumentTimestampInfo> =
+		archiving.getDocumentTimestampInfo(document, config)
+
+	/** Assess whether [document], written into [directory], is due for renewal. */
+	suspend fun assessRenewal(document: ByteArray): OperationResult<RenewalAssessment> =
+		archiving.needsArchivalRenewal(
+			File(directory, "renewed.pdf").apply { writeBytes(document) }.path, renewalBufferDays = 30, config,
+		)
 
 	/** Validate [document], for a report in English. */
 	suspend fun validate(document: ByteArray): OperationResult<ValidationReport> = validation.validateDocument(

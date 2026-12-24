@@ -235,6 +235,9 @@ internal object EnglishMessages {
 			"Remote validation failed"
 		MessageKey.VALIDATION_INVALID_DOCUMENT ->
 			"The file could not be read: it is not a valid PDF, it is damaged, or it needs a password to open"
+		MessageKey.DOCUMENT_UNPACKS_TOO_LARGE ->
+			"The document holds compressed data that would take up too much memory once unpacked, " +
+				"so it was not processed"
 		MessageKey.VALIDATION_POLICY_FILE_NOT_SET ->
 			"A custom validation policy is selected, but no policy file is set"
 		MessageKey.VALIDATION_POLICY_FILE_UNREADABLE ->

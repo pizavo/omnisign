@@ -73,6 +73,10 @@ class ServerErrorMappingTest : FunSpec({
 			LocalizableText.of(MessageKey.SERVER_CERTIFICATE_NOT_ALLOWED)
 	}
 
+	test("serverErrorText keys a document that unpacks to more than the server reads from one") {
+		serverErrorText("OVERSIZED_DOCUMENT") shouldBe LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE)
+	}
+
 	test("serverErrorText keys an upload larger than the server accepts, as a file or as a whole request") {
 		serverErrorText("FILE_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)
 		serverErrorText("PAYLOAD_TOO_LARGE") shouldBe LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE)

@@ -92,6 +92,9 @@ private val logger = KotlinLogging.logger {}
  * A [CancellationException] is passed on rather than returned as an [ArchivingError]: cancelling
  * the coroutine an operation runs in, as stopping a renewal run or a request does, is no failure
  * of the document. A JVM [Error] is returned as an [ArchivingError] (see [loggedDetailsOf]).
+ *
+ * A document whose streams unpack to too much data gives an [ArchivingError.OversizedDocument] from every
+ * operation (see [withinUnpackingLimits]).
  */
 class DssArchivingRepository(
 	private val configRepository: ConfigRepository,
@@ -117,15 +120,20 @@ class DssArchivingRepository(
 	private val algorithmDatesByPolicy =
 		ConcurrentHashMap<Pair<AlgorithmConstraintsConfig, String?>, RenewalAlgorithmDates>()
 
+	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> =
+		withinUnpackingLimits(parameters.inputBytes.size.toLong(), ArchivingError.unpacksTooLarge()) {
+			extend(parameters)
+		}
+
 	/**
-	 * Extend the document in [parameters] to the level they ask for (see [ArchivingRepository.extendDocument]).
+	 * Do what [extendDocument] does, except for the limits on what the document unpacks to.
 	 *
 	 * The trust anchors are read before the document is parsed or the timestamp server is asked for
 	 * anything. An extension without the certificates the user trusts would leave out the revocation data
 	 * of every chain they anchor, and would call that expected.
 	 */
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
-	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
+	private suspend fun extend(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
 		var tsaUrl: String? = null
 		var tsaHashAlgorithm: HashAlgorithm? = null
 		return try {
@@ -268,8 +276,20 @@ class DssArchivingRepository(
 	 * judged without the anchors that are missing, and that verdict is not cached, so it cannot outlive
 	 * the problem.
 	 */
-	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun needsArchivalRenewal(
+		filePath: String,
+		renewalBufferDays: Int,
+		resolvedConfig: ResolvedConfig?,
+	): OperationResult<RenewalAssessment> =
+		withinUnpackingLimits(File(filePath).length(), ArchivingError.unpacksTooLarge()) {
+			assessRenewal(filePath, renewalBufferDays, resolvedConfig)
+		}
+
+	/**
+	 * Do what [needsArchivalRenewal] describes, except for the limits on what the document unpacks to.
+	 */
+	@Suppress("TooGenericExceptionCaught", "ReturnCount")
+	private suspend fun assessRenewal(
 		filePath: String,
 		renewalBufferDays: Int,
 		resolvedConfig: ResolvedConfig?,
@@ -902,8 +922,19 @@ class DssArchivingRepository(
 	 * material" when nothing could be established is no, and it errs toward offering the user more
 	 * protection rather than less.
 	 */
-	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun getDocumentTimestampInfo(
+		inputBytes: ByteArray,
+		resolvedConfig: ResolvedConfig?,
+	): OperationResult<DocumentTimestampInfo> =
+		withinUnpackingLimits(inputBytes.size.toLong(), ArchivingError.unpacksTooLarge()) {
+			inspect(inputBytes, resolvedConfig)
+		}
+
+	/**
+	 * Do what [getDocumentTimestampInfo] describes, except for the limits on what the document unpacks to.
+	 */
+	@Suppress("TooGenericExceptionCaught", "ReturnCount")
+	private suspend fun inspect(
 		inputBytes: ByteArray,
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> {

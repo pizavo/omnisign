@@ -395,6 +395,18 @@ had. `RefusedAnswerExtensionTest` checks that.
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size
 in memory.
 
+That limit covers the file only. Whatever PDFBox unpacks from it stays in the heap: the streams of
+the `/DSS` dictionary DSS asks for, and the object and cross-reference streams PDFBox reads itself
+while it opens the file. Every operation of the three repositories therefore runs in
+`withinUnpackingLimits`, which holds one stream and all of them together to `UnpackingLimits`.
+PDFBox has no hook for that, so `LimitedFilter` puts itself in front of each entry of
+`FilterFactory`'s private table, by reflection, and reports to the `UnpackingBudget` of the coroutine
+it runs in. Without one, PDFBox works as ever. DSS goes on without a stream it cannot read, so the
+operation asks `UnpackingBudget.exceeded` at its end and gives the `OversizedDocument` error of its
+kind, whatever DSS returned. No picture is unpacked within a budget: DSS asks for one only to see
+whether it is empty, when it was changed after signing, and gets a single byte. Any other stream packed
+as a picture (`DCTDecode`, `CCITTFaxDecode`, `JPXDecode`, `JBIG2Decode`) is refused.
+
 The factory also turns off DSS's visual comparison. That is the only check that tells of a changed look
 of a form field or an annotation, but DSS draws both states of every page for it, and PDFBox reserves
 whatever memory a page asks for, which a few kilobytes can bring to gigabytes. Nothing except a

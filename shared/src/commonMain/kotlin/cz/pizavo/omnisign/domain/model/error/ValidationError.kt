@@ -28,6 +28,16 @@ sealed interface ValidationError : OperationError, LocalizableError {
 	) : ValidationError
 
 	/**
+	 * The compressed data in the document unpacks to more than is read from one document, so it was
+	 * not validated.
+	 */
+	data class OversizedDocument(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ValidationError
+
+	/**
 	 * The validation policy could not be loaded or is invalid.
 	 */
 	data class InvalidPolicy(
@@ -65,6 +75,10 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		/** The document is not a PDF, is damaged, or needs a password to open, for the reason in [details]. */
 		fun invalidDocument(details: String? = null, cause: Throwable? = null): InvalidDocument =
 			InvalidDocument(LocalizableText.of(MessageKey.VALIDATION_INVALID_DOCUMENT), details, cause)
+
+		/** The compressed data in the document unpacks to more than is read from one document. */
+		fun unpacksTooLarge(): OversizedDocument =
+			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
 		/** The custom validation policy (`CUSTOM_FILE`) is selected, but no policy file is set. */
 		fun policyFileNotSet(): InvalidPolicy =

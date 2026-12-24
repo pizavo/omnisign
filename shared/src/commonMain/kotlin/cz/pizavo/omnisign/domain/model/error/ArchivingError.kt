@@ -91,6 +91,16 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : ArchivingError
 
+	/**
+	 * The compressed data in the document unpacks to more than is read from one document, so it was
+	 * neither extended nor inspected.
+	 */
+	data class OversizedDocument(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
 	companion object {
 
 		/** Extension target level is not higher than the document's current level. */
@@ -104,6 +114,10 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		/** The input PDF is encrypted or password-protected. */
 		fun pdfEncrypted(details: String? = null, cause: Throwable? = null): EncryptedDocument =
 			EncryptedDocument(LocalizableText.of(MessageKey.ARCHIVING_PDF_ENCRYPTED), details, cause)
+
+		/** The compressed data in the document unpacks to more than is read from one document. */
+		fun unpacksTooLarge(): OversizedDocument =
+			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedPdf(details: String? = null, cause: Throwable? = null): MalformedDocument =

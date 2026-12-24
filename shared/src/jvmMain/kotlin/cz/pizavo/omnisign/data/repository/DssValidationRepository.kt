@@ -196,15 +196,18 @@ class DssValidationRepository(
 	 * the document is read, instead of a report made under the default policy.
 	 *
 	 * A document that is not a PDF, or is one that cannot be read, gives a
-	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]).
+	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]), and one whose streams unpack
+	 * to too much data a [ValidationError.OversizedDocument] (see [withinUnpackingLimits]).
 	 *
 	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
 	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
-		try {
-			validate(parameters)
-		} catch (e: Error) {
-			ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+		withinUnpackingLimits(parameters.inputBytes.size.toLong(), ValidationError.unpacksTooLarge()) {
+			try {
+				validate(parameters)
+			} catch (e: Error) {
+				ValidationError.validationFailed(details = loggedDetailsOf(e), cause = e).left()
+			}
 		}
 
 	/**

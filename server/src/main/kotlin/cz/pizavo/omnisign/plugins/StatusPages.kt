@@ -218,8 +218,10 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is SigningError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is SigningError.LockedDocument -> HttpStatusCode.UnprocessableEntity to "LOCKED_DOCUMENT"
 		is SigningError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
+		is SigningError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
 
 		is ValidationError.InvalidDocument -> HttpStatusCode.BadRequest to "INVALID_DOCUMENT"
+		is ValidationError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
 		is ValidationError.InvalidPolicy -> HttpStatusCode.InternalServerError to "INVALID_POLICY"
 		is ValidationError.ValidationFailed -> HttpStatusCode.InternalServerError to "VALIDATION_FAILED"
 
@@ -229,6 +231,7 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is ArchivingError.RenewalStatusUndeterminable -> HttpStatusCode.UnprocessableEntity to "RENEWAL_STATUS_UNDETERMINABLE"
 		is ArchivingError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is ArchivingError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
+		is ArchivingError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
 
 		is ConfigurationError.LoadFailed -> HttpStatusCode.InternalServerError to "CONFIG_LOAD_FAILED"
 		is ConfigurationError.SaveFailed -> HttpStatusCode.InternalServerError to "CONFIG_SAVE_FAILED"

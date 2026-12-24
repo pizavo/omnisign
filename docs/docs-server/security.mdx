@@ -247,6 +247,20 @@ in its warnings, so nobody has to guess why a certificate couldn't be checked fo
 server logs which limit was reached. The desktop app and the CLI have limits as well, but wider ones:
 15 minutes, 2000 requests and 256 MiB.
 
+## Memory of a document {/* #document-memory */}
+
+Much of the data in a PDF is compressed, and a few kilobytes can unpack to hundreds of megabytes. The
+server therefore limits what it unpacks from one document to 1 MiB plus 16 times the size of the
+document. That holds for all pieces of data together, up to 256 MiB, and for a single one, such as a
+certificate revocation list, up to 128 MiB.
+
+What signatures need, certificates and revocation data above all, hardly compresses, so real documents
+stay far below. A document that goes over is answered with `422` and `OVERSIZED_DOCUMENT`, and nothing
+of it is judged, signed or timestamped.
+
+Pages and pictures don't count, because the server never unpacks or draws them. To tell whether a page
+is as it was when the document was signed, a validation compares the compressed data it is made of.
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable

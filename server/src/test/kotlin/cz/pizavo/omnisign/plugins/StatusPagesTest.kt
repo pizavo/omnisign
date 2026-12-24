@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.model.responses.ApiError
+import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
@@ -103,6 +104,21 @@ class StatusPagesTest : FunSpec({
 					"allowed, or an earlier signature locked it"
 			body.details shouldBe "Reason : DocMDP dictionary"
 		}
+	}
+
+	test("a document that unpacks to too much is refused with 422 OVERSIZED_DOCUMENT, whatever the operation") {
+		listOf(SigningError.unpacksTooLarge(), ValidationError.unpacksTooLarge(), ArchivingError.unpacksTooLarge())
+			.forEach { error ->
+				testApplication {
+					configureTestApp { throw OperationException(error) }
+					val response = client.get("/test")
+					response.status shouldBe HttpStatusCode.UnprocessableEntity
+					val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+					body.error shouldBe "OVERSIZED_DOCUMENT"
+					body.message shouldBe "The document holds compressed data that would take up too much memory " +
+							"once unpacked, so it was not processed"
+				}
+			}
 	}
 
 	test("OperationException with ValidationError.ValidationFailed returns 500") {

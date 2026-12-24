@@ -99,6 +99,16 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * The compressed data in the document unpacks to more than is read from one document, so it was
+	 * not signed.
+	 */
+	data class OversizedDocument(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The input PDF is encrypted or password-protected, so it cannot be signed without supplying its
 	 * password — which is out of scope for the signing flow.
 	 */
@@ -247,6 +257,10 @@ sealed interface SigningError : OperationError, LocalizableError {
 		/** The signing operation failed for an unclassified reason. */
 		fun signingFailed(details: String? = null, cause: Throwable? = null): SigningFailed =
 			SigningFailed(LocalizableText.of(MessageKey.SIGNING_SIGNING_FAILED), details, cause)
+
+		/** The compressed data in the document unpacks to more than is read from one document. */
+		fun unpacksTooLarge(): OversizedDocument =
+			OversizedDocument(LocalizableText.of(MessageKey.DOCUMENT_UNPACKS_TOO_LARGE))
 
 		/** The input is not a valid PDF or could not be parsed. */
 		fun malformedDocument(details: String? = null, cause: Throwable? = null): MalformedDocument =

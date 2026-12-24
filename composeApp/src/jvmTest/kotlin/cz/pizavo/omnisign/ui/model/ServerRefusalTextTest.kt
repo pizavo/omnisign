@@ -38,6 +38,7 @@ class ServerRefusalTextTest : FunSpec({
 		MessageKey.SERVER_INVALID_POLICY,
 		MessageKey.SERVER_TRUST_STORE_FAILED,
 		MessageKey.VALIDATION_INVALID_DOCUMENT,
+		MessageKey.DOCUMENT_UNPACKS_TOO_LARGE,
 	).map { LocalizableText.of(it) } + LocalizableText.of(MessageKey.SERVER_FILE_TOO_LARGE_AT_MOST, "50 MB")
 
 	/**
