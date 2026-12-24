@@ -159,7 +159,7 @@ fun Route.timestampRoutes() {
 					val meta = TimestampResultMeta(
 						newLevel = result.newSignatureLevel,
 						annotatedWarnings = result.annotatedWarnings.withTrustedListFileNames(resolvedConfig),
-						revocationDataMissing = result.revocationDataMissing,
+						revocationDataMissing = result.revocationDataMissing || result.fallsShortOf(targetLevel),
 						revocationNotRefreshed = result.revocationNotRefreshed,
 						achievedLevelUnknown = result.achievedLevel == null,
 					)

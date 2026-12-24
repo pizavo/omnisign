@@ -140,8 +140,8 @@ class RemoteSigningRepository(
      * which names the server's upload limit for a document larger than it accepts when [capabilities]
      * can be read; the error a local signature reports for an encrypted, locked or malformed document;
      * a keyed error of the matching type when the server could not obtain a timestamp, refused an expired
-     * hash algorithm or a revoked certificate, could not access its certificates, or cannot sign with the
-     * chosen certificate and algorithms; otherwise the generic remote-signing message.
+     * hash algorithm, an expired key or a revoked certificate, could not access its certificates, or cannot
+     * sign with the chosen certificate and algorithms; otherwise the generic remote-signing message.
      * The server's raw text is never propagated (no `details`), so no JSON or DSS reason reaches the user.
      */
     private suspend fun signingError(exception: Throwable, profileName: String?): SigningError {
@@ -154,6 +154,7 @@ class RemoteSigningRepository(
                 "MALFORMED_DOCUMENT" -> SigningError.malformedDocument(cause = exception)
                 "TIMESTAMP_ERROR" -> SigningError.remoteTimestampFailed(cause = exception)
                 "EXPIRED_ALGORITHM" -> SigningError.remoteAlgorithmExpired(cause = exception)
+                "EXPIRED_KEY" -> SigningError.remoteKeyExpired(cause = exception)
                 "CERTIFICATE_REVOKED" -> SigningError.remoteCertificateRevoked(cause = exception)
                 "TOKEN_ACCESS_ERROR" -> SigningError.remoteTokenAccessFailed(cause = exception)
                 "INVALID_PARAMETERS" -> SigningError.remoteParametersInvalid(cause = exception)

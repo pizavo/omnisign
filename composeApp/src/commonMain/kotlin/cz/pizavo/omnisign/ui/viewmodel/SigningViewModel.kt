@@ -477,12 +477,12 @@ class SigningViewModel(
 	 * Run the signing operation, producing the signed bytes **in memory**.
 	 *
 	 * Transitions from [SigningDialogState.Ready] through [SigningDialogState.Signing] to either
-	 * [SigningDialogState.RevocationWarning] (effective level ≥ B-LT with revocation warnings) or
-	 * [SigningDialogState.AwaitingSave], or to [SigningDialogState.Error] on failure. **No file is
-	 * written here** — the produced bytes are held in [pendingSignature] and persisted only once the
-	 * user picks a destination, after which [completeSave] finishes the flow. This ordering makes the
-	 * save dialog the last step, so a revocation warning is answered *before* it opens and aborting
-	 * leaves nothing on disk.
+	 * [SigningDialogState.RevocationWarning] (a signature that falls short of the effective level, or an
+	 * effective level ≥ B-LT with revocation warnings) or [SigningDialogState.AwaitingSave], or to
+	 * [SigningDialogState.Error] on failure. **No file is written here** — the produced bytes are held
+	 * in [pendingSignature] and persisted only once the user picks a destination, after which
+	 * [completeSave] finishes the flow. This ordering makes the save dialog the last step, so a
+	 * revocation warning is answered *before* it opens and aborting leaves nothing on disk.
 	 *
 	 * A certificate imported by [loadPkcs12File] signs from its file, given as
 	 * [SigningParameters.keystoreFile], which asks for the file's password again; any other is
@@ -534,14 +534,17 @@ class SigningViewModel(
 							pageCount = document.pageCount,
 						)
 
-						val levelRequiresRevocation =
-							ready.effectiveSignatureLevel >= SignatureLevel.PADES_BASELINE_LT
+						val requestedLevel = ready.effectiveSignatureLevel
+						val missedLevel = requestedLevel.takeIf(result::fallsShortOf)
+						val lacksRevocationData =
+							result.hasRevocationWarnings && requestedLevel >= SignatureLevel.PADES_BASELINE_LT
 
-						_state.value = if (result.hasRevocationWarnings && levelRequiresRevocation) {
+						_state.value = if (missedLevel != null || lacksRevocationData) {
 							SigningDialogState.RevocationWarning(
 								warnings = result.annotatedWarnings,
 								signatureId = result.signatureId,
 								signatureLevel = result.signatureLevel,
+								missedLevel = missedLevel,
 							)
 						} else {
 							SigningDialogState.AwaitingSave(

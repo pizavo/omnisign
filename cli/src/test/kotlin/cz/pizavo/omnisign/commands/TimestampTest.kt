@@ -16,9 +16,12 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ArchivingRepository
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
@@ -31,6 +34,7 @@ import io.kotest.koin.KoinLifecycleMode
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldBeEmpty
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
@@ -41,6 +45,8 @@ import io.mockk.slot
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -179,6 +185,19 @@ class TimestampTest : FunSpec({
 		result.stderr shouldContain "Details: Connection refused"
 	}
 
+	test("an unreadable trust store ends timestamp with status 1, its file and what to do, and writes nothing") {
+		val input = tmpFile("store-input.pdf")
+		val output = tmpFile("store-output.pdf").apply { delete() }
+		val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+		coEvery { archivingRepository.extendDocument(any()) } returns unreadable.left()
+
+		val result = Omnisign().test(listOf("timestamp", "-f", input.absolutePath, "-o", output.absolutePath))
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Extension Error: ${unreadable.message}"
+		output.exists() shouldBe false
+	}
+
 	test("timestamp with --json outputs JSON on success") {
 		val input = tmpFile("input3.pdf")
 		val output = tmpFile("output3.pdf")
@@ -255,6 +274,101 @@ class TimestampTest : FunSpec({
 			}
 		}
 		result.statusCode shouldBe 1
+	}
+
+	test("an extension without the revocation data its level needs is not written, and the command says why") {
+		val notFound = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "1 certificate")
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = "extended".encodeToByteArray(), outputName = "short.pdf",
+			newSignatureLevel = "PADES_BASELINE_T",
+			annotatedWarnings = listOf(AnnotatedWarning(notFound)),
+			revocationDataMissing = true,
+		).right()
+		val output = File(tmpDir, "short.pdf")
+		val arguments = listOf(
+			"timestamp", "-f", tmpFile("short-input.pdf").absolutePath, "-o", output.absolutePath,
+			"-l", "PADES_BASELINE_LT",
+		)
+
+		val text = Omnisign().test(arguments)
+		val json = Omnisign().test(listOf("--json") + arguments)
+
+		text.statusCode shouldBe 1
+		text.stderr.trimEnd() shouldBe listOf(
+			"❌ Extension incomplete: Failed to obtain revocation information",
+			"  • ${notFound.english()}",
+			"Nothing was written; the document is not complete for the requested level.",
+		).joinToString("\n")
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("newLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", "Failed to obtain revocation information")
+				put("details", notFound.english())
+				put("cause", JsonNull)
+			}
+		}
+		output.exists() shouldBe false
+	}
+
+	test("an extension below its level is not written, whatever kept it there, and the command names both levels") {
+		val shortfall = LocalizableText.of(
+			MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LTA",
+		)
+		val other = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "1 certificate")
+		listOf(false, true).forEach { revocationDataMissing ->
+			coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+				outputBytes = "extended".encodeToByteArray(), outputName = "below.pdf",
+				newSignatureLevel = "PADES_BASELINE_T",
+				annotatedWarnings = listOf(AnnotatedWarning(shortfall), AnnotatedWarning(other)),
+				revocationDataMissing = revocationDataMissing,
+				achievedLevel = SignatureLevel.PADES_BASELINE_T,
+			).right()
+			val output = File(tmpDir, "below.pdf")
+			val arguments = listOf(
+				"timestamp", "-f", tmpFile("below-input.pdf").absolutePath, "-o", output.absolutePath,
+				"-l", "PADES_BASELINE_LTA",
+			)
+
+			val text = Omnisign().test(arguments)
+			val json = Omnisign().test(listOf("--json") + arguments)
+
+			text.statusCode shouldBe 1
+			text.stderr.trimEnd() shouldBe listOf(
+				"❌ Extension incomplete: ${shortfall.english()}",
+				"  • ${other.english()}",
+				"Nothing was written; the document is not complete for the requested level.",
+			).joinToString("\n")
+			text.stdout.shouldBeEmpty()
+			json.statusCode shouldBe 1
+			val error = Json.parseToJsonElement(json.stdout).jsonObject.getValue("error").jsonObject
+			error.getValue("message").jsonPrimitive.content shouldBe shortfall.english()
+			error.getValue("details").jsonPrimitive.content shouldBe other.english()
+			output.exists() shouldBe false
+		}
+	}
+
+	test("a document whose signatures have no baseline level is written when the extension reports no shortfall") {
+		coEvery { archivingRepository.extendDocument(any()) } returns ArchivingResult(
+			outputBytes = "extended".encodeToByteArray(), outputName = "pkcs7.pdf",
+			newSignatureLevel = "PADES_BASELINE_LT",
+			achievedLevel = null,
+		).right()
+		val output = File(tmpDir, "pkcs7.pdf")
+
+		val result = Omnisign().test(
+			listOf(
+				"timestamp", "-f", tmpFile("pkcs7-input.pdf").absolutePath, "-o", output.absolutePath,
+				"-l", "PADES_BASELINE_LT",
+			),
+		)
+
+		result.statusCode shouldBe 0
+		output.readText() shouldBe "extended"
 	}
 
 	test("timestamp reads the timestamp password from OMNISIGN_TIMESTAMP_PASSWORD") {

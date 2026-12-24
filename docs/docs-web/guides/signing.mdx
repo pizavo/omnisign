@@ -104,14 +104,25 @@ While the server checks revocation, as it does by default, it refuses to sign wi
 that has been revoked or suspended, and the dialog reports that signing failed. The server's log
 names the certificate.
 
-### Revocation warning
+When the server cannot read all of its trusted certificates, it neither signs nor timestamps, as it
+could then miss that a certificate is revoked, and the dialog says so. Only the server's
+administrator can correct that.
 
-If you asked for B-LT or B-LTA and the server could not obtain full revocation data (CRL/OCSP), an
-intermediate screen lists the affected certificates before anything is saved. You can:
+### Signature below the level asked for
 
-- **Abort** — discard the result; nothing is written.
-- **Continue anyway** — keep the signature despite the missing revocation data. The effective level
-  may end up lower than requested.
+The server reads the level of the new signature back from the document. If it is below the level you
+asked for, or cannot be read back, a **Signature below the level asked for** screen names the
+**level reached** and the **level asked for** and says why, before anything is saved. You can:
+
+- **Abort** — discard the result and return to the form; nothing is written.
+- **Continue anyway** — keep the document as it is and save it.
+
+B-LT and B-LTA need the revocation data (CRL/OCSP) of the signing certificate, of the timestamp
+server's certificate and of the CA certificates above them. When the server cannot obtain it, the
+signature stays at B-T. Try again later if a CRL or OCSP responder could not be reached; you can also
+keep the B-T document and [extend it](timestamping.mdx) afterwards. If the screen says that a chain ends
+at no trusted certificate, or it comes up every time, only the server's administrator can help, by
+trusting the CA that issued the certificate or by turning revocation checking on.
 
 ## 6. Save the signed document
 

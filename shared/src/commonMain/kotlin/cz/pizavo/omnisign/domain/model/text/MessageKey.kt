@@ -148,6 +148,9 @@ enum class MessageKey {
 	/** Web target: the server refused to sign with a hash algorithm that has expired. */
 	SERVER_ALGORITHM_EXPIRED,
 
+	/** Web target: the server refused to sign with a certificate whose key is of an expired type and size. */
+	SERVER_KEY_EXPIRED,
+
 	/** Web target: the server refused to sign, as a certificate in the signing chain is revoked or suspended. */
 	SERVER_CERTIFICATE_REVOKED,
 
@@ -219,6 +222,12 @@ enum class MessageKey {
 	 * algorithm, expiration date).
 	 */
 	SIGNING_ALGORITHM_EXPIRED,
+
+	/**
+	 * The ETSI TS 119 312 expiration date of the signing key's type and size has passed (args: type of the
+	 * key, its size in bits, expiration date).
+	 */
+	SIGNING_KEY_EXPIRED,
 
 	/**
 	 * The ETSI TS 119 312 expiration date of the timestamp server's hash algorithm has passed (args:
@@ -306,6 +315,18 @@ enum class MessageKey {
 
 	/** The trust store's index cannot be read, so the store is left as it is (arg: index file path). */
 	TRUSTSTORE_INDEX_UNREADABLE,
+
+	/**
+	 * The stored copies of certificates in the trust store cannot be read, so the operation that needs them
+	 * stops (arg: their subjects, separated by semicolons).
+	 */
+	TRUSTSTORE_CERTIFICATES_UNREADABLE,
+
+	/** The unusable stored copy of a certificate that is added again could not be replaced (arg: file path). */
+	TRUSTSTORE_COPY_NOT_REPLACED,
+
+	/** Another process is changing the trust store, so a change to it was not made. */
+	TRUSTSTORE_BUSY,
 
 	/** Loading the on-disk configuration failed for an unclassified reason. */
 	CONFIG_LOAD_FAILED,
@@ -686,6 +707,28 @@ enum class MessageKey {
 	/** Sanitized warning: the timestamp server reported a failure (PKIFailureInfo). */
 	WARNING_TSP_FAILURE,
 
+	/**
+	 * Signing: the signature is below the level asked for, because revocation data is missing from the
+	 * document (args: level reached, level asked for).
+	 */
+	WARNING_LEVEL_REVOCATION_DATA_MISSING,
+
+	/**
+	 * Signing: the signature is below the level asked for, because no revocation data was embedded for
+	 * certificates whose chain ends at no trusted one (args: affected-count phrase, level reached, level
+	 * asked for).
+	 */
+	WARNING_LEVEL_CHAIN_UNTRUSTED,
+
+	/**
+	 * Signing: the signature is below the level asked for, because the document lacks a timestamp (args:
+	 * level reached, level asked for).
+	 */
+	WARNING_LEVEL_TIMESTAMP_MISSING,
+
+	/** Signing: the level the signature reached could not be read back from the document (arg: level asked for). */
+	WARNING_LEVEL_UNCONFIRMED,
+
 	/** Trusted-list loading: one or more trusted lists could not be refreshed (arg: count phrase; arg: failed hosts). */
 	WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE,
 
@@ -707,6 +750,15 @@ enum class MessageKey {
 	/** Validation: a timestamp's trust anchor is trusted as a CA only, not for timestamping. */
 	VALIDATION_TIMESTAMP_POLICY_UNTRUSTED,
 
+	/** Validation: a signature's verdict was reached without a timestamp the trust policy rejects. No arguments. */
+	VALIDATION_REJECTED_TIMESTAMP_NO_PROOF,
+
+	/**
+	 * Validation: a signature or timestamp rests on a trusted certificate that is no certificate authority and
+	 * did not sign it itself. No arguments.
+	 */
+	VALIDATION_ISSUED_BY_NON_AUTHORITY,
+
 	/** Validation: the signature's hash algorithm is disabled in the active configuration (arg: algorithm). */
 	VALIDATION_HASH_DISABLED,
 
@@ -718,6 +770,9 @@ enum class MessageKey {
 
 	/** Report notice that the trust store could not be read, so its certificates were not used. No arguments. */
 	VALIDATION_TRUST_STORE_UNREADABLE,
+
+	/** Report notice that a certificate of the trust store could not be read, so it was not used (arg: its subject). */
+	VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE,
 
 	/** Text report: its title. */
 	REPORT_TITLE,

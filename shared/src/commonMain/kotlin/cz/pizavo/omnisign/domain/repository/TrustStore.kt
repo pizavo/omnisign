@@ -1,11 +1,14 @@
 package cz.pizavo.omnisign.domain.repository
 
+import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.trust.ReadableTrust
 import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.trust.TrustedCertificate
@@ -110,14 +113,33 @@ interface TrustStore {
 	 * Every referenced certificate is returned at full trust; the per-reference
 	 * [type][ResolvedTrustAnchor.type] travels on each [ResolvedTrustAnchor] for post-validation
 	 * policy enforcement rather than filtering the trust input. When a certificate is referenced by
-	 * both the global scope and [scope] with different types, the [scope] type takes precedence. A
-	 * certificate whose stored copy is missing, damaged or cannot be read now is left out, so that the
-	 * others are still used.
+	 * both the global scope and [scope] with different types, the [scope] type takes precedence.
+	 *
+	 * The set is whole or it is an error: a certificate whose stored copy is missing, damaged or cannot
+	 * be read now fails it with [TrustStoreError.certificatesUnreadable]. DSS checks no revocation for a
+	 * chain without a trusted anchor, so whoever signs or extends with a set that lacks one could miss
+	 * that a certificate is revoked. [resolveReadable] is for a caller that goes on without them and
+	 * says so.
 	 *
 	 * @param scope Scope to resolve.
 	 * @return The resolved anchors, or an error.
 	 */
-	suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>>
+	suspend fun resolve(scope: TrustScope): OperationResult<List<ResolvedTrustAnchor>> =
+		resolveReadable(scope).flatMap { trust ->
+			if (trust.unreadable.isEmpty()) trust.anchors.right()
+			else TrustStoreError.certificatesUnreadable(trust.unreadable).left()
+		}
+
+	/**
+	 * Resolve the trust set for [scope] as [resolve] does, but give the certificates that can be read
+	 * beside the names of those that cannot, instead of an error, so that a report can be made with the
+	 * others and name the ones it lacks.
+	 *
+	 * @param scope Scope to resolve.
+	 * @return What could be read of the set and what could not, or an error when the store as a whole
+	 *   cannot be read.
+	 */
+	suspend fun resolveReadable(scope: TrustScope): OperationResult<ReadableTrust>
 
 	/**
 	 * Reference an already-stored certificate (by [fingerprint]) from [scope] with [type], without
@@ -125,8 +147,7 @@ interface TrustStore {
 	 *
 	 * Used by the server boot-time reconcile to restore a scope membership when a declared source
 	 * file is gone but the content-addressed copy is still in the store. A stored copy that cannot be
-	 * read now is still in the store, so it is referenced, and [resolve] leaves it out until it can
-	 * be read.
+	 * read now is still in the store, so it is referenced, and [resolve] fails until it can be read.
 	 *
 	 * @return Unit on success, or
 	 *   [cz.pizavo.omnisign.domain.model.error.TrustStoreError.NotFound] when no intact copy of the

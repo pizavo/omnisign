@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import eu.europa.esig.dss.detailedreport.jaxb.XmlXCV
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
+import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.enumerations.CertificateSourceType
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.x509.CertificateSource
@@ -30,8 +31,23 @@ internal fun isDowngradedByPolicy(
 ): Boolean = anchorType != null && anchorType != requiredRole && anchorType != TrustedCertificateType.ANY
 
 /**
- * The per-reference type of the store-managed trust anchor DSS validated [chain] against: the last
- * trusted certificate that [xcv], DSS's X.509 certificate validation of the component, checked.
+ * The per-reference type of each of the [trusted] certificates, by its DSS identifier, and by the entity key
+ * of its public key and name. DSS trusts every certificate that shares these two with a trusted one, such
+ * as a renewed or a cross-signed certificate of the same authority, so one the store does not hold takes
+ * the type of the one it does hold. When it holds several of different types, that one is trusted for all.
+ */
+internal fun anchorTypesOf(
+	trusted: List<Pair<CertificateToken, TrustedCertificateType>>,
+): Map<String, TrustedCertificateType> {
+	val byEntity = trusted.groupBy({ (certificate, _) -> certificate.entityKey.asXmlId() }, { (_, type) -> type })
+		.mapValues { (_, types) -> types.distinct().singleOrNull() ?: TrustedCertificateType.ANY }
+	return byEntity + trusted.associate { (certificate, type) -> certificate.dssIdAsString to type }
+}
+
+/**
+ * The per-reference type of the store-managed trust anchor DSS validated the chain of
+ * [signingCertificate] against: the last trusted certificate that [xcv], DSS's X.509 certificate
+ * validation of the component, checked.
  *
  * DSS checks the certificates of a chain in turn, signing certificate first, and stops at the first
  * trusted one it can take for an anchor: one it still trusts at the validation time, unless the
@@ -50,25 +66,56 @@ internal fun isDowngradedByPolicy(
  * list trusts the anchor at the validation time too, since trust a trusted list gives is never
  * downgraded.
  *
- * @param chain The component's certificate chain as DSS reports it, signing certificate first.
+ * @param signingCertificate The certificate that signed the component, whose own chain is the one DSS
+ *   checks, or `null` when DSS found none.
  * @param xcv DSS's X.509 certificate validation of the component, from its basic building blocks in
  *   the detailed report, or `null` when DSS ran none.
- * @param anchorTypes DSS certificate id → per-reference trust type of each store-managed anchor.
+ * @param anchorTypes The per-reference trust type of each store-managed anchor, as [anchorTypesOf] finds it.
  * @param trustedByList Whether a trusted list trusts a certificate at the validation time, as
  *   [isTrustedByListAt] decides it.
  * @return The anchor's type, or `null` when the store does not decide the component's trust.
  */
 internal fun managedAnchorType(
-	chain: List<CertificateWrapper>,
+	signingCertificate: CertificateWrapper?,
 	xcv: XmlXCV?,
 	anchorTypes: Map<String, TrustedCertificateType>,
 	trustedByList: (CertificateWrapper) -> Boolean,
 ): TrustedCertificateType? {
 	val anchorId = xcv?.subXCV?.lastOrNull { it.isTrustAnchor == true }?.id ?: return null
+	val chain = signingCertificate?.let { listOf(it) + it.certificateChain }.orEmpty()
 	val anchor = chain.firstOrNull { it.id == anchorId } ?: return null
-	val type = anchorTypes[anchor.id] ?: return null
-	return type.takeUnless { trustedByList(anchor) }
+	return storedTypeOf(anchor, anchorTypes, trustedByList)
 }
+
+/**
+ * The identifiers of the timestamps in this data whose authority the trust store does not trust for
+ * timestamping, before DSS has judged them. The result that [managedAnchorType] reads the anchor from does
+ * not exist yet then, so the anchor is the first trusted certificate of the chain.
+ *
+ * @param anchorTypes The per-reference trust type of each store-managed anchor, as [anchorTypesOf] finds it.
+ * @param trustedByList Whether a trusted list trusts a certificate at the validation time.
+ */
+internal fun DiagnosticData.timestampsDowngradedByPolicy(
+	anchorTypes: Map<String, TrustedCertificateType>,
+	trustedByList: (CertificateWrapper) -> Boolean,
+): Set<String> = timestampList
+	.filter { timestamp ->
+		val chain = timestamp.signingCertificate?.let { listOf(it) + it.certificateChain }.orEmpty()
+		val type = chain.firstOrNull { it.isTrusted }?.let { storedTypeOf(it, anchorTypes, trustedByList) }
+		isDowngradedByPolicy(type, TrustedCertificateType.TSA)
+	}
+	.map { it.id }.toSet()
+
+/**
+ * The type of the [anchor] in [anchorTypes], or `null` when the trust store does not decide its trust: when
+ * it does not manage the anchor, or a trusted list trusts it as well.
+ */
+private fun storedTypeOf(
+	anchor: CertificateWrapper,
+	anchorTypes: Map<String, TrustedCertificateType>,
+	trustedByList: (CertificateWrapper) -> Boolean,
+): TrustedCertificateType? =
+	(anchorTypes[anchor.id] ?: anchorTypes[anchor.entityKey])?.takeUnless { trustedByList(anchor) }
 
 /**
  * Whether one of [sources] that is a trusted list trusts [certificate] at [time]. A trusted list

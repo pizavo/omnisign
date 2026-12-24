@@ -37,9 +37,9 @@ class DssWarningSanitizer {
 	 * returned [SanitizedWarnings.categories] set and [SanitizedWarnings.raw] list) but
 	 * are **excluded** from [SanitizedWarnings.annotatedSummaries] and from
 	 * [SanitizedWarnings.hasRevocationWarnings]. This allows callers to silence
-	 * context-dependent noise (e.g. [WarningCategory.REVOCATION_NOT_FOUND] during signing,
-	 * where the PAdES extension process embeds revocation data even when the verifier's
-	 * pre-extension check fires a warning).
+	 * context-dependent noise (e.g. [WarningCategory.REVOCATION_NOT_FOUND] for a signature that
+	 * reached its level, as the PAdES extension process embeds revocation data even when the
+	 * verifier's pre-extension check fires a warning).
 	 *
 	 * @param rawWarnings Raw warning strings from [CollectingStatusAlert] and [DssLogCapture].
 	 * @param certIdNames Optional mapping from DSS certificate/timestamp identifier to a
@@ -55,6 +55,22 @@ class DssWarningSanitizer {
 	 *   algorithm. Each becomes a summary as it is, never matched against a pattern, so that a
 	 *   frontend can show it in its user's language, and its English comes before [rawWarnings] in
 	 *   [SanitizedWarnings.raw].
+	 * @param embeddedFor The identifiers of the certificates for which the finished document holds
+	 *   revocation data that can be used. DSS says of a certificate that no revocation data was found
+	 *   while it works, before it has looked for any or before it found some for another certificate that
+	 *   covers this one too. What it says so of these certificates is left out, as it does not hold for
+	 *   the document. So is that a download failed for one of them, unless the document lacks newer data
+	 *   because of it (see [staleFor] and [obtainedFor]). Both stay in [SanitizedWarnings.raw].
+	 * @param staleFor The identifiers of the certificates for which the finished document holds no
+	 *   revocation data as new as it should be: none was issued after every signature and timestamp the
+	 *   certificate was used for. Only for one of these can a failed download be a loss when [embeddedFor]
+	 *   holds it too. What DSS says of old data does not tell them all, so the caller has to; nothing is
+	 *   reported about a certificate for being in this set.
+	 * @param obtainedFor Gives those of the certificates it is handed for which this run obtained
+	 *   revocation data, that is, for which the finished document holds some it did not hold before. It is
+	 *   asked only about certificates of both [embeddedFor] and [staleFor] for which a download failed,
+	 *   since telling it can take judging the document as it was. For a certificate it does not give, the
+	 *   failed download is why the document holds old data only, and is reported.
 	 * @param concerns Whether to report on the object with the given DSS identifier, or, when that is
 	 *   `null`, on what a message naming no object says. The count, the identifiers and the due time
 	 *   of each summary then cover the reported objects alone, and a category left without any is not
@@ -67,6 +83,9 @@ class DssWarningSanitizer {
 		suppressedCategories: Set<WarningCategory> = emptySet(),
 		findings: Map<WarningCategory, Set<String>> = emptyMap(),
 		ownWarnings: List<LocalizableText> = emptyList(),
+		embeddedFor: Set<String> = emptySet(),
+		staleFor: Set<String> = emptySet(),
+		obtainedFor: (Set<String>) -> Set<String> = { emptySet() },
 		concerns: (String?) -> Boolean = { true },
 	): SanitizedWarnings {
 		if (rawWarnings.isEmpty() && findings.isEmpty() && ownWarnings.isEmpty()) {
@@ -75,6 +94,7 @@ class DssWarningSanitizer {
 
 		val buckets = mutableMapOf<WarningCategory, MutableMap<String, Instant?>>()
 		val unmatched = mutableListOf<String>()
+		val notRefreshed = certificatesNotRefreshed(rawWarnings, embeddedFor intersect staleFor, obtainedFor)
 
 		for ((category, ids) in findings) {
 			buckets.record(category, ids.ifEmpty { setOf(PLACEHOLDER_ID) }, due = null, concerns)
@@ -89,7 +109,13 @@ class DssWarningSanitizer {
 					unclassified += text
 					continue
 				}
-				buckets.record(match.first, match.second, extractNextUpdate(text), concerns)
+				val (category, ids) = match
+				val affected = when {
+					category !in NOTHING_FOUND_CATEGORIES -> ids
+					isFailedDownload(text) -> ids - (embeddedFor - notRefreshed)
+					else -> ids - embeddedFor
+				}
+				buckets.record(category, affected, extractNextUpdate(text), concerns)
 			}
 			if (concerns(null)) unmatched += if (unclassified.size == texts.size) listOf(raw) else unclassified
 		}
@@ -121,6 +147,25 @@ class DssWarningSanitizer {
 		)
 	}
 	
+	/**
+	 * Those of the certificates [withOldData], for which the finished document holds old revocation data
+	 * only, that have no newer data because a download failed: a message of [rawWarnings] says that it did,
+	 * and [obtainedFor] does not give the certificate.
+	 */
+	private fun certificatesNotRefreshed(
+		rawWarnings: List<String>,
+		withOldData: Set<String>,
+		obtainedFor: (Set<String>) -> Set<String>,
+	): Set<String> {
+		val failed = rawWarnings.flatMap(::objectTexts).filter(::isFailedDownload)
+			.flatMap { classify(it)?.second.orEmpty() }
+		val inQuestion = withOldData intersect failed.toSet()
+		return if (inQuestion.isEmpty()) emptySet() else inQuestion - obtainedFor(inQuestion)
+	}
+
+	/** Whether [text] says that revocation data could not be downloaded, rather than that none was found. */
+	private fun isFailedDownload(text: String): Boolean = FAILED_DOWNLOAD.any { it.containsMatchIn(text) }
+
 	/**
 	 * Put the objects of [ids] that [concerns] accepts into the bucket of [category], each with the
 	 * latest time by which newer revocation data is [due] for it, or `null` while no message gave one.
@@ -197,7 +242,11 @@ class DssWarningSanitizer {
 	
 	companion object {
 		private const val PLACEHOLDER_ID = "_"
-		
+
+		/** The categories that say that no revocation data was found for a certificate. */
+		private val NOTHING_FOUND_CATEGORIES =
+			setOf(WarningCategory.REVOCATION_NOT_FOUND, WarningCategory.REVOCATION_POE_MISSING)
+
 		private const val CERT_ID = """C-[A-F0-9]+"""
 		private const val TS_ID = """T-[A-F0-9]+"""
 		
@@ -227,6 +276,12 @@ class DssWarningSanitizer {
 		 * by an object identifier and its colon counts, so punctuation within a detail cannot split it.
 		 */
 		private val OBJECT_SEPARATOR = Regex("""; (?=[A-Z]-[A-F0-9]{4,}: )""")
+
+		/** What DSS logs when it cannot download a certificate's revocation data from an address. */
+		private val FAILED_DOWNLOAD = listOf(
+			Regex("""Unable to retrieve OCSP response.*?'$CERT_ID'"""),
+			Regex("""Unable to retrieve CRL.*?'$CERT_ID'"""),
+		)
 
 		private const val ISO_INSTANT = """\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"""
 
@@ -306,9 +361,7 @@ class DssWarningSanitizer {
 				Regex("""No revocation found for the certificate $CERT_ID"""),
 				Regex("""No revocation data found"""),
 				Regex("""Revocation data is missing for one or more certificate"""),
-				Regex("""Unable to retrieve OCSP response.*?'$CERT_ID'"""),
-				Regex("""Unable to retrieve CRL.*?'$CERT_ID'"""),
-			),
+			) + FAILED_DOWNLOAD,
 			
 			WarningCategory.REVOCATION_STATUS_UNKNOWN to listOf(
 				Regex("""certificate\s+'$CERT_ID'\s+is not known to be not revoked"""),
@@ -564,8 +617,9 @@ class DssWarningSanitizer {
 		 *
 		 * Deliberately a wider set than [isRevocationRelated], because the same DSS condition means
 		 * different things in the two operations. While *signing*, revocation data that cannot be
-		 * retrieved is noise: the alert fires in the verifier's pre-extension check, before the PAdES
-		 * extension embeds anything, and the signing path suppresses it for that reason. While
+		 * retrieved is noise as long as the signature reaches its level: the alert fires in the verifier's
+		 * pre-extension check, before the PAdES extension embeds anything, and the signing path
+		 * suppresses it for that reason, and judges the finished signature by its level. While
 		 * *augmenting an already-signed document*, embedding that data is the entire operation, so the
 		 * same condition means the document did not reach the requested level and the output must not
 		 * be presented as if it had.

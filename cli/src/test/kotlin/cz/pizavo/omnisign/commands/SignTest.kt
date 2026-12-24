@@ -17,10 +17,13 @@ import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
 import cz.pizavo.omnisign.domain.model.parameters.VisibleSignatureParameters
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.SigningRepository
 import cz.pizavo.omnisign.domain.usecase.SignDocumentUseCase
@@ -43,7 +46,9 @@ import io.mockk.mockk
 import io.mockk.slot
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -94,15 +99,34 @@ class SignTest : FunSpec({
 		"-f", tmpFile("$name-input.pdf").absolutePath, "-o", tmpFile("$name-output.pdf").absolutePath,
 	)
 
-	/** Make signing succeed, and return the slot that captures what it was asked to sign with. */
+	/** Make signing succeed at the level it is asked for, and return the slot that captures what it was asked for. */
 	fun signsSuccessfully(): CapturingSlot<SigningParameters> = slot<SigningParameters>().also { captured ->
-		coEvery { signingRepository.signDocument(capture(captured)) } returns SigningResult(
-			outputBytes = ByteArray(0),
+		coEvery { signingRepository.signDocument(capture(captured)) } answers {
+			SigningResult(
+				outputBytes = ByteArray(0),
+				outputName = "signed.pdf",
+				signatureId = "sig-env",
+				signatureLevel = captured.captured.signatureLevel!!.name,
+			).right()
+		}
+	}
+
+	/** Make signing return a document whose signature reached only the level named [level], with [warnings]. */
+	fun signsAtOnly(level: String, vararg warnings: LocalizableText) {
+		coEvery { signingRepository.signDocument(any()) } returns SigningResult(
+			outputBytes = "signed".encodeToByteArray(),
 			outputName = "signed.pdf",
-			signatureId = "sig-env",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureId = "sig-short",
+			signatureLevel = level,
+			annotatedWarnings = warnings.map { AnnotatedWarning(it) },
+			hasRevocationWarnings = true,
 		).right()
 	}
+
+	val revocationMissing = LocalizableText.of(
+		MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING, "PADES_BASELINE_T", "PADES_BASELINE_LT",
+	)
+	val revocationNotFound = LocalizableText.of(MessageKey.WARNING_REVOCATION_NOT_FOUND, "1 certificate")
 
 	extension(
 		KoinExtension(
@@ -167,14 +191,14 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-123",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 		
 		val result = Omnisign().test(listOf("sign", "-c", "my-cert", "-f", input.absolutePath, "-o", output.absolutePath))
 		
 		result.output shouldContain "SIGNING RESULT"
 		result.output shouldContain "sig-123"
-		result.output shouldContain "PAdES-BASELINE-B"
+		result.output shouldContain "PADES_BASELINE_B"
 		result.statusCode shouldBe 0
 	}
 	
@@ -194,6 +218,24 @@ class SignTest : FunSpec({
 		result.stderr shouldContain "Details: No PKCS#11 token available"
 	}
 	
+	test("an unreadable trust store ends sign with status 1, its file and what to do, and writes nothing") {
+		val input = tmpFile("store-input.pdf")
+		val output = tmpFile("store-output.pdf").apply { delete() }
+		val unreadable = TrustStoreError.indexUnreadable("/config/trusted-certs/contents.cbor")
+		coEvery { signingRepository.signDocument(any()) } returns unreadable.left()
+		val arguments = listOf("sign", "-c", "my-cert", "-f", input.absolutePath, "-o", output.absolutePath)
+
+		val text = Omnisign().test(arguments)
+		val json = Omnisign().test(listOf("--json") + arguments)
+
+		text.statusCode shouldBe 1
+		text.stderr shouldContain "❌ Signing Error: ${unreadable.message}"
+		json.statusCode shouldBe 1
+		Json.parseToJsonElement(json.stdout).jsonObject.getValue("error").jsonObject.getValue("message") shouldBe
+			JsonPrimitive(unreadable.message)
+		output.exists() shouldBe false
+	}
+
 	test("a document that is gone when it is read ends the command with its path and why") {
 		val input = tmpFile("gone.pdf")
 		coEvery { configRepository.getCurrentConfig() } answers {
@@ -221,7 +263,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-json",
-			signatureLevel = "PAdES-BASELINE-T",
+			signatureLevel = "PADES_BASELINE_T",
 		).right()
 		
 		val result = Omnisign().test(listOf("--json", "sign", "-c", "my-cert", "-f", input.absolutePath, "-o", output.absolutePath))
@@ -254,7 +296,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-json",
-			signatureLevel = "PAdES-BASELINE-T",
+			signatureLevel = "PADES_BASELINE_T",
 		).right()
 
 		val result = Omnisign().test(
@@ -265,7 +307,7 @@ class SignTest : FunSpec({
 			put("success", true)
 			put("outputFile", output.absolutePath)
 			put("signatureId", "sig-json")
-			put("signatureLevel", "PAdES-BASELINE-T")
+			put("signatureLevel", "PADES_BASELINE_T")
 			putJsonArray("warnings") {}
 			putJsonArray("rawWarnings") {}
 			put("error", JsonNull)
@@ -352,7 +394,7 @@ class SignTest : FunSpec({
 			outputBytes = "signed".encodeToByteArray(),
 			outputName = input.name,
 			signatureId = "sig-in-place",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(
@@ -373,7 +415,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-ks",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(listOf("sign", "-k", keystore.absolutePath, "-f", input.absolutePath, "-o", output.absolutePath))
@@ -392,7 +434,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-env-ks",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(
@@ -413,7 +455,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-cli-ks",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(
@@ -441,7 +483,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-env-tsa",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(
@@ -618,7 +660,7 @@ class SignTest : FunSpec({
 			outputBytes = ByteArray(0),
 			outputName = output.name,
 			signatureId = "sig-env-url",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 
 		val result = Omnisign().test(
@@ -813,6 +855,94 @@ class SignTest : FunSpec({
 		captured.isCaptured shouldBe false
 	}
 
+	test("a signature below the level asked for is not written, and the command says why and which level to ask for") {
+		val output = File(tmpDir, "short.pdf")
+		signsAtOnly("PADES_BASELINE_T", revocationMissing, revocationNotFound)
+
+		val result = Omnisign().test(
+			listOf(
+				"sign", "-c", "my-cert", "-f", tmpFile("short-input.pdf").absolutePath, "-o", output.absolutePath,
+				"--signature-level", "PADES_BASELINE_LT",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stdout shouldBe ""
+		result.stderr.trimEnd() shouldBe listOf(
+			"❌ Signature incomplete: ${revocationMissing.english()}",
+			"  • ${revocationNotFound.english()}",
+			"Nothing was written; the document is not complete for the requested level.",
+		).joinToString("\n")
+		result.stderr shouldContain "or settle for PADES_BASELINE_T."
+		output.exists() shouldBe false
+	}
+
+	test("sign --json reports a signature below the level a profile asks for as a failure with every key") {
+		val output = File(tmpDir, "short-json.pdf")
+		coEvery { configRepository.loadConfig() } returns defaultConfig.copy(
+			profiles = mapOf(
+				"archive" to ProfileConfig(name = "archive", signatureLevel = SignatureLevel.PADES_BASELINE_LT),
+			),
+		).right()
+		signsAtOnly("PADES_BASELINE_T", revocationMissing, revocationNotFound)
+
+		val result = Omnisign().test(
+			listOf(
+				"--json", "sign", "-c", "my-cert", "-f", tmpFile("short-json-input.pdf").absolutePath,
+				"-o", output.absolutePath, "--profile", "archive",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		Json.parseToJsonElement(result.stdout) shouldBe buildJsonObject {
+			put("success", false)
+			put("outputFile", JsonNull)
+			put("signatureId", JsonNull)
+			put("signatureLevel", JsonNull)
+			putJsonArray("warnings") {}
+			putJsonArray("rawWarnings") {}
+			putJsonObject("error") {
+				put("message", revocationMissing.english())
+				put("details", revocationNotFound.english())
+				put("cause", JsonNull)
+			}
+		}
+		output.exists() shouldBe false
+	}
+
+	test("a signature whose level is not known is not written, whichever level was asked for and whatever is said") {
+		val output = File(tmpDir, "unknown.pdf")
+		signsAtOnly(SigningResult.UNKNOWN_LEVEL)
+
+		val result = Omnisign().test(
+			listOf(
+				"sign", "-c", "my-cert", "-f", tmpFile("unknown-input.pdf").absolutePath, "-o", output.absolutePath,
+				"--no-timestamp",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr shouldContain "❌ Signature incomplete: " +
+			LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, "PADES_BASELINE_B").english()
+		output.exists() shouldBe false
+	}
+
+	test("a signature above the level asked for is written") {
+		val output = File(tmpDir, "above.pdf")
+		signsAtOnly("PADES_BASELINE_LT")
+
+		val result = Omnisign().test(
+			listOf(
+				"sign", "-c", "my-cert", "-f", tmpFile("above-input.pdf").absolutePath, "-o", output.absolutePath,
+				"--signature-level", "PADES_BASELINE_T",
+			)
+		)
+
+		result.statusCode shouldBe 0
+		result.stdout shouldContain "Signature level: PADES_BASELINE_LT"
+		output.readText() shouldBe "signed"
+	}
+
 	test("sign hands -H, -E and -L to the signature it makes") {
 		val captured = signsSuccessfully()
 
@@ -954,7 +1084,7 @@ class SignTest : FunSpec({
 			outputBytes = "signed".encodeToByteArray(),
 			outputName = "full.pdf",
 			signatureId = "sig-full",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 		).right()
 		val signing = listOf("sign", "-c", "my-cert", "-f", tmpFile("full-input.pdf").absolutePath, "-o", "/dev/full")
 

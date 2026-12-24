@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.error.ValidationError
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -117,6 +118,37 @@ class StatusPagesDetailsTest : FunSpec({
 		}
 	}
 
+	test("an unreadable trust store is reported without its path, which the log gives with the remedy") {
+		val unreadable = TrustStoreError.indexUnreadable("/srv/trusted-certs/contents.cbor")
+
+		listOf(false, true).forEach { development ->
+			withClue("development = $development") {
+				val (response, logged) = answerTo(OperationException(unreadable), development)
+
+				response.status shouldBe HttpStatusCode.InternalServerError
+				response.error() shouldBe ApiError(error = "TRUST_STORE_FAILED", message = SERVER_TRUST_STORE_UNREADABLE)
+				val line = logged.single().formattedMessage
+				line shouldContain "/srv/trusted-certs/contents.cbor"
+				line shouldContain "restore the file from a backup"
+			}
+		}
+	}
+
+	test("an unreadable trusted certificate is reported without its name, which the log gives with its file") {
+		val unreadable = TrustStoreError.certificatesUnreadable(
+			listOf(UnreadableTrustedCertificate("sha256:ab", "CN=Internal Root", "/srv/trusted-certs/ab.der: damaged")),
+		)
+
+		val (response, logged) = answerTo(OperationException(unreadable))
+
+		response.status shouldBe HttpStatusCode.InternalServerError
+		response.error() shouldBe
+			ApiError(error = "TRUST_STORE_FAILED", message = SERVER_TRUSTED_CERTIFICATE_UNREADABLE)
+		val line = logged.single().formattedMessage
+		line shouldContain "CN=Internal Root"
+		line shouldContain "/srv/trusted-certs/ab.der: damaged"
+	}
+
 	test("development mode sends the details of a fault of the server") {
 		serverFaults.keys.forEach { error: OperationError ->
 			withClue(error::class.simpleName) {
@@ -128,6 +160,7 @@ class StatusPagesDetailsTest : FunSpec({
 	test("a fault of the request is sent with its details, which tell the caller what to change") {
 		listOf(
 			SigningError.ExpiredAlgorithm(text, "Choose another hash algorithm"),
+			SigningError.ExpiredKey(text, "Choose another hash algorithm"),
 			SigningError.EncryptedDocument(text, "Choose another hash algorithm"),
 			ConfigurationError.InvalidConfiguration(text, "Choose another hash algorithm"),
 		).forEach { error ->
@@ -140,6 +173,16 @@ class StatusPagesDetailsTest : FunSpec({
 				line.formattedMessage shouldBe "${response.error().error}: It failed"
 			}
 		}
+	}
+
+	test("an expired signing key is a request that cannot be processed, with a code of its own") {
+		val expired = SigningError.expiredKey("RSA", 1024, "2019-10-01", "Sign with another certificate")
+
+		val (response, _) = answerTo(OperationException(expired))
+
+		response.status shouldBe HttpStatusCode.UnprocessableEntity
+		response.error() shouldBe
+			ApiError(error = "EXPIRED_KEY", message = expired.message, details = "Sign with another certificate")
 	}
 
 	test("an illegal argument in the server's own code is an error of the server, logged and not sent") {

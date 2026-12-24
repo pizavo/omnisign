@@ -12,6 +12,10 @@ interface SigningRepository {
     /**
      * Sign a document with the specified parameters.
      *
+     * A trust store that cannot be read, or that cannot read one of the certificates it trusts for the
+     * profile, fails the signature with its [cz.pizavo.omnisign.domain.model.error.TrustStoreError],
+     * before a key is opened or a PIN asked for.
+     *
      * @param parameters Signing parameters
      * @return Signing result or error
      */

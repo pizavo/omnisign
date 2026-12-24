@@ -257,7 +257,7 @@ class DssSigningRepositoryRevokedCertificateTest : FunSpec({
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(),
 			SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 	}
 

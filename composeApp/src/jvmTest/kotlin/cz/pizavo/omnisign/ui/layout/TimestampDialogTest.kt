@@ -13,7 +13,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.ui.model.TimestampDialogState
@@ -27,6 +29,7 @@ import java.util.Locale
  * gives the count in the Czech plural form, not in the English phrase the sanitizer writes for the CLI and the server.
  * In any language, that count lists the certificates it means when clicked, as the signing dialog's revocation
  * warning does, and the details DSS gave of a failure show without the internal identifiers it writes into them.
+ * A document below the level asked for shows the level it reached beside that one.
  */
 @OptIn(ExperimentalTestApi::class)
 class TimestampDialogTest : FunSpec({
@@ -148,6 +151,67 @@ class TimestampDialogTest : FunSpec({
 
 			onNodeWithText("Alice").assertExists()
 			onNodeWithText("C-AAAA").assertExists()
+		}
+	}
+
+	/** What the dialog calls a document below its level, the level it reached and the one asked for, by language. */
+	val shortfallTexts = mapOf(
+		"en" to listOf("Document below the level asked for", "Level reached:", "Level asked for:"),
+		"cs" to listOf("Dokument nedosáhl požadované úrovně", "Dosažená úroveň:", "Požadovaná úroveň:"),
+		"sk" to listOf("Dokument nedosiahol požadovanú úroveň", "Dosiahnutá úroveň:", "Požadovaná úroveň:"),
+	)
+
+	test("a document below its level is shown with the level reached, the one asked for and the reason, by language") {
+		val reasons = mapOf(
+			"en" to "or settle for PADES_BASELINE_T.",
+			"cs" to "nebo se spokojte s úrovní PADES_BASELINE_T.",
+			"sk" to "alebo sa uspokojte s úrovňou PADES_BASELINE_T.",
+		)
+		val state = TimestampDialogState.RevocationWarning(
+			warnings = listOf(
+				AnnotatedWarning(
+					LocalizableText.of(
+						MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING, "PADES_BASELINE_T", "PADES_BASELINE_LT",
+					),
+				),
+			),
+			outputHeld = true,
+			missedLevel = SignatureLevel.PADES_BASELINE_LT,
+			reachedLevel = "PADES_BASELINE_T",
+		)
+
+		for ((language, texts) in shortfallTexts) {
+			show(state, language) {
+				(texts + "PADES_BASELINE_T" + "PADES_BASELINE_LT").forEach { onNodeWithText(it).assertIsDisplayed() }
+				onNodeWithText(reasons.getValue(language), substring = true).assertIsDisplayed()
+			}
+		}
+	}
+
+	test("a level that could not be read back is said to be unknown, in the question and on the page after saving") {
+		show(
+			TimestampDialogState.RevocationWarning(
+				warnings = emptyList(), outputHeld = true, missedLevel = SignatureLevel.PADES_BASELINE_LTA,
+			),
+			"en",
+		) {
+			onNodeWithText("could not be determined").assertIsDisplayed()
+			onNodeWithText("PADES_BASELINE_LTA").assertIsDisplayed()
+		}
+		show(TimestampDialogState.Success("extended.pdf", SigningResult.UNKNOWN_LEVEL), "en") {
+			onNodeWithText("could not be determined").assertIsDisplayed()
+			onNodeWithText(SigningResult.UNKNOWN_LEVEL).assertDoesNotExist()
+		}
+		show(TimestampDialogState.Success("extended.pdf", "PADES_BASELINE_T"), "en") {
+			onNodeWithText("PADES_BASELINE_T").assertIsDisplayed()
+		}
+	}
+
+	test("a document with its level but without some revocation data is not said to be below that level") {
+		show(TimestampDialogState.RevocationWarning(warnings = emptyList(), outputHeld = true), "en") {
+			onNodeWithText("Revocation data unavailable").assertIsDisplayed()
+			onNodeWithText("some of the revocation data", substring = true).assertIsDisplayed()
+			shortfallTexts.getValue("en").forEach { onNodeWithText(it).assertDoesNotExist() }
 		}
 	}
 

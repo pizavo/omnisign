@@ -50,7 +50,8 @@ import org.jetbrains.compose.resources.stringResource
  *   options, and metadata fields. Locked tokens show an unlock action; a button allows importing
  *   certificates from a PKCS#12 file.
  * - [SigningDialogState.Signing]: progress indicator.
- * - [SigningDialogState.RevocationWarning]: revocation data warning with abort/continue options.
+ * - [SigningDialogState.RevocationWarning]: warning of a signature below the level asked for, or without
+ *   revocation data, with abort/continue options.
  * - [SigningDialogState.AwaitingSave]: the progress indicator again, while the user chooses where to
  *   save the signed document in the save dialog the caller opens.
  * - [SigningDialogState.Success]: summary of the created signature.
@@ -534,9 +535,12 @@ private fun SigningSuccessContent(state: SigningDialogState.Success) {
 		
 		Spacer(modifier = Modifier.height(8.dp))
 		
-		SigningResultRow(label = stringResource(Res.string.signing_output_file_label), value = state.outputFile)
-		SigningResultRow(label = stringResource(Res.string.signing_signature_id_label), value = state.signatureId)
-		SigningResultRow(label = stringResource(Res.string.signing_signature_level_label), value = state.signatureLevel)
+		ResultRow(label = stringResource(Res.string.signing_output_file_label), value = state.outputFile)
+		ResultRow(label = stringResource(Res.string.signing_signature_id_label), value = state.signatureId)
+		ResultRow(
+			label = stringResource(Res.string.signing_signature_level_label),
+			value = shownLevel(state.signatureLevel),
+		)
 		
 		if (state.warnings.isNotEmpty()) {
 			Spacer(modifier = Modifier.height(8.dp))
@@ -548,34 +552,17 @@ private fun SigningSuccessContent(state: SigningDialogState.Success) {
 }
 
 /**
- * A single label-value row in the result summary.
- *
- * @param label Field label.
- * @param value Field value.
- */
-@Composable
-private fun SigningResultRow(label: String, value: String) {
-	Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-		Text(
-			text = "$label:",
-			style = LumoTheme.typography.body2,
-			color = LumoTheme.colors.textSecondary,
-		)
-		Text(text = value, style = LumoTheme.typography.body2)
-	}
-}
-
-/**
- * Warning screen shown when signing completed but revocation data could not be obtained.
+ * Warning screen shown when signing completed but the signature is below the level asked for, or
+ * revocation data could not be obtained. A signature below its level names the level it reached and the
+ * one asked for ([SigningDialogState.RevocationWarning.missedLevel]).
  *
  * @param state The [SigningDialogState.RevocationWarning] state with warning details.
  */
 @Composable
 private fun RevocationWarningContent(state: SigningDialogState.RevocationWarning) {
-	Column(
-		modifier = Modifier
-			.fillMaxSize()
-			.padding(24.dp),
+	VerticalScrollableColumn(
+		modifier = Modifier.fillMaxSize(),
+		contentPadding = PaddingValues(24.dp),
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
 		Row(
@@ -588,17 +575,28 @@ private fun RevocationWarningContent(state: SigningDialogState.RevocationWarning
 				modifier = Modifier.size(20.dp),
 				tint = LumoTheme.colors.warning,
 			)
-			Text(text = stringResource(Res.string.label_revocation_unavailable), style = LumoTheme.typography.h4)
+			Text(
+				text = stringResource(
+					if (state.missedLevel != null) Res.string.signing_level_not_reached_title
+					else Res.string.label_revocation_unavailable
+				),
+				style = LumoTheme.typography.h4,
+			)
 		}
 		
 		Spacer(modifier = Modifier.height(4.dp))
 		
 		Text(
-			text = stringResource(Res.string.signing_revocation_warning_body),
+			text = stringResource(
+				if (state.missedLevel != null) Res.string.signing_level_not_reached_body
+				else Res.string.signing_revocation_warning_body
+			),
 			style = LumoTheme.typography.body2,
 			color = LumoTheme.colors.textSecondary,
 		)
 		
+		state.missedLevel?.let { MissedLevelRows(reached = state.signatureLevel, requested = it) }
+
 		Spacer(modifier = Modifier.height(8.dp))
 		
 		state.warnings.forEach { warning ->

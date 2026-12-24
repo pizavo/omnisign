@@ -151,6 +151,36 @@ class ResultHeaderTest : FunSpec({
 		}
 	}
 
+	test("a signature below the level asked for is returned with that level, the reason and the flag in the header") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LT",
+			),
+			affectedIds = listOf("C-1"),
+		)
+		coEvery {
+			signingRepository.signDocument(match { it.signatureLevel == SignatureLevel.PADES_BASELINE_LT })
+		} returns SigningResult(
+			outputBytes = "%PDF-short".encodeToByteArray(),
+			outputName = "prihlaska.pdf",
+			signatureId = "sig-short",
+			signatureLevel = "PADES_BASELINE_T",
+			annotatedWarnings = listOf(shortfall),
+			hasRevocationWarnings = true,
+		).right()
+
+		post("/api/v1/sign", mapOf("signatureLevel" to "PADES_BASELINE_LT")) { response ->
+			response.status shouldBe HttpStatusCode.OK
+			response.bodyAsText() shouldBe "%PDF-short"
+			json.decodeFromString<SigningResultMeta>(asciiResultHeader(response)) shouldBe SigningResultMeta(
+				signatureId = "sig-short",
+				signatureLevel = "PADES_BASELINE_T",
+				annotatedWarnings = listOf(shortfall),
+				hasRevocationWarnings = true,
+			)
+		}
+	}
+
 	test("a timestamped document's result header escapes the letters outside ASCII and reads back as its metadata") {
 		post("/api/v1/timestamp", mapOf("targetLevel" to "PADES_BASELINE_T")) { response ->
 			response.status shouldBe HttpStatusCode.OK
@@ -196,6 +226,32 @@ class ResultHeaderTest : FunSpec({
 			json.decodeFromString<TimestampResultMeta>(asciiResultHeader(response)) shouldBe TimestampResultMeta(
 				newLevel = "PADES_BASELINE_LTA",
 				achievedLevelUnknown = true,
+			)
+		}
+	}
+
+	test("a document extended below the level asked for is sent with the level it reached, the reason and the flag") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LTA",
+			),
+		)
+		coEvery {
+			archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+		} returns ArchivingResult(
+			outputBytes = "%PDF-extended".encodeToByteArray(),
+			outputName = "prihlaska.pdf",
+			newSignatureLevel = "PADES_BASELINE_T",
+			annotatedWarnings = listOf(shortfall),
+			achievedLevel = SignatureLevel.PADES_BASELINE_T,
+		).right()
+
+		post("/api/v1/timestamp", mapOf("targetLevel" to "PADES_BASELINE_LTA")) { response ->
+			response.status shouldBe HttpStatusCode.OK
+			json.decodeFromString<TimestampResultMeta>(asciiResultHeader(response)) shouldBe TimestampResultMeta(
+				newLevel = "PADES_BASELINE_T",
+				annotatedWarnings = listOf(shortfall),
+				revocationDataMissing = true,
 			)
 		}
 	}

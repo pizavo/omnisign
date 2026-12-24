@@ -53,6 +53,7 @@ whether their trust anchors are on the EU List of Trusted Lists. Below the badge
 
 When the trust store could not be read, a warning right below the badge says so: your own trusted
 certificates were not used, so a signature or timestamp that relies on one of them is not trusted.
+When only some of them could not be read, a warning names each, and the others were used.
 Repair the store, as [When the store cannot be
 read](trusted-certificates.mdx#when-the-store-cannot-be-read) explains, and validate the document
 again. A warning that concerns no signature or timestamp of the document, such as one about revocation
@@ -140,6 +141,9 @@ online during validation), the responder or CRL distribution-point URL when know
 (OCSP: *Response produced* / *Status as of* / *Fresh until*; CRL: *CRL issued* / *Next CRL by*), and
 the revocation date and reason when revoked.
 
+A document timestamp seals the checks it covers only when it passed validation itself and its
+authority is trusted for timestamping: only then does it prove when they already existed.
+
 Every check is listed rather than one being chosen, so an embedded token sealed at signing and a
 fresh one fetched during validation both appear — a stale embedded result never masks a fresh one,
 or vice versa.
@@ -202,6 +206,16 @@ Certificates already on a trusted list are unaffected. The role that counts is t
 trusted certificate in the chain, counting from the signer, because validation stops there: when
 you trust an issuing CA, the role of the root above it does not count. The role of each trusted
 certificate shows in the [Trusted Certificates](trusted-certificates.mdx) panel.
+
+The signer's or the timestamp authority's own certificate, at the start of the chain, vouches only for
+what is signed with it. To trust what an authority issued, trust the authority's certificate above it
+(see [What a certificate vouches for](trusted-certificates.mdx#what-a-certificate-vouches-for)).
+
+A timestamp that the roles do not let count is no proof of when a signature was made either: the
+signature is judged as if nobody trusted that timestamp. It stays valid while its certificate is, or
+when another timestamp that counts proves its time. Once its certificate has expired or been revoked,
+or one of its algorithms is no longer accepted, it shows as `INDETERMINATE`, and the first of its
+**Errors** says why.
 :::
 
 ### Document timestamps
@@ -274,6 +288,12 @@ is written as a `\u` escape too, so no value starts a line that reads like one o
 Its dates follow the **Date format** chosen in
 [Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
 After selecting a format, a save dialog lets you choose the output location.
+
+The four XML reports are DSS's own and hold what it makes of the whole document. DSS knows nothing of
+the [roles of your trusted certificates](#adding-a-certificate-to-your-trusted-certificates), nor of
+[what each vouches for](trusted-certificates.mdx#what-a-certificate-vouches-for), so a timestamp
+or a certificate that does not count here still counts in them, and they can call a signature
+`TOTAL_PASSED` that the panel, the Plain Text report and the JSON report show as `INDETERMINATE`.
 
 The Plain Text report is in the language of the app: its headings and labels, OmniSign's messages, and
 the names of days and months. The JSON report has OmniSign's messages in that language too, while its

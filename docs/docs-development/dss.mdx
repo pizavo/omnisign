@@ -24,6 +24,18 @@ the requested PAdES level — a B-B signature never contacts a TSA.
 
 <Diagram source={signingFlow} />
 
+### What is judged before the key signs
+
+Two checks hold a signature to the expiration dates validation will hold it to.
+`AlgorithmExpirationChecker` in `commonMain` judges the hash algorithm, from dates it lists itself,
+before the key is looked up. `SigningKeyExpirationChecker` in `jvmMain` judges the type and size of the
+key once the certificate is known. It asks DSS for the date, with
+`CryptographicSuiteUtils.getExpirationDate` on the suite `AdESPolicy.cryptographicSuite` builds from the
+default policy and the user's overrides. DSS dates pairs of an encryption and a digest algorithm, so the
+latest date among a key's pairs is the key's own. Neither check reads a custom policy file.
+`CertificateEntry` carries the algorithm and size of the key, so `DssSigningRepository` can refuse one
+on a locked token before it asks for the PIN.
+
 ## Validating, end to end
 
 <Diagram source={validationFlow} />
@@ -100,12 +112,42 @@ about the same certificate.
 The first shape is what the alerts are for. Note that suppressing `alertOnMissingRevocationData`
 removes the abort it would otherwise cause: DSS skips the check entirely when the alert is null
 rather than falling back to throwing, so nothing else stops an augmentation that embedded nothing.
-Both shapes end in `ArchivingResult.revocationDataMissing` (only for targets ≥ B-LT, since B-T needs
-no revocation data); the desktop asks before saving such a document, the CLI refuses to write it, and
-the renewal scheduler leaves the original file untouched when the step was meant to embed revocation
-data: bringing a document up to B-LT, or refreshing a B-LT document's data. It keeps a seal or a
-re-timestamp that could not collect fresh revocation data, since the new archive timestamp still
-carries the document's proof forward.
+
+What DSS says on the way is not yet the outcome, though. Before it adds the timestamp a B-B signature
+needs, it checks the signature without any CRL or OCSP source, and logs `No revocation found for the
+certificate …` exactly as it does after a download that brought nothing. It also says so of a
+certificate whose own address failed, even when a CRL it fetches for another certificate of the same
+issuer covers it. So `DssArchivingRepository` hands `DssWarningSanitizer` the certificates for which the
+finished document holds revocation data that passes the acceptance rule, and what DSS said of missing
+data for those is left out; it stays in the raw warnings. At B-T, which needs no revocation data, that
+category is left out altogether.
+
+A download that failed is the exception, as it can matter to such a certificate too. DSS downloads
+again when the data a document holds is older than something the certificate was used for, and when that
+refresh fails, the document is left with the old data. So `Unable to retrieve CRL …` and `Unable to
+retrieve OCSP response …` are left out for a certificate only in one of two cases:
+
+- The finished document holds data for it that passes the acceptance rule and was issued after
+  everything it was used for: each signature whose chain holds it, counted from the earliest timestamp
+  that covers the signature, and each timestamp whose chain holds it. A certificate used by neither,
+  such as an OCSP responder's, counts from the earliest timestamp that covers the certificate itself.
+  The archive timestamp that an extension to B-LTA adds last does not count, as nothing was to be
+  downloaded for it. Data that only suspends the certificate covers nothing.
+- The run did obtain data for it, from its other address or through another certificate of the same
+  issuer: the finished document holds some for it that the input did not hold.
+
+The repository judges both itself. DSS's alert about old data compares the data of every signer with
+the earliest timestamp in the whole document, so it says nothing of a list issued between the
+timestamps of two signatures. For the second case the repository judges the input offline, as it judges
+the finished document, but only when a certificate needs it, and an input that cannot be judged leaves
+the failure reported.
+
+Both shapes, and a refresh that failed, end in `ArchivingResult.revocationDataMissing` (only for
+targets ≥ B-LT, since B-T needs no revocation data); the desktop asks before saving such a document,
+the CLI refuses to write it, and the renewal scheduler leaves the original file untouched when the step
+was meant to embed revocation data: bringing a document up to B-LT, or refreshing a B-LT document's
+data. It keeps a seal or a re-timestamp that could not collect fresh revocation data, since the new
+archive timestamp still carries the document's proof forward.
 
 `ArchivingResult.newSignatureLevel` is the level the output **actually reached**, not the one that
 was requested: `DssArchivingRepository` reads it back out of the produced bytes with DSS's own
@@ -117,7 +159,18 @@ asked for; the renewal scheduler does exactly that before overwriting anything, 
 could not establish as a failure rather than a pass — an archival job may only replace a file it has
 confirmed is stronger.
 
-The same helper fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
+What a caller does with a level that was not reached is one rule for signing and extending, in
+`LevelOutcome`, which `SigningResult` and `ArchivingResult` implement: `fallsShortOf(requested)`
+compares the two levels, and `levelShortfall` is the message that names them and the reason, which
+`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status 1,
+and the desktop and web apps ask before saving. DSS extends every signature of a document and
+`readPadesLevel` gives the lowest level among them, so a signature left behind makes the document fall
+short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
+When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
+requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
+PAdES level to claim. The renewal scheduler still refuses to replace such a file.
+
+`readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
 displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is
 never consulted — it can be there and hold nothing usable, which is exactly how a B-T document comes
 to be labelled B-LT by tools that read structure instead of content. `hasDocumentTimestamp` remains
@@ -450,7 +503,24 @@ deduplicated by fingerprint, and reference-counted so removing the last referenc
 `FileTrustStore` implements it; the desktop, server, and CLI all share the format. Its index,
 `contents.cbor`, always records its format version. An index that cannot be read or decoded, or
 that is in a version the build does not read, fails every operation and is never replaced, and
-certificate files are deleted as orphans only against an index that was read.
+certificate files are deleted as orphans only against an index that was read. An entry whose
+certificate file is missing, damaged or cannot be read stays in the index until the certificate is
+removed or added again.
+
+The desktop app and the CLI can use one store at the same time, so nothing of the index is kept in
+memory. A change reads the index, changes it and writes it under `TrustStoreLock`, a lock of the
+operating system on `contents.lock` that is waited for about five seconds. A read takes no lock, since
+the index is replaced in one step; when a certificate's file is gone, it looks at the index again before
+it reports the certificate as unreadable, as another process may have removed it in between. Where the
+file system has no locks, the store works without one. On Linux and macOS a process loses its lock when
+it closes any other channel on the file, so a process needs a single `FileTrustStore` for a directory,
+which Koin provides.
+
+`TrustStore.resolve` gives the whole trust set of a scope or an error, an unreadable certificate
+included. Signing, extension and the two inspections behind the timestamp dialog and renewal return
+that error, since DSS checks no revocation for a chain without a trusted anchor and calls that
+expected. Only validation goes on without the anchors, and says so in the report: it calls
+`resolveReadable`, which gives the certificates that can be read beside those that cannot.
 
 ## Before you conclude DSS cannot do something
 

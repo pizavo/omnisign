@@ -233,7 +233,10 @@ the policy file as well as by those of the default policy, whichever refuse a ti
 
 The policy file's own expiration severities apply until `--algo-expiration-level` or
 `--algo-expiration-level-after-update` sets one, in the configuration or in a profile. A severity
-set there replaces the file's, and one left unset keeps it.
+set there replaces the file's, and one left unset keeps it. A policy file can give timestamps,
+revocation data, evidence records and certificates a `Cryptographic` section with expiration dates of
+their own: a severity, the policy update date and each
+[expiration date override](#expiration-date-overrides) set here apply in every such section too.
 
 ### Expiration date overrides
 
@@ -250,7 +253,7 @@ own date for that algorithm, and a warning in the log says so. A date in any oth
 `2030` or `31.12.2030`, or a value without `=`, fails the command, and nothing is saved.
 
 - A hash algorithm takes `ALGORITHM=DATE`, such as `RIPEMD160=2030-01-01`. The date may be earlier
-  or later than the policy's, and it also applies to the check made before signing.
+  or later than the policy's.
 - The policy dates RSA, RSASSA-PSS, DSA, ECDSA and PLAIN-ECDSA by key size. Each of its entries
   covers keys of at least that size, and a key stays acceptable until the latest date among the
   entries that cover it. In the default policy of DSS 6.5.1, a 2048-bit RSA key is acceptable until
@@ -271,6 +274,16 @@ omnisign config set \
   --algo-expiry-override RSA:1900=2030-12-31 \
   --algo-expiry-override RIPEMD160=2030-01-01
 ```
+
+[`sign`](../commands/sign) holds the hash algorithm and the signing key, by its type and size, to these
+dates. For a date on or before the policy update date `--algo-expiration-level` says what happens then,
+and for a later one `--algo-expiration-level-after-update`: `FAIL` refuses to sign, with an error that
+names the type and size of the key and its date, `WARN` signs with a warning, and `INFORM` and `IGNORE`
+say nothing. With the default settings a 2048-bit RSA key signs with a warning from 2027-01-01 on, and a
+1024-bit one is refused. A key the policy has no date for, such as an Ed25519 one, does not expire. The
+key on a token that lists its certificates without a PIN is judged before the PIN is asked for. This
+check goes by the dates of the default policy with your overrides, and does not read the file
+`--validation-policy-file` names.
 
 ### Timestamp hash algorithm
 

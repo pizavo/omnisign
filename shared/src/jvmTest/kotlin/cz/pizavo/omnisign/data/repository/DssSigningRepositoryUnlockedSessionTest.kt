@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.service.SigningToken
 import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
@@ -131,11 +132,12 @@ class DssSigningRepositoryUnlockedSessionTest : FunSpec({
 		coEvery { tokenService.discoverTokens() } returns listOf(card).right()
 		coEvery { tokenService.probeTokenPresent(any()) } returns true
 		coEvery { tokenService.hasOwnPinPad(any()) } returns false
+		coEvery { tokenService.listCertificatesNoLogin(any()) } returns emptyList<CertificateEntry>().right()
 		return DssSigningRepository(
 			tokenService, mockk(), credentialStore, dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 	}
 

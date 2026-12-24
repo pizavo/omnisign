@@ -112,7 +112,7 @@ class ExpiredHashWarningTest : FunSpec({
 		tokenService, mockk(), mockk(relaxed = true), factory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 	)
 	val configRepository = mockk<ConfigRepository>()
 	coEvery { configRepository.getCurrentConfig() } returns AppConfig()

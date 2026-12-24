@@ -48,9 +48,11 @@ import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.simplereport.SimpleReport
 import eu.europa.esig.dss.spi.DSSUtils
+import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.executor.CompleteValidationContextExecutor
 import eu.europa.esig.dss.spi.validation.executor.DefaultValidationContextExecutor
 import eu.europa.esig.dss.spi.validation.executor.ValidationContextExecutor
+import eu.europa.esig.dss.spi.x509.aia.AIASource
 import eu.europa.esig.dss.validation.SignedDocumentValidator
 import eu.europa.esig.dss.validation.reports.Reports
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -113,6 +115,15 @@ internal fun euLotlUnavailableWarranted(
  * against is a store anchor trusted only for the other role, and no trusted list trusts that
  * anchor at the validation time (see [managedAnchorType] and [isDowngradedByPolicy]).
  *
+ * DSS knows nothing of these roles, so it lets a downgraded timestamp prove when a signature existed. It
+ * also stops a chain at the first trusted certificate without asking whether that one is an authority, so
+ * it takes what any trusted certificate has issued for trusted. A document that has such a timestamp, or
+ * a signature, timestamp or revocation data that only a trusted certificate which is no authority vouches
+ * for (see [vouchedForByNonAuthority]), is therefore validated a second time, in which nobody trusts the
+ * authorities of these and none of these timestamps proves anything, and the signatures and the other
+ * timestamps take their results from there (see [TrustPolicyExecutor] and [underTrustPolicy]). The raw
+ * reports stay those of the first time: what DSS makes of the document without OmniSign's trust policy.
+ *
  * A trust store that cannot be read never stops the validation: it goes on without any of the store's
  * certificates, and so without the roles the store limits them to, and the report says so in
  * [ValidationReport.notices].
@@ -139,11 +150,14 @@ class DssValidationRepository(
 	 * @property globalFingerprints The fingerprints of the certificates in the global scope.
 	 * @property profileFingerprints The fingerprints of the certificates in the active profile's scope,
 	 *   or none without a profile.
+	 * @property unreadableSubjects The subjects of the certificates that are in one of these scopes but
+	 *   could not be read, and so are in none of the other properties.
 	 */
 	private class StoredTrust(
 		val anchors: List<ResolvedTrustAnchor> = emptyList(),
 		val globalFingerprints: Set<String> = emptySet(),
 		val profileFingerprints: Set<String> = emptySet(),
+		val unreadableSubjects: List<String> = emptyList(),
 	)
 	
 	/**
@@ -210,6 +224,7 @@ class DssValidationRepository(
 			val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildValidationCertificateVerifier(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
+			cv.rememberDownloads()
 			val validator = SignedDocumentValidator.fromDocument(document)
 				.apply {
 					setCertificateVerifier(cv)
@@ -222,35 +237,64 @@ class DssValidationRepository(
 					}
 				}
 
-
-			val reports = validator.validateDocument(policy)
-
-			val verifierMessages = statusAlert.drain()
-			val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
-				warningSanitizer.sanitize(verifierMessages, concerns = concerns).annotatedSummaries.map { it.summary }
-			}
 			val disabledHash = parameters.resolvedConfig?.disabledHashAlgorithms ?: emptySet()
 			val disabledEncryption = parameters.resolvedConfig?.disabledEncryptionAlgorithms ?: emptySet()
-
+			val storedCertificates = storedTrust.anchors.map { DSSUtils.loadCertificate(it.der) to it.type }
+			val anchorTypes = anchorTypesOf(storedCertificates)
 			val trustSourcesOf: (CertificateWrapper) -> List<CertificateTrustSource> = { cert ->
 				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
-			val validationTime = reports.diagnosticData.validationDate
-			val trustedByList: (CertificateWrapper) -> Boolean = { cert ->
-				cert.binaries?.let {
-					isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
-				} == true
+
+			/** Whether a trusted list trusts [cert] at the validation time of [data]. */
+			fun trustedByList(data: DiagnosticData, cert: CertificateWrapper): Boolean = cert.binaries?.let {
+				isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), data.validationDate)
+			} == true
+
+			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
+			fun judge(): Pair<Reports, ValidationReport> {
+				val reports = validator.validateDocument(policy)
+				val verifierMessages = statusAlert.drain()
+				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
+					warningSanitizer.sanitize(verifierMessages, concerns = concerns)
+						.annotatedSummaries.map { it.summary }
+				}
+				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
+					trustedByList(reports.diagnosticData, it)
+				}
+				return reports to report.copy(
+					signatures = report.signatures.map { sig ->
+						annotateRevocationCoverage(
+							annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
+							summariesConcerning,
+							reports,
+						)
+					},
+					timestamps = report.timestamps.map { annotateRevocationCoverage(it, summariesConcerning, reports) },
+					notices = unattributableSummaries(summariesConcerning, reports),
+				)
 			}
 
-			val report = convertReports(
-				reports, parameters.inputName, anchorTypeByDssId(storedTrust.anchors), trustSourcesOf, trustedByList,
-			)
-			val annotatedSignatures = report.signatures.map { sig ->
-				annotateRevocationCoverage(
-					annotateDisabledAlgorithms(sig, disabledHash, disabledEncryption),
-					summariesConcerning,
-					reports,
+			val nonAuthorities = nonAuthoritiesAmong(storedCertificates.map { (certificate, _) -> certificate })
+
+			/** What only a trusted certificate that is no authority vouches for in [data]. */
+			fun unvouchedIn(data: DiagnosticData): Set<String> =
+				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
+
+			val (reports, dssVerdicts) = judge()
+			val unvouched = unvouchedIn(reports.diagnosticData)
+			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
+			val distrusted = rejected + unvouched
+			val report = if (distrusted.isEmpty()) {
+				dssVerdicts
+			} else {
+				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
+				validator.setProcessExecutor(
+					TrustPolicyExecutor(distrusted) { data ->
+						unvouchedIn(data) + data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
+					},
 				)
+				validator.setEnableEtsiValidationReport(false)
+				dssVerdicts.underTrustPolicy(rejected, unvouched, judge().second)
 			}
 			val euLotlWarning = if (
 				euLotlUnavailableWarranted(
@@ -263,17 +307,14 @@ class DssValidationRepository(
 			val trustStoreNotice = if (readTrust.isLeft()) {
 				listOf(LocalizableText.of(MessageKey.VALIDATION_TRUST_STORE_UNREADABLE))
 			} else {
-				emptyList()
+				storedTrust.unreadableSubjects.map {
+					LocalizableText.of(MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE, it)
+				}
 			}
 			report.copy(
-				signatures = annotatedSignatures,
-				timestamps = report.timestamps.map {
-					annotateRevocationCoverage(it, summariesConcerning, reports)
-				},
 				tlWarnings = euLotlWarning + tlWarnings,
 				rawReports = extractRawReports(reports, parameters.rawReportFormats),
-				notices = trustStoreNotice + revocationDownloads.warnings() +
-					unattributableSummaries(summariesConcerning, reports),
+				notices = trustStoreNotice + revocationDownloads.warnings() + report.notices,
 			)
 		}.mapLeft { exception ->
 			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
@@ -285,18 +326,39 @@ class DssValidationRepository(
 	}
 	
 	/**
+	 * Have this verifier download the issuers and the revocation data of each certificate only once, however
+	 * often the document is validated with it (see [RememberingRevocationSource]).
+	 */
+	private fun CertificateVerifier.rememberDownloads() {
+		crlSource = crlSource?.let { RememberingRevocationSource(it) }
+		ocspSource = ocspSource?.let { RememberingRevocationSource(it) }
+		aiaSource = aiaSource?.let { source ->
+			val issuers = mutableMapOf<String, Set<CertificateToken>>()
+			AIASource { certificate ->
+				issuers.getOrPut(certificate.dssIdAsString) { source.getCertificatesByAIA(certificate) }
+			}
+		}
+	}
+
+	/**
 	 * Read what the trust store holds for the global scope and for [profileName]'s, or return the first
 	 * error. When any of these reads fails, the store counts as unreadable as a whole, so that a report never
-	 * rests on some of its certificates while it says that none was used. A single certificate whose file is
-	 * missing or damaged is no such error: the store logs it, leaves it out and gives the others.
+	 * rests on some of its certificates while it says that none was used. A single certificate that cannot be
+	 * read is no such error: the validation goes on with the others, and the report names the one it lacks.
 	 */
 	private suspend fun readStoredTrust(profileName: String?): OperationResult<StoredTrust> {
-		val anchors = trustStore.resolve(TrustScope.of(profileName)).getOrElse { return it.left() }
+		val trust = trustStore.resolveReadable(TrustScope.of(profileName)).getOrElse { return it.left() }
 		val global = trustStore.list(TrustScope.Global).getOrElse { return it.left() }
 		val profile = profileName
 			?.let { name -> trustStore.list(TrustScope.Profile(name)).getOrElse { return it.left() } }
 			.orEmpty()
-		return StoredTrust(anchors, global.fingerprints(), profile.fingerprints()).right()
+		val unreadable = trust.unreadable.map { it.fingerprint }.toSet()
+		return StoredTrust(
+			anchors = trust.anchors,
+			globalFingerprints = global.fingerprints() - unreadable,
+			profileFingerprints = profile.fingerprints() - unreadable,
+			unreadableSubjects = trust.unreadable.map { it.subjectDN },
+		).right()
 	}
 
 	/** The fingerprints of these certificates. */
@@ -345,16 +407,11 @@ class DssValidationRepository(
 	/**
 	 * Convert DSS [Reports] into our domain [ValidationReport].
 	 *
-	 * The overall result is VALID only when every signature passed *and* none was downgraded by the
-	 * per-reference trust policy ([SignatureValidationResult.policyUntrusted]). A document without
-	 * signatures is [ValidationResult.NO_SIGNATURES] rather than VALID, because "every signature
-	 * passed" holds for it without proving anything.
-	 *
 	 * A date DSS does not give stays `null`, such as the validity of the signing certificate of a
 	 * signature that carries none. No other date is ever put in its place.
 	 *
-	 * @param anchorTypes DSS certificate id → per-reference trust type for the store-managed anchors,
-	 *   used to apply the post-validation downgrade.
+	 * @param anchorTypes The per-reference trust types of the store-managed anchors, as [anchorTypesOf] finds
+	 *   them, used to apply the post-validation downgrade.
 	 * @param trustedByList Whether a trusted list trusts a certificate at the validation time, which
 	 *   exempts a store anchor from the downgrade (see [managedAnchorType]).
 	 */
@@ -399,18 +456,10 @@ class DssValidationRepository(
 			.filterKeys { it !in signatureTimestampIds }
 			.values.toList()
 		
-		val overallResult = when {
-			signatures.isEmpty() -> ValidationResult.NO_SIGNATURES
-			signatures.all { it.indication == ValidationIndication.TOTAL_PASSED } &&
-				signatures.none { it.policyUntrusted } -> ValidationResult.VALID
-			signatures.any { it.indication == ValidationIndication.TOTAL_FAILED } -> ValidationResult.INVALID
-			else -> ValidationResult.INDETERMINATE
-		}
-		
 		return ValidationReport(
 			documentName = documentName,
 			validationTime = kotlin.time.Clock.System.now(),
-			overallResult = overallResult,
+			overallResult = overallResultOf(signatures),
 			signatures = signatures,
 			timestamps = documentTimestamps
 		)
@@ -504,7 +553,7 @@ class DssValidationRepository(
 		
 		val tsaSubjectDN = tsw.signingCertificate?.getCertificateDN()?.let(::readableDistinguishedName)
 		val policyUntrusted = isDowngradedByPolicy(
-			managedAnchorType(tsw.certificateChain, bbb?.xcv, anchorTypes, trustedByList),
+			managedAnchorType(tsw.signingCertificate, bbb?.xcv, anchorTypes, trustedByList),
 			TrustedCertificateType.TSA,
 		)
 
@@ -578,7 +627,7 @@ class DssValidationRepository(
 		} ?: emptyList()
 		val policyUntrusted = isDowngradedByPolicy(
 			managedAnchorType(
-				sigWrapper?.certificateChain ?: emptyList(),
+				signingCert,
 				detailedReport.getBasicBuildingBlockById(signatureId)?.xcv,
 				anchorTypes,
 				trustedByList,
@@ -630,10 +679,11 @@ class DssValidationRepository(
 	}
 
 	/**
-	 * Ids of revocation tokens covered by a document- or archive-timestamp that did not fail
-	 * validation. Such a timestamp seals the embedded revocation data, giving it a
-	 * proof-of-existence — the basis for the "no remote check needed, provably contemporaneous"
-	 * statement on a PAdES-BASELINE-LTA (or any archive-timestamped) signature.
+	 * Ids of revocation tokens covered by a document or archive timestamp that passed validation. Such a
+	 * timestamp seals the embedded revocation data: it proves that the data already existed when the timestamp
+	 * was made and has not changed since. A timestamp DSS could not confirm proves neither. One the trust
+	 * policy rejects proves neither as well; DSS cannot confirm it in the validation without its authority,
+	 * which the report takes the revocation data from (see [underTrustPolicy]).
 	 */
 	private fun timestampSealedRevocationIds(
 		diagnosticData: DiagnosticData,
@@ -644,7 +694,7 @@ class DssValidationRepository(
 				it.type == eu.europa.esig.dss.enumerations.TimestampType.DOCUMENT_TIMESTAMP ||
 					it.type == eu.europa.esig.dss.enumerations.TimestampType.ARCHIVE_TIMESTAMP
 			}
-			.filter { timestampResults[it.id]?.indication != ValidationIndication.TOTAL_FAILED }
+			.filter { timestampResults[it.id]?.indication == ValidationIndication.TOTAL_PASSED }
 			.flatMap { it.timestampedRevocations }
 			.map { it.id }
 			.toSet()
@@ -918,17 +968,5 @@ class DssValidationRepository(
 				.getOrNull()
 				?.let { put(format, it) }
 		}
-	}
-
-	/**
-	 * Map each resolved anchor's DSS certificate id to its per-reference trust type, so the trust
-	 * anchor a component's chain ends at can be matched back to the policy it carries.
-	 */
-	private fun anchorTypeByDssId(
-		anchors: List<ResolvedTrustAnchor>,
-	): Map<String, TrustedCertificateType> = anchors.associate { anchor ->
-		val x509 = java.security.cert.CertificateFactory.getInstance("X.509")
-			.generateCertificate(anchor.der.inputStream()) as java.security.cert.X509Certificate
-		CertificateToken(x509).getDSSIdAsString() to anchor.type
 	}
 }

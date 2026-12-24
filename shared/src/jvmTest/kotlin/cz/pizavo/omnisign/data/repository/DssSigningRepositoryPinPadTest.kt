@@ -117,7 +117,7 @@ class DssSigningRepositoryPinPadTest : FunSpec({
 			mockk<CredentialStore> { every { getPassword(any(), any()) } returns storedPin?.sensitive() },
 			dssServiceFactory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks,
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks, signingKeyCheckerAt(),
 		)
 	}
 

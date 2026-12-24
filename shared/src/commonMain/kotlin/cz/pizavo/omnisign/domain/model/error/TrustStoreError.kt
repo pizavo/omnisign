@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.domain.model.error
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 
 /**
  * Errors raised by the directly-trusted certificate store.
@@ -65,6 +66,34 @@ sealed interface TrustStoreError : OperationError, LocalizableError {
 		 */
 		fun indexUnreadable(path: String, details: String? = null, cause: Throwable? = null): StorageFailed =
 			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_INDEX_UNREADABLE, path), details, cause)
+
+		/**
+		 * The stored copies of [certificates] cannot be read, so an operation that needs every trusted
+		 * certificate of its scope stops. The message names them by subject, and the details say what is
+		 * wrong with which file.
+		 */
+		fun certificatesUnreadable(certificates: List<UnreadableTrustedCertificate>): StorageFailed =
+			StorageFailed(
+				LocalizableText.of(
+					MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE,
+					certificates.joinToString("; ") { it.subjectDN },
+				),
+				details = certificates.joinToString("; ") { it.reason },
+			)
+
+		/**
+		 * The stored copy of a certificate that is added again, the file at [path], cannot be read or holds
+		 * something else, and it could not be replaced, so the certificate still cannot be used.
+		 */
+		fun copyNotReplaced(path: String, details: String? = null, cause: Throwable? = null): StorageFailed =
+			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_COPY_NOT_REPLACED, path), details, cause)
+
+		/**
+		 * Another process was changing the store for longer than a change waits, so nothing was changed. The
+		 * details give the path of its [lockFile].
+		 */
+		fun busy(lockFile: String): StorageFailed =
+			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_BUSY), details = lockFile)
 
 		/**
 		 * No stored certificate [fingerprint] exists to reference from [scope]; the scope phrasing

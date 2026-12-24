@@ -552,6 +552,123 @@ class AdESPolicyTest : FunSpec({
 		}
 	}
 	
+	test("a suite is that of the context asked for where a policy gives timestamps dates of their own") {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		val section = xml.substringAfter("<Timestamp>").substringBefore("</BasicSignatureConstraints>")
+		val dated = section.substringBeforeLast("<Cryptographic />") +
+			"<Cryptographic Level=\"FAIL\"><AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\">" +
+			"<Algo Date=\"2040-06-30\" Size=\"1900\">RSA</Algo></AlgoExpirationDate></Cryptographic>"
+		val file = tempfile(suffix = ".xml").apply { writeText(xml.replace(section, dated)) }
+		fun rsaExpiry(suite: CryptographicSuite?): String? =
+			expiryIn(suite.shouldNotBeNull(), SignatureAlgorithm.RSA_SHA256, 2048)
+
+		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.SIGNATURE)) shouldBe "2027-01-01"
+		rsaExpiry(policy.cryptographicSuite(policyFile = file, context = Context.TIMESTAMP)) shouldBe "2040-06-30"
+		rsaExpiry(policy.cryptographicSuite(policyFile = file)) shouldBe "2040-06-30"
+	}
+
+	/** The expiration table a policy file gives a section of its own in [policyFileWithOwnTables]. */
+	val ownTable = """<AlgoExpirationDate Level="INFORM" Format="dd.MM.yyyy" UpdateDate="01.02.2020">
+		<Algo Date="01.08.2021">SHA1</Algo><Algo Date="01.03.2029" Size="1900">RSA</Algo></AlgoExpirationDate>"""
+
+	/**
+	 * A policy file that holds the default ETSI policy, in which each context the default leaves to the main
+	 * `Cryptographic` section has [section] instead of its empty one.
+	 */
+	fun policyFileWithSections(section: String): File {
+		val xml = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+		xml.split("<Cryptographic />").size shouldBe 14
+		return tempfile(suffix = ".xml").apply { writeText(xml.replace("<Cryptographic />", section)) }
+	}
+
+	/** The suite DSS reads [loaded] by in each context a policy file can give a section of its own. */
+	fun suitesOf(loaded: EtsiValidationPolicy): List<CryptographicSuite> =
+		listOf(Context.SIGNATURE, Context.COUNTER_SIGNATURE, Context.TIMESTAMP, Context.REVOCATION).flatMap { context ->
+			listOf(
+				loaded.getSignatureCryptographicConstraint(context),
+				loaded.getCertificateCryptographicConstraint(context, SubContext.SIGNING_CERT),
+				loaded.getCertificateCryptographicConstraint(context, SubContext.CA_CERTIFICATE),
+			)
+		} + loaded.evidenceRecordCryptographicConstraint
+
+	/** What DSS reads from [suite]: its levels, its update date, and the days SHA-1 and a 2048-bit RSA key expire. */
+	fun expiryRules(suite: CryptographicSuite): List<Any?> = listOf(
+		suite.algorithmsExpirationDateLevel,
+		suite.algorithmsExpirationDateAfterUpdateLevel,
+		suite.cryptographicSuiteUpdateDate?.let { Instant.fromEpochMilliseconds(it.time).toString().take(10) },
+		CryptographicSuiteUtils.getExpirationDate(suite, DigestAlgorithm.SHA1)
+			?.let { Instant.fromEpochMilliseconds(it.time).toString().take(10) },
+		expiryIn(suite, SignatureAlgorithm.RSA_SHA256, 2048),
+	)
+
+	test("whatever the constraints set reaches each section with an expiration table of its own, in its format") {
+		val file = policyFileWithSections("<Cryptographic>$ownTable</Cryptographic>")
+		val constraints = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.WARN,
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL,
+			policyUpdateDate = "2026-11-12",
+			expirationDateOverrides = mapOf("SHA1" to "2020-05-31", "RSA" to "2027-06-15"),
+		)
+
+		val loaded = policy.load(file, constraints) as EtsiValidationPolicy
+
+		suitesOf(loaded).map(::expiryRules) shouldBe
+			List(13) { listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", "2027-06-15") }
+		expiryRules(signatureSuite(policy.load(null, constraints) as EtsiValidationPolicy)) shouldBe
+			listOf(Level.WARN, Level.FAIL, "2026-11-12", "2020-05-31", "2027-01-01")
+	}
+
+	test("a section with an expiration table of its own keeps what the constraints leave unset") {
+		val file = policyFileWithSections("<Cryptographic>$ownTable</Cryptographic>")
+
+		listOf(
+			AlgorithmConstraintsConfig() to
+				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2021-08-01", "2029-03-01"),
+			AlgorithmConstraintsConfig(expirationLevelAfterUpdate = AlgorithmConstraintLevel.WARN) to
+				listOf(Level.INFORM, Level.WARN, "2020-02-01", "2021-08-01", "2029-03-01"),
+			AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("SHA1" to "2030-01-01")) to
+				listOf(Level.INFORM, Level.INFORM, "2020-02-01", "2030-01-01", "2029-03-01"),
+		).forEach { (constraints, expected) ->
+			val loaded = policy.load(file, constraints) as EtsiValidationPolicy
+
+			suitesOf(loaded).map(::expiryRules) shouldBe List(13) { expected }
+		}
+	}
+
+	test("a section without an expiration table of its own goes on reading the main one") {
+		val file = policyFileWithSections("<Cryptographic Level=\"WARN\" />")
+		val constraints = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.INFORM,
+			policyUpdateDate = "2026-11-12",
+			expirationDateOverrides = mapOf("SHA1" to "2020-05-31", "RSA:1900" to "2028-06-15"),
+		)
+
+		val loaded = policy.load(file, constraints) as EtsiValidationPolicy
+		loaded.timestampConstraints.basicSignatureConstraints.cryptographic.algoExpirationDate.shouldBeNull()
+		loaded.cryptographic.algoExpirationDate.algos.single { it.value == "SHA1" }.date = "2019-01-01"
+
+		suitesOf(loaded).map(::expiryRules) shouldBe
+			List(13) { listOf(Level.INFORM, Level.WARN, "2026-11-12", "2019-01-01", "2028-06-15") }
+	}
+
+	test("a date only one section's date format cannot hold is left out there alone, and reported once") {
+		val file = policyFileWithSections("<Cryptographic>${ownTable.replace("dd.MM.yyyy", "yyyy")}</Cryptographic>")
+		lateinit var loaded: EtsiValidationPolicy
+
+		val warnings = warningsLoggedDuring {
+			val constraints = AlgorithmConstraintsConfig(expirationDateOverrides = mapOf("MD5" to "2027-06-15"))
+			loaded = policy.load(file, constraints) as EtsiValidationPolicy
+		}
+
+		loaded.cryptographic.algoExpirationDate.algos.single { it.value == "MD5" }.date shouldBe "2027-06-15"
+		loaded.timestampConstraints.basicSignatureConstraints.cryptographic.algoExpirationDate.algos
+			.none { it.value == "MD5" } shouldBe true
+		warnings shouldBe listOf(
+			"Ignoring the expiration date override of MD5, '2027-06-15': it is not a date in the form YYYY-MM-DD, " +
+				"or the validation policy's date format cannot hold it",
+		)
+	}
+	
 	test("disabled hash algorithm is removed from acceptable digest algorithms") {
 		val loaded = policy.load(
 			policyFile = null,

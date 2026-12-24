@@ -11,6 +11,7 @@ import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -355,6 +356,34 @@ class DssArchivingRepositoryTest : FunSpec({
 		repo.needsArchivalRenewal(pdf.absolutePath).shouldBeRight().need shouldBe RenewalNeed.NO_SIGNATURE
 	}
 
+	test("a verdict reached without a configuration that resolves is not cached, as it lacks the trust anchors") {
+		LoopbackSigning(tempdir()).use { scene ->
+			val signer = scene.signer("Expired Signer", validForDays = -1)
+			val anchors = scene.trusting(scene.signerCa, scene.timestampCa)
+			val global = scene.global(validation = ValidationConfig(allowExpiredCertificate = true))
+			val config = ResolvedConfig.resolve(global, null, null).shouldBeRight()
+			val signed = scene.signing(signer, anchors)
+				.signDocument(scene.parameters(signer, SignatureLevel.PADES_BASELINE_B, config = config))
+				.shouldBeRight()
+			val file = File(tempdir(), "signed.pdf").apply { writeBytes(signed.outputBytes) }
+
+			/** Whether the verdict that the document is past saving is cached when [active] is configured. */
+			suspend fun cachedUnder(active: GlobalConfig): Boolean {
+				val cache = FileRenewalCheckCache(tempdir().toPath().resolve("cache.json"))
+				scene.archiving(anchors, cache, scene.configRepository(active)).needsArchivalRenewal(file.absolutePath)
+					.shouldBeRight().need shouldBe RenewalNeed.UNRECOVERABLE
+				return cache.get(file.absolutePath)?.terminal == true
+			}
+
+			cachedUnder(global).shouldBeTrue()
+			cachedUnder(
+				global.copy(
+					defaultHashAlgorithm = HashAlgorithm.SHA256, disabledHashAlgorithms = setOf(HashAlgorithm.SHA256),
+				),
+			).shouldBeFalse()
+		}
+	}
+
 	test("a verdict cached before profiles were recorded is not replayed, not even under the global configuration") {
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
 		val trustStore = mockk<TrustStore>()
@@ -393,18 +422,19 @@ class DssArchivingRepositoryTest : FunSpec({
 		).map { needAfter(it) } shouldBe List(4) { RenewalNeed.NO_SIGNATURE }
 	}
 
-	test("a cached verdict replays without reading the trust store, so an unreadable one cannot spoil it") {
+	test("a cached verdict is not replayed while the trust store cannot be read, whose error comes instead") {
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
+		val unreadable = TrustStoreError.storageFailed("unreadable")
 		val trustStore = mockk<TrustStore>()
-		coEvery { trustStore.resolve(any()) } returns TrustStoreError.storageFailed("unreadable").left()
+		coEvery { trustStore.resolve(any()) } returns unreadable.left()
 		val cache = FileRenewalCheckCache(tempdir().toPath().resolve("cache.json"))
 		val (repo, _) = inspectingRepository(trustStore, cache)
 		val pdf = createPlainPdf("cached-no-anchors.pdf")
 		cache.put(pdf.absolutePath, cachedNotNeeded(pdf, profile = "corp"))
 
-		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeRight()
-			.need shouldBe RenewalNeed.NOT_NEEDED
-		coVerify(exactly = 0) { trustStore.resolve(any()) }
+		repo.needsArchivalRenewal(pdf.absolutePath, resolvedConfig = resolved(corpProfile)).shouldBeLeft() shouldBe
+			unreadable
+		cache.get(pdf.absolutePath) shouldBe cachedNotNeeded(pdf, profile = "corp")
 	}
 
 	test("a document below B-LT whose signing certificate is unknown is not reported as one that can wait") {

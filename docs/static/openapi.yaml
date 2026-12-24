@@ -234,7 +234,11 @@ paths:
                 contentType: application/pdf
       responses:
         '200':
-          description: The signed PDF.
+          description: >
+            The signed PDF. Its signature can be below the level asked for, when the revocation data or
+            the timestamp that level needs could not be embedded: compare `signatureLevel` in the
+            `X-OmniSign-Result` header with the level requested, or with the profile's when the request
+            named none, before you treat the document as one of that level.
           headers:
             X-OmniSign-Result:
               description: '`SigningResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
@@ -299,7 +303,8 @@ paths:
             was certified with no changes allowed or an earlier signature locked it
             (`LOCKED_DOCUMENT`), a level above `PADES_BASELINE_B`, which carries a timestamp, while
             TIMESTAMP is disabled, the hash
-            algorithm is past its expiration date under a FAIL level, or the revocation data shows
+            algorithm is past its expiration date under a FAIL level, the signing key is of a type
+            and size past theirs under such a level (`EXPIRED_KEY`), or the revocation data shows
             the signing certificate, or a certificate above it in its chain, revoked or suspended.
           content:
             application/json:
@@ -316,6 +321,8 @@ paths:
                   value: { error: LOCKED_DOCUMENT, message: "The PDF does not accept further signatures: it was certified with no changes allowed, or an earlier signature locked it", details: "The creation of new signatures is not permitted in the current document. Reason : DocMDP dictionary does not permit a new signature creation!" }
                 expiredAlgorithm:
                   value: { error: EXPIRED_ALGORITHM, message: "Algorithm RIPEMD160 expired on 2014-08-01 per ETSI TS 119 312. Signatures created with this algorithm may fail validation.", details: "Change the hash algorithm, or lower the algorithm expiration level to WARN to override." }
+                expiredKey:
+                  value: { error: EXPIRED_KEY, message: "The signing key, RSA with 1024 bits, expired on 2019-10-01 per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.", details: "Sign with a certificate whose key is larger or of another type, or lower the algorithm expiration level to WARN to override." }
                 certificateRevoked:
                   value: { error: CERTIFICATE_REVOKED, message: "The certificate issued to Example Seal has been revoked or suspended, so the document was not signed: the signature would not validate. Sign with another certificate", details: "Subject: CN=Example Seal; serial number: 4660; issuer: CN=Example CA; revoked on: 2026-11-02T08:30:00Z; reason: keyCompromise" }
         '429':
@@ -490,7 +497,9 @@ paths:
         - {}
       responses:
         '200':
-          description: The extended PDF.
+          description: >
+            The extended PDF, also when it is below the level asked for. Compare `newLevel` in the
+            `X-OmniSign-Result` header with that level before you keep the document.
           headers:
             X-OmniSign-Result:
               description: '`TimestampResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
@@ -1356,8 +1365,11 @@ components:
           example: { error: RATE_LIMIT_EXCEEDED, message: "Too many requests — please slow down and try again later.", details: null }
     InternalError:
       description: >
-        Unhandled server error. `details` carries the cause message only when the server runs with
-        `development: true`.
+        A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says
+        that the server cannot read its trusted certificates, or one of those that the profile of the
+        request trusts or the exported configuration contains: nothing is signed, timestamped, inspected
+        for a timestamp or exported with it until the administrator has repaired the store. `details`
+        carries the cause message only when the server runs with `development: true`.
       content:
         application/json:
           schema:
@@ -1559,17 +1571,32 @@ components:
             The identifier DSS gives the new signature (`S-…`), under which a validation of the
             signed document lists it.
         signatureLevel:
-          allOf:
-            - $ref: '#/components/schemas/SignatureLevel'
+          type: string
+          enum:
+            - PADES_BASELINE_B
+            - PADES_BASELINE_T
+            - PADES_BASELINE_LT
+            - PADES_BASELINE_LTA
+            - UNKNOWN
           description: >
             The PAdES level the new signature reached, read back out of the signed document.
-            Signatures the document already carried do not count, whatever their level.
+            Signatures the document already carried do not count, whatever their level. It is below the
+            level asked for when what that level needs could not be embedded, and `UNKNOWN` when it
+            could not be read back.
         annotatedWarnings:
           type: array
+          description: >
+            Warnings of the signing. When the signature is below the level asked for, or its level is
+            `UNKNOWN`, the first one says so, names the levels and gives the reason. Its key is
+            `WARNING_LEVEL_REVOCATION_DATA_MISSING`, `WARNING_LEVEL_CHAIN_UNTRUSTED`,
+            `WARNING_LEVEL_TIMESTAMP_MISSING` or `WARNING_LEVEL_UNCONFIRMED`.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         hasRevocationWarnings:
           type: boolean
+          description: >
+            Whether revocation data could not be obtained, or the signature is below the level asked for
+            or of an `UNKNOWN` one, so that a client should ask its user before keeping the document.
 
     TimestampResultMeta:
       type: object
@@ -1577,16 +1604,27 @@ components:
       required: [newLevel, annotatedWarnings, revocationDataMissing, revocationNotRefreshed, achievedLevelUnknown]
       properties:
         newLevel:
-          $ref: '#/components/schemas/SignatureLevel'
+          description: >
+            The PAdES level the returned document reached, the lowest among its signatures, as an
+            extension covers them all. It is below the level asked for when what that level needs could
+            not be embedded, and not confirmed when `achievedLevelUnknown` is `true`.
+          allOf:
+            - $ref: '#/components/schemas/SignatureLevel'
         annotatedWarnings:
           type: array
+          description: >
+            Warnings of the extension. When the document is below the level asked for, or its level
+            could not be read back, the first one says so, names the levels and gives the reason, under
+            the same keys as in `SigningResultMeta`.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         revocationDataMissing:
           type: boolean
           description: >
-            Whether the extension could not embed the revocation data the requested level needs, so
-            the returned document stays below that level.
+            Whether revocation data the requested level needs could not be embedded, or the document is
+            below that level for any other reason, so that a client should ask its user before keeping
+            the document. It is also `true` when the data for a certificate is older than the signature
+            or timestamp it has to cover and newer data could not be downloaded.
         revocationNotRefreshed:
           type: boolean
           description: >
@@ -1596,8 +1634,10 @@ components:
         achievedLevelUnknown:
           type: boolean
           description: >
-            Whether the level the returned document reached could not be read back from it, so
-            that `newLevel` only repeats the requested level.
+            Whether the returned document has no PAdES level that could be read back from it. Either it
+            could not be read, and `newLevel` only repeats the requested level, or its signatures all
+            have another form, such as plain PKCS#7, and `newLevel` is the level whose additions they
+            hold.
 
     DocumentTimestampInfo:
       type: object
@@ -1797,6 +1837,8 @@ components:
           description: >
             What limits the report as a whole: `VALIDATION_TRUST_STORE_UNREADABLE` when the server
             could not read its trust store and validated without the certificates it holds,
+            `VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE` for each certificate of the store it could not
+            read and validated without, whose subject is the argument,
             `WARNING_REVOCATION_DOWNLOADS_LIMITED` when the document needs more revocation data than the
             server fetches for one document, and a warning, such as one about missing revocation data,
             that concerns no signature or timestamp of the document. Usually empty.
@@ -1908,6 +1950,11 @@ components:
             $ref: '#/components/schemas/TimestampValidationResult'
         policyUntrusted:
           type: boolean
+          description: >
+            Whether the signature's trust anchor is a trusted certificate of the server's policy with the
+            type `TSA`. Such a signature keeps its `indication`, but `overallResult` is never `VALID` with it.
+            A signature that only a trusted certificate which is no certificate authority vouches for is
+            `INDETERMINATE` instead, and the first of its `errors` says why.
         revocations:
           type: array
           items:
@@ -1966,6 +2013,12 @@ components:
             type: string
         policyUntrusted:
           type: boolean
+          description: >
+            Whether the timestamp's trust anchor is a trusted certificate of the server's policy with the
+            type `CA`, or one that is no certificate authority while the validation policy lets a timestamp
+            without a trusted chain pass. Such a timestamp proves nothing about the signatures it covers:
+            their `indication` is the one they would have if nobody trusted it, unless the validation gives
+            a stricter one. The raw reports know nothing of these rules and still count it.
         chain:
           type: array
           items:
@@ -2000,6 +2053,9 @@ components:
           type: boolean
         sealedByTimestamp:
           type: boolean
+          description: >-
+            Whether a document timestamp covers this revocation data that passed validation itself and
+            whose authority is trusted for timestamping, so that it proves when the data already existed.
         origin:
           type: string
         sourceUrl:

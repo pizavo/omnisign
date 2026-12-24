@@ -159,4 +159,11 @@ class DssTokenServiceCertificateNamesTest : FunSpec({
 		listed.issuerDN shouldBe issuerName
 		listed.alias shouldBe "${commonNameOf(listed.subjectDN)}-1@${card.id}"
 	}
+
+	test("a certificate gives the type and size of its key, listed from a file and from a token without logging in") {
+		val fromFile = service.loadCertificatesSilent(file, password.sensitive()).shouldBeRight()
+		val fromToken = service.listCertificatesNoLogin(card).shouldBeRight()
+
+		(fromFile + fromToken).map { it.keyAlgorithm to it.keySize } shouldBe List(3) { "EC" to 256 }
+	}
 })

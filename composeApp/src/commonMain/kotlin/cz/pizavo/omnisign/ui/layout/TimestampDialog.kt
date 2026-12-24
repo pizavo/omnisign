@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.lumo.components.*
 import cz.pizavo.omnisign.lumo.components.textfield.UnderlinedTextField
 import cz.pizavo.omnisign.ui.model.TimestampDialogState
 import cz.pizavo.omnisign.ui.model.TimestampType
+import cz.pizavo.omnisign.ui.platform.VerticalScrollableColumn
 import cz.pizavo.omnisign.ui.platform.isWebPlatform
 import omnisign.composeapp.generated.resources.*
 import org.jetbrains.compose.resources.painterResource
@@ -201,23 +202,24 @@ private fun TimestampFormContent(
 }
 
 /**
- * Warning content shown when revocation data could not be obtained during
- * a B-LT extension attempt.
+ * Warning content shown when an extension did not reach the level asked for, or could not obtain
+ * revocation data that level needs.
  *
- * The explanation follows [TimestampDialogState.RevocationWarning.outputHeld]: either the extension
- * failed and continuing falls back to B-T, or it produced a document below its target level and
- * continuing saves that document as it is. Each warning is a [WarningRow], whose count of
- * certificates lists them when clicked, and the details DSS gave of a failure follow without the
- * internal identifiers [sanitizeDssDetails] removes, as [ErrorContent] shows them.
+ * For a document below its level the level it reached and the one asked for are shown
+ * ([TimestampDialogState.RevocationWarning.missedLevel]). Otherwise the explanation follows
+ * [TimestampDialogState.RevocationWarning.outputHeld]: either the extension failed and continuing
+ * falls back to B-T, or it produced a document that lacks some revocation data and continuing saves
+ * that document as it is. Each warning is a [WarningRow], whose count of certificates lists them when
+ * clicked, and the details DSS gave of a failure follow without the internal identifiers
+ * [sanitizeDssDetails] removes, as [ErrorContent] shows them.
  *
  * @param state The [TimestampDialogState.RevocationWarning] state.
  */
 @Composable
 private fun TimestampRevocationWarningContent(state: TimestampDialogState.RevocationWarning) {
-	Column(
-		modifier = Modifier
-			.fillMaxSize()
-			.padding(24.dp),
+	VerticalScrollableColumn(
+		modifier = Modifier.fillMaxSize(),
+		contentPadding = PaddingValues(24.dp),
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
 		Row(
@@ -230,20 +232,30 @@ private fun TimestampRevocationWarningContent(state: TimestampDialogState.Revoca
 				modifier = Modifier.size(20.dp),
 				tint = LumoTheme.colors.warning,
 			)
-			Text(text = stringResource(Res.string.label_revocation_unavailable), style = LumoTheme.typography.h4)
+			Text(
+				text = stringResource(
+					if (state.missedLevel != null) Res.string.timestamp_level_not_reached_title
+					else Res.string.label_revocation_unavailable
+				),
+				style = LumoTheme.typography.h4,
+			)
 		}
 
 		Spacer(modifier = Modifier.height(4.dp))
 
 		Text(
-			text = if (state.outputHeld) {
-				stringResource(Res.string.timestamp_revocation_incomplete_message)
-			} else {
-				stringResource(Res.string.timestamp_revocation_message)
-			},
+			text = stringResource(
+				when {
+					state.missedLevel != null -> Res.string.timestamp_level_not_reached_body
+					state.outputHeld -> Res.string.timestamp_revocation_incomplete_message
+					else -> Res.string.timestamp_revocation_message
+				}
+			),
 			style = LumoTheme.typography.body2,
 			color = LumoTheme.colors.textSecondary,
 		)
+
+		state.missedLevel?.let { MissedLevelRows(reached = state.reachedLevel, requested = it) }
 
 		Spacer(modifier = Modifier.height(8.dp))
 
@@ -358,7 +370,7 @@ private fun TimestampSuccessContent(state: TimestampDialogState.Success) {
 				style = LumoTheme.typography.body2,
 				color = LumoTheme.colors.textSecondary,
 			)
-			Text(text = state.newLevel, style = LumoTheme.typography.body2)
+			Text(text = shownLevel(state.newLevel), style = LumoTheme.typography.body2)
 		}
 
 		if (state.warnings.isNotEmpty()) {

@@ -124,6 +124,53 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		result.annotatedWarnings shouldBe listOf(warning)
 	}
 
+	test("a document the server extended below the level asked for keeps the level it reached and the reason") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LTA",
+			),
+		)
+		val header = Json.encodeToString(
+			TimestampResultMeta(
+				newLevel = "PADES_BASELINE_T",
+				annotatedWarnings = listOf(shortfall),
+				revocationDataMissing = true,
+			),
+		)
+		val repository = RemoteArchivingRepository(
+			mockApiClient { respond(content = byteArrayOf(1), headers = headersOf("X-OmniSign-Result", header)) },
+		)
+
+		val result = repository.extendDocument(smallRequest).shouldBeRight()
+
+		result.achievedLevel shouldBe SignatureLevel.PADES_BASELINE_T
+		result.levelShortfall shouldBe shortfall.summary
+		result.fallsShortOf(SignatureLevel.PADES_BASELINE_LTA) shouldBe true
+	}
+
+	test("a document whose level the server could not tell falls short only when the server says so") {
+		val unconfirmed = AnnotatedWarning(
+			LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, "PADES_BASELINE_LTA"),
+		)
+		listOf(emptyList(), listOf(unconfirmed)).forEach { warnings ->
+			val header = Json.encodeToString(
+				TimestampResultMeta(
+					newLevel = "PADES_BASELINE_LTA",
+					annotatedWarnings = warnings,
+					achievedLevelUnknown = true,
+				),
+			)
+			val repository = RemoteArchivingRepository(
+				mockApiClient { respond(content = byteArrayOf(1), headers = headersOf("X-OmniSign-Result", header)) },
+			)
+
+			val result = repository.extendDocument(smallRequest).shouldBeRight()
+
+			result.achievedLevel shouldBe null
+			result.fallsShortOf(SignatureLevel.PADES_BASELINE_LTA) shouldBe warnings.isNotEmpty()
+		}
+	}
+
 	test("fails when the server omits the result metadata header") {
 		val repository = RemoteArchivingRepository(mockApiClient { respond(content = byteArrayOf(1)) })
 
@@ -260,6 +307,13 @@ class RemoteArchivingRepositoryTest : FunSpec({
 		malformed.shouldBeInstanceOf<ArchivingError.MalformedDocument>()
 		malformed.text shouldBe ArchivingError.malformedPdf().text
 		listOf(encrypted, malformed).map { it.details } shouldBe listOf(null, null)
+	}
+
+	test("says that the server cannot read its trusted certificates when it extends no document for that") {
+		val error = extensionRefusal("TRUST_STORE_FAILED", HttpStatusCode.InternalServerError)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_TRUST_STORE_FAILED)
+		error.details shouldBe null
 	}
 
 	test("says the server could not obtain a timestamp for the extension, without naming its timestamp server") {

@@ -65,6 +65,16 @@ sealed interface SigningError : OperationError, LocalizableError {
 	) : SigningError
 
 	/**
+	 * The signing key is of a type and size whose expiration date has passed, and the configured level
+	 * refuses such a key.
+	 */
+	data class ExpiredKey(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
+	/**
 	 * The revocation data obtained for the signing certificate, or for a certificate above it in its
 	 * chain, shows it revoked or suspended, so the document is not signed: the signature would not
 	 * validate.
@@ -196,6 +206,13 @@ sealed interface SigningError : OperationError, LocalizableError {
 			ExpiredAlgorithm(LocalizableText.of(MessageKey.SERVER_ALGORITHM_EXPIRED), details, cause)
 
 		/**
+		 * The server refused a server-delegated signature because the key of the signing certificate is of a
+		 * type and size that have expired (web target), which names neither them nor the date.
+		 */
+		fun remoteKeyExpired(details: String? = null, cause: Throwable? = null): ExpiredKey =
+			ExpiredKey(LocalizableText.of(MessageKey.SERVER_KEY_EXPIRED), details, cause)
+
+		/**
 		 * The server refused a server-delegated signature because the signing certificate, or a certificate
 		 * above it in its chain, is revoked or suspended (web target), which does not name the certificate.
 		 */
@@ -243,12 +260,29 @@ sealed interface SigningError : OperationError, LocalizableError {
 			InvalidParameters(LocalizableText.of(MessageKey.SIGNING_LEVEL_NEEDS_TIMESTAMP, level))
 
 		/**
+		 * The signature was made, but below the level asked for or at an unknown one, as [text] says, and
+		 * the caller does not take it for that reason. [details] holds the other warnings of the signing.
+		 */
+		fun levelNotReached(text: LocalizableText, details: String? = null): SigningFailed =
+			SigningFailed(text, details)
+
+		/**
 		 * The hash algorithm [algorithm] expired on [expirationDate] per ETSI TS 119 312, and the
 		 * configured level refuses it, with [details] saying what to do instead.
 		 */
 		fun expiredAlgorithm(algorithm: String, expirationDate: String, details: String? = null): ExpiredAlgorithm =
 			ExpiredAlgorithm(
 				LocalizableText.of(MessageKey.SIGNING_ALGORITHM_EXPIRED, algorithm, expirationDate),
+				details,
+			)
+
+		/**
+		 * A signing key of the type [keyType] and [keySize] bits expired on [expirationDate], and the
+		 * configured level refuses it, with [details] saying what to do instead.
+		 */
+		fun expiredKey(keyType: String, keySize: Int, expirationDate: String, details: String? = null): ExpiredKey =
+			ExpiredKey(
+				LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, keyType, keySize.toString(), expirationDate),
 				details,
 			)
 

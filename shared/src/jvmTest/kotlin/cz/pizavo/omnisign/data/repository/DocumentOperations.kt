@@ -74,7 +74,7 @@ class DocumentOperations(
 			DssTokenService(mockk<PasswordCallback>(), pkcs11Discoverer = discoverer), configRepository,
 			mockk(relaxed = true), factory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(),
-			DssLogCapture(), guard, Pkcs11TokenLocks(),
+			DssLogCapture(), guard, Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 	}
 

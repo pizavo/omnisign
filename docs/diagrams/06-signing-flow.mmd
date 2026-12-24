@@ -24,6 +24,8 @@ sequenceDiagram
   opt signature level above B
     Repo->>Repo: require timestamp server configured
   end
+  Repo->>Repo: read the trusted certificates from the trust store
+  Note over Repo: a store that cannot be read ends the operation here, before any key is opened
 
   Note over Repo,OS: resolve the signing identity (silent pass, then interactive)
   alt keystoreFile supplied (PKCS12)
@@ -37,6 +39,9 @@ sequenceDiagram
     KS-->>Repo: private key entry
   else PKCS11 token / HSM
     Repo->>Tok: discover tokens / probe present
+    opt token needs PIN and lists its certificates without one
+      Repo->>Repo: check the type and size of the key against algorithmConstraints
+    end
     alt token needs PIN and none cached
       Repo->>Pwd: requestPassword(SIGNING_PIN_PROMPT)
       Pwd->>User: prompt
@@ -51,6 +56,7 @@ sequenceDiagram
     OS-->>Repo: private key entry
   end
 
+  Repo->>Repo: check the type and size of the key against algorithmConstraints
   opt Windows certificate store
     Repo->>Repo: reject a hash Windows CNG cannot sign with (SHA-256 / 384 / 512 only)
   end

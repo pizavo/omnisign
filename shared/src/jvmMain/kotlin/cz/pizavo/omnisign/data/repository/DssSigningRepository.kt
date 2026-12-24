@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
@@ -27,6 +28,7 @@ import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import cz.pizavo.omnisign.domain.repository.*
@@ -40,6 +42,7 @@ import eu.europa.esig.dss.model.ToBeSigned
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pades.SignatureImageParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
+import eu.europa.esig.dss.spi.DSSPKUtils
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.x509.revocation.RevocationToken
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
@@ -73,7 +76,9 @@ import eu.europa.esig.dss.enumerations.SignatureLevel as DssSignatureLevel
  * the level of the signature just made, as [SigningResult.signatureId] is the identifier DSS gives it:
  * the signatures the document carried before do not count. A
  * signing tool that overstated a conformance level would be worse than one that declined to state
- * it, and the request alone is not evidence of anything.
+ * it, and the request alone is not evidence of anything. The first warning of such a result, and of one
+ * whose level cannot be read back, says so and why ([withLevelShortfall]), and
+ * [SigningResult.hasRevocationWarnings] has the frontends act on it.
  *
  * A [CancellationException] is passed on rather than returned as a [SigningError]: cancelling the
  * coroutine an operation runs in, as closing the window or a client hanging up does, is no failure
@@ -94,6 +99,7 @@ class DssSigningRepository(
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 	private val tokenLocks: Pkcs11TokenLocks,
+	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 ) : SigningRepository {
 	
@@ -128,6 +134,11 @@ class DssSigningRepository(
 	 * is past its expiration date under a FAIL level, and once the key is known when the hash an
 	 * EdDSA key's curve fixes is; under a WARN level, either signs with a warning instead.
 	 *
+	 * Fails with [SigningError.ExpiredKey] once the key is known, before it signs, when keys of its type
+	 * and size are past their expiration date under a FAIL level, and signs with a warning when they are
+	 * under a WARN level ([SigningKeyExpirationChecker]). A key on a token that lists its certificates
+	 * without a login is refused before the PIN is asked for ([resolveFromLockedToken]).
+	 *
 	 * The level, requested or configured, alone decides whether the signature carries a timestamp:
 	 * a [SignatureLevel.PADES_BASELINE_B] signature carries none, needs no timestamp server and never
 	 * sets one up, and every higher level carries one. At such a level, signing fails with
@@ -139,6 +150,12 @@ class DssSigningRepository(
 	 * timestamp server is set to: it is disabled, or past its expiration date under a FAIL level.
 	 * Under a WARN level the document is signed with a warning instead. Every timestamp the signature
 	 * gets digests with that algorithm.
+	 *
+	 * Fails with the [TrustStore]'s error before any key is looked up, whatever the level, when the
+	 * certificates trusted for the profile cannot all be read. Without them the revocation check below would
+	 * pass over a certificate whose chain they anchor, so a revoked one could sign, and a B-LT or B-LTA
+	 * signature would lack its revocation data. A store that was never used holds no certificates and is
+	 * no failure.
 	 *
 	 * Fails with [SigningError.CertificateRevoked] before the key signs when the revocation data
 	 * fetched for the signing certificate's chain shows the certificate, or one above it, revoked or
@@ -212,10 +229,12 @@ class DssSigningRepository(
 				return SigningError.malformedDocument(details = "input has no %PDF- header").left()
 			}
 
+			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
+
 			val keyResult = if (parameters.keystoreFile != null) {
 				resolveKeyFromKeystore(parameters)
 			} else {
-				resolvePrivateKey(parameters)
+				resolvePrivateKey(parameters, resolvedConfig)
 			}
 			val resolvedKey = keyResult.getOrElse {
 				currentCoroutineContext().ensureActive()
@@ -237,9 +256,16 @@ class DssSigningRepository(
 					privateKey, effectiveEncryption, effectiveHash,
 					resolvedKey.tokenType, resolvedConfig, expiryWarnings,
 				).getOrElse { return it.left() }
+				expiredKeyError(
+					signatureAlgorithm.encryptionAlgorithm,
+					DSSPKUtils.getPublicKeySize(privateKey.certificate.publicKey),
+					resolvedConfig,
+					expiryWarnings,
+				)?.let { return it.left() }
 				val statusAlert = CollectingStatusAlert()
 				val (service, verifier, tlWarnings, revocationDownloads) = buildSigningService(
 					resolvedConfig,
+					anchors,
 					dssSignatureLevel,
 					statusAlert
 				)
@@ -261,13 +287,7 @@ class DssSigningRepository(
 				val logSession = logCapture.start()
 				try {
 					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
-					
-					val sanitized = warningSanitizer.sanitize(
-						statusAlert.drain() + (keyWarnings + logSession.stop()).distinct(),
-						certIdNames,
-						SIGNING_SUPPRESSED_CATEGORIES,
-						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
-					)
+					val signingWarnings = statusAlert.drain() + (keyWarnings + logSession.stop()).distinct()
 					
 					val outputBytes = withContext(Dispatchers.IO) {
 						signedDocument.openStream().use { it.readAllBytes() }
@@ -275,15 +295,23 @@ class DssSigningRepository(
 					
 					val created =
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					val reachedLevel = created?.level
+					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
+					val sanitized = warningSanitizer.sanitize(
+						signingWarnings,
+						certIdNames,
+						if (fallsShort) SHORTFALL_SUPPRESSED_CATEGORIES else SIGNING_SUPPRESSED_CATEGORIES,
+						ownWarnings = expiryWarnings + tlWarnings + revocationDownloads.warnings(),
+					).let { if (fallsShort) it.withLevelShortfall(reachedLevel, effectiveLevel) else it }
 
 					SigningResult(
 						outputBytes = outputBytes,
 						outputName = parameters.inputName,
 						signatureId = created?.id ?: fallbackSignatureId(parameters.inputName),
-						signatureLevel = (created?.level ?: effectiveLevel).name,
+						signatureLevel = reachedLevel?.name ?: SigningResult.UNKNOWN_LEVEL,
 						annotatedWarnings = sanitized.annotatedSummaries,
 						rawWarnings = sanitized.raw,
-						hasRevocationWarnings = sanitized.hasRevocationWarnings,
+						hasRevocationWarnings = fallsShort || sanitized.hasRevocationWarnings,
 					).right()
 				} finally {
 					logSession.stop()
@@ -690,19 +718,20 @@ class DssSigningRepository(
 	 * would never contact it.
 	 *
 	 * Uses [DssServiceFactory.buildSigningCertificateVerifier], which loads EU LOTL and custom
-	 * trusted-list sources together with the directly-trusted certificates resolved from the
-	 * [TrustStore] for the active scope, so that TSA and certificate chains are properly trusted.
+	 * trusted-list sources together with the directly-trusted certificates, so that TSA and
+	 * certificate chains are properly trusted.
 	 *
+	 * @param anchors The certificates the [TrustStore] holds for [resolvedConfig]'s profile.
 	 * @param statusAlert A [CollectingStatusAlert] that will capture verifier warnings
 	 *   (missing revocation data, uncovered POE, etc.) fired during the signing operation.
 	 * @return The wired [PAdESService], the verifier behind it, and any TL-loading warnings.
 	 */
-	private suspend fun buildSigningService(
+	private fun buildSigningService(
 		resolvedConfig: ResolvedConfig,
+		anchors: List<ResolvedTrustAnchor>,
 		signatureLevel: DssSignatureLevel,
 		statusAlert: CollectingStatusAlert,
 	): SigningService {
-		val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { emptyList() }
 		val (cv, tlWarnings, revocationDownloads) = dssServiceFactory.buildSigningCertificateVerifier(
 			resolvedConfig,
 			anchors
@@ -788,7 +817,8 @@ class DssSigningRepository(
 	 * with the other token's PIN, spending one of the named token's PIN attempts.
 	 */
 	private suspend fun resolvePrivateKey(
-		parameters: SigningParameters
+		parameters: SigningParameters,
+		config: ResolvedConfig,
 	): OperationResult<ResolvedKey> {
 		val alias = parameters.certificateAlias
 		val noKey = alias?.let { SigningError.noCertificateFoundForAlias(it) } ?: SigningError.noCertificateFound()
@@ -816,7 +846,7 @@ class DssSigningRepository(
 		}
 		
 		for (tokenInfo in deferredPinTokens) {
-			resolveFromLockedToken(tokenInfo, parameters)
+			resolveFromLockedToken(tokenInfo, parameters, config)
 				.onLeft { openFailure = it }
 				.getOrNull()?.let { return it.right() }
 		}
@@ -827,6 +857,9 @@ class DssSigningRepository(
 	/**
 	 * Resolve a signing key for [parameters] from [tokenInfo], a token that is still locked and has no PIN
 	 * stored for it, or one it refused, with the PIN the user enters through [TokenService.requestPin].
+	 *
+	 * When the token lists the certificate [parameters] name without a login and [config] refuses its key as
+	 * expired, that error is returned and no PIN is asked for ([expiredKeyBeforePin]).
 	 *
 	 * A token whose library the user registered as having its own PIN pad ([TokenService.hasOwnPinPad]) is
 	 * opened with no PIN first, which it asks for on that pad. When it has no pad after all, that login
@@ -844,8 +877,10 @@ class DssSigningRepository(
 	private suspend fun resolveFromLockedToken(
 		tokenInfo: TokenInfo,
 		parameters: SigningParameters,
+		config: ResolvedConfig,
 	): OperationResult<ResolvedKey?> {
 		stillClosing(tokenInfo)?.let { return it.left() }
+		expiredKeyBeforePin(tokenInfo, parameters, config)?.let { return it.left() }
 		var missingPin: MissingTokenPinException? = null
 		if (tokenService.hasOwnPinPad(tokenInfo)) {
 			try {
@@ -858,6 +893,26 @@ class DssSigningRepository(
 		val pin = tokenService.requestPin(tokenInfo)
 			?: return SigningError.pinEntryCancelled(tokenInfo.name, missingPin?.message, missingPin).left()
 		return tryResolveFromToken(tokenInfo, pin, parameters, passwordIsStored = false)
+	}
+
+	/**
+	 * The error that refuses the key of the certificate [parameters] name as expired under [config], or
+	 * `null` when nothing does or [tokenInfo] does not list that certificate without a login. The key
+	 * is judged again once the token is open, which is also when a warning about it is given.
+	 */
+	@Suppress("ReturnCount")
+	private suspend fun expiredKeyBeforePin(
+		tokenInfo: TokenInfo,
+		parameters: SigningParameters,
+		config: ResolvedConfig,
+	): SigningError.ExpiredKey? {
+		val alias = parameters.certificateAlias ?: return null
+		val listed = tokenService.listCertificatesNoLogin(tokenInfo).getOrNull()?.firstOrNull { it.alias == alias }
+		val keyAlgorithm = DssEncryptionAlgorithm.forName(listed?.keyAlgorithm, null) ?: return null
+		val keySize = listed?.keySize ?: return null
+		val requested = (parameters.encryptionAlgorithm ?: config.encryptionAlgorithm)?.toDss()
+		val algorithm = requested?.takeIf { it.isEquivalent(keyAlgorithm) } ?: keyAlgorithm
+		return expiredKeyError(algorithm, keySize, config, mutableListOf())
 	}
 
 	/**
@@ -1223,7 +1278,8 @@ class DssSigningRepository(
 		val PROVIDER_BOUND_TOKENS = setOf(TokenType.PKCS11, TokenType.WINDOWS_MY)
 
 		/**
-		 * Warning categories suppressed during signing.
+		 * Warning categories suppressed for a signature that reached the level asked for;
+		 * [SHORTFALL_SUPPRESSED_CATEGORIES] are those for one that did not.
 		 *
 		 * [DssWarningSanitizer.WarningCategory.REVOCATION_NOT_FOUND] is suppressed because the PAdES
 		 * extension process embeds revocation data independently of the certificate verifier's
@@ -1232,8 +1288,8 @@ class DssSigningRepository(
 		 *
 		 * Suppressing it is only defensible because [SigningResult.signatureLevel] is read back out of
 		 * the signed bytes with [readCreatedSignature] rather than echoed from the request. Should that
-		 * step *not* have closed the gap, the reported level says so — the signature comes back as B-T — so
-		 * hiding the warning hides noise rather than the failure itself.
+		 * step *not* have closed the gap, the signature comes back as B-T, and the warning is kept then: it
+		 * is the reason, and names the certificates concerned.
 		 *
 		 * This holds only while *signing*. Augmenting an already-signed document has no later step to
 		 * close the gap, which is why the archiving path keeps the category — see
@@ -1258,6 +1314,13 @@ class DssSigningRepository(
 			DssWarningSanitizer.WarningCategory.FRESH_REVOCATION_MISSING,
 			DssWarningSanitizer.WarningCategory.CERTIFICATE_PARSE_ERROR,
 		)
+
+		/**
+		 * Warning categories suppressed for a signature below the level asked for, or of an unknown level:
+		 * [SIGNING_SUPPRESSED_CATEGORIES] without the revocation data that could not be retrieved.
+		 */
+		val SHORTFALL_SUPPRESSED_CATEGORIES =
+			SIGNING_SUPPRESSED_CATEGORIES - DssWarningSanitizer.WarningCategory.REVOCATION_NOT_FOUND
 	}
 	
 	/**
@@ -1464,6 +1527,32 @@ class DssSigningRepository(
 
 			AlgorithmStatus.VALID -> null
 		}
+	}
+
+	/**
+	 * Check a key of [keySize] bits that signs with [algorithm] against the expiration dates of [config]'s
+	 * validation policy ([SigningKeyExpirationChecker]): the error that refuses it once its date has
+	 * passed under a FAIL level, or `null`, after adding a warning to [warnings] when its date has passed
+	 * under a WARN level.
+	 */
+	private fun expiredKeyError(
+		algorithm: DssEncryptionAlgorithm,
+		keySize: Int,
+		config: ResolvedConfig,
+		warnings: MutableList<LocalizableText>,
+	): SigningError.ExpiredKey? {
+		val expired = signingKeyExpirationChecker.expiredKey(algorithm, keySize, config.validation.algorithmConstraints)
+			?: return null
+		val error = SigningError.expiredKey(
+			keyType = algorithm.getName(),
+			keySize = keySize,
+			expirationDate = expired.date.toString(),
+			details = "Sign with a certificate whose key is larger or of another type, or lower the algorithm " +
+				"expiration level to WARN to override.",
+		)
+		if (expired.refused) return error
+		warnings += error.text
+		return null
 	}
 
 	/**

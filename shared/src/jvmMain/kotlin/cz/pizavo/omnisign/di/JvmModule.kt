@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.di
 
+import cz.pizavo.omnisign.ades.policy.SigningKeyExpirationChecker
 import cz.pizavo.omnisign.data.repository.*
 import cz.pizavo.omnisign.data.secret.EnvironmentSecretReader
 import cz.pizavo.omnisign.data.secret.SecretFileReader
@@ -141,6 +142,7 @@ val jvmRepositoryModule = module {
 	singleOf(::DocumentInputErrorDetector)
 	singleOf(::SignatureSpaceErrorDetector)
 	single { DssLogCapture() }
+	single { SigningKeyExpirationChecker() }
 	singleOf(::DssValidationRepository) bind ValidationRepository::class
 	singleOf(::DssSigningRepository) bind SigningRepository::class
 	singleOf(::DssArchivingRepository) bind ArchivingRepository::class

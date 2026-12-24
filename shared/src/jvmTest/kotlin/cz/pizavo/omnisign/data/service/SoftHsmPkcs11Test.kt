@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.data.repository.DssSigningRepository
 import cz.pizavo.omnisign.data.repository.DssWarningSanitizer
 import cz.pizavo.omnisign.data.repository.SignatureSpaceErrorDetector
 import cz.pizavo.omnisign.data.repository.TspErrorDetector
+import cz.pizavo.omnisign.data.repository.signingKeyCheckerAt
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -127,7 +128,7 @@ class SoftHsmPkcs11Test : FunSpec({
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), sessionCache, SignatureSpaceErrorDetector(),
 		DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks,
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), tokenLocks, signingKeyCheckerAt(),
 	)
 
 	lateinit var tokens: Map<String, TokenInfo>

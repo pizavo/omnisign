@@ -10,8 +10,10 @@ import cz.pizavo.omnisign.data.serializer.withoutByteOrderMark
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
+import cz.pizavo.omnisign.domain.model.error.TrustStoreError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
+import cz.pizavo.omnisign.domain.model.trust.UnreadableTrustedCertificate
 import cz.pizavo.omnisign.domain.port.ConfigArchivePort
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
@@ -194,9 +196,12 @@ class ConfigArchiveUseCase(
 	 * Assemble the ZIP for [configText] plus the trust material referenced by [scopes].
 	 *
 	 * Per-scope membership and type come from [TrustStore.list]; the canonical DER for each
-	 * referenced fingerprint is sourced from [TrustStore.resolve] (whose union covers every
-	 * referenced certificate). The manifest lists each scope's certificates under the scope
-	 * [listedAs] gives for it, the scope itself unless an export says otherwise.
+	 * referenced fingerprint is sourced from [TrustStore.resolveReadable] (whose union covers every
+	 * referenced certificate). Certificates whose stored copy cannot be read stop the export with
+	 * [TrustStoreError.certificatesUnreadable], which names them as every other operation does, so that no
+	 * archive is written without them. One that is gone by then, as when another process has just removed it,
+	 * stops it with [ConfigurationError.missingCertificateBytes]. The manifest lists each scope's certificates
+	 * under the scope [listedAs] gives for it, the scope itself unless an export says otherwise.
 	 */
 	private suspend fun buildArchive(
 		format: ConfigFormat,
@@ -206,11 +211,13 @@ class ConfigArchiveUseCase(
 	): OperationResult<ByteArray> {
 		val manifestEntries = mutableListOf<TrustArchiveEntry>()
 		val derByFingerprint = mutableMapOf<String, ByteArray>()
+		val unreadable = mutableMapOf<String, UnreadableTrustedCertificate>()
 		for (scope in scopes) {
 			trustStore.list(scope).getOrElse { return it.left() }
 				.forEach { manifestEntries += TrustArchiveEntry(scopeKey(listedAs(scope)), it.fingerprint, it.type) }
-			trustStore.resolve(scope).getOrElse { return it.left() }
-				.forEach { derByFingerprint.putIfAbsent(it.fingerprint, it.der) }
+			val trust = trustStore.resolveReadable(scope).getOrElse { return it.left() }
+			trust.anchors.forEach { derByFingerprint.putIfAbsent(it.fingerprint, it.der) }
+			trust.unreadable.forEach { unreadable.putIfAbsent(it.fingerprint, it) }
 		}
 
 		val files = sortedMapOf<String, ByteArray>()
@@ -220,7 +227,10 @@ class ConfigArchiveUseCase(
 			TrustArchiveManifest.serializer(),
 			TrustArchiveManifest(entries = sortedEntries),
 		).encodeToByteArray()
-		for (fingerprint in sortedEntries.map { it.fingerprint }.toSortedSet()) {
+		val fingerprints = sortedEntries.map { it.fingerprint }.toSortedSet()
+		val lacking = fingerprints.filter { it !in derByFingerprint }.mapNotNull { unreadable[it] }
+		if (lacking.isNotEmpty()) return TrustStoreError.certificatesUnreadable(lacking).left()
+		for (fingerprint in fingerprints) {
 			val der = derByFingerprint[fingerprint]
 				?: return ConfigurationError.missingCertificateBytes(fingerprint).left()
 			files["$TRUSTED_CERTS_DIR/$fingerprint.der"] = der

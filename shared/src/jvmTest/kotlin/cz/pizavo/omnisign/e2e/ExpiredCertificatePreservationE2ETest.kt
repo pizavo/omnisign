@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.e2e
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.*
+import cz.pizavo.omnisign.data.repository.signingKeyCheckerAt
 import cz.pizavo.omnisign.data.service.FileRenewalCheckCache
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
@@ -39,6 +40,7 @@ import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
+import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
@@ -215,7 +217,7 @@ class ExpiredCertificatePreservationE2ETest : FunSpec({
 		tokenService, configRepository, mockk<CredentialStore>(relaxed = true), dssServiceFactory,
 		AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 		FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 	)
 	val archivingRepository = DssArchivingRepository(
 		configRepository, dssServiceFactory, DssWarningSanitizer(), TspErrorDetector(),
@@ -430,15 +432,16 @@ class ExpiredCertificatePreservationE2ETest : FunSpec({
 		cache.get(file.absolutePath).shouldBeNull()
 	}
 
-	test("a terminal verdict reached when the profile's trust anchors cannot be read is not cached") {
+	test("a document past its deadline is not judged, nor a verdict cached, while the trust anchors cannot be read") {
 		crl = pki.buildCrl(thisUpdate = Date(now - day), nextUpdate = Date(now + 3650 * day))
 		val file = File(tmp, "terminal-no-anchors.pdf").also { it.writeBytes(signBaselineT()) }
 		val cache = FileRenewalCheckCache(tempdir().toPath().resolve("cache.json"))
+		val storeError = TrustStoreError.storageFailed("unreadable")
 		val unreadable = mockk<TrustStore>()
-		coEvery { unreadable.resolve(any()) } returns TrustStoreError.storageFailed("unreadable").left()
+		coEvery { unreadable.resolve(any()) } returns storeError.left()
 
 		cachingRepository(cache, trustStore = unreadable).needsArchivalRenewal(file.absolutePath)
-			.shouldBeRight().need shouldBe RenewalNeed.UNRECOVERABLE
+			.shouldBeLeft() shouldBe storeError
 
 		cache.get(file.absolutePath).shouldBeNull()
 	}

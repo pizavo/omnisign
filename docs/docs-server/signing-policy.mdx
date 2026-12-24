@@ -152,7 +152,9 @@ is missing, unreadable or not a validation policy, every validation request fail
 `500 INVALID_POLICY`. The response does not name the file. The server's log does, at ERROR level,
 with the reason the file cannot be used. The file's own expiration levels apply unless
 `algorithmConstraints.expirationLevel` or `expirationLevelAfterUpdate` sets one, which then
-replaces the file's.
+replaces the file's. A policy file can give timestamps, revocation data, evidence records and
+certificates a `Cryptographic` section with expiration dates of their own: every value
+`algorithmConstraints` sets applies in each such section too.
 
 A key in `algorithmConstraints.expirationDateOverrides` is an algorithm name, or `NAME:KEY_SIZE`
 for one key-size entry of an algorithm the validation policy dates by key size, such as
@@ -172,6 +174,14 @@ says so. A date in any other form, such as `2030` or `31.12.2030`, fails startup
 names the field. An algorithm expires at 00:00 UTC of its date, for validation and for the check made
 before signing alike.
 
+The check made before signing judges the hash algorithm and the signing key, by its type and size.
+`expirationLevel` applies to a date on or before the policy update date, and
+`expirationLevelAfterUpdate` to a later one. Under `FAIL` a sign request is refused with
+`422 EXPIRED_ALGORITHM` or `422 EXPIRED_KEY`, whose message names the date; under `WARN` it is signed,
+and the `X-OmniSign-Result` header carries a warning. With the default settings a 2048-bit RSA key
+signs with a warning from 2027-01-01 on. This check goes by the dates of the default policy with your
+overrides, and does not read a custom policy file.
+
 A `defaultEncryptionAlgorithm`, or a profile's `encryptionAlgorithm`, has to suit the signing key:
 `RSA_SSA_PSS` can take the place of `RSA` on an RSA key, and `PLAIN_ECDSA` that of `ECDSA` on an EC
 key, but a sign request with one of another family is refused, and so is one with `RSA_SSA_PSS` or
@@ -184,6 +194,19 @@ profile's `signatureLevel`. The server rejects it at startup and points you to `
 whose signatures carry the same timestamp. A signature whose revocation data cannot be obtained comes
 back at B-T with a warning, so B-T is a *fallback* rather than a setting. A single request may still
 ask for it in its `signatureLevel` field and is then signed at B-T.
+
+**A signature below the level asked for is still returned**, with status `200`. The
+`X-OmniSign-Result` header then carries the level it reached in `signatureLevel`, `true` in
+`hasRevocationWarnings`, and as its first warning a message that names both levels and the reason. A
+client that needs the level has to compare `signatureLevel` with the one it asked for; the web app does,
+and asks its user before saving. Most often a CRL or OCSP responder cannot be reached, or the CA that
+issued the certificate of the signer or of the timestamp server is not trusted: declare it under
+[`trustedCertificates`](#trusted-certificates).
+
+**An extended document below the level asked for is returned in the same way** by
+`POST /api/v1/timestamp`: the header carries the level it reached in `newLevel`, `true` in
+`revocationDataMissing`, and the message as its first warning. An extension covers every signature in
+the document, so the lowest one counts.
 
 ### Trusted certificates
 
@@ -204,6 +227,21 @@ type `CA` or `ANY`, and a timestamp only when its anchor has `TSA` or `ANY`. An 
 trusted list also trusts counts for both, whatever its type. The anchor is the first trusted
 certificate in the chain, counting from the signer, because validation stops there: when an
 issuing CA is trusted, the type of the root above it does not count.
+
+One of these certificates vouches for the certificates it issued only when it belongs to a certificate
+authority: its basic constraints say `cA=TRUE`, and its key usage, if it has one, includes certificate
+signing. A certificate of version 1 cannot say either and counts as an authority. Any other certificate,
+such as a person's own, makes only what is signed with that very certificate trusted, as its type
+allows. What is signed with a certificate it issued is reported like something whose chain reaches no
+trusted certificate, and the first of its `errors` says why. An anchor that a trusted list also trusts
+vouches for others whatever it is.
+
+A timestamp whose anchor has the wrong type, or is no authority, is no proof of when a signature was
+made either: the signature is judged as if nobody trusted that timestamp. It stays valid while its
+certificate is, or when another timestamp that counts proves its time. Once its certificate has
+expired or been revoked, or one of its algorithms is no longer accepted, its validation ends
+`INDETERMINATE`. The raw reports a validation can return know nothing of these rules: they hold what DSS
+makes of the whole document, in which such a timestamp, and such a certificate, still count.
 
 A profile may also declare its own `validation.trustedCertificates`; each profile gets its own trust
 scope, and a profile removed from the policy has its scope cleared at the next boot.

@@ -41,8 +41,9 @@ A document can also be opened from outside the app, through the system's **Open 
 ## 2. Open the timestamp dialog
 
 Click the **stamp icon** <AppIcon name="stamp" label="Timestamp" /> in the center of the toolbar. The button is only enabled when a
-document is loaded. If the document's current level cannot be read, the dialog shows the error instead of
-the options.
+document is loaded. If the document's current level cannot be read, or the
+[trust store](trusted-certificates.mdx#when-the-store-cannot-be-read) or a certificate in it cannot, the
+dialog shows the error instead of the options.
 
 ## 3. Choose the timestamp type
 
@@ -92,15 +93,35 @@ needs room for the new one beside the old. A file it cannot replace so, such as 
 (hard links), is overwritten directly instead; if that fails part way, the error says that the file may
 now be incomplete.
 
+### Document below the level asked for
+
+After extending, OmniSign reads the level the document reached back from it. An extension covers every
+signature in the document, so the lowest one counts. If the document is below the level you asked for,
+or its level cannot be confirmed, a **Document below the level asked for** screen names the
+**level reached** and the **level asked for** and says why, before anything is saved. You can:
+
+- **Abort** — discard the extended output and return to the form; your document stays as it was.
+- **Continue anyway** — proceed to the **Save As** dialog and keep the document as it is.
+
+The reasons, and what to do about each, are those that keep
+[a signature below its level](signing.mdx#signature-below-the-level-asked-for). Most often the CRL or
+OCSP responder could not be reached, or the CA that issued a certificate is not trusted.
+
 ### Revocation warning
 
-If the extension targets B-LT and revocation data cannot be retrieved, OmniSign shows a
+If the extension targets B-LT and revocation data cannot be retrieved at all, OmniSign shows a
 warning dialog listing the issues encountered. Where a warning gives a number of certificates, the
 number is underlined: click it to see which certificates they are. You can:
 
 - **Abort** — discard the output and return to the form.
 - **Continue anyway** — accept the fallback to B-T (a document timestamp without embedded
   revocation data).
+
+The same dialog asks before saving an extended document that has the level you asked for but lacks
+revocation data for one of its certificates, or whose data for one is older than the signature or
+timestamp it has to cover because newer data could not be downloaded. **Continue anyway** then keeps
+that document as it is. To get the data, choose **Abort** and extend the document again once the
+issuer's server answers.
 
 A document that is already at B-T has nothing to fall back to, as continuing at B-T would add only
 another timestamp: the dialog says that the revocation data could not be obtained, and the document

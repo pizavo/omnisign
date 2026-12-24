@@ -187,7 +187,7 @@ class DssSigningRepositoryTokenLockTest : FunSpec({
 			tokenService, config, credentialStore, dssServiceFactory,
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), sessions, SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), locks,
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), locks, signingKeyCheckerAt(),
 		)
 
 		/**

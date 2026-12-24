@@ -29,18 +29,52 @@ the certificate of a CA below it doesn't state that it is one. The log then name
 warning. Trust it as well if it belongs to your own CA, and leave it out if it doesn't, as the document
 then holds forged certificates.
 
+A trusted certificate vouches for the certificates it issued only when it belongs to a certificate
+authority: its basic constraints say `cA=TRUE`, and its key usage, if it has one, includes certificate
+signing. A certificate of version 1 cannot say either and counts as an authority. If you trust any other
+certificate, such as a colleague's own, what is signed with that very certificate is trusted, as the
+role you give it allows. What is signed with a certificate it issued is not: such a signature or
+timestamp is reported like one whose chain reaches no trusted certificate, and the first of its errors
+says why. An anchor that a trusted list also trusts vouches for others whatever it is.
+
+A timestamp whose anchor has the wrong role, or is no authority, is no proof of when a signature was
+made either: the signature is judged as if nobody trusted that timestamp. It stays valid while its
+certificate is, or when another timestamp that counts proves its time. Once its certificate has
+expired or been revoked, or one of its algorithms is no longer accepted, its validation ends
+`INDETERMINATE`. The raw reports of [`validate --report-out`](../commands/validate) know nothing of
+these rules: they hold what DSS makes of the whole document, in which such a timestamp, and such a
+certificate, still count.
+
 A subcommand that fails says why on stderr and exits with status 1, whether the file is not a
 certificate or the trust store cannot be read or written.
 
 The store keeps an index, `contents.cbor`, in the `trusted-certs` directory beside the
 configuration file. When the index cannot be read, because it is damaged or a newer version of
 OmniSign wrote it, every subcommand fails with an error that names it, and nothing in the
-directory is changed or deleted. Validation and signing meanwhile run without the directly
-trusted certificates, and each validation report says so [at its top](../commands/validate#notices).
-Restore the file from a backup, use the newer version if one wrote it, or move the whole
-`trusted-certs` directory elsewhere to start over with no trusted certificates.
-Move the directory rather than the index alone: certificate files left behind without their index
-are deleted once a new index has been written.
+directory is changed or deleted. [`sign`](../commands/sign) and [`timestamp`](../commands/timestamp)
+fail with the same error before a PIN is asked for or a timestamp requested, and
+[`renew`](../commands/renew) reports every document as an `[ERROR]` with it: without the trusted
+certificates, a revoked signing certificate could go unnoticed and a signature lack its revocation data.
+Validation runs without them, and each validation report says so
+[at its top](../commands/validate#notices). Restore the file from a backup, use the newer version if one
+wrote it, or move the whole `trusted-certs` directory elsewhere to start over with no trusted
+certificates. Move the directory rather than the index alone: certificate files left behind without
+their index are deleted once a new index has been written.
+
+The certificates themselves are the `.der` files beside the index. One whose file is missing, damaged
+or cannot be read is still trusted, and still listed. `sign`, `timestamp` and `renew` fail with an
+error that names it when it is in the global scope or in that of the profile they use, as does a
+`config export` that would contain it, and validation goes on without it and
+[names it](../commands/validate#notices). [Remove](#config-trust-remove-fingerprint) the certificate
+and [add](#config-trust-add) it again, or restore its file from a backup. Adding it again replaces the
+file, for every scope that trusts the certificate; `add` fails with an error that names the file when
+it cannot replace it.
+
+The desktop app, the CLI and the scheduled renewal use the same store, and each sees what another one
+changed as soon as it is written. Changes are made one after another, under a lock on the empty file
+`contents.lock` beside the index. When another program holds the lock for more than some seconds, `add`
+and `remove` fail and change nothing, and you can run them again. On a network share without file locks
+the store works too, but of two changes made at the same instant one can be lost.
 
 ## `config trust add`
 

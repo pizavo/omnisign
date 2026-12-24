@@ -14,6 +14,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.OperationConfigOptions
 import cz.pizavo.omnisign.cli.OutputConfig
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.failWithIncompleteResult
 import cz.pizavo.omnisign.cli.json.JsonExtensionResult
 import cz.pizavo.omnisign.cli.json.cliJson
 import cz.pizavo.omnisign.cli.json.toJsonError
@@ -27,6 +28,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -130,8 +133,8 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 				failWith(error, "Extension Error")
 			},
 			ifRight = { result ->
-				if (result.revocationDataMissing) {
-					reportIncompleteExtension(result)
+				if (result.revocationDataMissing || result.fallsShortOf(targetLevel)) {
+					reportIncompleteExtension(result, targetLevel)
 				}
 				val outputPath = outputFile.toAbsolutePath().toString()
 				writeOutputFile(outputFile, result.outputBytes, output.json) { error ->
@@ -156,27 +159,27 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 	}
 	
 	/**
-	 * Report an extension that produced a document below its requested level because the revocation
-	 * data that level needs could not be embedded, and end the command with a failure exit code
-	 * without writing anything.
+	 * Report an extension that did not reach the [requested] level, or whose level could not be read back,
+	 * or that lacks revocation data that level needs though it reads as reached, and end the command with a
+	 * failure exit code without writing anything.
 	 *
-	 * Deliberately handled exactly like an extension that failed outright: the requested level was
-	 * not reached, so writing the bytes and printing "extended successfully" would tell a script the
-	 * archive is stronger than it is. A caller that wants the partial document can ask for the level
-	 * it actually reached. The collected warnings name the certificates involved.
+	 * [failWithIncompleteResult] tells why such a document is not written. The error is the message about
+	 * the level, which names the one reached, or the missing revocation data where the level reads as
+	 * reached, and its details are the other warnings, which name the certificates involved.
 	 */
-	private fun reportIncompleteExtension(result: ArchivingResult): Nothing {
-		val error = ArchivingError.revocationInfoFailed(
-			details = result.warnings.joinToString("; ").ifBlank { null },
-		)
-		if (output.json) {
-			echo(cliJson.encodeToString(JsonExtensionResult(success = false, error = error.toJsonError())))
+	private fun reportIncompleteExtension(result: ArchivingResult, requested: SignatureLevel): Nothing {
+		val shortfall = if (result.fallsShortOf(requested)) {
+			result.levelShortfall ?: LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, requested.name)
 		} else {
-			echo("❌ Extension incomplete: ${error.message}", err = true)
-			result.warnings.forEach { echo("  • $it", err = true) }
-			echo("Nothing was written; the document did not reach the requested level.", err = true)
+			null
 		}
-		throw ProgramResult(1)
+		val reasons = result.warnings - listOfNotNull(shortfall?.english()).toSet()
+		val details = reasons.joinToString("; ").ifBlank { null }
+		val error = shortfall?.let { ArchivingError.levelNotReached(it, details) }
+			?: ArchivingError.revocationInfoFailed(details)
+		failWithIncompleteResult("Extension incomplete", error, reasons, output.json) {
+			cliJson.encodeToString(JsonExtensionResult(success = false, error = it))
+		}
 	}
 
 	/**

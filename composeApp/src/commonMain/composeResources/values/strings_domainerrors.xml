@@ -38,6 +38,7 @@
 	<string name="err_server_rate_limit_exceeded">The server has received too many requests from your network address. Wait a minute and try again</string>
 	<string name="err_server_timestamp_failed">The server could not obtain a timestamp. Try again later, or ask the server's administrator to check the timestamp server it uses</string>
 	<string name="err_server_algorithm_expired">The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. Choose another hash algorithm</string>
+	<string name="err_server_key_expired">The server refuses to sign with this certificate, as the type and size of its key have expired per ETSI TS 119 312. Choose another certificate</string>
 	<string name="err_server_certificate_revoked">The server did not sign the document: the signing certificate, or a certificate above it in its chain, has been revoked or suspended. Choose another certificate, or ask the server's administrator to replace it</string>
 	<string name="err_server_token_access_failed">The server cannot access its signing certificates or their keys. Try again later, or ask the server's administrator to check them</string>
 	<string name="err_server_invalid_parameters">The server cannot sign with this combination of certificate and algorithms. Choose another certificate or hash algorithm, or ask the server's administrator to check its signing settings</string>
@@ -59,6 +60,7 @@
 	<string name="err_signing_tsa_required">A timestamp server (TSA) must be configured to sign at level %1$s.</string>
 	<string name="err_signing_level_needs_timestamp">A signature at level %1$s carries an RFC 3161 timestamp, so it cannot be made without one. Sign at level PADES_BASELINE_B to leave the timestamp out.</string>
 	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
+	<string name="err_signing_key_expired">The signing key, %1$s with %2$s bits, expired on %3$s per ETSI TS 119 312. Signatures created with a key of this type and size may fail validation.</string>
 	<string name="err_timestamp_algorithm_expired">Timestamp hash algorithm %1$s expired on %2$s per ETSI TS 119 312. Timestamps made with it may fail validation.</string>
 	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
 	<string name="err_timestamp_proxy_unreachable">The proxy could not be reached, so the timestamp server (%1$s) was not asked. Check the network connection and the proxy settings.</string>
@@ -84,6 +86,9 @@
 	<string name="err_truststore_not_found_global">No trusted certificate %1$s in the global scope</string>
 	<string name="err_truststore_not_found_profile">No trusted certificate %1$s in profile '%2$s'</string>
 	<string name="err_truststore_index_unreadable">The trust store index %1$s cannot be read, so the trusted certificates are left as they are and none of them is used. If a newer version of OmniSign wrote it, update to that version; otherwise restore the file from a backup, or move the directory that holds it elsewhere to start over with no trusted certificates.</string>
+	<string name="err_truststore_certificates_unreadable">Trusted certificates that cannot be read: %1$s. Without them, a revoked certificate could go unnoticed. Remove each of them from the trusted certificates and add it again.</string>
+	<string name="err_truststore_copy_not_replaced">The stored copy of the trusted certificate, %1$s, cannot be used and could not be replaced. Make sure you may write to that file and its directory, or delete the file, and add the certificate again.</string>
+	<string name="err_truststore_busy">Another OmniSign process is changing the trusted certificates, so this change was not made. Try again in a moment.</string>
 	<string name="err_config_load_failed">Failed to load configuration</string>
 	<string name="err_config_save_failed">Failed to save configuration</string>
 	<string name="err_config_unreadable">The configuration file %1$s cannot be read. Fix the file, or move it elsewhere to start over from the defaults.</string>

@@ -9,29 +9,37 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
  * where (or whether) to persist them — the CLI and desktop write to a chosen path, the server
  * streams them back in the HTTP response, and the web target hands them to the browser download.
  *
+ * An extension covers every signature of the document, so what the document reached is the lowest level
+ * of them, and [fallsShortOf] tells whether that is the one asked for.
+ *
  * @property outputBytes Raw bytes of the extended PDF.
  * @property outputName Suggested document name for the extended output.
  * @property newSignatureLevel Enum name of the PAdES level the output document actually reached, such
- *   as `PADES_BASELINE_LTA`, as read back from [outputBytes]. Because it has to name something, it
- *   falls back to the requested level when the produced document could not be inspected at all;
- *   [achievedLevel] is the field that distinguishes that case, and a caller deciding anything of
- *   consequence should read that one instead.
+ *   as `PADES_BASELINE_LTA`, as read back from [outputBytes]. For a document whose signatures all fall
+ *   outside the four PAdES baseline levels it is the level whose additions they hold. Because it has to
+ *   name something, it falls back to the requested level when the produced document could not be
+ *   inspected at all; [achievedLevel] is the field that distinguishes both cases, and a caller deciding
+ *   anything of consequence should read that one instead.
  * @property achievedLevel The level reached, typed — or `null` when it could not be determined,
- *   because the output could not be parsed or its signature falls outside the four PAdES baseline
+ *   because the output could not be parsed or its signatures all fall outside the four PAdES baseline
  *   levels. `null` means *unknown*, not *low*: it is deliberately distinct from a level below the
  *   requested one, so a caller can refuse to act on an unconfirmed result rather than assume either
- *   way. Comparing it against the requested level is how a caller learns whether the operation
- *   delivered.
- * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display.
+ *   way.
+ * @property annotatedWarnings Warnings enriched with affected entity IDs for tooltip display. When the
+ *   document is below the level asked for, or what it reached cannot be read back, the first says so, and
+ *   why ([levelShortfall]).
  * @property rawWarnings Original, unsanitized warning strings from DSS for verbose / JSON output.
  * @property revocationDataMissing Whether the extension could not embed the revocation data the
- *   requested level needs, so [outputBytes] did not reach the requested level; [achievedLevel] says
- *   what it did reach. The bytes are still returned — they carry whatever the extension did achieve —
- *   but a caller must not present them as the requested level: the desktop asks before saving them and
- *   the renewal scheduler refuses to overwrite the original with them.
+ *   requested level needs. The level can read as reached all the same, as when the only data for a
+ *   certificate was issued after that certificate expired, or when it is older than the signature or
+ *   timestamp it has to cover and a download that was to refresh it failed. The bytes are still returned —
+ *   they carry whatever the extension did achieve — but a caller must not present them as the requested
+ *   level: the desktop asks before saving them and the renewal scheduler refuses to overwrite the original
+ *   with them.
  * @property revocationNotRefreshed Whether the extension embedded revocation data that still does not
  *   postdate the signature it has to cover — meaning the issuer had published nothing newer, so the
- *   operation obtained nothing the document did not already have. Distinct from
+ *   operation obtained nothing the document did not already have. With [revocationDataMissing] set too, it
+ *   does not mean that, as the newer data may only have failed to download. Distinct from
  *   [revocationDataMissing]: the output is sound and keeps its level, and only the *point* of this
  *   particular run came to nothing. A caller offering to save it should say so first, because
  *   repeating the operation now will achieve just as little; [annotatedWarnings] carries the time
@@ -42,18 +50,28 @@ data class ArchivingResult(
     val outputBytes: ByteArray,
     val outputName: String,
     val newSignatureLevel: String,
-    val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
+    override val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
     val rawWarnings: List<String> = emptyList(),
     val revocationDataMissing: Boolean = false,
-    val achievedLevel: SignatureLevel? = null,
+    override val achievedLevel: SignatureLevel? = null,
     val revocationNotRefreshed: Boolean = false,
-) {
+) : LevelOutcome {
     /**
      * Plain-text English warning summaries derived from [annotatedWarnings] for backward-compatible
      * consumers (CLI, JSON). Frontends that localize render [annotatedWarnings] directly instead.
      */
     val warnings: List<String>
         get() = annotatedWarnings.map { it.summary.english() }
+
+    /**
+     * Whether the document is below the [requested] level, or may be.
+     *
+     * [achievedLevel] is also `null` for a document whose signatures DSS reads at none of the baseline
+     * levels, as it does plain PKCS#7 ones. Such a document can hold all that the requested level adds to
+     * a signature, so without a level it falls short only when the extension says so ([levelShortfall]).
+     */
+    override fun fallsShortOf(requested: SignatureLevel): Boolean =
+        achievedLevel?.let { it < requested } ?: (levelShortfall != null)
 
     /**
      * Structural equality that compares [outputBytes] by content rather than by reference.

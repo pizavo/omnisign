@@ -128,6 +128,9 @@ internal object EnglishMessages {
 		MessageKey.SERVER_ALGORITHM_EXPIRED ->
 			"The server refuses to sign with this hash algorithm, as it has expired per ETSI TS 119 312. " +
 				"Choose another hash algorithm"
+		MessageKey.SERVER_KEY_EXPIRED ->
+			"The server refuses to sign with this certificate, as the type and size of its key have expired per " +
+				"ETSI TS 119 312. Choose another certificate"
 		MessageKey.SERVER_CERTIFICATE_REVOKED ->
 			"The server did not sign the document: the signing certificate, or a certificate above it in its chain, " +
 				"has been revoked or suspended. Choose another certificate, or ask the server's administrator to " +
@@ -184,6 +187,9 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_ALGORITHM_EXPIRED ->
 			"Algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Signatures created with this algorithm may fail validation."
+		MessageKey.SIGNING_KEY_EXPIRED ->
+			"The signing key, %1\$s with %2\$s bits, expired on %3\$s per ETSI TS 119 312. " +
+				"Signatures created with a key of this type and size may fail validation."
 		MessageKey.TIMESTAMP_ALGORITHM_EXPIRED ->
 			"Timestamp hash algorithm %1\$s expired on %2\$s per ETSI TS 119 312. " +
 				"Timestamps made with it may fail validation."
@@ -247,6 +253,15 @@ internal object EnglishMessages {
 				"and none of them is used. If a newer version of OmniSign wrote it, update to that version; " +
 				"otherwise restore the file from a backup, or move the directory that holds it elsewhere to start " +
 				"over with no trusted certificates."
+		MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE ->
+			"Trusted certificates that cannot be read: %1\$s. Without them, a revoked certificate could go " +
+				"unnoticed. Remove each of them from the trusted certificates and add it again."
+		MessageKey.TRUSTSTORE_COPY_NOT_REPLACED ->
+			"The stored copy of the trusted certificate, %1\$s, cannot be used and could not be replaced. Make " +
+				"sure you may write to that file and its directory, or delete the file, and add the certificate again."
+		MessageKey.TRUSTSTORE_BUSY ->
+			"Another OmniSign process is changing the trusted certificates, so this change was not made. Try " +
+				"again in a moment."
 		MessageKey.CONFIG_LOAD_FAILED ->
 			"Failed to load configuration"
 		MessageKey.CONFIG_SAVE_FAILED ->
@@ -515,6 +530,20 @@ internal object EnglishMessages {
 		MessageKey.WARNING_TSP_FAILURE ->
 			"The timestamp server reported a problem (PKIFailureInfo). If the operation " +
 				"succeeded, the timestamp may have been obtained on a retry."
+		MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING ->
+			"The signature reached level %1\$s, not the %2\$s asked for, because the revocation data (CRL/OCSP) " +
+				"that level needs is missing from the document. Check that revocation checking is on and that the " +
+				"addresses the certificates name for that data can be reached, or settle for %1\$s."
+		MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED ->
+			"The signature reached level %2\$s, not the %3\$s asked for, because no revocation data was embedded " +
+				"for %1\$s whose chain ends at no trusted certificate. Trust the certificate authority that issued " +
+				"the certificate of the signer or of the timestamp server, or settle for %2\$s."
+		MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING ->
+			"The signature reached level %1\$s, not the %2\$s asked for, because the document lacks a timestamp " +
+				"that level needs. Try again, or settle for %1\$s."
+		MessageKey.WARNING_LEVEL_UNCONFIRMED ->
+			"The level the signature reached could not be read back from the document, so it may be below the " +
+				"%1\$s asked for."
 		MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE ->
 			"Could not refresh %1\$s (%2\$s). Qualification assessment for certificates from these " +
 				"sources may be incomplete."
@@ -533,6 +562,12 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED ->
 			"Timestamp distrusted by policy: its trust anchor is trusted as a certificate authority " +
 				"only, not for timestamping"
+		MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF ->
+			"A timestamp distrusted by policy is no proof of when this signature was made, so the " +
+				"signature was judged without it"
+		MessageKey.VALIDATION_ISSUED_BY_NON_AUTHORITY ->
+			"Distrusted by policy: this rests on a trusted certificate that is not a certificate authority " +
+				"and so vouches only for what is signed with it, not for the certificates it issued"
 		MessageKey.VALIDATION_HASH_DISABLED ->
 			"Hash algorithm %1\$s is disabled in your configuration"
 		MessageKey.VALIDATION_ENCRYPTION_DISABLED ->
@@ -543,6 +578,9 @@ internal object EnglishMessages {
 		MessageKey.VALIDATION_TRUST_STORE_UNREADABLE ->
 			"The trust store could not be read, so this report was made without the trusted certificates it " +
 				"holds. A signature or timestamp that relies on one of them counts as not trusted here."
+		MessageKey.VALIDATION_TRUSTED_CERTIFICATE_UNREADABLE ->
+			"The trusted certificate %1\$s could not be read, so this report was made without it. A signature " +
+				"or timestamp that relies on it counts as not trusted here."
 		MessageKey.REPORT_TITLE ->
 			"OmniSign — Validation Report"
 		MessageKey.REPORT_LABEL_DOCUMENT ->

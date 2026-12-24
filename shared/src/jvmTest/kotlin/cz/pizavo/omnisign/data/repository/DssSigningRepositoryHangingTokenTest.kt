@@ -105,7 +105,7 @@ class DssSigningRepositoryHangingTokenTest : FunSpec({
 		mockk<CredentialStore> { every { getPassword(any(), any()) } answers { pin.takeIf { storedPin } } },
 		mockk(relaxed = true), AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(), trustStore,
 		DocumentInputErrorDetector(), sessions, SignatureSpaceErrorDetector(), DssLogCapture(),
-		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		limit,
 	)
 

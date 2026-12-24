@@ -10,6 +10,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
 import cz.pizavo.omnisign.ui.model.SigningDialogState
 import cz.pizavo.omnisign.ui.platform.LocalAppLocale
@@ -36,6 +41,9 @@ import java.util.Locale
  * tokens of this computer. For a server's locked token it says that the server lacks the PIN and offers no Unlock
  * button, which could never work there, and for a server without a certificate it says who can add one, where the
  * desktop app names what the user can do: insert a card, import a file or add a library.
+ *
+ * Of a signature below the level asked for it names the level reached, the one asked for and the reason, and leaves
+ * the choice to save, and the page after saving names the level reached.
  */
 @OptIn(ExperimentalTestApi::class)
 class SigningDialogTest : FunSpec({
@@ -152,6 +160,97 @@ class SigningDialogTest : FunSpec({
 		show(SigningDialogState.Ready(), signsOnServer = false) {
 			desktopTexts.forEach { onNodeWithText(it).assertExists() }
 			desktopButtons.forEach { onNodeWithContentDescription(it).assertExists() }
+		}
+	}
+
+	/** What the dialog calls a signature below its level, the level it reached and the one asked for, by language. */
+	val shortfallTexts = mapOf(
+		"en" to listOf("Signature below the level asked for", "Level reached:", "Level asked for:"),
+		"cs" to listOf("Podpis nedosáhl požadované úrovně", "Dosažená úroveň:", "Požadovaná úroveň:"),
+		"sk" to listOf("Podpis nedosiahol požadovanú úroveň", "Dosiahnutá úroveň:", "Požadovaná úroveň:"),
+	)
+
+	test("a signature below its level is shown with the level reached, the one asked for and the reason, by language") {
+		val reasons = mapOf(
+			"en" to "The signature reached level PADES_BASELINE_T, not the PADES_BASELINE_LT asked for,",
+			"cs" to "Podpis dosáhl úrovně PADES_BASELINE_T, nikoli požadované PADES_BASELINE_LT,",
+			"sk" to "Podpis dosiahol úroveň PADES_BASELINE_T, nie požadovanú PADES_BASELINE_LT,",
+		)
+		val buttons = mapOf(
+			"en" to listOf("Continue anyway", "Abort"),
+			"cs" to listOf("Přesto pokračovat", "Přerušit"),
+			"sk" to listOf("Napriek tomu pokračovať", "Prerušiť"),
+		)
+		val state = SigningDialogState.RevocationWarning(
+			warnings = listOf(
+				AnnotatedWarning(
+					LocalizableText.of(
+						MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING, "PADES_BASELINE_T", "PADES_BASELINE_LT",
+					),
+				),
+			),
+			signatureId = "S-1",
+			signatureLevel = "PADES_BASELINE_T",
+			missedLevel = SignatureLevel.PADES_BASELINE_LT,
+		)
+
+		for ((language, texts) in shortfallTexts) {
+			show(state, signsOnServer = false, language) {
+				(texts + buttons.getValue(language) + "PADES_BASELINE_T" + "PADES_BASELINE_LT")
+					.forEach { onNodeWithText(it).assertIsDisplayed() }
+				onNodeWithText(reasons.getValue(language), substring = true).assertIsDisplayed()
+			}
+		}
+	}
+
+	test("a level that could not be read back is said to be unknown, in the question and on the page after saving") {
+		val unknown = mapOf(
+			"en" to "could not be determined", "cs" to "nepodařilo se zjistit", "sk" to "nepodarilo sa zistiť",
+		)
+
+		for ((language, phrase) in unknown) {
+			show(
+				SigningDialogState.RevocationWarning(
+					warnings = emptyList(),
+					signatureId = "S-1",
+					signatureLevel = SigningResult.UNKNOWN_LEVEL,
+					missedLevel = SignatureLevel.PADES_BASELINE_B,
+				),
+				signsOnServer = true,
+				language,
+			) {
+				(shortfallTexts.getValue(language) + phrase + "PADES_BASELINE_B")
+					.forEach { onNodeWithText(it).assertIsDisplayed() }
+			}
+			show(
+				SigningDialogState.Success("signed.pdf", "S-1", SigningResult.UNKNOWN_LEVEL),
+				signsOnServer = true,
+				language,
+			) {
+				onNodeWithText(phrase).assertIsDisplayed()
+				onNodeWithText(SigningResult.UNKNOWN_LEVEL).assertDoesNotExist()
+			}
+		}
+	}
+
+	test("a signature with its level but without revocation data is asked about as before, and names no level") {
+		show(
+			SigningDialogState.RevocationWarning(
+				warnings = emptyList(), signatureId = "S-1", signatureLevel = "PADES_BASELINE_LT",
+			),
+			signsOnServer = false,
+		) {
+			onNodeWithText("Revocation data unavailable").assertIsDisplayed()
+			onNodeWithText("(CRL/OCSP) could not be embedded", substring = true).assertIsDisplayed()
+			shortfallTexts.getValue("en").forEach { onNodeWithText(it).assertDoesNotExist() }
+			onNodeWithText("PADES_BASELINE_LT").assertDoesNotExist()
+		}
+	}
+
+	test("the page after saving names the level the signature reached") {
+		show(SigningDialogState.Success("signed.pdf", "S-1", "PADES_BASELINE_T"), signsOnServer = false) {
+			onNodeWithText("Signature level:").assertIsDisplayed()
+			onNodeWithText("PADES_BASELINE_T").assertIsDisplayed()
 		}
 	}
 

@@ -56,11 +56,23 @@ does not have. Schedule automatic renewal from the
 
 Click **Extend**. The document is uploaded, extended server-side, and held in memory in the tab.
 
+The server reads the level the document reached back from it. An extension covers every signature in the
+document, so the lowest one counts. If the document is below the level you asked for, or its level
+cannot be confirmed, a **Document below the level asked for** screen names the **level reached** and the
+**level asked for** and says why, before anything is saved. **Abort** discards the result, and
+**Continue anyway** keeps the document as it is. The reasons, and what you can do about each, are those
+that keep [a signature below its level](signing.mdx#signature-below-the-level-asked-for).
+
 If the extension to B-LT fails because revocation information could not be obtained, the dialog shows
-the same revocation warning as [signing](signing.mdx#revocation-warning), letting you abort or continue
-anyway. A document that is already at B-T has nothing to fall back to, as continuing at B-T would add
-only another timestamp: the dialog says that the revocation data could not be obtained, and the
-document is left as it was.
+a **Revocation data unavailable** screen, letting you abort or continue anyway. A document that is
+already at B-T has nothing to fall back to, as continuing at B-T would add only another timestamp: the
+dialog says that the revocation data could not be obtained, and the document is left as it was.
+
+The same screen asks before an extended document is saved that has the level you asked for but lacks
+revocation data for one of its certificates, or whose data for one is older than the signature or
+timestamp it has to cover because the server could not download newer data. **Continue anyway** then
+keeps that document as it is. To get the data, choose **Abort** and extend the document again once the
+issuer's server answers.
 
 If **Refresh revocation data** finds that the issuer has published nothing newer than the signature,
 the dialog says so before the document is saved, as refreshing again before the time the warning names

@@ -575,6 +575,124 @@ class DssWarningSanitizerTest : FunSpec({
 		result.summaries[0] shouldContain "CRL/OCSP"
 	}
 	
+	test("what a message says of a certificate the document holds revocation data for is left out, and stays raw") {
+		val raw = listOf(
+			"No revocation found for the certificate C-AAAA1111",
+			"OCSP DSS Exception: Unable to retrieve OCSP response for certificate with Id 'C-AAAA1111' " +
+					"from URL 'http://ocsp.example.com/'. Reason : Connection refused",
+			"Revocation data is missing for one or more POE(s). " +
+					"[C-AAAA1111: No revocation data found for certificate!]",
+		)
+
+		val result = sanitizer.sanitize(raw, embeddedFor = setOf("C-AAAA1111"))
+
+		result.summaries.shouldBeEmpty()
+		result.categories.shouldBeEmpty()
+		result.longTermMaterialMissing shouldBe false
+		result.raw shouldBe raw
+	}
+
+	context("a download that failed for a certificate the document holds revocation data for") {
+		val failedOcsp = "OCSP DSS Exception: Unable to retrieve OCSP response for certificate with Id 'C-AAAA1111' " +
+				"from URL 'http://ocsp.example.com/'. Reason : Connection refused"
+		val failedCrl = "CRL DSS Exception: Unable to retrieve CRL for certificate with Id 'C-AAAA1111' " +
+				"from URL 'http://crl.example.com/ca.crl'. Reason : Read timed out"
+		val calledOld = "Fresh revocation data is missing for one or more certificate(s). " +
+				"[C-AAAA1111: $undatedStaleDetail]"
+
+		mapOf("OCSP" to failedOcsp, "CRL" to failedCrl).forEach { (kind, failure) ->
+			test("counts when that data is old and the run obtained none, whatever DSS says of its age ($kind)") {
+				val result = sanitizer.sanitize(
+					listOf(failure), embeddedFor = setOf("C-AAAA1111"), staleFor = setOf("C-AAAA1111"),
+				)
+
+				result.annotatedSummaries.single().affectedIds shouldBe listOf("C-AAAA1111")
+				result.longTermMaterialMissing shouldBe true
+			}
+
+			test("is left out when that data is old but the run obtained some ($kind)") {
+				val result = sanitizer.sanitize(
+					listOf(failure),
+					embeddedFor = setOf("C-AAAA1111"), staleFor = setOf("C-AAAA1111"), obtainedFor = { it },
+				)
+
+				result.categories.shouldBeEmpty()
+				result.longTermMaterialMissing shouldBe false
+			}
+
+			test("is left out when that data is not old, without asking what the run obtained ($kind)") {
+				val result = sanitizer.sanitize(
+					listOf(failure, calledOld),
+					embeddedFor = setOf("C-AAAA1111"), obtainedFor = { error("asked for $it") },
+				)
+
+				result.categories shouldBe setOf(WarningCategory.FRESH_REVOCATION_MISSING)
+				result.longTermMaterialMissing shouldBe false
+			}
+		}
+
+		test("counts for the certificate of several alone whose data is old and that the run obtained none for") {
+			val raw = listOf("C-AAAA1111", "C-BBBB2222", "C-CCCC3333", "C-DDDD4444").map { id ->
+				failedCrl.replace("C-AAAA1111", id)
+			}
+			val asked = mutableListOf<Set<String>>()
+
+			val result = sanitizer.sanitize(
+				raw,
+				embeddedFor = setOf("C-AAAA1111", "C-BBBB2222", "C-CCCC3333", "C-EEEE5555"),
+				staleFor = setOf("C-AAAA1111", "C-BBBB2222", "C-DDDD4444", "C-EEEE5555"),
+				obtainedFor = { certificates -> setOf("C-BBBB2222").also { asked += certificates } },
+			)
+
+			asked shouldBe listOf(setOf("C-AAAA1111", "C-BBBB2222"))
+			result.annotatedSummaries.single().affectedIds shouldBe listOf("C-AAAA1111", "C-DDDD4444")
+		}
+
+		test("does not bring back that none was found for it") {
+			val raw = listOf("No revocation found for the certificate C-AAAA1111", calledOld)
+
+			val result = sanitizer.sanitize(
+				raw, embeddedFor = setOf("C-AAAA1111"), staleFor = setOf("C-AAAA1111"),
+			)
+
+			result.categories shouldBe setOf(WarningCategory.FRESH_REVOCATION_MISSING)
+			result.longTermMaterialMissing shouldBe false
+		}
+	}
+
+	test("a certificate the document holds no revocation data for still counts beside one it holds some for") {
+		val raw = listOf(
+			"No revocation found for the certificate C-AAAA1111",
+			"Revocation data is missing for one or more certificate(s). " +
+					"[C-AAAA1111: No revocation data found for certificate!; " +
+					"C-BBBB2222: No revocation data found for certificate!]",
+		)
+
+		val result = sanitizer.sanitize(raw, embeddedFor = setOf("C-AAAA1111"))
+
+		result.annotatedSummaries.single().affectedIds shouldBe listOf("C-BBBB2222")
+		result.longTermMaterialMissing shouldBe true
+	}
+
+	test("a message that names no certificate counts whatever revocation data the document holds") {
+		val result = sanitizer.sanitize(listOf("No revocation data found"), embeddedFor = setOf("C-AAAA1111"))
+
+		result.longTermMaterialMissing shouldBe true
+	}
+
+	test("revocation data the document holds takes back nothing but that none was found") {
+		val raw = listOf(
+			"Fresh revocation data is missing for one or more certificate(s). [C-AAAA1111: No revocation data " +
+					"found after the best signature time [2026-12-24T19:53:23Z]!]",
+			"The certificate 'C-AAAA1111' is not known to be not revoked!",
+		)
+
+		val result = sanitizer.sanitize(raw, embeddedFor = setOf("C-AAAA1111"))
+
+		result.categories shouldBe
+				setOf(WarningCategory.FRESH_REVOCATION_MISSING, WarningCategory.REVOCATION_STATUS_UNKNOWN)
+	}
+
 	test("OCSP and standard revocation messages group into one summary") {
 		val raw = listOf(
 			"OCSP DSS Exception: Unable to retrieve OCSP response for certificate " +

@@ -9,7 +9,8 @@ import kotlin.time.Instant
  * Validation result for a single signature.
  *
  * @property signatureId DSS internal identifier for this signature.
- * @property indication Overall validation indication.
+ * @property indication Overall validation indication. A timestamp that is
+ *   [TimestampValidationResult.policyUntrusted] never makes it more favourable.
  * @property subIndication Optional sub-indication providing additional detail.
  * @property errors AdES validation errors for this signature. A [LocalizableText] per message so
  *   OmniSign-authored entries (e.g. the per-reference trust-policy distrust reason) localize as
@@ -42,6 +43,8 @@ import kotlin.time.Instant
  * @property policyUntrusted True when DSS validated the signature but the active scope's
  *   per-reference trust policy distrusts its terminating anchor for signing (it is trusted for
  *   timestamping only). Distinct from a cryptographic failure; the reason is appended to [errors].
+ *   A signature that only a trusted certificate which is no certificate authority vouches for is not
+ *   marked: it has the [indication] of one whose chain reaches no trusted certificate.
  * @property revocations Every revocation check DSS found or performed for the signing certificate
  *   (method, responder, times, and whether the data was embedded in the document and timestamp-
  *   sealed). Often holds both an embedded token and a fresh online one; all are surfaced rather

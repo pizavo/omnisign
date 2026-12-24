@@ -38,7 +38,7 @@ internal fun replaceStateFile(file: Path, text: String, move: (Path, Path) -> Un
  * Whether [move] succeeded within [attempts] tries, [MOVE_RETRY_MILLIS] apart, each of which the file system may
  * refuse.
  */
-private fun movedWithin(attempts: Int, move: () -> Unit): Boolean =
+internal fun movedWithin(attempts: Int, move: () -> Unit): Boolean =
 	(1..attempts).any { attempt ->
 		if (attempt > 1) Thread.sleep(MOVE_RETRY_MILLIS)
 		try {

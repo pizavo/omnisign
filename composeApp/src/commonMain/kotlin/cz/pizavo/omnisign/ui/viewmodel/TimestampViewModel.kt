@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
 import cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.domain.usecase.GetDocumentTimestampInfoUseCase
@@ -411,13 +412,8 @@ class TimestampViewModel(
 					ifRight = { result ->
 						val isRefresh = targetLevel == SignatureLevel.PADES_BASELINE_LT &&
 							documentAlreadyContainsLtData
-						holdExtension(result = result, addToRenewalJob = ready.addToRenewalJob)
-						_state.value = when {
-							result.revocationDataMissing -> TimestampDialogState.RevocationWarning(
-								warnings = result.annotatedWarnings,
-								outputHeld = true,
-							)
-
+						holdExtension(result, targetLevel, ready.addToRenewalJob)
+						_state.value = incompleteState(result, targetLevel) ?: when {
 							result.revocationNotRefreshed && isRefresh -> TimestampDialogState.RevocationNotRefreshed(
 								warnings = result.annotatedWarnings,
 							)
@@ -435,14 +431,15 @@ class TimestampViewModel(
 	 * warning was reached (see [TimestampDialogState.RevocationWarning]).
 	 *
 	 * When extended bytes are already held
-	 * ([TimestampDialogState.RevocationWarning.outputHeld]), the extension produced a document below
-	 * its target level and continuing keeps it: the dialog advances straight to
-	 * [TimestampDialogState.AwaitingSave] with those bytes, running nothing again.
+	 * ([TimestampDialogState.RevocationWarning.outputHeld]), the extension produced a document that is
+	 * below its target level or lacks data that level needs, and continuing keeps it: the dialog advances
+	 * straight to [TimestampDialogState.AwaitingSave] with those bytes, running nothing again.
 	 *
 	 * Otherwise the B-LT attempt produced no output at all, so continuing re-runs the extension at
 	 * [SignatureLevel.PADES_BASELINE_T]. On success the bytes are held and the dialog advances to
-	 * [TimestampDialogState.AwaitingSave] to pick a save location. The renewal-job choice made on the
-	 * form carries over, as a B-T output still owes its B-LT step.
+	 * [TimestampDialogState.AwaitingSave] to pick a save location, or asks again when that document is
+	 * below B-T. The renewal-job choice made on the form carries over, as a B-T output still owes its
+	 * B-LT step.
 	 *
 	 * [TimestampDialogState.RevocationNotRefreshed] is the third caller and behaves like the held-bytes
 	 * case: the extension succeeded and only failed to improve on what was already embedded, so
@@ -484,7 +481,9 @@ class TimestampViewModel(
 						)
 					},
 					ifRight = { result ->
-						holdAndAwaitSave(result = result, addToRenewalJob = addToRenewalJob)
+						holdExtension(result, SignatureLevel.PADES_BASELINE_T, addToRenewalJob)
+						_state.value = incompleteState(result, SignatureLevel.PADES_BASELINE_T)
+							?: awaitingSaveState()
 					},
 				)
 			}
@@ -492,28 +491,47 @@ class TimestampViewModel(
 	}
 
 	/**
-	 * Hold [result]'s extended bytes in [pendingExtension] and advance to
-	 * [TimestampDialogState.AwaitingSave] so the UI can prompt for a save location. Used by the paths
-	 * that produce output the user should save without further questions.
-	 *
-	 * @param addToRenewalJob Whether the user opted the output into a renewal job. The B-T fallback
-	 *   passes on the choice the user made on the form, since a B-T output still owes its B-LT step.
+	 * The question to ask before [result], whose bytes are held, is saved: its document is below the
+	 * [requested] level or may be, or lacks revocation data that level needs. `null` when it is what was
+	 * asked for.
 	 */
-	private fun holdAndAwaitSave(result: ArchivingResult, addToRenewalJob: Boolean) {
-		holdExtension(result, addToRenewalJob)
-		_state.value = awaitingSaveState()
+	private fun incompleteState(
+		result: ArchivingResult,
+		requested: SignatureLevel,
+	): TimestampDialogState.RevocationWarning? {
+		val missedLevel = requested.takeIf(result::fallsShortOf)
+		if (missedLevel == null && !result.revocationDataMissing) return null
+		return TimestampDialogState.RevocationWarning(
+			warnings = result.annotatedWarnings,
+			outputHeld = true,
+			missedLevel = missedLevel,
+			reachedLevel = reachedLevelOf(result, requested),
+		)
 	}
+
+	/**
+	 * The name of the level [result] reached. A result that falls short of the [requested] level names it
+	 * all the same when the level is not known, which is then [SigningResult.UNKNOWN_LEVEL].
+	 */
+	private fun reachedLevelOf(result: ArchivingResult, requested: SignatureLevel): String =
+		if (result.fallsShortOf(requested) && result.newSignatureLevel == requested.name) {
+			SigningResult.UNKNOWN_LEVEL
+		} else {
+			result.newSignatureLevel
+		}
 
 	/**
 	 * Park [result]'s extended bytes in [pendingExtension] without deciding what the dialog shows
 	 * next, so a caller can interpose a confirmation step before the save prompt.
 	 *
-	 * @param addToRenewalJob Whether the user opted the output into a renewal job.
+	 * @param requested The level the extension was asked for.
+	 * @param addToRenewalJob Whether the user opted the output into a renewal job. The B-T fallback
+	 *   passes on the choice the user made on the form, since a B-T output still owes its B-LT step.
 	 */
-	private fun holdExtension(result: ArchivingResult, addToRenewalJob: Boolean) {
+	private fun holdExtension(result: ArchivingResult, requested: SignatureLevel, addToRenewalJob: Boolean) {
 		pendingExtension = PendingExtension(
 			outputBytes = result.outputBytes,
-			newLevel = result.newSignatureLevel,
+			newLevel = reachedLevelOf(result, requested),
 			annotatedWarnings = result.annotatedWarnings,
 			addToRenewalJob = addToRenewalJob,
 			pageCount = dialogDocument?.pageCount ?: 1,

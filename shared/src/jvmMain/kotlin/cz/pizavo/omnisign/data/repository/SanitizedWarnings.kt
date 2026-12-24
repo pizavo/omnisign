@@ -41,8 +41,9 @@ data class SanitizedWarnings(
 	 * [DssWarningSanitizer.WarningCategory.blocksLongTermMaterial]).
 	 *
 	 * Drives the archiving path: an extension that raises this produced a document below its target
-	 * level, so the desktop asks before saving it and the scheduler refuses to overwrite the original
-	 * with it. [suppressed] categories are excluded for the same reason as in [hasRevocationWarnings].
+	 * level, or one whose old revocation data it could not refresh, so the desktop asks before saving it
+	 * and the scheduler refuses to overwrite the original with it. [suppressed] categories are excluded for
+	 * the same reason as in [hasRevocationWarnings].
 	 */
 	val longTermMaterialMissing: Boolean
 		get() = categories.any { it.blocksLongTermMaterial && it !in suppressed }

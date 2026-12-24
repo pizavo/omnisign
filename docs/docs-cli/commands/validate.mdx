@@ -147,6 +147,10 @@ qualification error. Pass `--detailed` to expand every certificate into its comp
 every distinguished-name component and extension — the terminal equivalent of the desktop app's
 full-certificate view.
 
+In the `Revocation:` block, `sealed by document timestamp` says that a document timestamp covers the
+revocation data in the document and so proves when it already existed. Only a timestamp that passed
+validation itself, and whose authority is trusted for timestamping, seals anything.
+
 A value the report takes from the document or a certificate, such as the signer's name, a
 distinguished name, a policy notice or a message, is printed as it is, except that a line break, a
 terminal escape sequence or another control or formatting character in it is printed as a `\u`
@@ -177,12 +181,13 @@ carries it, as `signatureId` and `timestampId`.
 Lines starting with `⚠` right below the report's header say what limits the report as a whole. When
 the [trust store](../configuration/trust) could not be read, one says so: the validation went on
 without the certificates the store holds, so a signature or timestamp that relies on one of them is
-not trusted. Repair the store, and validate the document again. Another says that the document needs
+not trusted. When only some of its certificates could not be read, a line names each of them, and the
+others were used. Repair the store, and validate the document again. Another says that the document needs
 more revocation data than OmniSign fetches for one document, which is 2000 requests, 256 MiB or 15
 minutes of waiting. No ordinary document comes near that. Certificates whose revocation data was left
-out could not be checked for revocation. A warning that concerns no signature
-or timestamp of the document, such as one about revocation data missing for a certificate outside
-their chains, is printed there too.
+out could not be checked for revocation. A warning that concerns no
+signature or timestamp of the document, such as one about revocation data missing for a certificate
+outside their chains, is printed there too.
 
 ### Trusted list notices
 
@@ -285,10 +290,23 @@ signature whose anchor was added with `--type TSA`, or a timestamp whose anchor 
 `--type CA`. Such a signature keeps the `indication` the validation gave it, and the summary counts
 it under that indication, but the `overallResult` is never `VALID` with it: a document whose
 signatures all passed is then `INDETERMINATE`. The summary's `policyUntrusted` counts these
-signatures, and the last of their `errors` gives the reason. A chain entry's
-`details` hold the text the full-certificate view shows, so a control character in a value the
-certificate holds appears there as a `\u` escape, as in the text report; every other string holds
-its value as it is. When the operation fails, `report` is null and `error` holds `message`,
+signatures, and the last of their `errors` gives the reason.
+
+A timestamp marked `policyUntrusted` proves nothing about the signatures it covers. Each of them has
+the `indication` it would have if nobody trusted that timestamp, unless the validation gave it a
+stricter one, and when that changes its result, the first of its `errors` says so. A signature whose
+certificate has expired since is then `INDETERMINATE`, for example, unless another timestamp proves
+that it was made before. The raw report of `--report-out` knows nothing of the trust store's roles: it
+holds what DSS makes of the whole document, so it can call such a signature `TOTAL_PASSED`.
+
+What only a trusted certificate that is no certificate authority vouches for, because that certificate
+issued the signer's or the timestamp authority's (see
+[trusted certificates](../configuration/trust)), is `INDETERMINATE` rather than marked, and the first of
+its `errors` says so. Such a timestamp proves nothing either.
+
+A chain entry's `details` hold the text the full-certificate view shows, so a control character in a
+value the certificate holds appears there as a `\u` escape, as in the text report; every other string
+holds its value as it is. When the operation fails, `report` is null and `error` holds `message`,
 `details`, and `cause`:
 
 ```json

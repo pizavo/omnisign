@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.domain.model.signature.CertificateField
 import cz.pizavo.omnisign.domain.model.signature.CertificateInfo
 import cz.pizavo.omnisign.domain.model.signature.CertificateTrustSource
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.validation.*
 import cz.pizavo.omnisign.domain.model.value.DateFormat
 import cz.pizavo.omnisign.domain.model.value.FormatPreferences
@@ -198,6 +199,39 @@ class ValidateTest : FunSpec({
 
 		result.output shouldContain "Overall result:  INDETERMINATE"
 		result.statusCode shouldBe 3
+	}
+
+	test("a signature that only a rejected timestamp would prove exits with status 3 and says why, as JSON too") {
+		val input = tmpFile("rejected-timestamp.pdf")
+		val rejected = TimestampValidationResult(
+			timestampId = "ts-1",
+			type = "Signature timestamp",
+			indication = ValidationIndication.TOTAL_PASSED,
+			errors = listOf(LocalizableText.of(MessageKey.VALIDATION_TIMESTAMP_POLICY_UNTRUSTED)),
+			policyUntrusted = true,
+		)
+		val report = sampleReport.copy(
+			overallResult = ValidationResult.INDETERMINATE,
+			signatures = listOf(
+				sampleReport.signatures.first().copy(
+					indication = ValidationIndication.INDETERMINATE,
+					subIndication = "OUT_OF_BOUNDS_NOT_REVOKED",
+					errors = listOf(LocalizableText.of(MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF)),
+					timestamps = listOf(rejected),
+				),
+			),
+		)
+		coEvery { validationRepository.validateDocument(any()) } returns report.right()
+
+		val text = Omnisign().test(listOf("validate", "-f", input.absolutePath))
+		val json = Omnisign().test(listOf("--json", "validate", "-f", input.absolutePath))
+
+		text.statusCode shouldBe 3
+		text.stdout shouldContain "A timestamp distrusted by policy is no proof of when this signature was made"
+		json.statusCode shouldBe 3
+		val written = Json.parseToJsonElement(json.stdout).jsonObject.getValue("report").jsonObject
+		written["overallResult"] shouldBe JsonPrimitive("INDETERMINATE")
+		written.getValue("signatures").jsonArray.single().jsonObject["indication"] shouldBe JsonPrimitive("INDETERMINATE")
 	}
 
 	test("a document without signatures exits with status 4 after printing the report") {

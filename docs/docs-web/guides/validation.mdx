@@ -45,7 +45,8 @@ validation times, then an accordion per signature and per document timestamp, fo
 list warnings.
 
 When the server could not read its trust store, a warning right below the badge says so: a signature or
-timestamp that relies on a certificate in that store is then not trusted. Only the server's
+timestamp that relies on a certificate in that store is then not trusted. When it could not read only
+some of the certificates, a warning names each, and the others were used. Only the server's
 administrator can correct that. A warning that concerns no signature or timestamp of the document is
 shown there too.
 
@@ -96,6 +97,9 @@ of which download through the browser:
 
 The four XML variants come straight from the validation engine, and the web client asks the server for
 all of them up front — so they are available as soon as validation succeeds, without a second request.
+They hold what the engine makes of the whole document, without the rules for the certificates the
+server trusts, so they can still count a timestamp or a certificate that the report on screen does not
+(see [Trust is per role](/desktop/guides/validation#adding-a-certificate-to-your-trusted-certificates)).
 The Plain Text report writes its dates in the **Date format** chosen in
 [Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
 

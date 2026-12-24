@@ -14,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.TokenType
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.model.error.SigningError
 import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
 import cz.pizavo.omnisign.domain.service.CertificateEntry
@@ -132,7 +133,7 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			FileTrustStore(tempdir().toPath()), DocumentInputErrorDetector(), Pkcs11SessionCache(),
 			SignatureSpaceErrorDetector(), DssLogCapture(),
-			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(), signingKeyCheckerAt(),
 		)
 	}
 
@@ -213,14 +214,14 @@ class DssSigningRepositoryCreatedSignatureTest : FunSpec({
 		}
 	}
 
-	test("a signature that cannot be read back is reported at the level asked for, under an identifier of its own") {
+	test("a signature that cannot be read back is reported at no level, under an identifier of its own") {
 		mockkStatic(::readCreatedSignature)
 		try {
 			every { readCreatedSignature(any(), any(), any()) } returns null
 
 			val signed = repository().sign(SignatureLevel.PADES_BASELINE_T).shouldBeRight()
 
-			signed.signatureLevel shouldBe SignatureLevel.PADES_BASELINE_T.name
+			signed.signatureLevel shouldBe SigningResult.UNKNOWN_LEVEL
 			signed.signatureId shouldMatch Regex("sig-contract-\\d+")
 		} finally {
 			unmockkStatic(::readCreatedSignature)

@@ -101,7 +101,7 @@ class IslandLayoutTrustedCertsTest : FunSpec({
 			signatureId = "sig-1",
 			indication = ValidationIndication.INDETERMINATE,
 			signedBy = "Report Signer",
-			signatureLevel = "PAdES-BASELINE-B",
+			signatureLevel = "PADES_BASELINE_B",
 			signatureTime = from,
 			certificate = CertificateInfo(
 				subjectDN = "CN=Report Signer",

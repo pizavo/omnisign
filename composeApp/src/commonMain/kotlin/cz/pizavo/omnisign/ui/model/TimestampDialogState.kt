@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.model
 
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.result.AnnotatedWarning
+import cz.pizavo.omnisign.domain.model.result.SigningResult
 
 /**
  * UI state for the timestamp / extension dialog.
@@ -75,30 +76,38 @@ sealed interface TimestampDialogState {
 	) : TimestampDialogState
 
 	/**
-	 * The extension could not obtain the revocation data the requested level needs, so the user has
-	 * to decide how to proceed. Reached in two distinct ways, told apart by [outputHeld]:
+	 * The extension could not obtain the revocation data the requested level needs, or did not reach that
+	 * level for another reason, so the user has to decide how to proceed. Reached in two distinct ways,
+	 * told apart by [outputHeld]:
 	 *
 	 * - **The extension failed outright** ([outputHeld] `false`) — DSS could not reach the CRL/OCSP
 	 *   endpoints at all and threw, so no bytes exist. Continuing re-runs the extension at B-T.
 	 *   Only reachable for a document below B-T: for one at B-T or above, an [Error] is shown instead,
 	 *   as continuing at B-T would add only another timestamp to it, or lower the level of one that
 	 *   already contains LT-level data.
-	 * - **The extension produced a document below its target level** ([outputHeld] `true`) — DSS
-	 *   obtained no usable revocation data but still wrote a DSS dictionary, so the bytes exist and
-	 *   are held in the ViewModel. Continuing saves them as they are; nothing is re-run.
+	 * - **The extension produced a document that is not what was asked for** ([outputHeld] `true`) — it
+	 *   is below its target level ([missedLevel]), or it lacks usable revocation data for a certificate
+	 *   though its level reads as reached. The bytes exist and are held in the ViewModel. Continuing saves
+	 *   them as they are; nothing is re-run.
 	 *
-	 * @property warnings Revocation-related warnings, each resolved to display text by the UI, with the
-	 *   certificates it concerns, which the UI lists when its count of them is clicked. When the extension
-	 *   failed outright, the error alone.
+	 * @property warnings Warnings of the extension, each resolved to display text by the UI, with the
+	 *   certificates it concerns, which the UI lists when its count of them is clicked. For a document
+	 *   below its level the first says so, and why. When the extension failed outright, the error alone.
 	 * @property details Optional detailed error information from DSS, shown without the internal
 	 *   identifiers DSS writes into it.
 	 * @property outputHeld Whether extended bytes are already held, which decides both the
 	 *   explanation shown and what continuing does.
+	 * @property missedLevel The level asked for when the document does not reach it or may not, which the
+	 *   dialog then names beside [reachedLevel]; `null` when only revocation data is missing.
+	 * @property reachedLevel Name of the level the document reached instead of [missedLevel], or
+	 *   [SigningResult.UNKNOWN_LEVEL] when it is not known.
 	 */
 	data class RevocationWarning(
 		val warnings: List<AnnotatedWarning>,
 		val details: String? = null,
 		val outputHeld: Boolean = false,
+		val missedLevel: SignatureLevel? = null,
+		val reachedLevel: String = SigningResult.UNKNOWN_LEVEL,
 	) : TimestampDialogState
 
 	/**
@@ -129,7 +138,8 @@ sealed interface TimestampDialogState {
 	 * Extension completed successfully.
 	 *
 	 * @property outputFile Path to the extended output file.
-	 * @property newLevel Name of the new PAdES level.
+	 * @property newLevel Name of the new PAdES level, or [SigningResult.UNKNOWN_LEVEL] when the user saved a
+	 *   document whose level is not known.
 	 * @property warnings Annotated warnings produced during extension.
 	 */
 	data class Success(

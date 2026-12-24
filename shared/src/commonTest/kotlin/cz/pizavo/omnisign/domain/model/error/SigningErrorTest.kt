@@ -37,6 +37,27 @@ class SigningErrorTest : FunSpec({
 		error.cause shouldBeSameInstanceAs cause
 	}
 
+	test("an expired signing key names its type, its size and its date") {
+		val error = SigningError.expiredKey("RSA", 2048, "2027-01-01", details = "Sign with another certificate")
+
+		error.text shouldBe LocalizableText.of(MessageKey.SIGNING_KEY_EXPIRED, "RSA", "2048", "2027-01-01")
+		error.message shouldBe "The signing key, RSA with 2048 bits, expired on 2027-01-01 per ETSI TS 119 312. " +
+			"Signatures created with a key of this type and size may fail validation."
+		error.details shouldBe "Sign with another certificate"
+	}
+
+	test("an expired signing key the server refused asks for another certificate") {
+		val cause = IllegalStateException("422 Unprocessable Entity")
+
+		val error = SigningError.remoteKeyExpired(cause = cause)
+
+		error.text shouldBe LocalizableText.of(MessageKey.SERVER_KEY_EXPIRED)
+		error.message shouldBe "The server refuses to sign with this certificate, as the type and size of its key " +
+			"have expired per ETSI TS 119 312. Choose another certificate"
+		error.details shouldBe null
+		error.cause shouldBeSameInstanceAs cause
+	}
+
 	test("a revoked certificate the server refused asks for another one, without naming it") {
 		val cause = IllegalStateException("422 Unprocessable Entity")
 
