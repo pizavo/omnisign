@@ -6,7 +6,6 @@ import com.auth0.jwk.JwkProvider
 import com.auth0.jwk.JwkProviderBuilder
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
-import com.auth0.jwt.exceptions.JWTDecodeException
 import com.auth0.jwt.exceptions.JWTVerificationException
 import com.auth0.jwt.interfaces.Claim
 import com.auth0.jwt.interfaces.DecodedJWT
@@ -144,11 +143,7 @@ class IdTokenVerifier(
         expectedAudience: String,
         preset: SsoProviderPreset?,
     ): VerifiedIdToken {
-        val decoded = try {
-            JWT.decode(idTokenString)
-        } catch (e: JWTDecodeException) {
-            throw IdTokenVerificationException.Malformed(e)
-        }
+        val decoded = decode(idTokenString)
 
         val kid = decoded.keyId ?: throw IdTokenVerificationException.MissingKid()
 
@@ -206,6 +201,25 @@ class IdTokenVerifier(
             emailVerified = emailVerified,
             claims = decoded.payloadClaims(),
         )
+    }
+
+    /**
+     * Decode [idTokenString] without verifying it.
+     *
+     * java-jwt decodes a token whose header or payload is the JSON value `null`, and throws a
+     * [NullPointerException] only when something is read from it. Both are therefore looked into
+     * here, and any exception means that the token is malformed.
+     *
+     * @throws IdTokenVerificationException.Malformed when the token is no JWT, or its header or
+     *   payload no JSON object.
+     */
+    private fun decode(idTokenString: String): DecodedJWT = try {
+        JWT.decode(idTokenString).also { token ->
+            token.getHeaderClaim("kid")
+            token.getClaim("sub")
+        }
+    } catch (e: Exception) {
+        throw IdTokenVerificationException.Malformed(e)
     }
 
     /**

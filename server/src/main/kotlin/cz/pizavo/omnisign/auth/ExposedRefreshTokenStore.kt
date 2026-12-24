@@ -114,10 +114,10 @@ class ExposedRefreshTokenStore(
      */
     private object RefreshTokenHashes : Table("refresh_token_hashes") {
         val tokenHash = varchar("token_hash", TOKEN_HASH_HEX_LENGTH)
-        val userId = varchar("user_id", 256)
-        val email = varchar("email", 320).nullable()
-        val displayName = varchar("display_name", 256).nullable()
-        val providerName = varchar("provider_name", 64)
+        val userId = varchar("user_id", MAX_USER_ID_LENGTH)
+        val email = varchar("email", MAX_EMAIL_LENGTH).nullable()
+        val displayName = varchar("display_name", MAX_DISPLAY_NAME_LENGTH).nullable()
+        val providerName = varchar("provider_name", MAX_PROVIDER_NAME_LENGTH)
         val authTimeEpochSeconds = long("auth_time_epoch_seconds")
         val expiresAtEpochSeconds = long("expires_at_epoch_seconds")
         val loginId = varchar("login_id", TOKEN_HASH_HEX_LENGTH).default("")

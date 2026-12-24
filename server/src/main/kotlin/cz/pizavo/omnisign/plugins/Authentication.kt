@@ -26,6 +26,7 @@ import io.ktor.server.auth.*
 import io.ktor.server.request.*
 import io.ktor.util.AttributeKey
 import io.ktor.util.NonceManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.koin.ktor.ext.get
 import org.koin.ktor.ext.inject
@@ -187,7 +188,7 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                     },
                     extraTokenParametersProvider = { _, callback ->
                         if (provider.pkce) {
-                            val verifier = pkceService.consume(callback.state) ?: run {
+                            val verifier = pkceService.takeVerifier(callback.state, provider.name) ?: run {
                                 logger.warn {
                                     "Refused a login callback for provider '${provider.name}': its state is " +
                                         "valid but has no PKCE verifier left, so it was used already, or issued " +
@@ -238,6 +239,22 @@ private suspend fun ApplicationCall.acceptsLoginState(
     val accepted = state != null && nonceManager.verifyNonce(state) && spendLoginFlowCookie(state, providerName, secure)
     if (accepted) acceptLoginState(state)
     return accepted
+}
+
+/**
+ * Take the PKCE verifier of the login with [state] (see [PkceService.consume]) and log an exception that keeps the
+ * server from it. Ktor turns the exception into a failed login and would mention it at its own trace level alone.
+ *
+ * @param providerName The provider's configured name, for the log.
+ * @return The verifier, or `null` when the login has none left.
+ */
+private suspend fun PkceService.takeVerifier(state: String, providerName: String): String? = try {
+    consume(state)
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    logger.error(e) { "Could not look up the PKCE verifier of a login through provider '$providerName'" }
+    throw e
 }
 
 /**

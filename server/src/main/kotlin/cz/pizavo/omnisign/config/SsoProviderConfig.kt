@@ -29,7 +29,8 @@ sealed interface SsoProviderConfig {
  * A YAML attempt to set `clientSecret:` fails startup with an error pointing at the
  * derived env var.
  *
- * @property name Unique provider identifier used in callback URLs and UI (e.g. `microsoft`).
+ * @property name Unique provider identifier used in callback URLs and UI (e.g. `microsoft`), of at most
+ *   [MAX_PROVIDER_NAME_LENGTH][cz.pizavo.omnisign.auth.MAX_PROVIDER_NAME_LENGTH] characters.
  * @property preset Optional well-known preset that supplies the discovery document's URL, or
  *   for [SsoProviderPreset.GITHUB] the hard-coded endpoints.
  * @property clientId OAuth2 / OIDC `client_id`.

@@ -5,6 +5,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
+import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.CorsConfig
@@ -47,6 +48,7 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
+import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import org.slf4j.LoggerFactory
@@ -181,8 +183,15 @@ class RefusedLoginTest : FunSpec({
 		}
 	}
 
-	/** Run a server that signs users in through [login]'s provider and returns them to [app] alone. */
-	fun serve(login: Refused, block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+	/**
+	 * Run a server that signs users in through [login]'s provider and returns them to [app] alone, with [overrides] in
+	 * place of the definitions of its own graph.
+	 */
+	fun serve(
+		login: Refused,
+		overrides: Module = module { },
+		block: suspend ApplicationTestBuilder.() -> Unit,
+	) = testApplication {
 		val discoveryUrl = (login.provider.discoveryUrl ?: login.provider.preset?.discoveryUrl).shouldNotBeNull()
 		application {
 			module(
@@ -204,6 +213,7 @@ class RefusedLoginTest : FunSpec({
 				val verifier = mockk<IdTokenVerifier> { coEvery { verify(any(), any()) } returns verified }
 				getKoin().loadModules(listOf(module { single<IdTokenVerifier> { verifier } }))
 			}
+			getKoin().loadModules(listOf(overrides))
 		}
 		block()
 	}
@@ -338,6 +348,128 @@ class RefusedLoginTest : FunSpec({
 						"$app?error=${login.refusal.name}"
 					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
 				}
+			}
+		}
+	}
+
+	test("refuses a user whose ID or address the sessions database would not hold, and a token that is no token") {
+		val answers = mapOf(
+			"an ID of 257 characters" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"${"u".repeat(257)}"}""",
+			),
+			"an address of 321 characters" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"u1","email":"${"e".repeat(309)}@example.com"}""",
+			),
+			"an address of 321 characters in the id_token" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(verifyIdToken = true),
+				verified = VerifiedIdToken(subject = "u1", email = "e".repeat(309) + "@example.com", issuer = idp),
+			),
+			"an id_token whose header is JSON null" to Refused(
+				LoginRefusal.ID_TOKEN_INVALID,
+				HttpStatusCode.Unauthorized,
+				provider(verifyIdToken = true),
+				token = """{"access_token":"t","token_type":"Bearer","id_token":"bnVsbA.e30.c2ln"}""",
+			),
+		)
+		answers.forEach { (answer, login) ->
+			withClue(answer) {
+				serve(login) {
+					val browser = browser()
+
+					callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+						"$app?error=${login.refusal.name}"
+					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
+				}
+			}
+		}
+	}
+
+	test("signs in a user whose name is longer than the sessions database holds, with what it holds of the name") {
+		val login = Refused(
+			LoginRefusal.USERINFO_FAILED,
+			HttpStatusCode.Unauthorized,
+			provider(),
+			userInfo = """{"sub":"u1","email":"octocat@example.com","name":"${"n".repeat(300)}"}""",
+		)
+		serve(login) {
+			val browser = browser()
+
+			val returned = callBack(browser, start(browser, returnTo = app))
+			returned.headers[HttpHeaders.Location].shouldNotBeNull() shouldContain "$app?code="
+
+			val answered = callBack(browser, start(browser, returnTo = null))
+			answered.status shouldBe HttpStatusCode.OK
+			Json.decodeFromString<TokenResponse>(answered.bodyAsText()).user.displayName shouldBe "n".repeat(256)
+		}
+	}
+
+	test("returns the browser to the app on a failure nobody foresaw, wherever in the callback it happens") {
+		val fault = IllegalStateException("the disk is full")
+		val verifier = mockk<IdTokenVerifier> { coEvery { verify(any(), any()) } throws fault }
+		val codes = mockk<HandoffCodeStore> { coEvery { issue(any(), any(), any()) } throws fault }
+		val verifiers = mockk<PkceVerifierStore> {
+			coEvery { put(any(), any(), any()) } returns Unit
+			coEvery { consume(any()) } throws fault
+		}
+		val octocatSignsIn = Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.OK, provider(verifyIdToken = true))
+		val failures = mapOf(
+			"verifying the id_token" to module { single<IdTokenVerifier> { verifier } },
+			"storing the hand-off code" to module {
+				single<IdTokenVerifier> {
+					mockk { coEvery { verify(any(), any()) } returns VerifiedIdToken("u1", email = null, issuer = idp) }
+				}
+				single<HandoffCodeStore> { codes }
+			},
+			"looking up the PKCE verifier" to module { single<PkceVerifierStore> { verifiers } },
+		)
+		failures.forEach { (failure, overrides) ->
+			withClue(failure) {
+				val appender = ListAppender<ILoggingEvent>().apply { start() }
+				val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+				server.addAppender(appender)
+				try {
+					serve(octocatSignsIn, overrides) {
+						val browser = browser()
+
+						val callback = callBack(browser, start(browser, returnTo = app))
+
+						callback.status shouldBe HttpStatusCode.Found
+						callback.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+						callback.headers[HttpHeaders.CacheControl] shouldBe "no-store"
+					}
+				} finally {
+					server.detachAppender(appender)
+				}
+				appender.list.mapNotNull { it.throwableProxy?.message } shouldBe listOf("the disk is full")
+			}
+		}
+	}
+
+	test("answers a failure nobody foresaw itself when the login began without a hand-off") {
+		val verifier = mockk<IdTokenVerifier> {
+			coEvery { verify(any(), any()) } throws IllegalStateException("the disk is full")
+		}
+		serve(
+			Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.InternalServerError, provider(verifyIdToken = true)),
+			module { single<IdTokenVerifier> { verifier } },
+		) {
+			val browser = browser()
+
+			val callback = callBack(browser, start(browser, returnTo = null))
+
+			callback.status shouldBe HttpStatusCode.InternalServerError
+			callback.headers[HttpHeaders.Location].shouldBeNull()
+			Json.decodeFromString<ApiError>(callback.bodyAsText()).run {
+				error shouldBe "INTERNAL_ERROR"
+				details.shouldBeNull()
 			}
 		}
 	}

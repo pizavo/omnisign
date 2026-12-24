@@ -59,7 +59,8 @@ Each OIDC provider needs `type: oidc`, a unique `name`, a `clientId`, either a `
 non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET`). Two providers
 whose names come out the same there, such as `uni-a` and `uni_a`, or `Google` and `google`, would
 share one secret, so the server refuses to start and names them both. Rename one of them, and change
-its redirect URI at the identity provider, since that holds the name too.
+its redirect URI at the identity provider, since that holds the name too. A name of more than 64
+characters stops the start as well, because the sessions database holds no longer one.
 
 | Preset          | `tenantId`                        | Notes                                              |
 |-----------------|-----------------------------------|----------------------------------------------------|
@@ -205,7 +206,9 @@ completes the login as for any other provider. A user who hides their address si
    UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
    The user is identified by `sub`, which every provider has to send; only for `GITHUB`, which has
    none, the account's `id` stands in for it. When the UserInfo endpoint answers with an error status,
-   or names no user, the login is refused with `401 USERINFO_FAILED`, and the log says why.
+   or names no user, the login is refused with `401 USERINFO_FAILED`, and the log says why. So it is
+   when the user's ID has more than 256 characters or the address more than 320, the most the
+   sessions database holds; a display name of more than 256 is shortened instead.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
    `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
    the sign-in. A plain callback returns both as JSON.
@@ -236,6 +239,9 @@ completes the login as for any other provider. A user who hides their address si
    not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
    wrote goes along with it, and the server logs the reason for you. A login that began without
    `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
+   An unexpected error of the server's own, such as a sessions database it cannot write, sends the
+   browser back with `OAUTH_FAILED` too, with the exception in the log; without a `returnTo`, the
+   answer is `500 INTERNAL_ERROR`.
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.
 

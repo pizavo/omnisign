@@ -61,6 +61,17 @@ class OidcUserInfoServiceTest : FunSpec({
         principal.providerName shouldBe "google"
     }
 
+    test("toPrincipal shortens a display name the sessions database would not hold, whichever claim it is from") {
+        val longName = "\uD83D\uDC4B".repeat(300)
+        listOf("name", "preferred_username", "login").forEach { claim ->
+            val claims = buildJsonObject {
+                put("sub", "user-abc-123")
+                put(claim, longName)
+            }
+            withClue(claim) { service.toPrincipal(claims, google).displayName shouldBe "\uD83D\uDC4B".repeat(256) }
+        }
+    }
+
     test("toPrincipal falls back to 'id' when 'sub' is absent (GitHub numeric ID)") {
         val claims = buildJsonObject {
             put("id", "12345678")

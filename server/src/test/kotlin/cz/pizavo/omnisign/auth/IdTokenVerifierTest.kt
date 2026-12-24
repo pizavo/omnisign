@@ -228,6 +228,22 @@ class IdTokenVerifierTest : FunSpec({
         }
     }
 
+    test("verify rejects a token whose header or payload is no JSON object with Malformed") {
+        val (header, payload, signature) = signValid().split('.')
+
+        listOf("null", "[]", "1", "\"text\"", "").forEach { json ->
+            val part = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(json.encodeToByteArray())
+            withClue(json) {
+                shouldThrow<IdTokenVerificationException.Malformed> {
+                    verifier.verify(provider, "$part.$payload.$signature")
+                }
+                shouldThrow<IdTokenVerificationException.Malformed> {
+                    verifier.verify(provider, "$header.$part.$signature")
+                }
+            }
+        }
+    }
+
     test("verify rejects an id_token whose JWS header has no kid") {
         val token = signValid(kid = null)
         shouldThrow<IdTokenVerificationException.MissingKid> {

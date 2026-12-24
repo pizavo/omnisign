@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.plugins.NoStore
+import cz.pizavo.omnisign.plugins.failedLoginReturn
 import cz.pizavo.omnisign.plugins.loginReturnFilter
 import cz.pizavo.omnisign.plugins.refuseReturnTo
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -83,6 +84,12 @@ private val logger = KotlinLogging.logger {}
  *   the statuses named above, `401` for every other refusal. The parked login is used up either
  *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
  *   nobody knows whose login it is.
+ *
+ *   The sessions database holds a user's ID, address and name only up to a length. A longer name is
+ *   shortened (see [shortenedDisplayName]), but a longer ID or address refuses the login with
+ *   `401 USERINFO_FAILED` (see [tooLongToStore]). An exception nobody foresaw sends the browser of a
+ *   login that is to return to an app back as a refusal does, with [LoginRefusal.OAUTH_FAILED] (see
+ *   [failedLoginReturn]), and is a `500 INTERNAL_ERROR` for everybody else.
  *
  *   The OIDC callback sits inside an `authenticate("oidc-{provider}") { }` block of the same
  *   provider as its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than
@@ -185,6 +192,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             route("/callback/${provider.name}") {
                 install(loginReturnFilter(config.allowedRedirectUris))
+                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { loginRequestStore })
                 authenticate(oidcAuthName) {
                     get {
                         val loginRequest = call.takeLoginRequest(loginRequestStore)
@@ -270,6 +278,19 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                         }
 
                         val identity = result.withIdToken(verifiedIdToken)
+
+                        val tooLong = identity.principal.tooLongToStore()
+                        if (tooLong != null) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Unauthorized,
+                                LoginRefusal.USERINFO_FAILED,
+                                "Provider '${provider.name}' gave the user $tooLong, " +
+                                    "which this server does not store.",
+                            )
+                            return@get
+                        }
 
                         if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
                             call.refuseLogin(

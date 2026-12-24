@@ -72,7 +72,8 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
      *   it would reach the JWT, the refresh-token store, and the logs. Downstream consumers
      *   decide explicitly what a missing address means (see [AuthenticatedPrincipal.email]
      *   and [isEmailDomainAllowed]).
-     * Display name resolution order: `name` → `preferred_username` → `login`.
+     * Display name resolution order: `name` → `preferred_username` → `login`. One of more than
+     *   [MAX_DISPLAY_NAME_LENGTH] characters is shortened (see [shortenedDisplayName]).
      *
      * @param claims Raw claims from the IdP's UserInfo endpoint, or of its verified id_token.
      * @param provider The provider that produced the claims.
@@ -84,13 +85,12 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
         val subjectClaims = if (provider.preset == SsoProviderPreset.GITHUB) GITHUB_SUBJECT_CLAIMS else SUBJECT_CLAIMS
         val userId = subjectClaims.firstNotNullOfOrNull { name -> claims.string(name)?.takeIf { it.isNotBlank() } }
             ?: error("No subject claim found in user-info response from provider '${provider.name}'")
+        val displayName = claims.string("name") ?: claims.string("preferred_username") ?: claims.string("login")
 
         return AuthenticatedPrincipal(
             userId = userId,
             email = claims.string("email"),
-            displayName = claims.string("name")
-                ?: claims.string("preferred_username")
-                ?: claims.string("login"),
+            displayName = displayName?.shortenedDisplayName(),
             providerName = provider.name,
             authTime = Clock.System.now(),
         )
