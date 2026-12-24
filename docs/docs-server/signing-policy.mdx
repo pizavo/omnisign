@@ -162,6 +162,12 @@ replaces the file's. A policy file can give timestamps, revocation data, evidenc
 certificates a `Cryptographic` section with expiration dates of their own: every value
 `algorithmConstraints` sets applies in each such section too.
 
+A policy file can also check documents against PDF/A, with `AcceptablePDFAProfiles` or
+`PDFACompliant` in its `PDFAConstraints`. The server then runs that check on every document it
+validates. It takes more time and memory than the rest of the validation, and a small document can be
+made to use up all the memory of the server, so leave the check out of the policy of a server that
+accepts documents from anyone. The default policy does not have it.
+
 A key in `algorithmConstraints.expirationDateOverrides` is an algorithm name, or `NAME:KEY_SIZE`
 for one key-size entry of an algorithm the validation policy dates by key size, such as
 `"RSA:1900"` (quoted, because of the colon). A hash algorithm is named the way the validation

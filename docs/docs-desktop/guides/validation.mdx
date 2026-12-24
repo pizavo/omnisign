@@ -280,6 +280,9 @@ format asks where to save the report; if it cannot be written there, a notice sa
 | XML — Diagnostic Data        | `.xml`    | Full low-level cryptographic evidence (certificates, revocation data, timestamps). |
 | XML — ETSI Validation Report | `.xml`    | ETSI TS 119 102-2 SVR — standardized interoperable validation report.              |
 
+The XML reports say whether the document complies with PDF/A only when it was validated under a
+[custom policy file](settings.mdx#policy--trust) that asks for that check.
+
 The suggested file name embeds the **source document** and the **report kind**, so the variants no
 longer overwrite one another (previously every XML format defaulted to `validation-report.xml`).
 For `contract.pdf` the defaults are:

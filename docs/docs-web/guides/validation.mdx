@@ -101,6 +101,9 @@ all of them up front — so they are available as soon as validation succeeds, w
 They hold what the engine makes of the whole document, without the rules for the certificates the
 server trusts, so they can still count a timestamp or a certificate that the report on screen does not
 (see [Trust is per role](/desktop/guides/validation#adding-a-certificate-to-your-trusted-certificates)).
+They say whether the document complies with PDF/A only when the server's own validation policy asks for
+that check.
+
 The Plain Text report writes its dates in the **Date format** chosen in
 [Settings → Language & Region](settings.mdx#language--region); the JSON report writes ISO 8601 times.
 

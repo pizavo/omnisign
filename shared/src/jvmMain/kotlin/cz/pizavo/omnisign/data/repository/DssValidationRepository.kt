@@ -224,7 +224,7 @@ class DssValidationRepository(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			cv.rememberDownloads()
-			val validator = SignedDocumentValidator.fromDocument(document)
+			val validator = validatorFor(document, policy)
 				.apply {
 					setCertificateVerifier(cv)
 					setValidationContextExecutor(validationContextExecutor)

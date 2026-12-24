@@ -43,6 +43,12 @@ on a locked token before it asks for the PIN.
 Both flows converge on the same two steps at the end — *collect and sanitize warnings*, then map into
 the domain. The rest of this page is about those two steps.
 
+`validatorFor` picks the validator of a document. `SignedDocumentValidator.fromDocument` alone would
+choose `PDFADocumentValidator` for every PDF, because `dss-pdfa` is on the class path, and so run
+veraPDF on every document. Nothing in OmniSign's own report comes from it, and a PDF of a few
+kilobytes can make it fill the heap, so a PDF gets that validator only when the policy has a PDF/A
+check, `AcceptablePDFAProfiles` or `PDFACompliant`. Without it the raw reports have no `PDFAInfo`.
+
 ## The factory that owns the expensive things
 
 `DssServiceFactory` centralises everything costly or shared: timestamp sources (`OnlineTSPSource`),
@@ -461,9 +467,10 @@ not reach its target level. `REVOCATION_POE_STALE` and `FRESH_REVOCATION_MISSING
 outside it: that data *was* embedded, it just does not yet cover the time it has to.
 :::
 
-One library logs past all of this. veraPDF, which `dss-pdfa` runs to check PDF/A conformance,
-writes to `java.util.logging`, and JUL's console handler would print each of its warnings to stderr
-in a two-line format of its own. Each JVM entry point therefore calls `routeJavaUtilLoggingToSlf4j()`
+One library logs past all of this. veraPDF, which `dss-pdfa` runs to check PDF/A conformance when the
+validation policy asks for it, writes to `java.util.logging`, and JUL's console handler would print
+each of its warnings to stderr in a two-line format of its own. Each JVM entry point therefore calls
+`routeJavaUtilLoggingToSlf4j()`
 at startup, which replaces that handler with the SLF4J project's `jul-to-slf4j` bridge, so every
 record goes to the SLF4J logger of the same name. Every Logback configuration keeps `org.verapdf` at
 ERROR, as it keeps PDFBox's parser, since both warn about each structural fault they tolerate in a

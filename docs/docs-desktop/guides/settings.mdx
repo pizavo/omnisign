@@ -212,7 +212,9 @@ requests without one, which a proxy that asks for one refuses.
   Validation then always uses that file: while the path is empty, or the file is missing, unreadable
   or not a validation policy, validation fails with an error that says so instead of falling back to
   the default policy. The file may lie in a folder that OneDrive or another cloud store synchronises:
-  when its data is only in the cloud, Windows downloads it as the policy is read.
+  when its data is only in the cloud, Windows downloads it as the policy is read. Documents are checked
+  against PDF/A only when the file asks for it, with `AcceptablePDFAProfiles` or `PDFACompliant` in its
+  `PDFAConstraints`.
 - **Revocation checking** — enable or disable CRL/OCSP checking during validation. Signing uses it
   too: while it is on, signing refuses a certificate that has been revoked (see
   [Signing → Sign](signing.mdx#5-sign)).

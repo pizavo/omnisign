@@ -195,6 +195,9 @@ The raw report that `--report-out` writes lists the same signature or timestamp 
 identifier, so that you can tell two signatures by one signer apart there. The JSON output always
 carries it, as `signatureId` and `timestampId`.
 
+The raw reports say whether the document complies with PDF/A only when it was validated under a
+[policy file](../configuration/overview#custom-validation-policy) that asks for that check.
+
 ### Notices
 
 Lines starting with `⚠` right below the report's header say what limits the report as a whole. When

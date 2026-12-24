@@ -1841,6 +1841,8 @@ components:
           description: >
             Raw DSS XML reports keyed by requested format; empty unless the request supplied `formats`. A
             requested format DSS could not produce is missing, while the rest of the report stands.
+            They tell whether the document complies with PDF/A only when the server validates under a
+            policy file that checks it.
             The reports name the server's custom trusted lists as `CustomTrustedListConfig.source` does.
           additionalProperties:
             type: string
