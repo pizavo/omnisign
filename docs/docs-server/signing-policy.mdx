@@ -136,6 +136,8 @@ one before it, but not for that one's timestamp. Requests for different tokens, 
 keystore file, do not wait for each other. A request for the certificate list waits for a token that it
 logs in to with its stored PIN no longer than 30 seconds, its turn included. A token that does not
 answer by then is named in the `tokenWarnings` of the response, which lists the others' certificates.
+The Windows Certificate Store and the macOS Keychain have five minutes, as the system may ask whoever
+sits at the server for a card, a password or consent.
 
 With `policyType: CUSTOM_FILE`, the server validates under the DSS validation policy file that
 `customPolicyPath` names, never under the default ETSI policy. While the path is unset, or the file

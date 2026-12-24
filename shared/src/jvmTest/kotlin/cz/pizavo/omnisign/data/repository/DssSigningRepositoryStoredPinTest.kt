@@ -6,9 +6,9 @@ import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
-import cz.pizavo.omnisign.data.service.Pkcs11ListingLimit
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -95,7 +95,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
-			Pkcs11ListingLimit(scope = CoroutineScope(Dispatchers.Unconfined)),
+			TokenListingLimit(scope = CoroutineScope(Dispatchers.Unconfined)),
 		)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
 			global = GlobalConfig(

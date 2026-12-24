@@ -78,6 +78,10 @@ internal object EnglishMessages {
 		MessageKey.SIGNING_TOKEN_NOT_ANSWERING ->
 			"Token '%1\$s' does not answer, or another operation still uses it. Try again in a moment. If that " +
 				"does not help, unplug the token and plug it back in, or restart OmniSign"
+		MessageKey.SIGNING_STORE_NOT_ANSWERING ->
+			"'%1\$s' does not answer. If a system window asks for a card, a PIN, a password or your consent, " +
+				"answer it and try again. If there is none, unplug the card or token and plug it back in, or " +
+				"restart OmniSign"
 		MessageKey.SIGNING_UNLOCK_TOKEN_FAILED ->
 			"Failed to unlock token"
 		MessageKey.SIGNING_PASSWORD_ENTRY_CANCELLED ->

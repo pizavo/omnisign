@@ -44,6 +44,8 @@ import kotlin.time.Duration.Companion.milliseconds
  */
 class Pkcs11PcscCalaisResolverTest : FunSpec({
 
+	timeout = 30_000
+
 	val libraries = mutableListOf<Path>()
 
 	beforeSpec { Security.addProvider(FakeTerminalFactorySpi.Registration()) }

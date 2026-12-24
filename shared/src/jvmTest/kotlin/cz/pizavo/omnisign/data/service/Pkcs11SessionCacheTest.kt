@@ -69,13 +69,21 @@ import kotlin.time.Duration.Companion.seconds
  * started is logged out without one.
  * The held tokens are
  * relaxed MockK [AbstractSignatureTokenConnection]s so `close()` can be verified without real PKCS#11
- * hardware, and the idle countdowns run in virtual time.
+ * hardware, and the idle countdowns run in virtual time. A token that hangs does so for twenty seconds at most, so that
+ * a wait without a limit fails its test rather than never ending it.
  */
 class Pkcs11SessionCacheTest : FunSpec({
+
+	timeout = 30_000
 
 	/** An unlocked session of [token] that holds no keys. */
 	fun session(token: AbstractSignatureTokenConnection) =
 		Pkcs11SessionCache.CachedSession(token, emptyList())
+
+	/** A connection that hangs as it is closed, until [answer] is counted down or twenty seconds have gone by. */
+	fun hangingUntil(answer: CountDownLatch) = mockk<AbstractSignatureTokenConnection> {
+		every { close() } answers { answer.await(20, TimeUnit.SECONDS) }
+	}
 
 	/** A cache whose idle countdowns, of five minutes, run in the virtual time of this test scope. */
 	fun TestScope.idleCache() = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
@@ -251,7 +259,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("invalidateAll logs the other tokens out while one does not answer") {
 		val answer = CountDownLatch(1)
-		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val hanging = hangingUntil(answer)
 		val others = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
 		val cache = Pkcs11SessionCache()
 		cache.put("hanging", session(hanging))
@@ -624,7 +632,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close waits no longer than its timeout for a token that does not answer, and logs that it left it") {
 		val answer = CountDownLatch(1)
-		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val token = hangingUntil(answer)
 		val cache = Pkcs11SessionCache(closeTimeout = 200.milliseconds)
 		cache.put("t1", session(token))
 
@@ -648,7 +656,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val token = mockk<AbstractSignatureTokenConnection> {
 			every { close() } answers {
 				begun.countDown()
-				answer.await()
+				answer.await(20, TimeUnit.SECONDS)
 			}
 		}
 		val cache = Pkcs11SessionCache(closeTimeout = 300.milliseconds)
@@ -673,7 +681,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close does not wait for the tokens to log out when its timeout is zero, and logs that it left them") {
 		val answer = CountDownLatch(1)
-		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val token = hangingUntil(answer)
 		val cache = Pkcs11SessionCache(closeTimeout = Duration.ZERO)
 		cache.put("t1", session(token))
 
@@ -692,7 +700,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close logs the other tokens out while one does not answer, and logs how many it left") {
 		val answer = CountDownLatch(1)
-		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val hanging = hangingUntil(answer)
 		val others = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
 		val cache = Pkcs11SessionCache(closeTimeout = 2.seconds)
 		cache.put("hanging", session(hanging))
@@ -712,7 +720,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val answer = CountDownLatch(1)
 		val cache = Pkcs11SessionCache(closeTimeout = 500.milliseconds)
 		repeat(20) { index ->
-			cache.put("t$index", session(mockk { every { close() } answers { answer.await() } }))
+			cache.put("t$index", session(hangingUntil(answer)))
 		}
 
 		try {
@@ -854,7 +862,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 	).forEach { (cause, drop) ->
 		test("$cause waits for a token that hangs no longer than the timeout, and no login may follow until it ends") {
 			val answer = CountDownLatch(1)
-			val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+			val hanging = hangingUntil(answer)
 			val cache = Pkcs11SessionCache(closeTimeout = 200.milliseconds)
 			cache.put("t1", session(hanging))
 
@@ -880,7 +888,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("a token whose session is still closing does not hang while it has time left, nor when it then closes") {
 		val answer = CountDownLatch(1)
-		val slow = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val slow = hangingUntil(answer)
 		val cache = Pkcs11SessionCache(closeTimeout = 20.seconds)
 		cache.put("t1", session(slow))
 		cache.invalidateAll()
@@ -896,7 +904,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("a token whose idle session does not finish closing gives the token's lock back all the same") {
 		val answer = CountDownLatch(1)
-		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val hanging = hangingUntil(answer)
 		val locks = Pkcs11TokenLocks()
 		val cache = Pkcs11SessionCache(1.milliseconds, closeTimeout = 100.milliseconds, tokenLocks = locks)
 		cache.put("t1", session(hanging))

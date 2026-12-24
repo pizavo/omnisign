@@ -165,9 +165,10 @@ whoever logs in meanwhile, so ask `readyForLogin` with the lock held before ever
 
 Nothing may wait for a token between `beginDiscovery` and `endDiscovery`, as every search for tokens
 waits for `discoveryRunning`: a call that can hang there, such as one to PC/SC, runs on a thread of its
-own that is given up after a while (`Pkcs11PcscCalaisResolver`). A search that logs in to a token with
-its stored PIN does so under `Pkcs11ListingLimit`, so that a token that hangs keeps no other from being
-listed.
+own that is given up after a while (`Pkcs11PcscCalaisResolver`). A search lists each token it logs in
+to, and each store of the operating system, under `TokenListingLimit`, so that one that hangs keeps no
+other from being listed. Leave the time in which the user types a PIN out of it. A store has a longer
+limit, as the system may ask the user in a window of its own while the store is listed.
 
 Each close the cache learns of (`invalidate`, which a connection opened for one signature or one
 listing reports once it has closed, `invalidateAll` and the idle countdown) moves the token's

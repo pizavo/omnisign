@@ -621,8 +621,9 @@ paths:
         server then signs from it alone, and otherwise those token discovery finds, with per-token
         warnings and locked-token entries. A warning says which token failed; the reason is in the
         server's log and, in development mode alone, in the answer. A token that does not answer within
-        30 seconds is named in a warning that says so, and the others are listed. Requires **SIGN**
-        because it reveals installed signing material.
+        30 seconds, or a certificate store of the operating system within five minutes, is named in a
+        warning that says so, and the others are listed. Requires **SIGN** because it reveals installed
+        signing material.
       operationId: listCertificates
       security:
         - bearerAuth: []

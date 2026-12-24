@@ -20,6 +20,7 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
+import cz.pizavo.omnisign.domain.repository.CertificateDiscoveryResult
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.service.*
 import eu.europa.esig.dss.pades.exception.ProtectedDocumentException
@@ -37,6 +38,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
@@ -573,7 +575,8 @@ class DssSigningRepositoryTest : FunSpec({
 		coEvery { tokenService.probeTokenPresent(pinToken) } returns true
 		coEvery { credentialStore.getPassword(any(), "t1") } returns null
 		coEvery { tokenService.listCertificatesNoLogin(pinToken) } returns emptyList<CertificateEntry>().right()
-		coEvery { tokenService.loadCertificates(pinToken, null) } returns listOf(cert).right()
+		coEvery { tokenService.requestPin(pinToken) } returns "1234".sensitive()
+		coEvery { tokenService.loadCertificates(pinToken, "1234".sensitive()) } returns listOf(cert).right()
 
 		val result = repository.listAvailableCertificates(promptForLocked = true).shouldBeRight()
 		result.certificates.shouldHaveSize(1)
@@ -582,21 +585,25 @@ class DssSigningRepositoryTest : FunSpec({
 		result.tokenWarnings.shouldBeEmpty()
 	}
 
-	test("listAvailableCertificates with promptForLocked=true keeps token locked when prompt is cancelled") {
-		val pinToken = TokenInfo(id = "t1", name = "PIN Token", type = TokenType.PKCS11, path = "/lib/fake.so", requiresPin = true)
+	listOf(null, "0000").forEach { typed ->
+		val how = if (typed == null) "its prompt is cancelled" else "it refuses the PIN"
 
-		coEvery { tokenService.discoverTokens() } returns listOf(pinToken).right()
-		coEvery { tokenService.probeTokenPresent(pinToken) } returns true
-		coEvery { credentialStore.getPassword(any(), "t1") } returns null
-		coEvery { tokenService.listCertificatesNoLogin(pinToken) } returns emptyList<CertificateEntry>().right()
-		coEvery { tokenService.loadCertificates(pinToken, null) } returns SigningError.TokenAccessError(
-			text = LocalizableText.Literal("PIN entry cancelled for 'PIN Token'")
-		).left()
+		test("listAvailableCertificates with promptForLocked=true keeps a token locked when $how") {
+			val pinToken = TokenInfo(id = "t1", name = "PIN Token", type = TokenType.PKCS11, path = "/lib/fake.so")
 
-		val result = repository.listAvailableCertificates(promptForLocked = true).shouldBeRight()
-		result.certificates.shouldBeEmpty()
-		result.lockedTokens.shouldHaveSize(1)
-		result.lockedTokens.first().tokenId shouldBe "t1"
+			coEvery { tokenService.discoverTokens() } returns listOf(pinToken).right()
+			coEvery { tokenService.probeTokenPresent(pinToken) } returns true
+			coEvery { credentialStore.getPassword(any(), "t1") } returns null
+			coEvery { tokenService.listCertificatesNoLogin(pinToken) } returns emptyList<CertificateEntry>().right()
+			coEvery { tokenService.requestPin(pinToken) } returns typed?.sensitive()
+			coEvery { tokenService.loadCertificates(pinToken, "0000".sensitive()) } returns
+				SigningError.loadCertificatesFromTokenFailed("PIN Token", "CKR_PIN_INCORRECT").left()
+
+			val result = repository.listAvailableCertificates(promptForLocked = true).shouldBeRight()
+			result.certificates.shouldBeEmpty()
+			result.tokenWarnings.shouldBeEmpty()
+			result.lockedTokens.map { it.tokenId } shouldBe listOf("t1")
+		}
 	}
 
 	test("resolvePrivateKey does not prompt for PIN when cert is found on a non-PIN token") {
@@ -1340,6 +1347,41 @@ class DssSigningRepositoryTest : FunSpec({
 		val tokens = mockk<TokenService> { coEvery { discoverTokens() } throws cancellation() }
 
 		shouldThrow<CancellationException> { repositoryOver(tokens).listAvailableCertificates() }
+	}
+
+	listOf(
+		Triple("before its first prompt", 0, null),
+		Triple("while its prompt is open, which then gives no PIN,", 1, null),
+		Triple("while its prompt is open, which then gives a PIN,", 1, "1234"),
+	).forEach { (moment, prompts, typed) ->
+		test("a listing cancelled $moment sends no PIN and prompts no more") {
+			val locked = List(2) { TokenInfo(id = "pkcs11-$it", name = "Card $it", type = TokenType.PKCS11) }
+			lateinit var listing: Job
+			var outcome: OperationResult<CertificateDiscoveryResult>? = null
+			val tokens = mockk<TokenService> {
+				coEvery { discoverTokens() } returns locked.right()
+				coEvery { probeTokenPresent(any()) } returns true
+				coEvery { listCertificatesNoLogin(any()) } returns emptyList<CertificateEntry>().right()
+				coEvery { hasOwnPinPad(any()) } answers {
+					if (prompts == 0) listing.cancel()
+					false
+				}
+				coEvery { requestPin(any()) } answers {
+					listing.cancel()
+					typed?.sensitive()
+				}
+			}
+			locked.forEach { coEvery { credentialStore.getPassword(any(), it.id) } returns null }
+			val repository = repositoryOver(tokens)
+
+			listing = launch(start = CoroutineStart.LAZY) { outcome = repository.listAvailableCertificates() }
+			listing.join()
+
+			listing.isCancelled shouldBe true
+			outcome.shouldBeNull()
+			coVerify(exactly = prompts) { tokens.requestPin(any()) }
+			coVerify(exactly = 0) { tokens.loadCertificates(any(), any()) }
+		}
 	}
 
 	test("unlockToken passes on a cancellation rather than returning it as a failed unlock") {

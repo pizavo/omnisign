@@ -25,6 +25,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -37,11 +38,12 @@ import kotlin.time.Duration.Companion.seconds
  *
  * The token service, the discoverer, the session cache and the invalidator are real and share what the apps make them
  * share. They work with [FakePkcs11Token]s that a mocked prober finds, so no library is loaded and no process started.
- * The time limits other than the cache's own only end a test that would hang.
+ * The time limits other than the cache's own only end a test that would hang, as does the token, which answers after
+ * twenty seconds in any case.
  */
 class Pkcs11HangingTokenTest : FunSpec({
 
-	timeout = 60_000
+	timeout = 30_000
 
 	/**
 	 * What the apps wire up around the tokens [hanging] and [other], with an unlocked session of [hanging].
@@ -120,7 +122,7 @@ class Pkcs11HangingTokenTest : FunSpec({
 	 */
 	suspend fun withHangingToken(action: suspend App.(token: TokenInfo, answer: () -> Unit) -> Unit) {
 		val answered = CountDownLatch(1)
-		val app = App(FakePkcs11Token().apply { atClose = { answered.await() } })
+		val app = App(FakePkcs11Token().apply { atClose = { answered.await(20, TimeUnit.SECONDS) } })
 		try {
 			app.settled { rescan() }
 			val token = app.search().first()

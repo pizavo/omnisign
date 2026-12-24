@@ -29,7 +29,8 @@ interface SigningRepository {
      * 2. **Prompted pass (when [promptForLocked] is `true`)** — locked tokens are revisited
      *    sequentially and the configured [cz.pizavo.omnisign.platform.PasswordCallback] is asked for
      *    a PIN.  Tokens whose prompt is satisfied yield certificates; tokens whose prompt is
-     *    cancelled (callback returns `null`) remain in [CertificateDiscoveryResult.lockedTokens].
+     *    cancelled (callback returns `null`) remain in [CertificateDiscoveryResult.lockedTokens], and
+     *    a token that does not answer once its PIN was entered is named in a warning.
      *
      * @param promptForLocked When `true` (default), invoke the platform
      *   [PasswordCallback][cz.pizavo.omnisign.platform.PasswordCallback] for any token that

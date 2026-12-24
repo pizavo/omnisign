@@ -33,33 +33,44 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Verifies that [Pkcs11ListingLimit] returns what the listing of a token returns or throws, and gives up on one that
+ * Verifies that [TokenListingLimit] returns what the listing of a token returns or throws, and gives up on one that
  * takes longer than its limit with the error that the token does not answer. A listing given up is cancelled, as is one
  * whose caller is cancelled, so that one waiting for its turn ends; one that cannot be cancelled, as a call into a
  * PKCS#11 library cannot, runs on to its end, during which the token is not asked again, and a failure it ends with is
- * logged, as nobody else learns of it. Time is virtual, and a listing that ignores its cancellation stands for a call
- * into a library.
+ * logged, as nobody else learns of it. A store of the system, in which the user may have to answer a window, has longer
+ * and an error of its own. Time is virtual, and a listing that ignores its cancellation stands for a call into a
+ * library. It ends after a day in any case, so that a listing without a limit fails its test rather than never ending
+ * it.
  */
-class Pkcs11ListingLimitTest : FunSpec({
+class TokenListingLimitTest : FunSpec({
+
+	timeout = 30_000
 
 	val card = TokenInfo(id = "pkcs11-CARD", name = "Card", type = TokenType.PKCS11, path = "/lib/opensc.so")
 	val otherCard = card.copy(id = "pkcs11-OTHER", name = "Other card")
 	val notAnswering = SigningError.tokenNotAnswering("Card")
 
-	/** A limit of thirty seconds in the virtual time of this test scope, in which a listing may fail. */
-	fun TestScope.limit(): Pkcs11ListingLimit {
+	/** A limit with its default times, in the virtual time of this test scope, in which a listing may fail. */
+	fun TestScope.limit(): TokenListingLimit {
 		val background = backgroundScope.coroutineContext
-		return Pkcs11ListingLimit(30.seconds, CoroutineScope(background + SupervisorJob(background.job)))
+		return TokenListingLimit(scope = CoroutineScope(background + SupervisorJob(background.job)))
 	}
 
-	/** The warnings that [Pkcs11ListingLimit] logs while [action] runs. */
+	/** Wait for [answer] or for a day, whichever comes first, ignoring a cancellation as a call into a library does. */
+	suspend fun hangUntil(answer: CompletableDeferred<Unit>) {
+		withContext(NonCancellable) { withTimeoutOrNull(1.days) { answer.await() } }
+	}
+
+	/** The warnings that [TokenListingLimit] logs while [action] runs. */
 	suspend fun warningsOf(action: suspend () -> Unit): List<ILoggingEvent> {
-		val logger = LoggerFactory.getLogger(Pkcs11ListingLimit::class.java.name) as Logger
+		val logger = LoggerFactory.getLogger(TokenListingLimit::class.java.name) as Logger
 		val appender = ListAppender<ILoggingEvent>().also {
 			it.start()
 			logger.addAppender(it)
@@ -72,8 +83,21 @@ class Pkcs11ListingLimitTest : FunSpec({
 		return appender.list.filter { it.level == Level.WARN }
 	}
 
-	test("a listing may take thirty seconds by default") {
-		Pkcs11ListingLimit.DEFAULT_TIMEOUT shouldBe 30.seconds
+	listOf(TokenType.WINDOWS_MY, TokenType.MACOS_KEYCHAIN).forEach { type ->
+		test("a listing of the store $type may take five minutes, and is then given up with an error that fits it") {
+			runTest {
+				val limit = limit()
+				val store = TokenInfo(id = "store", name = "Store", type = type, requiresPin = false)
+
+				limit.run(store) { delay(299.seconds); "listed".right() }.shouldBeRight() shouldBe "listed"
+				repeat(2) {
+					limit.run(store) { hangUntil(CompletableDeferred()).right() }
+						.shouldBeLeft() shouldBe SigningError.storeNotAnswering("Store")
+				}
+
+				currentTime shouldBe 599_000
+			}
+		}
 	}
 
 	test("what a listing returns within the limit is returned, be it certificates or an error, with nothing logged") {
@@ -116,7 +140,7 @@ class Pkcs11ListingLimitTest : FunSpec({
 
 			currentTime shouldBe 30_000
 			cancelled shouldBe true
-			warnings.single().formattedMessage shouldContain "token 'Card' took longer than 30s"
+			warnings.single().formattedMessage shouldContain "of 'Card' took longer than 30s"
 		}
 	}
 
@@ -124,7 +148,7 @@ class Pkcs11ListingLimitTest : FunSpec({
 		runTest {
 			val limit = limit()
 			val answer = CompletableDeferred<Unit>()
-			limit.run(card) { withContext(NonCancellable) { answer.await().right() } }.shouldBeLeft()
+			limit.run(card) { hangUntil(answer).right() }.shouldBeLeft()
 			var asked = 0
 			val listing: suspend () -> OperationResult<Unit> = { asked++; Unit.right() }
 
@@ -137,6 +161,28 @@ class Pkcs11ListingLimitTest : FunSpec({
 			runCurrent()
 			limit.run(card, listing).shouldBeRight()
 			asked shouldBe 2
+		}
+	}
+
+	test("a token is not asked again until all of its listings given up have ended, whichever was given up last") {
+		runTest {
+			val limit = limit()
+			val answers = List(2) { CompletableDeferred<Unit>() }
+			val hanging = answers.map { answer ->
+				async { limit.run(card) { hangUntil(answer).right() } }
+			}
+			val waiting = async { limit.run<Unit>(card) { awaitCancellation() } }
+			(hanging + waiting).forEach { it.await().shouldBeLeft() shouldBe notAnswering }
+			runCurrent()
+
+			answers.forEach { answer ->
+				limit.run<Unit>(card) { error("The token was asked again") }.shouldBeLeft() shouldBe notAnswering
+				answer.complete(Unit)
+				runCurrent()
+			}
+
+			limit.run(card) { Unit.right() }.shouldBeRight()
+			currentTime shouldBe 30_000
 		}
 	}
 

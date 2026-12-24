@@ -44,7 +44,7 @@ val jvmRepositoryModule = module {
 	single { Pkcs11ProbeTimeout() }
 	single { Pkcs11TokenLocks() }
 	single { Pkcs11SessionCache(tokenLocks = get()) } onClose { it?.close() }
-	single { Pkcs11ListingLimit() }
+	single { TokenListingLimit() }
 	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get(), crashBlacklist = get()) }
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }

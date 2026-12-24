@@ -76,9 +76,13 @@ has an incorrect password, or a PKCS#11 library cannot be loaded), a per-token w
 printed to stderr. These warnings explain why expected certificates may be absent from the
 listing.
 
-A token that is listed with a PIN from the OS-native credential store has 30 seconds to answer. One
-that takes longer is named in such a warning, and the other tokens are listed without it. On Windows,
-a card reader that does not answer within 10 seconds is left out, which the log notes.
+A token has 30 seconds to answer once OmniSign has its PIN, whether you typed it or the OS-native
+credential store holds it. One that takes longer is named in such a warning, and the other tokens are
+listed without it. A token that takes its PIN on
+[its own pad](../configuration/pkcs11#protected-pin-entry) has no such limit, as OmniSign cannot
+tell when you have finished typing there. The Windows Certificate Store and the macOS Keychain have
+five minutes: the system may ask you for a card, a password or your consent while they are listed. On
+Windows, a card reader that does not answer within 10 seconds is left out, which the log notes.
 
 When a PKCS#11 token requires a PIN, OmniSign prompts for it unless `--no-prompt` is set. When
 stdout goes to a file or another program, the prompt goes to stderr, so it never ends up in the JSON
