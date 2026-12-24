@@ -138,18 +138,25 @@ abstract class JacksonConfigSerializer(
 	 * A YAML document that holds an alias fails as well, as [refuseYamlAliases] explains: the alias
 	 * would be bound as the name of its anchor.
 	 *
-	 * @param text The serialized configuration.
-	 * @param type The class to bind [text] to.
+	 * A byte order mark at the start is skipped in every format, as [withoutByteOrderMark] explains.
+	 *
+	 * @param serialized The serialized configuration.
+	 * @param type The class to bind [serialized] to.
 	 * @param expected The kind of configuration [type] holds.
-	 * @return The bound value; [ConfigurationError.InvalidConfiguration] when [text] holds a
-	 *   configuration of another kind, or none; or [ConfigurationError.LoadFailed] when [text] cannot
-	 *   be read or holds only null.
+	 * @return The bound value; [ConfigurationError.InvalidConfiguration] when [serialized] holds a
+	 *   configuration of another kind, or none; or [ConfigurationError.LoadFailed] when [serialized]
+	 *   cannot be read or holds only null.
 	 */
-	private fun <T : Any> deserialize(text: String, type: Class<T>, expected: ConfigDocumentKind): OperationResult<T> {
+	private fun <T : Any> deserialize(
+		serialized: String,
+		type: Class<T>,
+		expected: ConfigDocumentKind,
+	): OperationResult<T> {
+		val text = serialized.withoutByteOrderMark()
 		val document = runCatching {
 			mapper.refuseYamlAliases(text, "The document")
 			mapper.readTree(text)
-		}.getOrElse { return deserializeError(parsingFailureDetails(it, format)).left() }
+		}.getOrElse { return deserializeError(parsingFailureDetails(it, format, text)).left() }
 		if (document is ObjectNode) {
 			val found = kindOf(document, text).getOrElse { details ->
 				return ConfigurationError.documentKindMismatch(expected, null, details).left()
@@ -277,20 +284,30 @@ abstract class JacksonConfigSerializer(
 	 * only what stands before its first colon, query or fragment is shown, and nothing of a name with an `@`,
 	 * which may stand after a password. And within braces it ends a text without quotes at each comma and takes
 	 * the rest for the next name, so that a password with a comma leaves half of itself as a name that looks
-	 * like any other. A name is therefore shown only where [startsEntry] finds it.
+	 * like any other. XML does the same with an element that stands in a text. A name is therefore shown only
+	 * where it [startsEntry].
 	 */
 	private fun shownName(name: String, text: String): String = when {
 		classProperties.values.any { name in it } -> name
-		'@' in name || (format == ConfigFormat.YAML && !startsEntry(name, text)) -> LEFT_OUT_OF_URL
+		'@' in name || !startsEntry(name, text) -> LEFT_OUT_OF_URL
 		else -> shownInMessage(name.replaceFirst(AFTER_FIRST_WORD, LEFT_OUT_OF_URL))
 	}
 
 	/**
-	 * Whether [name] stands in the YAML document [text] at the start of a line or right after a `{`, quoted or
-	 * not, where it cannot be a piece of the text before it.
+	 * Whether [name] stands in the document [text] where it cannot be a piece of the text before it: in YAML,
+	 * quoted or not, right after a `{`, or at the start of a line and before a colon; in XML, anywhere but in an
+	 * element right after a text. JSON ends a text only at its quote.
 	 */
-	private fun startsEntry(name: String, text: String): Boolean =
-		Regex("""(^|\{)\s*["']?${Regex.escape(name)}["']?\s*([:,}]|$)""", RegexOption.MULTILINE).containsMatchIn(text)
+	private fun startsEntry(name: String, text: String): Boolean = when (format) {
+		ConfigFormat.JSON -> true
+		ConfigFormat.YAML -> {
+			val quoted = """["']?${Regex.escape(name)}["']?"""
+			Regex("""(\{\s*$quoted\s*([:,}]|$)|^\s*$quoted\s*:)""", RegexOption.MULTILINE).containsMatchIn(text)
+		}
+
+		ConfigFormat.XML ->
+			!Regex("""[^>\s]\s*<([^<>\s]*:)?${Regex.escape(name)}[\s/>]""").containsMatchIn(text)
+	}
 
 	/** The step that [key], the name [text] gives an entry of a map, adds to a path, as [shownName] writes it. */
 	private fun shownKey(key: String, text: String): String =

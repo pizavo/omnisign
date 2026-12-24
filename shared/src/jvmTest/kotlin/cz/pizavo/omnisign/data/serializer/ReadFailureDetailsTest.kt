@@ -14,6 +14,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
  * of mistake it is in words of its own, and repeats nothing that stands in the document, whether or not it looks
  * like a URL: neither what the parser stopped at, nor a value that does not fit its setting, nor the name of an
  * entry of a map, nor a name that may be a piece of a URL. It carries no exception, since that quotes the document.
+ * A character that YAML does not take, which nobody sees, is told by the place it stands at.
  */
 class ReadFailureDetailsTest : FunSpec({
 
@@ -71,6 +72,21 @@ class ReadFailureDetailsTest : FunSpec({
 			"global:\n  timestampServer:\n    url: \"https://alice:pA55wd99@host\n",
 			invalid("YAML", "line 4, column 1, in what begins at line 3, column 10"),
 		)
+	}
+
+	test("a character that YAML does not take is told as such, by the place it stands at") {
+		val advice = "that a YAML file may not hold, such as a control character. Delete it, or write it as an " +
+			"escape in double quotes, such as \\x01, and check that the file is saved as UTF-8."
+		mapOf(
+			"a: 1\nb: 2\nc: 3\nd: \"x\u0001y\"" to "line 4, column 6",
+			"a: 1\r\nb: 2\rc: \"x\u0001y\"" to "line 3, column 6",
+			(1..299).joinToString("") { "k$it: 1\n" } + "c: \"x\u0001y\"" to "line 300, column 6",
+			"a: \uD83D\uDE00\nb: \"x\u0001y\"" to "line 2, column 6",
+			"\uFEFF\u0001" to "line 1, column 1",
+		).forEach { (document, place) ->
+			shouldBeRefused(yaml, document, "The document holds a character at $place $advice")
+		}
+		shouldBeRefused(yaml, "a: \uD83D", "The document holds a character $advice")
 	}
 
 	test("a document that goes on after its end is told so, by the place where it does") {
@@ -145,6 +161,7 @@ class ReadFailureDetailsTest : FunSpec({
 	test("a name that YAML makes of a piece of a URL is not shown, whether or not the piece looks like one") {
 		mapOf(
 			"{url:https://alice:pA55,wd99@host}" to "Top-level properties: url:..., ...",
+			"{url:https://alice:pA55,\nwd99,x@host}" to "Top-level properties: url:..., ..., ...",
 			"{url:alice:pA55,wd99:x@host,\"t0k3n\"}" to "Top-level properties: url:..., ..., ...",
 			"{url: https://alice:pA55,wd99,x@host, y: 1}" to "Top-level properties: url, ..., ..., ...",
 			"{url: https://host/?a=1,t0k3n, timeout: 5}" to "Top-level properties: url, ..., timeout",
@@ -172,6 +189,11 @@ class ReadFailureDetailsTest : FunSpec({
 		).forEach { (document, details) ->
 			withClue(document) { yaml.deserializeApp(document).shouldBeLeft().details shouldBe details }
 		}
+	}
+
+	test("a name that XML makes of a piece of a URL, which text stands before, is not shown") {
+		xml.deserializeApp("<a><url>x</url><b/>https://alice:pA55<wd99/>x@host <x:t0k3n xmlns:x='u'/></a>")
+			.shouldBeLeft().details shouldBe "Top-level properties: url, b, ..., ..."
 	}
 
 	test("a name in JSON and XML is shown up to its first colon or query, and not at all when it holds an address") {

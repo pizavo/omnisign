@@ -76,6 +76,16 @@ class DecodeDocumentTest : FunSpec({
 		)
 	}
 
+	test("a setting this version does not know is told by its place, without its name") {
+		mapOf(
+			"{\"activeProfile\": \"a\",\n \"pA55wd99\": 1}" to " at line 2, column 3",
+			"{\r\n\"global\": {\"pA55wd99\": {}}}" to " at line 2, column 13",
+			"""{"\u0070A55wd99": 1}""" to "",
+		).forEach { (text, place) ->
+			shouldBeRefused(text, "The document holds a setting$place that this version of OmniSign does not know.")
+		}
+	}
+
 	test("a value of a file that is a map is told by its place in an entry, whose name is left out") {
 		val entries = MapSerializer(String.serializer(), RenewalCheckCacheEntry.serializer())
 		shouldBeRefused(

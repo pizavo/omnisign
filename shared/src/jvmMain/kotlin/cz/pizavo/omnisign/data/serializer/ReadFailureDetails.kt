@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.data.serializer
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import org.snakeyaml.engine.v2.exceptions.Mark
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException
+import org.snakeyaml.engine.v2.exceptions.ReaderException
+import org.snakeyaml.engine.v2.scanner.StreamReader
 import tools.jackson.core.JacksonException
 import tools.jackson.core.TokenStreamLocation
 import tools.jackson.core.exc.StreamConstraintsException
@@ -16,19 +18,24 @@ import kotlin.jvm.optionals.getOrNull
 private const val NOT_REPEATED = "What stands there is not repeated here, because it may be part of a password."
 
 /**
- * What an error says of [failure], which parsing a configuration document of [format] raised: the kind of
- * mistake and its place, in words of its own.
+ * What an error says of [failure], which parsing [text], a configuration document of [format], raised: the kind
+ * of mistake and its place, in words of its own.
  *
  * The parsers quote what they stopped at, such as a line of the document, a word, or what stands behind a `&`
  * in XML, and that can be a part of the password in a URL without looking like one. So their words are never
  * passed on. Only a [YamlAliasException], whose words are OmniSign's own, is given as it is.
  */
-internal fun parsingFailureDetails(failure: Throwable, format: ConfigFormat): String = when (failure) {
-	is YamlAliasException -> failure.message.orEmpty()
-	is StreamConstraintsException ->
+internal fun parsingFailureDetails(failure: Throwable, format: ConfigFormat, text: String): String = when {
+	failure is YamlAliasException -> failure.message.orEmpty()
+	failure is StreamConstraintsException ->
 		"The document is nested too deeply, or a name, a number or a text in it is too long."
 
-	is MismatchedInputException ->
+	failure.cause is ReaderException ->
+		"The document holds a character${at(text.placeOfUnreadableCharacter())} that a YAML file may not hold, such " +
+			"as a control character. Delete it, or write it as an escape in double quotes, such as \\x01, and check " +
+			"that the file is saved as UTF-8."
+
+	failure is MismatchedInputException ->
 		"The document goes on after its end${at(failure.location)}. It may hold one document only."
 
 	else -> {
@@ -88,6 +95,10 @@ internal fun unfitValueDetails(
 	return "The value of $setting${at(place)} is not $expected. $NOT_REPEATED"
 }
 
+/** What an error says of a document that holds, at [place], a setting its reader does not know. */
+internal fun unknownSettingDetails(place: TokenStreamLocation?): String =
+	"The document holds a setting${at(place)} that this version of OmniSign does not know."
+
 /** What an error says of a document that has no value for [setting], whose block ends at [place]. */
 internal fun missingValueDetails(setting: String, place: TokenStreamLocation?): String =
 	"The document has no value for $setting${at(place)}, which needs one."
@@ -109,6 +120,21 @@ private fun JacksonException.Reference.isKeyOfMap(): Boolean {
 	val holder = from()
 	return Map::class.java.isAssignableFrom(holder as? Class<*> ?: holder.javaClass)
 }
+
+/** The line and the column of the character at [offset] in this text, both counted from one. */
+internal fun String.placeAt(offset: Int): TokenStreamLocation {
+	val lines = take(offset).lines()
+	return TokenStreamLocation(null, offset.toLong(), lines.size, lines.last().length + 1)
+}
+
+/**
+ * Where this text first holds a character that YAML does not take, or `null` when it holds none. The YAML parser
+ * refuses it while it reads ahead and gives no line, and the place Jackson gives instead is the one it had parsed
+ * up to, which may be many lines before. Surrogates are passed over: YAML takes every character that a pair of
+ * them makes, and one alone cannot come from a file.
+ */
+private fun String.placeOfUnreadableCharacter(): TokenStreamLocation? =
+	indices.firstOrNull { !this[it].isSurrogate() && !StreamReader.isPrintable(this[it].code) }?.let { placeAt(it) }
 
 /** This mark, which counts lines and columns from zero, as a location, which counts them from one. */
 private fun Mark.toLocation(): TokenStreamLocation = TokenStreamLocation(null, -1, line + 1, column + 1)

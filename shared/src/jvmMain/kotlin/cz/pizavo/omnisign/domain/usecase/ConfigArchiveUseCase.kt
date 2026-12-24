@@ -6,6 +6,7 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.archive.TrustArchiveEntry
 import cz.pizavo.omnisign.data.archive.TrustArchiveManifest
 import cz.pizavo.omnisign.data.serializer.decodeDocument
+import cz.pizavo.omnisign.data.serializer.withoutByteOrderMark
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -316,7 +317,7 @@ class ConfigArchiveUseCase(
 
 	/** The whole-number version the manifest [bytes] name, or `null` when they name none or are not JSON. */
 	private fun manifestVersion(bytes: ByteArray): Long? = try {
-		val manifest = json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
+		val manifest = json.parseToJsonElement(bytes.decodeToString().withoutByteOrderMark()) as? JsonObject
 		(manifest?.get(MANIFEST_VERSION_FIELD) as? JsonPrimitive)?.longOrNull
 	} catch (_: SerializationException) {
 		null
@@ -333,7 +334,8 @@ class ConfigArchiveUseCase(
 	private fun readManifest(entries: Map<String, ByteArray>): OperationResult<TrustArchiveManifest> {
 		val bytes = entries[MANIFEST_ENTRY] ?: return ConfigurationError.archiveMissingManifest().left()
 		return try {
-			json.decodeDocument(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
+			val text = bytes.decodeToString().withoutByteOrderMark()
+			json.decodeDocument(TrustArchiveManifest.serializer(), text).right()
 		} catch (e: SerializationException) {
 			ConfigurationError.archiveCorruptManifest(details = e.message).left()
 		}

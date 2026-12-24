@@ -1000,4 +1000,43 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
 		trusted(destStore, p1) shouldBe listOf(newCa to TrustedCertificateType.TSA)
 	}
+
+	test("an archive whose trust manifest holds a setting this version does not know is refused, saying where") {
+		val export = archiveUseCase(inMemoryRepo(withP1), newStore()).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val archive = withManifest(export) { it + ("signers" to JsonArray(emptyList())) }
+		val destRepo = inMemoryRepo(AppConfig())
+
+		val error = archiveUseCase(destRepo, newStore()).importApp(archive).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST)
+		error.details shouldBe
+			"The document holds a setting at line 1, column 15 that this version of OmniSign does not know."
+		destRepo.getCurrentConfig() shouldBe AppConfig()
+	}
+
+	test("an archive whose configuration and trust manifest start with a byte order mark is read as one without it") {
+		/** [archive] with a byte order mark before each JSON file it holds. */
+		fun marked(archive: ByteArray) = zip(
+			unzip(archive).mapValues { (name, bytes) ->
+				if (name.endsWith(".json")) "\uFEFF".encodeToByteArray() + bytes else bytes
+			},
+		)
+
+		val sourceStore = newStore()
+		val newRoot = sourceStore.trust(TrustScope.Global, selfSignedDer("NewRoot"), TrustedCertificateType.CA)
+		val export = archiveUseCase(inMemoryRepo(withP1), sourceStore).exportApp(ConfigFormat.JSON).shouldBeRight()
+		val destRepo = inMemoryRepo(AppConfig())
+		val destStore = newStore()
+
+		archiveUseCase(destRepo, destStore).importApp(marked(export)).shouldBeRight()
+
+		destRepo.getCurrentConfig().profiles.shouldContainKey("p1")
+		trusted(destStore, TrustScope.Global) shouldBe listOf(newRoot to TrustedCertificateType.CA)
+
+		val newer = marked(withManifest(export) { it + ("version" to JsonPrimitive(2)) })
+		archiveUseCase(destRepo, destStore).importApp(newer).shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
+			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_NEWER_VERSION, "2")
+	}
 })

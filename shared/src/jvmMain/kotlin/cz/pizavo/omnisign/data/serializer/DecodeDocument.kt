@@ -13,6 +13,9 @@ import tools.jackson.core.TokenStreamLocation
 /** What kotlinx.serialization writes for the key of a map in a path when its errors do not quote the document. */
 private const val KEY_LEFT_OUT = "<debug info disabled>"
 
+/** How kotlinx.serialization begins its message for a name that the class it reads does not have. */
+private const val UNKNOWN_KEY = "Encountered an unknown key '"
+
 /**
  * The value that [text], a file OmniSign wrote, holds, as [Json.decodeFromString] reads it with [deserializer].
  *
@@ -42,6 +45,9 @@ private fun Json.failureDetails(failure: SerializationException, text: String): 
 	val setting = failure.setting()
 	return when {
 		syntaxError != null -> invalidDocumentDetails(ConfigFormat.JSON, text.placeOf(syntaxError))
+		(failure as? JsonDecodingException)?.shortMessage.orEmpty().startsWith(UNKNOWN_KEY) ->
+			unknownSettingDetails(text.placeOf(failure))
+
 		failure is MissingFieldException -> {
 			val missing = failure.missingFields.joinToString()
 			missingValueDetails(if (setting.isEmpty()) missing else "$setting.$missing", place = null)
@@ -67,8 +73,5 @@ private fun SerializationException.setting(): String {
 @OptIn(ExperimentalSerializationApi::class)
 private fun String.placeOf(failure: Throwable): TokenStreamLocation? {
 	val offset = (failure as? JsonDecodingException)?.offset ?: return null
-	if (offset < 0) return null
-	val before = take(offset)
-	val line = before.count { it == '\n' } + 1
-	return TokenStreamLocation(null, offset.toLong(), line, offset - before.lastIndexOf('\n'))
+	return if (offset < 0) null else placeAt(offset)
 }

@@ -228,6 +228,18 @@ class ConfigSerializerTest : FunSpec({
 		error.message.shouldNotBeNull()
 	}
 	
+	test("every format reads a document that starts with a byte order mark, as Windows editors write it") {
+		serializers.forEach { serializer ->
+			withClue(serializer.format) {
+				val app = serializer.serializeApp(AppConfig(global = sampleGlobal)).shouldBeRight()
+				val profile = serializer.serializeProfile(ProfileConfig(name = "work")).shouldBeRight()
+
+				serializer.deserializeApp("\uFEFF$app").shouldBeRight() shouldBe AppConfig(global = sampleGlobal)
+				serializer.deserializeProfile("\uFEFF$profile").shouldBeRight() shouldBe ProfileConfig(name = "work")
+			}
+		}
+	}
+
 	test("JSON output is pretty-printed") {
 		val text = (JsonConfigSerializer().serializeGlobal(sampleGlobal) as Either.Right).value
 		text shouldContain "\n"

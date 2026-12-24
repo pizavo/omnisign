@@ -452,7 +452,7 @@ scope, so a restore is self-contained.
 
 Import from a ZIP archive produced by `config export` — its bundled trusted certificates are restored
 into the trust store. A legacy plain configuration file (the older text format) is also accepted and
-auto-detected.
+auto-detected; a byte order mark at its start, which some Windows editors write, is skipped.
 
 ```
 omnisign config import <input-file> [options]
