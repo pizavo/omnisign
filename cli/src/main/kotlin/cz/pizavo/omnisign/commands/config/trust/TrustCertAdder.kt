@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.path
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.readInputFile
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.trust.TrustScope
 import cz.pizavo.omnisign.domain.repository.TrustStore
@@ -16,7 +17,6 @@ import cz.pizavo.omnisign.domain.usecase.ManageProfileUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.io.path.readBytes
 
 /**
  * CLI subcommand for importing a directly trusted certificate into the app-managed trust store.
@@ -50,7 +50,7 @@ class TrustCertAdder : CliktCommand(name = "add"), KoinComponent {
 
 	override fun run(): Unit = runBlocking {
 		profile?.let { name -> manageProfile.get(name).getOrElse { failWith(it) } }
-		trustStore.add(TrustScope.of(profile), cert.readBytes(), type, source = cert.toString()).fold(
+		trustStore.add(TrustScope.of(profile), readInputFile(cert.toString()), type, source = cert.toString()).fold(
 			ifLeft = { failWith(it) },
 			ifRight = { trusted ->
 				val scope = profile?.let { "profile '$it'" } ?: "global scope"

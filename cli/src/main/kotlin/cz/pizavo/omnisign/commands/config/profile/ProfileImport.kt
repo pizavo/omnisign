@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.readInputFile
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -15,8 +16,6 @@ import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import kotlinx.coroutines.runBlocking
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
-import kotlin.io.path.Path
-import kotlin.io.path.readBytes
 
 /**
  * CLI subcommand that imports a profile and upserts it into the configuration.
@@ -58,10 +57,7 @@ class ProfileImport : CliktCommand(name = "import"), KoinComponent {
 		"Import a profile from a ZIP archive or legacy text file"
 
 	override fun run(): Unit = runBlocking {
-		val bytes = runCatching { Path(inputFile).readBytes() }.getOrElse { e ->
-			echo("❌ Cannot read file '$inputFile': ${e.message}", err = true)
-			throw ProgramResult(1)
-		}
+		val bytes = readInputFile(inputFile)
 
 		val result = if (ConfigArchiveUseCase.isArchive(bytes)) {
 			archive.importProfile(bytes, name)

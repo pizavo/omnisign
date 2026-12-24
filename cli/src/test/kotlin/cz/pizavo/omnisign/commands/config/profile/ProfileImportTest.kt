@@ -105,12 +105,12 @@ class ProfileImportTest : FunSpec({
 	}
 
 	test("reports an unreadable file and exits non-zero") {
-		val result = Omnisign().test(
-			listOf("config", "profile", "import", File(tmpDir, "absent.zip").absolutePath),
-		)
+		val absent = File(tmpDir, "absent.zip").absolutePath
+
+		val result = Omnisign().test(listOf("config", "profile", "import", absent))
 
 		result.statusCode shouldBe 1
-		result.stderr shouldContain "Cannot read file"
+		result.stderr shouldBe "❌ Cannot read file '$absent': No such file or directory\n"
 		coVerify(exactly = 0) { archive.importProfile(any(), any()) }
 	}
 

@@ -614,6 +614,9 @@ class DssTokenService(
 	 * [password] as its PIN ([pinCallback]), a PKCS#12 file with [password] as the file's password, or the
 	 * operating system's certificate store, which takes no password.
 	 *
+	 * DSS is given the PKCS#12 file as a stream, which it closes: opening the file itself, it would fail with an
+	 * exception whose message is the path alone when the file cannot be read, where that of the stream adds why.
+	 *
 	 * @throws IllegalStateException when a PKCS#12 file is given no [password].
 	 * @throws IllegalArgumentException when a PKCS#12 file token has no path.
 	 */
@@ -626,7 +629,7 @@ class DssTokenService(
 			val filePath = tokenInfo.path
 				?: throw IllegalArgumentException("Path required for file token '${tokenInfo.name}'")
 			val pwd = password ?: error("Password required for file token '${tokenInfo.name}'")
-			Pkcs12SignatureToken(File(filePath), KeyStore.PasswordProtection(pwd.value.toCharArray()))
+			Pkcs12SignatureToken(File(filePath).inputStream(), KeyStore.PasswordProtection(pwd.value.toCharArray()))
 		}
 		TokenType.WINDOWS_MY -> MSCAPISignatureToken()
 		TokenType.MACOS_KEYCHAIN -> AppleSignatureToken()
