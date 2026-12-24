@@ -33,7 +33,8 @@ import io.mockk.unmockkStatic
  * of a B-LT request whose revocation data it could not get.
  *
  * Also verifies that a signature that reached its level says none of it, whatever the level is and
- * whatever signatures the document carried before.
+ * whatever signatures the document carried before, not even that revocation data could not be retrieved,
+ * which DSS then says all the same.
  */
 class DssSigningRepositoryLevelShortfallTest : FunSpec({
 
@@ -126,6 +127,22 @@ class DssSigningRepositoryLevelShortfallTest : FunSpec({
 				.signDocument(scene.parameters(signer, level))
 				.shouldBeRight()
 				.shouldReach(level)
+		}
+	}
+
+	SignatureLevel.entries.forEach { level ->
+		test("a ${level.name} signature that reached its level leaves revocation data DSS missed to the raw warnings") {
+			val trusted = scene.trusting(scene.signerCa, scene.timestampCa)
+			val withoutCrl = scene.signing(signerWithoutCrl, trusted)
+				.signDocument(scene.parameters(signerWithoutCrl, PADES_BASELINE_B)).shouldBeRight()
+
+			val result = scene.signing(signer, trusted)
+				.signDocument(scene.parameters(signer, level, input = withoutCrl.outputBytes)).shouldBeRight()
+
+			result.shouldReach(level)
+			DssWarningSanitizer().sanitize(result.rawWarnings).categories shouldContain
+				DssWarningSanitizer.WarningCategory.REVOCATION_NOT_FOUND
+			result.warnings.filter { "could not be retrieved" in it }.shouldBeEmpty()
 		}
 	}
 

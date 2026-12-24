@@ -71,8 +71,15 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 	fun SigningResult.keyWarnings(): List<LocalizableText> = annotatedWarnings.map { it.summary }
 		.filter { (it as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_KEY_EXPIRED }
 
-	/** A configuration with [level] for every expired algorithm and the expiration dates in [overrides]. */
-	fun configured(level: AlgorithmConstraintLevel?, vararg overrides: Pair<String, String>): ResolvedConfig =
+	/**
+	 * A configuration with [level] for every expired algorithm and the expiration dates in [overrides], that
+	 * signs with [encryption] when one is given.
+	 */
+	fun configured(
+		level: AlgorithmConstraintLevel?,
+		vararg overrides: Pair<String, String>,
+		encryption: EncryptionAlgorithm? = null,
+	): ResolvedConfig =
 		ResolvedConfig.resolve(
 			scene.global(
 				validation = ValidationConfig(
@@ -82,7 +89,7 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 						expirationDateOverrides = mapOf(*overrides),
 					),
 				),
-			),
+			).copy(defaultEncryptionAlgorithm = encryption),
 			null, null,
 		).getOrNull().shouldNotBeNull()
 
@@ -205,6 +212,18 @@ class DssSigningRepositoryExpiredKeyTest : FunSpec({
 			SigningError.pinEntryCancelled(card.name)
 		signOn(lockedCard(false, listed("EC", 224)), now, EncryptionAlgorithm.RSA_SSA_PSS, config).shouldBeLeft()
 			.shouldBeExpiredKey("ECDSA", 224, "2021-10-01")
+	}
+
+	test("before the PIN too, the algorithm of the configuration counts when the request names none, and only then") {
+		val configured = configured(
+			FAIL, "RSASSA-PSS:1900" to "2026-07-01", encryption = EncryptionAlgorithm.RSA_SSA_PSS,
+		)
+		val now = Instant.parse("2026-07-01T00:00:00Z")
+
+		signOn(lockedCard(false, listed("RSA", 2048)), now, config = configured).shouldBeLeft()
+			.shouldBeExpiredKey("RSASSA-PSS", 2048, "2026-07-01")
+		signOn(lockedCard(false, listed("RSA", 2048)), now, EncryptionAlgorithm.RSA, configured).shouldBeLeft() shouldBe
+			SigningError.pinEntryCancelled(card.name)
 	}
 
 	listOf(
