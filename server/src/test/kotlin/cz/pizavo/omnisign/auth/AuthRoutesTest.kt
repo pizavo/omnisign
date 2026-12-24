@@ -370,7 +370,7 @@ class AuthRoutesTest : FunSpec({
 				providerName = "test",
 				authTime = kotlin.time.Clock.System.now(),
 			)
-			val token = jwtService.issue(principal)
+			val token = jwtService.issue(principal).shouldNotBeNull().token
 			
 			val response = client.get("/auth/session") {
 				bearerAuth(token)
@@ -975,7 +975,7 @@ class AuthRoutesTest : FunSpec({
 						providerName = "test",
 						authTime = kotlin.time.Clock.System.now(),
 					),
-				)
+				).shouldNotBeNull().token
 
 				client.get("/auth/session") { bearerAuth(token) }.status shouldBe HttpStatusCode.OK
 			}

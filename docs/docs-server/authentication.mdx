@@ -30,7 +30,8 @@ auth:
     algorithm: HS512          # HS256 | HS384 | HS512 (HMAC). The planned RS*/ES* are refused.
     issuer: omnisign
     audience: omnisign-api
-    tokenExpirySeconds: 300          # default: 5 min; raise only for clients that cannot refresh
+    # Raise tokenExpirySeconds only for clients that cannot refresh.
+    tokenExpirySeconds: 300          # default: 5 min, but never past maxSessionSeconds
     refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
     maxSessionSeconds: 28800         # default: 8 h from the original SSO login
   providers:
@@ -212,8 +213,9 @@ completes the login as for any other provider. A user who hides their address si
    when the user's ID has more than 256 characters or the address more than 320, the most the
    sessions database holds; a display name of more than 256 is shortened instead.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
-   `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
-   the sign-in. A plain callback returns both as JSON.
+   `POST /auth/refresh`). Both expire with the session at the latest: `maxSessionSeconds` after
+   the sign-in. When you lower `maxSessionSeconds` and restart the server, sessions older than the
+   new limit are over at once. A plain callback returns both tokens as JSON.
    The refresh token also goes out as an `HttpOnly` cookie, but only from `POST /auth/exchange`
    (step 5) and `POST /auth/refresh`, which a browser app calls itself. Over TLS, directly or behind a
    proxy, the cookie is `Secure` and named `__Host-omnisign_refresh`, for the same reason as the login

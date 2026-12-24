@@ -113,7 +113,7 @@ development: false
 #     # Access tokens last 5 minutes by default, and the web app renews them with its refresh
 #     # token. Raise this only for an API client that cannot refresh: a stolen access token
 #     # stays usable until it expires.
-#     tokenExpirySeconds: 300                # default
+#     tokenExpirySeconds: 300                # default: 5 minutes, but never past maxSessionSeconds
 #     refreshTokenLifetimeSeconds: 2592000   # default: 30 days, but never past maxSessionSeconds
 #     maxSessionSeconds: 28800               # default: 8 hours from the sign-in at the identity provider
 #     # HMAC signing secret resolved from OMNISIGN_JWT_SECRET (required when auth.enabled: true).

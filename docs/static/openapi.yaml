@@ -1168,7 +1168,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/ApiError'
         '401':
-          description: The hand-off code is unknown, expired, already redeemed, or not bound to the presented verifier.
+          description: >
+            The hand-off code is unknown, expired, already redeemed, or not bound to the presented
+            verifier (`INVALID_HANDOFF_CODE`), or `auth.session.maxSessionSeconds` is so short that the
+            session is over already (`SESSION_EXPIRED`).
           content:
             application/json:
               schema:
@@ -1654,7 +1657,8 @@ components:
         expiresIn:
           type: integer
           format: int64
-          description: Access-token lifetime in seconds.
+          description: >
+            Access-token lifetime in seconds, shorter than usual when the session ends sooner.
         user:
           $ref: '#/components/schemas/SessionResponse'
 

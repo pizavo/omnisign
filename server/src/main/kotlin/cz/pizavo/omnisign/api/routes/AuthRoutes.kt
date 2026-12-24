@@ -104,7 +104,8 @@ private val logger = KotlinLogging.logger {}
  *   a real session, answering with the same [TokenResponse] as the callback's JSON branch and
  *   setting the refresh cookie as well. Rejects with
  *   `401 INVALID_HANDOFF_CODE` when the code is unknown / expired / already-redeemed / not
- *   bound to the presented verifier, `400 MISSING_HANDOFF_CODE` on a malformed body, and
+ *   bound to the presented verifier, `401 SESSION_EXPIRED` when the session is over before the
+ *   code is redeemed, `400 MISSING_HANDOFF_CODE` on a malformed body, and
  *   `503 AUTH_NOT_CONFIGURED` when authentication is off.
  *
  * - `GET /auth/session` — returns [SessionResponse] for the caller identified by a valid
@@ -427,15 +428,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 if (bodyToken == null) {
                     call.response.clearRefreshCookie(secureCookies)
                 }
-                call.respond(
-                    HttpStatusCode.Unauthorized,
-                    ApiError(
-                        error = "SESSION_EXPIRED",
-                        message = "Session exceeded the maximum lifetime of " +
-                                "${config.session.maxSessionSeconds} seconds since the original " +
-                                "authentication. Re-authenticate via the identity provider.",
-                    ),
-                )
+                call.respondSessionExpired(config.session)
                 return@post
             }
 
@@ -672,10 +665,13 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * [TokenResponse] JSON body to [call].
  *
  * The refresh token is persisted in [refreshTokenStore] for as long as [refreshTokenTtl] says,
- * so it never outlives the session; the access token is a signed JWT with TTL
- * [SessionConfig.tokenExpirySeconds]. A token issued before [SessionConfig.maxSessionSeconds]
- * was lowered, or by a version that gave every token its full lifetime, may outlive its session,
- * so `/auth/refresh` still checks the session's age itself.
+ * and the access token is a signed JWT that lasts [SessionConfig.tokenExpirySeconds] or until the
+ * session ends (see [JwtSessionService.issue]), so neither outlives the session, and
+ * [TokenResponse.expiresIn] says how long the access token really lasts. A token issued before
+ * [SessionConfig.maxSessionSeconds] was lowered, or by a version that gave every token its full
+ * lifetime, may outlive its session, so `/auth/refresh` and [JwtSessionService.verify] still check
+ * the session's age themselves.
+ * For a session that is over by now, the answer is `401 SESSION_EXPIRED`, and no token is stored.
  * Every route that starts or continues a session funnels through here — the login callbacks,
  * `/auth/exchange`, and `/auth/refresh`, the last of which passes the principal and the successor
  * returned by [RefreshTokenStore.rotate], the principal's `authTime` being the original SSO
@@ -723,14 +719,18 @@ private suspend fun respondWithTokens(
     secureCookies: Boolean,
     successor: RefreshToken? = null,
 ) {
-    val jwt = jwtService.issue(principal)
+    val access = jwtService.issue(principal)
+    if (access == null) {
+        call.respondSessionExpired(sessionConfig)
+        return
+    }
     val refresh = successor ?: refreshTokenStore.issue(principal, sessionConfig.refreshTokenTtl(principal))
     if (refreshCookie) call.response.setRefreshCookie(refresh.token, secureCookies)
     call.respond(
         TokenResponse(
-            token = jwt,
+            token = access.token,
             refreshToken = refresh.token,
-            expiresIn = sessionConfig.tokenExpirySeconds,
+            expiresIn = access.expiresIn,
             user = SessionResponse(
                 userId = principal.userId,
                 email = principal.email,
@@ -742,8 +742,24 @@ private suspend fun respondWithTokens(
 }
 
 /**
+ * Answer `401 SESSION_EXPIRED`: the session is over, and only a new sign-in helps.
+ *
+ * @param config Says how long a session may last.
+ */
+private suspend fun RoutingCall.respondSessionExpired(config: SessionConfig) {
+    respond(
+        HttpStatusCode.Unauthorized,
+        ApiError(
+            error = "SESSION_EXPIRED",
+            message = "Session exceeded the maximum lifetime of ${config.maxSessionSeconds} seconds since the " +
+                "original authentication. Re-authenticate via the identity provider.",
+        ),
+    )
+}
+
+/**
  * How long a refresh token issued to [principal] now is valid: [SessionConfig.refreshTokenLifetimeSeconds],
- * or what is left of [SessionConfig.maxSessionSeconds] since the SSO login when that is less.
+ * or what is left until the end of the session (see [sessionEnd]) when that is less.
  *
  * A token that outlived its session could never be redeemed, and would only keep the user's e-mail
  * address and name in the store.
@@ -752,7 +768,7 @@ private suspend fun respondWithTokens(
  * @return The time to live, which is negative when the session is over already.
  */
 private fun SessionConfig.refreshTokenTtl(principal: AuthenticatedPrincipal): Duration =
-    minOf(refreshTokenLifetimeSeconds.seconds, principal.authTime + maxSessionSeconds.seconds - Clock.System.now())
+    minOf(refreshTokenLifetimeSeconds.seconds, sessionEnd(principal.authTime) - Clock.System.now())
 
 /**
  * Append the hand-off [code] to [returnTo] as a query parameter, preserving anything already

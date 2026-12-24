@@ -128,6 +128,41 @@ class AuthRefreshPluginTest : FunSpec({
 		expirations shouldBe 1
 	}
 
+	test("a token that ends with the session just after its refresh leads to the login gate, not around in circles") {
+		val state = WebAuthState()
+		state.set(accessToken = "stale", refreshToken = "refresh-1", user = sessionUser())
+		var refreshRequests = 0
+		val api = WebAuthApi(
+			mockApiClient(expectSuccess = false) {
+				refreshRequests++
+				if (refreshRequests == 1) {
+					respond(content = tokenResponseJson("ends-now", "refresh-2"), headers = jsonHeaders)
+				} else {
+					respond(content = "", status = HttpStatusCode.Unauthorized)
+				}
+			},
+			state,
+		)
+		var expirations = 0
+		val sentAuthorizations = mutableListOf<String?>()
+		val client = apiClientWith(state, api, onSessionExpired = { expirations++ }) { request ->
+			sentAuthorizations += request.headers[HttpHeaders.Authorization]
+			respond(content = "", status = HttpStatusCode.Unauthorized)
+		}
+
+		shouldThrowAny { client.get("https://omnisign.test/api/v1/capabilities") }
+
+		sentAuthorizations shouldBe listOf("Bearer stale", "Bearer ends-now")
+		refreshRequests shouldBe 1
+		expirations shouldBe 0
+
+		shouldThrowAny { client.get("https://omnisign.test/api/v1/capabilities") }
+
+		sentAuthorizations.size shouldBe 3
+		refreshRequests shouldBe 3
+		expirations shouldBe 1
+	}
+
 	test("after the session ends, queued 401s neither refresh again nor report the end again") {
 		val state = WebAuthState()
 		state.set(accessToken = "stale", refreshToken = "revoked", user = sessionUser())

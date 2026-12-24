@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.auth
 
+import com.auth0.jwt.JWT
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.CorsConfig
@@ -10,12 +11,15 @@ import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.longs.shouldBeInRange
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -42,8 +46,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Integration tests for how the refresh tokens of one login live and die: how long the server's
- * routes let them last, what ends the whole login, and what the first start over the `sessions.db`
- * of server 2.1.0 leaves of the sessions in it.
+ * routes let them last, and the access tokens issued with them, what ends the whole login, and what
+ * the first start over the `sessions.db` of server 2.1.0 leaves of the sessions in it.
  *
  * Each test runs the server in a [testApplication] over a sessions database in a temporary file,
  * which the test opens too, to issue the tokens it starts from and to look at what is stored.
@@ -139,6 +143,27 @@ class RefreshTokenSessionTest : FunSpec({
 			}
 		}
 
+	/**
+	 * Have the database hold a hand-off code of [user] and redeem it, as the web app does when the browser comes back
+	 * from the sign-in.
+	 */
+	suspend fun ApplicationTestBuilder.redeemHandoffCode(
+		database: Database,
+		user: AuthenticatedPrincipal,
+	): HttpResponse {
+		val verifier = "handoff-verifier-string-kept-by-the-client"
+		val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
+			MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
+		)
+		val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
+		val handoffCodes = ExposedHandoffCodeStore(database, pkce).also { it.initSchema() }
+		val code = handoffCodes.issue(user, challenge, 30.seconds)
+		return client.post("/auth/exchange") {
+			contentType(ContentType.Application.Json)
+			setBody("""{"code":"$code","codeVerifier":"$verifier"}""")
+		}
+	}
+
 	/** How many refresh tokens, used or not, the database holds. */
 	fun Database.tokenCount(): Int = transaction(this) {
 		exec("SELECT COUNT(*) FROM refresh_token_hashes") { rows ->
@@ -166,8 +191,43 @@ class RefreshTokenSessionTest : FunSpec({
 			val response = refresh(issued.token)
 
 			response.status shouldBe HttpStatusCode.OK
-			val sessionEnd = alice.authTime.epochSeconds + 28_800
+			val sessionEnd = SessionConfig().sessionEnd(alice.authTime).epochSeconds
 			database.expiryOf(response.member("refreshToken").shouldNotBeNull()) shouldBe sessionEnd
+		}
+	}
+
+	test("an access token refreshed shortly before the end of the session lasts until then, and the answer says so") {
+		val session = SessionConfig()
+		val signedIn = alice.copy(authTime = Clock.System.now() - session.maxSessionSeconds.seconds + 60.seconds)
+		withServer(session) { database ->
+			val store = ExposedRefreshTokenStore(database).also { it.initSchema() }
+
+			val response = refresh(store.issue(signedIn, 1.days).token)
+
+			response.status shouldBe HttpStatusCode.OK
+			val access = JWT.decode(response.member("token").shouldNotBeNull())
+			access.expiresAt.time / 1000 shouldBe session.sessionEnd(signedIn.authTime).epochSeconds
+			response.member("expiresIn") shouldBe ((access.expiresAt.time - access.issuedAt.time) / 1000).toString()
+			client.get("/auth/session") { bearerAuth(access.token) }.status shouldBe HttpStatusCode.OK
+		}
+	}
+
+	test("a server restarted with a lower maxSessionSeconds refuses the access token of a session past it at once") {
+		val issued = JwtSessionService(SessionConfig(), secrets.jwtSecret).issue(alice).shouldNotBeNull()
+		val expected = mapOf(
+			1_860L to HttpStatusCode.OK,
+			1_740L to HttpStatusCode.Unauthorized,
+		)
+		expected.forEach { (maxSessionSeconds, status) ->
+			withServer(SessionConfig(maxSessionSeconds = maxSessionSeconds)) { database ->
+				val store = ExposedRefreshTokenStore(database).also { it.initSchema() }
+				val refreshToken = store.issue(alice, 1.days).token
+
+				withClue("maxSessionSeconds: $maxSessionSeconds") {
+					client.get("/auth/session") { bearerAuth(issued.token) }.status shouldBe status
+					refresh(refreshToken).status shouldBe status
+				}
+			}
 		}
 	}
 
@@ -188,22 +248,25 @@ class RefreshTokenSessionTest : FunSpec({
 
 	test("the first token of a login, from the hand-off code, expires with the session too") {
 		withServer { database ->
-			val verifier = "handoff-verifier-string-kept-by-the-client"
-			val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
-				MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
-			)
-			val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
-			val handoffCodes = ExposedHandoffCodeStore(database, pkce).also { it.initSchema() }
-			val code = handoffCodes.issue(alice, challenge, 30.seconds)
-
-			val response = client.post("/auth/exchange") {
-				contentType(ContentType.Application.Json)
-				setBody("""{"code":"$code","codeVerifier":"$verifier"}""")
-			}
+			val response = redeemHandoffCode(database, alice)
 
 			response.status shouldBe HttpStatusCode.OK
-			val sessionEnd = alice.authTime.epochSeconds + SessionConfig().maxSessionSeconds
+			val sessionEnd = SessionConfig().sessionEnd(alice.authTime).epochSeconds
 			database.expiryOf(response.member("refreshToken").shouldNotBeNull()) shouldBe sessionEnd
+		}
+	}
+
+	test("a hand-off code redeemed after the end of its session signs nobody in and leaves no token behind") {
+		withServer(SessionConfig(maxSessionSeconds = 600)) { database ->
+			ExposedRefreshTokenStore(database).initSchema()
+
+			val response = redeemHandoffCode(database, alice)
+
+			response.status shouldBe HttpStatusCode.Unauthorized
+			response.member("error") shouldBe "SESSION_EXPIRED"
+			response.member("token").shouldBeNull()
+			response.headers[HttpHeaders.SetCookie].shouldBeNull()
+			database.tokenCount() shouldBe 0
 		}
 	}
 
