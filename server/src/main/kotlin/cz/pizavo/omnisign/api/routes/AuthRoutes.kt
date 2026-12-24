@@ -53,10 +53,12 @@ private val logger = KotlinLogging.logger {}
  *   [loginReturnFilter]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
- *   Ktor answers `401` before this handler runs, without exchanging the code, when the `state`
- *   is not one this server issued within the login flow's lifetime or the browser lacks the
- *   cookie the redirect set for it, so a login completes only in the browser that started it
- *   (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
+ *   The answer is `401 OAUTH_FAILED` before this handler runs, without exchanging the code, when
+ *   the `state` is not one this server issued within the login flow's lifetime or the browser
+ *   lacks the cookie the redirect set for it, so a login completes only in the browser that
+ *   started it. A code the identity provider refuses ends the login too, rather than sending the
+ *   browser there for another (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The
+ *   handler resolves the user
  *   identity, preferring the address the verified id_token names (see [withIdToken]), or for
  *   GitHub under a concrete list one from the account's email list (see [chooseLoginEmail]),
  *   and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
@@ -82,7 +84,7 @@ private val logger = KotlinLogging.logger {}
  *   holds, the browser goes back there with the refusal's code in the query parameter
  *   [LoginRefusal.PARAMETER], and no hand-off code; otherwise the answer is an [ApiError] with
  *   the statuses named above, `401` for every other refusal. The parked login is used up either
- *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
+ *   way. A callback whose `state` or login cookie is refused is never sent back, because
  *   nobody knows whose login it is.
  *
  *   The sessions database holds a user's ID, address and name only up to a length. A longer name is

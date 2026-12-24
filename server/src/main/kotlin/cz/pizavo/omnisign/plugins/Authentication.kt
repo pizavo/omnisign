@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.plugins
 
+import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
 import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.auth.LOGIN_FLOW_TTL
@@ -10,6 +11,7 @@ import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.acceptLoginState
 import cz.pizavo.omnisign.auth.clearLoginFlowCookie
+import cz.pizavo.omnisign.auth.hasAcceptedLoginState
 import cz.pizavo.omnisign.auth.hasLoginFlowCookie
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
 import cz.pizavo.omnisign.auth.returnRefusedLogin
@@ -21,9 +23,11 @@ import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.HttpClient
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.*
 import io.ktor.server.auth.*
 import io.ktor.server.request.*
+import io.ktor.server.response.respond
 import io.ktor.util.AttributeKey
 import io.ktor.util.NonceManager
 import kotlinx.coroutines.CancellationException
@@ -96,7 +100,7 @@ private val logger = KotlinLogging.logger {}
  *      `code_challenge` + `code_challenge_method=S256`.
  *    - `verifyState` runs first on the callback leg. It hands the `state` to the nonce
  *      manager, then requires the login cookie and clears it (see `acceptsLoginState`).
- *      When it refuses, Ktor answers the callback `401` without exchanging the code.
+ *      When it refuses, the callback is answered `401` without exchanging the code.
  *    - `extraTokenParametersProvider` runs on the callback leg only after `verifyState` has
  *      accepted the `state`, and takes the verifier for the token-exchange POST. A forged or
  *      expired `state`, or one the browser holds no cookie for, therefore spends no verifier.
@@ -104,16 +108,18 @@ private val logger = KotlinLogging.logger {}
  *      manager cannot tell, or one issued before a reboot, see
  *      [serverModule][cz.pizavo.omnisign.di.serverModule]) is refused rather than exchanged
  *      without one, since an identity provider accepts a code requested without a challenge
- *      when no verifier comes with it. The hook can only refuse by throwing; Ktor answers the
- *      callback `401`, as it does for an expired `state`.
+ *      when no verifier comes with it. The hook can only refuse by throwing; the callback is
+ *      answered `401`, as it is for an expired `state`.
  *
  *    The `state`, the login cookie, the verifier and the parked request all live for
  *    [LOGIN_FLOW_TTL].
  *
  *    A login that fails before the callback's handler runs, because the user cancels it at the
- *    identity provider or the code exchange fails, ends in Ktor's `fallback`. There
- *    `returnFailedLogin` sends a browser that started the login with a hand-off back to its app,
- *    under the checks a hand-off is under; any other caller gets Ktor's own answer. A cancelled login
+ *    identity provider, a hook above refuses it or the code exchange fails, ends in Ktor's
+ *    `fallback`. There `answerFailedLogin` sends a browser that started the login with a hand-off
+ *    back to its app, under the checks a hand-off is under, and answers any other caller `401` with
+ *    the reason. It answers every failure, since Ktor would start a new login for a code the
+ *    identity provider refuses (`invalid_grant`), over and over where it refuses each one. A cancelled login
  *    is over like a completed one: its cookie is cleared and, with PKCE, its verifier is taken, so
  *    that its `state` completes no login afterwards, even for a client that kept the cookie.
  *
@@ -210,7 +216,7 @@ fun Application.configureAuthentication(config: AuthConfig?, externalUrl: String
                             state?.let { pkceService.consume(it) }
                         }
                     }
-                    returnFailedLogin(failure, provider.name, loginRequestStore, config.allowedRedirectUris)
+                    answerFailedLogin(failure, provider.name, loginRequestStore, config.allowedRedirectUris)
                 }
             }
 
@@ -258,33 +264,52 @@ private suspend fun PkceService.takeVerifier(state: String, providerName: String
 }
 
 /**
- * Send the browser of a login that failed before the callback's handler ran back to the app that started it, saying
- * whether the login was cancelled or failed (see [returnRefusedLogin]).
+ * Answer a login that failed before the callback's handler ran: send its browser back to the app that started it,
+ * saying whether the login was cancelled or failed (see [returnRefusedLogin]), or answer `401` with the reason when
+ * the login was started without a hand-off, names a page `auth.allowedRedirectUris` lacks, or has not been accepted
+ * by [acceptsLoginState].
  *
- * The call is left unanswered, for Ktor to answer as it does without this, when the login was started without a
- * hand-off, names a page `auth.allowedRedirectUris` lacks, or has not been accepted by [acceptsLoginState]. What
- * the callback's query says beside the error's code is passed on neither to the app nor to the message logged here,
- * since anyone can write such a query.
+ * What the callback's query says beside the error's code is passed on neither to the app, nor in the answer, nor to
+ * the message logged here, since anyone can write such a query.
  *
  * @param failure What failed.
- * @param providerName The provider's configured name, for the log.
+ * @param providerName The provider's configured name, for the log and the answer.
  * @param loginRequestStore Holds what the app asked for when it started the login.
  * @param allowedRedirectUris The pages a login may return to.
  */
-private suspend fun ApplicationCall.returnFailedLogin(
+private suspend fun ApplicationCall.answerFailedLogin(
     failure: AuthenticationFailedCause.Error,
     providerName: String,
     loginRequestStore: LoginRequestStore,
     allowedRedirectUris: List<String>,
 ) {
-    val refusal = if (failure is OAuth2RedirectError && failure.error in CANCELLED_LOGIN_ERRORS) {
-        LoginRefusal.ACCESS_DENIED
-    } else {
-        LoginRefusal.OAUTH_FAILED
+    val cancelled = failure is OAuth2RedirectError && failure.error in CANCELLED_LOGIN_ERRORS
+    val refusal = if (cancelled && hasAcceptedLoginState()) LoginRefusal.ACCESS_DENIED else LoginRefusal.OAUTH_FAILED
+    if (failure is OAuth2InvalidGrantError) {
+        logger.warn {
+            "Provider '$providerName' refused the authorization code of a login (invalid_grant), so nobody was " +
+                "signed in. If this happens to every login, check that the redirect URI registered at the " +
+                "provider is the one this server logged at startup, and that the clocks of both are right."
+        }
     }
     if (returnRefusedLogin(takeLoginRequest(loginRequestStore), refusal, allowedRedirectUris)) {
         logger.info { "A login through provider '$providerName' failed with ${refusal.name} before it was completed" }
+        return
     }
+    val message = when {
+        !hasAcceptedLoginState() ->
+            "This sign-in is over, or it was started in another browser or with cookies blocked. Start a new one."
+
+        refusal == LoginRefusal.ACCESS_DENIED ->
+            "The sign-in was cancelled, or provider '$providerName' refused it."
+
+        failure is OAuth2InvalidGrantError ->
+            "Provider '$providerName' refused the authorization code of this sign-in, for instance because the " +
+                "code had expired. Start a new sign-in."
+
+        else -> "The sign-in through provider '$providerName' failed. Start a new one."
+    }
+    respond(HttpStatusCode.Unauthorized, ApiError(error = refusal.name, message = message))
 }
 
 /**

@@ -195,7 +195,9 @@ completes the login as for any other provider. A user who hides their address si
    `__Host-omnisign_login_…`, a name browsers accept only from the server's own host, so that no
    other site under the same parent domain can plant one. The user has **five minutes** at the
    IdP: then the `state`, the cookie, the PKCE verifier and any hand-off request expire together,
-   and the callback answers `401`.
+   and the callback answers `401`. The JSON of these answers says that the sign-in is over or was
+   started in another browser, which is also what a user reads who opens the callback again from the
+   browser's history.
 3. On the callback, OmniSign verifies the **id_token** signature against the IdP's JWKS plus its
    `iss`, `aud`, `azp`, `exp` and `iat` (through Microsoft's multi-tenant endpoints, `common` and
    `organizations`, the issuer must name the user's own tenant, the token's `tid`), and rejects
@@ -237,7 +239,9 @@ completes the login as for any other provider. A user who hides their address si
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
    `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
    not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
-   wrote goes along with it, and the server logs the reason for you. A login that began without
+   wrote goes along with it, and the server logs the reason for you. When it logs that the IdP refused
+   the code (`invalid_grant`) of every login, check that the redirect URI registered there is the one
+   the server logs at startup, and that the clocks of both are right. A login that began without
    `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
    An unexpected error of the server's own, such as a sessions database it cannot write, sends the
    browser back with `OAUTH_FAILED` too, with the exception in the log; without a `returnTo`, the

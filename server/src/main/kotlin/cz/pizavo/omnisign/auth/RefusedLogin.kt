@@ -26,6 +26,12 @@ fun ApplicationCall.acceptLoginState(state: String) {
 }
 
 /**
+ * Whether [acceptLoginState] has accepted the login of this callback. If not, the login is over, or it is not known to
+ * be one that this server started in this browser.
+ */
+fun ApplicationCall.hasAcceptedLoginState(): Boolean = ACCEPTED_LOGIN_STATE in attributes
+
+/**
  * Take what the browser app that started this callback's login asked for out of [store], so that no later callback can
  * use it. Within the call it stays at hand: asked again, this gives the same request.
  *

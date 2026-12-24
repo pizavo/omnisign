@@ -961,10 +961,12 @@ paths:
         '401':
           description: |
             The `state` was not issued by this server within the last five minutes, or the browser
-            lacks the cookie `/auth/redirect` set for it (the login was started in another browser,
-            or cookies are blocked); both are refused before any code exchange. Otherwise OAuth2
-            failed, id_token verification / UserInfo resolution failed, or the user's ID has more
-            than 256 characters or the address more than 320 (`USERINFO_FAILED`).
+            lacks the cookie `/auth/redirect` set for it (the login was completed before or started in
+            another browser, or cookies are blocked); both are refused before any code exchange, with
+            `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
+            reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
+            refused the code), id_token verification / UserInfo resolution failed, or the user's ID
+            has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:
             application/json:
               schema:

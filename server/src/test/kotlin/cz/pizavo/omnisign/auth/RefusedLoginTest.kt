@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -275,9 +276,21 @@ class RefusedLoginTest : FunSpec({
 	suspend fun shouldBeTheServersOwnAnswer(response: HttpResponse, login: Refused) {
 		response.status shouldBe login.status
 		response.headers[HttpHeaders.Location].shouldBeNull()
-		if (login.refusal != LoginRefusal.OAUTH_FAILED) {
-			Json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe login.refusal.name
-		}
+		Json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe login.refusal.name
+	}
+
+	/**
+	 * Check that the server answered [response] itself, sent the browser nowhere, and says that the login is not one
+	 * under way in this browser.
+	 */
+	suspend fun shouldSayTheLoginIsOver(response: HttpResponse) {
+		response.status shouldBe HttpStatusCode.Unauthorized
+		response.headers[HttpHeaders.Location].shouldBeNull()
+		Json.decodeFromString<ApiError>(response.bodyAsText()) shouldBe ApiError(
+			error = "OAUTH_FAILED",
+			message = "This sign-in is over, or it was started in another browser or with cookies blocked. " +
+				"Start a new one.",
+		)
 	}
 
 	test("the logins below cover every refusal, but for the one of a cancelled login") {
@@ -548,6 +561,15 @@ class RefusedLoginTest : FunSpec({
 						val answered = callBack(browser, start(browser, returnTo), *answer)
 						answered.status shouldBe HttpStatusCode.Unauthorized
 						answered.headers[HttpHeaders.Location].shouldBeNull()
+						Json.decodeFromString<ApiError>(answered.bodyAsText()) shouldBe ApiError(
+							error = refusal.name,
+							message = when (refusal) {
+								LoginRefusal.ACCESS_DENIED ->
+									"The sign-in was cancelled, or provider 'idp' refused it."
+
+								else -> "The sign-in through provider 'idp' failed. Start a new one."
+							},
+						)
 						parkedLogins() shouldBe emptyList()
 					}
 				}
@@ -582,15 +604,62 @@ class RefusedLoginTest : FunSpec({
 					),
 				)
 				callbacks.forEach { (case, response) ->
-					withClue("$case, ${answer.first}") {
-						response.status shouldBe HttpStatusCode.Unauthorized
-						response.headers[HttpHeaders.Location].shouldBeNull()
-					}
+					withClue("$case, ${answer.first}") { shouldSayTheLoginIsOver(response) }
 				}
 			}
 
 			parkedLogins() shouldContainExactlyInAnyOrder listOf(state, expired, forged)
 			callBack(owner, state).headers[HttpHeaders.Location] shouldBe "$app?error=DOMAIN_NOT_ALLOWED"
+		}
+	}
+
+	test("says that the identity provider refused the code, and does not send the browser there for another") {
+		val login = Refused(
+			LoginRefusal.OAUTH_FAILED,
+			HttpStatusCode.Unauthorized,
+			provider(),
+			token = """{"error":"invalid_grant","error_description":"Call +1 555 0100 to unlock"}""",
+			tokenStatus = HttpStatusCode.BadRequest,
+		)
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val plugins = LoggerFactory.getLogger("cz.pizavo.omnisign.plugins") as Logger
+		plugins.addAppender(appender)
+		try {
+			serve(login) {
+				val browser = browser()
+
+				callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+					"$app?error=OAUTH_FAILED"
+
+				listOf(null, "https://attacker.example/").forEach { returnTo ->
+					val state = start(browser, returnTo)
+					val answered = callBack(browser, state)
+
+					shouldBeTheServersOwnAnswer(answered, login)
+					Json.decodeFromString<ApiError>(answered.bodyAsText()).message shouldBe
+						"Provider 'idp' refused the authorization code of this sign-in, for instance because the " +
+						"code had expired. Start a new sign-in."
+					answered.setCookie().map { it.name to it.maxAge } shouldBe
+						listOf(loginFlowCookieName(state, secure = false) to 0)
+				}
+			}
+		} finally {
+			plugins.detachAppender(appender)
+		}
+
+		val refusedCodes = appender.list.filter { "(invalid_grant)" in it.formattedMessage }
+		refusedCodes.map { it.level } shouldBe List(3) { Level.WARN }
+		appender.list.filter { "555 0100" in it.formattedMessage } shouldBe emptyList()
+	}
+
+	test("says that a sign-in is over to a user who opens its callback from the browser's history") {
+		serve(Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.OK, provider())) {
+			val browser = browser()
+			val state = start(browser, returnTo = null)
+			callBack(browser, state).status shouldBe HttpStatusCode.OK
+
+			shouldSayTheLoginIsOver(callBack(browser, state))
+			shouldSayTheLoginIsOver(callBack(browser, state, "error" to "access_denied"))
 		}
 	}
 
