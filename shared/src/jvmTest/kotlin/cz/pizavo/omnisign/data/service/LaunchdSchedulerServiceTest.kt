@@ -26,8 +26,8 @@ import kotlin.time.Duration.Companion.seconds
 /**
  * Verifies the plist rendering of [LaunchdSchedulerService], that it reports launchd available, and which
  * `launchctl` commands an install and an uninstall run: a loaded agent whose property list would not change is
- * left alone, a changed one is loaded once the run it stops has ended, and an install that fails leaves the job as
- * it was before.
+ * left alone, a changed one is loaded once the run it stops has ended, an install that fails leaves the job as it
+ * was before, and an uninstall that launchd does not carry out fails and deletes nothing.
  *
  * Every service here gets [FakeCommands] for the commands it runs and a temporary home folder, so no test starts a
  * process or touches the user's agents, and all of them run on every platform. What launchd itself does with the
@@ -345,12 +345,49 @@ class LaunchdSchedulerServiceTest : FunSpec({
 
 	test("uninstall unloads the agent and deletes its property list from the home folder it was given") {
 		val home = homeWithAgent("former agent")
-		val commands = commandsOf(loaded = true)
+		val commands = commandsOf(loaded = false)
 		val launchd = LaunchdSchedulerService(commands, userHome = home)
 
 		launchd.uninstall()
 
-		commands.calls shouldContainExactly listOf(getUid, bootOut)
+		commands.calls shouldContainExactly listOf(getUid, bootOut, printAgent)
 		launchd.isInstalled().shouldBeFalse()
+	}
+
+	test("uninstall waits until the run it stops has ended before it deletes the property list") {
+		val home = homeWithAgent("former agent")
+		val commands = commandsOf(loaded = true)
+		commands.firstAnswers[bootOut] = mutableListOf(stillEnding)
+		val launchd = LaunchdSchedulerService(commands, userHome = home)
+
+		launchd.uninstall()
+
+		commands.calls shouldContainExactly listOf(getUid, bootOut, bootOut, printAgent, bootOut, printAgent)
+		launchd.isInstalled().shouldBeFalse()
+	}
+
+	test("uninstall fails and leaves the property list when launchd still has the agent loaded afterwards")
+		.config(timeout = 20.seconds, blockingTest = true) {
+			val home = homeWithAgent("former agent")
+			val commands = commandsOf(loaded = false)
+			commands.answers[bootOut] = 1 to "Boot-out failed: 1: Operation not permitted\n"
+			commands.answers[printAgent] = loadedAgent
+			val launchd = LaunchdSchedulerService(commands, userHome = home, unloadTimeout = 50.milliseconds)
+
+			val error = shouldThrow<IllegalStateException> { launchd.uninstall() }
+
+			error.message shouldContain "launchd still has it loaded"
+			error.message shouldContain bootOut
+			plist(home).readText() shouldBe "former agent"
+			launchd.isInstalled().shouldBeTrue()
+		}
+
+	test("uninstall deletes the property list where launchctl cannot be started, as nothing is loaded then") {
+		val home = homeWithAgent("former agent")
+		val commands = commandsOf(loaded = false).apply { missing += "launchctl" }
+
+		LaunchdSchedulerService(commands, userHome = home).uninstall()
+
+		plist(home).exists().shouldBeFalse()
 	}
 })

@@ -16,7 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - by a signature that borrows an unlocked session of the [Pkcs11SessionCache], from before it borrows the
  *   session until it has signed and handed it back;
  * - by an unlock that finds or opens such a session, until the cache holds it;
- * - by the cache while it closes a session that has gone unused.
+ * - by the cache while it closes a session that has gone unused, or that a rescan or a removed card took out
+ *   of use.
+ *
+ * The cache waits for a session to close for a few seconds only, and then gives the lock back while the close
+ * goes on. Whoever is about to log in therefore asks it first, with the lock held, whether the token is
+ * [ready][Pkcs11SessionCache.readyForLogin].
  *
  * It is not held while OmniSign asks the user for a PIN, nor once the key has signed, so neither an open
  * dialog nor a slow timestamp server holds up others. A login on the token's own PIN pad is one with the

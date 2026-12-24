@@ -40,8 +40,12 @@ interface SchedulerPort {
 	 * Remove the daily renewal job from the OS scheduler.
 	 * Does nothing if the job is not currently registered.
 	 *
-	 * What the OS scheduler answers is not reported, as it refuses to remove a job that is not registered
-	 * too; [isInstalled] tells whether the job is still there.
+	 * That the OS scheduler refuses is not reported by itself, as it refuses to remove a job that is not
+	 * registered too; [isInstalled] tells whether the job is still there.
+	 *
+	 * @throws IllegalStateException When systemd on Linux or launchd on macOS says afterwards that the job
+	 *   is still loaded, or systemd runs the user's services but cannot be asked; nothing of it is deleted
+	 *   then. The message, untranslated, says what to do about it.
 	 */
 	fun uninstall()
 

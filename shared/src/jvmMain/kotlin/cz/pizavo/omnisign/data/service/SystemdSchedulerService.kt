@@ -47,6 +47,12 @@ private val logger = KotlinLogging.logger {}
  * tell that the timer runs: the user may have disabled it, and systemd refuses a timer whose time it
  * cannot read, as earlier versions wrote for an hour of 24.
  *
+ * An [uninstall] asks systemd too, once it has told it to stop and disable the timer, and fails without
+ * deleting the unit files while the timer still runs, so that it can be tried again. A shell entered with
+ * `su` or `sudo -u` often cannot reach the account's service manager, which goes on running the timer all
+ * the same while the account lingers or is logged in elsewhere. So where systemd cannot be asked,
+ * [uninstall] asks logind, and fails as well when logind knows the account.
+ *
  * systemd availability is probed (`systemctl --user`) by [isAvailable] and inside [install],
  * never in the constructor, so constructing this service — for example when the Koin graph is
  * built inside a container that has no systemd — performs no I/O and cannot fail. When systemd
@@ -60,10 +66,10 @@ private val logger = KotlinLogging.logger {}
  *   user's unless the caller names another; tests do, so that they never touch the user's units.
  * @param systemctl The `systemctl` command this service runs; tests run a stand-in instead, so that
  *   they never reach the user's systemd instance.
- * @param loginctl The `loginctl` command [needsLingering] runs; tests run a stand-in instead, as
- *   they do for [systemctl].
- * @param userName The account whose lingering [needsLingering] asks about, the current user's
- *   unless the caller names another.
+ * @param loginctl The `loginctl` command [needsLingering] and [uninstall] run; tests run a stand-in
+ *   instead, as they do for [systemctl].
+ * @param userName The account that [needsLingering] and [uninstall] ask `loginctl` about, the current
+ *   user's unless the caller names another.
  */
 class SystemdSchedulerService(
 	private val startProcess: (ProcessBuilder) -> Process,
@@ -126,7 +132,11 @@ class SystemdSchedulerService(
 	}
 
 	override fun uninstall() {
-		runQuietly(systemctl, "--user", "disable", "--now", TIMER_UNIT)
+		runQuietly(systemctl, "--user", "stop", TIMER_UNIT)
+		runQuietly(systemctl, "--user", "disable", TIMER_UNIT)
+		val active = isTimerActive()
+		check(active != true) { STILL_ACTIVE }
+		check(active != null || !isServiceManagerRunning()) { OUT_OF_REACH }
 		val unitDir = userUnitDir()
 		unitDir.resolve(TIMER_UNIT).deleteIfExists()
 		unitDir.resolve(SERVICE_UNIT).deleteIfExists()
@@ -176,6 +186,47 @@ class SystemdSchedulerService(
 			else -> unitFileState in ENABLED_STATES
 		}
 	}
+
+	/**
+	 * Whether systemd says that the timer is waiting for its next run, or `null` when it cannot be asked
+	 * (see [timerActive]). Without `systemctl`, nothing runs it.
+	 */
+	private fun isTimerActive(): Boolean? =
+		try {
+			val (exitCode, output) = execute(systemctl, "--user", "show", TIMER_UNIT, "--property=ActiveState")
+			timerActive(exitCode, output)
+		} catch (e: IOException) {
+			logger.debug(e) { "systemctl is not available on this host" }
+			false
+		}
+
+	/**
+	 * Whether `systemctl --user show <timer> --property=ActiveState`, which exited with [exitCode] and
+	 * wrote [output], says that the timer is active.
+	 *
+	 * @param exitCode The exit code of `systemctl`.
+	 * @param output What `systemctl` wrote, its standard error included.
+	 * @return Whether the timer is active, or `null` when `systemctl` failed, as where it cannot reach the
+	 *   user's service manager, or did not say, so that [uninstall] takes neither for a timer that is off.
+	 */
+	internal fun timerActive(exitCode: Int, output: String): Boolean? {
+		if (exitCode != 0) return null
+		val state = output.lines().map { it.trim() }.find { it.startsWith("ActiveState=") }?.substringAfter('=')
+		return if (state.isNullOrEmpty()) null else state == "active"
+	}
+
+	/**
+	 * Whether systemd runs the service manager of [userName], and so may run the timer, as `loginctl
+	 * show-user` tells by succeeding: logind knows an account only while it is logged in or lingers.
+	 * Without `loginctl`, no logind has started one.
+	 */
+	private fun isServiceManagerRunning(): Boolean =
+		try {
+			execute(loginctl, "show-user", userName, "--property=State").first == 0
+		} catch (e: IOException) {
+			logger.debug(e) { "loginctl is not available on this host" }
+			false
+		}
 
 	/**
 	 * Whether a usable systemd user instance is reachable, without which [install] fails, as in
@@ -474,6 +525,17 @@ class SystemdSchedulerService(
 
 		/** File name of the generated systemd service unit. */
 		private const val SERVICE_UNIT = "${OsSchedulerService.JOB_TAG}.service"
+
+		/** Why [uninstall] fails while systemd goes on running the timer. */
+		private const val STILL_ACTIVE =
+			"systemd still runs its timer, so its files were left in place; stop the timer with " +
+				"`systemctl --user stop $TIMER_UNIT`, which says why systemd refuses, and try again"
+
+		/** Why [uninstall] fails where systemd runs the account's services but cannot be asked about the timer. */
+		private const val OUT_OF_REACH =
+			"systemd runs this account's services but cannot be reached from here, so it may still run the " +
+				"timer, and its files were left in place; run the command in a login session of the account's " +
+				"own, or with `XDG_RUNTIME_DIR=/run/user/$(id -u)` set"
 
 		/** The states of a unit file for which `systemctl is-enabled` succeeds. */
 		private val ENABLED_STATES = setOf("enabled", "enabled-runtime", "static", "alias", "indirect", "generated")

@@ -59,7 +59,8 @@ Each OIDC provider needs `type: oidc`, a unique `name`, a `clientId`, either a `
 non-alphanumerics → `_`; e.g. `name: google` → `OMNISIGN_OIDC_GOOGLE_CLIENT_SECRET`). Two providers
 whose names come out the same there, such as `uni-a` and `uni_a`, or `Google` and `google`, would
 share one secret, so the server refuses to start and names them both. Rename one of them, and change
-its redirect URI at the identity provider, since that holds the name too.
+its redirect URI at the identity provider, since that holds the name too. A name of more than 64
+characters stops the start as well, because the sessions database holds no longer one.
 
 | Preset          | `tenantId`                        | Notes                                              |
 |-----------------|-----------------------------------|----------------------------------------------------|
@@ -194,7 +195,9 @@ completes the login as for any other provider. A user who hides their address si
    `__Host-omnisign_login_…`, a name browsers accept only from the server's own host, so that no
    other site under the same parent domain can plant one. The user has **five minutes** at the
    IdP: then the `state`, the cookie, the PKCE verifier and any hand-off request expire together,
-   and the callback answers `401`.
+   and the callback answers `401`. The JSON of these answers says that the sign-in is over or was
+   started in another browser, which is also what a user reads who opens the callback again from the
+   browser's history.
 3. On the callback, OmniSign verifies the **id_token** signature against the IdP's JWKS plus its
    `iss`, `aud`, `azp`, `exp` and `iat` (through Microsoft's multi-tenant endpoints, `common` and
    `organizations`, the issuer must name the user's own tenant, the token's `tid`), and rejects
@@ -203,11 +206,22 @@ completes the login as for any other provider. A user who hides their address si
    names one, and with the [verified-address](#verified-addresses) requirement) and `requiredClaims`.
    (Verification is skipped for OAuth2-only providers such as `GITHUB`.) A provider without a
    UserInfo endpoint, such as `APPLE`, is judged on the claims of its verified id_token alone.
+   The user is identified by `sub`, which every provider has to send; only for `GITHUB`, which has
+   none, the account's `id` stands in for it. When the UserInfo endpoint answers with an error status,
+   or names no user, the login is refused with `401 USERINFO_FAILED`, and the log says why. So it is
+   when the user's ID has more than 256 characters or the address more than 320, the most the
+   sessions database holds; a display name of more than 256 is shortened instead.
 4. It issues a short-lived **access JWT** plus a single-use **refresh token** (rotated on every
    `POST /auth/refresh`), which expires with the session at the latest: `maxSessionSeconds` after
    the sign-in. A plain callback returns both as JSON.
-   The refresh token also goes out as an `HttpOnly` cookie scoped to `/auth/refresh`, but only from
-   `POST /auth/exchange` (step 5) and `POST /auth/refresh`, which a browser app calls itself.
+   The refresh token also goes out as an `HttpOnly` cookie, but only from `POST /auth/exchange`
+   (step 5) and `POST /auth/refresh`, which a browser app calls itself. Over TLS, directly or behind a
+   proxy, the cookie is `Secure` and named `__Host-omnisign_refresh`, for the same reason as the login
+   cookie of step 2: no other site under the same parent domain can plant one and so sign a browser in
+   to its own account. Over plain HTTP, as in development, it is named `omnisign_refresh` and has no
+   such protection. The server reads the cookie at `POST /auth/refresh` alone, but the `__Host-` name
+   requires the path `/`, so the browser sends it with every request to the server's host, and also to
+   anything else a reverse proxy serves under the same host name.
    A used refresh token that comes back is refused with `401 INVALID_REFRESH_TOKEN`. When that
    happens more than ten seconds after its use, the token may have been stolen, so OmniSign also
    removes every refresh token of that login and logs a warning naming the user and the provider,
@@ -225,8 +239,14 @@ completes the login as for any other provider. A user who hides their address si
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
    `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
    not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
-   wrote goes along with it, and the server logs the reason for you. A login that began without
-   `returnTo` gets the status and the JSON as before, and so does one whose `returnTo` the list lacks.
+   wrote goes along with it, and the server logs the reason for you. A code the IdP does not redeem is
+   a warning there, with the IdP's error code and the settings to check: `clientId` and the client
+   secret for `invalid_client`, the redirect URI registered at the IdP and `OMNISIGN_EXTERNAL_URL` for
+   `redirect_uri_mismatch`, and that redirect URI and the clocks of both sides when every login ends
+   with `invalid_grant`. A login that began without `returnTo` gets the status and the JSON as before,
+   and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a
+   sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, with the
+   exception in the log; without a `returnTo`, the answer is `500 INTERNAL_ERROR`.
    A callback whose `state` or cookie the server refuses (step 2) is never sent anywhere, since nobody
    knows whose login it is.
 

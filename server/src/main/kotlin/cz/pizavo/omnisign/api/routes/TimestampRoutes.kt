@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.api.routes
 import arrow.core.getOrElse
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
+import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
@@ -77,7 +78,7 @@ import org.koin.ktor.ext.inject
  * permission since it only exists to inform timestamping decisions.
  *
  * Both routes read and process the file through the [DocumentOperationLimiter], off the engine's
- * call threads.
+ * call threads, when it is the turn of the client that sent it ([clientKey]).
  */
 fun Route.timestampRoutes() {
 	val extendUseCase by inject<ExtendDocumentUseCase>()
@@ -137,7 +138,7 @@ fun Route.timestampRoutes() {
 					ifRight = { it },
 				)
 
-			val outcome = operationLimiter.execute {
+			val outcome = operationLimiter.execute(call.clientKey()) {
 				extendUseCase(
 					ArchivingParameters(
 						inputBytes = filePart.file.readBytes(),
@@ -202,7 +203,9 @@ fun Route.timestampRoutes() {
 					ifRight = { it },
 				)
 
-			val outcome = operationLimiter.execute { inspectUseCase(filePart.file.readBytes(), resolvedConfig) }
+			val outcome = operationLimiter.execute(call.clientKey()) {
+				inspectUseCase(filePart.file.readBytes(), resolvedConfig)
+			}
 
 			outcome.fold(
 				ifLeft = { error ->

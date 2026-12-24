@@ -1,12 +1,14 @@
 package cz.pizavo.omnisign.config
 
+import cz.pizavo.omnisign.auth.MAX_PROVIDER_NAME_LENGTH
+import cz.pizavo.omnisign.auth.characterCount
 import cz.pizavo.omnisign.auth.isMatchableEmailDomainEntry
 import java.net.URI
 
 /**
  * Validate operator-supplied authentication configuration at server startup.
  *
- * Catches four classes of misconfiguration that the data-class layer cannot:
+ * Catches five classes of misconfiguration that the data-class layer cannot:
  *
  * 1. **Empty `allowedEmailDomains` on an [OidcProviderConfig].** Jackson can reject the
  *    missing-field case (since the property is non-nullable with no default) but it
@@ -40,6 +42,9 @@ import java.net.URI
  *    such as the default `profile`. Apple would refuse every login at its own page, where the
  *    operator sees nothing of it.
  *
+ * 5. **A provider name longer than [MAX_PROVIDER_NAME_LENGTH].** The sessions database holds no
+ *    longer one, so every login through that provider would fail after the user has signed in.
+ *
  * Called from [cz.pizavo.omnisign.moduleWith] before any provider-dependent component
  * is wired into the application module, so a misconfiguration aborts the server boot
  * with a clear `IllegalArgumentException` rather than producing an undefined runtime
@@ -48,7 +53,8 @@ import java.net.URI
  * @param authConfig Root authentication configuration, or `null` when the server configuration has
  *   none. A block that sets `enabled: false` is checked as well.
  * @throws IllegalArgumentException with a provider-named message when any OIDC provider
- *   has an empty `allowedEmailDomains` list, one that holds `"*"` beside other entries or an
+ *   has a name of more than [MAX_PROVIDER_NAME_LENGTH] characters,
+ *   an empty `allowedEmailDomains` list, one that holds `"*"` beside other entries or an
  *   entry no address can match, a `requiredClaims` entry with an empty accepted-values
  *   list, or, under the Apple preset, a scope Apple does not offer, and with the offending
  *   entry when an `allowedRedirectUris` entry is not an absolute `https` URL (or an `http` one
@@ -57,6 +63,11 @@ import java.net.URI
 fun validateAuthConfig(authConfig: AuthConfig?) {
 	val config = authConfig ?: return
 	config.providers.filterIsInstance<OidcProviderConfig>().forEach { provider ->
+		require(provider.name.characterCount() <= MAX_PROVIDER_NAME_LENGTH) {
+			"provider '${provider.name}' has a name of more than $MAX_PROVIDER_NAME_LENGTH characters, which the " +
+				"sessions database does not hold, so no login through it could succeed. Shorten the name, and " +
+				"change the redirect URI registered at the identity provider and the name of the secret with it."
+		}
 		require(provider.allowedEmailDomains.isNotEmpty()) {
 			"provider '${provider.name}' must set allowedEmailDomains. " +
 				"Use [\"*\"] to allow any domain, or list specific ones."

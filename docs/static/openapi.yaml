@@ -619,9 +619,11 @@ paths:
         Lists the server's signing-capable certificates, filtered by `certificateAliases` when set:
         those of the file keystore when `operations.signingKeystorePath` is configured, since the
         server then signs from it alone, and otherwise those token discovery finds, with per-token
-        warnings and locked-token entries. Requires **SIGN** because it reveals installed signing
-        material. A warning says which token failed; the reason is in the server's log and, in
-        development mode alone, in the answer.
+        warnings and locked-token entries. A warning says which token failed; the reason is in the
+        server's log and, in development mode alone, in the answer. A token that does not answer within
+        30 seconds, or a certificate store of the operating system within five minutes, is named in a
+        warning that says so, and the others are listed. Requires **SIGN** because it reveals installed
+        signing material.
       operationId: listCertificates
       security:
         - bearerAuth: []
@@ -930,7 +932,8 @@ paths:
         with the query parameter `error` in place of the code: `ACCESS_DENIED` when the user cancelled
         the login or the identity provider refused it, `OAUTH_FAILED`, `ID_TOKEN_MISSING`,
         `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`, `DOMAIN_NOT_ALLOWED`,
-        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. Any other refused login gets the status below.
+        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. An unexpected error of the server's own is
+        reported there as `OAUTH_FAILED` as well. Any other refused login gets the status below.
         So does every callback whose `state` or cookie is refused, which is never sent back.
       operationId: oidcCallback
       security: []
@@ -958,9 +961,12 @@ paths:
         '401':
           description: |
             The `state` was not issued by this server within the last five minutes, or the browser
-            lacks the cookie `/auth/redirect` set for it (the login was started in another browser,
-            or cookies are blocked); both are refused before any code exchange. Otherwise OAuth2
-            failed, or id_token verification / UserInfo resolution failed.
+            lacks the cookie `/auth/redirect` set for it (the login was completed before or started in
+            another browser, or cookies are blocked); both are refused before any code exchange, with
+            `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
+            reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
+            refused the code), id_token verification / UserInfo resolution failed, or the user's ID
+            has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:
             application/json:
               schema:
@@ -1070,7 +1076,9 @@ paths:
       description: |
         Single-use refresh-token rotation; mints a fresh access + refresh pair preserving the
         original authentication time. The token is read from the JSON body when present, otherwise
-        from the refresh cookie.
+        from the refresh cookie: `__Host-omnisign_refresh` on a server reached over TLS, directly or
+        through a proxy, where a cookie without the prefix does not count, and `omnisign_refresh` over
+        plain HTTP. No other endpoint reads the cookie.
 
         Store the new refresh token before you use it, and never send a used one again: a used token
         that comes back more than ten seconds after its use may have been stolen, so the server then
@@ -1131,8 +1139,9 @@ paths:
       summary: Redeem a login hand-off code
       description: |
         Trades a single-use hand-off code (plus its PKCE verifier) for a real session, returned as
-        the callback's JSON branch returns it, and also sets the `HttpOnly` refresh cookie scoped to
-        `/auth/refresh`.
+        the callback's JSON branch returns it, and also sets the `HttpOnly`, `SameSite=Lax` refresh
+        cookie, on `/` and without `Max-Age`: `__Host-omnisign_refresh`, which is `Secure`, on a server
+        reached over TLS, directly or through a proxy, and `omnisign_refresh` over plain HTTP.
       operationId: exchangeHandoffCode
       security: []
       requestBody:
@@ -1307,10 +1316,11 @@ components:
           example: { error: PROFILE_NOT_FOUND, message: "Profile 'qualifed' does not exist" }
     RateLimited:
       description: >
-        Rate limit exceeded, counted per remote address. Sent only when the server config has a
-        `rateLimiting` block, which is absent by default; its zones default to 20 requests / 60 s for
-        `/auth/*` and 200 requests / 60 s for the operational and config routes. The system routes
-        (`GET /api/v1/health`, `/api/v1/capabilities` and `/api/v1/credits`) are never rate-limited.
+        Rate limit exceeded, counted per client: an IPv4 address, or the /64 network of an IPv6
+        address. Sent only when the server config has a `rateLimiting` block, which is absent by
+        default; its zones default to 20 requests / 60 s for `/auth/*` and 200 requests / 60 s for the
+        operational and config routes. The system routes (`GET /api/v1/health`, `/api/v1/capabilities`
+        and `/api/v1/credits`) are never rate-limited.
       headers:
         Retry-After:
           schema:

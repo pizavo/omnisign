@@ -54,7 +54,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 import org.slf4j.LoggerFactory
 import java.io.File
@@ -100,7 +99,7 @@ private inline fun <R> withTempSessionsDb(block: (File) -> R): R {
  * made here are visible to the running app.
  */
 private fun testRefreshTokenStore(dbFile: File): ExposedRefreshTokenStore {
-    val database = Database.connect("jdbc:sqlite:${dbFile.absolutePath}", driver = "org.sqlite.JDBC")
+    val database = connectSessionsDb(dbFile)
     return ExposedRefreshTokenStore(database).also { it.initSchema() }
 }
 
@@ -634,12 +633,7 @@ class AuthRoutesTest : FunSpec({
 				state.shouldNotBeNull()
 				state.shouldNotBeBlank()
 
-				val verifierStore = ExposedPkceVerifierStore(
-					Database.connect(
-						"jdbc:sqlite:${tempDb.absolutePath}",
-						driver = "org.sqlite.JDBC",
-					),
-				)
+				val verifierStore = ExposedPkceVerifierStore(connectSessionsDb(tempDb))
 				val storedVerifier = verifierStore.consume(state)
 				storedVerifier.shouldNotBeNull()
 				val expectedChallenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
@@ -762,7 +756,7 @@ class AuthRoutesTest : FunSpec({
 						githubIdpMockEngine(OCTOCAT_USER_INFO, tokenRequests),
 					)
 				}
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
 				val state = agedState(90.seconds)
 				val challenge = pkce.begin(state)
@@ -794,7 +788,7 @@ class AuthRoutesTest : FunSpec({
 						githubIdpMockEngine(OCTOCAT_USER_INFO, tokenRequests),
 					)
 				}
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
 				val state = agedState(LOGIN_FLOW_TTL + 1.seconds)
 				pkce.begin(state)
@@ -1095,7 +1089,7 @@ class AuthRoutesTest : FunSpec({
 
 	test("OIDC callback refuses a parked returnTo missing from allowedRedirectUris and issues no code") {
 		withTempSessionsDb { tempDb ->
-			val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+			val database = connectSessionsDb(tempDb)
 			val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
 			ExposedHandoffCodeStore(database, pkce).initSchema()
 			testApplication {
@@ -1343,7 +1337,7 @@ class AuthRoutesTest : FunSpec({
 
 				callback.status shouldBe HttpStatusCode.Unauthorized
 				tokenRequests.shouldBeEmpty()
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				val verifiers = ExposedPkceVerifierStore(database).also { it.initSchema() }
 				PkceService(verifiers).consume(state).shouldNotBeNull()
 			}
@@ -2189,9 +2183,7 @@ class AuthRoutesTest : FunSpec({
 				val state = Url(redirect.headers["Location"]!!).parameters["state"]
 				state.shouldNotBeNull()
 
-				val loginStore = ExposedLoginRequestStore(
-					Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC"),
-				)
+				val loginStore = ExposedLoginRequestStore(connectSessionsDb(tempDb))
 				val parked = loginStore.consume(state)
 				parked.shouldNotBeNull()
 				parked.returnTo shouldBe "https://app.example.com/"
@@ -2222,7 +2214,7 @@ class AuthRoutesTest : FunSpec({
 				val state = Url(redirect.headers["Location"]!!).parameters["state"]
 				state.shouldNotBeNull()
 
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				listOf("pkce_verifiers", "login_requests").forEach { table ->
 					withClue(table) {
 						val expiresAt = transaction(database) {
@@ -2292,7 +2284,7 @@ class AuthRoutesTest : FunSpec({
 				val challenge = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(
 					MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
 				)
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
 				val handoffStore = ExposedHandoffCodeStore(database, pkce).also { it.initSchema() }
 				val principal = AuthenticatedPrincipal(
@@ -2469,7 +2461,7 @@ class AuthRoutesTest : FunSpec({
 					)
 				}
 
-				val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+				val database = connectSessionsDb(tempDb)
 				val refreshStore = ExposedRefreshTokenStore(database).also { it.initSchema() }
 				val handoffStore = ExposedHandoffCodeStore(
 					database,

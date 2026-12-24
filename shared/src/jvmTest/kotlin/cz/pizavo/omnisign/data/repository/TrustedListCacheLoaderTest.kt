@@ -41,6 +41,7 @@ class TrustedListCacheLoaderTest : FunSpec({
 
 	val address = "https://tl.omnisign.test/list.xml"
 	val namespace = "http://uri.etsi.org/02231/v2#"
+	val windows = System.getProperty("os.name").startsWith("Windows")
 
 	/** A trusted list, as far as a loader can tell, that holds [content]. */
 	fun trustedList(content: String = "") =
@@ -78,12 +79,15 @@ class TrustedListCacheLoaderTest : FunSpec({
 	 * elsewhere, where a lock keeps nobody from reading.
 	 */
 	fun whileUnreadable(file: File, block: () -> Unit) {
-		if (System.getProperty("os.name").startsWith("Windows")) {
+		if (windows) {
 			RandomAccessFile(file, "rw").use { it.channel.lock().use { block() } }
 		} else {
 			file.setReadable(false) shouldBe true
-			block()
-			file.setReadable(true) shouldBe true
+			try {
+				block()
+			} finally {
+				file.setReadable(true)
+			}
 		}
 	}
 
@@ -226,7 +230,9 @@ class TrustedListCacheLoaderTest : FunSpec({
 		}
 	}
 
-	test("a copy that cannot be read counts as a trusted list, so nothing is used in its place") {
+	test("a copy that cannot be read counts as a trusted list, so nothing is used in its place").config(
+		enabledIf = { windows || System.getProperty("user.name") != "root" },
+	) {
 		val cacheDir = tempdir()
 		download(cacheDir, trustedList("before").encodeToByteArray())
 

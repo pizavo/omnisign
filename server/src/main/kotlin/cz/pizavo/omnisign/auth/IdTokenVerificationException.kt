@@ -16,7 +16,7 @@ sealed class IdTokenVerificationException(message: String, cause: Throwable? = n
 
     /**
      * The id_token string is not parseable as a JWT (e.g., not three base64url segments
-     * separated by `.`).
+     * separated by `.`, or a header or payload that is no JSON object).
      */
     class Malformed(cause: Throwable) :
         IdTokenVerificationException("id_token is not a valid JWT", cause)

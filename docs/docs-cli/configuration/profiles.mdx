@@ -83,8 +83,8 @@ for one key-size entry, and refuses a date that is not written as `YYYY-MM-DD` i
 A profile that selects `CUSTOM_FILE` validates against its own policy file, given with
 `--validation-policy-file` and stored as an absolute path, or else against the global configuration's
 (see [Custom validation policy](overview#custom-validation-policy)). `create` and `edit` refuse
-`CUSTOM_FILE` while neither names a file, and a policy file given with another policy, or in `edit`
-with `--clear-validation-policy`; they save nothing then.
+`CUSTOM_FILE` while neither names a file, and a policy file given with another policy; neither command
+saves anything then.
 
 `edit` additionally supports `--enable-hash-algorithm`, `--enable-encryption-algorithm`,
 and the following `--clear-*` flags to unset individual fields:
@@ -99,6 +99,13 @@ and the following `--clear-*` flags to unset individual fields:
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
 | `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
+
+A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with
+`--timestamp-url`, stops `edit` with status 1 before a password is asked for or stored and before
+anything is saved: give only one of the two. One pair works together:
+`--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces every stored override with the
+new ones, as it does for the global overrides in `config set`. Clearing overrides the profile does not
+have changes nothing, the algorithm settings' update date included.
 
 A profile overrides only the settings it sets. A validation setting it leaves out, such as the
 validation policy, revocation checking or the EU LOTL, follows the global configuration, even when

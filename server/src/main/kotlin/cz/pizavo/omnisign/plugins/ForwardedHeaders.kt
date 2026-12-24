@@ -25,9 +25,10 @@ private val logger = KotlinLogging.logger {}
  * The narrow surface closes a hole: the previous flat `proxyMode: true` install of
  * Ktor's `XForwardedHeaders` accepted forwarded headers from any TCP peer, which let an
  * attacker reaching the Ktor port directly (or sharing the same LAN as a
- * misconfigured deployment) spoof the address the rate limiter keys them on, the one
- * reader of the call's origin. The TCP-peer check is enforced application-side in addition to —
- * not instead of — OS-level network restrictions.
+ * misconfigured deployment) spoof the address the rate limits and the turns for documents
+ * count them by ([addressKey][cz.pizavo.omnisign.api.addressKey], the one reader of the call's
+ * origin). The TCP-peer check is enforced application-side in addition to — not instead of —
+ * OS-level network restrictions.
  *
  * Only `X-Forwarded-For` is honored, and the client's address is the one
  * [forwardedClientAddress] picks out of it: the rightmost entry that is not a trusted

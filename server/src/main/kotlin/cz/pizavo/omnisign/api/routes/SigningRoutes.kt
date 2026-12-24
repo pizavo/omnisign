@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.api.routes
 import arrow.core.getOrElse
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
 import cz.pizavo.omnisign.api.asciiJson
+import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
@@ -91,7 +92,8 @@ import org.koin.ktor.ext.inject
  * timestamping-disabled provider from handing callers the opaque "no timestamp server configured"
  * failure deeper in the signing pipeline when no TSA was set up alongside the disabled operation.
  *
- * The file is read and signed through the [DocumentOperationLimiter], off the engine's call threads.
+ * The file is read and signed through the [DocumentOperationLimiter], off the engine's call threads, when it is the
+ * turn of the client that sent it ([clientKey]).
  *
  * On success the response is the signed PDF with `application/pdf` content type.
  * A `X-OmniSign-Result` header carries [SigningResultMeta] as JSON, with the characters outside ASCII
@@ -222,7 +224,7 @@ fun Route.signingRoutes() {
 			}
 
 			val signingKeystorePath = serverConfig.operations.signingKeystorePath
-			val outcome = operationLimiter.execute {
+			val outcome = operationLimiter.execute(call.clientKey()) {
 				signUseCase(
 					SigningParameters(
 						inputBytes = filePart.file.readBytes(),

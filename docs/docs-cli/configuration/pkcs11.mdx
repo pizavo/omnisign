@@ -14,6 +14,12 @@ directory is discovered too, without registering it: `~/.config/omnisign/pkcs11`
 Windows, beside the [configuration file](overview). [`diagnose pkcs11`](../commands/diagnose)
 lists the libraries it finds there.
 
+On Windows, discovery also looks up the card in each reader among the smart cards that vendors have
+registered with Windows, and uses the PKCS#11 library registered for it. Variables in a registered
+path, such as `%ProgramFiles%`, are expanded. When one cannot be, the log says so once and names the
+path. In a path you register yourself, OmniSign expands no variables, only your shell does:
+`%ProgramFiles%` in the Command Prompt and `$env:ProgramFiles` in PowerShell.
+
 A subcommand that fails says why on stderr and exits with status 1, whether no library has the
 given name or the configuration could not be saved.
 

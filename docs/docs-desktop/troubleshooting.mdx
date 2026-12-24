@@ -137,7 +137,9 @@ Common fixes:
 3. **Register the library path.** If the middleware isn't advertised to the OS, add its library
    under **Settings → Tokens → PKCS#11 Libraries**, or copy the library file into the **drop
    directory** (shown there and in the diagnostic dialog). SafeNet Authentication Client on Windows,
-   for example, registers CSP/minidriver entries but no PKCS#11 path.
+   for example, registers CSP/minidriver entries but no PKCS#11 path. When Windows has a path for the
+   card but OmniSign cannot expand a variable in it, the log names that path beside
+   `could not expand every variable`: add the library here with its full path.
 4. **Raise the probe timeout for slow middleware.** The diagnostic dialog lists the candidate
    libraries but not how their probes went. A library whose probe *times out* leaves a warning in
    the log that names its path and says `timed out after` with the timeout in seconds: open the
@@ -153,3 +155,30 @@ Common fixes:
    finished loading, which can take a while after the computer starts.
 5. **Load the key from a file instead.** If you have a `.p12` / `.pfx` export, use the import
    button <AppIcon name="upload" label="Import PKCS#12 file" /> in the signing dialog to sign without the token.
+
+## A token does not answer
+
+A card, reader or its middleware can stop answering, for example in the middle of closing the token's
+session. OmniSign then lists the other tokens without waiting for it, and the signing dialog says that
+the token *does not answer, or another operation still uses it*. This happens when
+
+- the session of a token you unlocked has not closed 5 seconds after a rescan, a removed card or five
+  minutes without use closed it. OmniSign does not log in to the token until it has closed, as that
+  would end the new login too;
+- listing a token with the PIN stored for it takes longer than 30 seconds, also because a signature
+  uses the token for that long.
+
+Wait a moment and use **Rescan tokens**. If the token still does not answer, unplug it and plug it
+back in, or restart OmniSign.
+
+The Windows Certificate Store and the macOS Keychain can stop answering too, as Windows asks for the
+key of each certificate, also of one on a card. The system may ask you for a card, a password or your
+consent in a window of its own while they are listed, so OmniSign waits for them for five minutes. If
+such a window is open, answer it and use **Rescan tokens**. Closing the signing dialog and opening it
+again does not start the five minutes anew. A search that begins while an earlier one still waits for a
+store or a token first waits for the rest of that one's time and then lists it itself, so it can take
+up to ten minutes for a store and up to a minute for a token.
+
+On Windows, a card reader that does not answer within 10 seconds is left out of the search too. The
+log then names it: open the log folder with **Open folder** in the Help panel's
+[Support section](#the-support-section) and look in `omnisign.log` for `going on without it`.

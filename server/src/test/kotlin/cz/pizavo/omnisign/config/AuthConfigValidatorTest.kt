@@ -39,6 +39,17 @@ class AuthConfigValidatorTest : FunSpec({
         validateAuthConfig(AuthConfig(providers = listOf(oidc("g", listOf("contoso.com", "fabrikam.com")))))
     }
 
+    test("rejects a provider name longer than the sessions database holds, and says what to change") {
+        validateAuthConfig(AuthConfig(providers = listOf(oidc("p".repeat(64), listOf("*")))))
+
+        val name = "p".repeat(65)
+        val ex = shouldThrow<IllegalArgumentException> {
+            validateAuthConfig(AuthConfig(providers = listOf(oidc(name, listOf("*")))))
+        }
+        ex.message!! shouldContain "provider '$name' has a name of more than 64 characters"
+        ex.message!! shouldContain "Shorten the name"
+    }
+
     test("rejects \"*\" beside other allowedEmailDomains entries and names the provider") {
         for (domains in listOf(listOf("*", "osu.cz"), listOf("osu.cz", "*"))) {
             val ex = shouldThrow<IllegalArgumentException> {

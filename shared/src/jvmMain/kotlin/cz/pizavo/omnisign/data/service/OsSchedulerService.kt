@@ -30,6 +30,16 @@ interface OsSchedulerService {
 	/**
 	 * Remove the daily renewal job from the OS scheduler.
 	 * Does nothing if the job is not currently registered.
+	 *
+	 * Where systemd or launchd says afterwards that the job is still loaded, or systemd runs the user's
+	 * services but cannot be asked, nothing of it is deleted, so that removing it can be tried again. A job
+	 * that Task Scheduler refuses to remove is not reported, as it refuses to remove one that is not there
+	 * too; [isInstalled] tells whether it is.
+	 *
+	 * @throws IllegalStateException When systemd still runs the job's timer or may do so, or launchd still
+	 *   has the job loaded; the message says so in one sentence, and what to do about it.
+	 * @throws java.io.IOException When a file of the job cannot be deleted, or, on Windows and macOS, a
+	 *   command of the system cannot be started.
 	 */
 	fun uninstall()
 	

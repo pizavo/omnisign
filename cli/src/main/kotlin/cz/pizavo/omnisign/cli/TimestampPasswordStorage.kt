@@ -55,6 +55,32 @@ fun CliktCommand.storeTimestampPassword(
 }
 
 /**
+ * The timestamp server to save: [server], naming the password [newPassword] once that is stored in
+ * [credentialStore] ([storeTimestampPassword]), or [server] as it is when there is no new password, or when
+ * the server has no username, which a command refuses together with a password before
+ * ([requireTimestampUsername]).
+ *
+ * A command calls it last, after every check that can refuse the settings it was given and once it has asked
+ * for every password it stores, so that neither settings that are refused nor a prompt that the user
+ * interrupts leave a password in the store. The save follows it: a password the store does not keep stops the
+ * command with nothing saved.
+ *
+ * @param server The timestamp server with every other option applied, or `null` for none.
+ * @param newPassword The password given for the server, as [resolvePasswordOption] read it, or `null` for none.
+ * @param credentialStore The store to save the password to.
+ * @throws ProgramResult with status 1, after printing why, when the store does not keep the password.
+ */
+fun CliktCommand.withNewTimestampPassword(
+	server: TimestampServerConfig?,
+	newPassword: Sensitive<String>?,
+	credentialStore: CredentialStore,
+): TimestampServerConfig? {
+	val username = server?.username ?: return server
+	if (newPassword == null) return server
+	return server.copy(credentialKey = storeTimestampPassword(credentialStore, server.url, username, newPassword))
+}
+
+/**
  * Stop the command, having saved nothing, when timestamp server settings would be stored while no timestamp
  * server URL is set. Saved without one, they would make a timestamp server that every timestamp fails
  * against, and a profile's timestamp server replaces the global one with all its settings. A password is

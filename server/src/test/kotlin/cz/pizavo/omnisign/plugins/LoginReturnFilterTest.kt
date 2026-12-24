@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.auth.ExposedLoginRequestStore
 import cz.pizavo.omnisign.auth.ExposedPkceVerifierStore
 import cz.pizavo.omnisign.auth.SESSIONS_DB_FILE_PROPERTY
+import cz.pizavo.omnisign.auth.connectSessionsDb
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.CorsConfig
@@ -101,7 +102,7 @@ class LoginReturnFilterTest : FunSpec({
 						MockEngine { respond("no request is expected", HttpStatusCode.InternalServerError) },
 					)
 				}
-				block(Database.connect("jdbc:sqlite:${dbFile.absolutePath}", driver = "org.sqlite.JDBC"))
+				block(connectSessionsDb(dbFile))
 			}
 		} finally {
 			System.clearProperty(SESSIONS_DB_FILE_PROPERTY)

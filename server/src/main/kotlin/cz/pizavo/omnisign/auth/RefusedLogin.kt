@@ -9,6 +9,9 @@ import io.ktor.util.AttributeKey
 /** Call attribute holding the `state` of the login [acceptLoginState] has accepted. */
 private val ACCEPTED_LOGIN_STATE = AttributeKey<String>("OmniSignAcceptedLoginState")
 
+/** Call attribute holding what [takeLoginRequest] has taken out of the store for this call. */
+private val TAKEN_LOGIN_REQUEST = AttributeKey<LoginRequest>("OmniSignTakenLoginRequest")
+
 /**
  * Note that the login with [state] is one this server issued and this browser started: the nonce manager has accepted
  * the `state`, and the browser held the login cookie set for it (see [setLoginFlowCookie]).
@@ -23,14 +26,23 @@ fun ApplicationCall.acceptLoginState(state: String) {
 }
 
 /**
+ * Whether [acceptLoginState] has accepted the login of this callback. If not, the login is over, or it is not known to
+ * be one that this server started in this browser.
+ */
+fun ApplicationCall.hasAcceptedLoginState(): Boolean = ACCEPTED_LOGIN_STATE in attributes
+
+/**
  * Take what the browser app that started this callback's login asked for out of [store], so that no later callback can
- * use it.
+ * use it. Within the call it stays at hand: asked again, this gives the same request.
  *
  * @return The request, or `null` when [acceptLoginState] has accepted no login for this call, or the login was started
  *   without a hand-off.
  */
-suspend fun ApplicationCall.takeLoginRequest(store: LoginRequestStore): LoginRequest? =
-    attributes.getOrNull(ACCEPTED_LOGIN_STATE)?.let { store.consume(it) }
+suspend fun ApplicationCall.takeLoginRequest(store: LoginRequestStore): LoginRequest? {
+    val state = attributes.getOrNull(ACCEPTED_LOGIN_STATE) ?: return null
+    return attributes.getOrNull(TAKEN_LOGIN_REQUEST)
+        ?: store.consume(state)?.also { attributes.put(TAKEN_LOGIN_REQUEST, it) }
+}
 
 /**
  * Send the browser of a refused login back to the page it was started from, naming [refusal] in the query parameter

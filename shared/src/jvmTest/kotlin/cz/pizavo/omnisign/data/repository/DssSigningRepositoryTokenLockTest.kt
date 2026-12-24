@@ -55,6 +55,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
 import org.slf4j.LoggerFactory
@@ -63,6 +64,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Verifies that whatever uses one PKCS#11 token in this process takes turns, as closing a connection to the token logs
@@ -277,6 +279,25 @@ class DssSigningRepositoryTokenLockTest : FunSpec({
 		signature.await().shouldBeRight()
 		listing.await().shouldBeRight().certificates.map { it.alias } shouldBe
 			listOf(pkcs11CertAlias(token.certificate, card))
+		token.openConnections.get() shouldBe 0
+	}
+
+	test("a rescan does not log out a signature that uses an unlocked session, and closes the session after it") {
+		val token = FakePkcs11Token()
+		val gate = Gate()
+		token.atSign = gate::pass
+		val signing = Signing(mapOf(card to token))
+		signing.tokenService.loadCertificates(card, "1234".sensitive()).shouldBeRight()
+
+		val signature = background { signing.sign() }
+		gate.reached.await()
+		val closing = signing.sessions.invalidateAll()
+		val closedMeanwhile = withTimeoutOrNull(500.milliseconds) { closing.join() }
+		gate.open()
+
+		signature.await().shouldBeRight()
+		closedMeanwhile.shouldBeNull()
+		closing.join()
 		token.openConnections.get() shouldBe 0
 	}
 
@@ -509,6 +530,7 @@ class DssSigningRepositoryTokenLockTest : FunSpec({
 			token.atSign = { dssLogger.warn("before the token was given back") }
 			val sessions = mockk<Pkcs11SessionCache> {
 				coEvery { borrow(any()) } returns null
+				coEvery { readyForLogin(any()) } returns true
 				coEvery { invalidate(any()) } coAnswers { withContext(otherThread) {} }
 			}
 			val signing = Signing(

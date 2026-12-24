@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import eu.europa.esig.dss.token.AbstractSignatureTokenConnection
+import io.kotest.assertions.nondeterministic.eventually
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
@@ -45,8 +47,11 @@ import kotlin.time.Duration.Companion.seconds
  * Verifies [Pkcs11SessionCache] storage, close-on-eviction semantics and the closing of a session
  * that has gone unused: a session is closed once it has gone unused for the idle time, each use
  * counts it again from then, and a session a signature has borrowed is not closed before the
- * signature hands it back, nor any before whoever uses its token gives the token's lock back, which nothing else that
- * drops a session waits for; no countdown runs on for a session the cache no longer holds, and
+ * signature hands it back, nor any before whoever uses its token gives the token's lock back, which only closing the
+ * cache does not wait for; dropping every session, as a rescan does, waits for no token and hands out none of the
+ * sessions any more, which are closed after that, by the next login to their token at the latest, whose own session
+ * stays; everything else that closes a session waits for a token that hangs no longer than the timeout, and the token
+ * is not ready for a login before it has closed; no countdown runs on for a session the cache no longer holds, and
  * a session put while its caller is cancelled is stored all the same, as nothing else would close
  * its token; a session stored while the one before it closes is closed too, as that close logs it out, and an
  * invalidation counts the logout even when its caller is cancelled; an idle session that closes leaves the
@@ -64,13 +69,21 @@ import kotlin.time.Duration.Companion.seconds
  * started is logged out without one.
  * The held tokens are
  * relaxed MockK [AbstractSignatureTokenConnection]s so `close()` can be verified without real PKCS#11
- * hardware, and the idle countdowns run in virtual time.
+ * hardware, and the idle countdowns run in virtual time. A token that hangs does so for twenty seconds at most, so that
+ * a wait without a limit fails its test rather than never ending it.
  */
 class Pkcs11SessionCacheTest : FunSpec({
+
+	timeout = 30_000
 
 	/** An unlocked session of [token] that holds no keys. */
 	fun session(token: AbstractSignatureTokenConnection) =
 		Pkcs11SessionCache.CachedSession(token, emptyList())
+
+	/** A connection that hangs as it is closed, until [answer] is counted down or twenty seconds have gone by. */
+	fun hangingUntil(answer: CountDownLatch) = mockk<AbstractSignatureTokenConnection> {
+		every { close() } answers { answer.await(20, TimeUnit.SECONDS) }
+	}
 
 	/** A cache whose idle countdowns, of five minutes, run in the virtual time of this test scope. */
 	fun TestScope.idleCache() = Pkcs11SessionCache(idleTimeout = 5.minutes, scope = backgroundScope)
@@ -167,7 +180,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val b = mockk<AbstractSignatureTokenConnection>(relaxed = true)
 		cache.put("a", session(a))
 		cache.put("b", session(b))
-		cache.invalidateAll()
+		cache.invalidateAll().join()
 		verify { a.close() }
 		verify { b.close() }
 		cache.get("a").shouldBeNull()
@@ -221,7 +234,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		}
 	}
 
-	test("invalidateAll waits for a put that holds the lock, and closes the session it stores") {
+	test("invalidateAll drops the session of a put it has to wait for, even when its caller is cancelled meanwhile") {
 		val holdingLock = CountDownLatch(1)
 		val releaseLock = CountDownLatch(1)
 		val cache = Pkcs11SessionCache(scope = blockingFirstDispatch(holdingLock, releaseLock))
@@ -231,11 +244,13 @@ class Pkcs11SessionCacheTest : FunSpec({
 		try {
 			withContext(Dispatchers.IO) { holdingLock.await(5, TimeUnit.SECONDS) } shouldBe true
 			val invalidating = launch(start = CoroutineStart.UNDISPATCHED) { cache.invalidateAll() }
+			invalidating.cancel()
 			releaseLock.countDown()
 			invalidating.join()
 
-			verify(exactly = 1) { token.close() }
 			cache.get("t1").shouldBeNull()
+			cache.readyForLogin("t1") shouldBe true
+			verify(exactly = 1) { token.close() }
 		} finally {
 			releaseLock.countDown()
 			holder.join()
@@ -244,18 +259,18 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("invalidateAll logs the other tokens out while one does not answer") {
 		val answer = CountDownLatch(1)
-		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val hanging = hangingUntil(answer)
 		val others = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
 		val cache = Pkcs11SessionCache()
 		cache.put("hanging", session(hanging))
 		others.forEachIndexed { index, token -> cache.put("other-$index", session(token)) }
-		val invalidating = thread { runBlocking { cache.invalidateAll() } }
 
 		try {
+			withTimeout(10.seconds) { cache.invalidateAll() }
+
 			others.forEach { token -> verify(timeout = 5_000, exactly = 1) { token.close() } }
 		} finally {
 			answer.countDown()
-			invalidating.join()
 		}
 	}
 
@@ -264,7 +279,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val cache = Pkcs11SessionCache(startThread = noThread)
 		tokens.forEachIndexed { index, token -> cache.put("t$index", session(token)) }
 
-		val warnings = warningsOf { runBlocking { cache.invalidateAll() } }
+		val warnings = warningsOf { runBlocking { cache.invalidateAll().join() } }
 
 		tokens.forEach { token -> verify(exactly = 1) { token.close() } }
 		warnings.map { it.throwableProxy.message } shouldBe List(2) { "unable to create native thread" }
@@ -340,7 +355,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		cache.put("t1", session(failing))
 		cache.put("t2", session(other))
 
-		cache.invalidateAll()
+		cache.invalidateAll().join()
 		cache.put("t1", session(late), generation)
 
 		verify(exactly = 1) { failing.close() }
@@ -421,7 +436,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	listOf<Pair<String, suspend TestScope.(Pkcs11SessionCache) -> Unit>>(
 		"its token is invalidated" to { it.invalidate("t1") },
-		"every session is invalidated" to { it.invalidateAll() },
+		"every session is invalidated" to { it.invalidateAll().join() },
 		"it has gone unused" to { pass(5.minutes) },
 	).forEach { (cause, drop) ->
 		test("a session an unlock stores while the kept one closes, because $cause, is closed rather than kept") {
@@ -617,7 +632,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close waits no longer than its timeout for a token that does not answer, and logs that it left it") {
 		val answer = CountDownLatch(1)
-		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val token = hangingUntil(answer)
 		val cache = Pkcs11SessionCache(closeTimeout = 200.milliseconds)
 		cache.put("t1", session(token))
 
@@ -641,7 +656,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val token = mockk<AbstractSignatureTokenConnection> {
 			every { close() } answers {
 				begun.countDown()
-				answer.await()
+				answer.await(20, TimeUnit.SECONDS)
 			}
 		}
 		val cache = Pkcs11SessionCache(closeTimeout = 300.milliseconds)
@@ -666,7 +681,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close does not wait for the tokens to log out when its timeout is zero, and logs that it left them") {
 		val answer = CountDownLatch(1)
-		val token = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val token = hangingUntil(answer)
 		val cache = Pkcs11SessionCache(closeTimeout = Duration.ZERO)
 		cache.put("t1", session(token))
 
@@ -685,7 +700,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 
 	test("close logs the other tokens out while one does not answer, and logs how many it left") {
 		val answer = CountDownLatch(1)
-		val hanging = mockk<AbstractSignatureTokenConnection> { every { close() } answers { answer.await() } }
+		val hanging = hangingUntil(answer)
 		val others = List(2) { mockk<AbstractSignatureTokenConnection>(relaxed = true) }
 		val cache = Pkcs11SessionCache(closeTimeout = 2.seconds)
 		cache.put("hanging", session(hanging))
@@ -705,7 +720,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 		val answer = CountDownLatch(1)
 		val cache = Pkcs11SessionCache(closeTimeout = 500.milliseconds)
 		repeat(20) { index ->
-			cache.put("t$index", session(mockk { every { close() } answers { answer.await() } }))
+			cache.put("t$index", session(hangingUntil(answer)))
 		}
 
 		try {
@@ -774,20 +789,131 @@ class Pkcs11SessionCacheTest : FunSpec({
 	}
 
 	listOf<Pair<String, suspend (Pkcs11SessionCache) -> Unit>>(
-		"closing the cache" to { it.close() },
-		"dropping every session, as a rescan does," to { it.invalidateAll() },
-	).forEach { (cause, drop) ->
-		test("$cause closes a session without waiting for whoever holds the lock of its token") {
+		"it keeps" to {},
+		"that a rescan dropped" to { it.invalidateAll() },
+	).forEach { (kind, prepare) ->
+		test("closing the cache closes a session $kind without waiting for whoever holds the lock of its token") {
 			val locks = Pkcs11TokenLocks()
 			val cache = Pkcs11SessionCache(tokenLocks = locks)
 			val token = mockk<AbstractSignatureTokenConnection>(relaxed = true)
 			cache.put("t1", session(token))
 			locks.acquire("t1")
+			prepare(cache)
 
-			val dropping = CoroutineScope(Dispatchers.IO).async { drop(cache) }
-			withTimeout(20.seconds) { dropping.await() }
+			val closing = CoroutineScope(Dispatchers.IO).async { cache.close() }
+			withTimeout(20.seconds) { closing.await() }
 
 			verify(exactly = 1) { token.close() }
+		}
+	}
+
+	test("invalidateAll hands out no session any more, but closes one only once its token's lock is given back") {
+		runTest {
+			val locks = Pkcs11TokenLocks()
+			val cache = Pkcs11SessionCache(scope = backgroundScope, tokenLocks = locks)
+			val used = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			val other = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put("used", session(used))
+			cache.put("other", session(other))
+			val lease = locks.acquire("used")
+			cache.borrow("used")
+
+			val closing = List(2) { cache.invalidateAll() }
+			pass(1.hours)
+
+			cache.get("used").shouldBeNull()
+			cache.borrow("used").shouldBeNull()
+			cache.isHanging("used") shouldBe false
+			verify(exactly = 0) { used.close() }
+			verify(exactly = 1) { other.close() }
+
+			cache.release("used", used)
+			lease.release()
+			closing.joinAll()
+			verify(exactly = 1) { used.close() }
+		}
+	}
+
+	test("a login that gets the token's lock first closes the session a rescan dropped, and its own one stays") {
+		runTest {
+			val locks = Pkcs11TokenLocks()
+			val cache = Pkcs11SessionCache(scope = backgroundScope, tokenLocks = locks)
+			val dropped = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			val fresh = mockk<AbstractSignatureTokenConnection>(relaxed = true)
+			cache.put("t1", session(dropped))
+			val lease = locks.acquire("t1")
+			val closing = cache.invalidateAll()
+
+			cache.readyForLogin("t1") shouldBe true
+			verify(exactly = 1) { dropped.close() }
+			cache.put("t1", session(fresh), cache.generation("t1"))
+			lease.release()
+			closing.join()
+
+			cache.get("t1") shouldBe session(fresh)
+			verify(exactly = 0) { fresh.close() }
+		}
+	}
+
+	mapOf<String, suspend Pkcs11SessionCache.() -> Unit>(
+		"an invalidation" to { invalidate("t1") },
+		"the closing of every session" to { invalidateAll().join() },
+		"a put in the place of its session" to { put("t1", session(mockk(relaxed = true))) },
+	).forEach { (cause, drop) ->
+		test("$cause waits for a token that hangs no longer than the timeout, and no login may follow until it ends") {
+			val answer = CountDownLatch(1)
+			val hanging = hangingUntil(answer)
+			val cache = Pkcs11SessionCache(closeTimeout = 200.milliseconds)
+			cache.put("t1", session(hanging))
+
+			try {
+				val warnings = warningsOf {
+					val dropping = thread { runBlocking { cache.drop() } }
+					dropping.join(5_000)
+					dropping.isAlive shouldBe false
+				}
+
+				warnings.single().formattedMessage shouldContain "Logging out [t1] took longer than 200ms"
+				cache.isHanging("t1") shouldBe true
+				cache.readyForLogin("t1") shouldBe false
+				cache.isHanging("t2") shouldBe false
+				cache.readyForLogin("t2") shouldBe true
+			} finally {
+				answer.countDown()
+			}
+			eventually(5.seconds) { cache.readyForLogin("t1") shouldBe true }
+			cache.isHanging("t1") shouldBe false
+		}
+	}
+
+	test("a token whose session is still closing does not hang while it has time left, nor when it then closes") {
+		val answer = CountDownLatch(1)
+		val slow = hangingUntil(answer)
+		val cache = Pkcs11SessionCache(closeTimeout = 20.seconds)
+		cache.put("t1", session(slow))
+		cache.invalidateAll()
+		verify(timeout = 5_000) { slow.close() }
+
+		val hanging = async(start = CoroutineStart.UNDISPATCHED) { cache.isHanging("t1") }
+		val answeredAtOnce = hanging.isCompleted
+		answer.countDown()
+
+		answeredAtOnce shouldBe false
+		withTimeout(10.seconds) { hanging.await() } shouldBe false
+	}
+
+	test("a token whose idle session does not finish closing gives the token's lock back all the same") {
+		val answer = CountDownLatch(1)
+		val hanging = hangingUntil(answer)
+		val locks = Pkcs11TokenLocks()
+		val cache = Pkcs11SessionCache(1.milliseconds, closeTimeout = 100.milliseconds, tokenLocks = locks)
+		cache.put("t1", session(hanging))
+		verify(timeout = 5_000) { hanging.close() }
+
+		try {
+			withTimeout(10.seconds) { locks.withLock("t1") { cache.readyForLogin("t1") } } shouldBe false
+		} finally {
+			answer.countDown()
 		}
 	}
 
@@ -915,7 +1041,7 @@ class Pkcs11SessionCacheTest : FunSpec({
 			countdowns() shouldBe 1
 
 			cache.put("t3", session(mockk(relaxed = true)))
-			cache.invalidateAll()
+			cache.invalidateAll().join()
 			countdowns() shouldBe 0
 
 			cache.put("t4", session(mockk(relaxed = true)))

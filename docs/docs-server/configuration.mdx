@@ -267,7 +267,7 @@ of emitting a literal `*`.
 
 ### `rateLimiting`
 
-Per-IP token-bucket limits for `/auth/*` (`auth`) and for the API routes and sign-out (`api`). Omit
+Per-client token-bucket limits for `/auth/*` (`auth`) and for the API routes and sign-out (`api`). Omit
 to disable. See [Security → Rate limiting](security#rate-limiting).
 
 ```yaml
@@ -275,6 +275,10 @@ rateLimiting:
   auth: { limit: 20, refillPeriodSeconds: 60 }
   api:  { limit: 200, refillPeriodSeconds: 60 }
 ```
+
+A client is an IPv4 address or the /64 network of an IPv6 address. If many of your users reach the
+server from one of them, such as an office behind one public address, they share its quota, so raise
+`limit` to suit.
 
 Each zone's `limit` and `refillPeriodSeconds` must be 1 or more. A `limit` of 0 or less would answer
 every request in the zone with `429`, so that nobody could sign in, and a `refillPeriodSeconds` of 0
@@ -382,7 +386,9 @@ that 1 MiB whatever `maxFileSize` is, because the server keeps them in memory.
 
 The server holds a document in memory while it validates, signs or timestamps it, and works on at
 most as many documents at once as it has processors. Further requests wait their turn, with their
-uploads on disk.
+uploads on disk. A free turn goes to the waiting client with the fewest documents in progress, so one
+client with many documents doesn't make everyone else wait for all of them. A client is the signed-in
+user, or without authentication an address or network, as in [`rateLimiting`](#ratelimiting).
 
 ### `organizationName`
 

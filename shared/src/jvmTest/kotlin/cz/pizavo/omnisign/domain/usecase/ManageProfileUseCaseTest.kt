@@ -165,6 +165,25 @@ class ManageProfileUseCaseTest : FunSpec({
 		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 
+	test("checkUpsert returns what upsert would refuse a profile for, and drops and saves nothing") {
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(profiles = mapOf("None" to profile("None"))).right()
+
+		useCase.checkUpsert(profile("none")).shouldBeLeft() shouldBe ConfigurationError.profileNameReserved("none")
+		useCase.checkUpsert(
+			profile("bad", hash = HashAlgorithm.SHA384, disabledHash = setOf(HashAlgorithm.SHA384))
+		).shouldBeLeft() shouldBe ConfigurationError.profileDisablesOwnHash("bad", "SHA384")
+		useCase.checkUpsert(profile("None")).shouldBeRight()
+		useCase.checkUpsert(profile("work")).shouldBeRight()
+
+		val failure = ConfigurationError.loadFailed(details = "config.json is not valid JSON")
+		coEvery { configRepository.loadConfig() } returns failure.left()
+		useCase.checkUpsert(profile("work")).shouldBeLeft() shouldBe failure
+
+		coVerify(exactly = 0) { trustStore.scopes() }
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+	}
+
 	test("upsert replaces a stored profile named none, and a name that only contains the word is a new name") {
 		coEvery { configRepository.loadConfig() } returns
 			baseConfig.copy(profiles = mapOf("None" to profile("None"))).right()

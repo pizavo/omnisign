@@ -54,14 +54,21 @@ Set this to your web frontend's origin(s) before deployment.
 
 ## Rate limiting
 
-`rateLimiting` applies per-IP token buckets to the `/auth/*` routes (`auth`) and the operational API
-(`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`, so
-sign-ins that use up the `auth` quota of an address cannot keep its users from signing out. Defaults
-are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
+`rateLimiting` applies per-client token buckets to the `/auth/*` routes (`auth`) and the operational
+API (`api`); system routes are never limited. A sign-out (`POST /auth/logout`) counts against `api`,
+so sign-ins that use up the `auth` quota of an address cannot keep its users from signing out.
+Defaults are 20 requests / 60 s for `auth` and 200 / 60 s for `api`; over-quota requests get
 `429 Too Many Requests` with `Retry-After`. A zone's `limit` and `refillPeriodSeconds` must each be 1
 or more, or the server refuses to start: a limit of 0 would refuse every request, and a refill
 period of 0 would limit none. Omit the block to disable. Behind a proxy, client IPs
 are taken from `X-Forwarded-For` only for connections from a [trusted proxy](#reverse-proxy).
+
+A client is an IPv4 address or the /64 network of an IPv6 address, because a single device can use any
+address of such a network. Someone with a larger IPv6 network counts once for each /64 in it. Users who
+reach the server from the same address or network share its quota: an office behind one public IPv4
+address, the devices of one IPv6 network, or the clients on the server's own link that connect to its
+link-local (`fe80::`) address. If such users are answered with `429`, raise the `limit` of the zone in
+[`rateLimiting`](configuration#ratelimiting).
 
 ## Reverse proxy
 
@@ -186,8 +193,16 @@ you have set is kept as it is, so add that repository to it if the server should
   they can hold an authorization code or a refresh token.
 - Validation, signing and timestamping run off the threads that answer requests, on at most as
   many documents at once as the server has processors. A document whose revocation or timestamp
-  servers answer slowly can delay only the documents queued behind it, not the health check,
+  servers answer slowly can delay only the documents that wait for a turn, not the health check,
   sign-in or other requests.
+- A free turn for a document goes to the waiting client with the fewest documents in progress, and
+  among equals to the one that has waited longest. A client's wait starts anew whenever it gets a turn
+  or one of its documents is finished. A client with none in progress therefore waits only until each
+  client that waited before it has had one turn, however many documents the others have waiting. While
+  nobody else waits, one client may take every turn. A client is the signed-in user or, without
+  authentication, an address or network, as for [rate limiting](#rate-limiting). The uploads of
+  waiting requests take up disk space, so set `rateLimiting` on a server that anyone can reach: its
+  `api` zone limits how many documents a client can send.
 - Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
   `Referrer-Policy: strict-origin-when-cross-origin`, and
   `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`. No `X-Powered-By` is sent,

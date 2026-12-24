@@ -17,7 +17,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import org.jetbrains.exposed.v1.jdbc.Database
 import org.slf4j.LoggerFactory
 import java.io.File
 import kotlin.time.Clock
@@ -57,10 +56,7 @@ class RefreshTokenReuseTest : FunSpec({
 	fun withStore(block: suspend (ExposedRefreshTokenStore) -> Unit) {
 		val dbFile = File.createTempFile("refresh-reuse-test-", ".db").also { it.delete() }
 		try {
-			val database = Database.connect(
-				"jdbc:sqlite:${dbFile.absolutePath}?busy_timeout=5000",
-				driver = "org.sqlite.JDBC",
-			)
+			val database = connectSessionsDb(dbFile)
 			runBlocking { block(ExposedRefreshTokenStore(database, clock).also { it.initSchema() }) }
 		} finally {
 			dbFile.delete()

@@ -6,6 +6,8 @@ import arrow.core.right
 import cz.pizavo.omnisign.data.service.MissingTokenPinException
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.TokenListingAccess
+import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.service.missingTokenPin
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
@@ -92,6 +94,7 @@ class DssSigningRepository(
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
 	private val tokenLocks: Pkcs11TokenLocks,
+	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -365,8 +368,14 @@ class DssSigningRepository(
 								stillLocked.add(entry)
 								continue
 							}
-							tokenService.loadCertificates(token, null).fold(
-								ifLeft = { stillLocked.add(entry) },
+							loadPromptedCertificates(token).fold(
+								ifLeft = { error ->
+									if (error.isTokenNotAnswering()) {
+										warnings.addAll(inaccessible(token, error).tokenWarnings)
+									} else {
+										stillLocked.add(entry)
+									}
+								},
 								ifRight = { certs -> certificates.addAll(certs.toAvailableCertificateInfoList(token)) },
 							)
 						}
@@ -391,6 +400,25 @@ class DssSigningRepository(
 	}
 	
 	/**
+	 * List the certificates of the locked [token] once the user has entered its PIN.
+	 *
+	 * Only what follows the entry of the PIN is given up after a while ([TokenListingLimit]). A token of a library
+	 * the user marked as having its own PIN pad has no limit, as nothing tells when the PIN was typed there.
+	 *
+	 * The PIN is not asked for while an earlier listing of the token hangs, as nothing would log in with it.
+	 */
+	private suspend fun loadPromptedCertificates(token: TokenInfo): OperationResult<List<CertificateEntry>> {
+		listingLimit.awaitEarlier(token)?.let { return it.left() }
+		if (tokenService.hasOwnPinPad(token)) return tokenService.loadCertificates(token, null)
+		currentCoroutineContext().ensureActive()
+		val pin = tokenService.requestPin(token)
+		currentCoroutineContext().ensureActive()
+		if (pin == null) return SigningError.pinEntryCancelled(token.name).left()
+		return listingLimit.run(token, TokenListingAccess.TypedPin(pin)) { tokenService.loadCertificates(token, pin) }
+			.map { it.orEmpty() }
+	}
+
+	/**
 	 * Probe and enumerate certificates for a single [token] without prompting for credentials.
 	 *
 	 * Returns a partial [CertificateDiscoveryResult] containing only the data relevant to
@@ -403,59 +431,80 @@ class DssSigningRepository(
 	 * token's slot refuses, now or before, is not submitted to it again; the token is then listed
 	 * as though no PIN were stored. A listing cancelled by then submits no stored PIN.
 	 *
+	 * That login is given up after a while ([TokenListingLimit]), so that a token that hangs keeps
+	 * no other from being listed, and so is the listing of an OS key store. All of
+	 * [loginWithStoredPin] runs under the limit rather than the login alone, so that a PIN the token
+	 * refuses only after that is remembered as refused all the same, and not submitted again.
+	 *
 	 * PIN-protected tokens without a usable stored credential are listed by [discoverWithoutLogin].
 	 * Tokens that are physically absent are silently skipped. Load errors for PINless tokens
-	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue.
+	 * (e.g., OS key stores) are reported as warnings so the user can diagnose the issue, and so is a
+	 * token that does not answer, one whose session has still not closed ([Pkcs11SessionCache.isHanging])
+	 * included. It is not reported as locked, as its PIN would then be asked for in vain.
 	 */
 	@Suppress("TooGenericExceptionCaught")
 	private suspend fun discoverTokenCertificatesSilent(token: TokenInfo): CertificateDiscoveryResult {
 		if (!tokenService.probeTokenPresent(token)) {
 			return CertificateDiscoveryResult(certificates = emptyList())
 		}
+		stillClosing(token)?.let { return inaccessible(token, it) }
 		if (token.requiresPin) {
-			val storedPin = readStoredPin(token)
-			val loaded = storedPin?.let { pin ->
-				currentCoroutineContext().ensureActive()
-				loginWithStoredPin(token, pin, refusalIn = { it.leftOrNull()?.cause }) {
-					tokenService.loadCertificatesSilent(token, pin)
-				}
-			} ?: return discoverWithoutLogin(token)
-			return loaded.fold(
-				ifLeft = {
-					CertificateDiscoveryResult(
-						certificates = emptyList(),
-						lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
-					)
-				},
+			val storedPin = readStoredPin(token) ?: return discoverWithoutLogin(token)
+			currentCoroutineContext().ensureActive()
+			return listingLimit.run(token, TokenListingAccess.StoredPin(storedPin)) {
+				loginWithStoredPin(token, storedPin, refusalIn = { it.leftOrNull()?.cause }) {
+					tokenService.loadCertificatesSilent(token, storedPin)
+				} ?: null.right()
+			}.fold(
+				ifLeft = { error -> if (error.isTokenNotAnswering()) inaccessible(token, error) else locked(token) },
 				ifRight = { certs ->
-					CertificateDiscoveryResult(certificates = certs.toAvailableCertificateInfoList(token))
+					certs?.let { CertificateDiscoveryResult(certificates = it.toAvailableCertificateInfoList(token)) }
+						?: discoverWithoutLogin(token)
 				},
 			)
 		}
-		return tokenService.loadCertificatesSilent(token, null).fold(
-			ifLeft = { error ->
-				CertificateDiscoveryResult(
-					certificates = emptyList(),
-					tokenWarnings = listOf(
-						TokenDiscoveryWarning(
-							tokenId = token.id,
-							tokenName = token.name,
-							message = error.details?.let { LocalizableText.Literal(it) } ?: error.localizableText(),
-							details = error.cause?.cause?.let { deepCause ->
-								generateSequence(deepCause) { it.cause }
-									.mapNotNull { it.message?.trim() }.firstOrNull { it.isNotBlank() }
-									?.takeIf { it != (error.details ?: error.message) }
-							},
-						)
-					),
-				)
-			},
+		return listingLimit.run(token, TokenListingAccess.NoPin) {
+			tokenService.loadCertificatesSilent(token, null)
+		}.fold(
+			ifLeft = { error -> inaccessible(token, error) },
 			ifRight = { certs ->
-				CertificateDiscoveryResult(certificates = certs.toAvailableCertificateInfoList(token))
+				CertificateDiscoveryResult(certificates = certs.orEmpty().toAvailableCertificateInfoList(token))
 			},
 		)
 	}
-	
+
+	/** The error that [token] does not answer, when a session of it has still not closed, or `null`. */
+	private suspend fun stillClosing(token: TokenInfo): OperationError? =
+		if (sessionCache.isHanging(token.id)) SigningError.tokenNotAnswering(token.name) else null
+
+	/** Whether this is the error that a token does not answer ([SigningError.tokenNotAnswering]). */
+	private fun OperationError.isTokenNotAnswering(): Boolean =
+		(localizableText() as? LocalizableText.Keyed)?.key == MessageKey.SIGNING_TOKEN_NOT_ANSWERING
+
+	/** The listing of [token], which could not be read for [error], as a warning that says why. */
+	private fun inaccessible(token: TokenInfo, error: OperationError): CertificateDiscoveryResult =
+		CertificateDiscoveryResult(
+			certificates = emptyList(),
+			tokenWarnings = listOf(
+				TokenDiscoveryWarning(
+					tokenId = token.id,
+					tokenName = token.name,
+					message = error.details?.let { LocalizableText.Literal(it) } ?: error.localizableText(),
+					details = error.cause?.cause?.let { deepCause ->
+						generateSequence(deepCause) { it.cause }
+							.mapNotNull { it.message?.trim() }.firstOrNull { it.isNotBlank() }
+							?.takeIf { it != (error.details ?: error.message) }
+					},
+				)
+			),
+		)
+
+	/** The listing of [token], whose certificates can only be read once the user has unlocked it. */
+	private fun locked(token: TokenInfo): CertificateDiscoveryResult = CertificateDiscoveryResult(
+		certificates = emptyList(),
+		lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
+	)
+
 	/**
 	 * List the certificates of a PIN-protected [token] that has no usable stored PIN, without
 	 * logging in to it.
@@ -474,10 +523,7 @@ class DssSigningRepository(
 		return if (noLoginCerts.isNotEmpty()) {
 			CertificateDiscoveryResult(certificates = noLoginCerts.toAvailableCertificateInfoList(token))
 		} else {
-			CertificateDiscoveryResult(
-				certificates = emptyList(),
-				lockedTokens = listOf(LockedTokenInfo(token.id, token.name, token.type.name)),
-			)
+			locked(token)
 		}
 	}
 
@@ -560,6 +606,7 @@ class DssSigningRepository(
 		return try {
 			val token = discoveredTokens.find { it.id == tokenId }
 				?: return SigningError.tokenNotFound(tokenId).left()
+			stillClosing(token)?.let { return it.left() }
 			val certsResult = tokenService.loadCertificates(token, null)
 			certsResult.map { certs -> certs.toAvailableCertificateInfoList(token) }
 		} catch (e: CancellationException) {
@@ -785,7 +832,8 @@ class DssSigningRepository(
 	 * error then says that the token needs its PIN.
 	 *
 	 * A signature cancelled by then, as while the token refused its stored PIN, ends cancelled instead of
-	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]).
+	 * prompting, as it does instead of opening the token ([resolveKeyFromSlot]). The PIN of a token that does not
+	 * answer is not asked for at all, as the token would not be logged in to with it.
 	 *
 	 * @return A [ResolvedKey] when a matching certificate and key are found, `null` when they are not, or
 	 *   the error the token failed to open with.
@@ -794,6 +842,7 @@ class DssSigningRepository(
 		tokenInfo: TokenInfo,
 		parameters: SigningParameters,
 	): OperationResult<ResolvedKey?> {
+		stillClosing(tokenInfo)?.let { return it.left() }
 		var missingPin: MissingTokenPinException? = null
 		if (tokenService.hasOwnPinPad(tokenInfo)) {
 			try {

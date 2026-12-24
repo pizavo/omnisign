@@ -32,8 +32,9 @@ import java.net.Socket
  * that is not an IP address makes the header name no client. [parseForwardedEntry] reads an IPv4 or IPv6 address, with
  * or without a port, and nothing else. On a Netty server reached from 127.0.0.1, the plugin rewrites the call's origin
  * only when that peer is a trusted proxy, so a client that writes a new `X-Forwarded-For` on every request runs out of
- * its quota all the same, every spelling of one address draws on one quota, and two clients behind one trusted proxy
- * each have their own. A trusted proxy's header that names no client is logged at debug level with the proxy's address.
+ * its quota all the same, every spelling of one address and every address of one IPv6 /64 network draw on one quota,
+ * and two clients behind one trusted proxy each have their own. A trusted proxy's header that names no client is logged
+ * at debug level with the proxy's address.
  */
 class ForwardedHeadersTest : FunSpec({
 
@@ -203,6 +204,14 @@ class ForwardedHeadersTest : FunSpec({
 		withServer(listOf("127.0.0.1"), authLimit = 2) { port ->
 			val spellings = listOf("2001:db8::7", "2001:DB8:0:0::7", "[2001:db8::7]:443")
 			spellings.map { send(port, "/limited", it).first } shouldBe listOf(ok, ok, tooManyRequests)
+		}
+	}
+
+	test("on Netty, behind a trusted proxy, the addresses of one IPv6 /64 network draw on one quota") {
+		withServer(listOf("127.0.0.1"), authLimit = 2) { port ->
+			val sameNetwork = listOf("2001:db8:0:1::7", "2001:db8:0:1:ffff::7", "[2001:db8:0:1::8]:443")
+			sameNetwork.map { send(port, "/limited", it).first } shouldBe listOf(ok, ok, tooManyRequests)
+			send(port, "/limited", "2001:db8:0:2::7").first shouldBe ok
 		}
 	}
 })

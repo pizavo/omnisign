@@ -6,7 +6,6 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
-import org.jetbrains.exposed.v1.jdbc.Database
 import java.io.File
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -28,10 +27,7 @@ class ExposedHandoffCodeStoreTest : FunSpec({
     fun withStore(block: suspend (ExposedHandoffCodeStore) -> Unit) {
         val tempDb = File.createTempFile("exposed-handoff-test-", ".db").also { it.delete() }
         try {
-            val database = Database.connect(
-                "jdbc:sqlite:${tempDb.absolutePath}",
-                driver = "org.sqlite.JDBC",
-            )
+            val database = connectSessionsDb(tempDb)
             val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
             val store = ExposedHandoffCodeStore(database, pkce).also { it.initSchema() }
             kotlinx.coroutines.runBlocking { block(store) }
@@ -134,7 +130,7 @@ class ExposedHandoffCodeStoreTest : FunSpec({
     test("the plaintext code is never written to disk") {
         val tempDb = File.createTempFile("exposed-handoff-disk-test-", ".db").also { it.delete() }
         try {
-            val database = Database.connect("jdbc:sqlite:${tempDb.absolutePath}", driver = "org.sqlite.JDBC")
+            val database = connectSessionsDb(tempDb)
             val pkce = PkceService(ExposedPkceVerifierStore(database).also { it.initSchema() })
             val store = ExposedHandoffCodeStore(database, pkce).also { it.initSchema() }
             val (_, challenge) = verifierAndChallenge()

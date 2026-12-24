@@ -1,10 +1,12 @@
 package cz.pizavo.omnisign.auth
 
+import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.api.model.responses.ApiError
 import cz.pizavo.omnisign.api.model.responses.LoginRefusal
+import cz.pizavo.omnisign.api.model.responses.TokenResponse
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.CorsConfig
@@ -23,6 +25,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -46,7 +49,7 @@ import io.ktor.server.testing.testApplication
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.serialization.json.Json
-import org.jetbrains.exposed.v1.jdbc.Database
+import org.koin.core.module.Module
 import org.koin.dsl.module
 import org.koin.ktor.ext.getKoin
 import org.slf4j.LoggerFactory
@@ -74,6 +77,8 @@ class RefusedLoginTest : FunSpec({
 		oidcClientSecrets = mapOf("idp" to "client-secret".sensitive()),
 	)
 	val octocat = """{"sub":"u1","email":"octocat@example.com","email_verified":true}"""
+	val failedSignIn = "The sign-in through provider 'idp' failed. Start a new one, and if that fails too, tell the " +
+		"operator of this server."
 	lateinit var sessionsDb: File
 
 	beforeTest {
@@ -108,7 +113,9 @@ class RefusedLoginTest : FunSpec({
 	 * A login the server refuses with [refusal], and with [status] when it answers the browser itself.
 	 *
 	 * @property token The identity provider's answer to the code, or `null` when it does not redeem it.
+	 * @property tokenStatus The status it sends [token] with.
 	 * @property userInfo Its answer about the user, or `null` when it fails.
+	 * @property userInfoStatus The status it sends [userInfo] with.
 	 * @property verified What the id_token says, or `null` for the server's own verifier, which refuses the one in
 	 *   [token].
 	 */
@@ -117,7 +124,9 @@ class RefusedLoginTest : FunSpec({
 		val status: HttpStatusCode,
 		val provider: OidcProviderConfig,
 		val token: String? = """{"access_token":"t","token_type":"Bearer","id_token":"not-a-jwt"}""",
+		val tokenStatus: HttpStatusCode = HttpStatusCode.OK,
 		val userInfo: String? = octocat,
+		val userInfoStatus: HttpStatusCode = HttpStatusCode.OK,
 		val verified: VerifiedIdToken? = null,
 	)
 
@@ -167,18 +176,25 @@ class RefusedLoginTest : FunSpec({
 				headers = json,
 			)
 
-			"$idp/token" -> login.token?.let { respond(it, headers = json) }
+			"$idp/token" -> login.token?.let { respond(it, login.tokenStatus, json) }
 				?: respond("""{"error":"invalid_client"}""", HttpStatusCode.BadRequest, json)
 
-			"$idp/userinfo" -> login.userInfo?.let { respond(it, headers = json) }
+			"$idp/userinfo" -> login.userInfo?.let { respond(it, login.userInfoStatus, json) }
 				?: respond("no such user", HttpStatusCode.InternalServerError)
 
 			else -> respond("unexpected request: ${request.url}", HttpStatusCode.InternalServerError)
 		}
 	}
 
-	/** Run a server that signs users in through [login]'s provider and returns them to [app] alone. */
-	fun serve(login: Refused, block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
+	/**
+	 * Run a server that signs users in through [login]'s provider and returns them to [app] alone, with [overrides] in
+	 * place of the definitions of its own graph.
+	 */
+	fun serve(
+		login: Refused,
+		overrides: Module = module { },
+		block: suspend ApplicationTestBuilder.() -> Unit,
+	) = testApplication {
 		val discoveryUrl = (login.provider.discoveryUrl ?: login.provider.preset?.discoveryUrl).shouldNotBeNull()
 		application {
 			module(
@@ -200,6 +216,7 @@ class RefusedLoginTest : FunSpec({
 				val verifier = mockk<IdTokenVerifier> { coEvery { verify(any(), any()) } returns verified }
 				getKoin().loadModules(listOf(module { single<IdTokenVerifier> { verifier } }))
 			}
+			getKoin().loadModules(listOf(overrides))
 		}
 		block()
 	}
@@ -212,7 +229,7 @@ class RefusedLoginTest : FunSpec({
 
 	/** Have the database hold the request to return the login with [state] to [returnTo]. */
 	suspend fun park(state: String, returnTo: String) {
-		val database = Database.connect("jdbc:sqlite:${sessionsDb.absolutePath}", driver = "org.sqlite.JDBC")
+		val database = connectSessionsDb(sessionsDb)
 		val logins = ExposedLoginRequestStore(database).apply { initSchema() }
 		logins.put(state, LoginRequest(returnTo, "challenge-value"), LOGIN_FLOW_TTL)
 	}
@@ -261,9 +278,44 @@ class RefusedLoginTest : FunSpec({
 	suspend fun shouldBeTheServersOwnAnswer(response: HttpResponse, login: Refused) {
 		response.status shouldBe login.status
 		response.headers[HttpHeaders.Location].shouldBeNull()
-		if (login.refusal != LoginRefusal.OAUTH_FAILED) {
-			Json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe login.refusal.name
+		Json.decodeFromString<ApiError>(response.bodyAsText()).error shouldBe login.refusal.name
+	}
+
+	/**
+	 * Check that the server answered [response] itself, sent the browser nowhere, and says that the login is not one
+	 * under way in this browser.
+	 */
+	suspend fun shouldSayTheLoginIsOver(response: HttpResponse) {
+		response.status shouldBe HttpStatusCode.Unauthorized
+		response.headers[HttpHeaders.Location].shouldBeNull()
+		Json.decodeFromString<ApiError>(response.bodyAsText()) shouldBe ApiError(
+			error = "OAUTH_FAILED",
+			message = "This sign-in is over, or it was started in another browser or with cookies blocked. " +
+				"Start a new one.",
+		)
+	}
+
+	/** Sign in through [login]'s provider from an app and without a hand-off, and return what the server logs. */
+	fun logOf(
+		login: Refused,
+		overrides: Module = module { },
+		check: suspend (returned: HttpResponse, answered: HttpResponse) -> Unit = { _, _ -> },
+	): List<ILoggingEvent> {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+		server.addAppender(appender)
+		try {
+			serve(login, overrides) {
+				val browser = browser()
+				check(
+					callBack(browser, start(browser, returnTo = app)),
+					callBack(browser, start(browser, returnTo = null)),
+				)
+			}
+		} finally {
+			server.detachAppender(appender)
 		}
+		return appender.list
 	}
 
 	test("the logins below cover every refusal, but for the one of a cancelled login") {
@@ -297,6 +349,194 @@ class RefusedLoginTest : FunSpec({
 					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
 				}
 			}
+		}
+	}
+
+	test("signs nobody in on an error answer of the identity provider, or on one that names no user") {
+		val failure = HttpStatusCode.ServiceUnavailable
+		val answers = mapOf(
+			"a token with an error status" to
+				Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.Unauthorized, provider(), tokenStatus = failure),
+			"a user with an error status" to
+				Refused(
+					LoginRefusal.USERINFO_FAILED,
+					HttpStatusCode.Unauthorized,
+					provider(),
+					userInfoStatus = failure,
+				),
+			"an id and a login without a sub" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"id":"request-4711","login":"gateway","email":"octocat@example.com"}""",
+			),
+			"an empty sub" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"","id":"request-4711","email":"octocat@example.com"}""",
+			),
+		)
+		answers.forEach { (answer, login) ->
+			withClue(answer) {
+				serve(login) {
+					val browser = browser()
+
+					callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+						"$app?error=${login.refusal.name}"
+					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
+				}
+			}
+		}
+	}
+
+	test("refuses a user whose ID or address the sessions database would not hold, and a token that is no token") {
+		val answers = mapOf(
+			"an ID of 257 characters" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"${"u".repeat(257)}"}""",
+			),
+			"an address of 321 characters" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"sub":"u1","email":"${"e".repeat(309)}@example.com"}""",
+			),
+			"an address of 321 characters in the id_token" to Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(verifyIdToken = true),
+				verified = VerifiedIdToken(subject = "u1", email = "e".repeat(309) + "@example.com", issuer = idp),
+			),
+			"an id_token whose header is JSON null" to Refused(
+				LoginRefusal.ID_TOKEN_INVALID,
+				HttpStatusCode.Unauthorized,
+				provider(verifyIdToken = true),
+				token = """{"access_token":"t","token_type":"Bearer","id_token":"bnVsbA.e30.c2ln"}""",
+			),
+		)
+		answers.forEach { (answer, login) ->
+			withClue(answer) {
+				serve(login) {
+					val browser = browser()
+
+					callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+						"$app?error=${login.refusal.name}"
+					shouldBeTheServersOwnAnswer(callBack(browser, start(browser, returnTo = null)), login)
+				}
+			}
+		}
+	}
+
+	test("signs in a user whose name is longer than the sessions database holds, with what it holds of the name") {
+		val login = Refused(
+			LoginRefusal.USERINFO_FAILED,
+			HttpStatusCode.Unauthorized,
+			provider(),
+			userInfo = """{"sub":"u1","email":"octocat@example.com","name":"${"n".repeat(300)}"}""",
+		)
+		serve(login) {
+			val browser = browser()
+
+			val returned = callBack(browser, start(browser, returnTo = app))
+			returned.headers[HttpHeaders.Location].shouldNotBeNull() shouldContain "$app?code="
+
+			val answered = callBack(browser, start(browser, returnTo = null))
+			answered.status shouldBe HttpStatusCode.OK
+			Json.decodeFromString<TokenResponse>(answered.bodyAsText()).user.displayName shouldBe "n".repeat(256)
+		}
+	}
+
+	test("returns the browser to the app on a failure nobody foresaw, wherever in the callback it happens") {
+		val fault = IllegalStateException("the disk is full")
+		val verifier = mockk<IdTokenVerifier> { coEvery { verify(any(), any()) } throws fault }
+		val codes = mockk<HandoffCodeStore> { coEvery { issue(any(), any(), any()) } throws fault }
+		val verifiers = mockk<PkceVerifierStore> {
+			coEvery { put(any(), any(), any()) } returns Unit
+			coEvery { consume(any()) } throws fault
+		}
+		val octocatSignsIn = Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.OK, provider(verifyIdToken = true))
+		val failures = mapOf(
+			"verifying the id_token" to module { single<IdTokenVerifier> { verifier } },
+			"storing the hand-off code" to module {
+				single<IdTokenVerifier> {
+					mockk { coEvery { verify(any(), any()) } returns VerifiedIdToken("u1", email = null, issuer = idp) }
+				}
+				single<HandoffCodeStore> { codes }
+			},
+			"looking up the PKCE verifier" to module { single<PkceVerifierStore> { verifiers } },
+		)
+		failures.forEach { (failure, overrides) ->
+			withClue(failure) {
+				val appender = ListAppender<ILoggingEvent>().apply { start() }
+				val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+				server.addAppender(appender)
+				try {
+					serve(octocatSignsIn, overrides) {
+						val browser = browser()
+
+						val callback = callBack(browser, start(browser, returnTo = app))
+
+						callback.status shouldBe HttpStatusCode.Found
+						callback.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+						callback.headers[HttpHeaders.CacheControl] shouldBe "no-store"
+					}
+				} finally {
+					server.detachAppender(appender)
+				}
+				appender.list.mapNotNull { it.throwableProxy?.message } shouldBe listOf("the disk is full")
+			}
+		}
+	}
+
+	test("answers a failure nobody foresaw itself when the login began without a hand-off") {
+		val verifier = mockk<IdTokenVerifier> {
+			coEvery { verify(any(), any()) } throws IllegalStateException("the disk is full")
+		}
+		serve(
+			Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.InternalServerError, provider(verifyIdToken = true)),
+			module { single<IdTokenVerifier> { verifier } },
+		) {
+			val browser = browser()
+
+			val callback = callBack(browser, start(browser, returnTo = null))
+
+			callback.status shouldBe HttpStatusCode.InternalServerError
+			callback.headers[HttpHeaders.Location].shouldBeNull()
+			Json.decodeFromString<ApiError>(callback.bodyAsText()).run {
+				error shouldBe "INTERNAL_ERROR"
+				details.shouldBeNull()
+			}
+		}
+	}
+
+	test("logs the status of an error answer about the user, and nothing of its body") {
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val server = LoggerFactory.getLogger("cz.pizavo.omnisign") as Logger
+		server.addAppender(appender)
+		try {
+			val login = Refused(
+				LoginRefusal.USERINFO_FAILED,
+				HttpStatusCode.Unauthorized,
+				provider(),
+				userInfo = """{"id":"request-4711","message":"backend db-7 is down"}""",
+				userInfoStatus = HttpStatusCode.ServiceUnavailable,
+			)
+			serve(login) {
+				val browser = browser()
+				callBack(browser, start(browser, returnTo = null))
+			}
+		} finally {
+			server.detachAppender(appender)
+		}
+
+		val failure = appender.list.single { "Failed to resolve user info for provider 'idp'" in it.formattedMessage }
+		failure.throwableProxy.message shouldBe "The user-info endpoint answered with HTTP 503"
+		appender.list.forEach { event ->
+			"${event.formattedMessage} ${event.throwableProxy?.message}" shouldNotContain "4711"
+			"${event.formattedMessage} ${event.throwableProxy?.message}" shouldNotContain "db-7"
 		}
 	}
 
@@ -346,6 +586,15 @@ class RefusedLoginTest : FunSpec({
 						val answered = callBack(browser, start(browser, returnTo), *answer)
 						answered.status shouldBe HttpStatusCode.Unauthorized
 						answered.headers[HttpHeaders.Location].shouldBeNull()
+						Json.decodeFromString<ApiError>(answered.bodyAsText()) shouldBe ApiError(
+							error = refusal.name,
+							message = when (refusal) {
+								LoginRefusal.ACCESS_DENIED ->
+									"The sign-in was cancelled, or provider 'idp' refused it."
+
+								else -> failedSignIn
+							},
+						)
 						parkedLogins() shouldBe emptyList()
 					}
 				}
@@ -380,15 +629,143 @@ class RefusedLoginTest : FunSpec({
 					),
 				)
 				callbacks.forEach { (case, response) ->
-					withClue("$case, ${answer.first}") {
-						response.status shouldBe HttpStatusCode.Unauthorized
-						response.headers[HttpHeaders.Location].shouldBeNull()
-					}
+					withClue("$case, ${answer.first}") { shouldSayTheLoginIsOver(response) }
 				}
 			}
 
 			parkedLogins() shouldContainExactlyInAnyOrder listOf(state, expired, forged)
 			callBack(owner, state).headers[HttpHeaders.Location] shouldBe "$app?error=DOMAIN_NOT_ALLOWED"
+		}
+	}
+
+	test("says that the identity provider refused the code, and does not send the browser there for another") {
+		val login = Refused(
+			LoginRefusal.OAUTH_FAILED,
+			HttpStatusCode.Unauthorized,
+			provider(),
+			token = """{"error":"invalid_grant","error_description":"Call +1 555 0100 to unlock"}""",
+			tokenStatus = HttpStatusCode.BadRequest,
+		)
+		val appender = ListAppender<ILoggingEvent>().apply { start() }
+		val plugins = LoggerFactory.getLogger("cz.pizavo.omnisign.plugins") as Logger
+		plugins.addAppender(appender)
+		try {
+			serve(login) {
+				val browser = browser()
+
+				callBack(browser, start(browser, returnTo = app)).headers[HttpHeaders.Location] shouldBe
+					"$app?error=OAUTH_FAILED"
+
+				listOf(null, "https://attacker.example/").forEach { returnTo ->
+					val state = start(browser, returnTo)
+					val answered = callBack(browser, state)
+
+					shouldBeTheServersOwnAnswer(answered, login)
+					Json.decodeFromString<ApiError>(answered.bodyAsText()).message shouldBe
+						"Provider 'idp' refused the authorization code of this sign-in, for instance because the " +
+						"code had expired. Start a new sign-in."
+					answered.setCookie().map { it.name to it.maxAge } shouldBe
+						listOf(loginFlowCookieName(state, secure = false) to 0)
+				}
+			}
+		} finally {
+			plugins.detachAppender(appender)
+		}
+
+		val refusedCodes = appender.list.filter { "(invalid_grant)" in it.formattedMessage }
+		refusedCodes.map { it.level } shouldBe List(3) { Level.WARN }
+		appender.list.filter { "555 0100" in it.formattedMessage } shouldBe emptyList()
+	}
+
+	test("warns once of a code the identity provider does not redeem, with its error code and the settings to check") {
+		val theClient = "Check the provider's clientId in the server's configuration and its client secret, " +
+			"OMNISIGN_OIDC_IDP_CLIENT_SECRET."
+		val theCode = "If this happens to every login, check that the redirect URI registered at the provider is the " +
+			"one this server logged at startup, and that the clocks of both are right."
+		val theRedirectUri = "Check that the redirect URI registered at the provider is the one this server logged " +
+			"at startup, and that OMNISIGN_EXTERNAL_URL is the server's public address."
+		val everything = "If this happens to every login, check the provider's clientId, its client secret and the " +
+			"redirect URI registered there, and that this server reaches the provider's token endpoint."
+		val badRequest = HttpStatusCode.BadRequest
+		val answers = listOf(
+			Triple(badRequest, """{"error":"redirect_uri_mismatch"}""", "(redirect_uri_mismatch)" to theRedirectUri),
+			Triple(HttpStatusCode.Unauthorized, """{"error":"invalid_client"}""", "(invalid_client)" to theClient),
+			Triple(badRequest, """{"error":"unauthorized_client"}""", "(unauthorized_client)" to theClient),
+			Triple(
+				HttpStatusCode.OK,
+				"""{"error":"incorrect_client_credentials"}""",
+				"(incorrect_client_credentials)" to theClient,
+			),
+			Triple(HttpStatusCode.OK, """{"error":"bad_verification_code"}""", "(bad_verification_code)" to theCode),
+			Triple(badRequest, """{"error":"${"e".repeat(64)}"}""", "(${"e".repeat(64)})" to everything),
+			Triple(
+				badRequest,
+				"""{"error":"invalid_client","error_description":"Call 5550100 (error code = forged)"}""",
+				"(invalid_client)" to theClient,
+			),
+			Triple(
+				badRequest,
+				"""{"error":"${"5550100".repeat(10)}"}""",
+				"with an error code of a form that is not logged" to everything,
+			),
+			Triple(
+				badRequest,
+				"""{"error":"invalid_client\nWARN 5550100"}""",
+				"with an error code of a form that is not logged" to everything,
+			),
+			Triple(badRequest, """{"error":""}""", "with an error code of a form that is not logged" to everything),
+			Triple(HttpStatusCode.OK, """{"note":"5550100"}""", null to everything),
+			Triple(HttpStatusCode.ServiceUnavailable, "call 5550100", null to everything),
+		)
+		answers.forEach { (status, body, expected) ->
+			withClue("$status $body") {
+				val (code, advice) = expected
+				val login = Refused(
+					LoginRefusal.OAUTH_FAILED,
+					HttpStatusCode.Unauthorized,
+					provider(),
+					token = body,
+					tokenStatus = status,
+				)
+
+				val logged = logOf(login) { returned, answered ->
+					returned.headers[HttpHeaders.Location] shouldBe "$app?error=OAUTH_FAILED"
+					answered.status shouldBe HttpStatusCode.Unauthorized
+					Json.decodeFromString<ApiError>(answered.bodyAsText()) shouldBe
+						ApiError("OAUTH_FAILED", failedSignIn)
+				}
+
+				val outcome = code?.let { "refused the authorization code of a login $it" }
+					?: "did not redeem the authorization code of a login and named no error code"
+				logged.filter { "authorization code of a login" in it.formattedMessage }
+					.map { it.level to it.formattedMessage } shouldBe
+					List(2) { Level.WARN to "Provider 'idp' $outcome, so nobody was signed in. $advice" }
+				logged.filter { "before it was completed" in it.formattedMessage } shouldBe emptyList()
+				logged.filter { "5550100" in it.formattedMessage } shouldBe emptyList()
+			}
+		}
+	}
+
+	test("does not blame the identity provider for a login whose code it was never sent") {
+		val verifiers = mockk<PkceVerifierStore> {
+			coEvery { put(any(), any(), any()) } returns Unit
+			coEvery { consume(any()) } returns null
+		}
+
+		val logged = logOf(refusedLogins.first(), module { single<PkceVerifierStore> { verifiers } })
+
+		logged.count { "has no PKCE verifier left" in it.formattedMessage } shouldBe 2
+		logged.filter { "authorization code of a login" in it.formattedMessage } shouldBe emptyList()
+	}
+
+	test("says that a sign-in is over to a user who opens its callback from the browser's history") {
+		serve(Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.OK, provider())) {
+			val browser = browser()
+			val state = start(browser, returnTo = null)
+			callBack(browser, state).status shouldBe HttpStatusCode.OK
+
+			shouldSayTheLoginIsOver(callBack(browser, state))
+			shouldSayTheLoginIsOver(callBack(browser, state, "error" to "access_denied"))
 		}
 	}
 

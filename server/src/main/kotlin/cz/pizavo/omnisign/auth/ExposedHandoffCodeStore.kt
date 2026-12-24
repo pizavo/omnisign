@@ -36,8 +36,12 @@ private val logger = KotlinLogging.logger {}
  * from one issued directly at the callback, including how it ages against
  * [cz.pizavo.omnisign.config.SessionConfig.maxSessionSeconds].
  *
+ * [consume] looks the code up and then deletes it in one transaction, which holds SQLite's write
+ * lock from its start ([connectSessionsDb]), so a code is redeemed once and sign-ins at the same
+ * moment wait for each other.
+ *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL + driver change
- * at the [Database.Companion.connect] call site; this class's code is unchanged.
+ * in [connectSessionsDb]; this class's code is unchanged.
  *
  * @param database Connected Exposed [Database] handle. The store does not own the underlying
  *   connection pool or close it; lifecycle belongs to the caller (Koin).
@@ -62,10 +66,10 @@ class ExposedHandoffCodeStore(
     private object HandoffCodes : Table("handoff_codes") {
         val codeHash = varchar("code_hash", ExposedRefreshTokenStore.TOKEN_HASH_HEX_LENGTH)
         val handoffChallenge = varchar("handoff_challenge", 128)
-        val userId = varchar("user_id", 256)
-        val email = varchar("email", 320).nullable()
-        val displayName = varchar("display_name", 256).nullable()
-        val providerName = varchar("provider_name", 64)
+        val userId = varchar("user_id", MAX_USER_ID_LENGTH)
+        val email = varchar("email", MAX_EMAIL_LENGTH).nullable()
+        val displayName = varchar("display_name", MAX_DISPLAY_NAME_LENGTH).nullable()
+        val providerName = varchar("provider_name", MAX_PROVIDER_NAME_LENGTH)
         val authTimeEpochSeconds = long("auth_time_epoch_seconds")
         val expiresAtEpochSeconds = long("expires_at_epoch_seconds")
         override val primaryKey = PrimaryKey(codeHash)

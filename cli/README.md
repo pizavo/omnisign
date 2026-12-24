@@ -578,7 +578,8 @@ omnisign config set [options]
 | `--clear-proxy-bypass`                         | Remove every host the proxy is bypassed for                                       |
 
 A `--clear-*` or `--remove-*` flag given with an option that sets what it removes stops the command,
-and nothing is saved.
+and nothing is saved. One pair works together: `--clear-algo-expiry-overrides` with
+`--algo-expiry-override` replaces the stored overrides with the new ones.
 
 **Example:**
 
@@ -651,6 +652,11 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 | `--clear-validation-policy`     | Fall back to the global validation policy and policy file   |
 | `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
+
+A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with
+`--timestamp-url`, stops the command with status 1 before anything is stored or saved. One pair works
+together: `--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces the stored overrides
+with the new ones.
 
 `export` options:
 
@@ -936,6 +942,11 @@ Remove the daily `omnisign renew` OS job if it exists.
 omnisign schedule uninstall
 ```
 
+It says that the job was removed only when it was installed and is gone afterwards, and exits with
+status 1 and the reason on stderr when the OS scheduler keeps the job or cannot be reached. While systemd
+or launchd still has the job loaded, its files are left in place, as they are in a `su` or `sudo -u` shell
+that cannot reach the account's systemd while it may still run the job.
+
 #### `schedule status`
 
 Show whether the daily `omnisign renew` OS job is currently registered. On Linux a job whose systemd timer is
@@ -944,6 +955,9 @@ turned off shows as not installed.
 ```shell
 omnisign schedule status
 ```
+
+When the OS scheduler cannot be asked, the command says so on stderr, still summarises the last run,
+and exits with status 1.
 
 #### `schedule job` — Manage renewal jobs
 
@@ -962,7 +976,7 @@ with which settings (TSA profile, buffer window, notification behavior).
 |-------------------------|----------------------------------------------------------------------------------------------------------|
 | `-g, --glob <pattern>`  | **(Required, repeatable)** Glob pattern matching PDF files to watch. A relative one is read from the current directory and stored as an absolute one |
 | `-b, --buffer-days <n>` | Days before timestamp certificate expiry at which re-timestamping is triggered. Default: `90`            |
-| `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written. Default: `3` |
+| `-B, --backups <n>`     | Timestamped pre-renewal `.bak` copies to keep per file, whichever job made them. No copy replaces a file that is already there. With `0` none is kept, though a renewal still copies the file beside it until the renewed one has been written. Default: `3` |
 | `--profile <name>`      | Named configuration profile to use for TSA and revocation settings                                       |
 | `--log-file <path>`     | Path to an append-only log file for this job's renewal output. A relative one is read from the current directory and stored as an absolute path |
 | `--no-notify`           | Disable OS desktop notifications for this job (recommended for headless deployments)                     |

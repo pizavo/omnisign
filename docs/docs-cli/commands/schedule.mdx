@@ -88,6 +88,32 @@ Remove the daily `omnisign renew` OS job if it exists.
 omnisign schedule uninstall
 ```
 
+The command says that the job was removed only when it was installed and is gone afterwards. When there
+was none, it says that the job was not installed, which counts as a success too. It exits with status 1
+and says why on stderr when the job could not be removed: when the OS scheduler keeps it, as when your
+account may not remove it, when the scheduler cannot be started, or when a file of the job cannot be
+deleted:
+
+```
+❌ The daily renewal job could not be removed: the OS scheduler refused, and the job is still installed
+```
+
+On Linux and macOS it also asks systemd or launchd afterwards. While either still has the job loaded, it
+deletes none of the job's files, and the reason names the command that stops the job, so that you can
+run `schedule uninstall` again after it. On macOS removing the job stops a renewal in progress, and the
+command then waits up to 30 seconds for it to end.
+
+A shell you entered with `su` or `sudo -u` often cannot reach the account's systemd service manager,
+which goes on running the job if the account is logged in elsewhere or [lingers](#lingering). The
+command then deletes nothing either, and exits with status 1. Run it in a login session of that
+account, or tell it where the service manager is:
+
+```bash
+XDG_RUNTIME_DIR=/run/user/$(id -u) omnisign schedule uninstall
+```
+
+Where the account is not logged in and does not linger, nothing runs the job, and its files are deleted.
+
 ## `schedule status`
 
 Show whether the daily `omnisign renew` OS job is registered, and summarise the most recent run.
@@ -114,6 +140,13 @@ On Linux a job whose timer is turned off, say with `systemctl --user disable omn
 or whose timer systemd cannot read, shows as not installed, since it never runs. Where systemd cannot
 be asked, as without a user session, the job shows as installed while its timer file is there.
 Running `schedule install` again turns it back on.
+
+When the OS scheduler cannot be asked at all, as when its program cannot be started, the command says so
+on stderr instead of the first line, still summarises the last run, and exits with status 1:
+
+```
+❌ Could not find out whether the daily renewal job is installed: Cannot run program "schtasks"
+```
 
 Renewal runs in a separate process started by the OS scheduler, so this is where you find out what it
 did. Four lines are worth knowing:

@@ -37,10 +37,7 @@ class ExposedRefreshTokenStoreTest : FunSpec({
     fun withDatabase(block: suspend (Database, File) -> Unit) {
         val tempDb = File.createTempFile("exposed-store-test-", ".db").also { it.delete() }
         try {
-            val database = Database.connect(
-                "jdbc:sqlite:${tempDb.absolutePath}",
-                driver = "org.sqlite.JDBC",
-            )
+            val database = connectSessionsDb(tempDb)
             kotlinx.coroutines.runBlocking { block(database, tempDb) }
         } finally {
             tempDb.delete()

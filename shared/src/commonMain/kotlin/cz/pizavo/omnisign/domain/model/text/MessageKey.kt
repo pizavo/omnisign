@@ -76,6 +76,12 @@ enum class MessageKey {
 	/** The named token is not among the discovered tokens (arg: token id). */
 	SIGNING_TOKEN_NOT_FOUND,
 
+	/** A token does not answer, or another operation still uses it (arg: token name). */
+	SIGNING_TOKEN_NOT_ANSWERING,
+
+	/** A certificate store of the operating system does not answer (arg: store name). */
+	SIGNING_STORE_NOT_ANSWERING,
+
 	/** Unlocking a previously locked token failed unexpectedly. */
 	SIGNING_UNLOCK_TOKEN_FAILED,
 

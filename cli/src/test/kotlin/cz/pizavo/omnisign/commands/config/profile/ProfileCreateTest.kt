@@ -45,9 +45,9 @@ import org.koin.dsl.module
  *
  * Also pins the TSA credential handling, where the interesting rule is conditional — the password
  * only reaches the OS keychain when a username exists to key it by, the config file must never
- * carry the password itself, and no profile is saved to refer to a password the keychain did not
- * keep. A timestamp server reached over plain http with a username is saved, and a warning that its
- * password goes in clear text follows on stderr.
+ * carry the password itself, no profile is saved to refer to a password the keychain did not keep,
+ * and a profile that is refused leaves none in it. A timestamp server reached over plain http with a
+ * username is saved, and a warning that its password goes in clear text follows on stderr.
  *
  * Every refusal and failure exits with status 1, so a script that creates a profile and then signs
  * with it stops instead of signing without the settings it asked for.
@@ -77,6 +77,7 @@ class ProfileCreateTest : FunSpec({
 	beforeTest {
 		clearMocks(configRepository, manageProfile, credentialStore, passwordCallback)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+		coEvery { manageProfile.checkUpsert(any()) } returns Unit.right()
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
 	}
@@ -197,6 +198,38 @@ class ProfileCreateTest : FunSpec({
 		result.statusCode shouldBe 1
 		result.stderr shouldContain "nothing was saved"
 		result.stderr shouldContain "Error code 1312"
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+	}
+
+	test("stores no TSA password, and asks for none, for a profile that cannot be saved") {
+		val checked = slot<ProfileConfig>()
+		coEvery { manageProfile.checkUpsert(capture(checked)) } returns
+			ConfigurationError.profileDisablesOwnTimestampHash("qualified", "SHA384").left()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		val result = Omnisign().test(
+			listOf(
+				"config", "profile", "create", "qualified",
+				"--timestamp-url", "https://tsa.example.com",
+				"--timestamp-username", "tsa-user",
+				"--timestamp-password", "-",
+				"--timestamp-hash-algorithm", "SHA384",
+				"--disable-hash-algorithm", "SHA384",
+			)
+		)
+
+		result.statusCode shouldBe 1
+		result.stderr.trim() shouldBe "❌ Failed to save profile: " +
+			ConfigurationError.profileDisablesOwnTimestampHash("qualified", "SHA384").message
+		checked.captured shouldBe ProfileConfig(
+			name = "qualified",
+			timestampServer = TimestampServerConfig(
+				url = "https://tsa.example.com", username = "tsa-user", hashAlgorithm = HashAlgorithm.SHA384
+			),
+			disabledHashAlgorithms = setOf(HashAlgorithm.SHA384),
+		)
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 

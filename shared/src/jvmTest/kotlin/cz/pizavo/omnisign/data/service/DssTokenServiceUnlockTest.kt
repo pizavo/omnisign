@@ -255,6 +255,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 			lateinit var unlocking: Job
 			var outcome: OperationResult<List<CertificateEntry>>? = null
 			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.readyForLogin(any()) } returns true
 			coEvery { cache.get(card.id) } coAnswers {
 				unlocking.cancel()
 				null
@@ -297,6 +298,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 				}
 			}
 			val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+			coEvery { cache.readyForLogin(any()) } returns true
 			coEvery { cache.get(card.id) } returns null
 			val callbacks = mutableListOf<PrefilledPasswordCallback>()
 			val service = service(mockk(relaxed = true), cache, callbacks, passwordCallback)
@@ -321,6 +323,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 			}
 		}
 		val cache = mockk<Pkcs11SessionCache>(relaxed = true)
+		coEvery { cache.readyForLogin(any()) } returns true
 		coEvery { cache.get(card.id) } returns null
 		val service = service(token, cache, mutableListOf())
 
@@ -347,6 +350,7 @@ class DssTokenServiceUnlockTest : FunSpec({
 			if (lookups.incrementAndGet() == 3) secondLookedUp.complete(Unit)
 			null
 		}
+		coEvery { cache.readyForLogin(any()) } returns true
 		coEvery { cache.generation(card.id) } returns 0L
 		coEvery { cache.put(any(), any(), any()) } just Runs
 		coEvery { cache.invalidate(any()) } just Runs

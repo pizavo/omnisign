@@ -23,8 +23,8 @@ import cz.pizavo.omnisign.platform.PasswordCallback
  * Only the options given change the stored proxy, as with the other settings of `config set`. The
  * password is stored in the OS keychain under [HttpProxyConfig.CREDENTIAL_SERVICE], keyed by the
  * username, host and port ([HttpProxyConfig.credentialKeyFor]), and never in the configuration
- * file. A command checks the options with [check] before it stores anything, and then builds the
- * proxy to save with [updated], which stores the password.
+ * file. A command checks the options with [check] before it stores anything, reads the password with
+ * [newPassword], and then builds the proxy to save with [updated], which stores the password.
  */
 class ProxyOptions : OptionGroup(
 	name = "Proxy",
@@ -146,31 +146,42 @@ class ProxyOptions : OptionGroup(
 	}
 
 	/**
-	 * The proxy to save: `null` for [clear], [existing] when no option of the group was given, and
-	 * otherwise [existing] with the options given applied. A password given is read, prompting
-	 * through [passwordCallback] for `-`, and stored in [credentialStore] first; the command stops
-	 * with status 1, having saved nothing, when the store does not keep it. Without a new password,
-	 * the stored one is kept while the proxy stays at the same host and port with the same username
-	 * ([HttpProxyConfig.credentialKeyKeptFor]).
+	 * The new password of the proxy: the one given, or the one typed at a prompt of [passwordCallback]
+	 * for `-`, and `null` when none was given or typed.
 	 *
-	 * [check] must have passed first.
+	 * A command calls it once [check] has passed, and before it stores any password, so that a prompt
+	 * that the user interrupts leaves none in the store.
+	 */
+	fun newPassword(passwordCallback: PasswordCallback): Sensitive<String>? =
+		resolvePasswordOption(password, passwordCallback, PASSWORD_PROMPT, PASSWORD_TITLE)
+
+	/**
+	 * The proxy to save: `null` for [clear], [existing] when no option of the group was given, and
+	 * otherwise [existing] with the options given applied. The password [newPassword] is stored in
+	 * [credentialStore] first; [command] stops with status 1, having saved no setting, when the store
+	 * does not keep it. Without a new password, the stored one is kept while the proxy stays at the same
+	 * host and port with the same username ([HttpProxyConfig.credentialKeyKeptFor]).
+	 *
+	 * [check] must have passed first. [alreadyStored] names the password that the command has stored
+	 * before this one, or is `null` for none, so that a command that stops here says what it left in the
+	 * store.
 	 */
 	fun updated(
 		command: CliktCommand,
 		existing: HttpProxyConfig?,
+		newPassword: Sensitive<String>?,
 		credentialStore: CredentialStore,
-		passwordCallback: PasswordCallback,
+		alreadyStored: String?,
 	): HttpProxyConfig? {
 		if (clear) return null
 		if (!given) return existing
 		val effectiveHost = host?.trim() ?: existing?.host.orEmpty()
 		val effectivePort = port ?: existing?.port ?: HttpProxyConfig.MIN_PORT
 		val effectiveUsername = effectiveUsername(existing)
-		val resolvedPassword = resolvePasswordOption(password, passwordCallback, PASSWORD_PROMPT, PASSWORD_TITLE)
 		val credentialKey = when {
 			effectiveUsername == null -> null
-			resolvedPassword != null -> storePassword(
-				command, credentialStore, effectiveHost, effectivePort, effectiveUsername, resolvedPassword
+			newPassword != null -> storePassword(
+				command, credentialStore, effectiveHost, effectivePort, effectiveUsername, newPassword, alreadyStored
 			)
 			else -> existing?.credentialKeyKeptFor(effectiveHost, effectivePort, effectiveUsername)
 		}
@@ -214,7 +225,8 @@ class ProxyOptions : OptionGroup(
 	/**
 	 * Store [password] for [user] at the proxy at [proxyHost] and [proxyPort] in [credentialStore], and
 	 * return the key it is stored under. When the store does not keep it, [command] stops with status 1,
-	 * having saved nothing, so that the configuration never names a password that is not there.
+	 * having saved no setting, so that the configuration never names a password that is not there, and
+	 * says that [alreadyStored] was stored before, unless that is `null`.
 	 */
 	private fun storePassword(
 		command: CliktCommand,
@@ -223,10 +235,12 @@ class ProxyOptions : OptionGroup(
 		proxyPort: Int,
 		user: String,
 		password: Sensitive<String>,
+		alreadyStored: String?,
 	): String {
 		val key = HttpProxyConfig.credentialKeyFor(proxyHost, proxyPort, user)
 		credentialStore.setPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key, password).getOrElse { error ->
-			command.echo("❌ ${error.message}, so nothing was saved.", err = true)
+			val outcome = alreadyStored?.let { "no setting was saved. Only $it was stored in the keyring" }
+			command.echo("❌ ${error.message}, so ${outcome ?: "nothing was saved"}.", err = true)
 			error.details?.let { command.echo("Details: $it", err = true) }
 			error.cause?.message?.takeIf { it != error.details }?.let { command.echo("Cause: $it", err = true) }
 			command.echo("If the keyring is locked, unlock it and run the command again.", err = true)

@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.api.routes
 
 import cz.pizavo.omnisign.api.DocumentOperationLimiter
+import cz.pizavo.omnisign.api.clientKey
 import cz.pizavo.omnisign.api.deleteFileParts
 import cz.pizavo.omnisign.api.exception.OperationException
 import cz.pizavo.omnisign.api.extractTextField
@@ -61,7 +62,7 @@ import org.koin.ktor.ext.inject
  * future expansion of the override pipeline cannot accidentally widen the API surface.
  *
  * The file is read and validated through the [DocumentOperationLimiter], off the engine's call
- * threads.
+ * threads, when it is the turn of the client that sent it ([clientKey]).
  *
  * On success the response is a JSON validation report, whose raw reports show the addresses of the
  * configured trusted lists without credentials ([withShownTrustedListSources]).
@@ -121,7 +122,7 @@ fun Route.validationRoutes() {
 				)
 
 			val language = call.preferredLanguageTag()
-			val outcome = operationLimiter.execute {
+			val outcome = operationLimiter.execute(call.clientKey()) {
 				validateUseCase(
 					ValidationParameters(
 						inputBytes = filePart.file.readBytes(),

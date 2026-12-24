@@ -55,11 +55,21 @@ class ManageProfileUseCase(
      * @param profile The profile to add or replace.
      * @return Unit on success or an error.
      */
-    suspend fun upsert(profile: ProfileConfig): OperationResult<Unit> {
-        profile.disabledOverrideError()?.let { return it.left() }
-        val current = configRepository.loadConfig().getOrElse { return it.left() }
-        return save(profile, current)
-    }
+    suspend fun upsert(profile: ProfileConfig): OperationResult<Unit> =
+        configFor(profile).flatMap { save(profile, it) }
+
+    /**
+     * Whether [upsert] refuses [profile] for its algorithms or its name, or because the stored configuration
+     * cannot be read, found out without dropping or saving anything.
+     *
+     * A caller that stores something for the profile before the profile is saved, such as a password in the
+     * credential store, asks this first, so that a profile that is refused leaves nothing behind.
+     *
+     * @param profile The profile to add or replace.
+     * @return Unit when nothing known now stands in the way, or the error [upsert] would return.
+     */
+    suspend fun checkUpsert(profile: ProfileConfig): OperationResult<Unit> =
+        configFor(profile).map { }
 
     /**
      * Create a profile, refusing a name a stored profile already has.
@@ -73,8 +83,7 @@ class ManageProfileUseCase(
      * @return Unit on success, or an error, such as the one naming a stored profile that has the name.
      */
     suspend fun create(profile: ProfileConfig): OperationResult<Unit> {
-        profile.disabledOverrideError()?.let { return it.left() }
-        val current = configRepository.loadConfig().getOrElse { return it.left() }
+        val current = configFor(profile).getOrElse { return it.left() }
         if (profile.name in current.profiles.ownedProfileScopeNames()) {
             return ConfigurationError.profileExists(profile.name).left()
         }
@@ -82,23 +91,37 @@ class ManageProfileUseCase(
     }
 
     /**
+     * The stored configuration that [profile] is to be saved into, or the error that refuses the profile
+     * before anything is dropped or saved: one of its own algorithms is disabled ([disabledOverrideError]),
+     * the configuration cannot be read ([ConfigRepository.loadConfig]), or its name is reserved.
+     *
+     * Reserved is the word standing for no profile, `none` in any case ([isProfileClearingWord]), for a
+     * profile of a new name, since `config profile use` could never activate it. A stored profile that
+     * already has such a name can still be replaced, so one saved before the name was refused keeps working.
+     *
+     * @param profile The profile to save.
+     */
+    private suspend fun configFor(profile: ProfileConfig): OperationResult<AppConfig> {
+        profile.disabledOverrideError()?.let { return it.left() }
+        val current = configRepository.loadConfig().getOrElse { return it.left() }
+        if (isProfileClearingWord(profile.name) && profile.name !in current.profiles.ownedProfileScopeNames()) {
+            return ConfigurationError.profileNameReserved(profile.name).left()
+        }
+        return current.right()
+    }
+
+    /**
      * Save [profile] into [current] under the profile's name. When no stored profile owns that name, every
      * trust scope no profile owns is dropped first, as [upsert] describes, and when that fails, nothing is
      * saved.
      *
-     * A profile of a new name that is the word standing for no profile, `none` in any case
-     * ([isProfileClearingWord]), is refused with [ConfigurationError.profileNameReserved] before anything is
-     * dropped or saved, since `config profile use` could never activate it. A stored profile that already has
-     * such a name can still be replaced, so one saved before the name was refused keeps working.
-     *
      * @param profile The profile to save.
-     * @param current The stored configuration, as [ConfigRepository.loadConfig] has just read it.
+     * @param current The stored configuration, as [configFor] has just read it for the profile.
      * @return Unit on success or an error.
      */
     private suspend fun save(profile: ProfileConfig, current: AppConfig): OperationResult<Unit> {
         val owned = current.profiles.ownedProfileScopeNames()
         if (profile.name !in owned) {
-            if (isProfileClearingWord(profile.name)) return ConfigurationError.profileNameReserved(profile.name).left()
             trustStore.clearOrphanedProfileScopes(owned).getOrElse { return it.left() }
         }
         val updated = current.copy(profiles = current.profiles + (profile.name to profile))

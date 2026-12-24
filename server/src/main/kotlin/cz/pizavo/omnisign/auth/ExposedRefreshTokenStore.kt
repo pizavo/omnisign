@@ -80,7 +80,7 @@ private val logger = KotlinLogging.logger {}
  * for hashing a high-entropy credential.
  *
  * Backend swap: replacing SQLite with Postgres/MySQL/MSSQL is purely a JDBC URL + driver
- * change at the [Database.Companion.connect] call site; this class's code is unchanged.
+ * change in [connectSessionsDb]; this class's code is unchanged.
  *
  * @param database Connected Exposed [Database] handle. The store does not own the
  *   underlying connection pool or close it; lifecycle belongs to the caller (Koin).
@@ -114,10 +114,10 @@ class ExposedRefreshTokenStore(
      */
     private object RefreshTokenHashes : Table("refresh_token_hashes") {
         val tokenHash = varchar("token_hash", TOKEN_HASH_HEX_LENGTH)
-        val userId = varchar("user_id", 256)
-        val email = varchar("email", 320).nullable()
-        val displayName = varchar("display_name", 256).nullable()
-        val providerName = varchar("provider_name", 64)
+        val userId = varchar("user_id", MAX_USER_ID_LENGTH)
+        val email = varchar("email", MAX_EMAIL_LENGTH).nullable()
+        val displayName = varchar("display_name", MAX_DISPLAY_NAME_LENGTH).nullable()
+        val providerName = varchar("provider_name", MAX_PROVIDER_NAME_LENGTH)
         val authTimeEpochSeconds = long("auth_time_epoch_seconds")
         val expiresAtEpochSeconds = long("expires_at_epoch_seconds")
         val loginId = varchar("login_id", TOKEN_HASH_HEX_LENGTH).default("")
@@ -224,9 +224,9 @@ class ExposedRefreshTokenStore(
         }
 
     /**
-     * Marks the token used before it looks up the login, so that SQLite takes its write lock first:
-     * a transaction that has read already can be refused that lock without a wait
-     * (`SQLITE_BUSY`) while another request refreshes.
+     * Marks the token used before it looks up the login. SQLite needs no such order, since the whole
+     * transaction holds the write lock ([connectSessionsDb]), but a backend that locks single rows makes
+     * this one wait there for a refresh of the same token, and so finds the successor that refresh stored.
      */
     override suspend fun deleteLogin(token: String): Boolean =
         withContext(Dispatchers.IO) {

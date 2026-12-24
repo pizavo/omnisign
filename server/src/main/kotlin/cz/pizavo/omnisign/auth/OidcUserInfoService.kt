@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.auth
 
+import cz.pizavo.omnisign.config.OidcProviderConfig
+import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -35,51 +37,61 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
     /**
      * Fetch the raw claims [JsonObject] from [userInfoUrl] using the supplied [accessToken].
      *
+     * Only a success is an answer about the user. The body of an error is often a JSON object as well,
+     * but one that describes the error, so its members are never read as claims.
+     *
      * @param userInfoUrl The IdP's UserInfo endpoint URL.
      * @param accessToken OAuth2 / OIDC access token.
      * @return Raw claims as a [JsonObject].
+     * @throws IllegalStateException when the endpoint answers with any status but a success. The
+     *   message names the status and leaves the body out.
      */
     suspend fun fetchRawClaims(userInfoUrl: String, accessToken: String): JsonObject {
         logger.debug { "Fetching user info from $userInfoUrl" }
-        return httpClient.get(userInfoUrl) {
+        val response = httpClient.get(userInfoUrl) {
             bearerAuth(accessToken)
             accept(ContentType.Application.Json)
-        }.body()
+        }
+        check(response.status.isSuccess()) { "The user-info endpoint answered with HTTP ${response.status.value}" }
+        return response.body()
     }
 
     /**
      * Map a raw claims [JsonObject] to an [AuthenticatedPrincipal] for the given provider.
      *
-     * Subject resolution order: `sub` → `id` (GitHub numeric ID) → `login` (GitHub username).
+     * Subject: `sub`, which OpenID Connect requires of every provider. GitHub does not speak it,
+     *   and its user API sends no `sub`, so for [SsoProviderPreset.GITHUB] alone `id` (the numeric
+     *   account ID) and then `login` (the username) stand in for it. From any other provider an
+     *   `id` may name anything, such as the request it answers, and is never taken for the user.
      *   A subject is mandatory — it is the load-bearing identity for every downstream
      *   consumer (JWT subject, refresh-token lookup, the cross-check against the id_token's
-     *   `sub`). When all three candidates are missing the principal cannot be constructed.
+     *   `sub`). An empty one identifies nobody and counts as missing, and without one the
+     *   principal cannot be constructed.
      * Email: `email` claim only; `null` when the IdP does not supply one. Nothing else stands
      *   in for it: a GitHub `login` such as `"octocat"` is no address, and passed off as one
      *   it would reach the JWT, the refresh-token store, and the logs. Downstream consumers
      *   decide explicitly what a missing address means (see [AuthenticatedPrincipal.email]
      *   and [isEmailDomainAllowed]).
-     * Display name resolution order: `name` → `preferred_username` → `login`.
+     * Display name resolution order: `name` → `preferred_username` → `login`. One of more than
+     *   [MAX_DISPLAY_NAME_LENGTH] characters is shortened (see [shortenedDisplayName]).
      *
-     * @param claims Raw claims from the IdP's UserInfo endpoint.
-     * @param providerName SSO provider name that produced the claims.
+     * @param claims Raw claims from the IdP's UserInfo endpoint, or of its verified id_token.
+     * @param provider The provider that produced the claims.
      * @return Populated [AuthenticatedPrincipal]; [AuthenticatedPrincipal.email] may be
      *   `null` when the IdP does not supply an `email` claim.
      * @throws IllegalStateException if no usable subject claim is found.
      */
-    fun toPrincipal(claims: JsonObject, providerName: String): AuthenticatedPrincipal {
-        val userId = claims.string("sub")
-            ?: claims.string("id")
-            ?: claims.string("login")
-            ?: error("No subject claim found in user-info response from provider '$providerName'")
+    fun toPrincipal(claims: JsonObject, provider: OidcProviderConfig): AuthenticatedPrincipal {
+        val subjectClaims = if (provider.preset == SsoProviderPreset.GITHUB) GITHUB_SUBJECT_CLAIMS else SUBJECT_CLAIMS
+        val userId = subjectClaims.firstNotNullOfOrNull { name -> claims.string(name)?.takeIf { it.isNotBlank() } }
+            ?: error("No subject claim found in user-info response from provider '${provider.name}'")
+        val displayName = claims.string("name") ?: claims.string("preferred_username") ?: claims.string("login")
 
         return AuthenticatedPrincipal(
             userId = userId,
             email = claims.string("email"),
-            displayName = claims.string("name")
-                ?: claims.string("preferred_username")
-                ?: claims.string("login"),
-            providerName = providerName,
+            displayName = displayName?.shortenedDisplayName(),
+            providerName = provider.name,
             authTime = Clock.System.now(),
         )
     }
@@ -154,6 +166,12 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
     companion object {
         /** GitHub's list of the authenticated account's addresses, each with a `verified` and a `primary` flag. */
         const val GITHUB_USER_EMAILS_API_URL = "https://api.github.com/user/emails"
+
+        /** The claim that identifies the user at a provider that speaks OpenID Connect. */
+        private val SUBJECT_CLAIMS = listOf("sub")
+
+        /** The claims that identify the user at GitHub, in the order they are looked for. */
+        private val GITHUB_SUBJECT_CLAIMS = listOf("sub", "id", "login")
     }
 }
 

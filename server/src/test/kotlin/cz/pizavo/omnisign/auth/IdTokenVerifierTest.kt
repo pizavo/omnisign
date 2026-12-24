@@ -193,6 +193,16 @@ class IdTokenVerifierTest : FunSpec({
         verified.issuer shouldBe discoveryDoc.issuer
     }
 
+    test("verify refuses a token whose sub is empty, which identifies nobody") {
+        listOf("", " ").forEach { empty ->
+            withClue("'$empty'") {
+                shouldThrow<IdTokenVerificationException.ClaimInvalid> {
+                    verifier.verify(provider, signValid(subject = empty))
+                }.claim shouldBe "sub"
+            }
+        }
+    }
+
     test("verify returns every claim of the token as signed, for a provider without UserInfo") {
         val token = signValid(
             flags = mapOf("email_verified" to "true", "is_private_email" to true, "name" to "Žofie Nováková"),
@@ -215,6 +225,22 @@ class IdTokenVerifierTest : FunSpec({
     test("verify rejects a malformed token with Malformed") {
         shouldThrow<IdTokenVerificationException.Malformed> {
             verifier.verify(provider, "this-is-not-a-jwt")
+        }
+    }
+
+    test("verify rejects a token whose header or payload is no JSON object with Malformed") {
+        val (header, payload, signature) = signValid().split('.')
+
+        listOf("null", "[]", "1", "\"text\"", "").forEach { json ->
+            val part = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode(json.encodeToByteArray())
+            withClue(json) {
+                shouldThrow<IdTokenVerificationException.Malformed> {
+                    verifier.verify(provider, "$part.$payload.$signature")
+                }
+                shouldThrow<IdTokenVerificationException.Malformed> {
+                    verifier.verify(provider, "$header.$part.$signature")
+                }
+            }
         }
     }
 

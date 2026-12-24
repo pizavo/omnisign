@@ -142,6 +142,14 @@ sealed interface SigningError : OperationError, LocalizableError {
 		fun tokenNotFound(tokenId: String): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_TOKEN_NOT_FOUND, tokenId))
 
+		/** The token named [tokenName] does not answer, or another operation still uses it. */
+		fun tokenNotAnswering(tokenName: String): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_TOKEN_NOT_ANSWERING, tokenName))
+
+		/** The certificate store of the operating system named [storeName] does not answer. */
+		fun storeNotAnswering(storeName: String): TokenAccessError =
+			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_STORE_NOT_ANSWERING, storeName))
+
 		/** Unlocking a previously locked token failed unexpectedly. */
 		fun unlockTokenFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =
 			TokenAccessError(LocalizableText.of(MessageKey.SIGNING_UNLOCK_TOKEN_FAILED), details, cause)

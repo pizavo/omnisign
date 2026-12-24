@@ -10,6 +10,7 @@ import cz.pizavo.omnisign.data.service.*
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.port.*
 import cz.pizavo.omnisign.domain.repository.*
+import cz.pizavo.omnisign.domain.service.CertificateEntry
 import cz.pizavo.omnisign.domain.service.CredentialStore
 import cz.pizavo.omnisign.domain.service.TokenService
 import cz.pizavo.omnisign.domain.usecase.ConfigArchiveUseCase
@@ -44,6 +45,7 @@ val jvmRepositoryModule = module {
 	single { Pkcs11ProbeTimeout() }
 	single { Pkcs11TokenLocks() }
 	single { Pkcs11SessionCache(tokenLocks = get()) } onClose { it?.close() }
+	single { TokenListingLimit<List<CertificateEntry>?>() }
 	single<Pkcs11Prober> { Pkcs11SubprocessProber(probeTimeout = get(), crashBlacklist = get()) }
 	single { Pkcs11ProbeCache(crashBlacklist = get(), prober = get()) }
 	single { Pkcs11PcscCalaisResolver(pcscRecovery = get()) }

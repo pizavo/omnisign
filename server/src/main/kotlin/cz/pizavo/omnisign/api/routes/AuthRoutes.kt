@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import cz.pizavo.omnisign.plugins.NoStore
+import cz.pizavo.omnisign.plugins.failedLoginReturn
 import cz.pizavo.omnisign.plugins.loginReturnFilter
 import cz.pizavo.omnisign.plugins.refuseReturnTo
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -52,10 +53,12 @@ private val logger = KotlinLogging.logger {}
  *   [loginReturnFilter]).
  *
  * - `GET /auth/callback/{provider}` — OAuth2 authorization-code callback for OIDC providers.
- *   Ktor answers `401` before this handler runs, without exchanging the code, when the `state`
- *   is not one this server issued within the login flow's lifetime or the browser lacks the
- *   cookie the redirect set for it, so a login completes only in the browser that started it
- *   (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The handler resolves the user
+ *   The answer is `401 OAUTH_FAILED` before this handler runs, without exchanging the code, when
+ *   the `state` is not one this server issued within the login flow's lifetime or the browser
+ *   lacks the cookie the redirect set for it, so a login completes only in the browser that
+ *   started it. A code the identity provider refuses ends the login too, rather than sending the
+ *   browser there for another (see [cz.pizavo.omnisign.plugins.configureAuthentication]). The
+ *   handler resolves the user
  *   identity, preferring the address the verified id_token names (see [withIdToken]), or for
  *   GitHub under a concrete list one from the account's email list (see [chooseLoginEmail]),
  *   and checks it against the provider's policy: `403 DOMAIN_NOT_ALLOWED`
@@ -81,8 +84,14 @@ private val logger = KotlinLogging.logger {}
  *   holds, the browser goes back there with the refusal's code in the query parameter
  *   [LoginRefusal.PARAMETER], and no hand-off code; otherwise the answer is an [ApiError] with
  *   the statuses named above, `401` for every other refusal. The parked login is used up either
- *   way. A callback whose `state` or login cookie Ktor refuses is never sent back, because
+ *   way. A callback whose `state` or login cookie is refused is never sent back, because
  *   nobody knows whose login it is.
+ *
+ *   The sessions database holds a user's ID, address and name only up to a length. A longer name is
+ *   shortened (see [shortenedDisplayName]), but a longer ID or address refuses the login with
+ *   `401 USERINFO_FAILED` (see [tooLongToStore]). An exception nobody foresaw sends the browser of a
+ *   login that is to return to an app back as a refusal does, with [LoginRefusal.OAUTH_FAILED] (see
+ *   [failedLoginReturn]), and is a `500 INTERNAL_ERROR` for everybody else.
  *
  *   The OIDC callback sits inside an `authenticate("oidc-{provider}") { }` block of the same
  *   provider as its `/auth/redirect/{provider}` counterpart. That is load-bearing rather than
@@ -104,8 +113,10 @@ private val logger = KotlinLogging.logger {}
  * - `POST /auth/refresh` — atomically exchanges the refresh token for its successor (single-use
  *   rotation) and mints a fresh access token, preserving the original `auth_time`. The
  *   token is taken from a [RefreshTokenRequest] body when present, otherwise from the
- *   [REFRESH_TOKEN_COOKIE] cookie: an API client has only the body, and a browser app that
+ *   refresh cookie (see [refreshCookieName]): an API client has only the body, and a browser app that
  *   has just been reloaded has only the cookie, since its in-memory copy died with the page.
+ *   The refresh cookie of server 2.1.0 or older does not count over a secure connection, and is
+ *   cleared where it arrives (see [clearOutdatedRefreshCookie]).
  *   A used token that comes back ends its whole login, with the exceptions
  *   [RefreshTokenStore.rotate] describes; the answer is the same either way. It leaves the cookie
  *   alone: another tab may have refreshed in the same moment, and the browser would then drop the
@@ -135,8 +146,8 @@ private val logger = KotlinLogging.logger {}
  *
  * @param config Root authentication configuration, or `null` when the server configuration has
  *   none.
- * @param secureCookies Whether the refresh cookie is marked `Secure`; `true` whenever the
- *   deployment terminates TLS itself or sits behind a proxy that does.
+ * @param secureCookies Whether the refresh cookie is marked `Secure`, and its name then starts with
+ *   `__Host-`; `true` whenever the deployment terminates TLS itself or sits behind a proxy that does.
  */
 fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
     val jwtService by inject<JwtSessionService>()
@@ -183,6 +194,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
 
             route("/callback/${provider.name}") {
                 install(loginReturnFilter(config.allowedRedirectUris))
+                install(failedLoginReturn(provider.name, config.allowedRedirectUris) { loginRequestStore })
                 authenticate(oidcAuthName) {
                     get {
                         val loginRequest = call.takeLoginRequest(loginRequestStore)
@@ -268,6 +280,19 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                         }
 
                         val identity = result.withIdToken(verifiedIdToken)
+
+                        val tooLong = identity.principal.tooLongToStore()
+                        if (tooLong != null) {
+                            call.refuseLogin(
+                                loginRequest,
+                                config,
+                                HttpStatusCode.Unauthorized,
+                                LoginRefusal.USERINFO_FAILED,
+                                "Provider '${provider.name}' gave the user $tooLong, " +
+                                    "which this server does not store.",
+                            )
+                            return@get
+                        }
 
                         if (!isEmailDomainAllowed(identity.principal.email, provider.allowedEmailDomains)) {
                             call.refuseLogin(
@@ -367,9 +392,10 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                 return@post
             }
 
+            call.clearOutdatedRefreshCookie(secureCookies)
             val bodyToken = runCatching { call.receive<RefreshTokenRequest>() }.getOrNull()
                 ?.refreshToken?.takeIf { it.isNotBlank() }
-            val cookieToken = call.refreshCookie()
+            val cookieToken = call.refreshCookie(secureCookies)
             val presentedToken = bodyToken ?: cookieToken
             if (presentedToken == null) {
                 call.respond(
@@ -377,7 +403,7 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                     ApiError(
                         error = "MISSING_REFRESH_TOKEN",
                         message = "Send the refresh token as a JSON body with a non-empty `refreshToken` " +
-                            "field, or as the `$REFRESH_TOKEN_COOKIE` cookie.",
+                            "field, or as the `${refreshCookieName(secureCookies)}` cookie.",
                     ),
                 )
                 return@post
@@ -472,14 +498,13 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
  * Accepts a [RefreshTokenRequest] body, deletes every refresh token of that token's login from the
  * store, and clears the refresh cookie. The token may be one that has been used, such as the copy a
  * browser tab holds after another tab has refreshed. Idempotent — always returns `204 No Content`.
- * Takes the token from the body, not the cookie: the cookie is scoped to `/auth/refresh`, so the
- * browser does not send it here. A client still holding its refresh token — an API client, or a
- * browser tab that has not been reloaded since its last issue/refresh — revokes server-side and
- * clears its cookie in one call. A browser reloaded since its last refresh has lost the in-memory
- * token and can only clear its own cookie; that login's refresh tokens then linger until they
- * expire. Closing that gap is a client concern (refresh first, then log out with the fresh token),
- * not a server one — widening the cookie's path to reach `/auth/logout` would hand the credential
- * to more endpoints than need it, which is the opposite of what the scope is for.
+ * Takes the token from the body, not the cookie: a browser sends the cookie here too, but
+ * `/auth/refresh` is the one route that reads it (see [setRefreshCookie]). A client still holding its
+ * refresh token — an API client, or a browser tab that has not been reloaded since its last
+ * issue/refresh — revokes server-side and clears its cookie in one call. A browser reloaded since its
+ * last refresh has lost the in-memory token and can only clear its own cookie; that login's refresh
+ * tokens then linger until they expire. Closing that gap is a client concern (refresh first, then log
+ * out with the fresh token), not a server one.
  *
  * No JWT is required, so that a client whose access token has expired can still end its session.
  * The `auth` zone's small quota is spent by sign-ins and refreshes, and is shared by everyone
@@ -537,7 +562,8 @@ private suspend fun RoutingCall.refuseLogin(
  * Fetch OIDC user claims and map them to an [OidcAuthResult].
  *
  * Uses the [OidcDiscoveryService] to find the UserInfo endpoint, then calls
- * [OidcUserInfoService.fetchRawClaims] with the access token from [oauthToken].
+ * [OidcUserInfoService.fetchRawClaims] with the access token from [oauthToken]. Any status
+ * but a success is a failure, whatever the body says.
  * Falls back to the GitHub user API for providers with [SsoProviderPreset.GITHUB].
  * The raw [JsonObject][kotlinx.serialization.json.JsonObject] claims are
  * preserved in [OidcAuthResult] so that post-login filters such as
@@ -574,7 +600,7 @@ private suspend fun resolvePrincipalFromOidc(
             val doc = discoveryService.discover(provider)
             doc.userInfoEndpoint ?: return verifiedIdToken?.let { token ->
                 OidcAuthResult(
-                    principal = userInfoService.toPrincipal(token.claims, provider.name),
+                    principal = userInfoService.toPrincipal(token.claims, provider),
                     claims = token.claims,
                     emailVerified = token.emailVerified,
                 )
@@ -587,7 +613,7 @@ private suspend fun resolvePrincipalFromOidc(
         }
 
         val rawClaims = userInfoService.fetchRawClaims(userInfoUrl, oauthToken.accessToken)
-        val principal = userInfoService.toPrincipal(rawClaims, provider.name)
+        val principal = userInfoService.toPrincipal(rawClaims, provider)
         when {
             provider.preset != SsoProviderPreset.GITHUB ->
                 OidcAuthResult(principal, rawClaims, userInfoService.emailVerified(rawClaims))
@@ -682,7 +708,8 @@ private fun unverifiedEmailHint(provider: OidcProviderConfig, emailVerified: Boo
  * @param refreshCookie Whether to set the refresh cookie as well: `true` for `/auth/exchange`
  *   and `/auth/refresh`, which the app calls with script, and `false` for the callback's JSON
  *   answer.
- * @param secureCookies Whether the refresh cookie carries `Secure` — see [setRefreshCookie].
+ * @param secureCookies Whether the refresh cookie carries `Secure` and the `__Host-` prefix — see
+ *   [setRefreshCookie].
  * @param successor The refresh token to hand out, when `/auth/refresh` has rotated one, or `null`
  *   to start a new login with a new one.
  */

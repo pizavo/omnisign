@@ -45,9 +45,10 @@ The screen says why, as far as the server names a reason the app knows:
 sign-in, for instance because the code it returned with had expired, or that the server gave a reason
 this version of the app does not know.
 
-If the browser ends on a page of the server instead, such as an HTTP 401 error, the sign-in did not
-return to the browser it started in, took longer than five minutes, or the browser blocks the server's
-cookies. The operator should then check the settings in
+If the browser ends on a page of the server instead, whose text says that the sign-in is over or was
+started in another browser, the sign-in did not return to the browser it started in, took longer than
+five minutes, was opened again from the browser's history, or the browser blocks the server's cookies.
+Open the app and sign in again. If that ends on the same page, the operator should check the settings in
 [Deployment → How sign-in works](deployment.mdx#how-sign-in-works).
 
 ## The Sign or Timestamp button is missing

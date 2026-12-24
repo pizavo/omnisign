@@ -76,7 +76,7 @@ class RefreshTokenSessionTest : FunSpec({
 		block: suspend ApplicationTestBuilder.(Database) -> Unit,
 	) {
 		val dbFile = File.createTempFile("refresh-session-test-", ".db").also { it.delete() }
-		val database = Database.connect("jdbc:sqlite:${dbFile.absolutePath}", driver = "org.sqlite.JDBC")
+		val database = connectSessionsDb(dbFile)
 		System.setProperty(SESSIONS_DB_FILE_PROPERTY, dbFile.absolutePath)
 		try {
 			prepare(database)

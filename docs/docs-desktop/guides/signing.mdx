@@ -86,13 +86,18 @@ closes the session too, which logs the token out; a token that does not answer w
 as one that was unplugged, does not hold the app up as it quits.
 
 Whatever uses a token takes turns with it: a signature, an unlock or a listing that logs in to the
-token waits until the one before it has finished with it.
+token waits until the one before it has finished with it. A rescan or a removed card does not wait: a
+session that a signature still uses is closed once the token has signed.
 
 ### Discovery warnings
 
 If any token source encounters issues during discovery (e.g., a PKCS#11 library cannot be
 loaded), a warning banner is shown at the top of the certificate section listing the
 affected tokens and error details.
+
+A token that does not answer is named there as well, rather than among the
+[locked tokens](#locked-tokens), and keeps no other token from being listed. See
+[Troubleshooting → A token does not answer](../troubleshooting.mdx#a-token-does-not-answer).
 
 ### When no certificates are found
 
@@ -110,7 +115,8 @@ changed PKCS#11 middleware **while OmniSign is running** — no card or reader e
 otherwise trigger re-detection. The rescan is fire-and-forget: the control is replaced by
 an inline progress indicator while it runs, and the certificate dropdown refreshes
 automatically when it settles. A rescan also closes the session of every token you unlocked, so
-the next signature with one of them asks for its PIN again.
+the next signature with one of them asks for its PIN again. It does not wait for a token that is
+signing or does not answer.
 
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/signing-rescan.avif')} alt="Rescanning for tokens" />

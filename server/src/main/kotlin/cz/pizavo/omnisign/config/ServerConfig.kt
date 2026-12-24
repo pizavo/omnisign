@@ -24,7 +24,7 @@ package cz.pizavo.omnisign.config
  *   but the block is not wholly ignored: [TlsConfig.hsts] still adds its header to every
  *   response, and startup still checks [TlsConfig.enabledProtocols].
  * @property cors Cross-Origin Resource Sharing configuration.
- * @property rateLimiting Per-IP request rate limiting for auth and API endpoints.
+ * @property rateLimiting Request rate limiting per client for auth and API endpoints ([RateLimitConfig]).
  *   When `null`, rate limiting is disabled.
  * @property maxFileSize Maximum upload file size in bytes. Defaults to 100 MB.
  * @property organizationName Optional deploy-time branding label of the operator running this server

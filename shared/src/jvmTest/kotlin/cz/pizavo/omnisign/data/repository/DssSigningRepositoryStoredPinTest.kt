@@ -8,6 +8,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
 import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.data.service.TokenListingLimit
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -38,6 +39,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -64,7 +66,8 @@ import kotlin.time.Instant
  * PIN, finds no certificate or fails to log in once it was cancelled ends cancelled too, and a listing cancelled
  * by then does not submit a stored PIN either.
  *
- * Each test builds its own repository, because the refusals it remembers last as long as it does.
+ * Each test builds its own repository, because the refusals it remembers last as long as it does. A listing logs in
+ * on the thread that asks for it, so that one cancelled too late would always submit the PIN.
  */
 class DssSigningRepositoryStoredPinTest : FunSpec({
 
@@ -92,6 +95,7 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 			AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(), DssLogCapture(),
 			TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()), Pkcs11TokenLocks(),
+			TokenListingLimit(scope = CoroutineScope(Dispatchers.Unconfined)),
 		)
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
 			global = GlobalConfig(
@@ -190,13 +194,17 @@ class DssSigningRepositoryStoredPinTest : FunSpec({
 		coVerify(exactly = 1) { tokenService.loadCertificatesSilent(card, "1234".sensitive()) }
 	}
 
-	test("a login failure other than a refused PIN does not stop the stored PIN") {
+	test("a login failure other than a refused PIN does not stop the stored PIN, and the token counts as locked") {
 		every { credentialStore.getPassword(any(), card.id) } returns "1234".sensitive()
 		val deviceError = IOException("load failed", LoginException().apply { initCause(Exception("CKR_DEVICE_ERROR")) })
 		coEvery { tokenService.loadCertificatesSilent(card, "1234".sensitive()) } returns
 			SigningError.loadCertificatesFromTokenFailed(card.name, cause = DSSException("Device error", deviceError)).left()
 
-		repeat(2) { repository.listAvailableCertificates(promptForLocked = false) }
+		repeat(2) {
+			val result = repository.listAvailableCertificates(promptForLocked = false).shouldBeRight()
+			result.lockedTokens.map { it.tokenId } shouldBe listOf(card.id)
+			result.tokenWarnings.shouldBeEmpty()
+		}
 
 		coVerify(exactly = 2) { tokenService.loadCertificatesSilent(card, "1234".sensitive()) }
 	}
