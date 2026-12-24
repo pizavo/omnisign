@@ -270,6 +270,14 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omnisign-server
 ```
 
+## Updating
+
+Update the server and the web app together, and have users reload a page they left open. A web app
+older than the server can fail to read a newer answer: version 1.9.0 and those before it show
+"Remote validation failed" for a document with a signature that names no signing certificate or no
+signing time, or with a timestamp that names no time of its own. The server now says that such a date
+is unknown, where version 2.1.0 gave 1 January 1970.
+
 ## Outbound proxy {/* #outbound-proxy */}
 
 The server goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of

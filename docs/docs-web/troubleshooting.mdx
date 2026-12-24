@@ -100,6 +100,9 @@ The generic message means, in order of likelihood:
    PDF you asked it to sign, or a proxy in front of it refused the request, as nginx refuses an upload
    above its `client_max_body_size`. The reason stays in the log of the server or the proxy; the
    browser shows only the generic message.
+5. **The web app is older than the server**, and cannot read the server's answer. Reload the page, and
+   if that does not help, ask whoever runs the server to
+   [update the web app](/server/deployment#updating) too.
 
 Open the browser's developer console: it shows the actual HTTP status, which separates a failed
 preflight (CORS) from a `401` (authentication) from a connection refused (server down).
