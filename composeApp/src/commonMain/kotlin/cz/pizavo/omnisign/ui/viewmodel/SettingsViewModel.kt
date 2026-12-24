@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import arrow.core.Either
 import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
@@ -376,16 +377,19 @@ class SettingsViewModel(
      * memory only, as the configuration would then name a password that is gone once the application
      * closes.
      *
-     * Otherwise a newly entered TSA password, and then a proxy password, is stored in the OS
-     * credential store first, which can wait for the keyring to be unlocked. The configuration is
-     * then read again, so that what the CLI or another instance of the application saved while the
-     * dialog was open, that wait included, is kept: the [GlobalConfigEditState] is applied to the
-     * global configuration as it is saved through [SetGlobalConfigUseCase], keeping what the dialog
-     * does not show, and the renewal jobs and scheduler settings are saved after it. A password the
-     * store does not keep becomes the error and nothing is saved, so the configuration never names a
-     * password that is not there; a failed read, or a failed write of either part, becomes the error
-     * too, and the scheduler is then left as it was. A password stored before such a failure stays in
-     * the form, and the next save stores it again.
+     * Otherwise [SetGlobalConfigUseCase.check] is asked whether the settings can be saved, so that
+     * settings that are refused, or a configuration that cannot be read, leave no password behind.
+     * Then a newly entered TSA password and a proxy password are stored in the OS credential store,
+     * both or neither where that is possible, as [storePasswords] tells, which can wait for the
+     * keyring to be unlocked. The configuration is then read again, so that what the CLI or another
+     * instance of the application saved while the dialog was open, that wait included, is kept: the
+     * [GlobalConfigEditState] is applied to the global configuration as it is saved through
+     * [SetGlobalConfigUseCase], keeping what the dialog does not show, and the renewal jobs and
+     * scheduler settings are saved after it. A password the store does not keep becomes the error and
+     * nothing is saved, so the configuration never names a password that is not there; a failed read,
+     * or a failed write of either part, becomes the error too, and the scheduler is then left as it
+     * was. A password stored before such a failure stays in the form, and the next save stores it
+     * again.
      *
      * When [load] runs again while the save runs, as when the dialog is opened again or an archive is
      * imported, the save still writes everything, the OS scheduler job and the staged certificate
@@ -414,18 +418,16 @@ class SettingsViewModel(
         _state.update { it.copy(saving = true, error = null) }
         val session = loadJob
         saveJob = viewModelScope.launch {
-            withContext(ioDispatcher) {
-                storeTsaPasswordIfNeeded(current).flatMap { storeProxyPasswordIfNeeded(current.proxy) }
-            }
-                .flatMap { getConfigUseCase() }
-                .flatMap { setGlobalConfigUseCase { current.appliedTo(this, today()) } }
-                .flatMap { saveAppLevelConfig(current) }
+            setGlobalConfigUseCase.check { current.appliedTo(this, today()) }
+                .mapLeft { SettingsError.Domain(it.localizableText()) }
+                .flatMap { withContext(ioDispatcher) { storePasswords(current) } }
+                .flatMap {
+                    setGlobalConfigUseCase { current.appliedTo(this, today()) }
+                        .flatMap { saveAppLevelConfig(current) }
+                        .mapLeft { SettingsError.Domain(it.localizableText()) }
+                }
                 .fold(
-                    ifLeft = { error ->
-                        updateStateWithin(session) {
-                            it.copy(saving = false, error = SettingsError.Domain(error.localizableText()))
-                        }
-                    },
+                    ifLeft = { error -> updateStateWithin(session) { it.copy(saving = false, error = error) } },
                     ifRight = { finishSave(current, session, onSuccess) },
                 )
         }
@@ -569,6 +571,54 @@ class SettingsViewModel(
     private fun hasStoredProxyPassword(config: GlobalConfig): Boolean {
         val key = config.proxy?.ownCredentialKey() ?: return false
         return credentialStore?.getPassword(HttpProxyConfig.CREDENTIAL_SERVICE, key) != null
+    }
+
+    /**
+     * Store the TSA password and then the proxy password that a save of [editState] stores, both or
+     * neither where that is possible: when the credential store keeps the first one but not the second,
+     * the first one is taken back ([takeBackTsaPassword]), and the error tells whether that worked.
+     *
+     * Blocks while the keyring asks to be unlocked, so callers run it on [ioDispatcher].
+     *
+     * @return `Unit` when there was nothing to store or the store kept every password, otherwise the
+     *   error to show.
+     */
+    private fun storePasswords(editState: GlobalConfigEditState): Either<SettingsError, Unit> {
+        val storesBoth = editState.storesTimestampPassword && editState.proxy.storesPassword
+        val replaced = if (storesBoth) {
+            credentialStore?.getPassword(TimestampServerConfig.CREDENTIAL_SERVICE, editState.newPasswordKey)
+        } else {
+            null
+        }
+        storeTsaPasswordIfNeeded(editState).onLeft { return SettingsError.Domain(it.localizableText()).left() }
+        return storeProxyPasswordIfNeeded(editState.proxy).mapLeft { error ->
+            val reason = error.localizableText()
+            if (storesBoth) {
+                val takenBack = takeBackTsaPassword(editState, replaced)
+                SettingsError.ProxyPasswordNotStored(reason, tsaPasswordStored = !takenBack)
+            } else {
+                SettingsError.Domain(reason)
+            }
+        }
+    }
+
+    /**
+     * Undo what [storeTsaPasswordIfNeeded] stored for [editState]: store [replaced], the password that was
+     * there before it, again, or delete the new one when there was none.
+     *
+     * A deletion tells nothing of its outcome, and a password the store cannot read looks like one it does
+     * not hold, so one is deleted only while it can be read back, and is looked for again afterwards.
+     *
+     * @return Whether the credential store holds what it held before.
+     */
+    private fun takeBackTsaPassword(editState: GlobalConfigEditState, replaced: Sensitive<String>?): Boolean {
+        val store = credentialStore ?: return true
+        val service = TimestampServerConfig.CREDENTIAL_SERVICE
+        val key = editState.newPasswordKey
+        if (replaced != null) return store.setPassword(service, key, replaced).isRight()
+        if (store.getPassword(service, key) == null) return false
+        store.deletePassword(service, key)
+        return store.getPassword(service, key) == null
     }
 
     /**

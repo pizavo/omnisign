@@ -83,4 +83,6 @@
 	<string name="settings_error_proxy_bypass_invalid">„%1$s“ nie je názov hostiteľa, *. s doménou ani *, proxy server preto preň nemožno obísť.</string>
 	<string name="settings_error_proxy_password_needs_username">Heslo proxy servera sa ukladá pod používateľským menom, zadajte preto používateľské meno alebo heslo vymažte.</string>
 	<string name="settings_error_proxy_password_not_kept">Heslo proxy servera nie je možné uložiť: nie je k dispozícii žiadne systémové úložisko prihlasovacích údajov, takže by sa po zatvorení OmniSign stratilo. Ostatné nastavenia uložíte, keď heslo vymažete. V Linuxe je úložiskom prihlasovacích údajov poskytovateľ služby Secret Service, napríklad GNOME Keyring, KWallet alebo KeePassXC; po jeho spustení OmniSign reštartujte.</string>
+	<string name="settings_error_proxy_password_not_stored">Heslo proxy servera nebolo uložené: %1$s. Neuložilo sa žiadne nastavenie ani zadané heslo servera časovej pečiatky.</string>
+	<string name="settings_error_proxy_password_not_stored_tsa_stored">Heslo proxy servera nebolo uložené: %1$s. Neuložilo sa žiadne nastavenie, zadané heslo servera časovej pečiatky však v systémovom úložisku prihlasovacích údajov uložené je.</string>
 </resources>

@@ -83,11 +83,14 @@ The TSA password is stored in the operating system's native credential store
 GNOME Keyring, KWallet or KeePassXC) — it is never written to the configuration file. When a
 password has been previously stored, the field shows a placeholder indicator.
 
-The password is stored for the username and the server before the settings are saved, so Save
-refuses a password entered without a username. If the credential store does not keep it — a keyring
-left locked because its unlock prompt was dismissed, or a keychain that refuses the write — the
-dialog shows an error and saves nothing, so that the configuration never refers to a password that
-is not there. Where no credential store is available at all, as on Linux without a Secret Service
+The password is stored for the username and the server just before the settings are saved, so Save
+refuses a password entered without a username. When the settings themselves are refused, as with the
+default hash algorithm disabled, or the configuration file cannot be read, no password is stored. If
+the credential store does not keep it — a keyring left locked because its unlock prompt was
+dismissed, or a keychain that refuses the write — the dialog shows an error and saves nothing, so
+that the configuration never refers to a password that is not there.
+
+Where no credential store is available at all, as on Linux without a Secret Service
 provider, a password would last only until OmniSign closes, so Save refuses it too; clear the
 password to save the other settings, or start a provider and restart OmniSign. Once the store keeps
 it, the field is cleared and shows the stored-password indicator. Renaming the user, or changing
@@ -190,7 +193,9 @@ The proxy password is stored in the operating system's credential store, as the
 [timestamp server's](#timestamp-server) is, for the username, host and port together, and never in
 the configuration file, so [Import & Export](#import--export) leaves it out. Save refuses a password
 entered without a username, and where no credential store is available, a password at all; when
-the credential store does not keep it, the dialog shows an error and saves nothing. The password is
+the credential store does not keep it, the dialog shows an error and saves nothing. A timestamp
+server password entered at the same time is then taken out of the credential store again, or the one
+it replaced is put back; where that fails too, the error says that it is stored. The password is
 sent to that proxy for that username only. Change the host, the port or the username without
 entering the password again, and the field says that the stored password is for another server: it
 is no longer sent, so enter the password for the new one. When the stored password is missing, or a

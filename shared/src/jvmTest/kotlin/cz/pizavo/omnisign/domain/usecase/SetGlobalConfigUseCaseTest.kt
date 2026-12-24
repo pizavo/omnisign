@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
@@ -23,7 +24,7 @@ import io.mockk.slot
 
 /**
  * Verifies [SetGlobalConfigUseCase] update application, persistence,
- * and self-disabling algorithm rejection.
+ * and self-disabling algorithm rejection, and that a check finds what would be refused without saving.
  */
 class SetGlobalConfigUseCaseTest : FunSpec({
 
@@ -149,6 +150,21 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 		useCase { copy(defaultHashAlgorithm = HashAlgorithm.SHA384) }.shouldBeRight()
 
 		saved.captured.global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
+	}
+
+	test("check returns what invoke would refuse an update for, and saves nothing") {
+		val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
+		coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+
+		useCase.check { copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }.shouldBeRight()
+		useCase.check { copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA256)) }.shouldBeLeft() shouldBe
+			ConfigurationError.cannotDisableDefaultHash(HashAlgorithm.SHA256.name)
+
+		coEvery { configRepository.loadConfig() } returns unreadable.left()
+		useCase.check { this }.shouldBeLeft() shouldBe unreadable
+
+		coVerify(exactly = 0) { configRepository.saveConfig(any()) }
 	}
 })
 
