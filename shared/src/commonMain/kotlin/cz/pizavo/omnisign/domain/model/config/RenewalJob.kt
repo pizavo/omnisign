@@ -25,8 +25,9 @@ import kotlinx.serialization.Serializable
  * @property backupRetention Number of timestamped `.bak` copies of the pre-renewal document to keep
  *   beside each renewed file. `0` keeps none, though a renewal still copies the document beside it
  *   until the renewed one has been written, and keeps that copy when a write in place fails part way;
- *   otherwise the oldest beyond this many are pruned after each successful renewal. Defaults to
- *   [DEFAULT_BACKUP_RETENTION].
+ *   otherwise the oldest beyond this many are pruned after each successful renewal. They are counted per
+ *   document, so where two jobs renew one, the job that keeps fewer prunes the other's older ones too.
+ *   Defaults to [DEFAULT_BACKUP_RETENTION].
  * @property promoteBelowLt When true (the default), a matched document that carries no long-term
  *   validation material is brought up to B-LTA rather than left alone — enrolling a file in a
  *   preservation job is taken as asking for it to be preserved, and the chance to embed revocation

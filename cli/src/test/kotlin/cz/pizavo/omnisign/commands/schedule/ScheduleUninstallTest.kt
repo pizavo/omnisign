@@ -80,6 +80,7 @@ class ScheduleUninstallTest : FunSpec({
 			IOException("Cannot run program \"schtasks\": error=2, No such file or directory") to
 				"Cannot run program \"schtasks\": error=2, No such file or directory",
 			AccessDeniedException(timer) to "$timer: Permission denied",
+			IllegalStateException("systemd still runs its timer") to "systemd still runs its timer",
 		)
 		every { scheduler.isInstalled() } returns true
 		for ((error, reason) in reasons) {

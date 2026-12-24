@@ -146,8 +146,15 @@ error names the copy to restore the document from.
 The copy is named after the document and the UTC time it was made at, such as
 `contract.pdf.20260614T020000Z.bak`, and it never replaces a file that is already there. Where that name
 is taken, as when two jobs renew one document within the same second, a number follows the time, as in
-`contract.pdf.20260614T020000Z_2.bak`, so each job keeps its own backup. After a renewal, the oldest
-backups beyond the number the job keeps are deleted, by the time in their names and then by that number.
+`contract.pdf.20260614T020000Z_2.bak`. After a renewal, the oldest backups beyond the number the job
+keeps are deleted, by the time in their names and then by that number.
+
+The backups belong to the document, not to the job that made them. Where two jobs renew one document,
+the job that keeps fewer deletes the older backups of the other too, so give both the same `--backups`.
+
+An empty `.bak` file is no backup. A run that is stopped just before it writes its copy can leave one,
+which holds the copy's name. It does not count among the backups, and a later renewal of the document
+by a job that keeps backups deletes it once the time in its name is more than an hour past.
 
 The copy is made before the timestamp server is called, so a document whose copy cannot be written,
 as on a full disk, is reported without a timestamp being paid for. A renewal that ends before its

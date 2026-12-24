@@ -6,7 +6,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.file.ContentsChangedException
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
-import cz.pizavo.omnisign.data.file.moveOver
+import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.file.replaceFileContentsIfUnchanged
 import cz.pizavo.omnisign.data.util.globRootAndTail
 import cz.pizavo.omnisign.data.util.isParseableGlob
@@ -48,6 +48,7 @@ import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.format.DateTimeFormat
 import kotlinx.datetime.format.char
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import java.io.File
 import java.io.IOError
@@ -70,13 +71,16 @@ import kotlin.io.path.createFile
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.div
+import kotlin.io.path.fileSize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.isWritable
 import kotlin.io.path.readAttributes
 import kotlin.io.path.visitFileTree
 import kotlin.io.path.writeBytes
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 private val logger = KotlinLogging.logger {}
@@ -127,7 +131,8 @@ private val logger = KotlinLogging.logger {}
  * original is then as it was, whether the job keeps backups or not. When the write fails all the same,
  * that copy is deleted again where the original still holds what it held before the write, and kept
  * otherwise, whatever the writer threw ([settleFailedWrite]). No copy ever replaces another file, so jobs
- * and runs that renew one document within the same second each have a copy of their own.
+ * and runs that renew one document within the same second each have a copy of their own. The backups a job
+ * keeps are counted per document, whichever job made them ([pruneBackups]).
  *
  * The timestamp call can take seconds, and another program may save the document meanwhile. So the
  * renewed bytes replace it only while it still holds the bytes renewal read, which
@@ -1581,13 +1586,15 @@ class RenewBatchUseCase(
      *
      * The copy never replaces a file, as it takes a name nothing else has ([reserveBackupName]). Two jobs
      * can renew one document within a second, and so can two runs that do not share a [RenewalLock], as
-     * those of two accounts or two computers on one archive. Each then keeps a copy of its own, and the one
-     * a job without backups deletes again is never another job's backup.
+     * those of two accounts or two computers on one archive. Each then has a copy of its own, and the one
+     * a job without backups deletes again is never another job's backup. The backups belong to the document
+     * all the same, whichever job made them, and are pruned together ([pruneBackups]).
      *
      * The bytes are written and flushed to a temporary file in the same directory, which is then moved over
-     * the empty file that holds the name ([moveOver]), so no copy is ever cut short: a run killed just
-     * between the two leaves an empty file, while [file] is still as it was. Both are removed again when a
-     * step fails.
+     * the empty file that holds the name, so no copy is ever cut short: a run killed just between the two
+     * leaves an empty file, which [pruneBackups] deletes later, while [file] is still as it was. The move is
+     * tried again for a moment while another program, such as a virus scanner, has one of the two open
+     * ([moveOverRetrying]). Both are removed again when a step fails.
      *
      * The copy belongs to the renewing account and is readable and writable by it alone, as a new temporary
      * file is, which keeps a backup of a confidential document from reaching anyone else. A renewed document
@@ -1613,7 +1620,7 @@ class RenewBatchUseCase(
             }
             val backup = reserveBackupName(directory, file.name)
             try {
-                moveOver(tempFile, backup)
+                moveOverRetrying(tempFile, backup)
             } catch (e: Throwable) {
                 runCatching { backup.deleteIfExists() }.onFailure { e.addSuppressed(it) }
                 throw e
@@ -1661,18 +1668,52 @@ class RenewBatchUseCase(
      * file is never touched. They are ordered by the time in their name and, within one second, by the
      * number after it, the one without a number first.
      *
+     * The backups are those of the document, not of one job: where two jobs renew it, the one that keeps
+     * fewer deletes the older backups of the other too.
+     *
+     * An empty file is no backup, since no PDF is empty: it is a name that a run has reserved and has not moved
+     * its copy to yet ([writeBackup]). So it is not counted. A run may be at that step just now, so the file is
+     * left alone until [RESERVATION_LIFETIME] after the time in its name; the run was killed if the file is
+     * still empty then, and it is deleted.
+     *
      * @param file The renewed document whose sibling backups should be pruned.
      * @param retention The number of backups to keep, [fresh] among them; at least 1.
      * @param fresh The backup this renewal made ([writeBackup]).
      */
     internal fun pruneBackups(file: File, retention: Int, fresh: File) {
         val pattern = Regex("${Regex.escape(file.name)}\\.(\\d{8}T\\d{6}Z)(?:_([2-9]|[1-9]\\d+))?\\.bak")
-        val others = file.absoluteFile.parentFile
+        val (reservations, others) = file.absoluteFile.parentFile
             ?.listFiles { candidate -> candidate.isFile && candidate.name != fresh.name }
             ?.mapNotNull { candidate -> pattern.matchEntire(candidate.name)?.let { candidate to it.groupValues } }
-            ?.sortedWith(compareBy({ it.second[1] }, { it.second[2].length }, { it.second[2] }))
+            ?.partition { (candidate, _) -> isKnownEmpty(candidate) }
             ?: return
-        others.dropLast(retention - 1).forEach { (backup, _) -> backup.delete() }
+        others
+            .sortedWith(compareBy({ it.second[1] }, { it.second[2].length }, { it.second[2] }))
+            .dropLast(retention - 1)
+            .forEach { (backup, _) -> backup.delete() }
+        reservations
+            .filter { (_, name) -> isLongPast(name[1]) }
+            .forEach { (reservation, _) -> reservation.delete() }
+    }
+
+    /**
+     * Whether [backup] is found to hold nothing. One whose size cannot be read counts as a backup, so that
+     * [pruneBackups] never deletes it as an abandoned name.
+     */
+    private fun isKnownEmpty(backup: File): Boolean =
+        try {
+            backup.toPath().fileSize() == 0L
+        } catch (_: IOException) {
+            false
+        }
+
+    /**
+     * Whether [stamp], the time in a backup's name, lies more than [RESERVATION_LIFETIME] back. Digits that
+     * name no time do not.
+     */
+    private fun isLongPast(stamp: String): Boolean {
+        val reservedAt = BACKUP_TIMESTAMP.parseOrNull(stamp)?.toInstant(TimeZone.UTC) ?: return false
+        return clock.now() - reservedAt > RESERVATION_LIFETIME
     }
 
     /**
@@ -2098,6 +2139,13 @@ class RenewBatchUseCase(
             second()
             char('Z')
         }
+
+        /**
+         * How long an empty file under a backup's name is taken for the name a renewal running now has
+         * reserved, which it holds for no more than a moment. Computers that share an archive need not agree
+         * on the time to the minute, so the wait is far longer than that.
+         */
+        private val RESERVATION_LIFETIME: Duration = 1.hours
     }
 }
 

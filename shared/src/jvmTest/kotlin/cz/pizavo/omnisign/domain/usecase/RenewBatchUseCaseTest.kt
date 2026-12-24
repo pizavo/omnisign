@@ -82,6 +82,7 @@ import kotlin.io.path.fileAttributesView
 import kotlin.io.path.fileStore
 import kotlin.io.path.getPosixFilePermissions
 import kotlin.io.path.isSymbolicLink
+import kotlin.io.path.name
 import kotlin.io.path.readAttributes
 import kotlin.io.path.readText
 import kotlin.io.path.setPosixFilePermissions
@@ -1930,6 +1931,46 @@ class RenewBatchUseCaseTest : FunSpec({
         dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
     }
 
+    test("a renewal goes through though another program holds its new backup for a moment") {
+        val dir = subDir("backup-move-held")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        dueForRenewal(file)
+        var refusals = 0
+
+        mockkStatic(fileReplacement)
+        val result = try {
+            every { moveOver(any(), match { it.name.endsWith(".bak") }) } answers {
+                if (refusals < 2) throw AccessDeniedException("${++refusals}")
+                callOriginal()
+            }
+            renewIn(dir, backups = 1)
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        refusals shouldBe 2
+        result.renewed shouldBe 1
+        file.readText() shouldBe "RENEWED"
+        backupsIn(dir).values.toList() shouldContainExactly listOf("ORIGINAL")
+        dir.list()!!.toList() shouldHaveSize 2
+    }
+
+    test("a backup that another program goes on holding fails with the refusal and leaves nothing behind") {
+        val dir = subDir("backup-move-held-on")
+        val file = File(dir, "doc.pdf").apply { writeText("ORIGINAL") }
+        val uc = useCaseWith(baseConfig, stoppedClock)
+
+        mockkStatic(fileReplacement)
+        try {
+            every { moveOver(any(), any()) } throws AccessDeniedException("doc.pdf.$backupSecond.bak")
+            shouldThrow<AccessDeniedException> { uc.writeBackup(file, "ORIGINAL".toByteArray()) }
+        } finally {
+            unmockkStatic(fileReplacement)
+        }
+
+        dir.list()!!.toList() shouldContainExactly listOf("doc.pdf")
+    }
+
     test("a backup is readable and writable by the renewing account alone").config(enabledIf = { posix }) {
         val file = File(subDir("backup-permissions"), "doc.pdf")
 
@@ -2020,6 +2061,21 @@ class RenewBatchUseCaseTest : FunSpec({
         useCaseWith(baseConfig).pruneBackups(file, 3, File(dir, "doc.pdf.20260614T020001Z.bak"))
 
         backupsIn(dir).values.sorted() shouldBe (newest + foreign + otherDocument.readText()).sorted()
+    }
+
+    test("pruneBackups counts no empty file as a backup, and deletes one whose name is more than an hour old") {
+        val dir = subDir("backup-prune-empty")
+        val file = File(dir, "doc.pdf")
+        val kept = listOf("20260601T000000Z", backupSecond)
+        val reserved = listOf("20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "99999999T999999Z")
+        val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
+        (kept + "20260101T000000Z").forEach { File(dir, "doc.pdf.$it.bak").writeText(it) }
+        (reserved + abandoned).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
+
+        useCaseWith(baseConfig, stoppedClock).pruneBackups(file, 2, File(dir, "doc.pdf.$backupSecond.bak"))
+
+        backupsIn(dir) shouldBe
+            kept.associate { "doc.pdf.$it.bak" to it } + reserved.associate { "doc.pdf.$it.bak" to "" }
     }
 
     test("pruneBackups keeps only the newest N and ignores unrelated files") {

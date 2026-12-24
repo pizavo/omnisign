@@ -39,12 +39,15 @@ private val logger = KotlinLogging.logger {}
  * reported as failed. Where the former agent is unloaded and cannot be loaded again, the failure says
  * that the job does not run before the next login.
  *
+ * An [uninstall] waits for a run in progress to end too, and fails without deleting the property list when
+ * launchd still has the agent loaded after that, so that [isInstalled] goes on finding the job.
+ *
  * @param startProcess Starts each command this service runs. The DI graph passes [ProcessBuilder.start].
  *   It has no default, so that no spec can start a real command by leaving it out.
  * @param userHome Home folder whose `Library/LaunchAgents` holds the property list, the current user's
  *   unless the caller names another; tests do, so that they never touch the user's agents.
- * @param unloadTimeout How long [install] waits for the run of an agent it unloads to end, before it asks
- *   launchd to load the agent all the same.
+ * @param unloadTimeout How long [install] and [uninstall] wait for the run of an agent they unload to end,
+ *   before [install] asks launchd to load the agent all the same and [uninstall] fails.
  */
 class LaunchdSchedulerService(
 	private val startProcess: (ProcessBuilder) -> Process,
@@ -82,16 +85,17 @@ class LaunchdSchedulerService(
 	 * launchd refuses to load the agent again, the changed one and the former one alike.
 	 *
 	 * @param domain The user's launchd domain, `gui/<uid>`.
+	 * @return `true` once launchd has the agent loaded no more, or never had it, and `false` when it still
+	 *   has it after [unloadTimeout].
 	 * @throws IOException When `launchctl` cannot be started.
 	 */
-	private fun unload(domain: String) {
+	private fun unload(domain: String): Boolean {
 		val since = TimeSource.Monotonic.markNow()
-		while (
-			(execute("launchctl", "bootout", "$domain/$LAUNCHD_LABEL").first == STILL_ENDING || isLoaded(domain)) &&
-			since.elapsedNow() < unloadTimeout
-		) {
+		while (execute("launchctl", "bootout", "$domain/$LAUNCHD_LABEL").first == STILL_ENDING || isLoaded(domain)) {
+			if (since.elapsedNow() >= unloadTimeout) return false
 			Thread.sleep(UNLOAD_POLL_MILLIS)
 		}
+		return true
 	}
 
 	/**
@@ -115,7 +119,17 @@ class LaunchdSchedulerService(
 	}
 
 	override fun uninstall() {
-		runQuietly("launchctl", "bootout", "gui/${currentUid()}/$LAUNCHD_LABEL")
+		val domain = "gui/${currentUid()}"
+		val unloaded = try {
+			unload(domain)
+		} catch (e: IOException) {
+			logger.debug(e) { "launchctl is not available on this host" }
+			true
+		}
+		check(unloaded) {
+			"launchd still has it loaded, so its property list was left in place; unload it with " +
+				"`launchctl bootout $domain/$LAUNCHD_LABEL`, which says why launchd refuses, and try again"
+		}
 		plistPath().deleteIfExists()
 	}
 
@@ -227,22 +241,6 @@ class LaunchdSchedulerService(
 		val (exitCode, output) = execute(*args)
 		if (exitCode != 0) {
 			error("launchctl command failed (exit $exitCode): ${args.joinToString(" ")}\n$output")
-		}
-	}
-
-	/**
-	 * Run a best-effort command, logging and swallowing any failure.
-	 *
-	 * Used to remove the agent in [uninstall], where a missing agent is an expected and ignorable
-	 * outcome.
-	 *
-	 * @param args The command and its arguments.
-	 */
-	private fun runQuietly(vararg args: String) {
-		try {
-			execute(*args)
-		} catch (e: Exception) {
-			logger.debug(e) { "Ignoring failure of best-effort command: ${args.joinToString(" ")}" }
 		}
 	}
 

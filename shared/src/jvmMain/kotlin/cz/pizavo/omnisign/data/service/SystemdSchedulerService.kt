@@ -47,6 +47,9 @@ private val logger = KotlinLogging.logger {}
  * tell that the timer runs: the user may have disabled it, and systemd refuses a timer whose time it
  * cannot read, as earlier versions wrote for an hour of 24.
  *
+ * An [uninstall] asks systemd too, once it has told it to disable and stop the timer, and fails without
+ * deleting the unit files while the timer still runs, so that it can be tried again.
+ *
  * systemd availability is probed (`systemctl --user`) by [isAvailable] and inside [install],
  * never in the constructor, so constructing this service — for example when the Koin graph is
  * built inside a container that has no systemd — performs no I/O and cannot fail. When systemd
@@ -127,6 +130,7 @@ class SystemdSchedulerService(
 
 	override fun uninstall() {
 		runQuietly(systemctl, "--user", "disable", "--now", TIMER_UNIT)
+		check(!isTimerActive()) { STILL_ACTIVE }
 		val unitDir = userUnitDir()
 		unitDir.resolve(TIMER_UNIT).deleteIfExists()
 		unitDir.resolve(SERVICE_UNIT).deleteIfExists()
@@ -176,6 +180,31 @@ class SystemdSchedulerService(
 			else -> unitFileState in ENABLED_STATES
 		}
 	}
+
+	/**
+	 * Whether systemd says that the timer is waiting for its next run (see [timerActive]). Without
+	 * `systemctl`, nothing runs it.
+	 */
+	private fun isTimerActive(): Boolean =
+		try {
+			val (exitCode, output) = execute(systemctl, "--user", "show", TIMER_UNIT, "--property=ActiveState")
+			timerActive(exitCode, output)
+		} catch (e: IOException) {
+			logger.debug(e) { "systemctl is not available on this host" }
+			false
+		}
+
+	/**
+	 * Whether `systemctl --user show <timer> --property=ActiveState`, which exited with [exitCode] and
+	 * wrote [output], says that the timer is active: it succeeded, and one of its lines is
+	 * `ActiveState=active`. A failure, as without a user session, where no timer runs, and any other
+	 * answer give false, so that [uninstall] fails on no guess.
+	 *
+	 * @param exitCode The exit code of `systemctl`.
+	 * @param output What `systemctl` wrote, its standard error included.
+	 */
+	internal fun timerActive(exitCode: Int, output: String): Boolean =
+		exitCode == 0 && output.lineSequence().any { it.trim() == "ActiveState=active" }
 
 	/**
 	 * Whether a usable systemd user instance is reachable, without which [install] fails, as in
@@ -474,6 +503,11 @@ class SystemdSchedulerService(
 
 		/** File name of the generated systemd service unit. */
 		private const val SERVICE_UNIT = "${OsSchedulerService.JOB_TAG}.service"
+
+		/** Why [uninstall] fails while systemd goes on running the timer. */
+		private const val STILL_ACTIVE =
+			"systemd still runs its timer, so its files were left in place; stop the timer with " +
+				"`systemctl --user disable --now $TIMER_UNIT`, which says why systemd refuses, and try again"
 
 		/** The states of a unit file for which `systemctl is-enabled` succeeds. */
 		private val ENABLED_STATES = setOf("enabled", "enabled-runtime", "static", "alias", "indirect", "generated")

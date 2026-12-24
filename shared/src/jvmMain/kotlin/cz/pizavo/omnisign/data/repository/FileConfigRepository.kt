@@ -3,6 +3,7 @@ package cz.pizavo.omnisign.data.repository
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -16,10 +17,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystemException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.nio.file.attribute.PosixFilePermission
 import kotlin.io.path.createDirectories
@@ -28,7 +26,6 @@ import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.isWritable
-import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readSymbolicLink
 import kotlin.io.path.setPosixFilePermissions
@@ -172,7 +169,8 @@ class FileConfigRepository(
      *
      * The bytes are written and forced to disk in a temporary file beside the file being replaced,
      * created owner-only on POSIX file systems, and then moved over it, atomically where the file
-     * system supports that. The temporary file shares the directory so that the move stays on one
+     * system supports that and tried again for a moment while another program holds the file
+     * ([moveOverRetrying]). The temporary file shares the directory so that the move stays on one
      * file system, and is removed again when a step fails. When the configuration file is a
      * symbolic link, the file it leads to is replaced and the link is kept, as the in-place write
      * this replaced did.
@@ -191,35 +189,9 @@ class FileConfigRepository(
                 channel.force(true)
             }
             restrictPermissions(tempFile)
-            replace(target, tempFile)
+            moveOverRetrying(tempFile, target)
         } finally {
             tempFile.deleteIfExists()
-        }
-    }
-
-    /**
-     * Move [replacement] over [target], atomically where the file system supports that.
-     *
-     * Windows refuses an atomic replace of a file that another program holds open, and a reader of
-     * the configuration in another OmniSign process, a virus scanner or a search indexer can hold it
-     * for a moment. A refused move is therefore tried again after a pause that doubles each time, up
-     * to [REPLACE_ATTEMPTS] attempts in all; the last refusal is thrown.
-     */
-    private fun replace(target: Path, replacement: Path) {
-        var attempt = 1
-        while (true) {
-            try {
-                try {
-                    replacement.moveTo(target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                } catch (_: AtomicMoveNotSupportedException) {
-                    replacement.moveTo(target, StandardCopyOption.REPLACE_EXISTING)
-                }
-                return
-            } catch (e: FileSystemException) {
-                if (attempt == REPLACE_ATTEMPTS) throw e
-                Thread.sleep(FIRST_RETRY_DELAY_MS shl (attempt - 1))
-                attempt++
-            }
         }
     }
 
@@ -282,12 +254,6 @@ class FileConfigRepository(
     companion object {
         /** How many symbolic links a save follows from the configuration file before it gives up. */
         private const val MAX_SYMBOLIC_LINKS = 40
-
-        /** How many times a save tries to replace the configuration file before it gives up. */
-        private const val REPLACE_ATTEMPTS = 6
-
-        /** The pause before the first retry of a refused replace, in milliseconds; it doubles after each. */
-        private const val FIRST_RETRY_DELAY_MS = 25L
 
         /**
          * Get the default configuration file path.

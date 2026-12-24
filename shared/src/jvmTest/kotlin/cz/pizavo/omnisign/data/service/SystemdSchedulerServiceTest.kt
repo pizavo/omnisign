@@ -232,8 +232,11 @@ class SystemdSchedulerServiceTest : FunSpec({
 
 		systemd.isInstalled().shouldBeFalse()
 		(home / ".config" / "systemd" / "user").listDirectoryEntries().shouldBeEmpty()
-		recorded(home / "calls.txt").takeLast(2) shouldContainExactly
-			listOf("--user disable --now omnisign-renewal.timer", "--user daemon-reload")
+		recorded(home / "calls.txt").takeLast(3) shouldContainExactly listOf(
+			"--user disable --now omnisign-renewal.timer",
+			"--user show omnisign-renewal.timer --property=ActiveState",
+			"--user daemon-reload",
+		)
 	}
 
 	test("install refuses a relative log file before it reaches systemd or writes anything") {

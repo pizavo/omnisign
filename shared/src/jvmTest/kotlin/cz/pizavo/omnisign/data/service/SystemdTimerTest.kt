@@ -24,8 +24,9 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 /**
- * Verifies the timer that [SystemdSchedulerService] registers, how it tells whether the timer is on, and that an
- * install that fails leaves the job as it was before.
+ * Verifies the timer that [SystemdSchedulerService] registers, how it tells whether the timer is on, that an
+ * install that fails leaves the job as it was before, and that an uninstall fails, deleting nothing, only where
+ * systemd says that the timer still runs.
  *
  * Every service here gets [FakeCommands] for the commands it runs and a temporary home folder, so no test starts a
  * process or touches the user's units, and all of them run on every platform. The tests that run a stand-in for
@@ -35,6 +36,7 @@ class SystemdTimerTest : FunSpec({
 
 	val exe = "/opt/omnisign/bin/omnisign"
 	val showTimer = "systemctl --user show omnisign-renewal.timer --property=LoadState --property=UnitFileState"
+	val showActive = "systemctl --user show omnisign-renewal.timer --property=ActiveState"
 	val probe = "systemctl --user show-environment"
 	val daemonReload = "systemctl --user daemon-reload"
 	val enableTimer = "systemctl --user enable omnisign-renewal.timer"
@@ -159,9 +161,46 @@ class SystemdTimerTest : FunSpec({
 
 			serviceIn(home, commands).uninstall()
 
-			commands.calls shouldContainExactly listOf(disableTimer, daemonReload)
+			commands.calls shouldContainExactly listOf(disableTimer, showActive, daemonReload)
 			timerUnit(home).parent.listDirectoryEntries().shouldBeEmpty()
 		}
+	}
+
+	test("uninstall fails and leaves both units when systemd still runs the timer afterwards") {
+		val home = homeWithJob()
+		val commands = FakeCommands()
+		commands.answers[disableTimer] = 1 to "Failed to disable unit: Access denied\n"
+		commands.answers[showActive] = 0 to "ActiveState=active\n"
+
+		val error = shouldThrow<IllegalStateException> { serviceIn(home, commands).uninstall() }
+
+		error.message shouldContain "systemd still runs its timer"
+		error.message shouldContain disableTimer
+		commands.calls shouldContainExactly listOf(disableTimer, showActive)
+		serviceUnit(home).readText() shouldBe "former service"
+		timerUnit(home).readText() shouldBe "former timer"
+	}
+
+	test("uninstall removes both units where systemd cannot be reached, as without a user session") {
+		val home = homeWithJob()
+		val commands = FakeCommands()
+		listOf(disableTimer, showActive, daemonReload).forEach { call ->
+			commands.answers[call] = 1 to "Failed to connect to bus: No medium found\n"
+		}
+
+		serviceIn(home, commands).uninstall()
+
+		timerUnit(home).parent.listDirectoryEntries().shouldBeEmpty()
+	}
+
+	test("the timer counts as active only when systemctl succeeds and says so") {
+		service.timerActive(0, "ActiveState=active\n").shouldBeTrue()
+		service.timerActive(0, "ActiveState=active\r\n").shouldBeTrue()
+		listOf("inactive", "failed", "deactivating", "").forEach { state ->
+			withClue(state) { service.timerActive(0, "ActiveState=$state\n").shouldBeFalse() }
+		}
+		service.timerActive(1, "ActiveState=active\n").shouldBeFalse()
+		service.timerActive(0, "").shouldBeFalse()
 	}
 
 	test("a new job whose install fails at any step leaves no unit behind and its timer disabled") {
