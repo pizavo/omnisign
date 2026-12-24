@@ -221,9 +221,10 @@ class ProxyTunnelRefusalTest : FunSpec({
 	test("a verifier's requests for revocation data and an issuer end at the proxy's answer") {
 		val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt("https://ca.test")
 		val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
+		val anchors = listOf(DataLoaderTimeoutTest.trustAnchor(issuer))
 		FakeTunnelProxy(listOf(Answer("307 Answer", listOf("Location: http://evil.test/ca")))).use { proxy ->
 			val throughProxy = config.copy(proxy = HttpProxyConfig(proxy.host, proxy.port))
-			val verifier = factoryThrough(proxy).buildValidationCertificateVerifier(throughProxy).verifier
+			val verifier = factoryThrough(proxy).buildValidationCertificateVerifier(throughProxy, anchors).verifier
 
 			runCatching { verifier.ocspSource.getRevocationToken(leaf, issuer) }
 			runCatching { verifier.crlSource.getRevocationToken(leaf, issuer) }

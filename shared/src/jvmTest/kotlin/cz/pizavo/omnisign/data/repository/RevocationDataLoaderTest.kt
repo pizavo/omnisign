@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
 import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
 import cz.pizavo.omnisign.domain.service.CredentialStore
+import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
 import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
@@ -76,8 +77,9 @@ class RevocationDataLoaderTest : FunSpec({
 	val base = "http://$LOOPBACK:${server.address.port}"
 	afterSpec { server.stop(0) }
 
-	/** Each verifier built for a configuration that checks revocation, by a name for the clues. */
-	fun verifiers(): Map<String, CommonCertificateVerifier> {
+	/** Each verifier built to trust [issuer] and to check revocation, by a name for the clues. */
+	fun verifiers(issuer: CertificateToken): Map<String, CommonCertificateVerifier> {
+		val anchors = listOf(DataLoaderTimeoutTest.trustAnchor(issuer))
 		val factory = DssServiceFactory(mockk<CredentialStore>(relaxed = true))
 		val config = ResolvedConfig(
 			hashAlgorithm = HashAlgorithm.SHA256,
@@ -89,9 +91,9 @@ class RevocationDataLoaderTest : FunSpec({
 			validation = ValidationConfig(checkRevocation = true, useEuLotl = false),
 		)
 		return mapOf(
-			"signing" to factory.buildSigningCertificateVerifier(config).verifier,
-			"extension" to factory.buildExtendCertificateVerifier(config).verifier,
-			"validation" to factory.buildValidationCertificateVerifier(config).verifier,
+			"signing" to factory.buildSigningCertificateVerifier(config, anchors).verifier,
+			"extension" to factory.buildExtendCertificateVerifier(config, anchors).verifier,
+			"validation" to factory.buildValidationCertificateVerifier(config, anchors).verifier,
 		)
 	}
 
@@ -216,7 +218,7 @@ class RevocationDataLoaderTest : FunSpec({
 		val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt(base)
 		val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
 
-		verifiers().forEach { (name, verifier) ->
+		verifiers(issuer).forEach { (name, verifier) ->
 			ocspContentTypes.clear()
 			withClue(name) {
 				failureOf { verifier.ocspSource.getRevocationToken(leaf, issuer) }
@@ -229,7 +231,7 @@ class RevocationDataLoaderTest : FunSpec({
 		val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt("http://$LOOPBACK:${unusedPort()}")
 		val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
 
-		verifiers().forEach { (name, verifier) ->
+		verifiers(issuer).forEach { (name, verifier) ->
 			mapOf("OCSP" to verifier.ocspSource, "CRL" to verifier.crlSource).forEach { (kind, source) ->
 				withClue("$name, $kind") {
 					failureOf { source.getRevocationToken(leaf, issuer) } shouldNotContain SKIPPED

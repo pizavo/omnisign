@@ -116,12 +116,13 @@ class ConfiguredProxyTest : FunSpec({
 	)
 	val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt(target)
 	val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
+	val anchors = listOf(DataLoaderTimeoutTest.trustAnchor(issuer))
 
 	/** Each verifier [factory] builds for [resolved] that fetches revocation data, by a name for the clues. */
 	fun verifiers(factory: DssServiceFactory, resolved: ResolvedConfig) = mapOf(
-		"signing" to factory.buildSigningCertificateVerifier(resolved).verifier,
-		"extension" to factory.buildExtendCertificateVerifier(resolved).verifier,
-		"validation" to factory.buildValidationCertificateVerifier(resolved).verifier,
+		"signing" to factory.buildSigningCertificateVerifier(resolved, anchors).verifier,
+		"extension" to factory.buildExtendCertificateVerifier(resolved, anchors).verifier,
+		"validation" to factory.buildValidationCertificateVerifier(resolved, anchors).verifier,
 	)
 
 	/** Run [block] and return the warnings [DssServiceFactory] logged meanwhile. */
@@ -198,7 +199,7 @@ class ConfiguredProxyTest : FunSpec({
 	test("an https request asks the configured proxy for a tunnel, with its credentials") {
 		val authority = target.removePrefix("http://")
 		val secureLeaf = DataLoaderTimeoutTest.certificateWithRevocationAt("https://$authority")
-		val verifier = newFactory().buildValidationCertificateVerifier(config).verifier
+		val verifier = newFactory().buildValidationCertificateVerifier(config, anchors).verifier
 		val authorized = configuredProxy.authorizations.size
 
 		val toSystem = sentTo(systemProxy) {
@@ -226,7 +227,7 @@ class ConfiguredProxyTest : FunSpec({
 					customTrustedLists = listOf(CustomTrustedListConfig("ntlm-proxy-tl", "$target/ntlm-tl.xml", null)),
 				),
 			)
-			val verifier = factory.buildValidationCertificateVerifier(ntlm).verifier
+			val verifier = factory.buildValidationCertificateVerifier(ntlm, anchors).verifier
 			val source = factory.buildTspSource(TimestampServerConfig(url = "$target/tsa", timeout = TIMEOUT_MS))
 
 			runCatching { verifier.ocspSource.getRevocationToken(leaf, issuer) }
@@ -309,7 +310,7 @@ class ConfiguredProxyTest : FunSpec({
 		val given = config.copy(
 			proxy = proxySetting.copy(credentialKey = "$USERNAME@nowhere:1", runtimePassword = Sensitive(PASSWORD)),
 		)
-		val verifier = factory.buildValidationCertificateVerifier(given).verifier
+		val verifier = factory.buildValidationCertificateVerifier(given, anchors).verifier
 		val authorized = configuredProxy.authorizations.size
 
 		sentTo(configuredProxy) { runCatching { verifier.crlSource.getRevocationToken(leaf, issuer) } }
@@ -322,7 +323,7 @@ class ConfiguredProxyTest : FunSpec({
 			every { isPersistent } returns true
 			every { getPassword(any(), any()) } returns null
 		}
-		val verifier = newFactory(emptyStore).buildValidationCertificateVerifier(config).verifier
+		val verifier = newFactory(emptyStore).buildValidationCertificateVerifier(config, anchors).verifier
 		val authorized = configuredProxy.authorizations.size
 		val refused = configuredProxy.refused.size
 
@@ -346,7 +347,8 @@ class ConfiguredProxyTest : FunSpec({
 			)
 
 			val warnings = warningsLoggedDuring {
-				val verifier = factory.buildValidationCertificateVerifier(config.copy(proxy = imported)).verifier
+				val verifier =
+					factory.buildValidationCertificateVerifier(config.copy(proxy = imported), anchors).verifier
 				runCatching { verifier.crlSource.getRevocationToken(leaf, issuer) }
 			}
 
@@ -440,7 +442,7 @@ class ConfiguredProxyTest : FunSpec({
 		val directTarget = "http://${directServer.host}:${directServer.port}"
 		val directLeaf = DataLoaderTimeoutTest.certificateWithRevocationAt(directTarget)
 		val bypassing = config.copy(proxy = proxySetting.copy(bypassHosts = listOf(directServer.host)))
-		val verifier = factory.buildValidationCertificateVerifier(bypassing).verifier
+		val verifier = factory.buildValidationCertificateVerifier(bypassing, anchors).verifier
 
 		val toConfigured = sentTo(configuredProxy) {
 			val toDirect = sentTo(directServer) {
@@ -459,7 +461,7 @@ class ConfiguredProxyTest : FunSpec({
 		fun askedBypassing(vararg hosts: String): List<String> {
 			val factory = newFactory()
 			val bypassing = config.copy(proxy = proxySetting.copy(bypassHosts = hosts.toList()))
-			val verifier = factory.buildValidationCertificateVerifier(bypassing).verifier
+			val verifier = factory.buildValidationCertificateVerifier(bypassing, anchors).verifier
 			val source = factory.buildTspSource(TimestampServerConfig(url = "$ipv6Target/tsa", timeout = TIMEOUT_MS))
 			return sentTo(configuredProxy) {
 				runCatching { verifier.ocspSource.getRevocationToken(leafAtIpv6, issuer) }
@@ -502,7 +504,7 @@ class ConfiguredProxyTest : FunSpec({
 	test("a configuration without a proxy hands the requests back to the proxy the JVM's properties name") {
 		val factory = newFactory()
 		factory.buildValidationCertificateVerifier(config)
-		val verifier = factory.buildValidationCertificateVerifier(config.copy(proxy = null)).verifier
+		val verifier = factory.buildValidationCertificateVerifier(config.copy(proxy = null), anchors).verifier
 		val source = factory.buildTspSource(TimestampServerConfig(url = "$target/tsa", timeout = TIMEOUT_MS))
 
 		val toConfigured = sentTo(configuredProxy) {

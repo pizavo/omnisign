@@ -73,6 +73,7 @@ class DataLoaderProxyTest : FunSpec({
 	)
 	val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt(target)
 	val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
+	val anchors = listOf(DataLoaderTimeoutTest.trustAnchor(issuer))
 
 	test("a timestamp source sends its request through the proxy the JVM's properties name") {
 		val source = factory.buildTspSource(TimestampServerConfig(url = "$target/tsa", timeout = TIMEOUT_MS))
@@ -84,9 +85,9 @@ class DataLoaderProxyTest : FunSpec({
 
 	test("every verifier that fetches revocation data asks the OCSP responder and the CRL's host through the proxy") {
 		mapOf(
-			"signing" to factory.buildSigningCertificateVerifier(config).verifier,
-			"extension" to factory.buildExtendCertificateVerifier(config).verifier,
-			"validation" to factory.buildValidationCertificateVerifier(config).verifier,
+			"signing" to factory.buildSigningCertificateVerifier(config, anchors).verifier,
+			"extension" to factory.buildExtendCertificateVerifier(config, anchors).verifier,
+			"validation" to factory.buildValidationCertificateVerifier(config, anchors).verifier,
 		).forEach { (name, verifier) ->
 			withClue(name) {
 				val before = proxy.requests.size

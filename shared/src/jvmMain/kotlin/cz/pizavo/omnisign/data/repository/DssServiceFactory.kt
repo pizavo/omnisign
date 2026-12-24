@@ -29,11 +29,9 @@ import eu.europa.esig.dss.model.tsl.TLValidationJobSummary
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
 import eu.europa.esig.dss.pdf.PdfMemoryUsageSetting
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
-import eu.europa.esig.dss.service.crl.OnlineCRLSource
 import eu.europa.esig.dss.service.http.commons.*
 import eu.europa.esig.dss.service.http.proxy.ProxyConfig
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
-import eu.europa.esig.dss.service.ocsp.OnlineOCSPSource
 import eu.europa.esig.dss.service.tsp.OnlineTSPSource
 import eu.europa.esig.dss.spi.client.http.Protocol
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
@@ -392,18 +390,9 @@ class DssServiceFactory(
 			)
 		}
 
-		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
-		val ocspLoader = RevocationDataLoader(
-			config.ocsp.timeout,
-			ProxyAuthDataLoader.OCSP_REQUEST,
-			trustedSources.proxyLoginGuard,
-		)
-		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
-
+		wireRevocationSources(cv, config, proxy)
 		val alert = alertFactory()
 		cv.apply {
-			ocspSource = OnlineOCSPSource().apply { setDataLoader(ocspLoader) }
-			crlSource = OnlineCRLSource().apply { setDataLoader(crlLoader) }
 			isCheckRevocationForUntrustedChains = false
 			alertOnMissingRevocationData = alert.takeIf { reportMissingRevocationData }
 			alertOnUncoveredPOE = alert
@@ -472,6 +461,23 @@ class DssServiceFactory(
 			)
 		}
 
+		wireRevocationSources(cv, config, proxy)
+		val alert = alertFactory()
+		cv.apply {
+			alertOnUncoveredPOE = alert
+			alertOnNoRevocationAfterBestSignatureTime = alert
+		}
+
+		return CertificateVerifierResult(cv, tlWarnings)
+	}
+
+	/**
+	 * Give [cv] the sources that fetch revocation data online, through [proxy] and with the timeouts of
+	 * [config]. They ask the addresses a certificate names only when it was issued by a certificate authority
+	 * that is proven to be one, which the [ProvenAuthorities] of [cv] decides from its trust anchors, and the
+	 * addresses of the trusted lists for any certificate.
+	 */
+	private fun wireRevocationSources(cv: CommonCertificateVerifier, config: ResolvedConfig, proxy: ProxyConfig?) {
 		val crlLoader = RevocationDataLoader(config.crl.timeout, loginGuard = trustedSources.proxyLoginGuard)
 		val ocspLoader = RevocationDataLoader(
 			config.ocsp.timeout,
@@ -480,15 +486,10 @@ class DssServiceFactory(
 		)
 		listOf(crlLoader, ocspLoader).forEach { applyProxy(it, proxy) }
 
-		val alert = alertFactory()
-		cv.apply {
-			ocspSource = OnlineOCSPSource().apply { setDataLoader(ocspLoader) }
-			crlSource = OnlineCRLSource().apply { setDataLoader(crlLoader) }
-			alertOnUncoveredPOE = alert
-			alertOnNoRevocationAfterBestSignatureTime = alert
-		}
-
-		return CertificateVerifierResult(cv, tlWarnings)
+		val authorities = ProvenAuthorities { cv.trustedCertSources.isTrusted(it) }
+		cv.trustAnchorVerifier = authorities
+		cv.ocspSource = AuthorityCheckedOcspSource(ocspLoader, authorities)
+		cv.crlSource = AuthorityCheckedCrlSource(crlLoader, authorities)
 	}
 
 	/**
@@ -528,9 +529,9 @@ class DssServiceFactory(
 	 * because a trust anchor needs none — and reports B-T for a conformant B-LT document. See
 	 * [readPadesLevel] for the full account.
 	 *
-	 * No [OnlineCRLSource] or [OnlineOCSPSource] is wired, so the inspection never fetches revocation
-	 * data: it must describe the document as it stands, and fetching fresh revocation data would be
-	 * both a side effect the caller did not ask for and a way to report a level the bytes do not carry.
+	 * No CRL or OCSP source is wired, so the inspection never fetches revocation data: it must describe
+	 * the document as it stands, and fetching fresh revocation data would be both a side effect the
+	 * caller did not ask for and a way to report a level the bytes do not carry.
 	 *
 	 * The verifier is not strictly offline, though. Like every verifier built here it carries the AIA
 	 * source from [buildAiaSource]: when DSS cannot find a certificate's issuer in the document or

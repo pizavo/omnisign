@@ -180,9 +180,23 @@ loader below. Each verifier gets a source, a loader and a budget of its own, and
 builds one verifier, so nothing of this outlives an operation or reaches another one. A refused download
 fails like any other: DSS logs it and leaves the chain incomplete.
 
-Revocation sources are left alone: DSS fetches revocation data only for chains that end at a trust
-anchor, so those URLs come from trusted CAs. `buildTspSource()` constructs an `OnlineTSPSource`
-per configured timestamp server, wiring in that server's timeout and credentials.
+DSS fetches revocation data for every chain that ends at a trust anchor, and only the validation
+policy checks, after the download, whether the issuers in it are authorities. So an address comes from
+an authority only when every issuer above it is one. The two sources `wireRevocationSources` gives a
+verifier, `AuthorityCheckedOcspSource` and `AuthorityCheckedCrlSource`, ask `ProvenAuthorities` first:
+each issuer up to the trust anchor has to state that it is an authority (`cA`, and `keyCertSign` where
+it has a key usage) or be an anchor itself. DSS hands a revocation source only the certificate and its
+direct issuer, which may be forged too, so `ProvenAuthorities` is also the verifier's
+`TrustAnchorVerifier`: DSS asks that one about each certificate of a chain, from the lowest up to the
+first trusted one, right before it asks for revocation data, and has checked their signatures by then.
+A certificate without such a proof gets the addresses of the trusted lists alone, and a warning in the
+log names the certificate that lacks the proof. Its own addresses are not asked under the limits of
+the AIA downloads either, since the default policy fails a chain with an issuer that is no authority
+whatever its revocation data says. An authority of one's own whose certificate doesn't state it has to
+be trusted itself.
+
+`buildTspSource()` constructs an `OnlineTSPSource` per configured timestamp server, wiring in that
+server's timeout and credentials.
 Each data loader the factory builds, and the one `TrustedSourceRegistry` downloads trusted lists
 with, gets its timeout from `DssServiceFactory.applyTimeout`, which sets all four of
 `CommonsDataLoader`'s timeouts: connecting, leasing a pooled connection, the response, and each

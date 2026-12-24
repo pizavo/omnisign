@@ -171,10 +171,9 @@ aia:
   allowPrivateAddresses: true
 ```
 
-The server logs a warning at startup while this is on. Revocation data (CRL and OCSP) is fetched only
-for chains that end at a trusted certificate, so its URLs come from trusted CAs and are not
-restricted this way. The desktop app and the CLI apply the same scheme, time, number and size limits but
-allow internal addresses, because they process their own user's documents.
+The server logs a warning at startup while this is on. The desktop app and the CLI apply the same
+scheme, time, number and size limits but allow internal addresses, because they process their own
+user's documents.
 
 The JVM can download a missing issuer too, while it checks the TLS certificate of a server OmniSign
 connects to, such as one that publishes a trusted list. Its allowlist,
@@ -182,6 +181,41 @@ connects to, such as one that publishes a trusted list. Its allowlist,
 yourself, in the JDK's `java.security` file or as a system property, OmniSign sets it to DigiCert's
 repository `http://cacerts.digicert.com` alone, which the Irish trusted list's server needs. A list
 you have set is kept as it is, so add that repository to it if the server should download that list.
+
+## Revocation addresses {/* #revocation-addresses */}
+
+A certificate also names the addresses of its revocation data: an OCSP responder, a certificate
+revocation list (CRL), or both. A private CA often publishes them on an internal address, so they may
+be internal ones and use `http`, `https`, `ldap` or `ftp`. The server therefore asks them only for a
+certificate that a proven certificate authority issued: each issuer, from the certificate up to a
+trusted one, must
+
+- state that it is a certificate authority: `cA` in its basic constraints and, if it has a key usage,
+  `keyCertSign` in it; or
+- be a trusted certificate itself, from `signing.yml` or a trusted list.
+
+A chain that merely ends at a trusted certificate is not enough, as an ordinary certificate in it
+vouches for nothing below it. Validation rejects such a chain, and the server sends no request to the
+addresses in the certificates below the ordinary one. The same rule covers the certificates of
+signers, timestamps and OCSP responders. The addresses that trusted lists give for their services are
+always asked.
+
+A private CA keeps its revocation data once its root is among the
+[trusted certificates](signing-policy#trusted-certificates): the CAs between the root and the signer may
+come from the document alone. Only a CA whose certificate doesn't state that it is one has to be trusted
+itself. The server then logs a warning like this one, which names that certificate and its SHA-256
+fingerprint:
+
+```text
+The revocation data of the certificate 'CN=Jane Doe' is not fetched from the addresses it names, because
+its issuer is not proven to be a certificate authority: the proof is missing for 'CN=Old Internal CA'
+(sha256-1a2b…). …
+```
+
+If the certificate belongs to your own CA, add it to `trustedCertificates` in `signing.yml`. If it
+doesn't, leave it out: the document holds forged certificates. A trusted certificate counts as an
+authority whatever it says of itself, so trust only certificates of CAs and timestamp servers you
+know, not those of single users.
 
 ## Other hardening
 

@@ -1,0 +1,119 @@
+package cz.pizavo.omnisign.data.repository
+
+import cz.pizavo.omnisign.data.service.DssTokenService
+import cz.pizavo.omnisign.data.service.Pkcs11Discoverer
+import cz.pizavo.omnisign.data.service.Pkcs11SessionCache
+import cz.pizavo.omnisign.data.service.Pkcs11TokenLocks
+import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
+import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
+import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.service.CrlConfig
+import cz.pizavo.omnisign.domain.model.config.service.OcspConfig
+import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
+import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
+import cz.pizavo.omnisign.domain.model.parameters.SigningParameters
+import cz.pizavo.omnisign.domain.model.parameters.ValidationParameters
+import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.result.OperationResult
+import cz.pizavo.omnisign.domain.model.result.SigningResult
+import cz.pizavo.omnisign.domain.model.validation.ValidationReport
+import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.repository.ConfigRepository
+import cz.pizavo.omnisign.domain.repository.TrustStore
+import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
+import cz.pizavo.omnisign.domain.service.TimestampHashAlgorithmGuard
+import cz.pizavo.omnisign.platform.PasswordCallback
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
+
+/**
+ * Signs, extends and validates documents for specs with the real repositories and the verifiers
+ * [factory] builds, up to B-LT and without a trusted list, trusting what [trustStore] holds.
+ *
+ * It signs with a PKCS#12 file it writes into [directory]. Nothing can prompt or look for a token.
+ *
+ * @param timestampServer The address of the timestamp server, for operations that need one.
+ * @param timeoutMillis The configured timeout of the OCSP and CRL requests.
+ */
+class DocumentOperations(
+	private val factory: DssServiceFactory,
+	private val trustStore: TrustStore,
+	private val directory: File,
+	timestampServer: String? = null,
+	timeoutMillis: Int = 5_000,
+) {
+
+	private val config = ResolvedConfig(
+		hashAlgorithm = HashAlgorithm.SHA256,
+		encryptionAlgorithm = null,
+		signatureLevel = SignatureLevel.PADES_BASELINE_LT,
+		timestampServer = timestampServer?.let { TimestampServerConfig(url = it) },
+		ocsp = OcspConfig(timeout = timeoutMillis),
+		crl = CrlConfig(timeout = timeoutMillis),
+		validation = ValidationConfig(checkRevocation = true, useEuLotl = false),
+	)
+
+	private val configRepository = mockk<ConfigRepository>().also {
+		coEvery { it.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
+	}
+
+	private val guard = TimestampHashAlgorithmGuard(AlgorithmExpirationChecker())
+
+	private val signing: DssSigningRepository by lazy {
+		val discoverer = mockk<Pkcs11Discoverer>()
+		every { discoverer.discoveryRunning } returns MutableStateFlow(false)
+		every { discoverer.getCachedTokens() } returns emptyList()
+		DssSigningRepository(
+			DssTokenService(mockk<PasswordCallback>(), pkcs11Discoverer = discoverer), configRepository,
+			mockk(relaxed = true), factory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
+			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(),
+			DssLogCapture(), guard, Pkcs11TokenLocks(),
+		)
+	}
+
+	private val archiving = DssArchivingRepository(
+		configRepository, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+		DocumentInputErrorDetector(), trustStore, mockk(relaxed = true), SignatureSpaceErrorDetector(),
+		DssLogCapture(), guard,
+	)
+
+	private val validation =
+		DssValidationRepository(factory, trustStore, DssWarningSanitizer(), DocumentInputErrorDetector())
+
+	/** Sign [document] at [level] as [signer]. */
+	suspend fun sign(
+		signer: LoopbackPki.Member,
+		document: ByteArray = LoopbackPki.unsignedPdf(),
+		level: SignatureLevel = SignatureLevel.PADES_BASELINE_LT,
+	): OperationResult<SigningResult> = signing.signDocument(
+		SigningParameters(
+			inputBytes = document,
+			inputName = "input.pdf",
+			keystoreFile = File(directory, "${signer.name}.p12").apply { writeBytes(signer.p12()) }.path,
+			keystorePassword = LoopbackPki.PASSWORD.sensitive(),
+			signatureLevel = level,
+			resolvedConfig = config,
+		)
+	)
+
+	/** Extend [document] to B-LT. */
+	suspend fun extend(document: ByteArray): OperationResult<ArchivingResult> = archiving.extendDocument(
+		ArchivingParameters(
+			inputBytes = document,
+			inputName = "signed.pdf",
+			targetLevel = SignatureLevel.PADES_BASELINE_LT,
+			resolvedConfig = config,
+		)
+	)
+
+	/** Validate [document]. */
+	suspend fun validate(document: ByteArray): OperationResult<ValidationReport> = validation.validateDocument(
+		ValidationParameters(inputBytes = document, inputName = "signed.pdf", resolvedConfig = config)
+	)
+}

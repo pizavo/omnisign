@@ -44,6 +44,14 @@ Each certificate entry shows:
 - **Expiry** — the certificate's *not-after* date.
 - **Fingerprint** — a shortened SHA-256 fingerprint (e.g. `sha256-1a2b3c…7d8e9f`).
 
+## Private certificate authorities
+
+The revocation data of a chain is fetched when each issuer in it, up to the trusted certificate,
+states that it is a certificate authority or is trusted itself. A private CA therefore needs only its
+root among the trusted certificates, unless the certificate of a CA below it doesn't state that it is
+one. The log then names that certificate in a warning. Trust it as well if it belongs to your own CA,
+and leave it out if it doesn't, as the document then holds forged certificates.
+
 ## Adding a certificate from a validation report
 
 You can trust a certificate straight from a validation report, without opening Settings or a profile

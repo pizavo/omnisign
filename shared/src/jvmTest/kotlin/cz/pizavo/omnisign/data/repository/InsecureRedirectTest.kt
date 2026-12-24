@@ -142,8 +142,9 @@ class InsecureRedirectTest : FunSpec({
 	test("revocation data and issuers are still downloaded from where an https server redirects them over http") {
 		val leaf = DataLoaderTimeoutTest.certificateWithRevocationAt("https://ca.test")
 		val issuer = DataLoaderTimeoutTest.selfSignedCertificate()
+		val anchors = listOf(DataLoaderTimeoutTest.trustAnchor(issuer))
 		FakeTunnelProxy(listOf(null), redirect("http://ca.test/moved")).use { proxy ->
-			val verifier = newFactory().buildValidationCertificateVerifier(configFor(proxy)).verifier
+			val verifier = newFactory().buildValidationCertificateVerifier(configFor(proxy), anchors).verifier
 			mapOf(
 				"OCSP" to { verifier.ocspSource.getRevocationToken(leaf, issuer) },
 				"CRL" to { verifier.crlSource.getRevocationToken(leaf, issuer) },
