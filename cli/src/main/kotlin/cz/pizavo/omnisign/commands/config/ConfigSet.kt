@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.commands.config
 
+import arrow.core.getOrElse
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
@@ -11,6 +12,7 @@ import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.CLEAR_FLAGS_EPILOG
 import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
@@ -21,12 +23,13 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
-import cz.pizavo.omnisign.cli.resolvePasswordOption
-import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
+import cz.pizavo.omnisign.cli.withNewTimestampPassword
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
+import cz.pizavo.omnisign.domain.model.config.GlobalConfig
+import cz.pizavo.omnisign.domain.model.config.disabledDefaultError
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -46,8 +49,9 @@ import kotlin.time.Clock
  * Only the provided options will be changed; omitted options remain unchanged.
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
- * never written to the plain-text config file. It is stored before the configuration is saved, and a
- * password the store does not keep stops the command with nothing saved.
+ * never written to the plain-text config file. It is stored last, after every check of the new settings, so
+ * that settings that are refused store none, and before the configuration is saved: a password the store does
+ * not keep stops the command with nothing saved.
  *
  * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
  * that policy. The custom policy without a file, given here or stored, and the file with another
@@ -61,7 +65,8 @@ import kotlin.time.Clock
  * timestamp server, and `--clear-algo-constraints` and `--clear-algo-expiry-overrides` remove the algorithm
  * constraints or only their date overrides, which `--remove-algo-expiry-override` removes one at a time. A
  * clear flag given with an option that sets what it removes stops the command with nothing saved
- * ([refuseClearWithSetting]).
+ * ([refuseClearWithSetting]), except `--clear-algo-expiry-overrides` with `--algo-expiry-override`, which
+ * replaces the stored overrides.
  *
  * The `--proxy-*` options ([ProxyOptions]) set the HTTP proxy of the online requests, its password
  * stored in the keychain as the timestamp server's is.
@@ -174,7 +179,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 
 	private val clearAlgoExpiryOverrides by option(
 		"--clear-algo-expiry-overrides",
-		help = "Remove all per-algorithm expiration date overrides"
+		help = "Remove all per-algorithm expiration date overrides; together with --algo-expiry-override, " +
+				"replace them with the new ones"
 	).flag(default = false)
 
 	private val removeAlgoExpiryOverride by option(
@@ -221,6 +227,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	override fun help(context: Context): String =
 		"Set global configuration defaults"
 	
+	override fun helpEpilog(context: Context): String = CLEAR_FLAGS_EPILOG
+	
 	override fun run(): Unit = runBlocking {
 		if (listOf(
 				hashAlgorithm, encryptionAlgorithm, signatureLevel, timestampUrl, timestampUsername,
@@ -239,47 +247,28 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 		}
 		refuseClearWithSetting()
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
-		val stored = configRepository.getCurrentConfig().global
+		val stored = configRepository.loadConfig().getOrElse { failWith(it, "Failed to save configuration") }.global
 		proxy.check(this@ConfigSet, stored.proxy, credentialStore)
 		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
 			stored.validation.customPolicyPath
 		}
-		val storedTimestampServer = stored.timestampServer
-		val updatedTimestampServer = buildTimestampConfig(storedTimestampServer)
+		val patchedTimestampServer = patchTimestampConfig(stored.timestampServer)
+		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
+		stored.withOptions(selectedPolicy, today).copy(timestampServer = patchedTimestampServer)
+			.disabledDefaultError()?.let { failWith(it, "Failed to save configuration") }
+		val updatedTimestampServer = withNewTimestampPassword(
+			patchedTimestampServer, timestampPassword, credentialStore, passwordCallback
+		)
 		val updatedProxy = proxy.updated(this@ConfigSet, stored.proxy, credentialStore, passwordCallback)
 
-		val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
 		val result = setGlobalConfig {
-			copy(
-				defaultHashAlgorithm = hashAlgorithm ?: defaultHashAlgorithm,
-				defaultEncryptionAlgorithm = if (clearEncryptionAlgorithm) {
-					null
-				} else {
-					encryptionAlgorithm ?: defaultEncryptionAlgorithm
-				},
-				defaultSignatureLevel = signatureLevel ?: defaultSignatureLevel,
-				timestampServer = updatedTimestampServer,
-				disabledHashAlgorithms = (disabledHashAlgorithms + disableHashAlgorithm) - enableHashAlgorithm.toSet(),
-				disabledEncryptionAlgorithms = (disabledEncryptionAlgorithms + disableEncryptionAlgorithm) - enableEncryptionAlgorithm.toSet(),
-				pkcs11ProbeTimeoutSeconds = pkcs11ProbeTimeout?.toLong()?.coerceIn(1, 120)
-					?: pkcs11ProbeTimeoutSeconds,
-				trustedListRefreshIntervalHours = trustedListRefreshInterval?.toLong()?.coerceAtLeast(1)
-					?: trustedListRefreshIntervalHours,
-				proxy = updatedProxy,
-				validation = validation.copy(
-					policyType = selectedPolicy ?: validation.policyType,
-					customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
-					checkRevocation = checkRevocation ?: validation.checkRevocation,
-					useEuLotl = useEuLotl ?: validation.useEuLotl,
-					algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints, today),
-				)
-			)
+			withOptions(selectedPolicy, today).copy(timestampServer = updatedTimestampServer, proxy = updatedProxy)
 		}
 		result.fold(
 			ifLeft = { failWith(it, "Failed to save configuration") },
 			ifRight = {
 				echo("✅ Global configuration updated.")
-				warnIfTimestampPasswordLeftBehind(storedTimestampServer, updatedTimestampServer)
+				warnIfTimestampPasswordLeftBehind(stored.timestampServer, updatedTimestampServer)
 				proxy.warnIfPasswordLeftBehind(this@ConfigSet, stored.proxy, updatedProxy)
 				if (timestampUrl != null || timestampUsername != null) {
 					warnIfTimestampPasswordInClear(updatedTimestampServer?.url, updatedTimestampServer?.username)
@@ -290,12 +279,42 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	}
 
 	/**
+	 * These global settings with every option applied that sets neither the timestamp server nor the proxy, whose
+	 * passwords [run] stores first, with [policy], the validation policy the options select
+	 * ([requireUsableValidationPolicy]), and [today] as the date a change of the algorithm constraints is stamped
+	 * with.
+	 */
+	private fun GlobalConfig.withOptions(policy: ValidationPolicyType?, today: LocalDate): GlobalConfig = copy(
+		defaultHashAlgorithm = hashAlgorithm ?: defaultHashAlgorithm,
+		defaultEncryptionAlgorithm = if (clearEncryptionAlgorithm) {
+			null
+		} else {
+			encryptionAlgorithm ?: defaultEncryptionAlgorithm
+		},
+		defaultSignatureLevel = signatureLevel ?: defaultSignatureLevel,
+		disabledHashAlgorithms = (disabledHashAlgorithms + disableHashAlgorithm) - enableHashAlgorithm.toSet(),
+		disabledEncryptionAlgorithms =
+			(disabledEncryptionAlgorithms + disableEncryptionAlgorithm) - enableEncryptionAlgorithm.toSet(),
+		pkcs11ProbeTimeoutSeconds = pkcs11ProbeTimeout?.toLong()?.coerceIn(1, 120) ?: pkcs11ProbeTimeoutSeconds,
+		trustedListRefreshIntervalHours = trustedListRefreshInterval?.toLong()?.coerceAtLeast(1)
+			?: trustedListRefreshIntervalHours,
+		validation = validation.copy(
+			policyType = policy ?: validation.policyType,
+			customPolicyPath = validationPolicyFile?.toStoredPath() ?: validation.customPolicyPath,
+			checkRevocation = checkRevocation ?: validation.checkRevocation,
+			useEuLotl = useEuLotl ?: validation.useEuLotl,
+			algorithmConstraints = patchAlgorithmConstraints(validation.algorithmConstraints, today),
+		)
+	)
+
+	/**
 	 * Stop the command with status 1, before anything is saved or stored, when a clear flag is given with an
 	 * option that sets what the flag removes ([refuseClearFlagClashes]), as `config profile edit` stops for a
 	 * profile's flags. So does `--remove-algo-expiry-override` with an `--algo-expiry-override` of the same name.
+	 * `--clear-algo-expiry-overrides` is missing on purpose: with `--algo-expiry-override` it replaces the stored
+	 * overrides with the ones given ([patchAlgorithmConstraints]).
 	 */
 	private fun refuseClearWithSetting() {
-		val setsOverride = "--algo-expiry-override".takeIf { algoExpiryOverride.isNotEmpty() }
 		val clashes = listOf(
 			"--clear-encryption-algorithm".takeIf { clearEncryptionAlgorithm } to
 					listOfNotNull("--encryption-algorithm".takeIf { encryptionAlgorithm != null }),
@@ -309,9 +328,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 			"--clear-algo-constraints".takeIf { clearAlgoConstraints } to listOfNotNull(
 				"--algo-expiration-level".takeIf { algoExpirationLevel != null },
 				"--algo-expiration-level-after-update".takeIf { algoExpirationLevelAfterUpdate != null },
-				setsOverride,
+				"--algo-expiry-override".takeIf { algoExpiryOverride.isNotEmpty() },
 			),
-			"--clear-algo-expiry-overrides".takeIf { clearAlgoExpiryOverrides } to listOfNotNull(setsOverride),
 		)
 		refuseClearFlagClashes(clashes + proxy.clashes())
 		val setAndRemoved = algoExpiryOverride.map { it.first }.filter { it in removeAlgoExpiryOverride }
@@ -370,45 +388,30 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 	}
 
 	/**
-	 * Build the updated [TimestampServerConfig], merging CLI options onto [existing], or `null` when
-	 * [clearTimestamp] removes it, which [refuseClearWithSetting] gives with no other timestamp server option.
-	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the effective URL and username
-	 * together (see [storeTimestampPassword]). The password itself is never written to the config file.
-	 * Without a new password the stored one is kept while the URL points at the same server, and left
-	 * behind once it points at another ([TimestampServerConfig.credentialKeyKeptFor]).
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
-	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
-	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]), and so does a
-	 * password while no username is ([requireTimestampUsername]).
-	 *
-	 * [run] builds it before the update, from the same current configuration the update is applied to,
-	 * so that a password the keychain does not keep stops the command before anything is saved.
+	 * Merge the timestamp server options onto [existing], the password aside, which
+	 * [withNewTimestampPassword] stores afterwards, or return `null` when [clearTimestamp] removes the
+	 * server, which [refuseClearWithSetting] gives with no other timestamp server option.
+	 * The stored password is kept while the URL points at the same server, and left behind once it points
+	 * at another ([TimestampServerConfig.credentialKeyKeptFor]).
+	 * Any timestamp server option, a blank `--timestamp-url` among them, stops the command with nothing
+	 * saved while no URL is given or stored ([requireTimestampServerUrl]), and so does a password while no
+	 * username is ([requireTimestampUsername]).
 	 */
-	private fun buildTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
+	private fun patchTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
 		if (clearTimestamp) return null
 		val base = existing ?: TimestampServerConfig(url = "")
 		val effectiveUrl = timestampUrl ?: base.url
 		val effectiveUsername = timestampUsername ?: base.username
-		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
+		val givesSetting = timestampUrl != null || timestampUsername != null ||
 				timestampTimeout != null || timestampHashAlgorithm != null
-		if (givesSetting) requireTimestampServerUrl(effectiveUrl)
+		if (givesSetting || timestampPassword != null) requireTimestampServerUrl(effectiveUrl)
 		if (timestampPassword != null) requireTimestampUsername(effectiveUsername)
-		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
-		val hasUpdate = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
-		if (!hasUpdate) return existing
-
-		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, effectiveUrl, effectiveUsername, resolvedPassword)
-		} else {
-			base.credentialKeyKeptFor(effectiveUrl)
-		}
+		if (!givesSetting) return existing
 
 		return base.copy(
 			url = effectiveUrl,
 			username = effectiveUsername,
-			credentialKey = effectiveCredentialKey,
+			credentialKey = base.credentialKeyKeptFor(effectiveUrl),
 			timeout = timestampTimeout ?: base.timeout,
 			hashAlgorithm = timestampHashAlgorithm ?: base.hashAlgorithm,
 		)

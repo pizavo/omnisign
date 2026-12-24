@@ -104,9 +104,8 @@ A clear flag given with an option that sets what it removes, such as `--clear-ti
 `--timestamp-url`, stops `edit` with status 1 before a password is asked for or stored and before
 anything is saved: give only one of the two. One pair works together:
 `--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces every stored override with the
-new ones. (`config set` refuses that pair for the global overrides, so clear them there with one
-command and set the new ones with a second.) Clearing overrides the profile does not have changes
-nothing, the algorithm settings' update date included.
+new ones, as it does for the global overrides in `config set`. Clearing overrides the profile does not
+have changes nothing, the algorithm settings' update date included.
 
 A profile overrides only the settings it sets. A validation setting it leaves out, such as the
 validation policy, revocation checking or the EU LOTL, follows the global configuration, even when

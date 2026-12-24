@@ -578,7 +578,8 @@ omnisign config set [options]
 | `--clear-proxy-bypass`                         | Remove every host the proxy is bypassed for                                       |
 
 A `--clear-*` or `--remove-*` flag given with an option that sets what it removes stops the command,
-and nothing is saved.
+and nothing is saved. One pair works together: `--clear-algo-expiry-overrides` with
+`--algo-expiry-override` replaces the stored overrides with the new ones.
 
 **Example:**
 

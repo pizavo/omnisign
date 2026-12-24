@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.enum
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import cz.pizavo.omnisign.cli.CLEAR_FLAGS_EPILOG
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_SERVER_NOTE
 import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.asSensitive
@@ -20,11 +21,10 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
-import cz.pizavo.omnisign.cli.resolvePasswordOption
-import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
+import cz.pizavo.omnisign.cli.withNewTimestampPassword
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -197,10 +197,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	override fun help(context: Context): String =
 		"Edit an existing configuration profile (only supplied options are changed)"
 	
-	override fun helpEpilog(context: Context): String =
-		"A --clear-* flag is refused together with an option that sets what it removes, because only one of them " +
-				"can be meant. --clear-algo-expiry-overrides is the exception: together with " +
-				"--algo-expiry-override, the new overrides replace every stored one."
+	override fun helpEpilog(context: Context): String = CLEAR_FLAGS_EPILOG
 	
 	override fun run(): Unit = runBlocking {
 		if (!hasAnyChange) {
@@ -225,7 +222,11 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 				}
 				val patched = buildPatchedProfile(existing, selectedPolicy)
 				patched.disabledOverrideError()?.let { failWith(it, "Failed to save profile") }
-				val updated = patched.copy(timestampServer = storeNewTimestampPassword(patched.timestampServer))
+				val updated = patched.copy(
+					timestampServer = withNewTimestampPassword(
+						patched.timestampServer, timestampPassword, credentialStore, passwordCallback
+					)
+				)
 				manageProfile.upsert(updated).fold(
 					ifLeft = { failWith(it, "Failed to save profile") },
 					ifRight = {
@@ -382,7 +383,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	
 	/**
 	 * Patch [existing] timestamp config with the supplied options, the password aside, which
-	 * [storeNewTimestampPassword] stores afterwards.
+	 * [withNewTimestampPassword] stores afterwards.
 	 * When [clearTimestamp] is set the entire TSA block is removed, which [refuseClearWithSetting] gives with no
 	 * other timestamp server option.
 	 * The stored password is kept while the URL points at the same server, and left behind once it points at
@@ -410,20 +411,6 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 			hashAlgorithm = timestampHashAlgorithm ?: existing?.hashAlgorithm
 				?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 		)
-	}
-
-	/**
-	 * Persist [timestampPassword], when it is supplied, in the OS keychain under
-	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the URL and username of [server], the profile's patched
-	 * timestamp config, together (see [storeTimestampPassword]), and return [server] naming that key.
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback]; when it is
-	 * cancelled, [server] is returned as it is.
-	 * A password the keychain does not keep stops the command before the profile is saved.
-	 */
-	private fun storeNewTimestampPassword(server: TimestampServerConfig?): TimestampServerConfig? {
-		val username = server?.username ?: return server
-		val password = resolvePasswordOption(timestampPassword, passwordCallback) ?: return server
-		return server.copy(credentialKey = storeTimestampPassword(credentialStore, server.url, username, password))
 	}
 }
 

@@ -18,10 +18,9 @@ import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
 import cz.pizavo.omnisign.cli.requireUsableValidationPolicy
-import cz.pizavo.omnisign.cli.resolvePasswordOption
-import cz.pizavo.omnisign.cli.storeTimestampPassword
 import cz.pizavo.omnisign.cli.toStoredPath
 import cz.pizavo.omnisign.cli.warnIfTimestampPasswordInClear
+import cz.pizavo.omnisign.cli.withNewTimestampPassword
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
@@ -42,7 +41,8 @@ import kotlin.time.Clock
  * CLI subcommand for creating or updating a named profile.
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
- * never written to the plain-text config file.
+ * never written to the plain-text config file. It is stored last, after every check of the new profile
+ * ([ManageProfileUseCase.checkUpsert]), so that a profile that is refused stores none.
  *
  * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
  * that policy. The custom policy without a file, given here or set in the global configuration, and
@@ -149,23 +149,26 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 		val selectedPolicy = requireUsableValidationPolicy(validationPolicy, validationPolicyFile) {
 			configRepository.getCurrentConfig().global.validation.customPolicyPath
 		}
-		val tsConfig = buildTimestampConfig()
 		val profile = ProfileConfig(
 			name = name,
 			description = description,
 			hashAlgorithm = hashAlgorithm,
 			encryptionAlgorithm = encryptionAlgorithm,
 			signatureLevel = signatureLevel,
-			timestampServer = tsConfig,
+			timestampServer = buildTimestampConfig(),
 			disabledHashAlgorithms = disableHashAlgorithm.toSet(),
 			disabledEncryptionAlgorithms = disableEncryptionAlgorithm.toSet(),
 			validation = buildValidation(selectedPolicy)
 		)
-		manageProfile.upsert(profile).fold(
+		manageProfile.checkUpsert(profile).onLeft { failWith(it, "Failed to save profile") }
+		val timestampServer = withNewTimestampPassword(
+			profile.timestampServer, timestampPassword, credentialStore, passwordCallback
+		)
+		manageProfile.upsert(profile.copy(timestampServer = timestampServer)).fold(
 			ifLeft = { failWith(it, "Failed to save profile") },
 			ifRight = {
 				echo("✅ Profile '$name' saved.")
-				warnIfTimestampPasswordInClear(tsConfig?.url, tsConfig?.username)
+				warnIfTimestampPasswordInClear(timestampServer?.url, timestampServer?.username)
 			}
 		)
 	}
@@ -193,38 +196,24 @@ class ProfileCreate : CliktCommand(name = "create"), KoinComponent {
 	}
 	
 	/**
-	 * Build a [TimestampServerConfig] from the provided options.
-	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the URL and username together
-	 * (see [storeTimestampPassword]).
-	 * The password itself is never written to the config file.
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
-	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
-	 * with nothing saved while no URL is given ([requireTimestampServerUrl]): the profile's timestamp
-	 * server would replace the global one, with an empty URL. So does a password while no username is
-	 * given ([requireTimestampUsername]).
-	 * A password the keychain does not keep stops the command before the profile is saved.
+	 * Build a [TimestampServerConfig] from the provided options, the password aside, which
+	 * [withNewTimestampPassword] stores afterwards.
+	 * Any timestamp server option, a blank `--timestamp-url` among them, stops the command with nothing
+	 * saved while no URL is given ([requireTimestampServerUrl]): the profile's timestamp server would
+	 * replace the global one, with an empty URL. So does a password while no username is given
+	 * ([requireTimestampUsername]).
 	 */
 	private fun buildTimestampConfig(): TimestampServerConfig? {
-		val effectiveUrl = timestampUrl ?: ""
-		val effectiveUsername = timestampUsername
+		val url = timestampUrl.orEmpty()
 		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
 				timestampTimeout != null || timestampHashAlgorithm != null
-		if (givesSetting) requireTimestampServerUrl(effectiveUrl, PROFILE_TIMESTAMP_SERVER_NOTE)
-		if (timestampPassword != null) requireTimestampUsername(effectiveUsername, PROFILE_TIMESTAMP_USERNAME_NOTE)
-		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
-		val hasTs = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
-		if (!hasTs) return null
-
-		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, effectiveUrl, effectiveUsername, resolvedPassword)
-		} else null
+		if (!givesSetting) return null
+		requireTimestampServerUrl(url, PROFILE_TIMESTAMP_SERVER_NOTE)
+		if (timestampPassword != null) requireTimestampUsername(timestampUsername, PROFILE_TIMESTAMP_USERNAME_NOTE)
 
 		return TimestampServerConfig(
-			url = effectiveUrl,
-			username = effectiveUsername,
-			credentialKey = effectiveCredentialKey,
+			url = url,
+			username = timestampUsername,
 			timeout = timestampTimeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
 			hashAlgorithm = timestampHashAlgorithm ?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 		)

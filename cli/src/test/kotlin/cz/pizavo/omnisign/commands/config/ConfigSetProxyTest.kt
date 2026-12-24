@@ -64,6 +64,7 @@ class ConfigSetProxyTest : FunSpec({
 		every { credentialStore.isPersistent } returns true
 		every { credentialStore.setPassword(any(), any(), any()) } returns Unit.right()
 		coEvery { configRepository.getCurrentConfig() } returns AppConfig()
+		coEvery { configRepository.loadConfig() } coAnswers { configRepository.getCurrentConfig().right() }
 		coEvery { setGlobalConfig(any()) } returns Unit.right()
 	}
 
