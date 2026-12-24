@@ -14,8 +14,8 @@ import kotlin.time.Duration
  *
  * The tokens of one login form a chain: [issue] starts it, and each [rotate] exchanges its newest
  * token for the next. The store remembers which login a token belongs to, and keeps a used token
- * until it would have expired, so it can tell a token that comes back after its use from one it
- * never issued (RFC 9700 §4.14.2).
+ * for as long as that login has a valid one, so it can tell a token that comes back after its use
+ * from one it never issued (RFC 9700 §4.14.2).
  *
  * Two pluggability levels:
  *
