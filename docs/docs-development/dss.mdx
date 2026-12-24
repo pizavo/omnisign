@@ -187,7 +187,15 @@ server's password, and read a timestamp reply in its body. `ProxyTunnelExec`, on
 one that connects and one behind it, notes whether the request ever reached the tunnel, and ends it
 with a `ProxyTunnelRefusedException` when it did not. A third stands in front of `ProxyLoginExec`,
 which has to see a `407` first. An `http` request has no tunnel: the proxy answers it in the server's
-place, and nothing tells the two apart.
+place, and nothing tells the two apart but a `407`, with which a proxy asks for its login. When none is
+configured, `ProxyLoginExec` ends the request with a `ProxyLoginRequiredException`, unless a document
+names the server, which could send a `407` of its own.
+
+HttpClient also reports a proxy it cannot connect to with the exceptions it has for a server, behind
+the server's URL. `ProxyConnectExec` turns those into a `ProxyUnreachableException`, which names the
+proxy. `TspErrorDetector` recognizes it and the refusals of a proxy, so that the error of a timestamp
+blames the proxy, and counts the timestamp server as unreachable, which ends a renewal batch for that
+server.
 
 A `ProxyAuthDataLoader` does not follow a redirect from `https` to `http` either
 (`HttpsKeepingRedirectStrategy`), because `https` alone protects a trusted list configured without a

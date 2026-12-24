@@ -61,6 +61,8 @@
 	<string name="err_signing_algorithm_expired">Platnost algoritmu %1$s vypršela dne %2$s podle ETSI TS 119 312. Podpisy vytvořené tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnost hašovacího algoritmu časového razítka %1$s vypršela dne %2$s podle ETSI TS 119 312. Časová razítka vytvořená s tímto algoritmem nemusí projít ověřením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových razítek (%1$s) se nepodařilo kontaktovat. Zkontrolujte připojení k síti a zda server přijímá požadavky.</string>
+	<string name="err_timestamp_proxy_unreachable">Proxy server se nepodařilo kontaktovat, takže se požadavek na server časových razítek (%1$s) neodeslal. Zkontrolujte připojení k síti a nastavení proxy serveru.</string>
+	<string name="err_timestamp_proxy_refused">Proxy server nepředal požadavek serveru časových razítek (%1$s). Zkontrolujte nastavení proxy serveru a zda proxy server tento server povoluje a dokáže se k němu připojit.</string>
 	<string name="err_timestamp_malformed_response">Server časových razítek (%1$s) vrátil poškozenou odpověď. Server může být dočasně nedostupný nebo vracet chybovou stránku, případně adresa URL nemusí být platným koncovým bodem RFC 3161. Ověřte adresu URL serveru časových razítek a zkuste to znovu.</string>
 	<string name="err_timestamp_no_token">Server časových razítek (%1$s) nevytvořil token časového razítka</string>
 	<string name="err_timestamp_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s</string>

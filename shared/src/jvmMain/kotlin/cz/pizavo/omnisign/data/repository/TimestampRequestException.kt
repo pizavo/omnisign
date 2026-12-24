@@ -11,10 +11,11 @@ import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
  *
  * @param message The message of that exception with the URL as [shownUrl] shows it
  *   ([TspErrorDetector.details]).
- * @property unreachable Whether that exception says that the server was not reached
- *   ([isTransportFailure]), which this one has no causes to tell.
+ * @property transportFailure What that exception says kept the request from the server
+ *   ([Throwable.transportFailure]), which this one has no causes to tell, or `null` when the server answered.
  */
-class TimestampRequestException(message: String?, val unreachable: Boolean) : DSSExternalResourceException(message)
+class TimestampRequestException(message: String?, val transportFailure: TransportFailure?) :
+	DSSExternalResourceException(message)
 
 /**
  * The result of [request], which needs the URL [url] of a timestamp server. An exception it throws is
@@ -25,5 +26,5 @@ internal inline fun <T> hidingTimestampUrl(url: String, request: () -> T): T = t
 	request()
 } catch (e: Exception) {
 	throw if (shownUrl(url) == url) e
-	else TimestampRequestException(TspErrorDetector().details(e, url), e.isTransportFailure())
+	else TimestampRequestException(TspErrorDetector().details(e, url), e.transportFailure())
 }

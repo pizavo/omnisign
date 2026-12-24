@@ -61,6 +61,8 @@
 	<string name="err_signing_algorithm_expired">Algorithm %1$s expired on %2$s per ETSI TS 119 312. Signatures created with this algorithm may fail validation.</string>
 	<string name="err_timestamp_algorithm_expired">Timestamp hash algorithm %1$s expired on %2$s per ETSI TS 119 312. Timestamps made with it may fail validation.</string>
 	<string name="err_timestamp_server_unreachable">Timestamp server (%1$s) could not be reached. Check the network connection and that the server is accepting requests.</string>
+	<string name="err_timestamp_proxy_unreachable">The proxy could not be reached, so the timestamp server (%1$s) was not asked. Check the network connection and the proxy settings.</string>
+	<string name="err_timestamp_proxy_refused">The proxy did not pass the request on to the timestamp server (%1$s). Check the proxy settings, and that the proxy allows and can reach this server.</string>
 	<string name="err_timestamp_malformed_response">Timestamp server (%1$s) returned a malformed response. The server may be temporarily unavailable, returning an error page, or the URL may not be a valid RFC 3161 endpoint. Please verify the timestamp server URL and try again.</string>
 	<string name="err_timestamp_no_token">Timestamp server (%1$s) failed to produce a timestamp token</string>
 	<string name="err_timestamp_rejected">Timestamp server (%1$s) rejected the request: %2$s</string>

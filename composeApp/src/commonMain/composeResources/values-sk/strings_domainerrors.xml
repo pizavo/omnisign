@@ -61,6 +61,8 @@
 	<string name="err_signing_algorithm_expired">Platnosť algoritmu %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Podpisy vytvorené týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_algorithm_expired">Platnosť hašovacieho algoritmu časovej pečiatky %1$s vypršala dňa %2$s podľa ETSI TS 119 312. Časové pečiatky vytvorené s týmto algoritmom nemusia prejsť overením.</string>
 	<string name="err_timestamp_server_unreachable">Server časových pečiatok (%1$s) sa nepodarilo kontaktovať. Skontrolujte pripojenie k sieti a či server prijíma požiadavky.</string>
+	<string name="err_timestamp_proxy_unreachable">Proxy server sa nepodarilo kontaktovať, takže sa požiadavka na server časových pečiatok (%1$s) neodoslala. Skontrolujte pripojenie k sieti a nastavenie proxy servera.</string>
+	<string name="err_timestamp_proxy_refused">Proxy server neodovzdal požiadavku serveru časových pečiatok (%1$s). Skontrolujte nastavenie proxy servera a či proxy server tento server povoľuje a dokáže sa k nemu pripojiť.</string>
 	<string name="err_timestamp_malformed_response">Server časových pečiatok (%1$s) vrátil poškodenú odpoveď. Server môže byť dočasne nedostupný alebo vracať chybovú stránku, prípadne adresa URL nemusí byť platným koncovým bodom RFC 3161. Overte adresu URL servera časových pečiatok a skúste to znova.</string>
 	<string name="err_timestamp_no_token">Server časových pečiatok (%1$s) nevytvoril token časovej pečiatky</string>
 	<string name="err_timestamp_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s</string>

@@ -20,6 +20,9 @@ import cz.pizavo.omnisign.domain.model.error.TimestampFailureKind
 import cz.pizavo.omnisign.domain.model.error.isServerWide
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
+import cz.pizavo.omnisign.domain.model.value.Sensitive
+import org.apache.hc.client5.http.ClientProtocolException
+import org.apache.hc.core5.http.HttpHost
 import org.bouncycastle.asn1.DERBitString
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import org.bouncycastle.asn1.cmp.PKIFreeText
@@ -459,6 +462,46 @@ class TspErrorDetectorTest : FunSpec({
 		val msg = detector.userMessage(ex, tsa).english()
 		msg shouldContain "could not be reached"
 		msg shouldContain tsa
+	}
+
+	val proxy = HttpHost("http", "proxy.example", 3128)
+	val proxyFailures = mapOf(
+		ProxyUnreachableException(proxy, ConnectException("Connection refused")) to
+				MessageKey.TIMESTAMP_PROXY_UNREACHABLE,
+		ClientProtocolException(ProxyTunnelRefusedException(proxy, HttpHost("https", "tsa.example.com", 443), 403)) to
+				MessageKey.TIMESTAMP_PROXY_REFUSED,
+		ClientProtocolException(
+			ProxyLoginRefusedException(ProxyLogin("proxy.example", 3128, "alice", Sensitive("secret")))
+		) to MessageKey.TIMESTAMP_PROXY_REFUSED,
+	)
+
+	test("a proxy that kept the request from the TSA is named as the cause, and the TSA counts as unreachable") {
+		proxyFailures.forEach { (failure, key) ->
+			withClue(failure) {
+				val ex = RuntimeException(
+					"Unable to process POST call for url [$tsa]. Reason : [${failure.message}]", failure,
+				)
+
+				detector.isServerUnreachable(ex, tsa) shouldBe true
+				detector.classify(ex, tsa) shouldBe TimestampFailureKind.UNREACHABLE
+				detector.userMessage(ex, tsa) shouldBe LocalizableText.of(key, tsa)
+				detector.userMessage(ex, tsa).english() shouldNotContain "proxy.example"
+			}
+		}
+	}
+
+	test("a proxy that kept a CRL's request from its server is not blamed on the TSA") {
+		proxyFailures.keys.forEach { failure ->
+			withClue(failure) {
+				val ex = RuntimeException(
+					"Unable to process GET call for url [$tsa/ca.crl]. Reason : [${failure.message}]", failure,
+				)
+
+				detector.isServerUnreachable(ex, tsa) shouldBe false
+				detector.isTimestampRequestFailure(ex, tsa) shouldBe false
+				detector.classify(ex, tsa).isServerWide shouldBe false
+			}
+		}
 	}
 
 	val unauthorized = "Not acceptable HTTP Status (HTTP status code : 401 / reason : Unauthorized)"

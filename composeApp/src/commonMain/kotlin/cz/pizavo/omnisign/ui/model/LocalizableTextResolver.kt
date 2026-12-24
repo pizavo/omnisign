@@ -83,6 +83,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.SIGNING_ALGORITHM_EXPIRED to Res.string.err_signing_algorithm_expired,
 	MessageKey.TIMESTAMP_ALGORITHM_EXPIRED to Res.string.err_timestamp_algorithm_expired,
 	MessageKey.TIMESTAMP_SERVER_UNREACHABLE to Res.string.err_timestamp_server_unreachable,
+	MessageKey.TIMESTAMP_PROXY_UNREACHABLE to Res.string.err_timestamp_proxy_unreachable,
+	MessageKey.TIMESTAMP_PROXY_REFUSED to Res.string.err_timestamp_proxy_refused,
 	MessageKey.TIMESTAMP_MALFORMED_RESPONSE to Res.string.err_timestamp_malformed_response,
 	MessageKey.TIMESTAMP_NO_TOKEN to Res.string.err_timestamp_no_token,
 	MessageKey.TIMESTAMP_REJECTED to Res.string.err_timestamp_rejected,

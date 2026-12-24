@@ -325,7 +325,8 @@ paths:
         '502':
           description: >
             The timestamp server, which signing at PADES_BASELINE_T and above calls, could not be
-            reached, refused the request or answered with something other than a timestamp token.
+            reached, also because of the server's outbound proxy, refused the request or answered with
+            something other than a timestamp token.
           content:
             application/json:
               schema:
@@ -522,9 +523,10 @@ paths:
           $ref: '#/components/responses/InternalError'
         '502':
           description: >
-            The timestamp server could not be reached, refused the request or answered with
-            something other than a timestamp token (`TIMESTAMP_FAILED`), or the revocation data the
-            target level embeds could not be obtained (`REVOCATION_INFO_ERROR`).
+            The timestamp server could not be reached, also because of the server's outbound proxy,
+            refused the request or answered with something other than a timestamp token
+            (`TIMESTAMP_FAILED`), or the revocation data the target level embeds could not be obtained
+            (`REVOCATION_INFO_ERROR`).
           content:
             application/json:
               schema:

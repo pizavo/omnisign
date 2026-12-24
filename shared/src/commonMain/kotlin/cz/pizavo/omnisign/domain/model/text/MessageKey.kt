@@ -229,6 +229,12 @@ enum class MessageKey {
 	/** The timestamp server could not be reached (arg: its URL). */
 	TIMESTAMP_SERVER_UNREACHABLE,
 
+	/** The proxy the timestamp request goes through could not be reached (arg: the timestamp server's URL). */
+	TIMESTAMP_PROXY_UNREACHABLE,
+
+	/** The proxy did not pass the timestamp request on (arg: the timestamp server's URL). */
+	TIMESTAMP_PROXY_REFUSED,
+
 	/** The timestamp server answered with something other than an RFC 3161 timestamp token (arg: its URL). */
 	TIMESTAMP_MALFORMED_RESPONSE,
 

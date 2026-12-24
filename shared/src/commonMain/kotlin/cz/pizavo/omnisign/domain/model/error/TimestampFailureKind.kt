@@ -13,7 +13,8 @@ enum class TimestampFailureKind {
 
     /**
      * The request never reached the server — a connect or read timeout, a refused or reset
-     * connection, an unresolvable host, or a TLS failure.
+     * connection, an unresolvable host, a TLS failure, or a proxy that could not be reached itself or
+     * did not pass the request on.
      */
     UNREACHABLE,
 

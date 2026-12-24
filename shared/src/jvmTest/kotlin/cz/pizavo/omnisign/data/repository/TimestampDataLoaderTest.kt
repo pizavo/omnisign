@@ -127,7 +127,7 @@ class TimestampDataLoaderTest : FunSpec({
 		failure.shouldNotBeInstanceOf<TimestampRequestException>()
 		failure.message.shouldNotBeNull() shouldContain "Unable to process POST call for url [http://$closed/path]"
 		failure.cause.shouldNotBeNull()
-		failure.isTransportFailure() shouldBe true
+		failure.transportFailure() shouldBe TransportFailure.SERVER_UNREACHABLE
 	}
 
 	test("a URL that is no URI fails without its credentials too, and as it is when it holds none") {

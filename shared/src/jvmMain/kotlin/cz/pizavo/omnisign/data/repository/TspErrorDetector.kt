@@ -129,12 +129,12 @@ class TspErrorDetector {
 	 * `Unable to process POST call for url [...]. Reason : [...]`, and produces that same shape for an
 	 * OCSP or CRL fetch.
 	 *
-	 * - The cause chain must contain a transport exception ([isTransportFailure]), which rules out a server
-	 *   that answered.
+	 * - The cause chain must say that the server or a proxy on the way to it was not reached, or that the
+	 *   proxy did not pass the request on ([TransportFailure]), which rules out a server that answered.
 	 * - A message must name [tsaUrl] between square brackets, which rules out a revocation endpoint
 	 *   failing while the TSA is fine, one under the TSA's own address included.
 	 *
-	 * A [TimestampRequestException] says itself whether the TSA was reached.
+	 * A [TimestampRequestException] says itself what kept the request from the TSA.
 	 *
 	 * [isTspException] does not cover this case, because it looks for TSP wording that a transport
 	 * failure never carries: the request never reached the protocol layer.
@@ -145,7 +145,20 @@ class TspErrorDetector {
 	 * @return `true` when the TSA could not be reached at all.
 	 */
 	fun isServerUnreachable(exception: Throwable, tsaUrl: String?): Boolean =
-		failedRequest(exception)?.unreachable ?: (namesTsa(exception, tsaUrl) && exception.isTransportFailure())
+		transportFailure(exception, tsaUrl) != null
+
+	/**
+	 * What kept the request of [exception] from the TSA at [tsaUrl], or `null` when the TSA answered or the
+	 * failure cannot be put down to it ([isServerUnreachable]).
+	 */
+	private fun transportFailure(exception: Throwable, tsaUrl: String?): TransportFailure? {
+		val request = failedRequest(exception)
+		return when {
+			request != null -> request.transportFailure
+			namesTsa(exception, tsaUrl) -> exception.transportFailure()
+			else -> null
+		}
+	}
 
 	/** The [TimestampRequestException] in the [exception] cause chain, or `null` when there is none. */
 	private fun failedRequest(exception: Throwable): TimestampRequestException? =
@@ -227,6 +240,10 @@ class TspErrorDetector {
 	 * named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
 	 * (e.g., the TSA returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
 	 *
+	 * When a proxy kept the request from the server, because it could not be reached itself or did not
+	 * pass the request on, the message says so. It does not name the proxy, which clients of the server
+	 * have no business to know; the message of the exception does.
+	 *
 	 * A refusal that names `badAlg` gets the remedy along: the server does not support
 	 * [hashAlgorithm], the hash algorithm set for the timestamp server, so another one is to be set,
 	 * SHA-256 unless it was SHA-256 already, as that is the one nearly every server supports.
@@ -239,9 +256,13 @@ class TspErrorDetector {
 	 */
 	fun userMessage(exception: Throwable, tsaUrl: String, hashAlgorithm: HashAlgorithm? = null): LocalizableText.Keyed {
 		val server = shownUrl(tsaUrl)
-		if (isServerUnreachable(exception, tsaUrl)) {
-			return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, server)
+		val notReached = when (transportFailure(exception, tsaUrl)) {
+			TransportFailure.SERVER_UNREACHABLE -> MessageKey.TIMESTAMP_SERVER_UNREACHABLE
+			TransportFailure.PROXY_UNREACHABLE -> MessageKey.TIMESTAMP_PROXY_UNREACHABLE
+			TransportFailure.PROXY_REFUSED -> MessageKey.TIMESTAMP_PROXY_REFUSED
+			null -> null
 		}
+		if (notReached != null) return LocalizableText.of(notReached, server)
 
 		if (isMalformedResponse(exception)) {
 			return LocalizableText.of(MessageKey.TIMESTAMP_MALFORMED_RESPONSE, server)

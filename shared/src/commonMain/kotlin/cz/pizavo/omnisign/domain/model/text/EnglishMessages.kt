@@ -190,6 +190,12 @@ internal object EnglishMessages {
 		MessageKey.TIMESTAMP_SERVER_UNREACHABLE ->
 			"Timestamp server (%1\$s) could not be reached. " +
 				"Check the network connection and that the server is accepting requests."
+		MessageKey.TIMESTAMP_PROXY_UNREACHABLE ->
+			"The proxy could not be reached, so the timestamp server (%1\$s) was not asked. " +
+				"Check the network connection and the proxy settings."
+		MessageKey.TIMESTAMP_PROXY_REFUSED ->
+			"The proxy did not pass the request on to the timestamp server (%1\$s). " +
+				"Check the proxy settings, and that the proxy allows and can reach this server."
 		MessageKey.TIMESTAMP_MALFORMED_RESPONSE ->
 			"Timestamp server (%1\$s) returned a malformed response. " +
 				"The server may be temporarily unavailable, returning an error page, " +
