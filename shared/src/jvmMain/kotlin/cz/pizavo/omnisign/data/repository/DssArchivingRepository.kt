@@ -150,7 +150,7 @@ class DssArchivingRepository(
 			timestampHashAlgorithmGuard.refusal(resolvedConfig, hashWarnings)?.let { return it.left() }
 
 			if (!documentInputErrorDetector.looksLikePdf(parameters.inputBytes)) {
-				return ArchivingError.malformedPdf(details = "input has no %PDF- header").left()
+				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
 			}
 
 			val anchors = trustStore.resolve(TrustScope.of(resolvedConfig.profileName)).getOrElse { return it.left() }
@@ -889,6 +889,11 @@ class DssArchivingRepository(
 	 * material the document already carries. Anchors the trust store cannot read therefore fail the
 	 * inspection with the store's error, which the extension the dialog offers would fail with too.
 	 *
+	 * An input without a PDF header, or a PDF too damaged to open, fails with
+	 * [ArchivingError.MalformedDocument], and a PDF that does not open without its password with
+	 * [ArchivingError.EncryptedDocument], so that neither reads as a fault of OmniSign. An encrypted PDF
+	 * that opens without a password, as one with an owner password alone does, is inspected as any other.
+	 *
 	 * The presence of a `/DSS` dictionary is deliberately **not** consulted, not even as a fallback.
 	 * That dictionary can be present and hold nothing usable — certificates but no revocation data,
 	 * or nothing at all — which is precisely how a B-T document comes to be labelled B-LT by tools
@@ -903,6 +908,10 @@ class DssArchivingRepository(
 		resolvedConfig: ResolvedConfig?,
 	): OperationResult<DocumentTimestampInfo> {
 		return try {
+			if (!documentInputErrorDetector.looksLikePdf(inputBytes)) {
+				return ArchivingError.malformedPdf(details = NO_PDF_HEADER).left()
+			}
+
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
 			val verifier = levelInspection(resolved, anchors).verifier
@@ -925,7 +934,14 @@ class DssArchivingRepository(
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
-			ArchivingError.timestampInspectFailed(details = e.message, cause = e).left()
+			when {
+				documentInputErrorDetector.isEncrypted(e) -> ArchivingError.pdfEncrypted(details = e.message, cause = e)
+
+				documentInputErrorDetector.isDamaged(e, inputBytes) ->
+					ArchivingError.malformedPdf(details = e.message, cause = e)
+
+				else -> ArchivingError.timestampInspectFailed(details = e.message, cause = e)
+			}.left()
 		} catch (e: Error) {
 			ArchivingError.timestampInspectFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -1244,6 +1260,9 @@ class DssArchivingRepository(
 		 * PDF SubFilter value identifying a PAdES document timestamp (RFC 3161).
 		 */
 		private const val PADES_TIMESTAMP_SUBFILTER = "ETSI.RFC3161"
+
+		/** The details of the error for an input that is no PDF at all. */
+		private const val NO_PDF_HEADER = "input has no %PDF- header"
 
 		/**
 		 * The warnings left out of an extension to B-T: that no revocation data was found. A B-T document

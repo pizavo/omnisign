@@ -607,7 +607,8 @@ paths:
                 $ref: '#/components/schemas/DocumentTimestampInfo'
         '400':
           description: >
-            Missing file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
+            A document that is no PDF or is too damaged to read (`MALFORMED_DOCUMENT`), a missing
+            file, more than one file part (`TOO_MANY_FILES`), more than 32 parts
             (`TOO_MANY_PARTS`), a body that is not well-formed multipart or has a part header line
             longer than 8 KiB (`MALFORMED_MULTIPART`), a profile named in the query string
             (`PROFILE_IN_QUERY`), or a `Content-Type` that cannot be parsed or a malformed `%` in the
@@ -616,6 +617,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                malformedDocument:
+                  value: { error: MALFORMED_DOCUMENT, message: "The file is not a valid PDF or could not be parsed", details: "input has no %PDF- header" }
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -627,11 +631,17 @@ paths:
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
-          description: The requested profile's configuration does not resolve (`INVALID_CONFIGURATION`).
+          description: >
+            The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), or the requested profile's
+            configuration does not resolve (`INVALID_CONFIGURATION`). An encrypted PDF that opens
+            without a password is inspected.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                encryptedDocument:
+                  value: { error: ENCRYPTED_DOCUMENT, message: "The PDF is encrypted or password-protected and cannot be extended", details: "Cannot decrypt PDF, the password is incorrect" }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':

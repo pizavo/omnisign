@@ -7,8 +7,12 @@ import eu.europa.esig.dss.spi.exception.IllegalInputException
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.nulls.shouldNotBeNull
+import org.apache.pdfbox.Loader
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.encryption.AccessPermission
+import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 
@@ -29,12 +33,29 @@ class DocumentInputErrorDetectorTest : FunSpec({
 	val damagedPdf = "%PDF-1.7\nno body".encodeToByteArray()
 	val text = "just some text, not a pdf".encodeToByteArray()
 
+	/** What PDFBox throws when it opens [bytes] without a password, or `null` when it can. */
+	fun openingFailure(bytes: ByteArray): Throwable? =
+		runCatching { Loader.loadPDF(bytes).close() }.exceptionOrNull()
+
 	test("flags a ProtectedDocumentException as encrypted") {
 		detector.isEncrypted(ProtectedDocumentException("the document is encrypted")).shouldBeTrue()
 	}
 
 	test("flags an InvalidPasswordException as encrypted") {
 		detector.isEncrypted(InvalidPasswordException("wrong password")).shouldBeTrue()
+	}
+
+	test("flags the exception PDFBox itself throws for a PDF that needs a password as encrypted") {
+		val encrypted = PDDocument().use { document ->
+			document.addPage(PDPage())
+			document.protect(StandardProtectionPolicy("owner", "user", AccessPermission()))
+			ByteArrayOutputStream().also { document.save(it) }.toByteArray()
+		}
+		val failure = openingFailure(encrypted).shouldNotBeNull()
+
+		detector.isEncrypted(failure).shouldBeTrue()
+		detector.isEncrypted(IllegalStateException("inspection failed", failure)).shouldBeTrue()
+		detector.isEncrypted(openingFailure(damagedPdf).shouldNotBeNull()).shouldBeFalse()
 	}
 
 	test("flags an encrypted-document exception wrapped in a cause chain") {
@@ -87,6 +108,22 @@ class DocumentInputErrorDetectorTest : FunSpec({
 		detector.isUnreadable(failure, damagedPdf).shouldBeTrue()
 		detector.isUnreadable(failure, soundPdf).shouldBeFalse()
 		detector.isUnreadable(DSSException("temporary file", IOException("disk full")), soundPdf).shouldBeFalse()
+	}
+
+	test("a document PDFBox cannot open is damaged, wherever its header is, by an I/O error alone") {
+		listOf(damagedPdf, "junk\n".encodeToByteArray() + damagedPdf, text, ByteArray(0)).forEach { bytes ->
+			val failure = openingFailure(bytes).shouldNotBeNull()
+
+			detector.isDamaged(failure, bytes).shouldBeTrue()
+			detector.isDamaged(DSSException("not PDF compatible", failure), bytes).shouldBeTrue()
+			detector.isDamaged(IllegalStateException("no trust store"), bytes).shouldBeFalse()
+		}
+	}
+
+	test("a document PDFBox can open is not damaged, so an I/O error over it is the machine's") {
+		listOf(soundPdf, "junk\n".encodeToByteArray() + soundPdf).forEach { bytes ->
+			detector.isDamaged(IOException("disk full"), bytes).shouldBeFalse()
+		}
 	}
 
 	test("a PDF that needs a password is unreadable") {

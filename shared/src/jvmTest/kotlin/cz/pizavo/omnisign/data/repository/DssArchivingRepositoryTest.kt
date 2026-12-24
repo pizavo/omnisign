@@ -40,12 +40,15 @@ import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import io.kotest.assertions.arrow.core.shouldBeLeft
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotBeBlank
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -55,7 +58,12 @@ import io.mockk.verify
 import org.apache.pdfbox.cos.COSDictionary
 import org.apache.pdfbox.cos.COSName
 import org.apache.pdfbox.pdmodel.PDDocument
+import org.apache.pdfbox.pdmodel.PDPage
+import org.apache.pdfbox.pdmodel.PDPageContentStream
+import org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.*
 import kotlin.coroutines.cancellation.CancellationException
@@ -93,12 +101,13 @@ class DssArchivingRepositoryTest : FunSpec({
 		)
 	)
 
-	fun encryptedPdfBytes(): ByteArray {
+	/** A PDF encrypted with an owner password, which needs [userPassword] to open unless that is blank. */
+	fun encryptedPdfBytes(userPassword: String = "user-secret"): ByteArray {
 		val out = java.io.ByteArrayOutputStream()
 		PDDocument().use { doc ->
 			doc.addPage(org.apache.pdfbox.pdmodel.PDPage())
 			val policy = org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy(
-				"owner-secret", "user-secret", org.apache.pdfbox.pdmodel.encryption.AccessPermission(),
+				"owner-secret", userPassword, org.apache.pdfbox.pdmodel.encryption.AccessPermission(),
 			).apply { encryptionKeyLength = 128 }
 			doc.protect(policy)
 			doc.save(out)
@@ -244,10 +253,81 @@ class DssArchivingRepositoryTest : FunSpec({
 		info.level.shouldBeNull()
 	}
 
-	test("getDocumentTimestampInfo returns error for corrupt bytes") {
-		repository.getDocumentTimestampInfo("not a PDF".toByteArray())
-			.shouldBeLeft()
-			.shouldBeInstanceOf<ArchivingError.ExtensionFailed>()
+	/** A PDF whose one page draws enough to take up most of the file, whose objects PDFBox writes after it. */
+	fun pdfWithLongPage(): ByteArray = PDDocument().use { doc ->
+		val page = PDPage().also { doc.addPage(it) }
+		PDPageContentStream(doc, page, PDPageContentStream.AppendMode.OVERWRITE, false).use { content ->
+			repeat(500) { content.addRect(it.toFloat(), it.toFloat(), 1f, 1f) }
+		}
+		ByteArrayOutputStream().also { doc.save(it) }.toByteArray()
+	}
+
+	test("getDocumentTimestampInfo returns MalformedDocument for a document that is no PDF") {
+		mapOf(
+			"text" to "this is not a PDF".encodeToByteArray(),
+			"nothing" to ByteArray(0),
+			"an archive" to byteArrayOf(0x50, 0x4B, 0x03, 0x04) + ByteArray(64),
+			"a web page" to "<!DOCTYPE html><html><body>404 Not Found<br></body></html>".encodeToByteArray(),
+		).forEach { (name, bytes) ->
+			withClue(name) {
+				repository.getDocumentTimestampInfo(bytes).shouldBeLeft() shouldBe
+					ArchivingError.malformedPdf(details = "input has no %PDF- header")
+			}
+		}
+	}
+
+	test("getDocumentTimestampInfo returns MalformedDocument for a PDF cut short, with PDFBox's reason") {
+		val whole = pdfWithLongPage()
+		repository.getDocumentTimestampInfo(whole).shouldBeRight()
+
+		mapOf(
+			"half of it" to whole.copyOf(whole.size / 2),
+			"half of it after a stray line" to "junk\n".encodeToByteArray() + whole.copyOf(whole.size / 2),
+			"its header" to "%PDF-1.7\n".encodeToByteArray(),
+			"half of an encrypted one" to encryptedPdfBytes().let { it.copyOf(it.size / 2) },
+		).forEach { (name, bytes) ->
+			withClue(name) {
+				val error = repository.getDocumentTimestampInfo(bytes).shouldBeLeft()
+
+				val cause = error.cause.shouldBeInstanceOf<IOException>()
+				error shouldBe ArchivingError.malformedPdf(details = cause.message, cause = cause)
+				error.details.shouldNotBeNull().shouldNotBeBlank()
+			}
+		}
+	}
+
+	test("getDocumentTimestampInfo inspects what is left of a PDF cut short that PDFBox can still open") {
+		val whole = createPlainPdf("cut-after-the-page-tree.pdf").readBytes()
+
+		repository.getDocumentTimestampInfo(whole.copyOf(whole.size / 2)).shouldBeRight()
+			.hasDocumentTimestamp.shouldBeFalse()
+	}
+
+	test("getDocumentTimestampInfo returns EncryptedDocument for a PDF that needs a password to open") {
+		val error = repository.getDocumentTimestampInfo(encryptedPdfBytes()).shouldBeLeft()
+
+		val cause = error.cause.shouldBeInstanceOf<InvalidPasswordException>()
+		error shouldBe ArchivingError.pdfEncrypted(details = cause.message, cause = cause)
+	}
+
+	test("getDocumentTimestampInfo inspects an encrypted PDF that opens without a password") {
+		repository.getDocumentTimestampInfo(encryptedPdfBytes(userPassword = "")).shouldBeRight()
+			.hasDocumentTimestamp.shouldBeFalse()
+	}
+
+	test("getDocumentTimestampInfo blames no sound PDF for a failure of the machine") {
+		val fault = IOException("No space left on device")
+		val factory = mockk<DssServiceFactory>(relaxed = true) {
+			every { buildLevelInspectionVerifier(any(), any()) } throws fault
+		}
+		val onFaultyMachine = DssArchivingRepository(
+			configRepository, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+			DocumentInputErrorDetector(), FileTrustStore(tempdir().toPath()), mockk<RenewalCheckCache>(relaxed = true),
+			SignatureSpaceErrorDetector(), DssLogCapture(), TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
+		)
+
+		onFaultyMachine.getDocumentTimestampInfo(createPlainPdf("sound.pdf").readBytes()).shouldBeLeft() shouldBe
+			ArchivingError.timestampInspectFailed(details = fault.message, cause = fault)
 	}
 
 	/**

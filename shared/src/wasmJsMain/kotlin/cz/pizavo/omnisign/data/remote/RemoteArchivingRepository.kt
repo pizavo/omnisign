@@ -114,7 +114,8 @@ class RemoteArchivingRepository(
      * Ask the server to inspect [inputBytes], naming [resolvedConfig]'s profile so that the server
      * judges the level under the trust anchors the extension will run with. Only the name is sent:
      * the server resolves the profile from its own configuration, as it does for [extendDocument].
-     * A server rejection the user can act on keeps its keyed message, as it does there.
+     * A server rejection the user can act on keeps its keyed message, and an encrypted or malformed
+     * document is reported as such, as they are there.
      */
     override suspend fun getDocumentTimestampInfo(
         inputBytes: ByteArray,
@@ -136,8 +137,8 @@ class RemoteArchivingRepository(
                 },
             ).body<DocumentTimestampInfo>()
         }.mapLeft { exception ->
-            requestError(exception, resolvedConfig?.profileName) { _, cause ->
-                ArchivingError.remoteInspectFailed(cause = cause)
+            requestError(exception, resolvedConfig?.profileName) { code, cause ->
+                documentError(code, cause) ?: ArchivingError.remoteInspectFailed(cause = cause)
             }
         }
 
@@ -167,16 +168,25 @@ class RemoteArchivingRepository(
      * The error of an extension the server refused with [code], one [serverErrorText] keys no message
      * for: its revocation failure (`REVOCATION_INFO_ERROR`) as a local extension reports it, so that
      * the timestamp dialog offers to continue at B-T, or says why the revocation data could not be
-     * refreshed, as on the desktop; an encrypted or malformed document as a local extension reports
-     * it; a timestamp the server could not obtain as a keyed [ArchivingError.TimestampFailed]; and any
-     * other code as the generic remote failure.
+     * refreshed, as on the desktop; an encrypted or malformed document as [documentError] does; a
+     * timestamp the server could not obtain as a keyed [ArchivingError.TimestampFailed]; and any other
+     * code as the generic remote failure.
      */
     private fun extensionError(code: String?, cause: Throwable): ArchivingError =
         when (code) {
             "REVOCATION_INFO_ERROR" -> ArchivingError.revocationInfoFailed(cause = cause)
+            "TIMESTAMP_FAILED" -> ArchivingError.remoteTimestampFailed(cause = cause)
+            else -> documentError(code, cause) ?: ArchivingError.remoteExtensionFailed(cause = cause)
+        }
+
+    /**
+     * The error of a document the server refused with [code] for being encrypted or malformed, as a
+     * local extension or inspection reports it, or `null` when [code] says neither.
+     */
+    private fun documentError(code: String?, cause: Throwable): ArchivingError? =
+        when (code) {
             "ENCRYPTED_DOCUMENT" -> ArchivingError.pdfEncrypted(cause = cause)
             "MALFORMED_DOCUMENT" -> ArchivingError.malformedPdf(cause = cause)
-            "TIMESTAMP_FAILED" -> ArchivingError.remoteTimestampFailed(cause = cause)
-            else -> ArchivingError.remoteExtensionFailed(cause = cause)
+            else -> null
         }
 }
