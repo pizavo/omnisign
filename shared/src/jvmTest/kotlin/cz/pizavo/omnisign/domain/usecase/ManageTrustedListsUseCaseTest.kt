@@ -46,7 +46,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	)
 
 	test("addTrustedList stores a global TL source") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -64,7 +64,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				)
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -79,7 +79,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val config = baseConfig.copy(
 			profiles = mapOf("p1" to ProfileConfig(name = "p1"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -92,7 +92,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val config = baseConfig.copy(
 			profiles = mapOf("p1" to ProfileConfig(name = "p1"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -102,7 +102,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("addTrustedList returns error for unknown profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.addTrustedList(tl("tl"), profileName = "ghost")
 			.shouldBeLeft()
@@ -118,7 +118,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				)
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -129,7 +129,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("removeTrustedList returns error for unknown global TL name") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.removeTrustedList("nonexistent")
 			.shouldBeLeft()
@@ -137,7 +137,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("removeTrustedList returns error for unknown profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.removeTrustedList("tl", profileName = "ghost")
 			.shouldBeLeft()
@@ -148,7 +148,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val config = baseConfig.copy(
 			profiles = mapOf("p1" to ProfileConfig(name = "p1"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 
 		useCase.removeTrustedList("nonexistent", profileName = "p1")
 			.shouldBeLeft()
@@ -161,7 +161,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				"p1" to ProfileConfig(name = "p1", validation = ValidationConfig(customTrustedLists = listOf(tl("only")))),
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -179,7 +179,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				),
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -196,14 +196,14 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				)
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		val result = useCase.listTrustedLists().shouldBeRight()
 		result.shouldHaveSize(2)
 	}
 
 	test("listTrustedLists returns empty list when none configured") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.listTrustedLists().shouldBeRight().shouldBeEmpty()
 	}
@@ -217,13 +217,13 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				)
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 
 		useCase.listTrustedLists(profileName = "p1").shouldBeRight().shouldHaveSize(1)
 	}
 
 	test("listTrustedLists returns error for unknown profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.listTrustedLists(profileName = "ghost")
 			.shouldBeLeft()
@@ -231,7 +231,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("upsertDraft stores a new draft") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -242,7 +242,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 
 	test("upsertDraft replaces existing draft") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("old")))))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -253,13 +253,13 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 
 	test("getDraft returns existing draft") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.getDraft("d1").shouldBeRight().name shouldBe "d1"
 	}
 
 	test("getDraft returns error for unknown draft") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.getDraft("missing")
 			.shouldBeLeft()
@@ -270,20 +270,20 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("a" to draft("a"), "b" to draft("b"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.listDrafts().shouldBeRight().shouldHaveSize(2)
 	}
 
 	test("listDrafts returns empty map when none stored") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.listDrafts().shouldBeRight().shouldBeEmpty()
 	}
 
 	test("deleteDraft removes existing draft") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -292,7 +292,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("deleteDraft returns error for unknown draft") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.deleteDraft("ghost")
 			.shouldBeLeft()
@@ -301,7 +301,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 
 	test("upsertTsp adds a TSP to an existing draft") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -314,7 +314,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a", listOf(service("s1"))))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -327,7 +327,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"), tsp("tsp-b"), tsp("tsp-c"))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -345,7 +345,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 	}
 
 	test("upsertTsp returns error for unknown draft") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.upsertTsp("unknown", tsp("t"))
 			.shouldBeLeft()
@@ -356,7 +356,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"), tsp("tsp-b"))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -368,7 +368,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 
 	test("removeTsp returns error for unknown TSP name") {
 		val existing = baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.removeTsp("d1", "nonexistent")
 			.shouldBeLeft()
@@ -379,7 +379,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -394,7 +394,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a", listOf(service("svc-1"))))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -417,8 +417,8 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		}
 		val other = service("svc-0").copy(statusStart = start.copy(since = "2025-01-10T08:30:15Z"))
 		val stored = listOf(other, service("svc-1").copy(statusStart = start))
-		coEvery { configRepository.getCurrentConfig() } returns
-			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a", stored)))))
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a", stored))))).right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 		val withdrawn = service("svc-1").copy(status = "http://uri.etsi.org/TrstSvc/TrustedList/Svcstatus/withdrawn")
@@ -433,8 +433,8 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val start = service("svc-1").run {
 			TrustServiceStatusStart(typeIdentifier, "sha256-ca", status, "2026-01-10T08:30:15Z")
 		}
-		coEvery { configRepository.getCurrentConfig() } returns
-			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a")))))
+		coEvery { configRepository.loadConfig() } returns
+			baseConfig.copy(tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"))))).right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -447,7 +447,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.upsertService("d1", "ghost-tsp", service("s"))
 			.shouldBeLeft()
@@ -461,7 +461,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 				"d1" to draft("d1", listOf(tsp("tsp-a", listOf(service("s1"), service("s2")))))
 			)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -477,7 +477,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1", listOf(tsp("tsp-a"))))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.removeService("d1", "tsp-a", "ghost-svc")
 			.shouldBeLeft()
@@ -488,7 +488,7 @@ class ManageTrustedListsUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			tlDrafts = mapOf("d1" to draft("d1"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.removeService("d1", "ghost-tsp", "svc")
 			.shouldBeLeft()

@@ -78,14 +78,20 @@ while its database is open. OmniSign waits two minutes for the answer; a passwor
 dismissed or left unanswered is not read, and the command goes on as though none were stored.
 
 If the file exists but cannot be read — a hand edit left it invalid, say, or a newer OmniSign
-version wrote a value this one does not know — `config show` exits with status 1 because the
-configuration cannot be loaded, and so do the commands that look a profile up in it:
-`config profile show` and `edit`, and the `config trust` commands, `sign`, `validate` and
-`timestamp` given `--profile`. The error names the file. Other commands run with the default
-settings, so `config profile list`, for one, lists no profile. A command that would change the
-configuration exits with status 1 and leaves the file as it is. Fix the file, or move it elsewhere
-to start over from the defaults. A save replaces the file in one step, so a save cut short by a
-crash or a full disk leaves the previous configuration in place.
+version wrote a value this one does not know — every `config` and `schedule job` command that shows,
+exports or changes what it holds exits with status 1 and leaves the file as it is. So do `renew` and
+the commands that look a profile up in it: the `config trust` commands, `sign`, `validate` and
+`timestamp` given `--profile`. The error names the file. Without `--profile`, `sign`, `validate`
+and `timestamp` run with the default settings. Fix the file, or move it elsewhere to start over from
+the defaults.
+
+If there is no file, the first command that needs it creates it with the default settings. Where that
+is not possible, as while the drive its folder is on is away, or for an account that has no home
+directory it may write to, the same commands exit with status 1, and the error names the file and says
+why. If the file or its folder is only out of reach for a moment, run the command again.
+
+A save replaces the file in one step, so a save cut short by a crash or a full disk leaves the
+previous configuration in place.
 
 ## `config show`
 

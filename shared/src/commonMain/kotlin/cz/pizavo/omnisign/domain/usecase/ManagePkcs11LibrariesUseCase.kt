@@ -1,7 +1,7 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.getOrElse
 import arrow.core.left
-import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.CustomPkcs11Library
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.model.result.OperationResult
@@ -14,6 +14,9 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
  * [cz.pizavo.omnisign.domain.model.config.GlobalConfig.customPkcs11Libraries] and are merged
  * into token discovery on every [cz.pizavo.omnisign.domain.service.TokenService.discoverTokens]
  * call alongside the OS-native autodiscovery results.
+ *
+ * A change is built on the configuration [ConfigRepository.loadConfig] reads, so when the stored one
+ * cannot be read, nothing is saved and the read's error is returned.
  */
 class ManagePkcs11LibrariesUseCase(
     private val configRepository: ConfigRepository,
@@ -26,7 +29,7 @@ class ManagePkcs11LibrariesUseCase(
      * @param library The library entry to register.
      */
     suspend fun addLibrary(library: CustomPkcs11Library): OperationResult<Unit> {
-        val current = configRepository.getCurrentConfig()
+        val current = configRepository.loadConfig().getOrElse { return it.left() }
         val updated = current.copy(
             global = current.global.copy(
                 customPkcs11Libraries = current.global.customPkcs11Libraries
@@ -43,7 +46,7 @@ class ManagePkcs11LibrariesUseCase(
      * @return An error if no entry with that name exists.
      */
     suspend fun removeLibrary(name: String): OperationResult<Unit> {
-        val current = configRepository.getCurrentConfig()
+        val current = configRepository.loadConfig().getOrElse { return it.left() }
         if (current.global.customPkcs11Libraries.none { it.name == name }) {
             return ConfigurationError.pkcs11LibraryNotFound(name).left()
         }
@@ -60,6 +63,6 @@ class ManagePkcs11LibrariesUseCase(
      * Return all currently registered PKCS#11 library entries.
      */
     suspend fun listLibraries(): OperationResult<List<CustomPkcs11Library>> =
-        configRepository.getCurrentConfig().global.customPkcs11Libraries.right()
+        configRepository.loadConfig().map { it.global.customPkcs11Libraries }
 }
 

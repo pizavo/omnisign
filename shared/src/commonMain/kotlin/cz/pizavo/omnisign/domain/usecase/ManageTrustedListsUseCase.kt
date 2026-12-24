@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.domain.usecase
 
+import arrow.core.flatMap
+import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.*
@@ -15,6 +17,9 @@ import cz.pizavo.omnisign.domain.repository.ConfigRepository
  * [ValidationConfig], controlled by the optional `profileName` parameter on each
  * source-management method.  Builder drafts are stored at the top-level
  * [cz.pizavo.omnisign.domain.model.config.AppConfig.tlDrafts] map and are always global.
+ *
+ * A change, a change of a draft included, is built on the configuration [ConfigRepository.loadConfig] reads, so
+ * when the stored one cannot be read, nothing is saved and the read's error is returned.
  */
 class ManageTrustedListsUseCase(
 	private val configRepository: ConfigRepository
@@ -30,7 +35,7 @@ class ManageTrustedListsUseCase(
 	 * @param profileName Target profile name, or null for global scope.
 	 */
 	suspend fun addTrustedList(tl: CustomTrustedListConfig, profileName: String? = null): OperationResult<Unit> {
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		
 		if (profileName != null) {
 			val profile = current.profiles[profileName]
@@ -71,7 +76,7 @@ class ManageTrustedListsUseCase(
 	 * @return Unit on success or an error if the name or profile is not found.
 	 */
 	suspend fun removeTrustedList(name: String, profileName: String? = null): OperationResult<Unit> {
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		
 		if (profileName != null) {
 			val profile = current.profiles[profileName]
@@ -119,7 +124,7 @@ class ManageTrustedListsUseCase(
 	 * @param profileName Target profile name, or null for global scope.
 	 */
 	suspend fun listTrustedLists(profileName: String? = null): OperationResult<List<CustomTrustedListConfig>> {
-		val current = configRepository.getCurrentConfig()
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		
 		if (profileName != null) {
 			val profile = current.profiles[profileName]
@@ -137,29 +142,32 @@ class ManageTrustedListsUseCase(
 	 * @param draft The draft to store.
 	 */
 	suspend fun upsertDraft(draft: CustomTrustedListDraft): OperationResult<Unit> =
-		configRepository.run {
-			getCurrentConfig().let { saveConfig(it.copy(tlDrafts = it.tlDrafts + (draft.name to draft))) }
+		configRepository.loadConfig().flatMap {
+			configRepository.saveConfig(it.copy(tlDrafts = it.tlDrafts + (draft.name to draft)))
 		}
 	
 	/**
-	 * Retrieve a TL builder draft by name.
+	 * Retrieve a TL builder draft by name, from the configuration [ConfigRepository.loadConfig] reads, as a change
+	 * of the draft builds on it.
 	 *
 	 * @param name Draft name.
-	 * @return The [CustomTrustedListDraft] or an error if not found.
+	 * @return The [CustomTrustedListDraft], or an error if it is not found or the configuration cannot be read.
 	 */
 	suspend fun getDraft(name: String): OperationResult<CustomTrustedListDraft> =
-		configRepository.getCurrentConfig().tlDrafts[name]?.right()
-			?: ConfigurationError.InvalidConfiguration(
-				LocalizableText.Literal(
-					"No TL draft named '$name' found. Create one first with: config tl build create $name"
-				)
-			).left()
+		configRepository.loadConfig().flatMap { config ->
+			config.tlDrafts[name]?.right()
+				?: ConfigurationError.InvalidConfiguration(
+					LocalizableText.Literal(
+						"No TL draft named '$name' found. Create one first with: config tl build create $name"
+					)
+				).left()
+		}
 	
 	/**
 	 * List all stored TL builder drafts.
 	 */
 	suspend fun listDrafts(): OperationResult<Map<String, CustomTrustedListDraft>> =
-		configRepository.getCurrentConfig().tlDrafts.right()
+		configRepository.loadConfig().map { it.tlDrafts }
 	
 	/**
 	 * Delete a TL builder draft by name.
@@ -167,12 +175,12 @@ class ManageTrustedListsUseCase(
 	 * @param name Draft name.
 	 */
 	suspend fun deleteDraft(name: String): OperationResult<Unit> =
-		configRepository.getCurrentConfig().run {
-			if (!tlDrafts.containsKey(name)) {
+		configRepository.loadConfig().flatMap { config ->
+			if (!config.tlDrafts.containsKey(name)) {
 				return ConfigurationError.draftNotFound(name).left()
 			}
 			
-			configRepository.saveConfig(copy(tlDrafts = tlDrafts - name))
+			configRepository.saveConfig(config.copy(tlDrafts = config.tlDrafts - name))
 		}
 	
 	/**

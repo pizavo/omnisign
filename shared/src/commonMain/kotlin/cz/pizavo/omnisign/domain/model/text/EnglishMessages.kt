@@ -254,6 +254,9 @@ internal object EnglishMessages {
 		MessageKey.CONFIG_UNREADABLE ->
 			"The configuration file %1\$s cannot be read. " +
 				"Fix the file, or move it elsewhere to start over from the defaults."
+		MessageKey.CONFIG_NOT_CREATED ->
+			"There is no configuration file %1\$s, and it could not be created. " +
+				"Check that its folder can be reached and written to."
 		MessageKey.CONFIG_UNREADABLE_NOT_OVERWRITTEN ->
 			"The configuration file %1\$s cannot be read, so the change was not saved. " +
 				"Fix the file, or move it elsewhere to start over from the defaults."

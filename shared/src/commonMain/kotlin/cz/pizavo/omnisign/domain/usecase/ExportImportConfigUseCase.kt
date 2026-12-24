@@ -31,7 +31,9 @@ import kotlin.io.encoding.Base64
  * Use case for exporting and importing application and profile configurations
  * in a variety of text formats (JSON, XML, YAML).
  *
- * Export operations read from the active configuration and produce a serialized string.
+ * Export operations read from the active configuration and produce a serialized string. When it cannot be
+ * read, they fail with the read ([ConfigRepository.loadConfig]): an export of what an operation falls back
+ * to, the defaults for example, would replace the user's configuration once it is imported.
  * Import operations deserialize a string and merge the result into the stored configuration.
  *
  * An import that adds or drops a profile keeps the [TrustStore] in step, as [ManageProfileUseCase]
@@ -69,7 +71,7 @@ class ExportImportConfigUseCase(
 	suspend fun exportApp(format: ConfigFormat): OperationResult<String> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		val config = configRepository.getCurrentConfig()
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		return serializer.serializeApp(config)
 	}
 	
@@ -159,7 +161,7 @@ class ExportImportConfigUseCase(
 	suspend fun exportGlobal(format: ConfigFormat): OperationResult<String> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		val config = configRepository.getCurrentConfig()
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		return serializer.serializeGlobal(config.global)
 	}
 	
@@ -178,8 +180,8 @@ class ExportImportConfigUseCase(
 	 * before the section is saved without them, and a failure to store one leaves the configuration as
 	 * it was. The timestamp server's password is named by the key of its server and username, unless the
 	 * stored configuration names it by the username alone with the same URL and username, as [importApp]
-	 * describes. [ConfigRepository.getCurrentConfig] gives that configuration, whose fallback decides
-	 * nothing: the section is not saved over a stored configuration that cannot be read.
+	 * describes. The stored configuration is read with [ConfigRepository.loadConfig], so one that cannot
+	 * be read fails the import before a certificate is stored.
 	 *
 	 * @param text Serialized global configuration text.
 	 * @param format Format of the supplied text.
@@ -208,8 +210,8 @@ class ExportImportConfigUseCase(
 		global.invalidAlgorithmDateError()?.let { return it.left() }
 		val inline = inlineCertificates(TrustScope.Global, global.validation.trustedCertificates)
 			.getOrElse { return it.left() }
+		val current = configRepository.loadConfig().getOrElse { return it.left() }
 		val moved = storeInline(inline).getOrElse { return it.left() }
-		val current = configRepository.getCurrentConfig()
 		return configRepository.saveConfig(current.copy(global = global.asImportedOver(current))).map { moved }
 	}
 	
@@ -223,7 +225,7 @@ class ExportImportConfigUseCase(
 	suspend fun exportProfile(profileName: String, format: ConfigFormat): OperationResult<String> {
 		val serializer = serializerRegistry.get(format)
 			?: return ConfigurationError.noSerializerForFormat(format.name).left()
-		val config = configRepository.getCurrentConfig()
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		val profile = config.profiles[profileName]
 			?: return ConfigurationError.profileNotFound(profileName).left()
 		return serializer.serializeProfile(profile)

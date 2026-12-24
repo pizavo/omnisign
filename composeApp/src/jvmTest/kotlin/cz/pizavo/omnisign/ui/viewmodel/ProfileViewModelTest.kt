@@ -50,6 +50,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import kotlin.io.path.deleteExisting
+import kotlin.io.path.writeText
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1510,6 +1512,41 @@ class ProfileViewModelTest : FunSpec({
             advanceUntilIdle()
 
             saved.captured.profiles["dev"].shouldNotBeNull().signatureLevel shouldBe SignatureLevel.PADES_BASELINE_LTA
+        }
+    }
+
+    test("no profile is created while the configuration's folder is away, and once it is back none is lost") {
+        runTest(testDispatcher) {
+            val folder = configDir.toPath().resolve("folder-away")
+            folder.writeText("a file where the folder of the configuration should be")
+            val configFile = folder.resolve("config.json")
+            val repository = FileConfigRepository(configFile, testDispatcher)
+            val vm = ProfileViewModel(
+                ManageProfileUseCase(repository, profileScopes),
+                GetConfigUseCase(repository),
+                ioDispatcher = testDispatcher,
+            )
+            advanceUntilIdle()
+            val notCreated = ProfileError.Domain(
+                LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, configFile.toAbsolutePath().toString()),
+            )
+            vm.state.value.error shouldBe notCreated
+            vm.state.value.configUnreadable shouldBe true
+
+            vm.confirmCreate("new")
+            advanceUntilIdle()
+            vm.state.value.error shouldBe notCreated
+
+            folder.deleteExisting()
+            val stored = AppConfig(GlobalConfig(pkcs11ProbeTimeoutSeconds = 77), mapOf("work" to profile("work")))
+            FileConfigRepository(configFile, testDispatcher).saveConfig(stored).shouldBeRight()
+            vm.confirmCreate("new")
+            advanceUntilIdle()
+
+            vm.state.value.error.shouldBeNull()
+            vm.state.value.configUnreadable shouldBe false
+            FileConfigRepository(configFile, testDispatcher).loadConfig().shouldBeRight() shouldBe
+                    stored.copy(profiles = stored.profiles + ("new" to profile("new")))
         }
     }
 

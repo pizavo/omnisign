@@ -1179,10 +1179,12 @@ class SigningViewModelTest : FunSpec({
 	 * pending.
 	 */
 	suspend fun TestScope.signWithRenewalOffer(saved: OperationResult<Unit>): SigningViewModel {
-		coEvery { configRepository.getCurrentConfig() } returns AppConfig(
+		val config = AppConfig(
 			global = GlobalConfig(defaultSignatureLevel = SignatureLevel.PADES_BASELINE_LTA),
 			renewalJobs = mapOf("nightly" to RenewalJob(name = "nightly", globs = listOf("/archive/*.pdf"))),
 		)
+		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		coEvery { configRepository.saveConfig(any()) } returns saved
 		coEvery { signingRepository.listAvailableCertificates(false) } returns
 				CertificateDiscoveryResult(certificates = listOf(sampleCert)).right()

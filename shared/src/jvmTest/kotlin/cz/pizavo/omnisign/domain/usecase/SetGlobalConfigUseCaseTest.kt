@@ -40,7 +40,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	)
 
 	test("invoke persists updated global config") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -51,7 +51,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 
 	test("invoke preserves non-global parts of AppConfig") {
 		val configWithProfile = baseConfig.copy(activeProfile = "p1")
-		coEvery { configRepository.getCurrentConfig() } returns configWithProfile
+		coEvery { configRepository.loadConfig() } returns configWithProfile.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -61,7 +61,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	}
 
 	test("invoke rejects update that disables the default hash algorithm") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase {
 			copy(disabledHashAlgorithms = setOf(HashAlgorithm.SHA256))
@@ -76,7 +76,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 		val configWithEnc = baseConfig.copy(
 			global = baseConfig.global.copy(defaultEncryptionAlgorithm = EncryptionAlgorithm.RSA)
 		)
-		coEvery { configRepository.getCurrentConfig() } returns configWithEnc
+		coEvery { configRepository.loadConfig() } returns configWithEnc.right()
 
 		useCase {
 			copy(disabledEncryptionAlgorithms = setOf(EncryptionAlgorithm.RSA))
@@ -86,7 +86,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	}
 
 	test("invoke rejects update that disables the hash algorithm the timestamp server is set to") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase {
 			copy(
@@ -101,7 +101,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	}
 
 	test("invoke allows disabling the default timestamp hash algorithm once the timestamp server is set to another") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -116,7 +116,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	}
 
 	test("invoke allows disabling non-default algorithms") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -129,7 +129,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 	}
 
 	test("invoke allows disabling encryption algorithms when default is null") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 
@@ -142,7 +142,7 @@ class SetGlobalConfigUseCaseTest : FunSpec({
 		val config = baseConfig.copy(
 			global = baseConfig.global.copy(disabledHashAlgorithms = setOf(HashAlgorithm.RIPEMD160))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns config
+		coEvery { configRepository.loadConfig() } returns config.right()
 		val saved = slot<AppConfig>()
 		coEvery { configRepository.saveConfig(capture(saved)) } returns Unit.right()
 

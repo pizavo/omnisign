@@ -87,6 +87,7 @@
 	<string name="err_config_load_failed">Nepodařilo se načíst konfiguraci</string>
 	<string name="err_config_save_failed">Nepodařilo se uložit konfiguraci</string>
 	<string name="err_config_unreadable">Konfigurační soubor %1$s nelze přečíst. Soubor opravte, nebo jej přesuňte jinam a začněte znovu s výchozími hodnotami.</string>
+	<string name="err_config_not_created">Konfigurační soubor %1$s neexistuje a nepodařilo se jej vytvořit. Zkontrolujte, zda je jeho složka dostupná a zda do ní lze zapisovat.</string>
 	<string name="err_config_unreadable_not_overwritten">Konfigurační soubor %1$s nelze přečíst, proto změna nebyla uložena. Soubor opravte, nebo jej přesuňte jinam a začněte znovu s výchozími hodnotami.</string>
 	<string name="err_config_read_only">Konfigurační soubor %1$s je pouze pro čtení, proto změna nebyla uložena.</string>
 	<string name="err_config_serialize_failed">Nepodařilo se serializovat konfiguraci do formátu %1$s</string>

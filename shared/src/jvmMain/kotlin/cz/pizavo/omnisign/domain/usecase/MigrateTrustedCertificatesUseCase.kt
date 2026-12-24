@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.domain.usecase
 
 import arrow.core.Either
+import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.repository.FileConfigRepository
@@ -140,10 +141,11 @@ class MigrateTrustedCertificatesUseCase(
 
 	/**
 	 * Clear the inline `trustedCertificates` lists from the saved configuration (global and every
-	 * profile), leaving the rest of the configuration untouched.
+	 * profile), leaving the rest of the configuration untouched. A configuration that cannot be read
+	 * ([ConfigRepository.loadConfig]) is not saved, and the next run migrates the same certificates again.
 	 */
 	private suspend fun clearInlineCerts(): OperationResult<Unit> {
-		val config = configRepository.getCurrentConfig()
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		val cleared = config.copy(
 			global = config.global.copy(
 				validation = config.global.validation.copy(trustedCertificates = emptyList()),

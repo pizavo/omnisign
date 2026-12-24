@@ -1,8 +1,10 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.flatMap
 import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
+import cz.pizavo.omnisign.data.file.moveOver
 import cz.pizavo.omnisign.data.file.moveOverRetrying
 import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -26,9 +28,12 @@ import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempFile
 import kotlin.io.path.deleteIfExists
 import kotlin.io.path.exists
+import kotlin.io.path.isDirectory
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.isWritable
+import kotlin.io.path.moveTo
 import kotlin.io.path.name
+import kotlin.io.path.notExists
 import kotlin.io.path.readSymbolicLink
 import kotlin.io.path.setPosixFilePermissions
 
@@ -38,10 +43,10 @@ import kotlin.io.path.setPosixFilePermissions
  * The CLI, the desktop app and the scheduled renewal share the file, so every read, by
  * [getCurrentConfig] as much as by [loadConfig], reads it again: a change another process saved
  * reaches the next read instead of being hidden by an older copy, and a caller that reads the
- * configuration, changes it and saves it builds on the latest one.
+ * configuration with [loadConfig], changes it and saves it builds on the latest one.
  *
  * A [Mutex] orders the reads and writes of this instance, and [setActiveProfile] holds it from its
- * read to its save. A caller that reads with [getCurrentConfig] and saves with [saveConfig] does not
+ * read to its save. A caller that reads with [loadConfig] and saves with [saveConfig] does not
  * hold it in between, and no lock spans processes, so a change that another caller or another
  * process saves between such a read and its save is replaced by that save. Other processes are not
  * locked out, so every write replaces the file atomically through a temporary file in the same
@@ -55,9 +60,19 @@ import kotlin.io.path.setPosixFilePermissions
  * A configuration file that exists but cannot be decoded — a hand edit left it invalid, a write by
  * an older build was cut short, or a newer build wrote a value this one does not know — is never
  * replaced: [saveConfig] fails instead, because the file may hold profiles, renewal jobs and
- * settings that the configuration being saved lacks. That configuration was built on what
- * [getCurrentConfig] falls back to: the configuration this repository last read or saved, or the
- * defaults when it has none. The user fixes the file or moves it away, and the next save works.
+ * settings that the configuration being saved lacks. The user fixes the file or moves it away, and
+ * the next save works.
+ *
+ * That refusal does not make the fallback of [getCurrentConfig] safe to build a change on. A file
+ * may be out of reach for a moment only, as while another program holds it or while the network
+ * folder it is in is away, and be readable again when the change is saved; the fallback, an older
+ * configuration or the defaults, would then replace what the file holds. So a change is built on
+ * [loadConfig], which fails with the read, and [setActiveProfile] fails with it too. A file counts as
+ * missing only when the file system says that there is none, not when it cannot tell, and [loadConfig]
+ * answers with the defaults only once it has created the missing file with them. Where it cannot, as
+ * while the folder of the file is away, it fails as well, so that no change is built on the defaults
+ * and saved over the file once the folder is back. An account that has no home directory, or may not
+ * write to its own, still runs its operations with the defaults, as [getCurrentConfig] does not fail.
  *
  * An error that an exception caused carries that exception as its cause. For an I/O failure its
  * details give the exception's class, since the message often holds only the path, as for a file
@@ -93,8 +108,9 @@ class FileConfigRepository(
 
     /**
      * Load the configuration from the file, creating the file with the defaults when it does not
-     * exist yet; the defaults are returned even when that write fails. A file that cannot be read
-     * or decoded is left as it is, and the error, [ConfigurationError.unreadable], names it, so the
+     * exist yet. When it cannot be created, the error, [ConfigurationError.notCreated], names it and
+     * says why. A file that cannot be read or decoded, or of which the file system cannot tell whether
+     * it exists, is left as it is, and the error, [ConfigurationError.unreadable], names it, so the
      * user knows which file to fix or move away.
      */
     override suspend fun loadConfig(): OperationResult<AppConfig> = withContext(ioDispatcher) {
@@ -104,18 +120,34 @@ class FileConfigRepository(
     /**
      * [loadConfig] for a caller that already holds [mutex].
      */
-    private fun loadLocked(): OperationResult<AppConfig> {
-        if (!configPath.exists()) {
-            val defaultConfig = AppConfig(global = GlobalConfig())
-            saveConfigInternal(defaultConfig)
-            return defaultConfig.right()
-        }
-        return try {
-            val config = decodeFile()
-            lastLoaded = config
-            config.right()
+    private fun loadLocked(): OperationResult<AppConfig> = if (isMissing()) createDefaults() else readFile()
+
+    /** The configuration the file holds, or why it cannot be read or decoded. */
+    private fun readFile(): OperationResult<AppConfig> =
+        try {
+            decodeFile().also { lastLoaded = it }.right()
         } catch (e: Exception) {
             ConfigurationError.unreadable(
+                path = configPath.toAbsolutePath().toString(),
+                details = e.failureDetails(),
+                cause = e,
+            ).left()
+        }
+
+    /**
+     * Create the missing file with the defaults and answer with them, or with the reason it cannot be
+     * created. It never replaces a file: one that is there by now, as when its folder came back or
+     * another process created it, is read instead.
+     */
+    private fun createDefaults(): OperationResult<AppConfig> {
+        val defaults = AppConfig(global = GlobalConfig())
+        return try {
+            writeAtomically(json.encodeToString(defaults).encodeToByteArray()) { new, target -> new.moveTo(target) }
+            lastLoaded = defaults
+            defaults.right()
+        } catch (e: Exception) {
+            if (!isMissing()) return readFile()
+            ConfigurationError.notCreated(
                 path = configPath.toAbsolutePath().toString(),
                 details = e.failureDetails(),
                 cause = e,
@@ -134,16 +166,15 @@ class FileConfigRepository(
     }
 
     /**
-     * [saveConfig] for a caller that already holds [mutex]: [loadLocked] creating a missing file,
-     * and [setActiveProfile].
+     * [saveConfig] for a caller that already holds [mutex], as [setActiveProfile] does.
      */
     private fun saveConfigInternal(config: AppConfig): OperationResult<Unit> {
-        if (configPath.exists()) {
-            unreadableReason()?.let { reason ->
+        if (!isMissing()) {
+            unreadableReason()?.let {
                 return ConfigurationError.unreadableNotOverwritten(
                     path = configPath.toAbsolutePath().toString(),
-                    details = reason.failureDetails(),
-                    cause = reason,
+                    details = it.failureDetails(),
+                    cause = it,
                 ).left()
             }
             if (!configPath.isWritable()) {
@@ -158,6 +189,15 @@ class FileConfigRepository(
             ConfigurationError.saveFailed(details = e.failureDetails(), cause = e).left()
         }
     }
+
+    /**
+     * Whether there is certainly no configuration file: the file system says so, or a file stands
+     * where one of the directories that lead to it would, as for an account whose home directory is
+     * `/dev/null`, which Linux and macOS report as another failure than a missing file.
+     */
+    private fun isMissing(): Boolean =
+        configPath.notExists() ||
+            generateSequence(configPath.toAbsolutePath().parent) { it.parent }.any { it.exists() && !it.isDirectory() }
 
     /**
      * Why the existing configuration file cannot be loaded, or `null` when it reads and decodes.
@@ -183,8 +223,11 @@ class FileConfigRepository(
      * file system, and is removed again when a step fails. When the configuration file is a
      * symbolic link, the file it leads to is replaced and the link is kept, as the in-place write
      * this replaced did.
+     *
+     * @param move Moves the temporary file to the configuration file, as [moveOver] does; one that
+     *   replaces no file creates a missing one.
      */
-    private fun writeAtomically(bytes: ByteArray) {
+    private fun writeAtomically(bytes: ByteArray, move: (Path, Path) -> Unit = ::moveOver) {
         val target = saveTarget()
         val directory = target.parent
         directory.createDirectories()
@@ -198,7 +241,7 @@ class FileConfigRepository(
                 channel.force(true)
             }
             restrictPermissions(tempFile)
-            moveOverRetrying(tempFile, target)
+            moveOverRetrying(tempFile, target, move)
         } finally {
             tempFile.deleteIfExists()
         }
@@ -235,29 +278,25 @@ class FileConfigRepository(
      * The configuration the file holds now, read again on every call and created with the defaults
      * when the file does not exist.
      *
-     * When the file cannot be read or decoded, returns the configuration this repository last read
-     * or saved, or the defaults when it has none, and leaves the file as it is; [saveConfig] refuses
-     * to replace such a file. Falling back to the last configuration rather than to the defaults
-     * keeps a read that fails only for a moment, as while another program holds the file, from
-     * handing a caller defaults that it would then save over the file.
+     * When the file cannot be read, decoded or created, returns the configuration this repository last
+     * read or saved, or the defaults when it has none, and leaves the file as it is. That is for running
+     * an operation with it. A change is built on [loadConfig] instead: the file may be readable again by
+     * the time the change is saved, and the fallback would then replace what it holds.
      */
     override suspend fun getCurrentConfig(): AppConfig = withContext(ioDispatcher) {
-        mutex.withLock { currentLocked() }
+        mutex.withLock { loadLocked().getOrElse { lastLoaded ?: AppConfig(global = GlobalConfig()) } }
     }
-
-    /**
-     * [getCurrentConfig] for a caller that already holds [mutex].
-     */
-    private fun currentLocked(): AppConfig =
-        loadLocked().getOrElse { lastLoaded ?: AppConfig(global = GlobalConfig()) }
 
     /**
      * Save the active-profile selection into the configuration file, holding [mutex] from the read
      * of the file to the save, so that no save of this repository comes between them. Fails like
-     * [saveConfig] when the file cannot be read, leaving it as it is.
+     * [loadConfig] when the file cannot be read or created, leaving it as it is, also when it can be
+     * read again a moment later.
      */
     override suspend fun setActiveProfile(name: String?): OperationResult<Unit> = withContext(ioDispatcher) {
-        mutex.withLock { saveConfigInternal(currentLocked().copy(activeProfile = name)) }
+        mutex.withLock {
+            loadLocked().flatMap { saveConfigInternal(it.copy(activeProfile = name)) }
+        }
     }
 
     companion object {

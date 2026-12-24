@@ -83,8 +83,9 @@ class ConfigArchiveUseCase(
 	 */
 	suspend fun exportApp(format: ConfigFormat): OperationResult<ByteArray> {
 		val configText = exportImport.exportApp(format).getOrElse { return it.left() }
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
 		val scopes = listOf(TrustScope.Global) +
-			configRepository.getCurrentConfig().profiles.ownedProfileScopeNames().map { TrustScope.Profile(it) }
+			config.profiles.ownedProfileScopeNames().map { TrustScope.Profile(it) }
 		return buildArchive(format, configText, scopes)
 	}
 
@@ -104,7 +105,8 @@ class ConfigArchiveUseCase(
 	 */
 	suspend fun exportProfile(profileName: String, format: ConfigFormat): OperationResult<ByteArray> {
 		val configText = exportImport.exportProfile(profileName, format).getOrElse { return it.left() }
-		val ownName = configRepository.getCurrentConfig().profiles[profileName]?.name ?: profileName
+		val config = configRepository.loadConfig().getOrElse { return it.left() }
+		val ownName = config.profiles[profileName]?.name ?: profileName
 		return buildArchive(format, configText, listOf(TrustScope.Profile(profileName))) {
 			TrustScope.Profile(ownName)
 		}

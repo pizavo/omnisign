@@ -38,6 +38,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -233,6 +234,24 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		repo.getCurrentConfig() shouldBe config
 		archives.importProfile(archives.exportProfile("p1", ConfigFormat.JSON).shouldBeRight()).shouldBeRight()
 		repo.getCurrentConfig() shouldBe config
+	}
+
+	test("no archive is made of a configuration that cannot be read, or not again for its trusted certificates") {
+		val config = AppConfig(profiles = mapOf("p1" to ProfileConfig(name = "p1"))).right()
+		val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+		val exports = listOf<suspend (ConfigArchiveUseCase) -> OperationResult<ByteArray>>(
+			{ it.exportFullConfig() },
+			{ it.exportGlobal(ConfigFormat.JSON) },
+			{ it.exportProfile("p1", ConfigFormat.JSON) },
+		)
+		for ((export, readsNeeded) in exports.zip(listOf(2, 1, 2))) for (readsThatWork in 0 until readsNeeded) {
+			val repository: ConfigRepository = mockk {
+				coEvery { loadConfig() } returnsMany List(readsThatWork) { config } + listOf(unreadable.left())
+				coEvery { getCurrentConfig() } returns AppConfig()
+			}
+
+			export(archiveUseCase(repository, newStore())).shouldBeLeft() shouldBe unreadable
+		}
 	}
 
 	test("app archive restores the global settings' trusted cert beside a profile's") {

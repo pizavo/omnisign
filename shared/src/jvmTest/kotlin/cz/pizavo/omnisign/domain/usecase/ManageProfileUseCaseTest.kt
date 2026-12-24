@@ -334,7 +334,7 @@ class ManageProfileUseCaseTest : FunSpec({
 
 	test("setActive activates an existing profile") {
 		val existing = baseConfig.copy(profiles = mapOf("p1" to profile("p1")))
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val captured = slot<String?>()
 		coEvery { configRepository.setActiveProfile(captureNullable(captured)) } returns Unit.right()
 
@@ -347,7 +347,7 @@ class ManageProfileUseCaseTest : FunSpec({
 			profiles = mapOf("p1" to profile("p1")),
 			activeProfile = "p1"
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 		val captured = slot<String?>()
 		coEvery { configRepository.setActiveProfile(captureNullable(captured)) } returns Unit.right()
 
@@ -356,7 +356,7 @@ class ManageProfileUseCaseTest : FunSpec({
 	}
 
 	test("setActive returns error for unknown profile") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.setActive("ghost").shouldBeLeft()
 			.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>()
@@ -381,13 +381,13 @@ class ManageProfileUseCaseTest : FunSpec({
 		val existing = baseConfig.copy(
 			profiles = mapOf("a" to profile("a"), "b" to profile("b"))
 		)
-		coEvery { configRepository.getCurrentConfig() } returns existing
+		coEvery { configRepository.loadConfig() } returns existing.right()
 
 		useCase.list().shouldBeRight().keys shouldBe setOf("a", "b")
 	}
 
 	test("list returns empty map when no profiles exist") {
-		coEvery { configRepository.getCurrentConfig() } returns baseConfig
+		coEvery { configRepository.loadConfig() } returns baseConfig.right()
 
 		useCase.list().shouldBeRight().shouldBeEmpty()
 	}

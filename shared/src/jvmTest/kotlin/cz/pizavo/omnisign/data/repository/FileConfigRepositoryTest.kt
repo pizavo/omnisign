@@ -1,6 +1,10 @@
 package cz.pizavo.omnisign.data.repository
 
+import arrow.core.flatMap
+import cz.pizavo.omnisign.data.denyLookingUp
 import cz.pizavo.omnisign.data.denyReading
+import cz.pizavo.omnisign.data.existenceUnknown
+import cz.pizavo.omnisign.data.firstReadRefused
 import cz.pizavo.omnisign.data.posixZipFileSystem
 import cz.pizavo.omnisign.data.withoutAtomicMoves
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -25,6 +29,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -52,6 +59,7 @@ import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
+import kotlin.io.path.notExists
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
@@ -59,17 +67,19 @@ import kotlin.io.path.writeText
  * Verifies [FileConfigRepository] file-based persistence: creation of defaults, round-trip
  * save/load, reads that return what another program saved since the last one, the fallback for a
  * file that cannot be read to the last configuration read or to the defaults, the load error that
- * names such a file, the refusal to save over it, the atomic replacement of the file on a save, the details its errors give, the
- * dispatcher the file access runs on, and the lock [FileConfigRepository.setActiveProfile] holds from
- * its read to its save.
+ * names such a file, the refusal to save over it, also when it is only out of reach for a moment, the
+ * load error of a file that is missing and cannot be created, as while its folder is away, and the
+ * defaults that operations run with then, the atomic replacement of the file on a save, the
+ * details its errors give, the dispatcher the file access runs on, and the lock
+ * [FileConfigRepository.setActiveProfile] holds from its read to its save.
  *
  * The lock test runs the repository's file access on a [StandardTestDispatcher] that shares the
  * test's scheduler, so the coroutines it starts take turns in a fixed order: a save started beside
  * [FileConfigRepository.setActiveProfile] would run between its read and its save if it let go of
  * the lock in between.
  *
- * The test of a file this user may not read denies the reading through an ACL on Windows and
- * through the POSIX permissions elsewhere, and does not run as root, whom the permissions do not
+ * The tests of a file this user may not read, or not even look up, deny that through an ACL on Windows
+ * and through the POSIX permissions elsewhere, and do not run as root, whom the permissions do not
  * stop.
  *
  * The symbolic-link test runs only where the test can create a link, which Windows allows only to an
@@ -102,6 +112,17 @@ class FileConfigRepositoryTest : FunSpec({
 	 */
 	fun cannotBeRead(path: Path): LocalizableText =
 		LocalizableText.of(MessageKey.CONFIG_UNREADABLE, path.toAbsolutePath().toString())
+
+	/** The message of a load that finds no configuration file at [path] and cannot create it. */
+	fun notCreated(path: Path): LocalizableText =
+		LocalizableText.of(MessageKey.CONFIG_NOT_CREATED, path.toAbsolutePath().toString())
+
+	/** The configuration file of a new folder named [name] that is away: a file stands in its place. */
+	fun fileInFolderAway(name: String): Path {
+		val folder = Path.of(tmpDir.absolutePath, name)
+		folder.writeText("a file where the folder of the configuration should be")
+		return folder.resolve("config.json")
+	}
 
 	fun canCreateSymbolicLinks(): Boolean {
 		val probe = createTempDirectory("symlink-probe")
@@ -347,13 +368,108 @@ class FileConfigRepositoryTest : FunSpec({
 		repoAtPath(path).loadConfig().shouldBeRight().global.defaultHashAlgorithm shouldBe HashAlgorithm.SHA384
 	}
 
+	test("a config file that cannot be looked up is not missing: no defaults are read or saved in its place").config(
+		enabledIf = { System.getProperty("user.name") != "root" },
+	) {
+		val path = Path.of(tmpDir.absolutePath, "look-up-denied", "config.json")
+		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		val repo = repoAtPath(path)
+		val restore = denyLookingUp(path)
+
+		try {
+			repo.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe
+				cannotBeRead(path)
+			repo.getCurrentConfig() shouldBe AppConfig()
+			repo.saveConfig(AppConfig()).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.SaveFailed>().text shouldBe
+				unreadable(path)
+			repo.setActiveProfile("work").shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+				.text shouldBe cannotBeRead(path)
+		} finally {
+			restore()
+		}
+		repoAtPath(path).loadConfig().shouldBeRight() shouldBe stored
+	}
+
+	test("no caller gets the defaults to change while the config folder is away, nor saves them once it is back") {
+		val path = fileInFolderAway("folder-away")
+		val repo = repoAtPath(path)
+		/** Add the profile named [name] to the configuration a load answers with, as each use case does. */
+		suspend fun addProfile(name: String) = repo.loadConfig().flatMap {
+			repo.saveConfig(it.copy(profiles = it.profiles + (name to ProfileConfig(name = name))))
+		}
+
+		for (error in listOf(addProfile("one"), repo.setActiveProfile("one")).map { it.shouldBeLeft() }) {
+			error.shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe notCreated(path)
+			error.details shouldBe error.cause.shouldNotBeNull()::class.simpleName
+		}
+		repo.getCurrentConfig() shouldBe AppConfig()
+
+		path.parent.deleteIfExists()
+		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		repo.getCurrentConfig() shouldBe stored
+		addProfile("one").shouldBeRight()
+		repoAtPath(path).loadConfig().shouldBeRight().profiles.keys shouldContainExactly setOf("work", "one")
+	}
+
+	test("operations go on with the configuration read last while the config folder is away") {
+		val path = Path.of(tmpDir.absolutePath, "folder-gone", "config.json")
+		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		val repo = repoAtPath(path)
+		repo.saveConfig(stored).shouldBeRight()
+
+		path.deleteIfExists()
+		path.parent.deleteIfExists()
+		fileInFolderAway("folder-gone")
+
+		repo.getCurrentConfig() shouldBe stored
+		repo.loadConfig().shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe
+			notCreated(path)
+	}
+
+	test("a config file that appears just as the defaults are about to be written is read, not replaced") {
+		val stored = AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))
+		val path = Path.of(tmpDir.absolutePath, "appears", "config.json")
+		repoAtPath(path).saveConfig(stored).shouldBeRight()
+		val before = path.readText()
+
+		mockkStatic("java.nio.file.Files")
+		try {
+			var asked = 0
+			every { path.notExists() } answers { if (++asked == 1) true else callOriginal() }
+			repoAtPath(path).loadConfig().shouldBeRight() shouldBe stored
+			asked shouldBeGreaterThan 1
+		} finally {
+			unmockkStatic("java.nio.file.Files")
+		}
+
+		path.readText() shouldBe before
+		path.parent.listDirectoryEntries().map { it.name } shouldContainExactly listOf("config.json")
+	}
+
+	test("setActiveProfile saves nothing when its read is refused, though the file could be read for the save") {
+		val path = Path.of(tmpDir.absolutePath, "active-refused-once", "config.json")
+		repoAtPath(path).saveConfig(AppConfig(profiles = mapOf("work" to ProfileConfig(name = "work")))).shouldBeRight()
+		val before = path.readText()
+		val repo = repoAtPath(path)
+
+		val error = firstReadRefused(path) { repo.setActiveProfile("work") }.shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe cannotBeRead(path)
+		error.details shouldBe "FileSystemException"
+		error.cause.shouldBeInstanceOf<FileSystemException>()
+		path.readText() shouldBe before
+	}
+
 	test("setActiveProfile leaves a config file it cannot read as it was") {
 		val path = fileWith("active-profile", "not valid json")
 
 		val error = repoAtPath(path).setActiveProfile("work").shouldBeLeft()
 
-		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
-		error.text shouldBe unreadable(path)
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+		error.text shouldBe cannotBeRead(path)
 		path.readText() shouldBe "not valid json"
 	}
 
@@ -527,6 +643,22 @@ class FileConfigRepositoryTest : FunSpec({
 
 		error.shouldBeInstanceOf<ConfigurationError.SaveFailed>()
 		error.text shouldBe LocalizableText.of(MessageKey.CONFIG_SAVE_FAILED)
+	}
+
+	test("a config file whose directory would have to be a file is missing, and cannot be created") {
+		val path = fileInFolderAway("home-is-a-file").resolveSibling(".config").resolve("config.json")
+
+		for (error in listOf(repoAtPath(path).loadConfig(), existenceUnknown(path) { repoAtPath(path).loadConfig() })) {
+			error.shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe notCreated(path)
+		}
+		existenceUnknown(path) { repoAtPath(path).getCurrentConfig() } shouldBe AppConfig()
+	}
+
+	test("a config file that cannot be told missing, as on a share that is offline, fails to load") {
+		val path = Path.of(tmpDir.absolutePath, "offline-share", "config.json")
+
+		existenceUnknown(path) { repoAtPath(path).loadConfig() }.shouldBeLeft()
+			.shouldBeInstanceOf<ConfigurationError.LoadFailed>().text shouldBe cannotBeRead(path)
 	}
 
 	test("the file access runs on the dispatcher the repository was given") {

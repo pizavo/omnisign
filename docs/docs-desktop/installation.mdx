@@ -215,8 +215,14 @@ one does not know — Settings and the Profiles panel say that it cannot be read
 lists no profiles and cannot add one, signing, validation and timestamping run with the default
 settings, and OmniSign never saves a change over the file, so nothing in it is lost. Fix the file,
 or move it elsewhere to start over from the defaults; the Profiles panel reads it again when you
-next open it. A save replaces the file in one step, so a save cut short by a crash or a full disk
-leaves the previous configuration in place.
+next open it.
+
+If there is no file, the app creates it with the default settings. While that is not possible, as when
+the drive its folder is on is away, Settings and the Profiles panel say so and save nothing, and
+exporting the configuration fails too, so the default settings do not end up in the place of your own
+once the folder is back. If the file or its folder is only out of reach for a moment, open Settings or
+the Profiles panel again, or save the change again. A save replaces the file in one step, so a save cut
+short by a crash or a full disk leaves the previous configuration in place.
 
 Update the desktop app and the CLI together. An older version reads a file that a newer one wrote, but
 leaves out the settings it does not know and drops them from the file with its next save, without a

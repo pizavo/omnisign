@@ -3,6 +3,8 @@ package cz.pizavo.omnisign.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import arrow.core.flatMap
+import arrow.core.getOrElse
+import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.config.SchedulerConfig
@@ -608,13 +610,15 @@ class SettingsViewModel(
 
     /**
      * Persist renewal jobs and scheduler config from [editState] into the
-     * application configuration in a single atomic write via [ConfigRepository].
+     * application configuration, as [ConfigRepository.loadConfig] reads it now, in a single atomic
+     * write via [ConfigRepository].
      *
-     * @return `Unit` when the write succeeded or there is no [configRepository], otherwise its error.
+     * @return `Unit` when the write succeeded or there is no [configRepository], otherwise the error
+     *   of the read, after which nothing is written, or of the write.
      */
     private suspend fun saveAppLevelConfig(editState: GlobalConfigEditState): OperationResult<Unit> {
         val repo = configRepository ?: return Unit.right()
-        val appConfig = repo.getCurrentConfig()
+        val appConfig = repo.loadConfig().getOrElse { return it.left() }
         val jobMap = editState.renewalJobs.associateBy { it.name }
         val defaults = SchedulerConfig()
         val schedulerCfg = SchedulerConfig(
