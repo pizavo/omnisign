@@ -139,7 +139,18 @@ asked for; the renewal scheduler does exactly that before overwriting anything, 
 could not establish as a failure rather than a pass — an archival job may only replace a file it has
 confirmed is stronger.
 
-The same helper fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
+What a caller does with a level that was not reached is one rule for signing and extending, in
+`LevelOutcome`, which `SigningResult` and `ArchivingResult` implement: `fallsShortOf(requested)`
+compares the two levels, and `levelShortfall` is the message that names them and the reason, which
+`withLevelShortfall` puts first among the warnings. The CLI then writes nothing and exits with status 1,
+and the desktop and web apps ask before saving. DSS extends every signature of a document and
+`readPadesLevel` gives the lowest level among them, so a signature left behind makes the document fall
+short. A signature outside the baseline levels, such as a plain PKCS#7 one, has no level to compare.
+When a document holds only such signatures, `readLevelOfAdditions` tells whether they hold what the
+requested level adds, and `achievedLevel` stays `null`: the extension delivered, but the document has no
+PAdES level to claim. The renewal scheduler still refuses to replace such a file.
+
+`readPadesLevel` also fills `DocumentTimestampInfo.level`, which is what the desktop extension dialog
 displays, and `containsLtData` is derived from that level. The presence of a `/DSS` dictionary is
 never consulted — it can be there and hold nothing usable, which is exactly how a B-T document comes
 to be labelled B-LT by tools that read structure instead of content. `hasDocumentTimestamp` remains

@@ -67,13 +67,19 @@ private val logger = KotlinLogging.logger {}
  *
  * Extension uses [DssServiceFactory.buildExtendCertificateVerifier], which — unlike the signing
  * verifier — reports revocation data it could not obtain. For a target of B-LT or higher that
- * condition means the output did not reach the requested level, and it is surfaced as
+ * condition means the output lacks what the requested level needs, and it is surfaced as
  * [ArchivingResult.revocationDataMissing]; a B-T target needs no revocation data, so it never sets
  * the flag. What DSS says of missing revocation data counts only for a certificate the output holds
  * none for: DSS says so also before it has looked for any, as when it adds the timestamp a B-B
  * document lacks (see [certificatesWithUsableRevocation]). Revocation data that was obtained but
  * cannot be used sets the flag too, and that is judged on the output itself as well, as DSS does not
  * always report it (see [signingCertificatesWithUnusableRevocation]).
+ *
+ * An extension that stays below its target is not a failure for DSS either. The level is therefore read
+ * back from the output and compared with the one asked for, and the first warning of a result that falls
+ * short, or whose level cannot be read back, says so and why ([withLevelShortfall]). DSS extends every
+ * signature of a document, so the lowest level among them counts. When none has a baseline level, as plain
+ * PKCS#7 ones do not, what the extension added to them counts instead ([readLevelOfAdditions]).
  *
  * A [CancellationException] is passed on rather than returned as an [ArchivingError]: cancelling
  * the coroutine an operation runs in, as stopping a renewal run or a request does, is no failure
@@ -163,6 +169,9 @@ class DssArchivingRepository(
 				}
 
 				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val reached = achieved
+					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val fallsShort = reached == null || reached < parameters.targetLevel
 				val needsRevocationData = parameters.targetLevel >= SignatureLevel.PADES_BASELINE_LT
 				val finished = if (needsRevocationData) {
 					diagnosticDataOrNull(outputBytes, CertificateVerifierBuilder(verifier).buildOfflineAndSilentCopy())
@@ -180,12 +189,12 @@ class DssArchivingRepository(
 					},
 					ownWarnings = hashWarnings + tlWarnings + revocationDownloads.warnings(),
 					embeddedFor = finished?.let(::certificatesWithUsableRevocation).orEmpty(),
-				)
+				).let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 
 				ArchivingResult(
 					outputBytes = outputBytes,
 					outputName = parameters.inputName,
-					newSignatureLevel = (achieved ?: parameters.targetLevel).name,
+					newSignatureLevel = (reached ?: parameters.targetLevel).name,
 					annotatedWarnings = sanitized.annotatedSummaries,
 					rawWarnings = sanitized.raw,
 					revocationDataMissing = sanitized.longTermMaterialMissing && needsRevocationData,

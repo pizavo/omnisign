@@ -28,6 +28,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.error.ArchivingError
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.usecase.ExtendDocumentUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
@@ -131,8 +133,8 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 				failWith(error, "Extension Error")
 			},
 			ifRight = { result ->
-				if (result.revocationDataMissing) {
-					reportIncompleteExtension(result)
+				if (result.revocationDataMissing || result.fallsShortOf(targetLevel)) {
+					reportIncompleteExtension(result, targetLevel)
 				}
 				val outputPath = outputFile.toAbsolutePath().toString()
 				writeOutputFile(outputFile, result.outputBytes, output.json) { error ->
@@ -157,18 +159,25 @@ class Timestamp : CliktCommand(name = "timestamp"), KoinComponent {
 	}
 	
 	/**
-	 * Report an extension that produced a document below its requested level because the revocation
-	 * data that level needs could not be embedded, and end the command with a failure exit code
-	 * without writing anything.
+	 * Report an extension that did not reach the [requested] level, or whose level could not be read back,
+	 * or that lacks revocation data that level needs though it reads as reached, and end the command with a
+	 * failure exit code without writing anything.
 	 *
-	 * [failWithIncompleteResult] tells why such a document is not written. The collected warnings name
-	 * the certificates involved.
+	 * [failWithIncompleteResult] tells why such a document is not written. The error is the message about
+	 * the level, which names the one reached, or the missing revocation data where the level reads as
+	 * reached, and its details are the other warnings, which name the certificates involved.
 	 */
-	private fun reportIncompleteExtension(result: ArchivingResult): Nothing {
-		val error = ArchivingError.revocationInfoFailed(
-			details = result.warnings.joinToString("; ").ifBlank { null },
-		)
-		failWithIncompleteResult("Extension incomplete", error, result.warnings, output.json) {
+	private fun reportIncompleteExtension(result: ArchivingResult, requested: SignatureLevel): Nothing {
+		val shortfall = if (result.fallsShortOf(requested)) {
+			result.levelShortfall ?: LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, requested.name)
+		} else {
+			null
+		}
+		val reasons = result.warnings - listOfNotNull(shortfall?.english()).toSet()
+		val details = reasons.joinToString("; ").ifBlank { null }
+		val error = shortfall?.let { ArchivingError.levelNotReached(it, details) }
+			?: ArchivingError.revocationInfoFailed(details)
+		failWithIncompleteResult("Extension incomplete", error, reasons, output.json) {
 			cliJson.encodeToString(JsonExtensionResult(success = false, error = it))
 		}
 	}

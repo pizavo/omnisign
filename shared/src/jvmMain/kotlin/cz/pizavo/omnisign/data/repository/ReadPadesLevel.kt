@@ -5,6 +5,7 @@ import cz.pizavo.omnisign.domain.model.config.enums.toDomainOrNull
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdf.IPdfObjFactory
+import eu.europa.esig.dss.spi.signature.AdvancedSignature
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -45,14 +46,53 @@ private val logger = KotlinLogging.logger {}
  *   copy here, so an online one is safe to pass.
  * @param pdfObjectFactory The PDF object factory to parse with, so that a document large enough to
  *   matter spills to disk exactly as it does everywhere else.
- * @return The level reached, or `null` when the document could not be parsed, carries no signature,
- *   or its level is outside the four PAdES baseline levels.
+ * @return The lowest level among the signatures, or `null` when the document could not be parsed, carries
+ *   no signature, or none of its signatures has one of the four PAdES baseline levels. One without such a
+ *   level does not count beside others.
  */
-@Suppress("TooGenericExceptionCaught")
 internal fun readPadesLevel(
 	pdfBytes: ByteArray,
 	verifier: CertificateVerifier,
 	pdfObjectFactory: IPdfObjFactory,
+): SignatureLevel? =
+	lowestLevel(pdfBytes, verifier, pdfObjectFactory) { it.dataFoundUpToLevel?.toDomainOrNull() }
+
+/**
+ * The PAdES baseline level whose additions every signature of [pdfBytes] holds, whatever its form: a
+ * timestamp at B-T, revocation data at B-LT and an archive timestamp over it at B-LTA.
+ *
+ * An extension adds the same to a signature that has no baseline level, such as a plain PKCS#7 one, as to
+ * any other, but [readPadesLevel] gives `null` for a document that has none but such signatures. This
+ * tells whether an extension of one delivered. It is no level to claim for the document.
+ *
+ * The parameters are those of [readPadesLevel].
+ *
+ * @return That level, or `null` when the document could not be parsed or carries no signature.
+ */
+internal fun readLevelOfAdditions(
+	pdfBytes: ByteArray,
+	verifier: CertificateVerifier,
+	pdfObjectFactory: IPdfObjFactory,
+): SignatureLevel? =
+	lowestLevel(pdfBytes, verifier, pdfObjectFactory) { signature ->
+		when {
+			!signature.hasTProfile() -> SignatureLevel.PADES_BASELINE_B
+			!signature.hasLTProfile() -> SignatureLevel.PADES_BASELINE_T
+			!signature.hasLTAProfile() -> SignatureLevel.PADES_BASELINE_LT
+			else -> SignatureLevel.PADES_BASELINE_LTA
+		}
+	}
+
+/**
+ * The lowest [level] among the signatures of [pdfBytes] that have one, or `null` when none has or the
+ * document could not be parsed.
+ */
+@Suppress("TooGenericExceptionCaught")
+private fun lowestLevel(
+	pdfBytes: ByteArray,
+	verifier: CertificateVerifier,
+	pdfObjectFactory: IPdfObjFactory,
+	level: (AdvancedSignature) -> SignatureLevel?,
 ): SignatureLevel? =
 	try {
 		PDFDocumentValidator(InMemoryDocument(pdfBytes))
@@ -61,7 +101,7 @@ internal fun readPadesLevel(
 				setPdfObjFactory(pdfObjectFactory)
 			}
 			.signatures
-			.mapNotNull { it.dataFoundUpToLevel?.toDomainOrNull() }
+			.mapNotNull(level)
 			.minOrNull()
 	} catch (e: Exception) {
 		logger.warn(e) { "Could not read the achieved PAdES level back out of the produced document" }

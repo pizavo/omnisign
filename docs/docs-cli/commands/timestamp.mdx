@@ -47,6 +47,28 @@ omnisign timestamp -f signed-lt.pdf -o signed-lta.pdf --level PADES_BASELINE_LTA
 omnisign timestamp -f signed-lta.pdf -o signed-renewed.pdf --level PADES_BASELINE_LTA
 ```
 
+## When the level is not reached
+
+`timestamp` reads the level the document reached back from it and compares it with the level asked for.
+An extension covers every signature in the document, so the lowest one counts. If the document is
+below the level asked for, or its level cannot be confirmed, `timestamp` writes nothing and exits with
+status 1. The error names both levels and the reason:
+
+```text
+❌ Extension incomplete: The signature reached level PADES_BASELINE_T, not the PADES_BASELINE_LT
+asked for, because no revocation data was embedded for 1 certificate whose chain ends at no trusted
+certificate. …
+```
+
+The reasons, and what to do about each, are those that keep
+[a signature below its level](sign#when-the-level-is-not-reached). To get the document without the
+missing data, ask for the level the error names, such as `--level PADES_BASELINE_T`; a document that was
+at that level before gains nothing by it.
+
+`timestamp` ends the same way when the level reads as reached but revocation data for one of the
+certificates is still missing. The error is then `Failed to obtain revocation information`, and the
+lines below it say for which certificates.
+
 ## JSON output
 
 Pass `--json` (the global flag) to get machine-readable output:
@@ -57,5 +79,7 @@ omnisign --json timestamp -f signed.pdf -o signed-t.pdf
 
 Returns a JSON object with `success`, `outputFile`, `newLevel`, `warnings`, `rawWarnings` and
 `error`. Every key is always there: `error` is `null` unless the operation failed, and `outputFile`
-and `newLevel` are `null` when it did.
+and `newLevel` are `null` when it did. A document [below the level asked
+for](#when-the-level-is-not-reached) counts as a failure: `error` then holds the reason in `message` and
+the other warnings in `details`.
 

@@ -6,8 +6,8 @@ import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.model.text.MessageKey
 
 /**
- * These warnings of a signing operation, led by the one that says that the signature [reached] a level
- * below the [requested] one, or that its level could not be read back when [reached] is `null`.
+ * These warnings of a signature or an extension, led by the one that says that it [reached] a level below
+ * the [requested] one, or that the level could not be read back when [reached] is `null`.
  *
  * What the signature lacks follows from the level it reached, as each level adds one thing to the one
  * below it: a B-T signature lacks revocation data, a B-B or B-LT one a timestamp. DSS leaves revocation

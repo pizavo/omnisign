@@ -14,7 +14,6 @@ import androidx.compose.ui.unit.dp
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
 import cz.pizavo.omnisign.domain.model.config.enums.TokenType
-import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
 import cz.pizavo.omnisign.domain.repository.AvailableCertificateInfo
 import cz.pizavo.omnisign.domain.repository.LockedTokenInfo
@@ -536,9 +535,9 @@ private fun SigningSuccessContent(state: SigningDialogState.Success) {
 		
 		Spacer(modifier = Modifier.height(8.dp))
 		
-		SigningResultRow(label = stringResource(Res.string.signing_output_file_label), value = state.outputFile)
-		SigningResultRow(label = stringResource(Res.string.signing_signature_id_label), value = state.signatureId)
-		SigningResultRow(
+		ResultRow(label = stringResource(Res.string.signing_output_file_label), value = state.outputFile)
+		ResultRow(label = stringResource(Res.string.signing_signature_id_label), value = state.signatureId)
+		ResultRow(
 			label = stringResource(Res.string.signing_signature_level_label),
 			value = shownLevel(state.signatureLevel),
 		)
@@ -549,32 +548,6 @@ private fun SigningSuccessContent(state: SigningDialogState.Success) {
 				WarningRow(warning = warning)
 			}
 		}
-	}
-}
-
-/**
- * The text that shows a signature's [level]: its name, or a phrase of the UI language for
- * [SigningResult.UNKNOWN_LEVEL].
- */
-@Composable
-private fun shownLevel(level: String): String =
-	if (level == SigningResult.UNKNOWN_LEVEL) stringResource(Res.string.signing_level_unknown) else level
-
-/**
- * A single label-value row in the result summary.
- *
- * @param label Field label.
- * @param value Field value.
- */
-@Composable
-private fun SigningResultRow(label: String, value: String) {
-	Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-		Text(
-			text = "$label:",
-			style = LumoTheme.typography.body2,
-			color = LumoTheme.colors.textSecondary,
-		)
-		Text(text = value, style = LumoTheme.typography.body2)
 	}
 }
 
@@ -622,17 +595,7 @@ private fun RevocationWarningContent(state: SigningDialogState.RevocationWarning
 			color = LumoTheme.colors.textSecondary,
 		)
 		
-		state.missedLevel?.let { missedLevel ->
-			Spacer(modifier = Modifier.height(4.dp))
-			SigningResultRow(
-				label = stringResource(Res.string.signing_level_reached_label),
-				value = shownLevel(state.signatureLevel),
-			)
-			SigningResultRow(
-				label = stringResource(Res.string.signing_level_requested_label),
-				value = missedLevel.name,
-			)
-		}
+		state.missedLevel?.let { MissedLevelRows(reached = state.signatureLevel, requested = it) }
 
 		Spacer(modifier = Modifier.height(8.dp))
 		

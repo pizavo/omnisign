@@ -230,6 +230,32 @@ class ResultHeaderTest : FunSpec({
 		}
 	}
 
+	test("a document extended below the level asked for is sent with the level it reached, the reason and the flag") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LTA",
+			),
+		)
+		coEvery {
+			archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LTA })
+		} returns ArchivingResult(
+			outputBytes = "%PDF-extended".encodeToByteArray(),
+			outputName = "prihlaska.pdf",
+			newSignatureLevel = "PADES_BASELINE_T",
+			annotatedWarnings = listOf(shortfall),
+			achievedLevel = SignatureLevel.PADES_BASELINE_T,
+		).right()
+
+		post("/api/v1/timestamp", mapOf("targetLevel" to "PADES_BASELINE_LTA")) { response ->
+			response.status shouldBe HttpStatusCode.OK
+			json.decodeFromString<TimestampResultMeta>(asciiResultHeader(response)) shouldBe TimestampResultMeta(
+				newLevel = "PADES_BASELINE_T",
+				annotatedWarnings = listOf(shortfall),
+				revocationDataMissing = true,
+			)
+		}
+	}
+
 	test("a keyed warning's result header carries its English beside its key, escaped like the rest") {
 		post("/api/v1/sign", mapOf("signatureLevel" to "PADES_BASELINE_B", "noTimestamp" to "true")) { response ->
 			response.status shouldBe HttpStatusCode.OK

@@ -873,7 +873,7 @@ class SignTest : FunSpec({
 			"  • ${revocationNotFound.english()}",
 			"Nothing was written; the document did not reach the requested level.",
 		).joinToString("\n")
-		result.stderr shouldContain "or sign at PADES_BASELINE_T."
+		result.stderr shouldContain "or settle for PADES_BASELINE_T."
 		output.exists() shouldBe false
 	}
 

@@ -1,8 +1,6 @@
 package cz.pizavo.omnisign.domain.model.result
 
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
-import cz.pizavo.omnisign.domain.model.text.LocalizableText
-import cz.pizavo.omnisign.domain.model.text.MessageKey
 
 /**
  * Result of a signing operation.
@@ -41,10 +39,10 @@ data class SigningResult(
 	val outputName: String,
 	val signatureId: String,
 	val signatureLevel: String,
-	val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
+	override val annotatedWarnings: List<AnnotatedWarning> = emptyList(),
 	val rawWarnings: List<String> = emptyList(),
 	val hasRevocationWarnings: Boolean = false,
-) {
+) : LevelOutcome {
 	/**
 	 * Plain-text English warning summaries derived from [annotatedWarnings] for backward-compatible
 	 * consumers (CLI, JSON). Frontends that localize render [annotatedWarnings] directly instead.
@@ -53,23 +51,8 @@ data class SigningResult(
 		get() = annotatedWarnings.map { it.summary.english() }
 
 	/** The level the signature reached, or `null` when [signatureLevel] names none and the level is thus not known. */
-	val achievedLevel: SignatureLevel?
+	override val achievedLevel: SignatureLevel?
 		get() = SignatureLevel.entries.find { it.name == signatureLevel }
-
-	/**
-	 * The message among [annotatedWarnings] that says that the signature is below the level asked for, or
-	 * that its level is not known, and why, or `null` when there is none. [fallsShortOf] tells whether it
-	 * is, whether or not a message came along: a server older than the message sends none.
-	 */
-	val levelShortfall: LocalizableText?
-		get() = annotatedWarnings.map { it.summary }
-			.firstOrNull { (it as? LocalizableText.Keyed)?.key in LEVEL_SHORTFALL_KEYS }
-
-	/**
-	 * Whether the signature is below the [requested] level, or may be, as the level it reached is not
-	 * known. A caller must then not present the document as one signed at that level.
-	 */
-	fun fallsShortOf(requested: SignatureLevel): Boolean = achievedLevel?.let { it < requested } ?: true
 
 	override fun equals(other: Any?): Boolean {
 		if (this === other) return true
@@ -97,13 +80,6 @@ data class SigningResult(
 	companion object {
 		/** The [signatureLevel] of a signature whose level could not be read back from the signed document. */
 		const val UNKNOWN_LEVEL = "UNKNOWN"
-
-		private val LEVEL_SHORTFALL_KEYS = setOf(
-			MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING,
-			MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED,
-			MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING,
-			MessageKey.WARNING_LEVEL_UNCONFIRMED,
-		)
 	}
 }
 

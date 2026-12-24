@@ -570,7 +570,97 @@ class TimestampViewModelTest : FunSpec({
 
 			val state = vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>()
 			state.outputHeld shouldBe true
+			state.missedLevel shouldBe null
 			state.warnings shouldBe listOf(missing)
+		}
+	}
+
+	test("an extension below its level asks before saving, and names the level reached here and once saved") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(
+				MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED, "1 certificate", "PADES_BASELINE_T", "PADES_BASELINE_LTA",
+			),
+		)
+		val unconfirmed = AnnotatedWarning(
+			LocalizableText.of(MessageKey.WARNING_LEVEL_UNCONFIRMED, "PADES_BASELINE_LTA"),
+		)
+		val results = listOf(
+			Triple(SignatureLevel.PADES_BASELINE_T, shortfall, "PADES_BASELINE_T"),
+			Triple(null, unconfirmed, "UNKNOWN"),
+		)
+		runTest(testDispatcher) {
+			for ((achieved, warning, shown) in results) {
+				coEvery { archivingRepository.extendDocument(any()) } returns
+						ArchivingResult(
+							outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+							newSignatureLevel = (achieved ?: SignatureLevel.PADES_BASELINE_LTA).name,
+							annotatedWarnings = listOf(warning),
+							achievedLevel = achieved,
+						).right()
+
+				val vm = buildVm()
+				vm.onDocumentChanged(sampleDoc())
+				advanceUntilIdle()
+				vm.open(sampleDoc())
+				advanceUntilIdle()
+				vm.updateState { it.copy(timestampType = TimestampType.ARCHIVAL_TIMESTAMP) }
+				vm.extend()
+				advanceUntilIdle()
+
+				vm.state.value shouldBe TimestampDialogState.RevocationWarning(
+					warnings = listOf(warning),
+					outputHeld = true,
+					missedLevel = SignatureLevel.PADES_BASELINE_LTA,
+					reachedLevel = shown,
+				)
+
+				vm.acceptRevocationWarning()
+				advanceUntilIdle()
+				vm.state.value.shouldBeInstanceOf<TimestampDialogState.AwaitingSave>()
+				vm.completeSave(SaveOutcome.Saved(extendedPath))
+				advanceUntilIdle()
+
+				vm.state.value.shouldBeInstanceOf<TimestampDialogState.Success>().newLevel shouldBe shown
+			}
+		}
+	}
+
+	test("the B-T extension made in place of a failed B-LT one asks as well when it falls short") {
+		val shortfall = AnnotatedWarning(
+			LocalizableText.of(MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING, "PADES_BASELINE_B", "PADES_BASELINE_T"),
+		)
+		runTest(testDispatcher) {
+			coEvery {
+				archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_LT })
+			} returns ArchivingError.revocationInfoFailed().left()
+			coEvery {
+				archivingRepository.extendDocument(match { it.targetLevel == SignatureLevel.PADES_BASELINE_T })
+			} returns ArchivingResult(
+				outputBytes = ByteArray(0), outputName = "signed-extended.pdf",
+				newSignatureLevel = "PADES_BASELINE_B",
+				annotatedWarnings = listOf(shortfall),
+				achievedLevel = SignatureLevel.PADES_BASELINE_B,
+			).right()
+
+			val vm = buildVm()
+			vm.onDocumentChanged(sampleDoc())
+			advanceUntilIdle()
+			vm.open(sampleDoc())
+			advanceUntilIdle()
+			vm.updateState { it.copy(timestampType = TimestampType.SIGNATURE_TIMESTAMP) }
+			vm.extend()
+			advanceUntilIdle()
+			vm.state.value.shouldBeInstanceOf<TimestampDialogState.RevocationWarning>().outputHeld shouldBe false
+
+			vm.acceptRevocationWarning()
+			advanceUntilIdle()
+
+			vm.state.value shouldBe TimestampDialogState.RevocationWarning(
+				warnings = listOf(shortfall),
+				outputHeld = true,
+				missedLevel = SignatureLevel.PADES_BASELINE_T,
+				reachedLevel = "PADES_BASELINE_B",
+			)
 		}
 	}
 

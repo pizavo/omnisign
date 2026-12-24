@@ -111,6 +111,13 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		fun revocationInfoFailed(details: String? = null, cause: Throwable? = null): RevocationInfoError =
 			RevocationInfoError(LocalizableText.of(MessageKey.ARCHIVING_REVOCATION_INFO_FAILED), details, cause)
 
+		/**
+		 * The document was extended, but not to the level asked for or to an unknown one, as [text] says, and
+		 * the caller does not take it for that reason. [details] holds the other warnings of the extension.
+		 */
+		fun levelNotReached(text: LocalizableText, details: String? = null): ExtensionFailed =
+			ExtensionFailed(text, details)
+
 		/** A document extension failed for an unclassified reason. */
 		fun extensionFailed(details: String? = null, cause: Throwable? = null): ExtensionFailed =
 			ExtensionFailed(LocalizableText.of(MessageKey.ARCHIVING_EXTENSION_FAILED), details, cause)

@@ -201,6 +201,11 @@ and asks its user before saving. Most often a CRL or OCSP responder cannot be re
 issued the certificate of the signer or of the timestamp server is not trusted: declare it under
 [`trustedCertificates`](#trusted-certificates).
 
+**An extended document below the level asked for is returned in the same way** by
+`POST /api/v1/timestamp`: the header carries the level it reached in `newLevel`, `true` in
+`revocationDataMissing`, and the message as its first warning. An extension covers every signature in
+the document, so the lowest one counts.
+
 ### Trusted certificates
 
 `trustedCertificates` are declared **by reference** and reconciled into the server's writable

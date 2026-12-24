@@ -497,7 +497,9 @@ paths:
         - {}
       responses:
         '200':
-          description: The extended PDF.
+          description: >
+            The extended PDF, also when it is below the level asked for. Compare `newLevel` in the
+            `X-OmniSign-Result` header with that level before you keep the document.
           headers:
             X-OmniSign-Result:
               description: '`TimestampResultMeta` serialized as JSON, with every character outside ASCII written as a `\uXXXX` escape, which a JSON parser reads back.'
@@ -1610,16 +1612,26 @@ components:
       required: [newLevel, annotatedWarnings, revocationDataMissing, revocationNotRefreshed, achievedLevelUnknown]
       properties:
         newLevel:
-          $ref: '#/components/schemas/SignatureLevel'
+          description: >
+            The PAdES level the returned document reached, the lowest among its signatures, as an
+            extension covers them all. It is below the level asked for when what that level needs could
+            not be embedded, and not confirmed when `achievedLevelUnknown` is `true`.
+          allOf:
+            - $ref: '#/components/schemas/SignatureLevel'
         annotatedWarnings:
           type: array
+          description: >
+            Warnings of the extension. When the document is below the level asked for, or its level
+            could not be read back, the first one says so, names the levels and gives the reason, under
+            the same keys as in `SigningResultMeta`.
           items:
             $ref: '#/components/schemas/AnnotatedWarning'
         revocationDataMissing:
           type: boolean
           description: >
-            Whether the extension could not embed the revocation data the requested level needs, so
-            the returned document stays below that level.
+            Whether revocation data the requested level needs could not be embedded, or the document is
+            below that level for any other reason, so that a client should ask its user before keeping
+            the document.
         revocationNotRefreshed:
           type: boolean
           description: >
@@ -1629,8 +1641,10 @@ components:
         achievedLevelUnknown:
           type: boolean
           description: >
-            Whether the level the returned document reached could not be read back from it, so
-            that `newLevel` only repeats the requested level.
+            Whether the returned document has no PAdES level that could be read back from it. Either it
+            could not be read, and `newLevel` only repeats the requested level, or its signatures all
+            have another form, such as plain PKCS#7, and `newLevel` is the level whose additions they
+            hold.
 
     DocumentTimestampInfo:
       type: object

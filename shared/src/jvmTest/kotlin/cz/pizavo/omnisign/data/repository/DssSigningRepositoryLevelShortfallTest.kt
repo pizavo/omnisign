@@ -50,7 +50,7 @@ class DssSigningRepositoryLevelShortfallTest : FunSpec({
 		hasRevocationWarnings.shouldBeTrue()
 		return warnings.first().also {
 			it shouldContain "The signature reached level ${reached.name}, not the ${asked.name} asked for"
-			it shouldContain "or sign at ${reached.name}."
+			it shouldContain "or settle for ${reached.name}."
 		}
 	}
 
@@ -196,7 +196,7 @@ class DssSigningRepositoryLevelShortfallTest : FunSpec({
 
 					result.signatureLevel shouldBe "UNKNOWN"
 					result.hasRevocationWarnings.shouldBeTrue()
-					result.warnings.first() shouldContain "could not be read back from the signed document"
+					result.warnings.first() shouldContain "could not be read back from the document"
 					result.warnings.first() shouldContain "the ${level.name} asked for"
 					result.warnings.filter { "asked for" in it } shouldHaveSize 1
 				} finally {

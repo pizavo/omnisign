@@ -527,17 +527,17 @@ internal object EnglishMessages {
 		MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING ->
 			"The signature reached level %1\$s, not the %2\$s asked for, because the revocation data (CRL/OCSP) " +
 				"that level needs is missing from the document. Check that revocation checking is on and that the " +
-				"addresses the certificates name for that data can be reached, or sign at %1\$s."
+				"addresses the certificates name for that data can be reached, or settle for %1\$s."
 		MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED ->
 			"The signature reached level %2\$s, not the %3\$s asked for, because no revocation data was embedded " +
 				"for %1\$s whose chain ends at no trusted certificate. Trust the certificate authority that issued " +
-				"the certificate of the signer or of the timestamp server, or sign at %2\$s."
+				"the certificate of the signer or of the timestamp server, or settle for %2\$s."
 		MessageKey.WARNING_LEVEL_TIMESTAMP_MISSING ->
 			"The signature reached level %1\$s, not the %2\$s asked for, because the document lacks a timestamp " +
-				"that level needs. Sign again, or sign at %1\$s."
+				"that level needs. Try again, or settle for %1\$s."
 		MessageKey.WARNING_LEVEL_UNCONFIRMED ->
-			"The level the signature reached could not be read back from the signed document, so it may be below " +
-				"the %1\$s asked for."
+			"The level the signature reached could not be read back from the document, so it may be below the " +
+				"%1\$s asked for."
 		MessageKey.WARNING_TRUSTED_LIST_REFRESH_INCOMPLETE ->
 			"Could not refresh %1\$s (%2\$s). Qualification assessment for certificates from these " +
 				"sources may be incomplete."

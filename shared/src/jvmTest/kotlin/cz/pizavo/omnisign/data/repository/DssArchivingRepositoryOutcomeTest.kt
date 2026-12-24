@@ -15,6 +15,8 @@ import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel.PADES_BASELIN
 import cz.pizavo.omnisign.domain.model.config.literalRenewalGlob
 import cz.pizavo.omnisign.domain.model.parameters.ArchivingParameters
 import cz.pizavo.omnisign.domain.model.result.ArchivingResult
+import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.usecase.CheckArchivalRenewalUseCase
@@ -29,10 +31,17 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.io.File
 import kotlin.time.Duration.Companion.minutes
 
@@ -43,6 +52,10 @@ import kotlin.time.Duration.Companion.minutes
  * Revocation data counts as missing only for a certificate the finished document holds none for. DSS says
  * so of every certificate of a B-B signature before it has looked for any, and of one whose own address
  * failed though the list fetched for another certificate of the same issuer covers it.
+ *
+ * An extension that stays below the level asked for says so first of all, and why. DSS extends every
+ * signature of a document, so the lowest one counts. Signatures that have no baseline level at all, as
+ * plain PKCS#7 ones do not, are judged by what the extension added to them.
  */
 class DssArchivingRepositoryOutcomeTest : FunSpec({
 
@@ -73,14 +86,32 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 				.shouldBeRight().outputBytes
 		}
 
-	/** What the extension of [document] to [level] under [config] gives, with every authority trusted. */
+	/** What the extension of [document] to [level] under [config] gives, with every authority in [trust] trusted. */
 	suspend fun extend(
 		document: ByteArray,
 		level: SignatureLevel,
 		config: ResolvedConfig = config(),
-	): ArchivingResult = scene.archiving(everyAuthority())
+		trust: TrustStore? = null,
+	): ArchivingResult = scene.archiving(trust ?: everyAuthority())
 		.extendDocument(ArchivingParameters(document, "contract.pdf", level, config))
 		.shouldBeRight()
+
+	/** Check that this result has the [level] it was asked for, and says nothing of a shortfall. */
+	fun ArchivingResult.shouldReach(level: SignatureLevel) {
+		newSignatureLevel shouldBe level.name
+		fallsShortOf(level).shouldBeFalse()
+		levelShortfall.shouldBeNull()
+	}
+
+	/** Check that this result says, first of all, that [reached] is not the [asked] level, with the message [key]. */
+	fun ArchivingResult.shouldFallShort(reached: SignatureLevel, asked: SignatureLevel, key: MessageKey) {
+		newSignatureLevel shouldBe reached.name
+		fallsShortOf(asked).shouldBeTrue()
+		levelShortfall.shouldBeInstanceOf<LocalizableText.Keyed>().key shouldBe key
+		warnings.first() shouldContain "reached level ${reached.name}, not the ${asked.name} asked for"
+		warnings.first() shouldContain "or settle for ${reached.name}."
+		warnings.filter { "asked for" in it } shouldHaveSize 1
+	}
 
 	/** How DSS names the certificate of [leaf]. */
 	fun idOf(leaf: TestPki.Leaf): String = CertificateToken(leaf.certificate).dssIdAsString
@@ -93,6 +124,7 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			val result = extend(signedBy(signer, secondSigner), level)
 
 			result.achievedLevel shouldBe level
+			result.shouldReach(level)
 			result.revocationDataMissing.shouldBeFalse()
 			result.notRetrieved().shouldBeEmpty()
 			listOf(signer, secondSigner).forEach {
@@ -104,9 +136,75 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 			val result = extend(signedBy(signer, signerWithoutCrl), level)
 
 			result.achievedLevel shouldBe PADES_BASELINE_T
+			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING)
 			result.revocationDataMissing.shouldBeTrue()
 			result.notRetrieved().single().affectedIds shouldBe listOf(idOf(signerWithoutCrl))
 		}
+
+		test("an extension to ${level.name} that DSS leaves at B-T says so, and names the untrusted signer") {
+			val result = extend(signedBy(signer), level, trust = scene.trusting(scene.timestampCa))
+
+			result.achievedLevel shouldBe PADES_BASELINE_T
+			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_CHAIN_UNTRUSTED)
+			result.annotatedWarnings.first().affectedIds shouldBe listOf(idOf(signer))
+		}
+
+		test("a document of plain PKCS#7 signatures is complete once it holds what ${level.name} adds") {
+			val result = extend(pdfSignedAsPkcs7(signer, scene.signerCa, scene.plainPdf()), level)
+
+			result.achievedLevel.shouldBeNull()
+			result.shouldReach(level)
+			result.revocationDataMissing.shouldBeFalse()
+		}
+
+		test("a document of plain PKCS#7 signatures falls short of ${level.name} when it lacks what that level adds") {
+			val document = pdfSignedAsPkcs7(signerWithoutCrl, unpublishedCa, scene.plainPdf())
+
+			val result = extend(document, level)
+
+			result.achievedLevel.shouldBeNull()
+			result.shouldFallShort(PADES_BASELINE_T, level, MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING)
+		}
+
+		test("an extension whose level cannot be read back from the document says that it may be below ${level.name}") {
+			val document = signedBy(signer)
+			mockkStatic(::readPadesLevel, ::readLevelOfAdditions)
+			try {
+				every { readPadesLevel(any(), any(), any()) } returns null
+				every { readLevelOfAdditions(any(), any(), any()) } returns null
+
+				val result = extend(document, level)
+
+				result.achievedLevel.shouldBeNull()
+				result.fallsShortOf(level).shouldBeTrue()
+				result.warnings.first() shouldContain "could not be read back from the document"
+				result.warnings.first() shouldContain "the ${level.name} asked for"
+			} finally {
+				unmockkStatic(::readPadesLevel, ::readLevelOfAdditions)
+			}
+		}
+	}
+
+	test("a document with a signature at a lower level beside an extended one is lifted whole") {
+		val extended = extend(signedBy(signer), PADES_BASELINE_LT).outputBytes
+		val document = scene.signing(secondSigner, everyAuthority())
+			.signDocument(scene.parameters(secondSigner, PADES_BASELINE_T, extended, config()))
+			.shouldBeRight().outputBytes
+
+		val result = extend(document, PADES_BASELINE_LT)
+
+		result.achievedLevel shouldBe PADES_BASELINE_LT
+		result.shouldReach(PADES_BASELINE_LT)
+	}
+
+	test("an extension with revocation checking off says that the data the level needs is missing") {
+		val unchecked = config(ValidationConfig(checkRevocation = false))
+
+		val result = extend(signedBy(signer), PADES_BASELINE_LT, unchecked)
+
+		result.shouldFallShort(
+			PADES_BASELINE_T, PADES_BASELINE_LT, MessageKey.WARNING_LEVEL_REVOCATION_DATA_MISSING,
+		)
 	}
 
 	test("a signature of no baseline level that lacks revocation data counts, though the level is reached") {
@@ -145,6 +243,7 @@ class DssArchivingRepositoryOutcomeTest : FunSpec({
 		val result = extend(signedBy(signer), PADES_BASELINE_T)
 
 		result.achievedLevel shouldBe PADES_BASELINE_T
+		result.shouldReach(PADES_BASELINE_T)
 		result.revocationDataMissing.shouldBeFalse()
 		result.annotatedWarnings.shouldBeEmpty()
 		result.rawWarnings shouldContain "No revocation found for the certificate ${idOf(signer)}"
