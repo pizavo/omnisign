@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.ui.platform
 
+import cz.pizavo.omnisign.data.file.replaceFileContents
 import cz.pizavo.omnisign.data.preferences.loadFormatPreferencesOrNull
 import cz.pizavo.omnisign.data.preferences.saveFormatPreferences
 import cz.pizavo.omnisign.data.repository.appConfigDirectory
@@ -9,10 +10,8 @@ import cz.pizavo.omnisign.ui.model.UiPreferences
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import java.nio.file.Path
-import kotlin.io.path.createDirectories
 import kotlin.io.path.exists
 import kotlin.io.path.readText
-import kotlin.io.path.writeText
 
 private val logger = KotlinLogging.logger {}
 
@@ -42,12 +41,21 @@ internal actual fun readUiPreferences(): UiPreferences = try {
  * JVM implementation — writes the chrome preferences to `preferences/ui.json`. The
  * [UiPreferences.format] field is `@Transient`, so it is never serialized here.
  */
-internal actual fun writeUiPreferences(preferences: UiPreferences) {
+internal actual fun writeUiPreferences(preferences: UiPreferences) = writeUiPreferences(preferences, uiPreferencesPath)
+
+/**
+ * [writeUiPreferences] into the file at [path] instead of `preferences/ui.json`, which lets the specs write
+ * into a directory of their own.
+ *
+ * The file is replaced in one step ([replaceFileContents]), which creates the directory it needs, so a write
+ * cut short, by a full disk for example, leaves the preferences it held before rather than a truncated file
+ * that would load as the defaults. A write that fails is logged as a warning.
+ */
+internal fun writeUiPreferences(preferences: UiPreferences, path: Path) {
 	try {
-		uiPreferencesPath.parent?.createDirectories()
-		uiPreferencesPath.writeText(json.encodeToString(UiPreferences.serializer(), preferences))
+		replaceFileContents(path, json.encodeToString(UiPreferences.serializer(), preferences).encodeToByteArray())
 	} catch (e: Exception) {
-		logger.warn(e) { "Failed to save UI preferences to $uiPreferencesPath" }
+		logger.warn(e) { "Failed to save UI preferences to $path" }
 	}
 }
 

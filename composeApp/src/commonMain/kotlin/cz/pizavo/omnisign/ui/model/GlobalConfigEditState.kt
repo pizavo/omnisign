@@ -90,9 +90,9 @@ import kotlinx.datetime.LocalDate
  * @property schedulerInstallPending Whether the OS scheduler job is missing where Save can register
  *   it: the last save wrote the configuration but could not register the job, or the dialog loaded
  *   renewal jobs and an executable path while the job was not registered, in both cases on a system
- *   whose OS scheduler can register the job at all, which on Linux takes a systemd user instance. It
- *   counts as an unsaved change, so Save stays enabled to register the job, and is left out of
- *   [contentEquals].
+ *   whose OS scheduler can register the job at all, which on Linux takes a systemd user instance. A job
+ *   the last save or import could not remove from such a system counts as well. It counts as an unsaved
+ *   change, so Save stays enabled to try again, and is left out of [contentEquals].
  * @property schedulerNeedsLingering Whether the registered OS scheduler job stops running while the
  *   user is logged out, as a systemd user timer does on Linux until lingering is enabled for their
  *   account (read-only, queried on load and after a save while the job is registered, and `false`

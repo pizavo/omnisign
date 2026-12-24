@@ -834,6 +834,53 @@ class ProfileViewModelTest : FunSpec({
         }
     }
 
+    test("saveEdit stores no TSA password for a profile that is refused, and shows why") {
+        val config = AppConfig(profiles = mapOf("dev" to profile("dev")))
+        val unreadable = ConfigurationError.unreadable("/cfg/config.json")
+        val ownHashDisabled = ConfigurationError.profileDisablesOwnHash("dev", HashAlgorithm.SHA256.name)
+        for (refusal in listOf(ownHashDisabled, unreadable)) {
+            runTest(testDispatcher) {
+                clearMocks(configRepository)
+                var readable = true
+                coEvery { configRepository.loadConfig() } answers {
+                    if (readable) config.right() else unreadable.left()
+                }
+                coEvery { configRepository.getCurrentConfig() } returns config
+                coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+                val credStore: CredentialStore = mockk()
+                io.mockk.every { credStore.isPersistent } returns true
+                io.mockk.every { credStore.getPassword(any(), any()) } returns null
+                io.mockk.every { credStore.setPassword(any(), any(), any()) } returns Unit.right()
+                val vm = ProfileViewModel(manageProfile, getConfig, credStore, ioDispatcher = testDispatcher)
+                advanceUntilIdle()
+                vm.startEdit("dev")
+                advanceUntilIdle()
+                readable = refusal != unreadable
+
+                vm.updateEditState {
+                    it.copy(
+                        hashAlgorithm = HashAlgorithm.SHA256,
+                        disabledHashAlgorithms =
+                            if (refusal == ownHashDisabled) setOf(HashAlgorithm.SHA256) else emptySet(),
+                        timestampEnabled = true,
+                        timestampUrl = "https://tsa.example.com",
+                        timestampUsername = "admin",
+                        timestampPassword = Sensitive("s3cret"),
+                    )
+                }
+                vm.saveEdit()
+                advanceUntilIdle()
+
+                io.mockk.verify(exactly = 0) { credStore.setPassword(any(), any(), any()) }
+                coVerify(exactly = 0) { configRepository.saveConfig(any()) }
+                val editState = vm.state.value.editState.shouldNotBeNull()
+                editState.error shouldBe ProfileError.Domain(refusal.text)
+                editState.saving shouldBe false
+                editState.timestampPassword shouldBe Sensitive("s3cret")
+            }
+        }
+    }
+
     test("saveEdit refuses a TSA password the credential store keeps in memory only, and stores and saves nothing") {
         runTest(testDispatcher) {
             val config = AppConfig(profiles = mapOf("dev" to profile("dev")))

@@ -21,9 +21,9 @@ cannot be read, or is missing and cannot be created, the dialog says why and the
 A field whose value is out of its range is marked in red, and Save refuses it with an error that
 names the field. Save reads the configuration again before it writes, so a setting the dialog does
 not show keeps what the CLI saved while the dialog was open. When part of a save fails, setting up
-the [renewal scheduler](#scheduler) included, the dialog shows the error and stays open with Save
-enabled, so you can save again; a change made while a save is still running stays in the dialog as
-unsaved.
+or removing the [renewal scheduler](#scheduler) included, the dialog shows the error and stays open
+with Save enabled, so you can save again; a change made while a save is still running stays in the
+dialog as unsaved.
 
 ![Settings dialog](/img/desktop/settings-overview.avif)
 
@@ -521,9 +521,9 @@ configuration.
   and neither does a file that cannot be read at
   all, which gets an error as well. Importing also sets up the [renewal scheduler](#scheduler) for
   the archive's renewal jobs, with its run time and log file, or removes it when the archive has
-  none, as a save does; when it cannot be set up, the dialog says why. A run time or log file that
-  **Save** refuses, such as a relative log path, sets nothing up: the dialog shows the same error,
-  and the scheduler stays as it was until you correct the field and save.
+  none, as a save does; when it cannot be set up or removed, the dialog says why. A run time or log
+  file that **Save** refuses, such as a relative log path, sets nothing up: the dialog shows the same
+  error, and the scheduler stays as it was until you correct the field and save.
 
 ### Appearance (Linux)
 

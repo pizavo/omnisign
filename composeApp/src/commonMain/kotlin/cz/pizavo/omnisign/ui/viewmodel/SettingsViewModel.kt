@@ -131,7 +131,8 @@ class SettingsViewModel(
     /**
      * Whether Save has something to do: the current edit state differs from the state last loaded
      * or saved, ignoring transient UI fields, or the OS scheduler job is missing where Save
-     * registers it, as [GlobalConfigEditState.schedulerInstallPending] tells.
+     * registers it, or there where Save removes it, as
+     * [GlobalConfigEditState.schedulerInstallPending] tells.
      *
      * Returns `false` until [load] completes successfully.
      */
@@ -233,7 +234,8 @@ class SettingsViewModel(
     /**
      * Run [load], showing [shownError] in the form it reads, as the reason an import did not register
      * the OS scheduler job, the OS scheduler having failed or the archive's run time or log file being
-     * one a save refuses, unless the configuration cannot be read, which shows its own error.
+     * one a save refuses, or did not remove it, unless the configuration cannot be read, which shows its
+     * own error. A job that was not removed enables Save to try again, as one that is missing does.
      */
     private fun loadShowing(shownError: SettingsError?) {
         clearForm()
@@ -247,9 +249,7 @@ class SettingsViewModel(
                 ifRight = { appConfig ->
                     val hasStored = withContext(ioDispatcher) { hasStoredTsaPassword(appConfig.global) }
                     val hasStoredProxy = withContext(ioDispatcher) { hasStoredProxyPassword(appConfig.global) }
-                    val installed = withContext(ioDispatcher) {
-                        try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
-                    }
+                    val installed = withContext(ioDispatcher) { schedulerInstalled() }
                     val needsLingering = schedulerNeedsLingering(installed)
                     val runRecord = withContext(ioDispatcher) {
                         try { renewalRunRecordStore?.load() } catch (_: Exception) { null }
@@ -271,12 +271,14 @@ class SettingsViewModel(
                         schedulerAutoDetectedPath = autoDetectedExecutablePath,
                         trustedCertificates = trustedCerts,
                     ).let {
+                        val missing = !installed && it.renewalJobs.isNotEmpty() &&
+                                it.effectiveSchedulerExecutablePath != null
                         it.copy(
                             trustedCertsAvailable = trustStore != null,
                             renewalRunRecord = runRecord,
                             renewalRunInFlight = runInFlight,
-                            schedulerInstallPending = !installed && it.renewalJobs.isNotEmpty() &&
-                                    it.effectiveSchedulerExecutablePath != null && schedulerAvailable(),
+                            schedulerInstallPending =
+                                (missing || shownError is SettingsError.SchedulerRemovalFailed) && schedulerAvailable(),
                             schedulerNeedsLingering = needsLingering,
                         )
                     }.let {
@@ -438,7 +440,7 @@ class SettingsViewModel(
      * holds a password under its key as [GlobalConfigEditState.hasStoredPassword], and the proxy
      * fields take the proxy and its password the same way ([ProxyEditState.savedAs]). Edits made
      * while the save ran stay in the form, unsaved, and keep the dialog open, so they are neither
-     * lost nor taken for saved. A scheduler job that could not be registered is marked as
+     * lost nor taken for saved. A scheduler job that could not be registered or removed is marked as
      * [GlobalConfigEditState.schedulerInstallPending] in the form, also when the certificate changes
      * fail too, which keeps Save enabled to try again, unless the OS scheduler cannot register the
      * job at all, as on Linux without a systemd user instance. Whether the job, once registered,
@@ -449,8 +451,7 @@ class SettingsViewModel(
     private suspend fun finishSave(saved: GlobalConfigEditState, session: Job?, onSuccess: () -> Unit) {
         val (schedulerError, installed) = withContext(ioDispatcher) {
             val err = syncScheduler(saved)
-            val inst = try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
-            err to inst
+            err to schedulerInstalled()
         }
         val needsLingering = schedulerNeedsLingering(installed)
         if (isLinuxDesktop) saveUseNativeTitleBar(saved.useNativeTitleBar)
@@ -645,12 +646,12 @@ class SettingsViewModel(
      * manually entered), the scheduler is installed (or updated), unless its run time or log file
      * is one a save refuses, as [GlobalConfigEditState.schedulerFieldError] tells: that error is
      * returned instead, and the scheduler is left as it was. A save refuses such a field before it
-     * gets here, so only an import meets it. Otherwise, the scheduler is uninstalled.
-     * If the [schedulerPort] is not available the method is a no-op.
+     * gets here, so only an import meets it. Otherwise, the scheduler is uninstalled, as
+     * [removeFromScheduler] does. If the [schedulerPort] is not available the method is a no-op.
      *
      * @return The error of a run time or log file a save refuses, a
-     *   [SettingsError.SchedulerInstallFailed] when the scheduler install failed, or `null` on
-     *   success (including the uninstall path).
+     *   [SettingsError.SchedulerInstallFailed] when the scheduler install failed, a
+     *   [SettingsError.SchedulerRemovalFailed] when the uninstall failed, or `null` on success.
      */
     private fun syncScheduler(editState: GlobalConfigEditState): SettingsError? {
         val port = schedulerPort ?: return null
@@ -670,12 +671,40 @@ class SettingsViewModel(
                 SettingsError.SchedulerInstallFailed(e.message)
             }
         } else {
-            try {
-                port.uninstall()
-            } catch (_: Exception) { }
-            return null
+            return removeFromScheduler(port)
         }
     }
+
+    /**
+     * Remove the daily renewal job from the OS scheduler behind [port].
+     *
+     * Task Scheduler's refusal is not reported by [SchedulerPort.uninstall], but leaves the job
+     * registered, so whether it still is, is asked afterwards. A failure is told only when the job was
+     * registered before, so that where the OS scheduler cannot be reached, a configuration without
+     * renewal jobs, for which every save removes the job, can still be saved without an error.
+     *
+     * @return A [SettingsError.SchedulerRemovalFailed] when a registered job was not removed, with the
+     *   reason where one is given, or `null`.
+     */
+    private fun removeFromScheduler(port: SchedulerPort): SettingsError? {
+        val wasInstalled = schedulerInstalled()
+        val failure = try {
+            port.uninstall()
+            null
+        } catch (e: Exception) {
+            e
+        }
+        return SettingsError.SchedulerRemovalFailed(failure?.message)
+            .takeIf { wasInstalled && (failure != null || schedulerInstalled()) }
+    }
+
+    /**
+     * Whether the OS scheduler has the renewal job registered, as [SchedulerPort.isInstalled] tells:
+     * `false` without a [schedulerPort], and when asking fails. Asking may start a process, so callers
+     * run it on [ioDispatcher].
+     */
+    private fun schedulerInstalled(): Boolean =
+        try { schedulerPort?.isInstalled() == true } catch (_: Exception) { false }
 
     /**
      * Whether the OS scheduler can register the renewal job on this system at all, as
@@ -750,8 +779,8 @@ class SettingsViewModel(
      * Before the reload, the OS scheduler job is synced with the imported configuration, as a save
      * syncs it with the form: registered for the imported renewal jobs, with the archive's run time
      * and log file, or removed when there are none or no executable path is known. A job that could
-     * not be registered is shown as the error of the reloaded form, which [load] marks as
-     * [GlobalConfigEditState.schedulerInstallPending] like any job it finds missing, so that Save
+     * not be registered or removed is shown as the error of the reloaded form, which is marked as
+     * [GlobalConfigEditState.schedulerInstallPending] like any job [load] finds missing, so that Save
      * can try again. A run time or log file that a save refuses registers nothing: it is shown as
      * that error instead, and the job is left as it was until a save with the field put right.
      *
@@ -781,7 +810,7 @@ class SettingsViewModel(
      * syncs it with a saved form, on the [ioDispatcher]. Nothing is synced when the configuration
      * cannot be read, as the reload then shows.
      *
-     * @return The reason the job was not registered, or `null`.
+     * @return The reason the job was not registered or not removed, or `null`.
      */
     private suspend fun syncImportedScheduler(): SettingsError? =
         getConfigUseCase().fold(

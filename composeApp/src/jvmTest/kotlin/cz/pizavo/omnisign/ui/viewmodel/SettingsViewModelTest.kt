@@ -1820,6 +1820,80 @@ class SettingsViewModelTest : FunSpec({
         }
     }
 
+    test("a scheduler job a save cannot remove is shown, and saving again removes it and closes the dialog") {
+        val config = baseConfig.copy(renewalJobs = mapOf("old" to RenewalJob(name = "old", globs = listOf("/old/**"))))
+        for (failure in listOf(IllegalStateException("systemd still runs it"), null)) {
+            runTest(testDispatcher) {
+                var stored = config
+                coEvery { configRepository.loadConfig() } answers { stored.right() }
+                coEvery { configRepository.saveConfig(any()) } answers {
+                    stored = firstArg()
+                    Unit.right()
+                }
+                var installed = true
+                var refuses = true
+                every { schedulerPort.isInstalled() } answers { installed }
+                every { schedulerPort.uninstall() } answers {
+                    if (!refuses) installed = false else failure?.let { throw it }
+                }
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                    ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = false
+
+                vm.updateState { it.copy(renewalJobs = emptyList()) }
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe false
+                stored.renewalJobs shouldBe emptyMap()
+                vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(failure?.message)
+                vm.state.value.schedulerInstalled shouldBe true
+                vm.hasChanges.value shouldBe true
+
+                refuses = false
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe true
+                vm.state.value.error.shouldBeNull()
+                vm.state.value.schedulerInstalled shouldBe false
+                vm.hasChanges.value shouldBe false
+            }
+        }
+    }
+
+    test("a save says nothing of a failed removal when no scheduler job was registered, or when that cannot be told") {
+        for (cannotTell in listOf(false, true)) {
+            runTest(testDispatcher) {
+                coEvery { configRepository.loadConfig() } returns baseConfig.right()
+                coEvery { configRepository.saveConfig(any()) } returns Unit.right()
+                every { schedulerPort.isInstalled() } answers {
+                    if (cannotTell) throw IllegalStateException("schtasks not found") else false
+                }
+                every { schedulerPort.uninstall() } throws IllegalStateException("The service manager cannot be asked")
+                val vm = SettingsViewModel(
+                    getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                    ioDispatcher = testDispatcher,
+                )
+                vm.load()
+                advanceUntilIdle()
+                var closed = false
+
+                vm.updateState { it.copy(defaultHashAlgorithm = HashAlgorithm.SHA512) }
+                vm.save(onSuccess = { closed = true })
+                advanceUntilIdle()
+
+                closed shouldBe true
+                vm.state.value.error.shouldBeNull()
+            }
+        }
+    }
+
     test("save does not call scheduler when schedulerPort is null") {
         runTest(testDispatcher) {
             coEvery { configRepository.loadConfig() } returns baseConfig.right()
@@ -2811,6 +2885,27 @@ class SettingsViewModelTest : FunSpec({
             vm.state.value.renewalJobs shouldBe listOf(job)
             vm.state.value.error shouldBe SettingsError.SchedulerInstallFailed("schtasks failed")
             vm.state.value.schedulerInstallPending shouldBe true
+            vm.hasChanges.value shouldBe true
+        }
+    }
+
+    test("a scheduler job an import cannot remove is shown in the form it reads, with Save enabled to try again") {
+        runTest(testDispatcher) {
+            val archive = mockk<ConfigArchivePort>()
+            coEvery { archive.importFullConfig(any()) } returns Unit.right()
+            coEvery { configRepository.loadConfig() } returns baseConfig.right()
+            every { schedulerPort.isInstalled() } returns true
+            val vm = SettingsViewModel(
+                getConfig, setGlobalConfig, configRepository, credentialStore, schedulerPort,
+                autoDetectedExecutablePath = "/opt/omnisign/bin/OmniSign",
+                ioDispatcher = testDispatcher, configArchive = archive,
+            )
+
+            vm.importConfiguration(byteArrayOf(9))
+            advanceUntilIdle()
+
+            vm.state.value.error shouldBe SettingsError.SchedulerRemovalFailed(null)
+            vm.state.value.schedulerInstalled shouldBe true
             vm.hasChanges.value shouldBe true
         }
     }

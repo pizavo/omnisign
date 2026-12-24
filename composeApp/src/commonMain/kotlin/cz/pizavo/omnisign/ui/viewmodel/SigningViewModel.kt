@@ -183,12 +183,12 @@ class SigningViewModel(
 	private var refreshMissed: Boolean = false
 
 	/**
-	 * Parent of the work the dialog session runs: the reading [open] starts, and the token unlocks
+	 * The scope the dialog session runs its work in: the reading [open] starts, and the token unlocks
 	 * and keystore imports its form asks for. [endSession] cancels it as [open] and [dismiss] end
 	 * the session, so nothing a closed or superseded session was still doing can change the one
 	 * after it.
 	 */
-	private var sessionJob: Job = SupervisorJob(viewModelScope.coroutineContext.job)
+	private var sessionScope: CoroutineScope = newSessionScope()
 
 	/**
 	 * Tokens whose unlock is still in flight: [unlockToken] asks for the PIN of each at most once at a
@@ -666,21 +666,28 @@ class SigningViewModel(
 
 	/**
 	 * End the current dialog session: cancel what it is still doing, and give the next session a
-	 * new [sessionJob] for its work.
+	 * new [sessionScope] for its work.
 	 */
 	private fun endSession() {
-		sessionJob.cancel()
-		sessionJob = SupervisorJob(viewModelScope.coroutineContext.job)
+		sessionScope.cancel()
+		sessionScope = newSessionScope()
 	}
 
 	/**
-	 * Launch [block] on the ViewModel's scope as work of the current dialog session, so that
-	 * [endSession] cancels it with the rest of the session.
+	 * A scope for the work of one dialog session: a child of the ViewModel's, so that clearing the
+	 * ViewModel cancels it too, in which work that fails leaves the rest running.
+	 */
+	private fun newSessionScope(): CoroutineScope =
+		CoroutineScope(viewModelScope.coroutineContext + SupervisorJob(viewModelScope.coroutineContext.job))
+
+	/**
+	 * Launch [block] as work of the current dialog session, so that [endSession] cancels it with the
+	 * rest of the session.
 	 *
 	 * @return The job that runs [block].
 	 */
 	private fun launchInSession(block: suspend CoroutineScope.() -> Unit): Job =
-		viewModelScope.launch(sessionJob, block = block)
+		sessionScope.launch(block = block)
 
 	/**
 	 * Add the output file as a glob pattern to an existing renewal job.
