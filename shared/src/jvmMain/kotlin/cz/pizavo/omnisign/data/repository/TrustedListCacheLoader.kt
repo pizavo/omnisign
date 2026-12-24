@@ -33,7 +33,8 @@ private val logger = KotlinLogging.logger {}
  * - While the copy is a trusted list, a download that is none, or that cannot be stored, fails, as one that
  *   reaches no server does: DSS goes on with the copy, and the list is reported as not refreshed. A list
  *   that is not stored is not used either, because every later refresh and start reads the copy again and
- *   would go back to it without a word.
+ *   would go back to it without a word. A copy that cannot be read, as while another program has it locked,
+ *   counts as a trusted list, since it may be one.
  * - Where no copy is one, DSS gets the download all the same: a trusted list that cannot be stored is used,
  *   and DSS says what is wrong with anything else. That is not stored, because DSS would take it for a young
  *   copy and not ask the address again until the refresh interval has passed.
@@ -60,8 +61,8 @@ internal class TrustedListCacheLoader(
 	 * was not stored.
 	 *
 	 * @throws DSSExternalResourceException also when the download is no trusted list or cannot be stored
-	 *   while the cached copy is a trusted list, with a message for the log that says which of the two it is
-	 *   and names the list as [shownUrl] shows it.
+	 *   while the cached copy is a trusted list or cannot be read, with a message for the log that says what is
+	 *   wrong with the download and names the list as [shownUrl] shows it.
 	 */
 	override fun getDocument(url: String, refresh: Boolean): DSSDocument =
 		try {
@@ -78,34 +79,40 @@ internal class TrustedListCacheLoader(
 	/**
 	 * Store [bytes] in one step as the copy of the list at [urlString], if they are a trusted list.
 	 *
-	 * @throws CopyKeptException when they are none or cannot be stored, and the copy is a trusted list.
-	 * @throws NotStoredException when they are none or cannot be stored, and no copy is a trusted list.
+	 * @throws CopyKeptException when they are none or cannot be stored, and the copy is to be kept.
+	 * @throws NotStoredException when they are none or cannot be stored, and no copy is to be kept.
 	 */
 	override fun createFile(urlString: String, bytes: ByteArray): File {
 		if (!isTrustedList(bytes)) {
-			throw if (isCopyAList(urlString)) CopyKeptException("What was downloaded is no trusted list")
+			throw if (isCopyToBeKept(urlString)) CopyKeptException("What was downloaded is no trusted list")
 			else NotStoredException(bytes)
 		}
-		val file = File(cacheDirectory, DSSUtils.getNormalizedString(urlString))
+		val file = copyOf(urlString)
 		try {
 			store(file.toPath(), bytes)
 		} catch (e: IOException) {
-			throw if (isCopyAList(urlString)) CopyKeptException("The new trusted list could not be cached (${e.reason()})")
+			throw if (isCopyToBeKept(urlString)) CopyKeptException("The new trusted list could not be cached (${e.reason()})")
 			else NotStoredException(bytes, e)
 		}
 		return file
 	}
 
-	/** Whether there is a copy of the list at [urlString] that can be read and is a trusted list. */
-	private fun isCopyAList(urlString: String): Boolean {
+	/**
+	 * Whether the copy of the list at [urlString] is a trusted list, or a file that cannot be read and so may be
+	 * one.
+	 */
+	private fun isCopyToBeKept(urlString: String): Boolean {
 		val copy = getDocumentFromCache(urlString) ?: return false
 		val bytes = try {
 			DSSUtils.toByteArray(copy)
 		} catch (_: DSSException) {
-			return false
+			return copyOf(urlString).isFile
 		}
 		return isTrustedList(bytes)
 	}
+
+	/** The file a copy of the list at [urlString] is stored in. */
+	private fun copyOf(urlString: String): File = File(cacheDirectory, DSSUtils.getNormalizedString(urlString))
 
 	/**
 	 * Whether [bytes] are a trusted list, as far as that shows without its schema and its signature: a
@@ -133,11 +140,11 @@ internal class TrustedListCacheLoader(
 
 	/**
 	 * Signals that a download was not stored, for the reason [reason] gives, and that the copy it would have
-	 * replaced is a trusted list and stays in use. It has no cause, since the message of a file system's
-	 * failure names the path of the copy (see [reason]).
+	 * replaced is kept (see [isCopyToBeKept]). It has no cause, since the message of a file system's failure
+	 * names the path of the copy (see [reason]).
 	 */
 	private class CopyKeptException(reason: String) :
-		DSSExternalResourceException("$reason, so the last copy of the list stays in use")
+		DSSExternalResourceException("$reason, so the last copy of the list is kept")
 
 	/**
 	 * Signals that a download was not stored though it is to be used, as no copy is a trusted list.

@@ -683,9 +683,9 @@ class TrustedSourceRegistry(
 	 * offline loader, when the file cannot be read.
 	 *
 	 * The loader is a [TrustedListCacheLoader], which caches nothing but trusted lists. When what a list's
-	 * address or file supplies is none, or cannot be cached, a copy that is one stays in use and the refresh
-	 * fails for that list, as when it cannot be downloaded; without such a copy, the next refresh asks the
-	 * address again, however soon it comes.
+	 * address or file supplies is none, or cannot be cached, a copy that is one, or that cannot be read, is
+	 * kept and the refresh fails for that list, as when it cannot be downloaded; without such a copy, the next
+	 * refresh asks the address again, however soon it comes.
 	 *
 	 * The underlying [ProxyAuthDataLoader] is given the augmented TL-transport trust
 	 * ([DssServiceFactory.configureTlTransportTrust]) so member-state lists whose

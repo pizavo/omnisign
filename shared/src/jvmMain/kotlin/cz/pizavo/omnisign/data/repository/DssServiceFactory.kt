@@ -1079,9 +1079,9 @@ class DssServiceFactory(
 		 * names the other downloaded lists that DSS could not read as a trusted list, such as a custom
 		 * list without a signing certificate whose address serves another XML document: DSS takes no
 		 * certificate from those and only logs it. What is no XML at all counts as not downloaded, and so
-		 * does whatever else is no trusted list, or cannot be cached, while a cached copy is one
-		 * ([TrustedListCacheLoader]). The first argument of each warning is the English count phrase so a
-		 * localizing frontend can re-render it in the target language's plural.
+		 * does whatever else is no trusted list, or cannot be cached, while a cached copy is one or cannot
+		 * be read ([TrustedListCacheLoader]). The first argument of each warning is the English count phrase
+		 * so a localizing frontend can re-render it in the target language's plural.
 		 *
 		 * Partial parse failures (e.g., old certificate entries inside an otherwise intact TL) are
 		 * treated as non-actionable noise and omitted intentionally.
