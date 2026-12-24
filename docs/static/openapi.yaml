@@ -861,14 +861,6 @@ paths:
           $ref: '#/components/responses/MalformedUrl'
         '401':
           $ref: '#/components/responses/Unauthenticated'
-        '422':
-          description: >
-            The server cannot read the file of one of the trusted certificates, so no archive is made
-            without it (`INVALID_CONFIGURATION`). The message names the certificate by fingerprint.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -1375,9 +1367,9 @@ components:
       description: >
         A fault of the server. `INTERNAL_ERROR` is an unhandled one, and `TRUST_STORE_FAILED` says
         that the server cannot read its trusted certificates, or one of those that the profile of the
-        request trusts: nothing is signed, timestamped or inspected for a timestamp under it until the
-        administrator has repaired the store. `details` carries the cause message only when the server
-        runs with `development: true`.
+        request trusts or the exported configuration contains: nothing is signed, timestamped, inspected
+        for a timestamp or exported with it until the administrator has repaired the store. `details`
+        carries the cause message only when the server runs with `development: true`.
       content:
         application/json:
           schema:

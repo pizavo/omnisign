@@ -87,10 +87,16 @@ index has been written.
 
 The certificates themselves are the `.der` files beside the index. One whose file is missing, damaged
 or cannot be read is still trusted, and still listed. Signing, timestamping and scheduled renewal stop
-with an error that names it when it is a global certificate or one of the profile they use, an export
-of the configuration fails, and validation goes on without it and names it at the top of the report.
-Remove the certificate and add it again, in **Settings → Validation → Trusted Certificates** or in
-the profile editor, or restore its file from a backup.
+with an error that names it when it is a global certificate or one of the profile they use, as does an
+export of the configuration that would contain it, and validation goes on without it and names it at the
+top of the report. Remove the certificate and add it again, in **Settings → Validation → Trusted
+Certificates** or in the profile editor, or restore its file from a backup. Adding it again replaces the
+file, for every scope that trusts the certificate, or fails with an error that names the file.
+
+The app, the scheduled renewal and the `omnisign` command use the same store. What another program
+changes there applies to the next operation in the app without a restart. When another program is
+changing the store for more than some seconds, a change in the app fails with an error and nothing is
+changed; make it again.
 
 :::tip
 To quickly check which CAs are trusted for a signing or validation operation, open this

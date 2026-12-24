@@ -47,10 +47,18 @@ their index are deleted once a new index has been written.
 
 The certificates themselves are the `.der` files beside the index. One whose file is missing, damaged
 or cannot be read is still trusted, and still listed. `sign`, `timestamp` and `renew` fail with an
-error that names it when it is in the global scope or in that of the profile they use, a
-`config export` that would contain it fails, and validation goes on without it and
+error that names it when it is in the global scope or in that of the profile they use, as does a
+`config export` that would contain it, and validation goes on without it and
 [names it](../commands/validate#notices). [Remove](#config-trust-remove-fingerprint) the certificate
-and [add](#config-trust-add) it again, or restore its file from a backup.
+and [add](#config-trust-add) it again, or restore its file from a backup. Adding it again replaces the
+file, for every scope that trusts the certificate; `add` fails with an error that names the file when
+it cannot replace it.
+
+The desktop app, the CLI and the scheduled renewal use the same store, and each sees what another one
+changed as soon as it is written. Changes are made one after another, under a lock on the empty file
+`contents.lock` beside the index. When another program holds the lock for more than some seconds, `add`
+and `remove` fail and change nothing, and you can run them again. On a network share without file locks
+the store works too, but of two changes made at the same instant one can be lost.
 
 ## `config trust add`
 

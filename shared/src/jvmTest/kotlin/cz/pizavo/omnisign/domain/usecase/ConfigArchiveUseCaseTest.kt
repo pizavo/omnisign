@@ -386,16 +386,19 @@ class ConfigArchiveUseCaseTest : FunSpec({
 		}
 	}
 
-	test("an export of a scope whose certificate file is missing or damaged fails rather than leaving it out") {
+	test("an export of a scope whose certificate file is missing or damaged fails and names it") {
 		listOf<(Path) -> Unit>({ it.deleteExisting() }, { it.writeBytes(byteArrayOf(1, 2, 3)) }).forEach { spoil ->
 			val dir = createTempDirectory(root, "archive-test")
-			val fingerprint = FileTrustStore(dir)
-				.add(TrustScope.Global, selfSignedDer("Root"), TrustedCertificateType.CA).shouldBeRight().fingerprint
-			spoil(dir.resolve("$fingerprint.der"))
+			val certificate = FileTrustStore(dir)
+				.add(TrustScope.Global, selfSignedDer("Root"), TrustedCertificateType.CA).shouldBeRight()
+			spoil(dir.resolve("${certificate.fingerprint}.der"))
 			val useCase = archiveUseCase(inMemoryRepo(AppConfig()), FileTrustStore(dir))
 
 			listOf(useCase.exportApp(ConfigFormat.JSON), useCase.exportGlobal(ConfigFormat.JSON)).forEach { result ->
-				result.shouldBeLeft() shouldBe ConfigurationError.missingCertificateBytes(fingerprint)
+				val error = result.shouldBeLeft().shouldBeInstanceOf<TrustStoreError.StorageFailed>()
+				error.text shouldBe
+					LocalizableText.of(MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE, certificate.subjectDN)
+				error.details.shouldNotBeNull() shouldContain "${certificate.fingerprint}.der"
 			}
 		}
 	}

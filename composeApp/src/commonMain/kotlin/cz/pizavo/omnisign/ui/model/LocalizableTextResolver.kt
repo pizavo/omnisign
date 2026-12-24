@@ -109,6 +109,8 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.TRUSTSTORE_NOT_FOUND_PROFILE to Res.string.err_truststore_not_found_profile,
 	MessageKey.TRUSTSTORE_INDEX_UNREADABLE to Res.string.err_truststore_index_unreadable,
 	MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE to Res.string.err_truststore_certificates_unreadable,
+	MessageKey.TRUSTSTORE_COPY_NOT_REPLACED to Res.string.err_truststore_copy_not_replaced,
+	MessageKey.TRUSTSTORE_BUSY to Res.string.err_truststore_busy,
 	MessageKey.CONFIG_LOAD_FAILED to Res.string.err_config_load_failed,
 	MessageKey.CONFIG_SAVE_FAILED to Res.string.err_config_save_failed,
 	MessageKey.CONFIG_UNREADABLE to Res.string.err_config_unreadable,

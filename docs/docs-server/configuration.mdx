@@ -318,12 +318,13 @@ so in the `notices` of each validation report. It answers `POST /api/v1/sign`,
 signing certificate is revoked. The answer does not name the file; the server's log does, with how to
 repair it.
 
-A certificate file in the directory that is missing or damaged is written anew at the next start,
-from the file or the inline certificate `signing.yml` declares. While a certificate's file cannot be
-read, as one whose owner a restore changed, the server starts, but signing, timestamping and the
+A certificate file in the directory that is missing, damaged or cannot be read, as one whose owner a
+restore changed, is written anew at the next start, from the file or the inline certificate
+`signing.yml` declares. When it cannot be replaced, the server does not start, and the error names the
+file. While a certificate's file cannot be used in a running server, signing, timestamping and the
 inspection answer `500 TRUST_STORE_FAILED` when the certificate is trusted globally or in the profile
-of the request, and the export answers `422 INVALID_CONFIGURATION`. Validation goes on without that
-certificate and names it in the `notices`, and the log names the file.
+of the request, as does the export. Validation goes on without that certificate and names it in the
+`notices`, and the log names the file.
 
 ### `aia`
 

@@ -322,6 +322,12 @@ enum class MessageKey {
 	 */
 	TRUSTSTORE_CERTIFICATES_UNREADABLE,
 
+	/** The unusable stored copy of a certificate that is added again could not be replaced (arg: file path). */
+	TRUSTSTORE_COPY_NOT_REPLACED,
+
+	/** Another process is changing the trust store, so a change to it was not made. */
+	TRUSTSTORE_BUSY,
+
 	/** Loading the on-disk configuration failed for an unclassified reason. */
 	CONFIG_LOAD_FAILED,
 

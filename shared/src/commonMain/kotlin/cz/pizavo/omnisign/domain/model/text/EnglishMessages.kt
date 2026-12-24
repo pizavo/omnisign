@@ -256,6 +256,12 @@ internal object EnglishMessages {
 		MessageKey.TRUSTSTORE_CERTIFICATES_UNREADABLE ->
 			"Trusted certificates that cannot be read: %1\$s. Without them, a revoked certificate could go " +
 				"unnoticed. Remove each of them from the trusted certificates and add it again."
+		MessageKey.TRUSTSTORE_COPY_NOT_REPLACED ->
+			"The stored copy of the trusted certificate, %1\$s, cannot be used and could not be replaced. Make " +
+				"sure you may write to that file and its directory, or delete the file, and add the certificate again."
+		MessageKey.TRUSTSTORE_BUSY ->
+			"Another OmniSign process is changing the trusted certificates, so this change was not made. Try " +
+				"again in a moment."
 		MessageKey.CONFIG_LOAD_FAILED ->
 			"Failed to load configuration"
 		MessageKey.CONFIG_SAVE_FAILED ->

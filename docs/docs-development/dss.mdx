@@ -487,6 +487,15 @@ certificate files are deleted as orphans only against an index that was read. An
 certificate file is missing, damaged or cannot be read stays in the index until the certificate is
 removed or added again.
 
+The desktop app and the CLI can use one store at the same time, so nothing of the index is kept in
+memory. A change reads the index, changes it and writes it under `TrustStoreLock`, a lock of the
+operating system on `contents.lock` that is waited for about five seconds. A read takes no lock, since
+the index is replaced in one step; when a certificate's file is gone, it looks at the index again before
+it reports the certificate as unreadable, as another process may have removed it in between. Where the
+file system has no locks, the store works without one. On Linux and macOS a process loses its lock when
+it closes any other channel on the file, so a process needs a single `FileTrustStore` for a directory,
+which Koin provides.
+
 `TrustStore.resolve` gives the whole trust set of a scope or an error, an unreadable certificate
 included. Signing, extension and the two inspections behind the timestamp dialog and renewal return
 that error, since DSS checks no revocation for a chain without a trusted anchor and calls that

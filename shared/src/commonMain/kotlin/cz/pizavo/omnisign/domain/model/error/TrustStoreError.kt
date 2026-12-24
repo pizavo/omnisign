@@ -82,6 +82,20 @@ sealed interface TrustStoreError : OperationError, LocalizableError {
 			)
 
 		/**
+		 * The stored copy of a certificate that is added again, the file at [path], cannot be read or holds
+		 * something else, and it could not be replaced, so the certificate still cannot be used.
+		 */
+		fun copyNotReplaced(path: String, details: String? = null, cause: Throwable? = null): StorageFailed =
+			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_COPY_NOT_REPLACED, path), details, cause)
+
+		/**
+		 * Another process was changing the store for longer than a change waits, so nothing was changed. The
+		 * details give the path of its [lockFile].
+		 */
+		fun busy(lockFile: String): StorageFailed =
+			StorageFailed(LocalizableText.of(MessageKey.TRUSTSTORE_BUSY), details = lockFile)
+
+		/**
 		 * No stored certificate [fingerprint] exists to reference from [scope]; the scope phrasing
 		 * (global vs. a named profile) is baked into the chosen message variant.
 		 */
