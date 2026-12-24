@@ -2067,7 +2067,9 @@ class RenewBatchUseCaseTest : FunSpec({
         val dir = subDir("backup-prune-empty")
         val file = File(dir, "doc.pdf")
         val kept = listOf("20260601T000000Z", backupSecond)
-        val reserved = listOf("20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "99999999T999999Z")
+        val reserved = listOf(
+            "20260614T010001Z", "20260614T015959Z_2", "20260614T030000Z", "20260614T040000Z", "99999999T999999Z",
+        )
         val abandoned = listOf("20260613T000000Z", "20260614T010000Z", "20260614T010000Z_2")
         (kept + "20260101T000000Z").forEach { File(dir, "doc.pdf.$it.bak").writeText(it) }
         (reserved + abandoned).forEach { File(dir, "doc.pdf.$it.bak").createNewFile() }
