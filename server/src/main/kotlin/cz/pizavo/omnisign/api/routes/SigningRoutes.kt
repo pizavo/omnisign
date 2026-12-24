@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.api.requireNoQueryProfile
 import cz.pizavo.omnisign.api.requireOperation
+import cz.pizavo.omnisign.api.withTrustedListFileNames
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
@@ -97,7 +98,8 @@ import org.koin.ktor.ext.inject
  *
  * On success the response is the signed PDF with `application/pdf` content type.
  * A `X-OmniSign-Result` header carries [SigningResultMeta] as JSON, with the characters outside ASCII
- * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back.
+ * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back. Its warnings name the files of
+ * trusted lists without their directories ([withTrustedListFileNames]).
  */
 fun Route.signingRoutes() {
 	val signUseCase by inject<SignDocumentUseCase>()
@@ -251,7 +253,7 @@ fun Route.signingRoutes() {
 					val meta = SigningResultMeta(
 						signatureId = result.signatureId,
 						signatureLevel = result.signatureLevel,
-						annotatedWarnings = result.annotatedWarnings,
+						annotatedWarnings = result.annotatedWarnings.withTrustedListFileNames(resolvedConfig),
 						hasRevocationWarnings = result.hasRevocationWarnings,
 					)
 					call.response.header("X-OmniSign-Result", asciiJson(serverJson.encodeToString(meta)))

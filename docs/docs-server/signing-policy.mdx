@@ -250,7 +250,10 @@ directory.
 The web app's settings show the policy as well, which it reads from the other `/api/v1/config`
 endpoints. Those leave out `customPkcs11Libraries`, `pkcs11ProbeTimeoutSeconds` and
 `trustedListRefreshIntervalHours`, as well as the proxy that `server.yml` sets, and name every other
-file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`.
+file without its directory: `customPolicyPath: /etc/omnisign/policy.xml` is shown as `policy.xml`. The
+warnings that come with a validation report, a signed document or an extended one do the same when they
+name a file of a trusted list, such as a `signingCertPath` that cannot be read. The server's own log
+gives the whole path.
 
 ### Credentials in a URL
 

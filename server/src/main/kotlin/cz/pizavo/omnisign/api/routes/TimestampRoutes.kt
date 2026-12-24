@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.api.receiveParts
 import cz.pizavo.omnisign.api.requireKnownProfile
 import cz.pizavo.omnisign.api.requireNoQueryProfile
 import cz.pizavo.omnisign.api.requireOperation
+import cz.pizavo.omnisign.api.withTrustedListFileNames
 import cz.pizavo.omnisign.config.AllowedOperation
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.domain.model.config.OperationConfig
@@ -64,7 +65,8 @@ import org.koin.ktor.ext.inject
  *
  * On success the response is the extended PDF with `application/pdf` content type.
  * A `X-OmniSign-Result` header carries [TimestampResultMeta] as JSON, with the characters outside ASCII
- * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back.
+ * written as `\uXXXX` escapes ([asciiJson]), which a JSON parser reads back. Its warnings name the files of
+ * trusted lists without their directories ([withTrustedListFileNames]).
  *
  * `POST /api/v1/timestamp/inspect` performs a lightweight pre-flight inspection of a signed
  * PDF and returns a [cz.pizavo.omnisign.domain.model.result.DocumentTimestampInfo] JSON body.
@@ -156,7 +158,7 @@ fun Route.timestampRoutes() {
 				ifRight = { result ->
 					val meta = TimestampResultMeta(
 						newLevel = result.newSignatureLevel,
-						annotatedWarnings = result.annotatedWarnings,
+						annotatedWarnings = result.annotatedWarnings.withTrustedListFileNames(resolvedConfig),
 						revocationDataMissing = result.revocationDataMissing,
 						revocationNotRefreshed = result.revocationNotRefreshed,
 						achievedLevelUnknown = result.achievedLevel == null,

@@ -1701,7 +1701,9 @@ components:
 
     AnnotatedWarning:
       type: object
-      description: A categorized warning (as carried in the `X-OmniSign-Result` header) — a summary plus the ids it affects.
+      description: >
+        A categorized warning (as carried in the `X-OmniSign-Result` header) — a summary plus the ids it
+        affects. A summary that concerns a trusted list names a file on the server without its directory.
       required: [summary, affectedIds, idNames]
       properties:
         summary:
@@ -1752,7 +1754,7 @@ components:
           description: >
             Warnings about loading the trusted lists, and about nothing else: a list that could not be
             refreshed or used, or an EU LOTL that is unavailable to a signature or timestamp that may
-            need it.
+            need it. A file on the server is named without its directory.
           items:
             $ref: '#/components/schemas/LocalizableText'
         rawReports:

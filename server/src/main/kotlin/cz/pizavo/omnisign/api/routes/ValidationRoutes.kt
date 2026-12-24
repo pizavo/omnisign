@@ -65,7 +65,8 @@ import org.koin.ktor.ext.inject
  * threads, when it is the turn of the client that sent it ([clientKey]).
  *
  * On success the response is a JSON validation report, whose raw reports show the addresses of the
- * configured trusted lists without credentials ([withShownTrustedListSources]).
+ * configured trusted lists without credentials and whose warnings name the lists' files without their
+ * directories ([withShownTrustedListSources]).
  */
 fun Route.validationRoutes() {
 	val validateUseCase by inject<ValidateDocumentUseCase>()
