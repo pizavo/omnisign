@@ -56,7 +56,7 @@ class TrustedListBuildCompile : CliktCommand(name = "compile"), KoinComponent {
 				if (register) {
 					val scope = profile?.let { "profile '$it'" } ?: "global config"
 					manageTl.addTrustedList(
-						CustomTrustedListConfig(draftName, outputFile.toFile().toURI().toString()),
+						CustomTrustedListConfig(draftName, compiledListSource(outputFile)),
 						profile
 					).fold(
 						ifLeft = { failWith(it, "Failed to register") },

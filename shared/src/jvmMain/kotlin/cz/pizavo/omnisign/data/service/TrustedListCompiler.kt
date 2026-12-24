@@ -31,6 +31,7 @@ import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.IETFUtils
 import java.io.File
 import java.math.BigInteger
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -127,9 +128,9 @@ class TrustedListCompiler {
      * @throws java.io.IOException when the list compiled but cannot be written, for one of the reasons
      *   [replaceFileContents] gives.
      */
-    fun compileTo(draft: CustomTrustedListDraft, outputFile: File): CustomTrustedListDraft {
+    fun compileTo(draft: CustomTrustedListDraft, outputFile: Path): CustomTrustedListDraft {
         val (xml, dated) = compileDated(draft)
-        replaceFileContents(outputFile.toPath(), xml.encodeToByteArray())
+        replaceFileContents(outputFile, xml.encodeToByteArray())
         return dated
     }
 

@@ -5,6 +5,7 @@ import arrow.core.right
 import com.github.ajalt.clikt.testing.test
 import cz.pizavo.omnisign.Omnisign
 import cz.pizavo.omnisign.cli.withRelativeFile
+import cz.pizavo.omnisign.commands.config.tl.trustedListSource
 import cz.pizavo.omnisign.data.file.IncompleteWriteException
 import cz.pizavo.omnisign.data.file.WriteRefusedException
 import cz.pizavo.omnisign.data.service.TrustedListCompiler
@@ -17,6 +18,7 @@ import cz.pizavo.omnisign.domain.model.config.TrustedListAddress
 import cz.pizavo.omnisign.domain.model.config.withStatusStarts
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import cz.pizavo.omnisign.domain.usecase.ManageTrustedListsUseCase
+import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.engine.spec.tempfile
@@ -39,6 +41,8 @@ import io.mockk.verify
 import org.koin.dsl.module
 import java.io.File
 import java.io.IOException
+import java.nio.file.Path
+import kotlin.io.path.Path
 import kotlin.time.Instant
 
 /**
@@ -190,22 +194,19 @@ class TrustedListBuildTest : FunSpec({
 	}
 
 	test("compile writes <draft-name>.xml in the current directory without --out, and names its absolute path") {
-		val written = slot<File>()
+		val written = slot<Path>()
 		coEvery { manageTl.getDraft("internal") } returns draft.right()
 		every { compiler.compileTo(any(), capture(written)) } returnsArgument 0
 
 		val result = Omnisign().test(listOf("config", "tl", "build", "compile", "internal"))
 
-		written.captured.path shouldBe "internal.xml"
+		written.captured shouldBe Path("internal.xml")
 		result.stdout shouldContain "Trusted list written to: ${File("internal.xml").absolutePath}"
 	}
 
 	test("compile reports a draft whose name makes no file name as one that does not compile") {
 		coEvery { manageTl.getDraft(any()) } returns draft.right()
-		every { compiler.compileTo(any(), any()) } answers {
-			secondArg<File>().toPath()
-			firstArg()
-		}
+		every { compiler.compileTo(any(), any()) } returnsArgument 0
 
 		val result = Omnisign().test(listOf("config", "tl", "build", "compile", "bad${Char(0)}name", "--register"))
 
@@ -215,7 +216,7 @@ class TrustedListBuildTest : FunSpec({
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
 
-	test("compile --register stores the list's address with one slash after file:, percent-encoded") {
+	test("compile --register stores the address config tl add gives the file, percent-encoded") {
 		val registered = slot<CustomTrustedListConfig>()
 		coEvery { manageTl.getDraft("internal") } returns draft.right()
 		every { compiler.compileTo(any(), any()) } returnsArgument 0
@@ -226,8 +227,9 @@ class TrustedListBuildTest : FunSpec({
 			listOf("config", "tl", "build", "compile", "internal", "--out", output.absolutePath, "--register"),
 		).statusCode shouldBe 0
 
-		registered.captured shouldBe CustomTrustedListConfig("internal", output.toURI().toString())
-		registered.captured.source shouldMatch Regex("file:/[^/].*/my%20list[.]xml")
+		registered.captured shouldBe
+			CustomTrustedListConfig("internal", trustedListSource(output.path) { true }.shouldBeRight())
+		registered.captured.source shouldMatch Regex("file:///[^/].*/my%20list[.]xml")
 	}
 
 	/** The lines that say a registered list is unsigned and how to have it verified in [profile]. */
@@ -504,7 +506,7 @@ class TrustedListBuildTest : FunSpec({
 
 	test("create takes a certificate path and an output path pasted in quotes without the quotes") {
 		val savedTsp = slot<TrustServiceProviderDraft>()
-		val written = slot<File>()
+		val written = slot<Path>()
 		coEvery { manageTl.upsertDraft(any()) } returns Unit.right()
 		coEvery { manageTl.upsertTsp("internal", capture(savedTsp)) } returns Unit.right()
 		coEvery { manageTl.getDraft("internal") } returns
@@ -523,7 +525,7 @@ class TrustedListBuildTest : FunSpec({
 		result.statusCode shouldBe 0
 		result.stdout shouldNotContain "File not found or not readable"
 		savedTsp.captured.services.single().certificatePath shouldBe certificate.absolutePath
-		written.captured.absolutePath shouldBe output.absolutePath
+		written.captured shouldBe output.toPath()
 		result.stdout shouldContain "To register later: config tl add --name internal --source ${output.absolutePath}"
 		coVerify(exactly = 0) { manageTl.addTrustedList(any(), any()) }
 	}
@@ -595,10 +597,7 @@ class TrustedListBuildTest : FunSpec({
 		coEvery { manageTl.upsertTsp("internal", any()) } returns Unit.right()
 		val absent = ConfigurationError.draftNotFound("internal").left()
 		coEvery { manageTl.getDraft("internal") } returnsMany listOf(absent, draft.right(), absent, draft.right())
-		every { compiler.compileTo(any(), any()) } answers {
-			secondArg<File>().toPath()
-			firstArg()
-		}
+		every { compiler.compileTo(any(), any()) } returnsArgument 0
 		coEvery { manageTl.addTrustedList(capture(registered), null) } returns Unit.right()
 		val output = File(tmpDir, "wizard list.xml")
 
@@ -612,7 +611,8 @@ class TrustedListBuildTest : FunSpec({
 		val refused = createInto("bad${Char(0)}name.xml")
 
 		result.stdout shouldContain "Trusted list written to: ${output.absolutePath}"
-		registered.captured shouldBe CustomTrustedListConfig("internal", output.toURI().toString())
+		registered.captured shouldBe
+			CustomTrustedListConfig("internal", trustedListSource(output.path) { true }.shouldBeRight())
 		refused.statusCode shouldBe 1
 		refused.stderr shouldStartWith "❌ Compilation failed: "
 		coVerify(exactly = 1) { manageTl.addTrustedList(any(), any()) }

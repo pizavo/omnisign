@@ -154,7 +154,8 @@ useful for organisations that need to trust internal CAs.
 | `config tl build delete <draft>`                                   | Delete a draft                                             |
 
 Both `create` and `compile` accept `-p, --profile <name>` to register the compiled list into a
-profile's validation config instead of the global config.
+profile's validation config instead of the global config. They register it by the same `file:` URL
+that `config tl add` stores for the file.
 
 The compiled list is not signed, although the standard requires a signature (clause 5.7), so
 `create` and `compile` register it without a signing certificate, and it is used whatever it says.

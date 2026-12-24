@@ -304,7 +304,7 @@ class TrustedListCompilerTest : FunSpec({
 
 	/** [service] as the draft keeps it once a list has been compiled with it, had that been in January. */
 	fun startedInJanuary(service: TrustServiceDraft): TrustServiceDraft =
-		compiler.compileTo(draftWith(providerWith(service)), File(tmpDir, "january.xml"))
+		compiler.compileTo(draftWith(providerWith(service)), File(tmpDir, "january.xml").toPath())
 			.trustServiceProviders.single().services.single()
 			.let { it.copy(statusStart = it.statusStart.shouldNotBeNull().copy(since = january.toString())) }
 
@@ -374,13 +374,13 @@ class TrustedListCompilerTest : FunSpec({
 		)
 		val target = File(tmpDir, "returned.xml")
 
-		val dated = compiler.compileTo(draft, target)
+		val dated = compiler.compileTo(draft, target.toPath())
 
 		val (first, second) = dated.trustServiceProviders.single().services
 		first shouldBe draft.trustServiceProviders.single().services.first()
 		listOf(first, second).map { Instant.parse(it.statusStart.shouldNotBeNull().since) } shouldBe
 			startsStatedIn(target.readText())
-		compiler.compileTo(dated, target) shouldBe dated
+		compiler.compileTo(dated, target.toPath()) shouldBe dated
 	}
 
 	test("carries the trade name only when the draft sets one") {
@@ -474,7 +474,7 @@ class TrustedListCompilerTest : FunSpec({
 		)
 		val target = File(tmpDir, "nested/deeper/list.xml")
 
-		compiler.compileTo(draft, target)
+		compiler.compileTo(draft, target.toPath())
 
 		target.exists() shouldBe true
 		parse(target.readText()).schemeInformation.schemeTerritory shouldBe "CZ"
@@ -483,7 +483,7 @@ class TrustedListCompilerTest : FunSpec({
 	test("writes the document as the UTF-8 its declaration names, without a byte order mark") {
 		val target = File(tmpDir, "utf-8.xml")
 
-		compiler.compileTo(draftWith(operator = "Úřad pro důvěru"), target)
+		compiler.compileTo(draftWith(operator = "Úřad pro důvěru"), target.toPath())
 
 		val text = target.readBytes().decodeToString(throwOnInvalidSequence = true)
 		text shouldStartWith "<?xml version=\"1.0\" encoding=\"UTF-8\""
@@ -496,7 +496,7 @@ class TrustedListCompilerTest : FunSpec({
 		try {
 			every { replaceFileContents(any(), any()) } throws IOException("No space left on device")
 
-			shouldThrow<IOException> { compiler.compileTo(draftWith(), target) }.message shouldBe
+			shouldThrow<IOException> { compiler.compileTo(draftWith(), target.toPath()) }.message shouldBe
 				"No space left on device"
 		} finally {
 			unmockkStatic("cz.pizavo.omnisign.data.file.FileReplacementKt")
