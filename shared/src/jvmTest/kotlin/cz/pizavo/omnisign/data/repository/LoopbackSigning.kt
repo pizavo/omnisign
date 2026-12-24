@@ -116,16 +116,18 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 
 	/**
 	 * A signer named [commonName] with an RSA key of [keySize] bits, issued by [authority], whose certificate
-	 * names the CRL at [crl].
+	 * names the CRL at [crl] and is valid for [validForDays] days from now, or has expired when that is negative.
 	 */
 	fun signer(
 		commonName: String,
 		crl: String = SIGNER_CRL,
 		authority: TestPki.Leaf = signers,
 		keySize: Int = 4096,
+		validForDays: Int = 365,
 	): TestPki.Leaf =
 		TestPki(authority.certificate, authority.privateKey).issueLeaf(
-			commonName, daysFromNow(-3), daysFromNow(365), crlDistributionPoint = crlAddress(crl), keySize = keySize,
+			commonName, daysFromNow(-3), daysFromNow(validForDays),
+			crlDistributionPoint = crlAddress(crl), keySize = keySize,
 		)
 
 	/** The directory of a new trust store, which trusts [authorities] for every profile. */
@@ -187,12 +189,16 @@ internal class LoopbackSigning(private val directory: File) : AutoCloseable {
 		)
 	}
 
-	/** A repository that extends and inspects documents, trusts what [trustStore] holds and caches in [cache]. */
+	/**
+	 * A repository that extends and inspects documents, trusts what [trustStore] holds, caches in [cache] and
+	 * reads the configuration it is not given from [configuration].
+	 */
 	fun archiving(
 		trustStore: TrustStore,
 		cache: RenewalCheckCache = mockk(relaxed = true) { every { this@mockk.get(any()) } returns null },
+		configuration: ConfigRepository = configRepository(),
 	): DssArchivingRepository = DssArchivingRepository(
-		configRepository(), factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
+		configuration, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
 		DocumentInputErrorDetector(), trustStore, cache, SignatureSpaceErrorDetector(), DssLogCapture(),
 		TimestampHashAlgorithmGuard(AlgorithmExpirationChecker()),
 	)
