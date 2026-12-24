@@ -492,7 +492,7 @@ class ConfigArchiveUseCaseTest : FunSpec({
 
 		error.shouldBeInstanceOf<ConfigurationError.InvalidConfiguration>().text shouldBe
 			LocalizableText.of(MessageKey.CONFIG_ARCHIVE_CORRUPT_MANIFEST)
-		error.details.shouldNotBeNull() shouldContain "at path: $.entries[0].fingerprint"
+		error.details.shouldNotBeNull() shouldContain "The document is not valid JSON at line 1, column "
 		error.details.shouldNotBeNull() shouldNotContain "profile:p1"
 		destRepo.getCurrentConfig() shouldBe existing
 	}

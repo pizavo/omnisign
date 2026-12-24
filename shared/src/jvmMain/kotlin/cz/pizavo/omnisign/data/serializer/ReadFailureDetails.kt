@@ -1,78 +1,124 @@
-@file:OptIn(ExperimentalSerializationApi::class)
-
 package cz.pizavo.omnisign.data.serializer
 
-import cz.pizavo.omnisign.domain.model.text.LEFT_OUT_OF_URL
-import cz.pizavo.omnisign.domain.model.text.shownCredentialKey
-import cz.pizavo.omnisign.domain.model.text.shownInMessage
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.JsonDecodingException
+import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
+import org.snakeyaml.engine.v2.exceptions.Mark
 import org.snakeyaml.engine.v2.exceptions.MarkedYamlEngineException
 import tools.jackson.core.JacksonException
+import tools.jackson.core.TokenStreamLocation
+import tools.jackson.core.exc.StreamConstraintsException
+import tools.jackson.databind.exc.InvalidNullException
+import tools.jackson.databind.exc.MismatchedInputException
+import javax.xml.stream.Location
+import javax.xml.stream.XMLStreamException
 import kotlin.jvm.optionals.getOrNull
 
-/** What kotlinx.serialization writes for the key of a map in a path when its errors do not quote the document. */
-private const val KEY_LEFT_OUT = "<debug info disabled>"
+/** Says why an error does not quote what stands at the place it names. */
+private const val NOT_REPEATED = "What stands there is not repeated here, because it may be part of a password."
 
 /**
- * What an error says of [failure], which reading a configuration document raised, or `null` when it carries
- * no message.
+ * What an error says of [failure], which parsing a configuration document of [format] raised: the kind of
+ * mistake and its place, in words of its own.
  *
- * It is the message of [failure], unless that quotes a part of the document that may hold the credentials of
- * a URL. The YAML parser quotes the line it stopped at, so its error is given by the problem and the line
- * and column alone. Jackson and kotlinx.serialization quote the value that does not fit its setting, so a
- * message that holds a URL or an `@` is replaced by one that names the setting and the place.
+ * The parsers quote what they stopped at, such as a line of the document, a word, or what stands behind a `&`
+ * in XML, and that can be a part of the password in a URL without looking like one. So their words are never
+ * passed on. Only a [YamlAliasException], whose words are OmniSign's own, is given as it is.
  */
-internal fun readFailureDetails(failure: Throwable): String? {
-	val message = failure.message
-	val yaml = generateSequence(failure) { it.cause }.firstNotNullOfOrNull { it as? MarkedYamlEngineException }
-	return when {
-		yaml != null -> {
-			val mark = yaml.problemMark.getOrNull() ?: yaml.contextMark.getOrNull()
-			listOfNotNull(yaml.problem ?: yaml.context, mark?.let { "line ${it.line + 1}, column ${it.column + 1}" })
-				.joinToString(" at ")
-		}
+internal fun parsingFailureDetails(failure: Throwable, format: ConfigFormat): String = when (failure) {
+	is YamlAliasException -> failure.message.orEmpty()
+	is StreamConstraintsException ->
+		"The document is nested too deeply, or a name, a number or a text in it is too long."
 
-		message == null || ("://" !in message && '@' !in message) -> message
-		else -> "The value${settingOf(failure)}${placeOf(failure)} is not of the kind that belongs there. It is " +
-				"not repeated here, because a URL may hold a password."
+	is MismatchedInputException ->
+		"The document goes on after its end${at(failure.location)}. It may hold one document only."
+
+	else -> {
+		val marks = failure.cause as? MarkedYamlEngineException
+		val stopped = marks?.problemMark?.getOrNull()?.toLocation()
+			?: (failure.cause as? XMLStreamException)?.location?.toLocation()
+			?: (failure as? JacksonException)?.location
+		val began = marks?.contextMark?.getOrNull()?.toLocation()?.takeIf { it.lineNr != stopped?.lineNr }
+		invalidDocumentDetails(format, stopped, began)
 	}
 }
 
 /**
- * The path of the setting [failure] is about, as words to append, or nothing when it names none. A name in the
- * path that holds a URL is shown without its credentials ([shownCredentialKey]).
+ * What an error says of [failure], which binding a document that parses raised: the setting it is about, its
+ * place, and the names it takes if it takes one of a few. The value there, which Jackson quotes, is left out.
  */
-private fun settingOf(failure: Throwable): String {
-	val path = when (failure) {
-		is JacksonException -> failure.path.orEmpty()
-			.joinToString("") { step -> step.propertyName?.let { ".${shownCredentialKey(it)}" } ?: "[${step.index}]" }
-			.removePrefix(".")
-
-		is SerializationException -> failure.jsonPath()
-		else -> ""
-	}
-	return if (path.isEmpty()) "" else " of ${shownInMessage(path)}"
+internal fun bindingFailureDetails(failure: Throwable): String {
+	val setting = (failure as? JacksonException)?.path.orEmpty().toSetting()
+	val place = (failure as? JacksonException)?.location
+	if (failure is InvalidNullException) return missingValueDetails(setting, place)
+	val accepted = (failure as? MismatchedInputException)?.targetType?.enumConstants?.map { (it as Enum<*>).name }
+	return unfitValueDetails(setting, place, accepted.orEmpty())
 }
 
 /**
- * The path to the setting that this failure of kotlinx.serialization is about, or nothing when it is about
- * the whole document. Only the message holds it, after the value it quotes, where an enum has no such name:
- * `... with name '...' at path $.global.defaultHashAlgorithm`.
+ * What an error says of a document that is not valid [format]: that the parser [stopped] there, in what
+ * [began] at another line if that is known, and what to check.
  */
-private fun SerializationException.jsonPath(): String =
-	message.orEmpty().substringAfterLast(" at path", missingDelimiterValue = "")
-		.lineSequence().first()
-		.substringAfter("$.", missingDelimiterValue = "")
-		.replace(KEY_LEFT_OUT, LEFT_OUT_OF_URL)
+internal fun invalidDocumentDetails(
+	format: ConfigFormat,
+	stopped: TokenStreamLocation?,
+	began: TokenStreamLocation? = null,
+): String {
+	val beginning = if (began == null) "" else ", in what begins${at(began)}"
+	val check = when (format) {
+		ConfigFormat.JSON -> "Check the quotes, the commas and the brackets."
+		ConfigFormat.YAML -> "Check the indentation, the space after each colon, and the quotes, which a value with " +
+			"special characters needs."
 
-/** Where in the document [failure] was raised, as words to append, or nothing when it is not known. */
-private fun placeOf(failure: Throwable): String {
-	val location = (failure as? JacksonException)?.location
-	return when {
-		location != null && location.lineNr >= 1 -> " at line ${location.lineNr}, column ${location.columnNr}"
-		failure is JsonDecodingException && failure.offset >= 0 -> " at offset ${failure.offset}"
-		else -> ""
+		ConfigFormat.XML ->
+			"Check that every element is closed by its own name, and that & is written as &amp; and < as &lt;."
 	}
+	return "The document is not valid ${format.name}${at(stopped)}$beginning. $NOT_REPEATED $check"
 }
+
+/**
+ * What an error says of a value at [place] that does not fit [setting], which takes one of [accepted] if that
+ * is not empty. An empty [setting] stands for the whole document.
+ */
+internal fun unfitValueDetails(
+	setting: String,
+	place: TokenStreamLocation?,
+	accepted: List<String> = emptyList(),
+): String {
+	if (setting.isEmpty()) return "The document holds no named settings: it is empty, a single value or a list."
+	val expected = if (accepted.isEmpty()) "of the kind that belongs there" else "one of ${accepted.joinToString()}"
+	return "The value of $setting${at(place)} is not $expected. $NOT_REPEATED"
+}
+
+/** What an error says of a document that has no value for [setting], whose block ends at [place]. */
+internal fun missingValueDetails(setting: String, place: TokenStreamLocation?): String =
+	"The document has no value for $setting${at(place)}, which needs one."
+
+/**
+ * These steps as the path of a setting, such as `profiles[...].validation.customTrustedLists[0]`. It holds only
+ * names that a class of the configuration declares: what the document names an entry of a map is left out.
+ */
+private fun List<JacksonException.Reference>.toSetting(): String = joinToString("") { step ->
+	when {
+		step.propertyName == null -> "[${step.index}]"
+		step.isKeyOfMap() -> "[...]"
+		else -> ".${step.propertyName}"
+	}
+}.removePrefix(".")
+
+/** Whether this step leads to an entry of a map, whose name the document chooses and no class declares. */
+private fun JacksonException.Reference.isKeyOfMap(): Boolean {
+	val holder = from()
+	return Map::class.java.isAssignableFrom(holder as? Class<*> ?: holder.javaClass)
+}
+
+/** This mark, which counts lines and columns from zero, as a location, which counts them from one. */
+private fun Mark.toLocation(): TokenStreamLocation = TokenStreamLocation(null, -1, line + 1, column + 1)
+
+/**
+ * This place of the XML parser, which counts lines from one and columns from zero, as a location, which counts
+ * both from one. Jackson gives none for a mistake before the first element.
+ */
+private fun Location.toLocation(): TokenStreamLocation = TokenStreamLocation(null, -1, lineNumber, columnNumber + 1)
+
+/** [place] as words to append, or nothing when it is not known. */
+private fun at(place: TokenStreamLocation?): String =
+	if (place == null || place.lineNr < 1) "" else " at line ${place.lineNr}, column ${place.columnNr}"

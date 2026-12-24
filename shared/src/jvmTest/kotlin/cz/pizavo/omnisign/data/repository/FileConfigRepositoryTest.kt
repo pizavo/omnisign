@@ -284,20 +284,23 @@ class FileConfigRepositoryTest : FunSpec({
 		path.readText() shouldBe text
 	}
 
-	test("the error for a config file that does not decode names the setting, but quotes no URL near it") {
+	test("the error for a config file that does not decode says where, in words that quote nothing of the file") {
 		val url = "https://user:secret@host/path?key=token#x"
-		listOf(
-			"wrong-type" to """{"global": {"timestampServer": {"url": "$url", "timeout": "soon"}}}""",
-			"no-object" to """{"global": {"timestampServer": "$url"}}""",
-			"cut-short" to """{"global": {"timestampServer": {"url": "$url"""",
-		).forEach { (name, text) ->
-			withClue(name) {
-				val error = repoAtPath(fileWith("quoted-$name", text)).loadConfig().shouldBeLeft()
+		mapOf(
+			"""{"global": {"timestampServer": {"url": "$url", "timeout": "soon"}}}""" to
+				"The value of global.timestampServer.timeout at line 1, column ",
+			"""{"global": {"timestampServer": "$url"}}""" to
+				"The value of global.timestampServer at line 1, column ",
+			"""{"global": {"timestampServer": {"url": "$url"""" to
+				"The document is not valid JSON at line 1, column ",
+		).entries.forEachIndexed { index, (text, reason) ->
+			withClue(text) {
+				val error = repoAtPath(fileWith("quoted-$index", text)).loadConfig().shouldBeLeft()
 
 				error.shouldBeInstanceOf<ConfigurationError.LoadFailed>()
-				error.details.shouldNotBeNull() shouldContain "$.global.timestampServer"
+				error.details.shouldNotBeNull() shouldContain reason
 				val shown = error.details + error.cause?.stackTraceToString()
-				listOf("secret", "key=", "user:", "#x").forEach { shown shouldNotContain it }
+				listOf("secret", "key=", "user:", "#x", "soon").forEach { shown shouldNotContain it }
 			}
 		}
 	}

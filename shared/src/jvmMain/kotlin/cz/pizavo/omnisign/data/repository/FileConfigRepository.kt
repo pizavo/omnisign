@@ -4,7 +4,7 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.file.moveOverRetrying
-import cz.pizavo.omnisign.data.serializer.readFailureDetails
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.AppConfig
 import cz.pizavo.omnisign.domain.model.config.GlobalConfig
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -16,7 +16,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -63,9 +62,9 @@ import kotlin.io.path.setPosixFilePermissions
  * An error that an exception caused carries that exception as its cause. For an I/O failure its
  * details give the exception's class, since the message often holds only the path, as for a file
  * this user may not read or a replace that Windows refused; for any other failure, such as a file
- * that does not decode, they give the message. Of the file, whose URLs may hold credentials, that
- * message quotes no more than the value that does not fit its setting, and no URL ([decodeFile]), as
- * it also ends in the log of a scheduled renewal.
+ * that does not decode, they give the message. That message names the place and the setting, but
+ * repeats nothing of the file ([decodeDocument]), whose URLs may hold credentials, as it also ends in
+ * the log of a scheduled renewal.
  *
  * All file access runs on [ioDispatcher], so the repository is safe to call from a UI thread.
  *
@@ -171,20 +170,8 @@ class FileConfigRepository(
             e
         }
 
-    /**
-     * The configuration the file holds now. Where the exception for a file that does not decode would
-     * quote a URL, as for one that stands where the name of an algorithm belongs, another is thrown in
-     * its place, which names the setting without the URL ([readFailureDetails]).
-     */
-    private fun decodeFile(): AppConfig {
-        val text = configPath.readConfigText()
-        return try {
-            json.decodeFromString<AppConfig>(text)
-        } catch (e: SerializationException) {
-            val details = readFailureDetails(e)
-            throw if (details == e.message) e else SerializationException(details)
-        }
-    }
+    /** The configuration the file holds now. The exception for a file that does not decode repeats nothing of it. */
+    private fun decodeFile(): AppConfig = json.decodeDocument(AppConfig.serializer(), configPath.readConfigText())
 
     /**
      * Replace the configuration file with [bytes] in one step.

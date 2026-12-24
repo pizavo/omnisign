@@ -5,6 +5,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.data.archive.TrustArchiveEntry
 import cz.pizavo.omnisign.data.archive.TrustArchiveManifest
+import cz.pizavo.omnisign.data.serializer.decodeDocument
 import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import cz.pizavo.omnisign.domain.model.config.enums.ConfigFormat
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
@@ -332,7 +333,7 @@ class ConfigArchiveUseCase(
 	private fun readManifest(entries: Map<String, ByteArray>): OperationResult<TrustArchiveManifest> {
 		val bytes = entries[MANIFEST_ENTRY] ?: return ConfigurationError.archiveMissingManifest().left()
 		return try {
-			json.decodeFromString(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
+			json.decodeDocument(TrustArchiveManifest.serializer(), bytes.decodeToString()).right()
 		} catch (e: SerializationException) {
 			ConfigurationError.archiveCorruptManifest(details = e.message).left()
 		}
@@ -455,8 +456,8 @@ class ConfigArchiveUseCase(
 		private const val MAX_UNPACKED_BYTES = MAX_UNPACKED_MIB * 1024 * 1024
 
 		/**
-		 * Pretty-printed JSON for the human-inspectable manifest. The error for one that cannot be read names the
-		 * place, but does not quote the fingerprints and profile names around it.
+		 * Pretty-printed JSON for the human-inspectable manifest. The error for one that cannot be read, which
+		 * [decodeDocument] words, repeats none of the fingerprints and profile names it lists.
 		 */
 		@OptIn(ExperimentalSerializationApi::class)
 		private val json = Json {

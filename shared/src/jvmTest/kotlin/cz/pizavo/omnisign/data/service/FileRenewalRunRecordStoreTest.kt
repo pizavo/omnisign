@@ -161,7 +161,41 @@ class FileRenewalRunRecordStoreTest : FunSpec({
 		}
 
 		logged shouldContain "Could not read the renewal run record at $file"
-		logged shouldContain "at path: $.errorDetails[0].message"
+		logged shouldContain "The document is not valid JSON at line 1, column 54. What stands there is not"
+		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+	}
+
+	test("the log names the setting in a record that holds something else than belongs there, but not what it holds") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val url = "https://user:secret@tsa.example.org/tsr?key=token"
+		listOf(
+			"""{"lastRunAt": "2030-01-01T00:00:00Z", "outcome": "$url"}""" to "The value of outcome is not of the kind",
+			"""{"lastRunAt": "$url", "outcome": "SUCCESS"}""" to "The value of lastRunAt is not of the kind",
+			"""{"lastRunAt": "2030-01-01T00:00:00Z"}""" to "The document has no value for outcome, which needs one.",
+		).forEach { (record, reason) ->
+			file.writeText(record)
+
+			val logged = loggedText(FileRenewalRunRecordStore::class) {
+				FileRenewalRunRecordStore(file).load().shouldBeNull()
+			}
+
+			logged shouldContain "Could not read the renewal run record at $file"
+			logged shouldContain reason
+			listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+		}
+	}
+
+	test("a file of the first run's time that holds no time is ignored, and the log does not repeat what it holds") {
+		val file = tempdir().resolve("last-renewal.json").toPath()
+		val firstRunFile = file.resolveSibling(FileRenewalRunRecordStore.FIRST_RUN_FILE_NAME)
+		FileRenewalRunRecordStore(file).save(failedRun(firstRunAt = null))
+		firstRunFile.writeText("https://user:secret@tsa.example.org/tsr?key=token")
+
+		val logged = loggedText(FileRenewalRunRecordStore::class) {
+			FileRenewalRunRecordStore(file).load().shouldNotBeNull().firstRunAt.shouldBeNull()
+		}
+
+		logged shouldContain "$firstRunFile, which should keep the time of the first renewal run, holds no time"
 		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
 	}
 

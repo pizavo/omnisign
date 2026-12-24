@@ -1,154 +1,190 @@
 package cz.pizavo.omnisign.data.serializer
 
-import cz.pizavo.omnisign.domain.model.config.AppConfig
+import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.error.ConfigurationError
 import io.kotest.assertions.arrow.core.shouldBeLeft
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
-import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
-import kotlinx.serialization.ExperimentalSerializationApi
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
 
 /**
- * Verifies that the error for a configuration document that cannot be read says where it goes wrong without the
- * credentials that a URL near that place holds, neither in its details nor in its cause, and that an error which
- * quotes no URL is left as Jackson or kotlinx.serialization words it. A URL that is part of a name in the document
- * is shown without its credentials.
+ * Verifies that the error for a configuration document that cannot be read says where it goes wrong and what kind
+ * of mistake it is in words of its own, and repeats nothing that stands in the document, whether or not it looks
+ * like a URL: neither what the parser stopped at, nor a value that does not fit its setting, nor the name of an
+ * entry of a map, nor a name that may be a piece of a URL. It carries no exception, since that quotes the document.
  */
-@OptIn(ExperimentalSerializationApi::class)
 class ReadFailureDetailsTest : FunSpec({
 
-	val url = "https://user:secret@host/path?key=token#x"
+	val notRepeated = "What stands there is not repeated here, because it may be part of a password."
+	val json = JsonConfigSerializer()
+	val yaml = YamlConfigSerializer()
+	val xml = XmlConfigSerializer()
 
-	/** The error [serializer] reports for [document], which is no full configuration. */
-	fun errorOf(serializer: JacksonConfigSerializer, document: String): ConfigurationError.LoadFailed =
-		serializer.deserializeApp(document).shouldBeLeft().shouldBeInstanceOf<ConfigurationError.LoadFailed>()
+	/** What the error for a document that is no valid [format] says, given the [place] the parser stopped at. */
+	fun invalid(format: String, place: String): String = "The document is not valid $format at $place. $notRepeated " +
+		when (format) {
+			"JSON" -> "Check the quotes, the commas and the brackets."
+			"YAML" -> "Check the indentation, the space after each colon, and the quotes, which a value with special " +
+				"characters needs."
+			else -> "Check that every element is closed by its own name, and that & is written as &amp; and < as &lt;."
+		}
 
-	/** Check that neither the details nor a cause of [error] hold a part of [url] that is secret. */
-	fun shouldHideSecrets(error: ConfigurationError.LoadFailed) {
-		val shown = error.details + error.cause?.stackTraceToString()
-		listOf("secret", "token", "user:", "#x").forEach { shown shouldNotContain it }
+	/** Check that [serializer] refuses [document] as no configuration it can read, for the reason in [details]. */
+	fun shouldBeRefused(serializer: JacksonConfigSerializer, document: String, details: String) = withClue(document) {
+		val error = serializer.deserializeApp(document).shouldBeLeft()
+
+		error.shouldBeInstanceOf<ConfigurationError.LoadFailed>().details shouldBe details
+		error.cause.shouldBeNull()
 	}
 
-	test("a YAML syntax error gives the problem and its place, not the line, which may hold a URL") {
-		val atProblem = errorOf(YamlConfigSerializer(), "global:\n  timestampServer: {url: \"$url\" timeout: 5}\n")
-		val atContext = errorOf(YamlConfigSerializer(), "global:\n  timestampServer:\n    url: \"$url\n")
-
-		withClue(atProblem.details) {
-			atProblem.details.shouldNotBeNull() shouldContain Regex("^expected .* at line 2, column [0-9]+$")
-		}
-		withClue(atContext.details) {
-			atContext.details shouldBe "found unexpected end of stream at line 4, column 1"
-		}
-		listOf(atProblem, atContext).forEach { error ->
-			shouldHideSecrets(error)
-			error.cause.shouldBeNull()
-		}
-	}
-
-	test("a URL that stands where a setting takes something else is not repeated, and the setting is named") {
-		mapOf(
-			JsonConfigSerializer() to """{"global": {"timestampServer": "$url"}}""",
-			YamlConfigSerializer() to "global:\n  timestampServer: \"$url\"\n",
-		).forEach { (serializer, document) ->
-			withClue(document) {
-				val error = errorOf(serializer, document)
-
-				error.details.shouldNotBeNull() shouldContain "The value of global.timestampServer at line "
-				error.details.shouldNotBeNull() shouldContain "is not of the kind that belongs there"
-				shouldHideSecrets(error)
-				error.cause.shouldBeNull()
-			}
+	test("an XML syntax error names its place, not what the parser takes for an entity in the password of a URL") {
+		val before = "<AppConfig>\n<global>\n" + "<note>filler</note>\n".repeat(40)
+		listOf("x&pA55wd99!@", "x&pA55wd99;@").forEach { login ->
+			shouldBeRefused(
+				xml,
+				"$before<url>https://alice:${login}tsa.example.org</url>\n</global>\n</AppConfig>",
+				invalid("XML", "line 43, column 31"),
+			)
 		}
 	}
 
-	test("a URL among the profiles is not repeated either, and the profile is named, its name escaped") {
-		val error = errorOf(
-			JsonConfigSerializer(),
-			"""{"profiles": {"wo\nrk": {"name": "x", "validation": {"customTrustedLists": ["$url"]}}}}""",
+	test("a wrong closing tag in XML is told as such a mistake, though a URL stands near it") {
+		val url = "<url>https://alice:secret@tsa.example.org</url>"
+		shouldBeRefused(xml, "<AppConfig>\n$url\n<a></pA55wd99>\n</AppConfig>", invalid("XML", "line 3, column 14"))
+		shouldBeRefused(xml, "<AppConfig>\n$url\n", invalid("XML", "line 3, column 1"))
+		shouldBeRefused(xml, "pA55wd99", invalid("XML", "line 1, column 2"))
+	}
+
+	test("a JSON syntax error names its place, not the word or the character the parser stopped at") {
+		shouldBeRefused(json, "{\"activeProfile\":\n pA55wd99}", invalid("JSON", "line 2, column 2"))
+		shouldBeRefused(json, """{"activeProfile": "alice:p"A55wd99@host"}""", invalid("JSON", "line 1, column 28"))
+		shouldBeRefused(json, """{"activeProfile": "pA55wd99""", invalid("JSON", "line 1, column 28"))
+	}
+
+	test("a YAML syntax error names its place and where what it is in begins, not what the parser stopped at") {
+		shouldBeRefused(yaml, "activeProfile: !pA55wd99!x y\n", invalid("YAML", "line 1, column 16"))
+		shouldBeRefused(yaml, "activeProfile: a\nglobal: \"wd99\\pA55\"\n", invalid("YAML", "line 2, column 15"))
+		shouldBeRefused(
+			yaml,
+			"global:\n  timestampServer:\n    url: \"https://alice:pA55wd99@host\n",
+			invalid("YAML", "line 4, column 1, in what begins at line 3, column 10"),
 		)
-
-		error.details.shouldNotBeNull() shouldContain
-			"The value of profiles.wo\\u000ark.validation.customTrustedLists[0] at line 1, column "
-		shouldHideSecrets(error)
 	}
 
-	test("an address without a scheme is not repeated either") {
-		val error = errorOf(JsonConfigSerializer(), """{"global": {"timestampServer": "user:secret@host"}}""")
-
-		error.details.shouldNotBeNull() shouldContain "The value of global.timestampServer at line 1, column "
-		shouldHideSecrets(error)
+	test("a document that goes on after its end is told so, by the place where it does") {
+		val oneOnly = "It may hold one document only."
+		val goesOn = "The document goes on after its end at"
+		shouldBeRefused(json, "{}\n{\"pA55wd99\": 1}", "$goesOn line 2, column 1. $oneOnly")
+		shouldBeRefused(yaml, "a: 1\n---\npA55wd99", "$goesOn line 3, column 1. $oneOnly")
 	}
 
-	test("a URL in the name of a profile is shown without its credentials where the name leads to the setting") {
-		val error = errorOf(
-			JsonConfigSerializer(),
-			"""{"profiles": {"work:https://user:secret@host/path": {"name": "x", "hashAlgorithm": "SHA999"}}}""",
+	test("a document with more levels than the parsers take is told so") {
+		shouldBeRefused(
+			json,
+			"[".repeat(2000),
+			"The document is nested too deeply, or a name, a number or a text in it is too long.",
 		)
-
-		error.details.shouldNotBeNull() shouldContain
-			"The value of profiles.work:https://...@host/path.hashAlgorithm at line 1, column "
-		shouldHideSecrets(error)
 	}
 
-	test("a name that YAML makes of a setting and its URL, for want of a space, is shown without the credentials") {
-		val shownName = "url:https://...@host/path?..."
-		val foreign = "holds only properties it does not have in a configuration:"
-		val longLogin = "s".repeat(80)
+	test("a value that does not fit its setting is not repeated, the setting and the names it takes are given") {
+		val names = HashAlgorithm.entries.joinToString()
+		val setting = "global.defaultHashAlgorithm"
+		listOf("https://alice:secret@host/path?key=token#x", "alice:secret@host", "pA55wd99").forEach { value ->
+			shouldBeRefused(
+				json,
+				"""{"global": {"defaultHashAlgorithm": "$value"}}""",
+				"The value of $setting at line 1, column 37 is not one of $names. $notRepeated",
+			)
+			shouldBeRefused(
+				yaml,
+				"global:\n  defaultHashAlgorithm: \"$value\"\n",
+				"The value of $setting at line 2, column 25 is not one of $names. $notRepeated",
+			)
+		}
+	}
+
+	test("a value of another kind than its setting takes is not repeated, and the setting is given") {
+		val another = "is not of the kind that belongs there. $notRepeated"
+		shouldBeRefused(
+			json,
+			"""{"global": {"timestampServer": "https://alice:secret@host"}}""",
+			"The value of global.timestampServer at line 1, column 32 $another",
+		)
+		shouldBeRefused(
+			json,
+			"""{"schedulerConfig": {"runAtHour": 99999999999}}""",
+			"The value of schedulerConfig.runAtHour at line 1, column 46 $another",
+		)
+	}
+
+	test("a setting within an entry of a map or a list is given without the entry's name, which may hold anything") {
+		shouldBeRefused(
+			json,
+			"""{"profiles": {"pA55wd99": {"name": "x", "validation": {"customTrustedLists": ["wd99"]}}}}""",
+			"The value of profiles[...].validation.customTrustedLists[0] at line 1, column 79 is not of the kind " +
+				"that belongs there. $notRepeated",
+		)
+	}
+
+	test("a value that is missing is told by the setting that needs it") {
+		shouldBeRefused(
+			json,
+			"""{"profiles": {"pA55wd99": {"hashAlgorithm": "SHA512"}}}""",
+			"The document has no value for profiles[...].name at line 1, column 53, which needs one.",
+		)
+	}
+
+	test("a document that is empty, a text or a list is told so") {
+		val none = "The document holds no named settings: it is empty, a single value or a list."
+		listOf("" to json, "\"pA55wd99\"" to json, "[1]" to json, "https://alice:secret@host" to yaml, "" to yaml)
+			.forEach { (document, serializer) -> shouldBeRefused(serializer, document, none) }
+	}
+
+	test("a name that YAML makes of a piece of a URL is not shown, whether or not the piece looks like one") {
 		mapOf(
-			"{url:$url, timeout:5}" to "Top-level properties: $shownName, timeout:5",
-			"{url:https://user:$longLogin@host}" to "Top-level properties: url:https://...@host",
-			"{url:user:secret@host}" to "Top-level properties: ...",
-			"global: {timestampServer: {url:$url, timeout:5}}" to
-				"global.timestampServer $foreign $shownName, timeout:5",
-			"profiles: {\"work:$url\": {rules: 1}}" to
-				"profiles.work:https://...@host/path?... $foreign rules",
+			"{url:https://alice:pA55,wd99@host}" to "Top-level properties: url:..., ...",
+			"{url:alice:pA55,wd99:x@host,\"t0k3n\"}" to "Top-level properties: url:..., ..., ...",
+			"{url: https://alice:pA55,wd99,x@host, y: 1}" to "Top-level properties: url, ..., ..., ...",
+			"{url: https://host/?a=1,t0k3n, timeout: 5}" to "Top-level properties: url, ..., timeout",
+			"{https://host/?a=1,t0k3n}" to "Top-level properties: https:..., ...",
+			"{host/?key=t0k3n}" to "Top-level properties: host/?...",
+			"{wd99@host}" to "Top-level properties: ...",
+			"activeProfile: a\nb: {}\nc: {url: https://alice:pA55,b@host}" to
+				"Top-level properties a full configuration does not have: b, c",
+			"global: {timestampServer: {uri:https://alice:pA55,wd99, a: 1}}" to
+				"global.timestampServer holds only properties it does not have in a configuration: uri:..., ..., ...",
+			"profiles: {wd99@host: {a: 1}}" to
+				"profiles[...] holds only properties it does not have in a configuration: a",
+			"profiles: {work: {a: 1}}" to "profiles.work holds only properties it does not have in a configuration: a",
 		).forEach { (document, details) ->
-			withClue(document) {
-				YamlConfigSerializer().deserializeApp(document).shouldBeLeft().details shouldBe details
-			}
+			withClue(document) { yaml.deserializeApp(document).shouldBeLeft().details shouldBe details }
 		}
 	}
 
-	test("a failure of kotlinx.serialization that quotes a URL is worded by its setting and its place alone") {
-		val json = Json { exceptionsWithDebugInfo = false }
-		val untilValueEnds = """{"global": {"validation": {"checkRevocation": "$url""""
+	test("the names of a YAML document that stand at the start of a line or a block are shown as they are") {
 		mapOf(
-			"""{"global": {"defaultHashAlgorithm": "$url"}}""" to " of global.defaultHashAlgorithm",
-			"""{"global": {"defaultHashAlgorithm": "$url at path $.x\n"}}""" to " of global.defaultHashAlgorithm",
-			"""{"profiles": {"work": {"hashAlgorithm": "$url"}}}""" to " of profiles[...].hashAlgorithm",
-			"""$untilValueEnds}}}""" to " of global.validation.checkRevocation at offset ${untilValueEnds.length}",
-			"""@{}""" to " at offset 0",
-		).forEach { (document, place) ->
-			withClue(document) {
-				val failure = shouldThrow<SerializationException> { json.decodeFromString<AppConfig>(document) }
+			"image: nginx\n\"a b\": 1\n'c d' : 2" to "Top-level properties: image, a b, c d",
+			"{\n  image: nginx,\n  ports: [80],\n}" to "Top-level properties: image, ports",
+			"{ image: nginx }" to "Top-level properties: image",
+			"image: nginx,port" to "Top-level properties: image",
+		).forEach { (document, details) ->
+			withClue(document) { yaml.deserializeApp(document).shouldBeLeft().details shouldBe details }
+		}
+	}
 
-				readFailureDetails(failure) shouldBe "The value$place is not of the kind that belongs there. " +
-					"It is not repeated here, because a URL may hold a password."
+	test("a name in JSON and XML is shown up to its first colon or query, and not at all when it holds an address") {
+		mapOf(
+			"""{"a,b": 1, "work:https://alice:pA55wd99@host": 2, "url:https://host/?key=t0k3n": 3, "why?": 4}""" to
+				"a,b, ..., url:..., why?",
+			"""{"/path#t0k3n": 1, "R&D \u2013 (2)": 2}""" to "/path#..., R&D – (2)",
+		).forEach { (document, names) ->
+			withClue(document) {
+				json.deserializeApp(document).shouldBeLeft().details shouldBe "Top-level properties: $names"
 			}
 		}
-	}
-
-	test("a failure of kotlinx.serialization that quotes no URL keeps its own words") {
-		val failure = shouldThrow<SerializationException> {
-			Json.decodeFromString<AppConfig>("""{"global": {"defaultHashAlgorithm": "SHA999"}}""")
-		}
-
-		readFailureDetails(failure).shouldNotBeNull() shouldContain "'SHA999' at path $.global.defaultHashAlgorithm"
-	}
-
-	test("an error that quotes no URL keeps Jackson's words, which list the values a setting takes") {
-		val error = errorOf(JsonConfigSerializer(), """{"global": {"defaultHashAlgorithm": "SHA999"}}""")
-
-		error.details.shouldNotBeNull() shouldContain "SHA999"
-		error.details.shouldNotBeNull() shouldContain "SHA512"
-		error.cause.shouldNotBeNull().message shouldBe error.details
+		xml.deserializeApp("<a><image>x</image><t0k3n/></a>").shouldBeLeft().details shouldBe
+			"Top-level properties: image, t0k3n"
 	}
 })

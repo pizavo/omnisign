@@ -254,7 +254,7 @@ class MigrateTrustedCertificatesUseCaseTest : FunSpec({
 		val logged = loggedText(MigrateTrustedCertificatesUseCase::class) { migrate().shouldBeRight() shouldBe 0 }
 
 		logged shouldContain "Could not parse $configPath"
-		logged shouldContain "Unexpected JSON token at offset "
+		logged shouldContain "The document is not valid JSON at line 1, column 93."
 		listOf("user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
 	}
 })

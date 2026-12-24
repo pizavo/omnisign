@@ -217,15 +217,39 @@ class FileRenewalCheckCacheTest : FunSpec({
 
 	test("the log says where a damaged file cannot be read, without quoting the documents it lists") {
 		val cacheFile = tempdir().toPath() / "cache.json"
-		cacheFile.writeText("""{"/docs/contract.pdf": {"sizeBytes": 1, "lastModifiedMillis": "soon"}}""")
+		val url = "https://user:secret@tsa.example.org/tsr?key=token"
+		listOf(
+			""""lastModifiedMillis": "contract.pdf"""" to "The value of [...].lastModifiedMillis at line 1, column ",
+			""""lastModifiedMillis": 2, "earliestRenewalAt": "$url"""" to "The value of [...].earliestRenewalAt is not",
+			""""lastModifiedMillis": 2, "earliestRenewalAt": contract.pdf@$url""" to
+				"The document is not valid JSON at ",
+		).forEach { (rest, reason) ->
+			cacheFile.writeText("""{"/docs/contract.pdf": {"sizeBytes": 1, $rest}}""")
+
+			val logged = loggedText(FileRenewalCheckCache::class) {
+				FileRenewalCheckCache(cacheFile).get("/docs/contract.pdf").shouldBeNull()
+			}
+
+			logged shouldContain "Could not read the renewal check cache at $cacheFile"
+			logged shouldContain reason
+			listOf("contract.pdf", "user:", "secret", "key=", "tsa.example.org").forEach { logged shouldNotContain it }
+		}
+	}
+
+	test("an entry for a path this system refuses is dropped without a word in the log, and the others are kept") {
+		val dir = tempdir().toPath()
+		val cacheFile = dir / "cache.json"
+		val target = dir.document("doc.pdf")
+		FileRenewalCheckCache(cacheFile).apply { put(target, entry()) }.flush()
+		val stored = cacheFile.readText().removeSurrounding("{", "}")
+		val refused = "https://user:secret@tsa.example.org/\\u0000"
+		cacheFile.writeText("""{$stored, "$refused":${stored.substringAfter("\":")}}""")
 
 		val logged = loggedText(FileRenewalCheckCache::class) {
-			FileRenewalCheckCache(cacheFile).get("/docs/contract.pdf").shouldBeNull()
+			FileRenewalCheckCache(cacheFile).get(target) shouldBe entry()
 		}
 
-		logged shouldContain "Could not read the renewal check cache at $cacheFile"
-		logged shouldContain Regex("""at path: \$.*\.lastModifiedMillis""")
-		logged shouldNotContain "contract.pdf"
+		logged shouldBe ""
 	}
 
 	test("a write that fails is tried again after ten seconds and at the end of the run, and never thrown") {
