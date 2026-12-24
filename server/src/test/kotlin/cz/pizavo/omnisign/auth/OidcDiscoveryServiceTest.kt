@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
@@ -294,25 +295,34 @@ class OidcDiscoveryServiceTest : FunSpec({
         callCount() shouldBe 0
     }
 
-    test("an answer with an error status is no discovery document, even when its body is one") {
+    test("an answer with any status but a success is no discovery document, even when its body is one") {
         val movedJson = discoveryJson.replace("https://idp.example/token", "https://elsewhere.example/token")
-        val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
-        val (failingClient, _) = mockClient { _ -> HttpStatusCode.ServiceUnavailable to movedJson }
+        val refused = listOf(
+            HttpStatusCode.Found,
+            HttpStatusCode.NotFound,
+            HttpStatusCode.ServiceUnavailable,
+        )
+        refused.forEach { status ->
+            withClue(status) {
+                val clock = FixedClock(Instant.fromEpochSeconds(1_700_000_000))
+                val (failingClient, _) = mockClient { _ -> status to movedJson }
 
-        val failure = shouldThrow<IllegalStateException> {
-            runBlocking { OidcDiscoveryService(failingClient, clock).discover(provider) }
+                val failure = shouldThrow<IllegalStateException> {
+                    runBlocking { OidcDiscoveryService(failingClient, clock).discover(provider) }
+                }
+                failure.message shouldBe "The discovery endpoint answered with HTTP ${status.value}"
+
+                val (client, callCount) = mockClient { callIndex ->
+                    if (callIndex == 1) HttpStatusCode.OK to discoveryJson else status to movedJson
+                }
+                val service = OidcDiscoveryService(client, clock)
+                val first = runBlocking { service.discover(provider) }
+                clock.advance(25.hours)
+
+                runBlocking { service.discover(provider) } shouldBe first
+                callCount() shouldBe 2
+            }
         }
-        failure.message shouldBe "The discovery endpoint answered with HTTP 503"
-
-        val (client, callCount) = mockClient { callIndex ->
-            if (callIndex == 1) HttpStatusCode.OK to discoveryJson else HttpStatusCode.ServiceUnavailable to movedJson
-        }
-        val service = OidcDiscoveryService(client, clock)
-        val first = runBlocking { service.discover(provider) }
-        clock.advance(25.hours)
-
-        runBlocking { service.discover(provider) } shouldBe first
-        callCount() shouldBe 2
     }
 
     test("first-fetch failure with no cached entry propagates the exception") {

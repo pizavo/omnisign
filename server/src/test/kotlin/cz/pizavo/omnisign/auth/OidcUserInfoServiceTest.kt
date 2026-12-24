@@ -10,6 +10,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.ktor.client.*
@@ -365,6 +366,15 @@ class OidcUserInfoServiceTest : FunSpec({
         answering("""{"message": "Not Found"}""", HttpStatusCode.NotFound)
             .fetchGitHubEmails("gh-token")
             .shouldBeNull()
+    }
+
+    test("fetchGitHubEmails takes no list from an answer with any status but a success") {
+        val list = """[{"email": "octocat@example.com", "primary": true, "verified": true}]"""
+        answering(list).fetchGitHubEmails("gh-token").shouldNotBeNull()
+
+        listOf(HttpStatusCode.Found, HttpStatusCode.NotFound, HttpStatusCode.BadGateway).forEach { status ->
+            withClue(status) { answering(list, status).fetchGitHubEmails("gh-token").shouldBeNull() }
+        }
     }
 
     test("fetchGitHubEmails warns, naming the status and the user:email scope, when GitHub refuses the list") {
