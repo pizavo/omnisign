@@ -5,6 +5,7 @@ import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.util.toKotlinInstant
+import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
@@ -43,6 +44,7 @@ import kotlinx.coroutines.withContext
 import org.apache.pdfbox.Loader
 import java.io.File
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -89,13 +91,11 @@ class DssArchivingRepository(
 	private val adesPolicy = AdESPolicy()
 
 	/**
-	 * The DSS cryptographic suite (the bundled ETSI schedule) used to decide whether a timestamp's
-	 * algorithms have aged out. Built once and reused across files; null when the policy cannot be
-	 * loaded, in which case algorithm obsolescence is simply not evaluated.
+	 * The dates that decide whether a timestamp's algorithms have aged out, for each set of algorithm
+	 * constraints a document was judged under so far, since the renewal jobs of one run may name
+	 * profiles with different dates. Read through [algorithmDates].
 	 */
-	private val renewalCryptographicSuite: CryptographicSuite? by lazy {
-		runCatching { adesPolicy.cryptographicSuite() }.getOrNull()
-	}
+	private val algorithmDatesByConstraints = ConcurrentHashMap<AlgorithmConstraintsConfig, RenewalAlgorithmDates>()
 
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
@@ -216,16 +216,18 @@ class DssArchivingRepository(
 	}
 	
 	/**
-	 * Assess [filePath] under [resolvedConfig]'s trust anchors, or the active profile's when it is
-	 * `null` (see [ArchivingRepository.needsArchivalRenewal]).
+	 * Assess [filePath] under the trust anchors and algorithm dates of [resolvedConfig], or of the
+	 * active profile when it is `null` (see [ArchivingRepository.needsArchivalRenewal]).
 	 *
 	 * A cached verdict is replayed only when the profile that reached it is the one judging now,
-	 * since another profile's anchors can read the same file at another level. It is never replayed
-	 * when the configuration could not be resolved, which leaves the profile unknown, nor when it was
-	 * cached before the profile was recorded. A cache hit costs no trust-store read: the anchors are
-	 * resolved only when the file is validated. Edits to the profile's own trust anchors or trusted
-	 * lists go unnoticed, so a verdict reached before one is replayed until the file changes or,
-	 * unless it is terminal, until it falls due.
+	 * since another profile's anchors can read the same file at another level, and only while the
+	 * dates that decide when its algorithms age out are the ones it was reached with, since an
+	 * algorithm given an earlier date can make the file due at once. It is never replayed when the
+	 * configuration could not be resolved, which leaves the profile unknown, nor when it was cached
+	 * before the profile or the dates were recorded. A cache hit costs no trust-store read: the
+	 * anchors are resolved only when the file is validated. Edits to the profile's own trust anchors
+	 * or trusted lists go unnoticed, so a verdict reached before one is replayed until the file
+	 * changes or, unless it is terminal, until it falls due.
 	 *
 	 * When the configuration or its trust anchors could not be resolved, or a trusted list the
 	 * configuration uses failed to load, the file is judged without the anchors that are missing, and
@@ -247,12 +249,15 @@ class DssArchivingRepository(
 			val renewalThreshold = now + renewalBufferDays.days
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val profile = resolved?.profileName
+			val algorithmDates = algorithmDates(resolved)
 
 			val cached = renewalCheckCache.get(filePath)
 			if (cached != null &&
 				resolved != null &&
 				cached.profileRecorded &&
 				cached.profile == profile &&
+				cached.algorithmDates != null &&
+				cached.algorithmDates == algorithmDates.fingerprint &&
 				cached.sizeBytes == file.length() &&
 				cached.lastModifiedMillis == file.lastModified()
 			) {
@@ -283,7 +288,7 @@ class DssArchivingRepository(
 			val level = signatures.mapNotNull { it.signatureFormat?.toDomainOrNull() }.minOrNull()
 			when {
 				level == null || level < SignatureLevel.PADES_BASELINE_LT ->
-					assessBelowLt(filePath, file, signatures, now, profile, cacheable)
+					assessBelowLt(filePath, file, signatures, now, profile, algorithmDates, cacheable)
 
 				level == SignatureLevel.PADES_BASELINE_LT && !signatures.all { hasUsableSigningCertificateRevocation(it) } ->
 					assessUnusableRevocation(filePath, signatures)
@@ -292,7 +297,8 @@ class DssArchivingRepository(
 					assessLt(filePath, signatures)
 
 				else -> assessArchival(
-					filePath, file, diagnosticData.getTimestampList(), renewalThreshold, profile, cacheable,
+					filePath, file, diagnosticData.getTimestampList(), renewalThreshold,
+					profile, algorithmDates, cacheable,
 				)
 			}
 		} catch (e: CancellationException) {
@@ -303,6 +309,19 @@ class DssArchivingRepository(
 			ArchivingError.renewalCheckFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
 	}
+
+	/**
+	 * The dates the algorithms of a document's timestamps are held to when it is judged under
+	 * [resolved]: the validation policy's, with the expiration date overrides of that configuration, as
+	 * validation applies them. The policy is loaded once for each set of constraints and not for each
+	 * file. Without a configuration, its own dates apply.
+	 */
+	private fun algorithmDates(resolved: ResolvedConfig?): RenewalAlgorithmDates =
+		algorithmDatesByConstraints.computeIfAbsent(
+			resolved?.validation?.algorithmConstraints ?: AlgorithmConstraintsConfig(),
+		) { constraints ->
+			RenewalAlgorithmDates(runCatching { adesPolicy.cryptographicSuite(constraints) }.getOrNull())
+		}
 
 	/**
 	 * Assess a document that carries no usable long-term validation material.
@@ -319,6 +338,7 @@ class DssArchivingRepository(
 	 *
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   terminal verdict.
+	 * @param algorithmDates The dates the configuration holds algorithms to, recorded with it too.
 	 * @param cacheable Whether the level was judged with every trust anchor the configuration
 	 *   provides; a terminal verdict reached short of some is not cached.
 	 */
@@ -328,6 +348,7 @@ class DssArchivingRepository(
 		signatures: List<SignatureWrapper>,
 		now: Instant,
 		profile: String?,
+		algorithmDates: RenewalAlgorithmDates,
 		cacheable: Boolean,
 	): OperationResult<RenewalAssessment> {
 		renewalCheckCache.remove(filePath)
@@ -346,6 +367,7 @@ class DssArchivingRepository(
 					RenewalCheckCacheEntry(
 						file.length(), file.lastModified(), deadline,
 						terminal = true, profile = profile, profileRecorded = true,
+						algorithmDates = algorithmDates.fingerprint,
 					),
 				)
 			}
@@ -499,6 +521,7 @@ class DssArchivingRepository(
 	 *
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   verdict.
+	 * @param algorithmDates The dates the timestamps' algorithms are held to, recorded with it too.
 	 * @param cacheable Whether the level was judged with every trust anchor the configuration
 	 *   provides; a verdict reached short of some is not cached.
 	 */
@@ -508,13 +531,14 @@ class DssArchivingRepository(
 		timestamps: List<TimestampWrapper>,
 		renewalThreshold: Instant,
 		profile: String?,
+		algorithmDates: RenewalAlgorithmDates,
 		cacheable: Boolean,
 	): OperationResult<RenewalAssessment> =
-		when (needsRenewal(timestamps, renewalThreshold, renewalCryptographicSuite)) {
+		when (needsRenewal(timestamps, renewalThreshold, algorithmDates.suite)) {
 			RenewalDecision.NEEDED -> {
 				renewalCheckCache.remove(filePath)
-				val due = earliestRenewalAt(timestamps, renewalCryptographicSuite)
-				val reason = if (algorithmsDriveRenewal(timestamps, renewalThreshold)) {
+				val due = earliestRenewalAt(timestamps, algorithmDates.suite)
+				val reason = if (algorithmsDriveRenewal(timestamps, algorithmDates.suite, renewalThreshold)) {
 					RenewalReason.ALGORITHM_WEAKENING
 				} else {
 					RenewalReason.TIMESTAMP_EXPIRING
@@ -522,12 +546,13 @@ class DssArchivingRepository(
 				RenewalAssessment.needed(reason, due).right()
 			}
 			RenewalDecision.NOT_NEEDED -> {
-				val due = earliestRenewalAt(timestamps, renewalCryptographicSuite)
+				val due = earliestRenewalAt(timestamps, algorithmDates.suite)
 				if (due != null && cacheable) {
 					renewalCheckCache.put(
 						filePath,
 						RenewalCheckCacheEntry(
 							file.length(), file.lastModified(), due, profile = profile, profileRecorded = true,
+							algorithmDates = algorithmDates.fingerprint,
 						),
 					)
 				} else {
@@ -543,12 +568,13 @@ class DssArchivingRepository(
 
 	/**
 	 * Whether it is a weakening algorithm, rather than an expiring certificate, that drives renewal
-	 * for [timestamps]. Used only to label the reason; [needsRenewal] has already decided.
+	 * for [timestamps] under [suite]. Used only to label the reason; [needsRenewal] has already decided.
 	 */
-	private fun algorithmsDriveRenewal(timestamps: List<TimestampWrapper>, renewalThreshold: Instant): Boolean =
-		relevantTimestamps(timestamps).any {
-			algorithmsExpireBefore(it, renewalCryptographicSuite, renewalThreshold)
-		}
+	private fun algorithmsDriveRenewal(
+		timestamps: List<TimestampWrapper>,
+		suite: CryptographicSuite?,
+		renewalThreshold: Instant,
+	): Boolean = relevantTimestamps(timestamps).any { algorithmsExpireBefore(it, suite, renewalThreshold) }
 
 	/**
 	 * Decide whether [timestamps] — the full timestamp list of a validated PAdES document — call
@@ -636,8 +662,10 @@ class DssArchivingRepository(
 	 * Whether any cryptographic algorithm protecting [timestamp] is no longer acceptable, or expires
 	 * before [renewalThreshold], under [suite]: the message-imprint digest (the hash binding the
 	 * timestamp to the data), the TSA signature digest, and the TSA signature algorithm with its key
-	 * size. When [suite] is null the algorithms cannot be judged and this returns false, leaving the
-	 * certificate-expiry rule to decide.
+	 * size. The severity the configuration gives an expired algorithm makes no difference: validation
+	 * may only warn about it, but the document needs a stronger timestamp all the same. When [suite] is
+	 * null the algorithms cannot be judged and this returns false, leaving the certificate-expiry rule
+	 * to decide.
 	 */
 	private fun algorithmsExpireBefore(
 		timestamp: TimestampWrapper,

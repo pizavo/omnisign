@@ -67,15 +67,16 @@ interface ArchivingRepository {
 	 * The level depends on which certificates count as trust anchors, so it is judged under
 	 * [resolvedConfig]: the configuration of the extension the assessment decides on, such as a
 	 * renewal job's profile. Judged under other anchors, a conformant B-LT document can read as B-T
-	 * and be assessed against the wrong deadline.
+	 * and be assessed against the wrong deadline. The algorithms age out by that configuration's dates
+	 * too, its expiration date overrides included, so that renewal and validation agree on them.
 	 *
 	 * @param filePath Absolute path to the PAdES document to inspect.
 	 * @param renewalBufferDays Number of days before a timestamp certificate's expiry at which
 	 *   renewal is considered necessary. Defaults to [DEFAULT_RENEWAL_BUFFER_DAYS]. It applies to the
 	 *   B-LTA aging case only: the lower levels are missing material that is available now and will
 	 *   not be later, so there is nothing to wait for.
-	 * @param resolvedConfig The configuration whose trust anchors judge the document's level, or
-	 *   `null` to use the active profile's.
+	 * @param resolvedConfig The configuration whose trust anchors judge the document's level and whose
+	 *   dates its algorithms are held to, or `null` to use the active profile's.
 	 * @return The [RenewalAssessment] — what the document needs, why, and by when — or an
 	 *   [cz.pizavo.omnisign.domain.model.error.ArchivingError].
 	 */

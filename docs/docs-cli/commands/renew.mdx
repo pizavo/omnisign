@@ -31,6 +31,12 @@ Only the last row is the "wait until it is nearly expiring" case, and only it us
 buffer. The rows above it are **due immediately**: the material they need is available now and will
 not be later, so waiting only shrinks the window.
 
+An algorithm ages out on its date in the default validation policy, or on the one an
+[expiration date override](../configuration/overview#expiration-date-overrides) gives it in the job's
+profile or the global configuration, as in validation. The date counts whatever severity an expired
+algorithm has there, so a document is renewed also when validation would only warn. Once a date
+changes, the next run judges every document again.
+
 A signature's first timestamp is the earliest proof that it existed: its signature timestamp when it
 was signed at B-T or higher, or the document timestamp added when it was extended from B-B.
 Revocation data issued before that moment says nothing about the certificate's status when the

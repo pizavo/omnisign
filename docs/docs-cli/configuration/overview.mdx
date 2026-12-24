@@ -225,11 +225,15 @@ set there replaces the file's, and one left unset keeps it.
 
 `--algo-expiry-override` changes the date on which the validation policy stops accepting an
 algorithm: it expires at 00:00 UTC of that date, for validation and for the check made before signing
-alike. Dates are written as `YYYY-MM-DD`, whatever date format a custom validation policy uses:
-OmniSign writes the date into the policy in the policy's own format. If that format cannot hold the
-exact day, as a format of the year alone (`yyyy`) cannot hold any day but 1 January, the policy
-keeps its own date for that algorithm, and a warning in the log says so. A date in any other form,
-such as `2030` or `31.12.2030`, or a value without `=`, fails the command, and nothing is saved.
+alike. [`renew`](../commands/renew#what-needs-renewal-means) goes by the date too: a B-LTA document
+whose last timestamp relies on the algorithm is due once the date is within the job's renewal buffer,
+so an earlier date brings its renewal forward and a later one puts it off.
+
+Dates are written as `YYYY-MM-DD`, whatever date format a custom validation policy uses: OmniSign
+writes the date into the policy in the policy's own format. If that format cannot hold the exact
+day, as a format of the year alone (`yyyy`) cannot hold any day but 1 January, the policy keeps its
+own date for that algorithm, and a warning in the log says so. A date in any other form, such as
+`2030` or `31.12.2030`, or a value without `=`, fails the command, and nothing is saved.
 
 - A hash algorithm takes `ALGORITHM=DATE`, such as `RIPEMD160=2030-01-01`. The date may be earlier
   or later than the policy's, and it also applies to the check made before signing.

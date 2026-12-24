@@ -41,8 +41,8 @@ private val logger = KotlinLogging.logger {}
  * rewritten in place, and one that a kill cuts short in that instant counts as empty. The next run
  * then finds no entry for a document whose change was lost and validates it again, or finds the
  * former one. The killed run had looked past that one because the document had changed, the entry was
- * due, or another profile had reached it, and the next run judges it by the same conditions, so it
- * skips no document that has to be validated.
+ * due, or another profile or other algorithm dates had reached it, and the next run judges it by the
+ * same conditions, so it skips no document that has to be validated.
  *
  * Only a renewal run uses the cache, from its first check to [flush], and it holds the
  * [RenewalLock][cz.pizavo.omnisign.domain.port.RenewalLock] all that time, so no process reads the

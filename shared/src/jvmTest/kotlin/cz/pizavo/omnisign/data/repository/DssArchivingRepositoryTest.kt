@@ -283,6 +283,7 @@ class DssArchivingRepositoryTest : FunSpec({
 		earliestRenewalAt = Instant.parse("2099-01-01T00:00:00Z"),
 		profile = profile,
 		profileRecorded = true,
+		algorithmDates = RenewalAlgorithmDates(cryptographicSuite).fingerprint,
 	)
 
 	test("the level inspection takes its anchors from the configuration it is given, not the active profile") {

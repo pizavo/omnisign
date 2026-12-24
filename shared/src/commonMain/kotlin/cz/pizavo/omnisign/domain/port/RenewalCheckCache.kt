@@ -7,8 +7,9 @@ import cz.pizavo.omnisign.domain.model.result.RenewalCheckCacheEntry
  * validation of files that are unchanged and not yet due for renewal.
  *
  * The cache only saves work. A document whose entry was lost, or cannot be read, is validated again,
- * and an entry counts only for the file and the profile it records and until it falls due, so one
- * that a later verdict should have replaced or removed skips no document that has to be validated.
+ * and an entry counts only for the file, the profile and the algorithm dates it records and until it
+ * falls due, so one that a later verdict should have replaced or removed skips no document that has
+ * to be validated.
  *
  * The JVM implementation persists entries as a small JSON file in the OmniSign config directory.
  * Platforms without filesystem access (e.g. web) may leave this port unregistered.

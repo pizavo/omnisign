@@ -24,7 +24,8 @@ class CheckArchivalRenewalUseCase(
 	 * @param renewalBufferDays Days before timestamp certificate expiry at which renewal is
 	 *   triggered, for the B-LTA aging case. Defaults to [DEFAULT_RENEWAL_BUFFER_DAYS].
 	 * @param resolvedConfig The configuration of the extension the assessment decides on, whose
-	 *   trust anchors judge the document's level, or `null` to use the active profile's.
+	 *   trust anchors judge the document's level and whose dates its algorithms are held to, or `null` to
+	 *   use the active profile's.
 	 * @return The [RenewalAssessment] — what the document needs, why, and by when — or an error.
 	 */
 	suspend operator fun invoke(
