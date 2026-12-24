@@ -8,7 +8,6 @@ import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.text.shownInMessage
 import eu.europa.esig.dss.enumerations.Context
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm as DssEncryptionAlgorithm
-import eu.europa.esig.dss.enumerations.SubContext
 import eu.europa.esig.dss.model.policy.CryptographicSuite
 import eu.europa.esig.dss.model.policy.ValidationPolicy
 import eu.europa.esig.dss.policy.EtsiValidationPolicy
@@ -29,8 +28,8 @@ private val logger = KotlinLogging.logger {}
 /**
  * Loads and optionally customizes a DSS [ValidationPolicy].
  *
- * When [AlgorithmConstraintsConfig] is supplied the loaded ETSI policy's
- * `AlgoExpirationDate` constraint is patched in-place so the caller-supplied
+ * When [AlgorithmConstraintsConfig] is supplied every expiration table
+ * (`AlgoExpirationDate`) of the loaded ETSI policy is patched in-place so the caller-supplied
  * severity levels, optional update-date override, and per-algorithm date overrides are
  * applied before validation.
  *
@@ -96,24 +95,27 @@ open class AdESPolicy {
 	}
 	
 	/**
-	 * Patch the algorithm expiration levels on every [CryptographicSuite] section exposed
-	 * by [policy] via the public [CryptographicSuite] interface. A level [config] leaves unset is
-	 * not written, so the policy keeps its own: a custom policy file the level it sets, and the
-	 * default ETSI policy the one in [AlgorithmConstraintsConfig.DEFAULT].
+	 * Write what [config] sets into every algorithm expiration table of [policy].
 	 *
-	 * Also applies [AlgorithmConstraintsConfig.policyUpdateDate] and
-	 * [AlgorithmConstraintsConfig.expirationDateOverrides] directly on the JAXB
-	 * `AlgoExpirationDate` object so that DSS validation honors the same dates as the
-	 * pre-signing check. The overrides name each hash algorithm the way the policy does
-	 * ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), since DSS reads an `Algo` entry only
-	 * by its own name. How each override reaches the `Algo` entries is described at
+	 * DSS judges signatures, timestamps, revocation data, evidence records and the certificates of each
+	 * by the table in the policy's main `Cryptographic` section, except where the policy file gives one
+	 * of them a `Cryptographic` section with an `AlgoExpirationDate` of its own: DSS then reads only that
+	 * one there. What the user sets is meant for all of them, so it goes into each of these tables. A
+	 * section without a table of its own is left without one, so it goes on reading the one it inherits.
+	 *
+	 * A level or an update date [config] leaves unset is not written, so each table keeps its own: one in
+	 * a custom policy file what the file sets, and the default ETSI policy the levels in
+	 * [AlgorithmConstraintsConfig.DEFAULT]. The dates go into DSS's own tables, so that its validation
+	 * honours the same ones as the pre-signing check. The overrides name each hash algorithm the way the
+	 * policy does ([AlgorithmConstraintsConfig.withPolicyAlgorithmNames]), since DSS reads an `Algo`
+	 * entry only by its own name. How each override reaches the `Algo` entries is described at
 	 * [applyPerAlgorithmDateOverrides].
 	 *
-	 * Each date is written in the policy's own date format, as [policyDate] describes, since DSS
+	 * Each date is written in the table's own date format, as [policyDate] describes, since DSS
 	 * reads a date that format cannot parse as no date at all: an override would then leave its
-	 * algorithm with no expiry, accepted for good. An update date [policyDate] cannot write, one
-	 * that is not in the form `YYYY-MM-DD` above all, is left out with a warning in the log, so the
-	 * policy keeps its own, as the pre-signing check keeps the default.
+	 * algorithm with no expiry, accepted for good. A date [policyDate] cannot write, one that is not in
+	 * the form `YYYY-MM-DD` above all, is left out, so the table keeps its own, as the pre-signing check
+	 * keeps the default. A warning in the log says so, once however many tables leave the date out.
 	 */
 	private fun applyAlgorithmConstraints(
 		policy: ValidationPolicy,
@@ -121,36 +123,30 @@ open class AdESPolicy {
 	) {
 		if (policy !is EtsiValidationPolicy) return
 		
-		val dssLevel = config.expirationLevel?.toDss()
-		val dssLevelAfterUpdate = config.expirationLevelAfterUpdate?.toDss()
+		val overrides = config.withPolicyAlgorithmNames().expirationDateOverrides
+		val ignored = mutableSetOf<String>()
 		
-		collectCryptographicSuites(policy).forEach { suite ->
-			dssLevel?.let { suite.algorithmsExpirationDateLevel = it }
-			dssLevelAfterUpdate?.let { suite.setAlgorithmsExpirationTimeAfterPolicyUpdateLevel(it) }
-		}
-		
-		val algoExpirationDate = policy.cryptographic?.algoExpirationDate ?: return
-		val format by lazy { dssDateFormat(algoExpirationDate) }
-		
-		config.policyUpdateDate?.let { text ->
-			val date = policyDate(text, format)
-			if (date != null) {
-				algoExpirationDate.updateDate = date
-			} else {
-				logger.warn {
-					"Ignoring the policy update date '${shownInMessage(text)}': it is not a date in the form " +
-						"YYYY-MM-DD, or the validation policy's date format cannot hold it"
+		collectJaxbCryptographicConstraints(policy).mapNotNull { it.algoExpirationDate }.forEach { expirations ->
+			config.expirationLevel?.let { expirations.level = it.toDss() }
+			config.expirationLevelAfterUpdate?.let { expirations.levelAfterUpdate = it.toDss() }
+			val format by lazy { dssDateFormat(expirations) }
+			
+			config.policyUpdateDate?.let { text ->
+				val date = policyDate(text, format)
+				if (date != null) {
+					expirations.updateDate = date
+				} else {
+					ignored += "Ignoring the policy update date '${shownInMessage(text)}': it is not a date in " +
+						"the form YYYY-MM-DD, or the validation policy's date format cannot hold it"
 				}
+			}
+			
+			if (overrides.isNotEmpty()) {
+				ignored += applyPerAlgorithmDateOverrides(expirations, overrides, format)
 			}
 		}
 		
-		if (config.expirationDateOverrides.isNotEmpty()) {
-			applyPerAlgorithmDateOverrides(
-				algoExpirationDate,
-				config.withPolicyAlgorithmNames().expirationDateOverrides,
-				format,
-			)
-		}
+		ignored.forEach { logger.warn { it } }
 	}
 	
 	/**
@@ -191,24 +187,26 @@ open class AdESPolicy {
 	 * ([policySpelling]). Matching the spelling alone would add an entry without a `Size` for such a
 	 * name, and DSS applies that entry to keys of every size.
 	 *
-	 * Every date is written in [format], the policy's date format, as [policyDate] describes. An
+	 * Every date is written in [format], the table's date format, as [policyDate] describes. An
 	 * override whose date [policyDate] cannot write, one that is not in the form `YYYY-MM-DD` above
-	 * all, is skipped with a warning in the log, since DSS would read a date it cannot parse as no
-	 * expiry at all, and so is a `NAME:SIZE` key whose size is not a positive number.
+	 * all, is skipped, since DSS would read a date it cannot parse as no expiry at all, and so is a
+	 * `NAME:SIZE` key whose size is not a positive number.
+	 *
+	 * @return A warning for each override skipped for its date.
 	 */
 	private fun applyPerAlgorithmDateOverrides(
 		expirations: AlgoExpirationDate,
 		overrides: Map<String, String>,
 		format: SimpleDateFormat,
-	) {
+	): List<String> {
 		val algos = expirations.algos
+		val ignored = mutableListOf<String>()
 		val readable = overrides.mapNotNull { (key, text) ->
 			val date = policyDate(text, format)
 			if (date == null) {
-				logger.warn {
-					"Ignoring the expiration date override of ${shownInMessage(key)}, '${shownInMessage(text)}': " +
-						"it is not a date in the form YYYY-MM-DD, or the validation policy's date format cannot hold it"
-				}
+				ignored += "Ignoring the expiration date override of ${shownInMessage(key)}, " +
+					"'${shownInMessage(text)}': it is not a date in the form YYYY-MM-DD, or the validation " +
+					"policy's date format cannot hold it"
 			}
 			date?.let { key to it }
 		}
@@ -226,6 +224,7 @@ open class AdESPolicy {
 				setExpirationDate(algos, name, null, date)
 			}
 		}
+		return ignored
 	}
 	
 	/**
@@ -292,23 +291,6 @@ open class AdESPolicy {
 	 */
 	private fun SimpleDateFormat.parseOrNull(value: String?): Date? =
 		value?.let { runCatching { parse(it) }.getOrNull() }
-	
-	/**
-	 * Collect all non-null [CryptographicSuite] instances from the standard DSS
-	 * policy sections that are relevant for PAdES validation.
-	 */
-	private fun collectCryptographicSuites(policy: EtsiValidationPolicy): List<CryptographicSuite> =
-		listOfNotNull(
-			runCatching { policy.getSignatureCryptographicConstraint(Context.SIGNATURE) }.getOrNull(),
-			runCatching { policy.getSignatureCryptographicConstraint(Context.COUNTER_SIGNATURE) }.getOrNull(),
-			runCatching {
-				policy.getCertificateCryptographicConstraint(
-					Context.SIGNATURE,
-					SubContext.SIGNING_CERT
-				)
-			}.getOrNull(),
-			runCatching { policy.getEvidenceRecordCryptographicConstraint() }.getOrNull()
-		)
 	
 	/**
 	 * Remove disabled hash and encryption algorithms from the JAXB `AcceptableDigestAlgo`

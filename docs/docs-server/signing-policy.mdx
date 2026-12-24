@@ -152,7 +152,9 @@ is missing, unreadable or not a validation policy, every validation request fail
 `500 INVALID_POLICY`. The response does not name the file. The server's log does, at ERROR level,
 with the reason the file cannot be used. The file's own expiration levels apply unless
 `algorithmConstraints.expirationLevel` or `expirationLevelAfterUpdate` sets one, which then
-replaces the file's.
+replaces the file's. A policy file can give timestamps, revocation data, evidence records and
+certificates a `Cryptographic` section with expiration dates of their own: every value
+`algorithmConstraints` sets applies in each such section too.
 
 A key in `algorithmConstraints.expirationDateOverrides` is an algorithm name, or `NAME:KEY_SIZE`
 for one key-size entry of an algorithm the validation policy dates by key size, such as

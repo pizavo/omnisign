@@ -269,7 +269,8 @@ The same levels apply when you sign. **FAIL** refuses to sign with an expired ha
 
 The defaults are the levels of the default ETSI policy. With a custom validation policy, the
 policy file's own level applies until you change it here, and a level you change replaces the
-file's.
+file's. This holds for every section of the file that has expiration dates of its own, such as one for
+timestamps.
 
 The policy update date is the day the constraints last changed: saving a change to either level
 sets it to today, as the CLI's `config set` does. An algorithm or key that had expired by that day is
