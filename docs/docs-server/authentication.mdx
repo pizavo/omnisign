@@ -246,13 +246,16 @@ completes the login as for any other provider. A user who hides their address si
    app gets the browser back too: a `302` to the same `returnTo`, under the same rule, with
    `?error=<CODE>` in place of the hand-off code. The code is the one the JSON answer carries, such as
    `DOMAIN_NOT_ALLOWED` or `EMAIL_NOT_VERIFIED`, `OAUTH_FAILED` when the IdP reports an error or does
-   not redeem its code, and `ACCESS_DENIED` when the user cancels or the IdP refuses. Nothing the IdP
-   wrote goes along with it, and the server logs the reason for you. A code the IdP does not redeem is
+   not redeem its code, `PROXY_FAILED` when a request of the server to the IdP does not get through
+   the [outbound proxy](deployment#outbound-proxy), and `ACCESS_DENIED` when the user cancels or the
+   IdP refuses. Nothing the IdP wrote goes along with it, nor the proxy's name, and the server logs
+   the reason for you. A failure at the proxy is a warning there that names the proxy, says what it
+   did, and points to the settings to check. A code the IdP does not redeem is
    a warning there, with the IdP's error code and the settings to check: `clientId` and the client
    secret for `invalid_client`, the redirect URI registered at the IdP and `OMNISIGN_EXTERNAL_URL` for
    `redirect_uri_mismatch`, and that redirect URI and the clocks of both sides when every login ends
    with `invalid_grant`. When the IdP gave no error code, the warning names the HTTP status it answered
-   with, or the kind of failure, such as `UnresolvedAddressException` for a host name nobody knows, or
+   with, or the kind of failure, such as `UnknownHostException` for a host name nobody knows, or
    it speaks of an answer that holds no token when a web page came instead.
    A login that began without `returnTo` gets the status and the JSON as before,
    and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a

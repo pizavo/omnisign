@@ -6,9 +6,11 @@ import cz.pizavo.omnisign.domain.model.value.Sensitive
 
 /**
  * The HTTP proxy the server sends its online requests through, the `outboundProxy:` block of
- * `server.yml`: the requests to timestamp servers, OCSP responders and CRLs, the trusted lists, and
- * the issuers of certificates that a document does not carry. Every one of them goes through it,
- * `http` and `https` URLs alike, except those to the hosts [bypassHosts] names.
+ * `server.yml`: the requests to timestamp servers, OCSP responders and CRLs, the trusted lists, the
+ * issuers of certificates that a document does not carry, and the identity providers. Every one of
+ * them goes through it, `http` and `https` URLs alike, except those to the hosts [bypassHosts] names.
+ * Only a request to an identity provider at an `http` URL fails instead, since the proxy could read
+ * the secrets in it ([cz.pizavo.omnisign.data.repository.OutboundHttpClient]).
  *
  * Without this block, the server follows the Java system properties that name a proxy
  * (`http.proxyHost`, `https.proxyHost`, `http.nonProxyHosts`). It is not the `proxy:` block, which

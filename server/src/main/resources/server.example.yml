@@ -367,13 +367,14 @@ operations:
 
 # Outbound proxy. The HTTP proxy that the server's online requests go through: timestamp
 # servers, OCSP responders and CRLs, trusted lists and issuer downloads, http and https URLs
-# alike (https through a CONNECT tunnel). Without this block the server follows the Java system
-# properties http.proxyHost / https.proxyHost / http.nonProxyHosts. Not the `proxy:` block above,
-# which describes a reverse proxy in front of the server. The password of a proxy that asks for
-# a username is env-var ONLY — OMNISIGN_PROXY_PASSWORD (or OMNISIGN_PROXY_PASSWORD_FILE), required
-# when `username` is set; a `password:` key here fails startup. bypassHosts lists the hosts
-# reached directly: a host name or IP address (IPv6 without brackets), "*." and a domain, or "*"
-# for every host.
+# alike (https through a CONNECT tunnel), and the identity providers of the `auth:` block, https
+# URLs only: one at an http URL has to be reached directly, so name its host in bypassHosts.
+# Without this block the server follows the Java system properties http.proxyHost /
+# https.proxyHost / http.nonProxyHosts. Not the `proxy:` block above, which describes a reverse
+# proxy in front of the server. The password of a proxy that asks for a username is env-var
+# ONLY — OMNISIGN_PROXY_PASSWORD (or OMNISIGN_PROXY_PASSWORD_FILE), required when `username` is
+# set; a `password:` key here fails startup. bypassHosts lists the hosts reached directly: a host
+# name or IP address (IPv6 without brackets), "*." and a domain, or "*" for every host.
 # outboundProxy:
 #   host: proxy.example.org
 #   port: 3128

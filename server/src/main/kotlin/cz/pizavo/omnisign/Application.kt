@@ -392,7 +392,8 @@ private fun backgroundServicesEnabled(): Boolean =
  *   set process-wide env vars before each run.
  * @param httpClientEngine Test-only override for the server's outbound HTTP-client engine, letting a
  *   test substitute a `MockEngine` for the IdP so the OIDC callback's token-exchange → UserInfo hop
- *   runs end-to-end; `null` (production) uses CIO.
+ *   runs end-to-end; `null` (production) uses the
+ *   [OutboundHttpEngine][cz.pizavo.omnisign.auth.OutboundHttpEngine].
  */
 fun Application.module(
 	serverConfig: ServerConfig = ServerConfig(),

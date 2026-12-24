@@ -947,11 +947,12 @@ paths:
 
         A refused login that began with a `returnTo` in `auth.allowedRedirectUris` goes back there too,
         with the query parameter `error` in place of the code: `ACCESS_DENIED` when the user cancelled
-        the login or the identity provider refused it, `OAUTH_FAILED`, `ID_TOKEN_MISSING`,
-        `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`, `DOMAIN_NOT_ALLOWED`,
-        `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. An unexpected error of the server's own is
-        reported there as `OAUTH_FAILED` as well. Any other refused login gets the status below.
-        So does every callback whose `state` or cookie is refused, which is never sent back.
+        the login or the identity provider refused it, `OAUTH_FAILED`, `PROXY_FAILED`,
+        `ID_TOKEN_MISSING`, `ID_TOKEN_INVALID`, `ID_TOKEN_SUB_MISMATCH`, `USERINFO_FAILED`,
+        `DOMAIN_NOT_ALLOWED`, `EMAIL_NOT_VERIFIED` or `CLAIMS_NOT_SATISFIED`. An unexpected error of
+        the server's own is reported there as `OAUTH_FAILED` as well. Any other refused login gets the
+        status below. So does every callback whose `state` or cookie is refused, which is never sent
+        back.
       operationId: oidcCallback
       security: []
       parameters:
@@ -982,8 +983,9 @@ paths:
             another browser, or cookies are blocked); both are refused before any code exchange, with
             `OAUTH_FAILED`. Otherwise the login was cancelled (`ACCESS_DENIED`), the identity provider
             reported an error or did not redeem the code (`OAUTH_FAILED`; the message says so when it
-            refused the code), id_token verification / UserInfo resolution failed, or the user's ID
-            has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
+            refused the code), a request of the server to the identity provider did not get through its
+            outbound proxy (`PROXY_FAILED`), id_token verification / UserInfo resolution failed, or the
+            user's ID has more than 256 characters or the address more than 320 (`USERINFO_FAILED`).
           content:
             application/json:
               schema:

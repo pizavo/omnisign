@@ -3,14 +3,20 @@ package cz.pizavo.omnisign.auth
 import com.auth0.jwk.Jwk
 import com.auth0.jwk.JwkProvider
 import com.auth0.jwk.NetworkException
+import com.auth0.jwk.RateLimitReachedException
 import com.auth0.jwk.SigningKeyNotFoundException
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
+import com.sun.net.httpserver.HttpServer
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundHttpClient
+import cz.pizavo.omnisign.data.repository.ProxyLoginGuard
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -19,6 +25,7 @@ import io.mockk.mockk
 import kotlinx.serialization.json.JsonPrimitive
 import java.math.BigInteger
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.SocketTimeoutException
 import java.security.KeyPair
@@ -26,6 +33,7 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPrivateKey
 import java.security.interfaces.RSAPublicKey
 import java.util.Date
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 import kotlin.io.encoding.Base64
 
@@ -35,7 +43,7 @@ import kotlin.io.encoding.Base64
  * Uses an in-process RSA key pair for signing test tokens and a [JwkProvider] that
  * publishes its public key under the expected `kid`. The
  * [OidcDiscoveryService] is mocked too so no network I/O happens, except in the test of
- * [IdTokenVerifier.defaultJwkProvider], whose JWKS endpoint is a silent loopback socket.
+ * [IdTokenVerifier.defaultJwkProvider], whose JWKS endpoint is a loopback server.
  */
 class IdTokenVerifierTest : FunSpec({
 
@@ -523,12 +531,91 @@ class IdTokenVerifierTest : FunSpec({
             val silentPeer = holdSilently(server, holdMillis = 5_000)
             val jwkProvider = IdTokenVerifier.defaultJwkProvider(
                 jwksUri = "http://127.0.0.1:${server.localPort}/jwks",
+                client = OutboundHttpClient(proxy = null, ProxyLoginGuard(), proxySelector = { null }),
                 readTimeoutMillis = 200,
             )
 
             val failure = shouldThrow<NetworkException> { jwkProvider.get(testKid) }
             failure.cause.shouldBeInstanceOf<SocketTimeoutException>()
             silentPeer.interrupt()
+        }
+    }
+
+    /**
+     * Run [block] with the default provider of the keys a loopback server has at `/jwks`, which answers each path
+     * with the status and the body [answer] gives for it, and with [headers].
+     */
+    fun <T> withKeyServer(
+        answer: (path: String) -> Pair<Int, String>,
+        headers: Map<String, String> = emptyMap(),
+        block: (JwkProvider) -> T,
+    ): T {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.use {
+                val (status, body) = answer(it.requestURI.path)
+                headers.forEach { (name, value) -> it.responseHeaders.add(name, value) }
+                it.sendResponseHeaders(status, body.length.toLong())
+                it.responseBody.write(body.encodeToByteArray())
+            }
+        }
+        server.start()
+        try {
+            return block(
+                IdTokenVerifier.defaultJwkProvider(
+                    jwksUri = "http://127.0.0.1:${server.address.port}/jwks",
+                    client = OutboundHttpClient(proxy = null, ProxyLoginGuard(), proxySelector = { null }),
+                ),
+            )
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    /** Fetch the key [testKid] from a loopback server that answers each path as [answers] says, with its headers. */
+    fun fetchKey(answers: Map<String, Pair<Int, String>>, headers: Map<String, String> = emptyMap()): Jwk =
+        withKeyServer(answers::getValue, headers) { it.get(testKid) }
+
+    val keySet = """{"keys":[{"kid":"$testKid","kty":"oct"}]}"""
+
+    test("the default JWKS provider reads the keys, also from where the endpoint has moved to") {
+        fetchKey(mapOf("/jwks" to (200 to keySet))).id shouldBe testKid
+        fetchKey(
+            answers = mapOf("/jwks" to (302 to "moved"), "/keys" to (200 to keySet)),
+            headers = mapOf("Location" to "/keys"),
+        ).id shouldBe testKid
+    }
+
+    test("the default JWKS provider takes no keys from an answer with an error status") {
+        listOf(300, 404, 503).forEach { status ->
+            withClue(status) {
+                shouldThrow<NetworkException> { fetchKey(mapOf("/jwks" to (status to keySet))) }
+                    .cause.shouldNotBeNull().message shouldBe "The JWKS endpoint answered with HTTP $status"
+            }
+        }
+    }
+
+    test("the default JWKS provider says why its last fetch failed while the rate limit lets no other through") {
+        val fetches = AtomicInteger()
+        withKeyServer({ (500 + fetches.incrementAndGet()) to keySet }) { provider ->
+            repeat(10) { shouldThrow<NetworkException> { provider.get(testKid) } }
+            val sent = fetches.get()
+
+            shouldThrow<NetworkException> { provider.get(testKid) }
+                .cause.shouldNotBeNull().message shouldBe "The JWKS endpoint answered with HTTP ${500 + sent}"
+
+            fetches.get() shouldBe sent
+        }
+    }
+
+    test("the default JWKS provider blames no fetch that failed before one that worked for a key the set lacks") {
+        val status = AtomicInteger(503)
+        withKeyServer({ status.get() to keySet }) { provider ->
+            shouldThrow<NetworkException> { provider.get("another-key") }
+            status.set(200)
+            repeat(9) { shouldThrow<SigningKeyNotFoundException> { provider.get("another-key") } }
+
+            shouldThrow<RateLimitReachedException> { provider.get("another-key") }.cause.shouldBeNull()
         }
     }
 })

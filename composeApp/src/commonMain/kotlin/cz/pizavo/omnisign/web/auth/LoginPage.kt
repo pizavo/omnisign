@@ -37,6 +37,7 @@ import omnisign.composeapp.generated.resources.login_refused_id_token_invalid
 import omnisign.composeapp.generated.resources.login_refused_id_token_missing
 import omnisign.composeapp.generated.resources.login_refused_id_token_sub_mismatch
 import omnisign.composeapp.generated.resources.login_refused_oauth_failed
+import omnisign.composeapp.generated.resources.login_refused_proxy_failed
 import omnisign.composeapp.generated.resources.login_refused_userinfo_failed
 import omnisign.composeapp.generated.resources.login_site_data_blocked
 import org.jetbrains.compose.resources.StringResource
@@ -122,6 +123,7 @@ private fun loginFailure(refusal: LoginRefusal?): StringResource = when (refusal
     null -> Res.string.login_failed
     LoginRefusal.ACCESS_DENIED -> Res.string.login_refused_access_denied
     LoginRefusal.OAUTH_FAILED -> Res.string.login_refused_oauth_failed
+    LoginRefusal.PROXY_FAILED -> Res.string.login_refused_proxy_failed
     LoginRefusal.ID_TOKEN_MISSING -> Res.string.login_refused_id_token_missing
     LoginRefusal.ID_TOKEN_INVALID -> Res.string.login_refused_id_token_invalid
     LoginRefusal.ID_TOKEN_SUB_MISMATCH -> Res.string.login_refused_id_token_sub_mismatch

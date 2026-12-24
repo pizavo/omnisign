@@ -16,6 +16,7 @@ import cz.pizavo.omnisign.config.OperationsConfig
 import cz.pizavo.omnisign.config.ServerConfig
 import cz.pizavo.omnisign.config.ServerSecrets
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.domain.model.value.sensitive
 import cz.pizavo.omnisign.module
 import io.kotest.assertions.withClue
@@ -56,7 +57,7 @@ import org.koin.ktor.ext.getKoin
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.io.IOException
-import java.nio.channels.UnresolvedAddressException
+import java.net.UnknownHostException
 import java.sql.DriverManager
 import javax.net.ssl.SSLHandshakeException
 import kotlin.time.Duration.Companion.seconds
@@ -122,6 +123,7 @@ class RefusedLoginTest : FunSpec({
 	 * @property tokenStatus The status it sends [token] with.
 	 * @property tokenType The content type it sends [token] with.
 	 * @property tokenFailure What the request for the token fails with, or `null` when it is answered.
+	 * @property stoppedAtProxy Whether the code does not get past the server's outbound proxy.
 	 * @property userInfo Its answer about the user, or `null` when it fails.
 	 * @property userInfoStatus The status it sends [userInfo] with.
 	 * @property verified What the id_token says, or `null` for the server's own verifier, which refuses the one in
@@ -135,6 +137,7 @@ class RefusedLoginTest : FunSpec({
 		val tokenStatus: HttpStatusCode = HttpStatusCode.OK,
 		val tokenType: ContentType = ContentType.Application.Json,
 		val tokenFailure: Exception? = null,
+		val stoppedAtProxy: Boolean = false,
 		val userInfo: String? = octocat,
 		val userInfoStatus: HttpStatusCode = HttpStatusCode.OK,
 		val verified: VerifiedIdToken? = null,
@@ -142,6 +145,7 @@ class RefusedLoginTest : FunSpec({
 
 	val refusedLogins = listOf(
 		Refused(LoginRefusal.OAUTH_FAILED, HttpStatusCode.Unauthorized, provider(), token = null),
+		Refused(LoginRefusal.PROXY_FAILED, HttpStatusCode.Unauthorized, provider(), stoppedAtProxy = true),
 		Refused(
 			LoginRefusal.ID_TOKEN_MISSING,
 			HttpStatusCode.Unauthorized,
@@ -177,6 +181,7 @@ class RefusedLoginTest : FunSpec({
 	/** Answers as the identity provider of [login], whose discovery document is served at [discoveryUrl]. */
 	fun identityProvider(login: Refused, discoveryUrl: String) = MockEngine { request ->
 		val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+		if (login.stoppedAtProxy && request.url.toString() == "$idp/token") throw OutboundProxyException("It is down")
 		when (request.url.toString()) {
 			discoveryUrl -> respond(
 				"""
@@ -780,7 +785,7 @@ class RefusedLoginTest : FunSpec({
 			"MissingAccessToken" to failed("""{"note":"5550100"}"""),
 			"an answer that holds no token" to
 				failed("<html>Sign in to call 5550100</html>", tokenType = ContentType("text", "html-5550100")),
-			"UnresolvedAddressException" to failed(tokenFailure = UnresolvedAddressException()),
+			"UnknownHostException" to failed(tokenFailure = UnknownHostException("5550100.idp.example")),
 			"SSLHandshakeException" to failed(tokenFailure = SSLHandshakeException("no path to 5550100")),
 			"HttpRequestTimeoutException" to
 				failed(tokenFailure = HttpRequestTimeoutException("https://idp.example/5550100", 10_000)),

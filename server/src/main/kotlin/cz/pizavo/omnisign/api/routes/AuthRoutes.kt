@@ -12,6 +12,7 @@ import cz.pizavo.omnisign.config.AuthConfig
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SessionConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import cz.pizavo.omnisign.plugins.NoStore
 import cz.pizavo.omnisign.plugins.failedLoginReturn
 import cz.pizavo.omnisign.plugins.loginReturnFilter
@@ -230,6 +231,11 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                             try {
                                 idTokenVerifier.verify(provider, idTokenString)
                             } catch (e: IdTokenVerificationException) {
+                                val proxyFailure = e.outboundProxyFailure()
+                                if (proxyFailure != null) {
+                                    call.refuseLoginAtProxy(loginRequest, config, provider.name, proxyFailure)
+                                    return@get
+                                }
                                 logger.warn(e) { "id_token verification failed for provider '${provider.name}'" }
                                 call.refuseLogin(
                                     loginRequest,
@@ -244,13 +250,18 @@ fun Route.authRoutes(config: AuthConfig?, secureCookies: Boolean = false) {
                             null
                         }
 
-                        val result = resolvePrincipalFromOidc(
-                            provider = provider,
-                            oauthToken = oauthPrincipal,
-                            verifiedIdToken = verifiedIdToken,
-                            discoveryService = discoveryService,
-                            userInfoService = userInfoService,
-                        )
+                        val result = try {
+                            resolvePrincipalFromOidc(
+                                provider = provider,
+                                oauthToken = oauthPrincipal,
+                                verifiedIdToken = verifiedIdToken,
+                                discoveryService = discoveryService,
+                                userInfoService = userInfoService,
+                            )
+                        } catch (e: OutboundProxyException) {
+                            call.refuseLoginAtProxy(loginRequest, config, provider.name, e.message.orEmpty())
+                            return@get
+                        }
 
                         if (result == null) {
                             call.refuseLogin(
@@ -556,6 +567,32 @@ private suspend fun RoutingCall.refuseLogin(
 }
 
 /**
+ * Refuse a login at the callback because the server's request for the provider's keys or for its user did not get
+ * through the outbound proxy, and log what failed there (see [outboundProxyFailureWarning]). The provider had no part
+ * in it, so the refusal is not one of those that blame it.
+ *
+ * @param loginRequest What the app asked for when it started the login, or `null` for a login without a hand-off.
+ * @param config Names the pages a login may return to.
+ * @param providerName The provider's configured name, for the log.
+ * @param failure What went wrong at which proxy.
+ */
+private suspend fun RoutingCall.refuseLoginAtProxy(
+    loginRequest: LoginRequest?,
+    config: AuthConfig,
+    providerName: String,
+    failure: String,
+) {
+    logger.warn { outboundProxyFailureWarning(providerName, failure) }
+    refuseLogin(
+        loginRequest,
+        config,
+        HttpStatusCode.Unauthorized,
+        LoginRefusal.PROXY_FAILED,
+        OUTBOUND_PROXY_FAILURE_MESSAGE,
+    )
+}
+
+/**
  * Fetch OIDC user claims and map them to an [OidcAuthResult].
  *
  * Uses the [OidcDiscoveryService] to find the UserInfo endpoint, then calls
@@ -582,6 +619,8 @@ private suspend fun RoutingCall.refuseLogin(
  *
  * @param verifiedIdToken The login's verified id_token, or `null` when it was not verified.
  * @return The resolved [OidcAuthResult], or `null` on failure.
+ * @throws OutboundProxyException when a request did not get through the server's outbound proxy, which is no failure
+ *   of the IdP.
  */
 private suspend fun resolvePrincipalFromOidc(
     provider: OidcProviderConfig,
@@ -626,6 +665,8 @@ private suspend fun resolvePrincipalFromOidc(
             }
         }
     } catch (ex: CancellationException) {
+        throw ex
+    } catch (ex: OutboundProxyException) {
         throw ex
     } catch (ex: Exception) {
         logger.error(ex) { "Failed to resolve user info for provider '${provider.name}'" }

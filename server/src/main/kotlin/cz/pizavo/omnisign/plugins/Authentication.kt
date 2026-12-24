@@ -6,6 +6,7 @@ import cz.pizavo.omnisign.auth.JwtSessionService
 import cz.pizavo.omnisign.auth.LOGIN_FLOW_TTL
 import cz.pizavo.omnisign.auth.LoginRequest
 import cz.pizavo.omnisign.auth.LoginRequestStore
+import cz.pizavo.omnisign.auth.OUTBOUND_PROXY_FAILURE_MESSAGE
 import cz.pizavo.omnisign.auth.OidcDiscoveryService
 import cz.pizavo.omnisign.auth.PkceChallenge
 import cz.pizavo.omnisign.auth.PkceService
@@ -14,6 +15,8 @@ import cz.pizavo.omnisign.auth.clearLoginFlowCookie
 import cz.pizavo.omnisign.auth.failedCodeExchangeWarning
 import cz.pizavo.omnisign.auth.hasAcceptedLoginState
 import cz.pizavo.omnisign.auth.hasLoginFlowCookie
+import cz.pizavo.omnisign.auth.outboundProxyFailure
+import cz.pizavo.omnisign.auth.outboundProxyFailureWarning
 import cz.pizavo.omnisign.auth.requireAssumableEmailVerification
 import cz.pizavo.omnisign.auth.returnRefusedLogin
 import cz.pizavo.omnisign.auth.setLoginFlowCookie
@@ -272,13 +275,15 @@ private suspend fun PkceService.takeVerifier(state: String, providerName: String
 
 /**
  * Answer a login that failed before the callback's handler ran: send its browser back to the app that started it,
- * saying whether the login was cancelled or failed (see [returnRefusedLogin]), or answer `401` with the reason when
+ * saying whether the login was cancelled, failed, or failed at the server's outbound proxy, where the provider had no
+ * part in it (see [returnRefusedLogin]), or answer `401` with the reason when
  * the login was started without a hand-off, names a page `auth.allowedRedirectUris` lacks, or has not been accepted
  * by [acceptsLoginState].
  *
  * What the callback's query says beside the error's code is passed on neither to the app, nor in the answer, nor to
  * the message logged here, since anyone can write such a query. A code the provider did not redeem is logged as a
- * warning that names the settings to check (see [failedCodeExchangeWarning]). The answer names no setting, since a
+ * warning that names the settings to check (see [failedCodeExchangeWarning]), and one that never got through the proxy
+ * as one that names the proxy (see [outboundProxyFailureWarning]). The answer names no setting and no proxy, since a
  * caller has no business with them, and says to ask the operator when a new sign-in fails too.
  *
  * @param failure What failed.
@@ -293,9 +298,18 @@ private suspend fun ApplicationCall.answerFailedLogin(
     allowedRedirectUris: List<String>,
 ) {
     val cancelled = failure is OAuth2RedirectError && failure.error in CANCELLED_LOGIN_ERRORS
-    val refusal = if (cancelled && hasAcceptedLoginState()) LoginRefusal.ACCESS_DENIED else LoginRefusal.OAUTH_FAILED
     val codeSent = CODE_SENT in attributes
-    if (codeSent) logger.warn { failedCodeExchangeWarning(providerName, failure) }
+    val proxyFailure = if (codeSent) failure.outboundProxyFailure() else null
+    val refusal = when {
+        proxyFailure != null -> LoginRefusal.PROXY_FAILED
+        cancelled && hasAcceptedLoginState() -> LoginRefusal.ACCESS_DENIED
+        else -> LoginRefusal.OAUTH_FAILED
+    }
+    if (proxyFailure != null) {
+        logger.warn { outboundProxyFailureWarning(providerName, proxyFailure) }
+    } else if (codeSent) {
+        logger.warn { failedCodeExchangeWarning(providerName, failure) }
+    }
     if (returnRefusedLogin(takeLoginRequest(loginRequestStore), refusal, allowedRedirectUris)) {
         if (!codeSent) {
             logger.info {
@@ -307,6 +321,8 @@ private suspend fun ApplicationCall.answerFailedLogin(
     val message = when {
         !hasAcceptedLoginState() ->
             "This sign-in is over, or it was started in another browser or with cookies blocked. Start a new one."
+
+        refusal == LoginRefusal.PROXY_FAILED -> OUTBOUND_PROXY_FAILURE_MESSAGE
 
         refusal == LoginRefusal.ACCESS_DENIED ->
             "The sign-in was cancelled, or provider '$providerName' refused it."

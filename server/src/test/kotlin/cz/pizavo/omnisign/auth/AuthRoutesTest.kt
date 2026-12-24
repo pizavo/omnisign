@@ -121,7 +121,7 @@ private fun authTestConfig(auth: AuthConfig?): ServerConfig =
 /**
  * A [MockEngine] standing in for the GitHub IdP: it answers the OAuth2 token exchange with a canned
  * bearer token (form-encoded, as GitHub does), the user API with [userInfoJson], and the account's
- * email list with [emailsJson]. Substituted for the CIO engine of the server's outbound
+ * email list with [emailsJson]. Substituted for the engine of the server's outbound
  * [io.ktor.client.HttpClient] via the [module] `httpClientEngine` seam, so the callback's
  * token-exchange -> UserInfo hop runs end-to-end with no live IdP. GitHub is deliberate: its
  * hard-coded endpoints skip OIDC discovery and its non-OIDC nature skips id_token verification, so

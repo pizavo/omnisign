@@ -13,6 +13,7 @@ import cz.pizavo.omnisign.auth.LOGIN_FLOW_TTL
 import cz.pizavo.omnisign.auth.LoginRequestStore
 import cz.pizavo.omnisign.auth.OidcDiscoveryService
 import cz.pizavo.omnisign.auth.OidcUserInfoService
+import cz.pizavo.omnisign.auth.OutboundHttpEngine
 import cz.pizavo.omnisign.auth.PkceService
 import cz.pizavo.omnisign.auth.PkceVerifierStore
 import cz.pizavo.omnisign.auth.RefreshTokenStore
@@ -31,6 +32,7 @@ import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.withOutboundProxy
 import cz.pizavo.omnisign.config.withoutServerInternals
 import cz.pizavo.omnisign.data.repository.AiaFetchPolicy
+import cz.pizavo.omnisign.data.repository.OutboundHttpClient
 import cz.pizavo.omnisign.data.repository.RevocationDownloadLimits
 import cz.pizavo.omnisign.data.trust.FileTrustStore
 import cz.pizavo.omnisign.domain.model.config.AppConfig
@@ -43,7 +45,6 @@ import cz.pizavo.omnisign.domain.usecase.ExportImportConfigUseCase
 import cz.pizavo.omnisign.platform.PasswordCallback
 import io.ktor.client.*
 import io.ktor.client.engine.HttpClientEngine
-import io.ktor.client.engine.cio.*
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.contentnegotiation.*
 import io.ktor.serialization.kotlinx.json.*
@@ -90,10 +91,14 @@ import java.nio.file.Path
  * - [DocumentOperationLimiter], which runs the document operations of the validation, signing and
  *   timestamp routes off the engine's call threads, at most one per processor at a time, and shares
  *   the turns out among the clients.
- * - [HttpClient] (CIO engine) with JSON content-negotiation and per-stage timeouts
- *   ([HttpTimeout]) for OIDC discovery and user-info requests. The timeouts close the
+ * - [OutboundHttpClient], which sends the requests to the identity providers through the
+ *   `outboundProxy` of `server.yml` by the rules of the other online requests, and shares their
+ *   [cz.pizavo.omnisign.data.repository.ProxyLoginGuard].
+ * - [HttpClient] ([OutboundHttpEngine], which sends with that client) with JSON
+ *   content-negotiation and per-stage timeouts ([HttpTimeout]) for OIDC discovery, token
+ *   exchange and user-info requests. The timeouts close the
  *   availability hit where a slow or hung IdP would otherwise pin a request thread
- *   indefinitely and drain the CIO connection pool.
+ *   indefinitely and hold up the logins behind it.
  * - [JwtSessionService] for issuing and verifying session tokens. The signing secret is
  *   resolved from the `OMNISIGN_JWT_SECRET` environment variable at startup (see
  *   [ServerSecrets]). When `auth.enabled` is `true` the env var is required and the
@@ -147,14 +152,15 @@ import java.nio.file.Path
  *   lazy so a deployment with no browser front-end never creates either table.
  * - [OidcDiscoveryService] and [OidcUserInfoService] for the OIDC authorization-code flow.
  * - [IdTokenVerifier] for cryptographic verification of the OIDC `id_token` returned by
- *   the IdP alongside the access token on the authorization-code callback.
+ *   the IdP alongside the access token on the authorization-code callback. It fetches the IdP's
+ *   keys with the [OutboundHttpClient].
  *
  * @param serverConfig Preloaded server configuration.
  * @param secrets Secret values resolved from environment variables.
  * @param signingConfig Provider signing/validation policy resolved from signing.yml at
  *   startup, exposed through the read-only [ConfigRepository] binding.
  * @param httpClientEngine Test-only override for the outbound [HttpClient]'s engine — a `MockEngine`
- *   standing in for the IdP. Production passes `null`, which uses the CIO engine.
+ *   standing in for the IdP. Production passes `null`, which uses the [OutboundHttpEngine].
  */
 fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConfig: AppConfig, httpClientEngine: HttpClientEngine? = null) = module {
 	single<ServerConfig> { serverConfig }
@@ -183,9 +189,12 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 		single<CredentialStore> { EmptyCredentialStore() }
 	}
 
+	single {
+		OutboundHttpClient(serverConfig.outboundProxy?.toHttpProxyConfig(secrets.outboundProxyPassword), get())
+	}
+
 	single<HttpClient> {
-		val engine = httpClientEngine ?: CIO.create()
-		HttpClient(engine) {
+		HttpClient(httpClientEngine ?: OutboundHttpEngine(get())) {
 			install(ContentNegotiation) {
 				json(Json { ignoreUnknownKeys = true })
 			}
@@ -199,7 +208,10 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 
 	single<OidcDiscoveryService> { OidcDiscoveryService(get()) }
 	single<OidcUserInfoService> { OidcUserInfoService(get()) }
-	single<IdTokenVerifier> { IdTokenVerifier(get()) }
+	single<IdTokenVerifier> {
+		val client = get<OutboundHttpClient>()
+		IdTokenVerifier(get(), jwkProviderFactory = { jwksUri -> IdTokenVerifier.defaultJwkProvider(jwksUri, client) })
+	}
 
 	single<JwtSessionService> {
 		val config = serverConfig.auth?.session ?: SessionConfig()
@@ -305,7 +317,7 @@ private const val MIN_NONCE_KEY_BYTES = 64
  * Czech academic federation chain via eduID.cz) but tight enough that a
  * pathologically slow or hung IdP cannot pin a request thread indefinitely. Without
  * this cap, a hostile or partitioned IdP would let the request queue grow
- * unboundedly and drain the CIO connection pool, blocking all login attempts.
+ * unboundedly and use up the engine's threads, blocking all login attempts.
  */
 private const val IDP_REQUEST_TIMEOUT_MS = 10_000L
 

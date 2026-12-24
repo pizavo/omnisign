@@ -17,6 +17,7 @@ class LoginRefusalTest : FunSpec({
 		LoginRefusal.entries.map { it.name } shouldContainExactly listOf(
 			"ACCESS_DENIED",
 			"OAUTH_FAILED",
+			"PROXY_FAILED",
 			"ID_TOKEN_MISSING",
 			"ID_TOKEN_INVALID",
 			"ID_TOKEN_SUB_MISMATCH",

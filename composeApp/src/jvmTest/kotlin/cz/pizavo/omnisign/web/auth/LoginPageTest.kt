@@ -33,6 +33,7 @@ import omnisign.composeapp.generated.resources.login_refused_id_token_invalid
 import omnisign.composeapp.generated.resources.login_refused_id_token_missing
 import omnisign.composeapp.generated.resources.login_refused_id_token_sub_mismatch
 import omnisign.composeapp.generated.resources.login_refused_oauth_failed
+import omnisign.composeapp.generated.resources.login_refused_proxy_failed
 import omnisign.composeapp.generated.resources.login_refused_userinfo_failed
 import omnisign.composeapp.generated.resources.login_site_data_blocked
 import org.jetbrains.compose.resources.getString
@@ -149,6 +150,7 @@ class LoginPageTest : FunSpec({
 		val texts = mapOf(
 			LoginRefusal.ACCESS_DENIED to getString(Res.string.login_refused_access_denied),
 			LoginRefusal.OAUTH_FAILED to getString(Res.string.login_refused_oauth_failed),
+			LoginRefusal.PROXY_FAILED to getString(Res.string.login_refused_proxy_failed),
 			LoginRefusal.ID_TOKEN_MISSING to getString(Res.string.login_refused_id_token_missing),
 			LoginRefusal.ID_TOKEN_INVALID to getString(Res.string.login_refused_id_token_invalid),
 			LoginRefusal.ID_TOKEN_SUB_MISMATCH to getString(Res.string.login_refused_id_token_sub_mismatch),

@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
@@ -407,6 +408,12 @@ class OidcUserInfoServiceTest : FunSpec({
         warning.level shouldBe Level.WARN
         warning.formattedMessage shouldContain "(HTTP 404)"
         warning.formattedMessage shouldContain "Request the user:email scope."
+    }
+
+    test("fetchGitHubEmails does not take a proxy that lets it down for an account without a list") {
+        val service = OidcUserInfoService(HttpClient(MockEngine { throw OutboundProxyException("The proxy is down") }))
+
+        shouldThrow<OutboundProxyException> { service.fetchGitHubEmails("gh-token") }
     }
 
     test("fetchGitHubEmails reports no list when the answer is no list") {

@@ -2,6 +2,7 @@ package cz.pizavo.omnisign.auth
 
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundProxyException
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.ktor.client.*
 import io.ktor.client.call.*
@@ -129,6 +130,8 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
      * @return The account's addresses in the order GitHub lists them, or `null` when the list
      *   cannot be read — no scope, an error status, a network failure, or an unexpected body,
      *   each logged.
+     * @throws OutboundProxyException when the request did not get through the server's outbound
+     *   proxy. Judging the public profile address instead would blame the account for it.
      */
     suspend fun fetchGitHubEmails(accessToken: String): List<GitHubEmail>? {
         val entries = try {
@@ -146,6 +149,8 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
             }
             response.body<JsonArray>()
         } catch (e: CancellationException) {
+            throw e
+        } catch (e: OutboundProxyException) {
             throw e
         } catch (e: Exception) {
             logger.warn(e) { "Could not read the GitHub account's email list" }

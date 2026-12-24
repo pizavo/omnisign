@@ -296,9 +296,10 @@ before you start the server instead: it creates a new one, and everyone signs in
 ## Outbound proxy {/* #outbound-proxy */}
 
 The server goes online to reach the timestamp server, the OCSP responders and CRLs, the EU List of
-Trusted Lists and the other trusted lists, and the issuers of certificates that a document does not
-carry. On a network that lets these requests out only through an HTTP proxy, name the proxy in the
-[`outboundProxy`](configuration#outboundproxy) block of `server.yml`:
+Trusted Lists and the other trusted lists, the issuers of certificates that a document does not
+carry, and the identity providers its users sign in with. On a network that lets these requests out
+only through an HTTP proxy, name the proxy in the [`outboundProxy`](configuration#outboundproxy)
+block of `server.yml`:
 
 ```yaml
 outboundProxy:
@@ -308,7 +309,7 @@ outboundProxy:
   bypassHosts: ["*.intra.example.org"]
 ```
 
-Every online request then goes through it, `http://` and `https://` URLs alike: an `https://`
+Each of these requests then goes through it, `http://` and `https://` URLs alike: an `https://`
 request asks the proxy for a tunnel to the server (an HTTP `CONNECT`) and encrypts what it sends
 through it, so the proxy relays the request without reading it. A proxy that answers with a
 redirect, a page or an error instead of opening the tunnel fails the request, and the error in the
@@ -321,6 +322,22 @@ password of a proxy that asks for a username comes from `OMNISIGN_PROXY_PASSWORD
 [Secrets](configuration#secrets)), never from `server.yml`.
 The connection to the proxy itself is plain HTTP, so the password crosses the network between the
 server and the proxy as the proxy's authentication scheme sends it, in clear text for `Basic`.
+
+When users sign in, all requests to the identity provider take this way: those for its discovery
+document and its keys, the one that redeems the code of a login, and those for the user's details.
+They carry secrets or decide who is signed in, so one for an `http://` URL is never sent through a
+proxy, which could read it and write its answer: use the provider's `https://` address, or name the
+host of a provider on your own network in `bypassHosts`. A sign-in that fails at the proxy is refused
+with `PROXY_FAILED`, and the log names the proxy (see
+[Authentication](authentication#login-flow-and-tokens)). The server reads the discovery document of
+every provider that has one at startup, and does not start when the proxy keeps it from doing so.
+
+One download is the Java runtime's own and does not follow `outboundProxy`: the issuer that a server
+leaves out of its TLS certificate chain, fetched from DigiCert's repository over `http` (see
+[Security → Issuer downloads](security#aia)). The Irish trusted list needs it. To have it go through
+the proxy too, name the proxy in `http.proxyHost` and `http.proxyPort` as well, as described below;
+beside an `outboundProxy` block, the server's own `http://` and `https://` requests ignore these
+properties.
 
 Without an `outboundProxy` block, the server follows the proxy that Java system properties name: in
 `JAVA_OPTS` for the launcher of `installDist`, in the same assignment as `-Duser.home`, and in
@@ -342,11 +359,12 @@ docker run … \
 
 `http.proxyHost` and `http.proxyPort` name the proxy of `http://` URLs, as most OCSP responders,
 CRLs and issuers have, and `https.proxyHost` and `https.proxyPort` that of `https://` URLs, as most
-timestamp servers and trusted lists have. `http.nonProxyHosts` lists the hosts reached directly, for
-both, separated by `|`, where `*` may start or end a name; without it, `localhost` and the loopback
-addresses are. The server does not read the `http_proxy` and `https_proxy` environment variables.
-A proxy named this way gets no username or password, so one that asks for them refuses the requests
-unless it takes a Kerberos login (`Negotiate`); name such a proxy in `outboundProxy`.
+timestamp servers and trusted lists and all public identity providers have. `http.nonProxyHosts`
+lists the hosts reached directly, for both, separated by `|`, where `*` may start or end a name;
+without it, `localhost` and the loopback addresses are. The server does not read the `http_proxy`
+and `https_proxy` environment variables. A proxy named this way gets no username or password, so one
+that asks for them refuses the requests unless it takes a Kerberos login (`Negotiate`); name such a
+proxy in `outboundProxy`.
 
 A proxy that signs the server in with Kerberos (`Negotiate`) gets the tickets of the account the
 server runs under, from the ticket cache file `KRB5CCNAME` names or `/tmp/krb5cc_` followed by the

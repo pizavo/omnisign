@@ -4,6 +4,9 @@ import com.auth0.jwk.Jwk
 import com.auth0.jwk.JwkException
 import com.auth0.jwk.JwkProvider
 import com.auth0.jwk.JwkProviderBuilder
+import com.auth0.jwk.JwksHttpResponse
+import com.auth0.jwk.NetworkException
+import com.auth0.jwk.RateLimitReachedException
 import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import com.auth0.jwt.exceptions.JWTVerificationException
@@ -11,18 +14,22 @@ import com.auth0.jwt.interfaces.Claim
 import com.auth0.jwt.interfaces.DecodedJWT
 import cz.pizavo.omnisign.config.OidcProviderConfig
 import cz.pizavo.omnisign.config.SsoProviderPreset
+import cz.pizavo.omnisign.data.repository.OutboundHttpClient
+import cz.pizavo.omnisign.data.repository.OutboundHttpRequest
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import java.io.IOException
 import java.net.URI
 import java.security.PublicKey
 import java.security.interfaces.ECPublicKey
 import java.security.interfaces.RSAPublicKey
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.io.encoding.Base64
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
@@ -70,20 +77,21 @@ private val logger = KotlinLogging.logger {}
  * [VerifiedIdToken.emailVerified] and [withIdToken]).
  *
  * JWKS fetches are cached and rate-limited per JWKS URL via [JwkProviderBuilder]:
- * up to 10 keys held in memory for 1 hour, fetched at most 10 times per minute, each
- * fetch bounded by a 5-second connect and a 10-second read timeout. Keys roll naturally
+ * up to 10 keys held in memory for 1 hour, and up to 10 fetches at once with one more a
+ * minute after that, each bounded by a 5-second connect and a 10-second read timeout. The fetch goes
+ * through the server's outbound proxy as its other online requests do, so the keys come
+ * from the IdP and never from the proxy ([OutboundHttpClient]). Keys roll naturally
  * as IdPs rotate signing keys without operator intervention, and a discovery document
  * that moves its `jwks_uri` is followed once [OidcDiscoveryService] refreshes it.
  *
  * @param discoveryService Used to resolve [OidcDiscoveryDocument.jwksUri] and
  *   [OidcDiscoveryDocument.issuer] for each provider on first verification.
- * @param jwkProviderFactory Builds the [JwkProvider] used to fetch the JWKS. Defaults
- *   to a cached, rate-limited provider keyed on the JWKS URL. Override in tests to
- *   inject a stub provider.
+ * @param jwkProviderFactory Builds the [JwkProvider] used to fetch the JWKS at a URL: the
+ *   cached, rate-limited one of [defaultJwkProvider], or a stub in tests.
  */
 class IdTokenVerifier(
     private val discoveryService: OidcDiscoveryService,
-    private val jwkProviderFactory: (jwksUri: String) -> JwkProvider = ::defaultJwkProvider,
+    private val jwkProviderFactory: (jwksUri: String) -> JwkProvider,
 ) {
 
     /**
@@ -348,10 +356,10 @@ class IdTokenVerifier(
         /** Default cache TTL for [JwkProviderBuilder]. */
         private const val JWKS_CACHE_TTL_HOURS = 1L
 
-        /** Default rate-limit bucket size for [JwkProviderBuilder]. */
+        /** Default rate-limit bucket size for [JwkProviderBuilder]: how many fetches may follow one another. */
         private const val JWKS_RATE_LIMIT_BUCKET = 10L
 
-        /** Default rate-limit refill period for [JwkProviderBuilder]. */
+        /** Default rate-limit refill for [JwkProviderBuilder]: how many more fetches each minute allows. */
         private const val JWKS_RATE_LIMIT_PER_MINUTE = 1L
 
         /**
@@ -372,32 +380,70 @@ class IdTokenVerifier(
          * Construct the default cached + rate-limited [JwkProvider] for a given JWKS URL.
          *
          * Up to [JWKS_CACHE_SIZE] keys are held in memory for [JWKS_CACHE_TTL_HOURS]
-         * hour(s); fetches that miss the cache are throttled to at most
-         * [JWKS_RATE_LIMIT_BUCKET] per [JWKS_RATE_LIMIT_PER_MINUTE] minute(s) so a
-         * malformed token referencing an unknown `kid` cannot trigger a DoS against
-         * the IdP's JWKS endpoint.
+         * hour(s). Of the fetches that miss the cache, [JWKS_RATE_LIMIT_BUCKET] may follow
+         * one another at once and [JWKS_RATE_LIMIT_PER_MINUTE] more each minute after that,
+         * so a malformed token referencing an unknown `kid` cannot trigger a DoS against the
+         * IdP's JWKS endpoint. While that limit lets no fetch through, a key fails with what
+         * the last fetch failed with, if it did, since that is why the key is not known: a
+         * login still counts as stopped at the outbound proxy when the proxy was the cause.
          *
          * A fetch that cannot connect within [connectTimeoutMillis], or whose response
          * stalls for [readTimeoutMillis], fails with a [JwkException], which
          * [IdTokenVerifier.verify] reports as [IdTokenVerificationException.KeyNotFound].
-         * Without these bounds `URLConnection` waits indefinitely, so an IdP that accepts
-         * the connection but never answers would hold the login request, and the thread
-         * verifying it, forever.
+         * Without these bounds an IdP that accepts the connection but never answers would
+         * hold the login request, and the thread verifying it, forever.
          *
          * @param jwksUri The discovery document's `jwks_uri`.
+         * @param client Sends the fetch, through the server's outbound proxy where it has one.
          * @param connectTimeoutMillis Connect timeout of a JWKS fetch, in milliseconds.
          * @param readTimeoutMillis Read timeout of a JWKS fetch, in milliseconds.
          */
         fun defaultJwkProvider(
             jwksUri: String,
+            client: OutboundHttpClient,
             connectTimeoutMillis: Int = JWKS_CONNECT_TIMEOUT_MS,
             readTimeoutMillis: Int = JWKS_READ_TIMEOUT_MS,
-        ): JwkProvider =
-            JwkProviderBuilder(URI(jwksUri).toURL())
+        ): JwkProvider {
+            val lastFailure = AtomicReference<IOException>()
+            val provider = JwkProviderBuilder(URI(jwksUri).toURL())
                 .cached(JWKS_CACHE_SIZE, JWKS_CACHE_TTL_HOURS, TimeUnit.HOURS)
                 .rateLimited(JWKS_RATE_LIMIT_BUCKET, JWKS_RATE_LIMIT_PER_MINUTE, TimeUnit.MINUTES)
-                .timeouts(connectTimeoutMillis, readTimeoutMillis)
+                .httpClient { url ->
+                    val request = OutboundHttpRequest(
+                        method = "GET",
+                        url = url.toString(),
+                        headers = listOf("Accept" to "application/json"),
+                        connectTimeoutMillis = connectTimeoutMillis,
+                        responseTimeoutMillis = readTimeoutMillis,
+                        followsRedirects = true,
+                    )
+                    try {
+                        fetchKeySet(client, request).also { lastFailure.set(null) }
+                    } catch (e: IOException) {
+                        lastFailure.set(e)
+                        throw e
+                    }
+                }
                 .build()
+            return JwkProvider { kid ->
+                try {
+                    provider.get(kid)
+                } catch (e: RateLimitReachedException) {
+                    throw lastFailure.get()?.let { NetworkException("${e.message} The last fetch failed", it) } ?: e
+                }
+            }
+        }
+
+        /**
+         * Fetch a JWKS with [request], sent by [client].
+         *
+         * @throws IOException when no answer comes, or one whose status is no success.
+         */
+        private fun fetchKeySet(client: OutboundHttpClient, request: OutboundHttpRequest): JwksHttpResponse {
+            val answer = client.newCall(request).execute()
+            if (answer.status !in 200..299) throw IOException("The JWKS endpoint answered with HTTP ${answer.status}")
+            return JwksHttpResponse(answer.body.decodeToString())
+        }
     }
 }
 

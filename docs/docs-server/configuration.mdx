@@ -333,10 +333,12 @@ aia:
 ### `outboundProxy`
 
 The HTTP proxy the server's online requests go through: those to the timestamp servers, the OCSP
-responders and CRLs, the trusted lists, and the issuers of certificates. Every one of them goes
-through it, `http://` and `https://` URLs alike, except those to the hosts `bypassHosts` names. Not to
-be confused with [`proxy`](#proxy), the reverse proxy in front of the server. Without this block, the
-server follows the proxy that Java system properties name (see
+responders and CRLs, the trusted lists, the issuers of certificates, and the
+[identity providers](#auth). Every one of them goes through it, `http://` and `https://` URLs alike,
+except those to the hosts `bypassHosts` names; only a request to an identity provider at an `http://`
+URL is refused instead, because the proxy could read the secrets in it. Not to be confused with
+[`proxy`](#proxy), the reverse proxy in front of the server. Without this block, the server follows
+the proxy that Java system properties name (see
 [Deployment → Outbound proxy](deployment#outbound-proxy)).
 
 ```yaml

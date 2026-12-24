@@ -24,7 +24,7 @@ private const val ERROR_CODE_LABEL = "(error code = "
 private val LOGGABLE_ERROR_CODE = Regex("[A-Za-z0-9_.-]{1,64}")
 
 /** What stands before the text of the exception in all that Ktor hands over of an exchange that gave no error code. */
-private const val EXCEPTION_LABEL = "Failed to request OAuth2 access token due to "
+internal const val EXCEPTION_LABEL = "Failed to request OAuth2 access token due to "
 
 /** The text of the exception with which Ktor reports an answer with an error status, up to that status. */
 private val ERROR_STATUS = Regex("^${EXCEPTION_LABEL}\\S+: Access token query failed with http status (\\d{3})\\b")
@@ -91,7 +91,7 @@ private fun errorCodeOf(failure: AuthenticationFailedCause.Error): String? = whe
 /**
  * What went wrong with an exchange for which the token endpoint gave no error code: `HTTP 503` for an answer with an
  * error status, `an answer that holds no token` for a page of some other kind, such as the sign-in form of a proxy,
- * and otherwise the simple name of the exception's class, such as `UnresolvedAddressException`,
+ * and otherwise the simple name of the exception's class, such as `UnknownHostException`,
  * `SSLHandshakeException` or `MissingAccessToken`. `null` when Ktor's text has none of these where it is expected.
  *
  * All are read from the start of the text, which Ktor and the JVM write. Whatever follows may hold the provider's

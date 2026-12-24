@@ -10,6 +10,7 @@
 	<string name="login_site_data_blocked">Váš prohlížeč blokuje data webu, bez kterých se nelze přihlásit. Povolte v jeho nastavení pro tento web soubory cookie a data webů, potom načtěte tuto stránku znovu a přihlaste se.</string>
 	<string name="login_refused_access_denied">Přihlášení bylo zrušeno nebo je poskytovatel identity odmítl. Můžete to zkusit znovu.</string>
 	<string name="login_refused_oauth_failed">Přihlášení u poskytovatele identity se nezdařilo. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
+	<string name="login_refused_proxy_failed">Server se nemohl spojit s poskytovatelem identity, protože proxy server jeho sítě požadavek nepropustil. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
 	<string name="login_refused_id_token_missing">Poskytovatel identity neposlal doklad o vaší totožnosti, který tento server vyžaduje. Obraťte se na provozovatele.</string>
 	<string name="login_refused_id_token_invalid">Serveru se nepodařilo ověřit doklad poskytovatele identity o vaší totožnosti. Zkuste to znovu, a pokud potíže přetrvávají, obraťte se na provozovatele.</string>
 	<string name="login_refused_id_token_sub_mismatch">Poskytovatel identity sdělil serveru o vaší totožnosti dva různé údaje, proto vás server nepřihlásil. Obraťte se na provozovatele.</string>
