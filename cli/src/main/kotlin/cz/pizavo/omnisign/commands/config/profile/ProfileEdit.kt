@@ -15,6 +15,7 @@ import cz.pizavo.omnisign.cli.PROFILE_TIMESTAMP_USERNAME_NOTE
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.refuseClearFlagClashes
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
@@ -27,6 +28,7 @@ import cz.pizavo.omnisign.cli.warnIfTimestampPasswordLeftBehind
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ProfileConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
+import cz.pizavo.omnisign.domain.model.config.disabledOverrideError
 import cz.pizavo.omnisign.domain.model.config.enums.*
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
@@ -45,15 +47,18 @@ import kotlin.time.Clock
  *
  * Only the options that are explicitly supplied are updated; all others retain their
  * current values.  Use the corresponding [--clear-*] flags to explicitly unset
- * an optional field.
+ * an optional field. A clear flag given with an option that sets what it removes stops the command with
+ * nothing saved or stored ([refuseClearWithSetting]), except `--clear-algo-expiry-overrides` with
+ * `--algo-expiry-override`, which replaces the stored overrides.
  *
  * The TSA password is stored in the OS-native credential store (keychain) and
- * never written to the plain-text config file.
+ * never written to the plain-text config file. It is stored last, after every check of the edit, so that an
+ * edit that is refused stores none.
  *
  * The file of the custom validation policy is stored absolute ([toStoredPath]), and giving it selects
  * that policy. The custom policy without a file, given here, kept in the profile or set in the global
- * configuration, the file with another policy, and the file with `--clear-validation-policy` stop the
- * command before anything is saved or stored ([requireUsableValidationPolicy]).
+ * configuration, and the file with another policy stop the command before anything is saved or stored
+ * ([requireUsableValidationPolicy]).
  */
 class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	private val configRepository: ConfigRepository by inject()
@@ -148,7 +153,8 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	).expiryOverrides()
 	private val clearAlgoExpiryOverrides by option(
 		"--clear-algo-expiry-overrides",
-		help = "Remove all per-algorithm expiration date overrides from this profile"
+		help = "Remove all per-algorithm expiration date overrides from this profile; together with " +
+				"--algo-expiry-override, replace them with the new ones"
 	).flag(default = false)
 	
 	private val disableHashAlgorithm by option(
@@ -191,6 +197,11 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	override fun help(context: Context): String =
 		"Edit an existing configuration profile (only supplied options are changed)"
 	
+	override fun helpEpilog(context: Context): String =
+		"A --clear-* flag is refused together with an option that sets what it removes, because only one of them " +
+				"can be meant. --clear-algo-expiry-overrides is the exception: together with " +
+				"--algo-expiry-override, the new overrides replace every stored one."
+	
 	override fun run(): Unit = runBlocking {
 		if (!hasAnyChange) {
 			echo(
@@ -199,14 +210,7 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 			)
 			throw ProgramResult(1)
 		}
-		if (clearValidationPolicy && validationPolicyFile != null) {
-			echo(
-				"❌ --clear-validation-policy removes the profile's policy file, and --validation-policy-file " +
-						"sets one, so nothing was saved. Give only one of them.",
-				err = true
-			)
-			throw ProgramResult(1)
-		}
+		refuseClearWithSetting()
 		requirePersistentCredentialStore(timestampPassword, credentialStore)
 		manageProfile.get(name).fold(
 			ifLeft = { failWith(it) },
@@ -219,7 +223,9 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 							?: configRepository.getCurrentConfig().global.validation.customPolicyPath
 					}
 				}
-				val updated = buildPatchedProfile(existing, selectedPolicy)
+				val patched = buildPatchedProfile(existing, selectedPolicy)
+				patched.disabledOverrideError()?.let { failWith(it, "Failed to save profile") }
+				val updated = patched.copy(timestampServer = storeNewTimestampPassword(patched.timestampServer))
 				manageProfile.upsert(updated).fold(
 					ifLeft = { failWith(it, "Failed to save profile") },
 					ifRight = {
@@ -233,6 +239,41 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 			}
 		)
 	}
+	
+	/**
+	 * Stop the command with status 1, before a password is asked for or anything is stored or saved, when a clear
+	 * flag is given with an option that sets what the flag removes ([refuseClearFlagClashes]).
+	 * `--clear-algo-expiry-overrides` is missing on purpose: with `--algo-expiry-override` it replaces the stored
+	 * overrides with the ones given ([patchAlgorithmConstraints]).
+	 */
+	private fun refuseClearWithSetting() = refuseClearFlagClashes(
+		listOf(
+			"--clear-description".takeIf { clearDescription } to
+					listOfNotNull("--description".takeIf { description != null }),
+			"--clear-hash-algorithm".takeIf { clearHashAlgorithm } to
+					listOfNotNull("--hash-algorithm".takeIf { hashAlgorithm != null }),
+			"--clear-encryption-algorithm".takeIf { clearEncryptionAlgorithm } to
+					listOfNotNull("--encryption-algorithm".takeIf { encryptionAlgorithm != null }),
+			"--clear-signature-level".takeIf { clearSignatureLevel } to
+					listOfNotNull("--signature-level".takeIf { signatureLevel != null }),
+			"--clear-timestamp".takeIf { clearTimestamp } to listOfNotNull(
+				"--timestamp-url".takeIf { timestampUrl != null },
+				"--timestamp-username".takeIf { timestampUsername != null },
+				"--timestamp-password".takeIf { timestampPassword != null },
+				"--timestamp-timeout".takeIf { timestampTimeout != null },
+				"--timestamp-hash-algorithm".takeIf { timestampHashAlgorithm != null },
+			),
+			"--clear-validation-policy".takeIf { clearValidationPolicy } to listOfNotNull(
+				"--validation-policy".takeIf { validationPolicy != null },
+				"--validation-policy-file".takeIf { validationPolicyFile != null },
+			),
+			"--clear-algo-constraints".takeIf { clearAlgoConstraints } to listOfNotNull(
+				"--algo-expiration-level".takeIf { algoExpirationLevel != null },
+				"--algo-expiration-level-after-update".takeIf { algoExpirationLevelAfterUpdate != null },
+				"--algo-expiry-override".takeIf { algoExpiryOverride.isNotEmpty() },
+			),
+		)
+	)
 	
 	/**
 	 * Merge the supplied options onto [existing], leaving untouched fields intact, with [policy], the
@@ -315,74 +356,74 @@ class ProfileEdit : CliktCommand(name = "edit"), KoinComponent {
 	}
 	
 	/**
-	 * Resolve the patched [AlgorithmConstraintsConfig] — reset when [clearAlgoConstraints] is set,
-	 * otherwise merge the provided options onto the existing value and stamp it with today's date
-	 * ([AlgorithmConstraintsConfig.stampedToday]). The reset leaves the policy update date unset too, so
-	 * the profile takes it from the global configuration with the rest of its algorithm settings: a
-	 * stamp of its own would outrank the global date and change which expired algorithms count as
-	 * expired after the update.
+	 * Resolve the patched [AlgorithmConstraintsConfig] — reset when [clearAlgoConstraints] is set, otherwise
+	 * the provided options merged onto the existing value: [clearAlgoExpiryOverrides] takes every stored
+	 * override away before [algoExpiryOverride] adds its own. The result is stamped with today's date
+	 * ([AlgorithmConstraintsConfig.stampedToday]) when a level or an override is given, or a stored override
+	 * was removed; clearing overrides the profile does not have changes nothing and leaves the date alone.
+	 * The reset leaves the policy update date unset too, so the profile takes it from the global
+	 * configuration with the rest of its algorithm settings: a stamp of its own would outrank the global date
+	 * and change which expired algorithms count as expired after the update.
 	 */
 	private fun patchAlgorithmConstraints(base: ValidationConfig): AlgorithmConstraintsConfig {
 		if (clearAlgoConstraints) return AlgorithmConstraintsConfig()
 		val existing = base.algorithmConstraints
-		val updatedOverrides = when {
-			clearAlgoExpiryOverrides -> emptyMap()
-			algoExpiryOverride.isNotEmpty() ->
-				existing.expirationDateOverrides + algoExpiryOverride.toMap()
-			
-			else -> existing.expirationDateOverrides
-		}
-		return existing.copy(
+		val kept = if (clearAlgoExpiryOverrides) emptyMap() else existing.expirationDateOverrides
+		val patched = existing.copy(
 			expirationLevel = algoExpirationLevel ?: existing.expirationLevel,
 			expirationLevelAfterUpdate = algoExpirationLevelAfterUpdate
 				?: existing.expirationLevelAfterUpdate,
-			expirationDateOverrides = updatedOverrides
-		).stampedToday(Clock.System.todayIn(TimeZone.currentSystemDefault()))
+			expirationDateOverrides = kept + algoExpiryOverride.toMap()
+		)
+		val changed = algoExpirationLevel != null || algoExpirationLevelAfterUpdate != null ||
+				algoExpiryOverride.isNotEmpty() || kept.size < existing.expirationDateOverrides.size
+		return if (changed) patched.stampedToday(Clock.System.todayIn(TimeZone.currentSystemDefault())) else patched
 	}
 	
 	/**
-	 * Patch [existing] timestamp config with the supplied options.
-	 * When [clearTimestamp] is set the entire TSA block is removed, before any other timestamp server
-	 * option is looked at, so a password given as `-` is not asked for.
-	 * When [timestampPassword] is supplied it is persisted in the OS keychain under
-	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the effective URL and username together
-	 * (see [storeTimestampPassword]). Without a new password the stored one is kept while the URL points
-	 * at the same server, and left behind once it points at another
-	 * ([TimestampServerConfig.credentialKeyKeptFor]).
-	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback].
-	 * Before that, any timestamp server option, a blank `--timestamp-url` among them, stops the command
-	 * with nothing saved while no URL is given or stored ([requireTimestampServerUrl]): a profile that
-	 * uses the global timestamp server would get one of its own, with an empty URL. So does a password
-	 * while no username is given or stored ([requireTimestampUsername]).
-	 * A password the keychain does not keep stops the command before the profile is saved.
+	 * Patch [existing] timestamp config with the supplied options, the password aside, which
+	 * [storeNewTimestampPassword] stores afterwards.
+	 * When [clearTimestamp] is set the entire TSA block is removed, which [refuseClearWithSetting] gives with no
+	 * other timestamp server option.
+	 * The stored password is kept while the URL points at the same server, and left behind once it points at
+	 * another ([TimestampServerConfig.credentialKeyKeptFor]).
+	 * Any timestamp server option, a blank `--timestamp-url` among them, stops the command with nothing saved
+	 * while no URL is given or stored ([requireTimestampServerUrl]): a profile that uses the global timestamp
+	 * server would get one of its own, with an empty URL. So does a password while no username is given or
+	 * stored ([requireTimestampUsername]).
 	 */
 	private fun buildPatchedTimestampConfig(existing: TimestampServerConfig?): TimestampServerConfig? {
 		if (clearTimestamp) return null
 		val baseUrl = timestampUrl ?: existing?.url ?: ""
 		val effectiveUsername = timestampUsername ?: existing?.username
-		val givesSetting = timestampUrl != null || timestampUsername != null || timestampPassword != null ||
+		val givesSetting = timestampUrl != null || timestampUsername != null ||
 				timestampTimeout != null || timestampHashAlgorithm != null
-		if (givesSetting) requireTimestampServerUrl(baseUrl, PROFILE_TIMESTAMP_SERVER_NOTE)
+		if (givesSetting || timestampPassword != null) requireTimestampServerUrl(baseUrl, PROFILE_TIMESTAMP_SERVER_NOTE)
 		if (timestampPassword != null) requireTimestampUsername(effectiveUsername, PROFILE_TIMESTAMP_USERNAME_NOTE)
-		val resolvedPassword = resolvePasswordOption(timestampPassword, passwordCallback)
-		val anyTsOption = timestampUrl != null || timestampUsername != null ||
-				resolvedPassword != null || timestampTimeout != null || timestampHashAlgorithm != null
-		if (!anyTsOption) return existing
+		if (!givesSetting) return existing
 
-		val effectiveCredentialKey = if (resolvedPassword != null && effectiveUsername != null) {
-			storeTimestampPassword(credentialStore, baseUrl, effectiveUsername, resolvedPassword)
-		} else {
-			existing?.credentialKeyKeptFor(baseUrl)
-		}
-		
 		return TimestampServerConfig(
 			url = baseUrl,
 			username = effectiveUsername,
-			credentialKey = effectiveCredentialKey,
+			credentialKey = existing?.credentialKeyKeptFor(baseUrl),
 			timeout = timestampTimeout ?: existing?.timeout ?: TimestampServerConfig.DEFAULT_TIMEOUT_MS,
 			hashAlgorithm = timestampHashAlgorithm ?: existing?.hashAlgorithm
 				?: TimestampServerConfig.DEFAULT_HASH_ALGORITHM,
 		)
+	}
+
+	/**
+	 * Persist [timestampPassword], when it is supplied, in the OS keychain under
+	 * [TimestampServerConfig.CREDENTIAL_SERVICE], keyed by the URL and username of [server], the profile's patched
+	 * timestamp config, together (see [storeTimestampPassword]), and return [server] naming that key.
+	 * Passing `"-"` as the password triggers an interactive hidden-input prompt via [passwordCallback]; when it is
+	 * cancelled, [server] is returned as it is.
+	 * A password the keychain does not keep stops the command before the profile is saved.
+	 */
+	private fun storeNewTimestampPassword(server: TimestampServerConfig?): TimestampServerConfig? {
+		val username = server?.username ?: return server
+		val password = resolvePasswordOption(timestampPassword, passwordCallback) ?: return server
+		return server.copy(credentialKey = storeTimestampPassword(credentialStore, server.url, username, password))
 	}
 }
 

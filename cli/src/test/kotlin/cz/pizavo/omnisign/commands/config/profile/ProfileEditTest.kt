@@ -39,7 +39,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import org.koin.dsl.module
+import kotlin.time.Clock
 
 /**
  * Behavioral tests for the [ProfileEdit] command's patch semantics: a supplied option replaces one
@@ -49,23 +52,27 @@ import org.koin.dsl.module
  * The merge is where this command can go quietly wrong. An option that silently fails to apply
  * leaves the user believing a setting took effect, and an over-eager patch wipes a neighbouring
  * field the user never mentioned — both report the same cheerful "updated" line either way. The
- * clear-versus-set precedence and the add/remove arithmetic on the disabled-algorithm sets are
- * pinned for the same reason, and so is an edit stopping, with nothing saved, when the keychain does
- * not keep a new TSA password. A stored TSA password stays named while the URL stays on its server,
- * the user renamed or not, and is left behind with a warning once the URL names another server. A URL or
- * username given for a timestamp server reached over plain http is saved, and a warning that its password goes
- * in clear text follows on stderr.
+ * add/remove arithmetic on the disabled-algorithm sets is pinned for the same reason, and so is an
+ * edit stopping, with nothing saved, when the keychain does not keep a new TSA password. A stored
+ * TSA password stays named while the URL stays on its server, the user renamed or not, and is left
+ * behind with a warning once the URL names another server. A URL or username given for a timestamp
+ * server reached over plain http is saved, and a warning that its password goes in clear text
+ * follows on stderr.
+ *
+ * A clear flag given with an option that sets what it removes is refused before a password is asked for,
+ * stored or anything saved. `--clear-algo-expiry-overrides` with `--algo-expiry-override` is the one pair
+ * that works together: the new overrides replace the stored ones.
  *
  * Every refusal and failure exits with status 1, so a script never takes an edit that saved nothing
- * for one that did.
+ * for one that did, and an edit that is refused puts no password into the keychain.
  *
  * The custom validation policy is saved only with a policy file to validate against: the one given
  * as `--validation-policy-file` and stored absolute, the profile's own, or the global configuration's.
- * A policy file given with `--clear-validation-policy`, which would drop it, is refused.
  *
  * The algorithm settings' policy update date is the date the expiration levels are judged against, and a
- * profile's own date outranks the global one. An edit that leaves the algorithm settings alone keeps it,
- * and `--clear-algo-constraints` removes it with them, so that the profile falls back to the global date.
+ * profile's own date outranks the global one. An edit that leaves the algorithm settings alone, or clears
+ * expiry overrides the profile does not have, keeps it, and `--clear-algo-constraints` removes it with them,
+ * so that the profile falls back to the global date.
  */
 class ProfileEditTest : FunSpec({
 
@@ -129,6 +136,9 @@ class ProfileEditTest : FunSpec({
 		result.statusCode shouldBe 0
 		return updated.captured
 	}
+
+	/** Today's date as the command stamps it, in the form the configuration stores. */
+	fun today(): String = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString()
 
 	test("refuses an edit that changes nothing") {
 		val result = Omnisign().test(listOf("config", "profile", "edit", "qualified"))
@@ -259,19 +269,89 @@ class ProfileEditTest : FunSpec({
 		updated.signatureLevel shouldBe null
 	}
 
-	test("lets the clear flag win when the same field is also set") {
-		val updated = editProfile("--hash-algorithm", "SHA512", "--clear-hash-algorithm")
+	test("refuses a clear flag given with an option that sets what it removes, asking, storing and saving nothing") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+		val clashes = mapOf(
+			listOf("--clear-description", "--description", "New") to
+				"--clear-description removes what --description would set",
+			listOf("--hash-algorithm", "SHA512", "--clear-hash-algorithm") to
+				"--clear-hash-algorithm removes what --hash-algorithm would set",
+			listOf("--clear-encryption-algorithm", "-E", "RSA") to
+				"--clear-encryption-algorithm removes what --encryption-algorithm would set",
+			listOf("--clear-signature-level", "-L", "PADES_BASELINE_B") to
+				"--clear-signature-level removes what --signature-level would set",
+			listOf("--clear-timestamp", "--timestamp-url", "https://tsa.example.com", "--timestamp-password", "-") to
+				"--clear-timestamp removes what --timestamp-url and --timestamp-password would set",
+			listOf("--clear-timestamp", "--timestamp-password", "s3cret") to
+				"--clear-timestamp removes what --timestamp-password would set",
+			listOf("--clear-timestamp", "--timestamp-username", "u", "--timestamp-timeout", "5") to
+				"--clear-timestamp removes what --timestamp-username and --timestamp-timeout would set",
+			listOf("--clear-timestamp", "--timestamp-hash-algorithm", "SHA256") to
+				"--clear-timestamp removes what --timestamp-hash-algorithm would set",
+			listOf("--clear-validation-policy", "--validation-policy", "CUSTOM_FILE") to
+				"--clear-validation-policy removes what --validation-policy would set",
+			listOf("--clear-algo-constraints", "--algo-expiration-level", "WARN") to
+				"--clear-algo-constraints removes what --algo-expiration-level would set",
+			listOf("--clear-algo-constraints", "--algo-expiration-level-after-update", "WARN") to
+				"--clear-algo-constraints removes what --algo-expiration-level-after-update would set",
+			listOf("--clear-algo-constraints", "--algo-expiry-override", "SHA1=2030-01-01") to
+				"--clear-algo-constraints removes what --algo-expiry-override would set",
+		)
 
-		updated.hashAlgorithm shouldBe null
+		for ((args, message) in clashes) {
+			val result = Omnisign().test(listOf("config", "profile", "edit", existing.name) + args)
+
+			result.statusCode shouldBe 1
+			result.stderr.trim() shouldBe "❌ $message, so nothing was saved. Give only one of them."
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
+	}
+
+	test("takes a clear flag with an option that sets something else") {
+		val updated = editProfile("--clear-hash-algorithm", "--clear-timestamp", "--description", "New")
+
+		updated shouldBe existing.copy(description = "New", hashAlgorithm = null, timestampServer = null)
+	}
+
+	test("the help names the clear flag that goes together with the option that sets what it removes") {
+		val help = Omnisign().test(listOf("config", "profile", "edit", "--help")).stdout.replace(Regex("\\s+"), " ")
+
+		help shouldContain "A --clear-* flag is refused together with an option that sets what it removes"
+		help shouldContain "--clear-algo-expiry-overrides is the exception: together with --algo-expiry-override, " +
+			"the new overrides replace every stored one."
+	}
+
+	test("stores no TSA password, and asks for none, for an edit the profile's own disabled algorithms refuse") {
+		coEvery { manageProfile.get(existing.name) } returns existing.right()
+		coEvery { manageProfile.upsert(any()) } returns Unit.right()
+
+		for (password in listOf("s3cret", "-")) {
+			val result = Omnisign().test(
+				listOf(
+					"config", "profile", "edit", existing.name,
+					"--disable-hash-algorithm", "SHA256", "--timestamp-password", password,
+				)
+			)
+
+			result.statusCode shouldBe 1
+			result.stderr shouldContain "❌ Failed to save profile: "
+			result.stderr shouldContain "SHA256"
+		}
+		coVerify(exactly = 0) { manageProfile.upsert(any()) }
+		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
 	test("adds to and removes from the disabled hash set in one edit") {
 		val updated = editProfile(
-			"--disable-hash-algorithm", "SHA256",
+			"--disable-hash-algorithm", "SHA3_256",
 			"--enable-hash-algorithm", "SHA384",
 		)
 
-		updated.disabledHashAlgorithms shouldBe setOf(HashAlgorithm.SHA256)
+		updated.disabledHashAlgorithms shouldBe setOf(HashAlgorithm.SHA3_256)
 	}
 
 	test("lets enable win over disable for the same algorithm") {
@@ -426,18 +506,23 @@ class ProfileEditTest : FunSpec({
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
-	test("removes the timestamp server without asking for a password given beside --clear-timestamp") {
-		coEvery { manageProfile.get(existing.name) } returns existing.right()
-		val saved = slot<ProfileConfig>()
-		coEvery { manageProfile.upsert(capture(saved)) } returns Unit.right()
-
-		val result = Omnisign().test(
-			listOf("config", "profile", "edit", existing.name, "--clear-timestamp", "--timestamp-password", "-")
+	test("keeps a timestamp server without a username, and its hash algorithm, through an edit of something else") {
+		val server = TimestampServerConfig(
+			url = "https://tsa.example.com",
+			hashAlgorithm = HashAlgorithm.SHA256,
 		)
+		val base = existing.copy(timestampServer = server)
 
-		result.statusCode shouldBe 0
-		saved.captured.timestampServer shouldBe null
-		verify(exactly = 0) { passwordCallback.requestPassword(any(), any()) }
+		editProfile("--description", "New", base = base).timestampServer shouldBe server
+		editProfile("--timestamp-timeout", "9000", base = base).timestampServer shouldBe server.copy(timeout = 9000)
+	}
+
+	test("keeps the timestamp server as it is when the prompt for its password is cancelled") {
+		every { passwordCallback.requestPassword(any(), any()) } returns null
+
+		editProfile("--timestamp-password", "-") shouldBe existing
+
+		verify(exactly = 1) { passwordCallback.requestPassword(any(), any()) }
 		verify(exactly = 0) { credentialStore.setPassword(any(), any(), any()) }
 	}
 
@@ -584,14 +669,6 @@ class ProfileEditTest : FunSpec({
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
 
-	test("--clear-validation-policy asks for no policy file, even beside --validation-policy CUSTOM_FILE") {
-		val base = existing.copy(validation = ValidationConfig(policyType = ValidationPolicyType.CUSTOM_FILE))
-
-		val updated = editProfile("--clear-validation-policy", "--validation-policy", "CUSTOM_FILE", base = base)
-
-		updated.validation shouldBe null
-	}
-
 	test("refuses --clear-validation-policy together with --validation-policy-file, and saves nothing") {
 		coEvery { manageProfile.get(existing.name) } returns existing.right()
 		coEvery { manageProfile.upsert(any()) } returns Unit.right()
@@ -599,14 +676,14 @@ class ProfileEditTest : FunSpec({
 		withRelativeFile("policy.xml") { typed, _ ->
 			val result = Omnisign().test(
 				listOf(
-					"config", "profile", "edit", existing.name,
-					"--clear-validation-policy", "--validation-policy-file", typed,
+					"config", "profile", "edit", existing.name, "--clear-validation-policy",
+					"--validation-policy", "CUSTOM_FILE", "--validation-policy-file", typed,
 				)
 			)
 
 			result.statusCode shouldBe 1
-			result.stderr shouldContain "❌ --clear-validation-policy removes the profile's policy file, and " +
-				"--validation-policy-file sets one, so nothing was saved. Give only one of them."
+			result.stderr.trim() shouldBe "❌ --clear-validation-policy removes what --validation-policy and " +
+				"--validation-policy-file would set, so nothing was saved. Give only one of them."
 		}
 		coVerify(exactly = 0) { manageProfile.upsert(any()) }
 	}
@@ -637,6 +714,59 @@ class ProfileEditTest : FunSpec({
 		val updated = editProfile("--clear-algo-expiry-overrides")
 
 		updated.validation?.algorithmConstraints?.expirationDateOverrides shouldBe emptyMap()
+	}
+
+	test("replaces the stored expiry overrides with new ones when they are cleared and set together") {
+		val updated = editProfile("--clear-algo-expiry-overrides", "--algo-expiry-override", "SHA1=2028-01-01")
+
+		updated.validation shouldBe existing.validation?.copy(
+			algorithmConstraints = AlgorithmConstraintsConfig(
+				expirationLevel = AlgorithmConstraintLevel.WARN,
+				expirationDateOverrides = mapOf("SHA1" to "2028-01-01"),
+				policyUpdateDate = today(),
+			),
+		)
+	}
+
+	test("changes the algorithm setting named, or removes the expiry overrides, and stamps today's date") {
+		val stored = AlgorithmConstraintsConfig(
+			expirationLevel = AlgorithmConstraintLevel.WARN,
+			expirationLevelAfterUpdate = AlgorithmConstraintLevel.INFORM,
+			policyUpdateDate = "2026-03-01",
+			expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01"),
+		)
+		val edits = mapOf(
+			listOf("--clear-algo-expiry-overrides") to stored.copy(expirationDateOverrides = emptyMap()),
+			listOf("--algo-expiry-override", "SHA1=2028-01-01") to stored.copy(
+				expirationDateOverrides = mapOf("RIPEMD160" to "2030-01-01", "SHA1" to "2028-01-01"),
+			),
+			listOf("--algo-expiration-level", "FAIL") to stored.copy(expirationLevel = AlgorithmConstraintLevel.FAIL),
+			listOf("--algo-expiration-level-after-update", "FAIL") to
+				stored.copy(expirationLevelAfterUpdate = AlgorithmConstraintLevel.FAIL),
+		)
+
+		for ((edit, expected) in edits) {
+			val base = existing.copy(validation = existing.validation?.copy(algorithmConstraints = stored))
+
+			val updated = editProfile(*edit.toTypedArray(), base = base)
+
+			updated.validation?.algorithmConstraints shouldBe expected.copy(policyUpdateDate = today())
+		}
+	}
+
+	test("changes neither the date nor anything else when there is no expiry override to clear") {
+		val base = existing.copy(
+			validation = existing.validation?.copy(
+				algorithmConstraints = AlgorithmConstraintsConfig(
+					expirationLevel = AlgorithmConstraintLevel.WARN,
+					policyUpdateDate = "2026-03-01",
+				),
+			),
+		)
+
+		editProfile("--clear-algo-expiry-overrides", base = base) shouldBe base
+		editProfile("--clear-algo-expiry-overrides", base = existing.copy(validation = null))
+			.validation shouldBe null
 	}
 
 	test("resets the algorithm constraints to defaults on request") {

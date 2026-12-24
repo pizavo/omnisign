@@ -2,7 +2,6 @@ package cz.pizavo.omnisign.commands.config
 
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.flag
@@ -16,6 +15,8 @@ import cz.pizavo.omnisign.cli.ProxyOptions
 import cz.pizavo.omnisign.cli.asSensitive
 import cz.pizavo.omnisign.cli.expiryOverrides
 import cz.pizavo.omnisign.cli.failWith
+import cz.pizavo.omnisign.cli.refuseClearFlagClashes
+import cz.pizavo.omnisign.cli.refuseContradiction
 import cz.pizavo.omnisign.cli.requirePersistentCredentialStore
 import cz.pizavo.omnisign.cli.requireTimestampServerUrl
 import cz.pizavo.omnisign.cli.requireTimestampUsername
@@ -290,9 +291,8 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 
 	/**
 	 * Stop the command with status 1, before anything is saved or stored, when a clear flag is given with an
-	 * option that sets what the flag removes, as `config profile edit` refuses `--clear-validation-policy`
-	 * with `--validation-policy-file`: which of the two was meant cannot be told. So does
-	 * `--remove-algo-expiry-override` with an `--algo-expiry-override` of the same name.
+	 * option that sets what the flag removes ([refuseClearFlagClashes]), as `config profile edit` stops for a
+	 * profile's flags. So does `--remove-algo-expiry-override` with an `--algo-expiry-override` of the same name.
 	 */
 	private fun refuseClearWithSetting() {
 		val setsOverride = "--algo-expiry-override".takeIf { algoExpiryOverride.isNotEmpty() }
@@ -312,28 +312,15 @@ class ConfigSet : CliktCommand(name = "set"), KoinComponent {
 				setsOverride,
 			),
 			"--clear-algo-expiry-overrides".takeIf { clearAlgoExpiryOverrides } to listOfNotNull(setsOverride),
-		) + proxy.clashes()
-		clashes.forEach { (flag, settings) ->
-			if (flag != null && settings.isNotEmpty()) {
-				refuse("$flag removes what ${settings.joinToString(" and ")} would set")
-			}
-		}
+		)
+		refuseClearFlagClashes(clashes + proxy.clashes())
 		val setAndRemoved = algoExpiryOverride.map { it.first }.filter { it in removeAlgoExpiryOverride }
 		if (setAndRemoved.isNotEmpty()) {
-			refuse(
+			refuseContradiction(
 				"--remove-algo-expiry-override removes the override of ${setAndRemoved.joinToString()} that " +
 						"--algo-expiry-override would set"
 			)
 		}
-	}
-
-	/**
-	 * End the command with status 1 after printing [clash], the two options that contradict each other, on
-	 * stderr, with nothing saved.
-	 */
-	private fun refuse(clash: String): Nothing {
-		echo("❌ $clash, so nothing was saved. Give only one of them.", err = true)
-		throw ProgramResult(1)
 	}
 
 	/**

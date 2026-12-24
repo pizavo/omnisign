@@ -652,6 +652,11 @@ And the following `--clear-*` flags to explicitly unset individual fields:
 | `--clear-algo-constraints`      | Fall back to the global algorithm settings and update date  |
 | `--clear-algo-expiry-overrides` | Remove all per-algorithm expiration date overrides          |
 
+A clear flag given with an option that sets what it removes, such as `--clear-timestamp` with
+`--timestamp-url`, stops the command with status 1 before anything is stored or saved. One pair works
+together: `--clear-algo-expiry-overrides` with `--algo-expiry-override` replaces the stored overrides
+with the new ones.
+
 `export` options:
 
 | Option               | Description                                                                                                                 |
