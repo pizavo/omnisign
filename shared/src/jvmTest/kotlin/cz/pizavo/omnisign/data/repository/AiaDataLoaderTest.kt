@@ -410,7 +410,7 @@ class AiaDataLoaderTest : FunSpec({
 		SilentServer().use { silent ->
 			val port = silent.url.substringAfterLast(':')
 			val loader = loader(timeoutMillis = SHORT_TIMEOUT_MILLIS)
-			failureOf { loader.get("$base/moved/$port/1.cer") } shouldContain "took longer"
+			failureOf { loader.get("$base/moved/$port/1.cer") } shouldContain UNANSWERED
 
 			failureOf { loader.get("$base/moved/$port/2.cer") } shouldContain "${silent.url} is skipped"
 			loader.get("$base/issuer.cer") shouldBe issuer
@@ -463,7 +463,7 @@ class AiaDataLoaderTest : FunSpec({
 
 			val reasons = silent.map { failureOf { loader.get("${it.url}/issuer.cer") } }
 
-			reasons.first() shouldContain "took longer than $SHORT_TIMEOUT_MILLIS ms"
+			reasons.first() shouldContain UNANSWERED
 			reasons[1] shouldContain "took longer than"
 			reasons[1] shouldNotContain "than $SHORT_TIMEOUT_MILLIS ms"
 			reasons.drop(2).forEach { it shouldContain "the downloads took" }
@@ -541,6 +541,13 @@ class AiaDataLoaderTest : FunSpec({
 
 		/** Time limit for the tests that wait for it to pass, long enough for a loopback connection. */
 		private const val SHORT_TIMEOUT_MILLIS = 600
+
+		/**
+		 * What the message of a download from a [SilentServer] says, with a limit of [SHORT_TIMEOUT_MILLIS]: that the
+		 * time for the download is over, or that the wait for an answer is. Both are as long, and the wait for the
+		 * answer begins a moment later, but it ends first where the system wakes a waiting thread late.
+		 */
+		private val UNANSWERED = Regex("took longer than $SHORT_TIMEOUT_MILLIS ms|Read timed out")
 
 		/** Time limit for the tests with a busy server, longer than the second `/late-and-busy` asks to wait. */
 		private const val RETRY_TIMEOUT_MILLIS = 1_500
