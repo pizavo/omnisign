@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.auth
 
+import org.jetbrains.exposed.v1.core.DatabaseConfig
 import org.jetbrains.exposed.v1.jdbc.Database
 import org.sqlite.SQLiteConfig
 import java.io.File
@@ -23,6 +24,12 @@ private const val SQLITE_BUSY_TIMEOUT_MS = 5_000
  * before they delete it, so sign-ins that met would fail. A transaction that only reads therefore waits for the
  * others too, which costs little here: each touches a row or two, and most of them write.
  *
+ * A transaction that fails is not tried again. Exposed would try it three times by default, and a caller would then
+ * wait up to three times as long for a lock that another program holds on to. A lock held for a little longer than
+ * [SQLITE_BUSY_TIMEOUT_MS] therefore fails the request, where another attempt could still have got it, and the user
+ * signs in again. Transactions of the stores never need another attempt because of each other: one that has begun
+ * holds the lock already.
+ *
  * Both settings go to the driver as properties rather than in the JDBC URL, where the driver would take them for a
  * part of the name of a file whose name holds a `?`.
  *
@@ -36,5 +43,8 @@ fun connectSessionsDb(dbFile: File): Database {
         setTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE)
     }
     val url = "jdbc:sqlite:${dbFile.absolutePath}"
-    return Database.connect(getNewConnection = { config.createConnection(url) })
+    return Database.connect(
+        getNewConnection = { config.createConnection(url) },
+        databaseConfig = DatabaseConfig { defaultMaxAttempts = 1 },
+    )
 }

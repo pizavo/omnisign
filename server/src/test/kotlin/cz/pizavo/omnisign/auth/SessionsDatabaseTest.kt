@@ -1,11 +1,13 @@
 package cz.pizavo.omnisign.auth
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import java.io.File
 import java.sql.DriverManager
+import java.sql.SQLException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
@@ -14,6 +16,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import org.jetbrains.exposed.v1.jdbc.transactions.transaction
 
 /** How many sign-ins the spec lets run at the same moment. */
 private const val WORKERS = 6
@@ -107,6 +110,20 @@ class SessionsDatabaseTest : FunSpec({
 		}
 
 		signedIn shouldBe List(WORKERS * ROUNDS) { alice }
+	}
+
+	test("a transaction that fails is not tried again, so a caller waits for a held lock once") {
+		val database = connectSessionsDb(tempdir().resolve("sessions.db"))
+		var attempts = 0
+
+		shouldThrow<SQLException> {
+			transaction<Unit>(database) {
+				attempts++
+				throw SQLException("the database is locked")
+			}
+		}
+
+		attempts shouldBe 1
 	}
 
 	test("the database is the file named, whatever characters its name holds") {
