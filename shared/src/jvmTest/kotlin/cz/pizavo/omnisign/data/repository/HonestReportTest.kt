@@ -127,6 +127,7 @@ class HonestReportTest : FunSpec({
 				"certificates for one name and key" to costly.twins(4),
 				"a chain" to costly.chain(4),
 				"revocation lists" to costly.revocationLists(4),
+				"revocation lists of no signature" to costly.forgottenLists(4),
 				"OCSP answers" to costly.ocspAnswers(4),
 				"signatures" to costly.signatures(3),
 				"timestamps" to costly.timestamps(3),

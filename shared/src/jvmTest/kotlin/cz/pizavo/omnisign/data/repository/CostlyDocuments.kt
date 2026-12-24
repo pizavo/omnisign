@@ -122,6 +122,17 @@ class CostlyDocuments {
 		lists = List(count) { revocationList(it + 1L) },
 	)
 
+	/**
+	 * A document with two signatures and [count] revocation lists that belong to neither: they came after the first
+	 * signature, and what came after the second one has taken their place.
+	 */
+	fun forgottenLists(count: Int): ByteArray {
+		val lists = List(count) { revocationList(it + 1L) }
+		return withRevocationMaterial(
+			listOf(authority), document = sign(withRevocationMaterial(listOf(authority), lists)),
+		)
+	}
+
 	/** [signed] with [count] OCSP answers for the signer's certificate. */
 	fun ocspAnswers(count: Int): ByteArray =
 		withRevocationMaterial(listOf(authority), answers = List(count) { ocspAnswer(it + 1) })

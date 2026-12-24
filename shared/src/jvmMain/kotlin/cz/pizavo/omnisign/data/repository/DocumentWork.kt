@@ -15,11 +15,11 @@ private val logger = KotlinLogging.logger {}
  * DSS cannot be stopped from outside, and a document can be made so that checking it takes hours, for one because
  * DSS compares each certificate with every other. So OmniSign puts objects of its own where DSS calls back in the
  * middle of its work, and each of them asks [current] whether to go on: [WorkCheckingCertificateSource],
- * [WorkCheckingRevocationDataVerifier], [WorkCheckingPdfSignatureService] with the reader it returns,
- * [WorkCheckingCertificateFactory], [WorkCheckingNameStyle], [LimitedKeyConverter], [VerificationWorkCheck] and
- * [WorkCheckingProcessExecutor]. Once the time is used up, [check] throws a [DocumentTooCostlyError]. They find the
- * work through the thread, since DSS, when it extends a document, builds the objects that would have to pass it on
- * itself.
+ * [WorkCheckingRevocationDataVerifier], [WorkCheckingCrlReader], [WorkCheckingPdfSignatureService] with the reader
+ * it returns, [WorkCheckingCertificateFactory], [WorkCheckingNameStyle], [LimitedKeyConverter],
+ * [VerificationWorkCheck] and [WorkCheckingProcessExecutor]. Once the time is used up, [check] throws a
+ * [DocumentTooCostlyError]. They find the work through the thread, since DSS, when it extends a document, builds
+ * the objects that would have to pass it on itself.
  *
  * Only the CPU time of the thread that calls [run] counts, not the clock on the wall: a wait for a timestamp
  * server or a revocation list costs the machine nothing, and neither does one for a busy processor. DSS works on
@@ -50,6 +50,7 @@ class DocumentWork(private val limits: DocumentWorkLimits, private val clock: ()
 		val outer = running.get()
 		LimitedKeyConverter.install()
 		WorkCheckingNameStyle.install()
+		WorkCheckingCrlReader.install()
 		startedAt = clock()
 		running.set(this)
 		val outcome = try {

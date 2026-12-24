@@ -105,7 +105,8 @@ class CostlyDocumentsTest : FunSpec({
 	val cases = listOf(
 		Triple("certificates for one name and key", costly.twins(3), "TokenIssuerSelector.getIssuer"),
 		Triple("a chain whose last issuer is missing", costly.chain(3), "TokenIssuerSelector.getIssuer"),
-		Triple("revocation lists", costly.revocationLists(3), "ListRevocationSource.getRevocationTokens"),
+		Triple("revocation lists", costly.revocationLists(3), "CRLUtils.buildCRLValidity"),
+		Triple("revocation lists of no signature", costly.forgottenLists(3), "CRLUtils.buildCRLValidity"),
 		Triple("OCSP answers", costly.ocspAnswers(30), "SignatureValidationContext.getAllCertificateSources"),
 		Triple("signatures", costly.signatures(2), "AbstractPDFSignatureService.getRevisions"),
 		Triple("large keys", costly.certificatesFor(listOf(CostlyKeys().rsa())), "CertificateToken.<init>"),

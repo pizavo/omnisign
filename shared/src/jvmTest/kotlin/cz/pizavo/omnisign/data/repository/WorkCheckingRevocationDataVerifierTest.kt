@@ -1,7 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
 import eu.europa.esig.dss.enumerations.Context
-import eu.europa.esig.dss.model.identifier.EncapsulatedRevocationTokenIdentifier
 import eu.europa.esig.dss.model.x509.revocation.Revocation
 import eu.europa.esig.dss.model.x509.revocation.crl.CRL
 import eu.europa.esig.dss.model.x509.revocation.ocsp.OCSP
@@ -19,17 +18,14 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import java.lang.reflect.Modifier
 import java.util.Date
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
  * Verifies that a [WorkCheckingRevocationDataVerifier] judges as DSS's default verifier does, checks the current
- * [DocumentWork] for each certificate, and puts a check between the revocation data of two signatures.
+ * [DocumentWork] for each certificate, and puts a check between the OCSP answers of two signatures.
  */
 class WorkCheckingRevocationDataVerifierTest : FunSpec({
 
@@ -44,11 +40,8 @@ class WorkCheckingRevocationDataVerifierTest : FunSpec({
 			.filterNot { Modifier.isStatic(it.modifiers) }
 			.associate { field -> field.name to field.apply { isAccessible = true }.get(verifier) }
 
-	/** A source of a signature that carries [lists] revocation lists. */
-	fun <R : Revocation> source(lists: Int): OfflineRevocationSource<R> {
-		val binaries = List(lists) { mockk<EncapsulatedRevocationTokenIdentifier<R>>() }.toSet()
-		return mockk { every { allRevocationBinaries } returns binaries }
-	}
+	/** The source of a signature. */
+	fun <R : Revocation> source(): OfflineRevocationSource<R> = mockk()
 
 	/** A validation of a document whose signatures have [crls] and [ocsps]. */
 	fun context(
@@ -102,82 +95,59 @@ class WorkCheckingRevocationDataVerifierTest : FunSpec({
 		}
 	}
 
-	test("the time that all revocation lists of the document take counts before they are checked") {
+	test("a check follows each source of OCSP answers, once, also where a source comes later") {
 		val verifier = WorkCheckingRevocationDataVerifier()
-		verifier.setValidationContext(context(crls = listOf(source(30), source(70)), ocsps = listOf(source(500))))
-
-		work(500.milliseconds + 1.nanoseconds).run { verifier.isRevocationDataSkip(leaf.token, Date()) }
-		shouldThrow<DocumentTooCostlyError> {
-			work(500.milliseconds).run { verifier.isRevocationDataSkip(leaf.token, Date()) }
-		}
-	}
-
-	test("a check follows the source of each signature, once, also where a source comes later") {
-		val verifier = WorkCheckingRevocationDataVerifier()
-		val crls = List(3) { source<CRL>(1) }
-		val ocsps = List(2) { source<OCSP>(1) }
-		val context = context(crls.take(2), ocsps)
-		verifier.setValidationContext(context)
-
-		work().run { repeat(2) { verifier.isRevocationDataSkip(leaf.token, Date()) } }
-		val between = context.documentCRLSource.sources[1]
-		context.documentCRLSource.sources shouldContainExactly listOf(crls[0], between, crls[1], between)
-		context.documentOCSPSource.sources.filter { it in ocsps } shouldContainExactly ocsps
-		context.documentOCSPSource.sources.size shouldBe 4
-
-		context.documentCRLSource.add(crls[2])
-		work().run { verifier.isRevocationDataSkip(leaf.token, Date()) }
-		context.documentCRLSource.sources shouldContainExactly
-			listOf(crls[0], between, crls[1], between, crls[2], between)
-	}
-
-	test("the revocation lists are counted once, and not again for each certificate") {
-		val verifier = WorkCheckingRevocationDataVerifier()
-		val signature = source<CRL>(1)
-		val context = context(crls = listOf(signature), ocsps = listOf(source(1), source(1)))
+		val ocsps = List(3) { source<OCSP>() }
+		val crls = List(2) { source<CRL>() }
+		val context = context(crls, ocsps.take(2))
 		verifier.setValidationContext(context)
 		settings(verifier)["validationContext"] shouldBe context
 
-		work().run { repeat(5) { verifier.isRevocationDataSkip(leaf.token, Date()) } }
+		work().run { repeat(2) { verifier.isRevocationDataSkip(leaf.token, Date()) } }
+		val between = context.documentOCSPSource.sources[1]
+		context.documentOCSPSource.sources shouldContainExactly listOf(ocsps[0], between, ocsps[1], between)
+		context.documentCRLSource.sources shouldContainExactly crls
 
-		verify(exactly = 1) { signature.allRevocationBinaries }
+		context.documentOCSPSource.add(ocsps[2])
+		work().run { verifier.isRevocationDataSkip(leaf.token, Date()) }
+		context.documentOCSPSource.sources shouldContainExactly
+			listOf(ocsps[0], between, ocsps[1], between, ocsps[2], between)
 	}
 
-	test("the next validation is prepared as well, even with as many sources") {
+	test("the next validation is prepared as well, even with as many sources as the last one had in the end") {
 		val verifier = WorkCheckingRevocationDataVerifier()
-		val validations = List(2) { context(crls = listOf(source(1), source(1)), ocsps = listOf(source(1))) }
+		val validations = listOf(2, 4).map { count -> context(ocsps = List(count) { source() }) }
 
 		validations.forEach { context ->
 			verifier.setValidationContext(context)
 			work().run { verifier.isRevocationDataSkip(leaf.token, Date()) }
 		}
 
-		validations.map { it.documentCRLSource.sources.size } shouldContainExactly listOf(4, 4)
+		validations.map { it.documentOCSPSource.sources.size } shouldContainExactly listOf(4, 8)
 	}
 
-	test("a check between two sources has no revocation data and ends the operation whose time is used up") {
+	test("a check between two sources has no OCSP answers and ends the operation whose time is used up") {
 		val verifier = WorkCheckingRevocationDataVerifier()
-		val context = context(crls = listOf(source(1)), ocsps = listOf(source(1)))
+		val context = context(ocsps = listOf(source()))
 		verifier.setValidationContext(context)
 		work().run { verifier.isRevocationDataSkip(leaf.token, Date()) }
 
-		listOf(context.documentCRLSource.sources.last(), context.documentOCSPSource.sources.last()).forEach { check ->
-			check.isEmpty shouldBe true
-			check.getRevocationTokens(leaf.token, root.token).shouldBeEmpty()
-			work().run { check.getRevocationTokens(leaf.token, root.token) }.shouldBeEmpty()
-			shouldThrow<DocumentTooCostlyError> {
-				work(Duration.ZERO).run { check.getRevocationTokens(leaf.token, root.token) }
-			}
+		val check = context.documentOCSPSource.sources.last()
+		check.isEmpty shouldBe true
+		check.getRevocationTokens(leaf.token, root.token).shouldBeEmpty()
+		work().run { check.getRevocationTokens(leaf.token, root.token) }.shouldBeEmpty()
+		shouldThrow<DocumentTooCostlyError> {
+			work(Duration.ZERO).run { check.getRevocationTokens(leaf.token, root.token) }
 		}
 	}
 
 	test("outside an operation it leaves the document's sources as they are") {
 		val verifier = WorkCheckingRevocationDataVerifier()
-		val context = context(crls = listOf(source(1)))
+		val context = context(ocsps = listOf(source()))
 		verifier.setValidationContext(context)
 
 		verifier.isRevocationDataSkip(leaf.token, Date())
 
-		context.documentCRLSource.sources.size shouldBe 1
+		context.documentOCSPSource.sources.size shouldBe 1
 	}
 })

@@ -403,7 +403,8 @@ go on, in every place where a document can make DSS repeat a step very often:
 |--------------------------------------|------------------------------------------------------------------|
 | `VerificationWorkCheck`              | Any loop that verifies signatures through BouncyCastle           |
 | `WorkCheckingCertificateSource`      | The search for issuers among many certificates or OCSP answers   |
-| `WorkCheckingRevocationDataVerifier` | The check of many revocation lists                               |
+| `WorkCheckingRevocationDataVerifier` | The search for revocation data for many certificates             |
+| `WorkCheckingCrlReader`              | The check of many revocation lists                               |
 | `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
 | `LimitedKeyConverter`                | The reading of many public keys                                  |
 | `WorkCheckingNameStyle`              | The comparison of two names of very many parts                   |
@@ -413,7 +414,9 @@ go on, in every place where a document can make DSS repeat a step very often:
 None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
 step that calls nothing back until it is done, such as the comparison of annotations, is refused
 beforehand when it would take longer than the time that is left. When you upgrade DSS, run
-`CostlyDocumentsTest`: it fails when a step has lost its check. Give every validator on which you call
+`CostlyDocumentsTest`: it fails when a step has lost its check. `WorkCheckingCrlReader` takes the place
+of DSS's own reader in a private field of `CRLUtils`, as DSS offers no way to set one, so an upgrade
+that removes the field makes every operation fail. Give every validator on which you call
 `validateDocument` a `WorkCheckingProcessExecutor`.
 
 Two properties of a single certificate, revocation list or signature make DSS slow in such steps. A name
