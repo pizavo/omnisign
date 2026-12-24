@@ -1,5 +1,6 @@
 package cz.pizavo.omnisign.data.repository
 
+import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
 import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
@@ -29,16 +30,25 @@ import java.io.Serializable
  * A custom policy may let a timestamp pass without a trusted chain. Under such a policy the timestamps are
  * taken out of the signatures as well, together with what they prove.
  *
- * @param rejected The DSS identifiers of the rejected tokens.
+ * This run may know more than the first one. Without the rejected timestamps DSS may have needed newer
+ * revocation data and downloaded it, and the certificates that came with it may complete the chain of a
+ * timestamp that proved nothing before. So the trust policy is applied to the data of this run as well.
+ *
+ * @param rejected The DSS identifiers of the tokens rejected in the first run.
+ * @param rejectedIn The DSS identifiers of the tokens the trust policy rejects in the given data.
  */
-internal class TrustPolicyExecutor(private val rejected: Set<String>) : DefaultSignatureProcessExecutor() {
+internal class TrustPolicyExecutor(
+	private val rejected: Set<String>,
+	private val rejectedIn: (DiagnosticData) -> Set<String>,
+) : DefaultSignatureProcessExecutor() {
 
 	/**
-	 * Judge the diagnostic data without the trust in what is [rejected]. The revocation data comes first,
+	 * Judge the diagnostic data without the trust in what is rejected. The revocation data comes first,
 	 * because the copy of a certificate that a signature or timestamp gets includes the certificate's
 	 * revocation data as it is then.
 	 */
 	override fun execute(): Reports {
+		val rejected = this.rejected + rejectedIn(DiagnosticData(jaxbDiagnosticData))
 		jaxbDiagnosticData.usedRevocations.filter { it.id in rejected }.forEach { revocation ->
 			val chain = distrusted(revocation.signingCertificate, revocation.certificateChain)
 			revocation.signingCertificate = chain.signingCertificate

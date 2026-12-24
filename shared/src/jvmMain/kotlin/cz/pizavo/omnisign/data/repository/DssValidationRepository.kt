@@ -245,10 +245,9 @@ class DssValidationRepository(
 				trustSourcesFor(cert, storedTrust.globalFingerprints, storedTrust.profileFingerprints, profileName)
 			}
 
-			/** Whether a trusted list trusts [cert] at the time [reports] validated the document. */
-			fun trustedByList(reports: Reports, cert: CertificateWrapper): Boolean = cert.binaries?.let {
-				val validationTime = reports.diagnosticData.validationDate
-				isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), validationTime)
+			/** Whether a trusted list trusts [cert] at the validation time of [data]. */
+			fun trustedByList(data: DiagnosticData, cert: CertificateWrapper): Boolean = cert.binaries?.let {
+				isTrustedByListAt(cv.trustedCertSources.sources, DSSUtils.loadCertificate(it), data.validationDate)
 			} == true
 
 			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
@@ -260,7 +259,7 @@ class DssValidationRepository(
 						.annotatedSummaries.map { it.summary }
 				}
 				val report = convertReports(reports, parameters.inputName, anchorTypes, trustSourcesOf) {
-					trustedByList(reports, it)
+					trustedByList(reports.diagnosticData, it)
 				}
 				return reports to report.copy(
 					signatures = report.signatures.map { sig ->
@@ -275,18 +274,25 @@ class DssValidationRepository(
 				)
 			}
 
-			val (reports, dssVerdicts) = judge()
 			val nonAuthorities = nonAuthoritiesAmong(storedCertificates.map { (certificate, _) -> certificate })
-			val unvouched = reports.diagnosticData.vouchedForByNonAuthority(nonAuthorities) {
-				trustedByList(reports, it)
-			}
+
+			/** What only a trusted certificate that is no authority vouches for in [data]. */
+			fun unvouchedIn(data: DiagnosticData): Set<String> =
+				data.vouchedForByNonAuthority(nonAuthorities) { trustedByList(data, it) }
+
+			val (reports, dssVerdicts) = judge()
+			val unvouched = unvouchedIn(reports.diagnosticData)
 			val rejected = dssVerdicts.rejectedTimestamps() - unvouched
 			val distrusted = rejected + unvouched
 			val report = if (distrusted.isEmpty()) {
 				dssVerdicts
 			} else {
 				cv.timestampTokenVerifier = RejectedTimestampVerifier(distrusted)
-				validator.setProcessExecutor(TrustPolicyExecutor(distrusted))
+				validator.setProcessExecutor(
+					TrustPolicyExecutor(distrusted) { data ->
+						unvouchedIn(data) + data.timestampsDowngradedByPolicy(anchorTypes) { trustedByList(data, it) }
+					},
+				)
 				validator.setEnableEtsiValidationReport(false)
 				dssVerdicts.underTrustPolicy(rejected, unvouched, judge().second)
 			}

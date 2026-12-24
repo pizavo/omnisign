@@ -4,8 +4,13 @@ import cz.pizavo.omnisign.domain.model.config.TrustedCertificateType
 import eu.europa.esig.dss.detailedreport.jaxb.XmlSubXCV
 import eu.europa.esig.dss.detailedreport.jaxb.XmlXCV
 import eu.europa.esig.dss.diagnostic.CertificateWrapper
+import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
+import eu.europa.esig.dss.diagnostic.jaxb.XmlDiagnosticData
+import eu.europa.esig.dss.diagnostic.jaxb.XmlSigningCertificate
+import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestamp
+import eu.europa.esig.dss.diagnostic.jaxb.XmlTrusted
 import eu.europa.esig.dss.enumerations.CertificateSourceType
 import eu.europa.esig.dss.model.x509.CertificateToken
 import eu.europa.esig.dss.spi.x509.CertificateSource
@@ -148,6 +153,42 @@ class TrustPolicyDowngradeTest : FunSpec({
 
 		anchorTypesOf(stored) shouldBe
 			mapOf("C-1" to ca, "C-2" to tsa, "first" to any, "C-3" to tsa, "C-4" to tsa, "second" to tsa)
+	}
+
+	test("a timestamp is downgraded before DSS judges it by the first trusted certificate of its chain") {
+		/** Whether a timestamp by [signer] is downgraded when the store types its certificates as in [types]. */
+		fun downgraded(
+			signer: XmlCertificate?,
+			types: Map<String, TrustedCertificateType>,
+			listed: (CertificateWrapper) -> Boolean = noList,
+		): Boolean {
+			val timestamp = XmlTimestamp().apply {
+				setId("T")
+				signingCertificate = signer?.let { XmlSigningCertificate().apply { certificate = it } }
+			}
+			val data = DiagnosticData(XmlDiagnosticData().apply { usedTimestamps = listOf(timestamp) })
+			return data.timestampsDowngradedByPolicy(types, listed) == setOf("T")
+		}
+
+		/** The certificate [id] under the certificates [issuers], trusted when [trusted]. */
+		fun certificate(id: String, vararg issuers: XmlCertificate, trusted: Boolean = false) =
+			xml(id, entity = "entity-$id").apply {
+				this.trusted = XmlTrusted().apply { isValue = trusted }
+				certificateChain = issuers.map { issuer -> XmlChainItem().apply { certificate = issuer } }
+			}
+		val issuing = certificate("C-ISSUING", trusted = true)
+		val root = certificate("C-ROOT", trusted = true)
+		val stamper = certificate("C-TSA", issuing, root)
+
+		downgraded(stamper, mapOf("C-ISSUING" to ca, "C-ROOT" to tsa)) shouldBe true
+		downgraded(stamper, mapOf("C-ISSUING" to tsa, "C-ROOT" to ca)) shouldBe false
+		downgraded(stamper, mapOf("C-ISSUING" to any)) shouldBe false
+		downgraded(stamper, mapOf("entity-C-ISSUING" to ca)) shouldBe true
+		downgraded(stamper, mapOf("C-ROOT" to ca)) shouldBe false
+		downgraded(stamper, mapOf("C-ISSUING" to ca)) { it.id == "C-ISSUING" } shouldBe false
+		downgraded(certificate("C-TSA", root, trusted = true), mapOf("C-TSA" to ca, "C-ROOT" to tsa)) shouldBe true
+		downgraded(certificate("C-TSA", certificate("C-ISSUING")), mapOf("C-ISSUING" to ca)) shouldBe false
+		downgraded(null, mapOf("C-ISSUING" to ca)) shouldBe false
 	}
 
 	val token = mockk<CertificateToken>()

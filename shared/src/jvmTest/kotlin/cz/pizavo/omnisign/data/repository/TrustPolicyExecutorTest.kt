@@ -1,6 +1,7 @@
 package cz.pizavo.omnisign.data.repository
 
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
+import eu.europa.esig.dss.diagnostic.DiagnosticData
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificate
 import eu.europa.esig.dss.diagnostic.jaxb.XmlCertificateRevocation
 import eu.europa.esig.dss.diagnostic.jaxb.XmlChainItem
@@ -40,12 +41,20 @@ class TrustPolicyExecutorTest : FunSpec({
 		timestampedObjects = mutableListOf(XmlTimestampedObject())
 	}
 
-	/** Have the executor change [data] for the [rejected] timestamps, under DSS's own policy with [level] set. */
-	fun change(data: XmlDiagnosticData, rejected: Set<String>, level: Level = Level.FAIL) {
+	/**
+	 * Have the executor change [data] for the [rejected] tokens and for those [rejectedIn] finds in it, under
+	 * DSS's own policy with [level] set.
+	 */
+	fun change(
+		data: XmlDiagnosticData,
+		rejected: Set<String>,
+		level: Level = Level.FAIL,
+		rejectedIn: (DiagnosticData) -> Set<String> = { emptySet() },
+	) {
 		val policy = AdESPolicy().load(null) as EtsiValidationPolicy
 		policy.timestampConstraints.basicSignatureConstraints.prospectiveCertificateChain.level = level
 		runCatching {
-			TrustPolicyExecutor(rejected).apply {
+			TrustPolicyExecutor(rejected, rejectedIn).apply {
 				setValidationPolicy(policy)
 				setDiagnosticData(data)
 			}.execute()
@@ -148,6 +157,18 @@ class TrustPolicyExecutorTest : FunSpec({
 
 		signature.signingCertificate.certificate.revocations.single()
 			.revocation.signingCertificate.certificate.trusted.isValue shouldBe false
+	}
+
+	test("what the policy rejects in the data at hand is rejected with what it was given, before anything changes") {
+		val timestamps = listOf("given", "found", "accepted").map { timestamp(it, certificate("tsa-$it")) }
+		val data = XmlDiagnosticData().apply { usedTimestamps = timestamps }
+
+		change(data, setOf("given"), Level.WARN) { found ->
+			found.timestampList.filter { it.id == "found" && it.signingCertificate.isTrusted }.map { it.id }.toSet()
+		}
+
+		timestamps.map { it.trust().values.single() } shouldBe listOf(false, false, true)
+		timestamps.map { it.timestampedObjects.size } shouldBe listOf(0, 0, 1)
 	}
 
 	test("a timestamp that is not rejected changes nothing") {

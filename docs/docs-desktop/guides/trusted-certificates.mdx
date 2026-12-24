@@ -64,6 +64,10 @@ certificate. A signature or timestamp made with a certificate it issued shows as
 one whose chain reaches no trusted certificate, and the first of its **Errors** says why. A certificate
 that one of your trusted lists also trusts vouches for others whatever it is.
 
+When a chain holds several trusted certificates, the one nearest to the signature or timestamp decides.
+A timestamp authority's own certificate trusted as **CA** therefore keeps its timestamps from counting,
+even when the authority above it is trusted as **TSA**.
+
 If your organization's own root certificate lacks these extensions, trust the certificates it issued
 one by one, or ask whoever runs the authority for a root certificate that has them.
 

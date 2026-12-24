@@ -21,6 +21,7 @@ import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.model.InMemoryDocument
 import eu.europa.esig.dss.pades.PAdESSignatureParameters
+import eu.europa.esig.dss.pades.PAdESTimestampParameters
 import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.service.http.commons.TimestampDataLoader
@@ -29,6 +30,7 @@ import eu.europa.esig.dss.spi.DSSUtils
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
 import eu.europa.esig.dss.spi.x509.CommonTrustedCertificateSource
 import eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource
+import eu.europa.esig.dss.spi.x509.revocation.ocsp.ExternalResourcesOCSPSource
 import eu.europa.esig.dss.spi.x509.tsp.TSPSource
 import eu.europa.esig.dss.token.Pkcs12SignatureToken
 import io.kotest.assertions.arrow.core.shouldBeRight
@@ -66,6 +68,7 @@ import org.bouncycastle.cert.ocsp.CertificateID
 import org.bouncycastle.cert.ocsp.CertificateStatus
 import org.bouncycastle.cert.ocsp.OCSPRespBuilder
 import org.bouncycastle.cert.ocsp.RespID
+import org.bouncycastle.cert.ocsp.RevokedStatus
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import org.bouncycastle.operator.jcajce.JcaDigestCalculatorProviderBuilder
 import java.io.ByteArrayOutputStream
@@ -77,6 +80,7 @@ import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.minutes
 
 /**
  * Verifies that a certificate in the trust store vouches for what it issued only when it is a certificate
@@ -189,6 +193,10 @@ class TrustedNonAuthorityTest : FunSpec({
 		return leaf(JcaX509CertificateConverter().getCertificate(builder.build(signer)), key, issuer)
 	}
 
+	/** [owner] with a key store that holds none of the certificates above its own. */
+	fun withoutIssuers(owner: TestPki.Leaf): TestPki.Leaf =
+		leaf(owner.certificate, KeyPair(owner.certificate.publicKey, owner.privateKey), null)
+
 	/** A certificate authority called [name], issued by [issuer], or by itself without one. */
 	fun authority(name: String, issuer: TestPki.Leaf? = null): TestPki.Leaf =
 		certificate(name, issuer, BasicConstraints(true), authorityUsage)
@@ -203,14 +211,24 @@ class TrustedNonAuthorityTest : FunSpec({
 		return leaf(JcaX509CertificateConverter().getCertificate(holder), key, null)
 	}
 
-	/** What [responder] answers when asked about [subject], which [issuer] issued: that it is good. */
-	fun goodOcspResponse(subject: TestPki.Leaf, issuer: TestPki.Leaf, responder: TestPki.Leaf): ByteArray {
+	/**
+	 * What [responder] answers when asked about [subject], which [issuer] issued: that its certificate is good,
+	 * or what [status] says. The answer comes with the certificates of the responder and of [alongside].
+	 */
+	fun ocspResponse(
+		subject: TestPki.Leaf,
+		issuer: TestPki.Leaf,
+		responder: TestPki.Leaf,
+		status: CertificateStatus? = CertificateStatus.GOOD,
+		alongside: List<TestPki.Leaf> = emptyList(),
+	): ByteArray {
 		val digest = JcaDigestCalculatorProviderBuilder().build().get(CertificateID.HASH_SHA1)
 		val id = CertificateID(digest, JcaX509CertificateHolder(issuer.certificate), subject.certificate.serialNumber)
-		val signer = JcaX509CertificateHolder(responder.certificate)
-		val response = BasicOCSPRespBuilder(RespID(signer.subject))
-			.addResponse(id, CertificateStatus.GOOD, day(0), day(30))
-			.build(JcaContentSignerBuilder("SHA256withRSA").build(responder.privateKey), arrayOf(signer), day(0))
+		val certificates = (listOf(responder) + alongside).map { JcaX509CertificateHolder(it.certificate) }
+		val contentSigner = JcaContentSignerBuilder("SHA256withRSA").build(responder.privateKey)
+		val response = BasicOCSPRespBuilder(RespID(certificates.first().subject))
+			.addResponse(id, status, day(0), day(30))
+			.build(contentSigner, certificates.toTypedArray(), day(0))
 		return OCSPRespBuilder().build(OCSPRespBuilder.SUCCESSFUL, response).encoded
 	}
 
@@ -256,19 +274,25 @@ class TrustedNonAuthorityTest : FunSpec({
 		}
 	}
 
+	/** A verifier with which DSS changes a document whatever it finds out about its certificates. */
+	fun lenientVerifier() = CommonCertificateVerifier(true).apply {
+		alertOnMissingRevocationData = null
+		alertOnInvalidTimestamp = null
+		alertOnRevokedCertificate = null
+		alertOnExpiredCertificate = null
+		alertOnUncoveredPOE = null
+		alertOnNoRevocationAfterBestSignatureTime = null
+	}
+
 	/**
-	 * [document], which has a signature timestamp, extended to B-LT with [revocationList], the only revocation
-	 * data in it.
+	 * [document], which has a signature timestamp, extended to B-LT with [revocationList] and the answer of an
+	 * OCSP responder, [ocspResponse], when given, the only revocation data in it.
 	 */
-	fun withRevocationList(document: ByteArray, revocationList: ByteArray): ByteArray {
-		val verifier = CommonCertificateVerifier(true).apply {
+	fun withRevocationData(document: ByteArray, revocationList: ByteArray, ocspResponse: ByteArray? = null): ByteArray {
+		val verifier = lenientVerifier().apply {
 			crlSource = ExternalResourcesCRLSource(InMemoryDocument(revocationList))
+			ocspResponse?.let { ocspSource = ExternalResourcesOCSPSource(InMemoryDocument(it)) }
 			isCheckRevocationForUntrustedChains = true
-			alertOnMissingRevocationData = null
-			alertOnInvalidTimestamp = null
-			alertOnExpiredCertificate = null
-			alertOnUncoveredPOE = null
-			alertOnNoRevocationAfterBestSignatureTime = null
 		}
 		val parameters = PAdESSignatureParameters().apply { signatureLevel = SignatureLevel.PAdES_BASELINE_LT }
 		val service = PAdESService(verifier).apply {
@@ -277,6 +301,17 @@ class TrustedNonAuthorityTest : FunSpec({
 		}
 		return service.extendDocument(InMemoryDocument(document), parameters).openStream().use { it.readBytes() }
 	}
+
+	/** [document] with a document timestamp by [tsa] that says it was made ten days ago. */
+	fun stamped(document: ByteArray, tsa: TestPki.Leaf): ByteArray =
+		LocalTestTsa.start(tsa.p12, password, genTime = { day(-10) }).use { server ->
+			val service = PAdESService(lenientVerifier()).apply {
+				setPdfObjFactory(PdfBoxNativeObjectFactory())
+				setTspSource(OnlineTSPSource(server.url).apply { setDataLoader(TimestampDataLoader()) })
+			}
+			service.timestamp(InMemoryDocument(document), PAdESTimestampParameters())
+				.openStream().use { it.readBytes() }
+		}
 
 	val factory = DssServiceFactory(mockk(relaxed = true))
 	afterSpec { factory.shutdownTrustedSources() }
@@ -432,7 +467,7 @@ class TrustedNonAuthorityTest : FunSpec({
 		val stamper = certificate("Stamper")
 		val stamped = signed(signer, certificate("Issued stamper", stamper, timeStamping = true), age = 10)
 		val revocationLists = TestPki(issuer.certificate, issuer.privateKey)
-		val pdf = withRevocationList(stamped, revocationLists.buildCrl(day(-9), day(30)).encoded)
+		val pdf = withRevocationData(stamped, revocationLists.buildCrl(day(-9), day(30)).encoded)
 		val revoked = mapOf(signer.certificate.serialNumber to day(-1))
 		published["/${issuer.certificate.serialNumber}"] =
 			revocationLists.buildCrl(day(0), day(30), revoked = revoked, reason = CRLReason.keyCompromise).encoded
@@ -446,11 +481,73 @@ class TrustedNonAuthorityTest : FunSpec({
 		signature.revocations shouldBe unknown.revocations
 	}
 
+	val lateIssuer = authority("Late CA")
+	val lateSigner = certificate("Late signer", lateIssuer, ocspUrl = "http://127.0.0.1:${server.address.port}/late")
+	val latePerson = certificate("Late person")
+	val lateStamper = certificate("Late stamper", latePerson, timeStamping = true)
+	val lateRevocation = Date(day(-10).time + 43_200_000L)
+	val trustedResponder = certificate("Trusted responder", lateIssuer, ocspSigning = true)
+
+	/**
+	 * The revocation list that says the signer's certificate was revoked half a day after the signatures by it
+	 * were made. DSS is content with it as long as a timestamp proves that a signature is older than the list.
+	 * Otherwise it needs newer revocation data and asks the responder.
+	 */
+	val lateRevocationList = TestPki(lateIssuer.certificate, lateIssuer.privateKey).buildCrl(
+		day(-9),
+		day(30),
+		revoked = mapOf(lateSigner.certificate.serialNumber to lateRevocation),
+		reason = CRLReason.keyCompromise,
+	).encoded
+
+	test("what a responder says that only the second validation asks counts for nothing when a person issued it")
+		.config(timeout = 2.minutes, blockingTest = true) {
+			val pdf = withRevocationData(signed(lateSigner, lateStamper, age = 10), lateRevocationList)
+			val responder = certificate("Late responder", latePerson, ocspSigning = true)
+			published["/late"] = ocspResponse(lateSigner, lateIssuer, responder)
+			val unknown = validate(pdf, lateIssuer to ca).signatures.single()
+
+			val signature = validate(pdf, lateIssuer to ca, latePerson to any).signatures.single()
+
+			unknown.verdict() shouldBe (ValidationIndication.INDETERMINATE to "REVOKED_NO_POE")
+			signature.verdict() shouldBe unknown.verdict()
+			signature.revocations shouldBe unknown.revocations
+			signature.revocations.associate { it.method to it.accepted } shouldBe mapOf("CRL" to true, "OCSP" to false)
+			signature.errors.first() shouldBe LocalizableText.of(MessageKey.VALIDATION_REJECTED_TIMESTAMP_NO_PROOF)
+		}
+
+	mapOf("the person" to latePerson, "the signers' authority" to lateIssuer).forEach { (name, above) ->
+		test("a timestamp under $name proves nothing when only the second validation learns who issued it")
+			.config(timeout = 2.minutes, blockingTest = true) {
+				val missing = authority("Missing issuer under $name", above)
+				val issuer = withoutIssuers(authority("Issuer under $name", missing))
+				val stamper = certificate("Stamper under $name", issuer, timeStamping = true)
+				val responder = certificate("Responder under $name", issuer, ocspSigning = true)
+				val pdf = stamped(
+					withRevocationData(
+						signed(lateSigner, stamper, age = 10),
+						lateRevocationList,
+						ocspResponse(stamper, issuer, trustedResponder),
+					),
+					lateStamper,
+				)
+				val revoked = RevokedStatus(lateRevocation, CRLReason.keyCompromise)
+				published["/late"] = ocspResponse(lateSigner, lateIssuer, responder, revoked, listOf(issuer, missing))
+				val unknown = validate(pdf, lateIssuer to ca).signatures.single()
+
+				val signature = validate(pdf, lateIssuer to ca, latePerson to any).signatures.single()
+
+				unknown.verdict() shouldBe (ValidationIndication.INDETERMINATE to "REVOKED_NO_POE")
+				signature.verdict() shouldBe unknown.verdict()
+				signature.timestamps.single().indication shouldBe ValidationIndication.INDETERMINATE
+			}
+	}
+
 	test("a trusted certificate that is no authority cannot have another one confirm that a certificate is good") {
 		val person = certificate("Person")
 		val signer = certificate("Signer", realCa, ocspUrl = "http://127.0.0.1:${server.address.port}/ocsp")
 		val responder = certificate("Responder", person, ocspSigning = true)
-		published["/ocsp"] = goodOcspResponse(signer, realCa, responder)
+		published["/ocsp"] = ocspResponse(signer, realCa, responder)
 		val pdf = signed(signer)
 
 		val report = validate(pdf, realCa to ca, person to any)
