@@ -303,6 +303,22 @@ class OidcUserInfoServiceTest : FunSpec({
         requests.single().headers[HttpHeaders.Authorization] shouldBe "Bearer gh-token"
     }
 
+    test("fetchGitHubEmails reads all the addresses of an account that has more than GitHub sends unasked") {
+        val addresses = (1..100).map { "address-$it@example.com" }
+        val gitHub = HttpClient(MockEngine { request ->
+            val asked = request.url.parameters["per_page"]?.toInt() ?: 30
+            val page = addresses.take(asked.coerceAtMost(100)).map { """{"email":"$it","verified":true}""" }
+            respond(
+                page.joinToString(prefix = "[", postfix = "]"),
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }) {
+            install(ContentNegotiation) { json() }
+        }
+
+        OidcUserInfoService(gitHub).fetchGitHubEmails("gh-token").shouldNotBeNull().map { it.email } shouldBe addresses
+    }
+
     test("fetchGitHubEmails reads each address with its flags, in the order GitHub lists them") {
         answering(octocatEmails).fetchGitHubEmails("gh-token") shouldBe listOf(
             GitHubEmail("Octocat@Example.com", verified = true, primary = true),

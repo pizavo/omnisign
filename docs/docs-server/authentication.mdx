@@ -103,10 +103,11 @@ otherwise. `["*"]` checks neither the domain nor this.
   `verifyIdToken` on. The claim says whether the address's domain is verified in the user's tenant;
   without it, a domain list admits nobody.
 - **GitHub** has no claim either, and its user API shows only the public profile address. With the
-  `user:email` scope OmniSign reads the account's email list, private addresses included, and signs
-  the user in under a verified address in one of the domains: the primary address when it is one,
-  and otherwise the first. Without the scope only the public address can be judged, and as nothing
-  then says it is verified, a concrete list admits no GitHub user unless `assumeEmailVerified` is on.
+  `user:email` scope OmniSign reads the account's email list, private addresses included and up to a
+  hundred of them, and signs the user in under a verified address in one of the domains: the primary
+  address when it is one, and otherwise the first. Without the scope only the public address can be
+  judged, and as nothing then says it is verified, a concrete list admits no GitHub user unless
+  `assumeEmailVerified` is on.
 
 When the provider's signed id_token names an address, OmniSign judges that address and its flag
 rather than the UserInfo ones, and the session carries it.

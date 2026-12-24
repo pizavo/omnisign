@@ -116,6 +116,9 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
      * [GITHUB_USER_EMAILS_API_URL] holds every address of the account, each with a `verified` and
      * a `primary` flag; reading it needs the `user:email` scope.
      *
+     * One request reads a hundred addresses, the most GitHub answers with at once. An account with more, of which
+     * there is hardly any, is judged by these: reading on would send the token to a URL taken from the answer.
+     *
      * An address listed more than once is reported once, under its first spelling: verified only
      * if every listing that says anything about it says so, and primary if any listing says so.
      * Listings are matched after lower-casing them. Ignoring case character by character instead
@@ -164,8 +167,11 @@ class OidcUserInfoService(private val httpClient: HttpClient) {
     }
 
     companion object {
-        /** GitHub's list of the authenticated account's addresses, each with a `verified` and a `primary` flag. */
-        const val GITHUB_USER_EMAILS_API_URL = "https://api.github.com/user/emails"
+        /**
+         * GitHub's list of the authenticated account's addresses, each with a `verified` and a `primary` flag. GitHub
+         * answers with 30 of them unless asked for more, and with 100 at the most.
+         */
+        const val GITHUB_USER_EMAILS_API_URL = "https://api.github.com/user/emails?per_page=100"
 
         /** The claim that identifies the user at a provider that speaks OpenID Connect. */
         private val SUBJECT_CLAIMS = listOf("sub")
