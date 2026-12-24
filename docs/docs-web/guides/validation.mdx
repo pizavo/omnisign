@@ -37,6 +37,10 @@ If the server's configuration for the active profile cannot be used, for example
 algorithm it selects is also among the disabled ones, the panel sends nothing and shows a
 configuration error that names the cause. Only the server's administrator can correct it.
 
+The server spends at most one minute of [computing time](/server/security#computing-time) on a document.
+When checking one takes longer, the panel says that the document takes too much computing time to check.
+Trying again doesn't help. No ordinary document comes near the limit, so don't trust one that does.
+
 ## 3. Read the results
 
 The report is rendered exactly as in the desktop app: an overall badge (**VALID**, **INDETERMINATE**,

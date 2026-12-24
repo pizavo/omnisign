@@ -229,6 +229,8 @@ internal object EnglishMessages {
 		MessageKey.TIMESTAMP_SHA256_REJECTED ->
 			"Timestamp server (%1\$s) rejected the request: %2\$s. The server does not accept SHA256, the hash " +
 				"algorithm set for the timestamp server; set another one it supports."
+		MessageKey.DOCUMENT_TOO_COSTLY ->
+			"The document takes too much computing time to check"
 		MessageKey.VALIDATION_VALIDATION_FAILED ->
 			"Validation failed"
 		MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED ->

@@ -24,6 +24,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.model.result.SigningResult
 import cz.pizavo.omnisign.domain.model.validation.ValidationReport
 import cz.pizavo.omnisign.domain.model.value.sensitive
+import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.repository.ConfigRepository
 import cz.pizavo.omnisign.domain.repository.TrustStore
 import cz.pizavo.omnisign.domain.service.AlgorithmExpirationChecker
@@ -43,6 +44,7 @@ import java.io.File
  *
  * @param timestampServer The address of the timestamp server, for operations that need one.
  * @param timeoutMillis The configured timeout of the OCSP and CRL requests.
+ * @param workLimits How much computing time one operation may take.
  */
 class DocumentOperations(
 	private val factory: DssServiceFactory,
@@ -50,6 +52,7 @@ class DocumentOperations(
 	private val directory: File,
 	timestampServer: String? = null,
 	timeoutMillis: Int = 5_000,
+	workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) {
 
 	/** The configuration of every operation. */
@@ -67,6 +70,11 @@ class DocumentOperations(
 		coEvery { it.getCurrentConfig() } returns AppConfig(global = GlobalConfig())
 	}
 
+	/** What the renewal checks would keep of their answers, a cache that never holds any. */
+	val renewalCache: RenewalCheckCache = mockk<RenewalCheckCache>(relaxed = true).also {
+		every { it.get(any()) } returns null
+	}
+
 	private val guard = TimestampHashAlgorithmGuard(AlgorithmExpirationChecker())
 
 	private val signing: DssSigningRepository by lazy {
@@ -77,18 +85,18 @@ class DocumentOperations(
 			DssTokenService(mockk<PasswordCallback>(), pkcs11Discoverer = discoverer), configRepository,
 			mockk(relaxed = true), factory, AlgorithmExpirationChecker(), DssWarningSanitizer(), TspErrorDetector(),
 			trustStore, DocumentInputErrorDetector(), Pkcs11SessionCache(), SignatureSpaceErrorDetector(),
-			DssLogCapture(), guard, Pkcs11TokenLocks(), signingKeyCheckerAt(),
+			DssLogCapture(), guard, Pkcs11TokenLocks(), signingKeyCheckerAt(), workLimits = workLimits,
 		)
 	}
 
 	private val archiving = DssArchivingRepository(
 		configRepository, factory, DssWarningSanitizer(), TspErrorDetector(), RevocationErrorDetector(),
-		DocumentInputErrorDetector(), trustStore, mockk(relaxed = true), SignatureSpaceErrorDetector(),
-		DssLogCapture(), guard,
+		DocumentInputErrorDetector(), trustStore, renewalCache, SignatureSpaceErrorDetector(),
+		DssLogCapture(), guard, workLimits,
 	)
 
 	private val validation =
-		DssValidationRepository(factory, trustStore, DssWarningSanitizer(), DocumentInputErrorDetector())
+		DssValidationRepository(factory, trustStore, DssWarningSanitizer(), DocumentInputErrorDetector(), workLimits)
 
 	/** Sign [document] at [level] as [signer], with a signature that shows as [look] says, if it does. */
 	suspend fun sign(

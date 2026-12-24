@@ -74,6 +74,7 @@
 	<string name="err_timestamp_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s</string>
 	<string name="err_timestamp_hash_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá %3$s, hašovací algoritmus nastavený pro server časových razítek; nastavte algoritmus, který podporuje, například SHA256.</string>
 	<string name="err_timestamp_sha256_rejected">Server časových razítek (%1$s) požadavek odmítl: %2$s. Server nepřijímá SHA256, hašovací algoritmus nastavený pro server časových razítek; nastavte jiný algoritmus, který podporuje.</string>
+	<string name="err_document_too_costly">Kontrola dokumentu vyžaduje příliš mnoho výpočetního času</string>
 	<string name="err_validation_validation_failed">Ověření selhalo</string>
 	<string name="err_validation_remote_validation_failed">Vzdálené ověření selhalo</string>
 	<string name="err_validation_invalid_document">Soubor se nepodařilo přečíst: není to platné PDF, je poškozený, nebo je k jeho otevření potřeba heslo</string>

@@ -152,6 +152,25 @@ class StatusPagesTest : FunSpec({
 		}
 	}
 
+	test("OperationException with a document that takes too much computing time returns 422 DOCUMENT_TOO_COSTLY") {
+		val details = "It takes more than 1m of computing time to check this document."
+		listOf(
+			ValidationError.documentTooCostly(details),
+			ArchivingError.documentTooCostly(details),
+			SigningError.documentTooCostly(details),
+		).forEach { error ->
+			testApplication {
+				configureTestApp { throw OperationException(error) }
+				val response = client.get("/test")
+				response.status shouldBe HttpStatusCode.UnprocessableEntity
+				val body = Json.decodeFromString<ApiError>(response.bodyAsText())
+				body.error shouldBe "DOCUMENT_TOO_COSTLY"
+				body.message shouldBe "The document takes too much computing time to check"
+				body.details shouldBe details
+			}
+		}
+	}
+
 	test("OperationException with ValidationError.InvalidPolicy returns 500 and sends neither the server's policy file nor the reason") {
 		val path = "/etc/omnisign/policies/strict-policy.xml"
 		val reason = "cvc-elt.1.a: Cannot find the declaration of element 'NotAPolicy'."

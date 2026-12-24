@@ -29,7 +29,7 @@ import org.koin.test.verify.injectedParameters
  * resolved with `getOrNull` and bound by an entry point only where it runs the warm-up. [Boolean] joins the
  * primitives Koin already whitelists (`String`, `Int`, `Long`, `Double`) because `AiaFetchPolicy`
  * takes its switch as a literal that each entry point sets, not as a value from the graph. So does [Duration]
- * for `RevocationDownloadLimits`.
+ * for `RevocationDownloadLimits` and `DocumentWorkLimits`.
  * `Pkcs11DiagnosticsService` is given `ProcessBuilder::start` as a literal too, a function with no
  * default, so its definition alone is declared to take a `Function1` rather than every definition.
  *

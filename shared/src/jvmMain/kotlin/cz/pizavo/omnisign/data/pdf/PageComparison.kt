@@ -1,5 +1,7 @@
 package cz.pizavo.omnisign.data.pdf
 
+import cz.pizavo.omnisign.data.repository.DocumentWork
+import cz.pizavo.omnisign.data.repository.WorkCheckingPdfReader
 import eu.europa.esig.dss.pdf.PdfAnnotation
 import eu.europa.esig.dss.pdf.PdfDocumentReader
 import eu.europa.esig.dss.pdf.modifications.CommonPdfModification
@@ -35,12 +37,13 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 		signedRevisionReader: PdfDocumentReader,
 		finalRevisionReader: PdfDocumentReader,
 	): List<PdfModification> {
-		val signed = signedRevisionReader as PdfBoxDocumentReader
-		val final = finalRevisionReader as PdfBoxDocumentReader
+		val signed = signedRevisionReader.ofPdfBox()
+		val final = finalRevisionReader.ofPdfBox()
 		val before = PageFingerprints(signed.pdDocument)
 		val now = last?.takeIf { it.first === final }?.second
 			?: PageFingerprints(final.pdDocument).also { last = final to it }
 		return (1..minOf(signed.numberOfPages, final.numberOfPages)).filter { number ->
+			DocumentWork.current()?.check()
 			try {
 				before.of(signed.getPDPage(number), signed.getPDPage(number).annotations) !=
 					now.of(final.getPDPage(number), annotationsKept(number, signed, final))
@@ -51,6 +54,10 @@ class PageComparison : PdfDifferencesFinder by DefaultPdfDifferencesFinder() {
 			}
 		}.map { CommonPdfModification(it) }
 	}
+
+	/** The reader that PDFBox gives the pages through, which a [WorkCheckingPdfReader] stands in front of. */
+	private fun PdfDocumentReader.ofPdfBox(): PdfBoxDocumentReader =
+		(if (this is WorkCheckingPdfReader) reader else this) as PdfBoxDocumentReader
 
 	/** Take the page with [number] for one that looks different, as [cause] keeps it from being read. */
 	private fun unreadable(number: Int, cause: Throwable): Boolean {

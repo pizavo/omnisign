@@ -42,10 +42,10 @@ import org.koin.test.verify.injectedParameters
  * the graph, but [serverModule] hands several of them literal values closed over from its own
  * arguments: [Sensitive] and [Map] reach `ServerSecrets`, [SessionConfig] reaches `JwtSessionService`,
  * and [HttpClientEngine] reaches the outbound `HttpClient`. [Boolean] reaches `AiaFetchPolicy`, and
- * [Duration] `RevocationDownloadLimits`, which `jvmRepositoryModule` and the server's override both build
- * from literals. Each would otherwise be
- * reported missing. Whitelisting them is safe precisely because nothing declares them: no definition
- * could resolve one from the graph even if it asked. `Pkcs11DiagnosticsService` is given
+ * [Duration] `RevocationDownloadLimits` and `DocumentWorkLimits`, which `jvmRepositoryModule` and the
+ * server's overrides both build from literals. Each would otherwise be reported missing. Whitelisting them
+ * is safe precisely because nothing declares them: no definition could resolve one from the graph even if it
+ * asked. `Pkcs11DiagnosticsService` is given
  * `ProcessBuilder::start` as a literal, a function with no default, so its definition alone is declared
  * to take a `Function1`, as in [cz.pizavo.omnisign.di.JvmKoinGraphTest]. [IdTokenVerifier] is given the function
  * that fetches a provider's keys in the same way, and [OutboundHttpClient] the proxy of `server.yml`.

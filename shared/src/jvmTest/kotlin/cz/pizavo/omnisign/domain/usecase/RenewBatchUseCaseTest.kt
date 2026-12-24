@@ -871,6 +871,36 @@ class RenewBatchUseCaseTest : FunSpec({
         result.errors shouldBe 1
     }
 
+    test("a document that takes too much computing time is an error in its row, and the run goes on") {
+        val dir = subDir("costly")
+        val (checked, extended, good) = listOf("a-checked.pdf", "b-extended.pdf", "c-good.pdf")
+            .map { name -> File(dir, name).also { it.writeText("original") } }
+        val refusal = ArchivingError.documentTooCostly(details = "It takes more than 15m of computing time.").left()
+
+        coEvery { archivingRepository.needsArchivalRenewal(checked.absolutePath, any(), any()) } returns refusal
+        coEvery { archivingRepository.needsArchivalRenewal(extended.absolutePath, any(), any()) } returns
+            RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        coEvery { archivingRepository.extendDocument(match { it.inputName == extended.name }) } returns refusal
+        coEvery { archivingRepository.needsArchivalRenewal(good.absolutePath, any(), any()) } returns
+            RenewalAssessment.notNeeded().right()
+
+        val log = File(dir, "renewal.log")
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)), logFile = log.absolutePath)
+        val result = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))()
+
+        result.shouldNotBeNull()
+        val rows = result.jobs.single().files.associateBy { File(it.path).name }
+        listOf(checked, extended).forEach { file ->
+            val row = rows.getValue(file.name)
+            row.status shouldBe RenewFileStatus.Status.ERROR
+            row.message.shouldNotBeNull() shouldContain "The document takes too much computing time to check"
+            log.readText() shouldContain "[ERROR] ${file.absolutePath}"
+            file.readText() shouldBe "original"
+        }
+        rows.getValue(good.name).status shouldBe RenewFileStatus.Status.SKIPPED
+        result.success shouldBe false
+    }
+
     test("renewal buffer from job is forwarded to check use case") {
         val dir = subDir("buf-fwd")
         val file = File(dir, "buf-fwd.pdf").also { it.createNewFile() }

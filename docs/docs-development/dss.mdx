@@ -372,8 +372,9 @@ certificate when the document holds an answer it calls acceptable and fresh, and
 responder gave it an acceptable answer. So every verifier the factory builds gets an
 `OcspResponderVerifier`, a `RevocationDataVerifier` that calls an answer neither unless its signer
 passes the rule. DSS then goes on as if it did not have the answer, and its alerts say that newer data
-is missing when none can be had. `createDefaultRevocationDataVerifier()` gives a class of its own that
-cannot be extended, so the settings are repeated, and `OcspResponderVerifierTest` compares them with
+is missing when none can be had. It extends `WorkCheckingRevocationDataVerifier`, which checks the
+computing time described below and repeats the settings of `createDefaultRevocationDataVerifier()`, as
+that gives a class of its own that cannot be extended. `OcspResponderVerifierTest` compares them with
 DSS's. `NewerRevocationDataTest` counts the requests: honest documents cause the same ones as with DSS's
 own check.
 
@@ -390,6 +391,25 @@ each answer.
 it does not make a B-LT document ready to be sealed. After an extension it counts neither as data the
 document holds nor as newer data, so the result still names every certificate whose data could not be
 had. `RefusedAnswerExtensionTest` checks that.
+
+How much computing time an operation may spend on one document is up to a `DocumentWork`, with the
+`DocumentWorkLimits` the Koin binding gives, one set for each kind of app as above. The repositories run
+each call into DSS that reads the document through `DocumentWork.run`, which counts the CPU time of the
+thread, and turn a `DocumentTooCostlyError` into the `DocumentTooCostly` error of their family. DSS
+offers no way to stop it, so the factory hands it objects that ask the current `DocumentWork` whether to
+go on, in every place where a document can make DSS repeat a step very often:
+
+| Object                               | What it ends                                                     |
+|--------------------------------------|------------------------------------------------------------------|
+| `VerificationWorkCheck`              | Any loop that verifies signatures through BouncyCastle           |
+| `WorkCheckingCertificateSource`      | The search for issuers among many certificates or OCSP answers   |
+| `WorkCheckingRevocationDataVerifier` | The check of many revocation lists                               |
+| `WorkCheckingPdfObjectFactory`       | The comparison of each signed state of the PDF with the last one |
+
+None of them changes an answer DSS gets, which `HonestReportTest` shows by comparing whole reports. A
+step that calls nothing back until it is done, such as the comparison of annotations, is refused
+beforehand when it would take longer than the time that is left. When you upgrade DSS, run
+`CostlyDocumentsTest`: it fails when a step has lost its check.
 
 `buildPdfObjectFactory()` returns a `PdfBoxNativeObjectFactory` that spills large documents to a
 temporary file once the in-heap limit is exceeded, so signing a large PDF does not scale with its size

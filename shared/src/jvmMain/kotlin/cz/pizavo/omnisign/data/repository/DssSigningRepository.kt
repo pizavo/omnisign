@@ -110,6 +110,7 @@ class DssSigningRepository(
 	private val signingKeyExpirationChecker: SigningKeyExpirationChecker,
 	private val listingLimit: TokenListingLimit<List<CertificateEntry>?> = TokenListingLimit(),
 	private val libraryNames: SunPkcs11LibraryNames = SunPkcs11LibraryNames(),
+	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : SigningRepository {
 	
 	private var discoveredTokens: List<TokenInfo> = emptyList()
@@ -191,6 +192,10 @@ class DssSigningRepository(
 	 *
 	 * Fails with [SigningError.OversizedDocument] when the document's streams unpack to too much data (see
 	 * [withinUnpackingLimits]).
+	 *
+	 * Fails with [SigningError.DocumentTooCostly] when the document takes more computing time than
+	 * [workLimits] allow (see [DocumentWork]): the signature itself takes little, but DSS reads the signatures
+	 * the document already carries, and at B-LT and B-LTA checks their certificates to embed what they need.
 	 *
 	 * An exception that stops a signature whose caller was cancelled by then, such as the one a login given up
 	 * on the token's PIN pad ends with, ends it cancelled rather than with an error, and so does finding no key
@@ -294,9 +299,10 @@ class DssSigningRepository(
 					signingChainRevocation(signatureParams, verifier)?.let { return certificateRevokedError(it).left() }
 				}
 				val certIdNames = buildCertIdNames(privateKey)
+				val work = DocumentWork(workLimits)
 				val keyLogSession = logCapture.start()
 				val (signatureValue, keyWarnings) = try {
-					val dataToSign: ToBeSigned = service.getDataToSign(document, signatureParams)
+					val dataToSign: ToBeSigned = work.run { service.getDataToSign(document, signatureParams) }
 					signWith(resolvedKey, dataToSign, signatureParams.signatureAlgorithm) to keyLogSession.stop()
 				} finally {
 					keyLogSession.stop()
@@ -304,15 +310,16 @@ class DssSigningRepository(
 				giveBack(resolvedKey)
 				val logSession = logCapture.start()
 				try {
-					val signedDocument = service.signDocument(document, signatureParams, signatureValue)
+					val signedDocument = work.run { service.signDocument(document, signatureParams, signatureValue) }
 					val signingWarnings = statusAlert.drain() + (keyWarnings + logSession.stop()).distinct()
 					
 					val outputBytes = withContext(Dispatchers.IO) {
 						signedDocument.openStream().use { it.readAllBytes() }
 					}
 					
-					val created =
+					val created = work.run {
 						readCreatedSignature(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+					}
 					val reachedLevel = created?.level
 					val fallsShort = reachedLevel == null || reachedLevel < effectiveLevel
 					val sanitized = warningSanitizer.sanitize(
@@ -360,6 +367,8 @@ class DssSigningRepository(
 			} else {
 				SigningError.signingFailed(details = details, cause = e).left()
 			}
+		} catch (e: DocumentTooCostlyError) {
+			SigningError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			SigningError.signingFailed(details = loggedDetailsOf(e), cause = e).left()
 		}

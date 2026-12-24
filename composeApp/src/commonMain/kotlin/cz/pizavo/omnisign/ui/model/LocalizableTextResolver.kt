@@ -96,6 +96,7 @@ internal val MESSAGE_RES: Map<MessageKey, StringResource> = mapOf(
 	MessageKey.TIMESTAMP_REJECTED to Res.string.err_timestamp_rejected,
 	MessageKey.TIMESTAMP_HASH_REJECTED to Res.string.err_timestamp_hash_rejected,
 	MessageKey.TIMESTAMP_SHA256_REJECTED to Res.string.err_timestamp_sha256_rejected,
+	MessageKey.DOCUMENT_TOO_COSTLY to Res.string.err_document_too_costly,
 	MessageKey.VALIDATION_VALIDATION_FAILED to Res.string.err_validation_validation_failed,
 	MessageKey.VALIDATION_REMOTE_VALIDATION_FAILED to Res.string.err_validation_remote_validation_failed,
 	MessageKey.VALIDATION_INVALID_DOCUMENT to Res.string.err_validation_invalid_document,

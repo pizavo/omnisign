@@ -129,6 +129,10 @@ without the certificates you trust, and the renewal it may need would fail for t
 | `[TERMINAL]`  | The deadline has passed — reported once, then left alone                                |
 | `[ERROR]`     | The step failed; **the original file is left untouched**                                |
 
+A document that takes more than 15 minutes of [computing time](validate#computing-time) to check or
+extend is an `[ERROR]` as well, and the run goes on with the next one. No ordinary document needs that
+long, so find out where it comes from before you keep it in the archive.
+
 A dry run tags each file with the step it would take, as a renewal tags it with the step it took, and
 says what that step is:
 

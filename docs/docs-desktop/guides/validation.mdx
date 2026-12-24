@@ -40,6 +40,13 @@ validate, a **Loading trusted lists…** progress bar appears at the top of the 
 action waits until it finishes. The bar is indeterminate until the EU LOTL has been fetched and the
 member-state and custom lists are known, then becomes a determinate *"loaded of N"* bar.
 
+What a document holds decides how long checking it takes, and a document can be made so that checking
+it would take hours. OmniSign therefore spends at most 15 minutes of computing time on one document,
+not counting the time it waits for servers. When a document needs more, the panel shows the error *"The
+document takes too much computing time to check"* instead of a result. The Sign and Timestamp dialogs
+and the renewal of archived documents have the same limit. No ordinary document comes near it, so don't
+trust one that does.
+
 {/* Animated AVIF (`avis`): Docusaurus's markdown image pipeline cannot read its dimensions, so it stays raw JSX and reaches the enlarge overlay via ZoomableImage. */}
 <ZoomableImage src={useBaseUrl('/img/desktop/validation-refresh.avif')} alt="Refreshing the Signature panel to validate the document" />
 

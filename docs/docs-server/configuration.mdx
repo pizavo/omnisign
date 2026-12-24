@@ -418,6 +418,9 @@ uploads on disk. A free turn goes to the waiting client with the fewest document
 client with many documents doesn't make everyone else wait for all of them. A client is the signed-in
 user, or without authentication an address or network, as in [`rateLimiting`](#ratelimiting).
 
+A small document can take long to check as well, so its size isn't the only limit: a document may take
+at most one minute of [computing time](security#computing-time), and no setting changes that.
+
 ### `organizationName`
 
 Optional deploy-time branding label for the operator running this server (e.g.

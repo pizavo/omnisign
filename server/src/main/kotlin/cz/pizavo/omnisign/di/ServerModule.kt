@@ -32,6 +32,7 @@ import cz.pizavo.omnisign.config.TrustReconciler
 import cz.pizavo.omnisign.config.withOutboundProxy
 import cz.pizavo.omnisign.config.withoutServerInternals
 import cz.pizavo.omnisign.data.repository.AiaFetchPolicy
+import cz.pizavo.omnisign.data.repository.DocumentWorkLimits
 import cz.pizavo.omnisign.data.repository.OutboundHttpClient
 import cz.pizavo.omnisign.data.repository.RevocationDownloadLimits
 import cz.pizavo.omnisign.data.trust.FileTrustStore
@@ -81,8 +82,8 @@ import java.nio.file.Path
  *   binding, which lets AIA downloads reach internal addresses. The server blocks them unless
  *   [cz.pizavo.omnisign.config.AiaConfig.allowPrivateAddresses] is set, because the URLs come from
  *   the documents anyone can send it.
- * - [RevocationDownloadLimits] for documents that anyone can send, overriding the more generous ones the
- *   `jvmRepositoryModule` binds for the user's own documents.
+ * - [RevocationDownloadLimits] and [DocumentWorkLimits] for documents that anyone can send, overriding the
+ *   more generous ones the `jvmRepositoryModule` binds for the user's own documents.
  * - [CredentialStore] ([EmptyCredentialStore]) when [AllowedOperation.SIGN] is not allowed,
  *   overriding the keyring-backed store from `jvmRepositoryModule` so a server that only
  *   validates or timestamps never opens the host's keychain. A signing server keeps the keyring
@@ -182,6 +183,7 @@ fun serverModule(serverConfig: ServerConfig, secrets: ServerSecrets, signingConf
 	single { TrustReconciler(get()) }
 	single { AiaFetchPolicy(allowPrivateAddresses = serverConfig.aia.allowPrivateAddresses) }
 	single { RevocationDownloadLimits.FOR_ANYONES_DOCUMENTS }
+	single { DocumentWorkLimits.FOR_ANYONES_DOCUMENTS }
 
 	if (AllowedOperation.SIGN in serverConfig.operations.allowed) {
 		single { MutableStateFlow(false) }

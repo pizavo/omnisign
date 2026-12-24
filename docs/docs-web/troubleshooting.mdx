@@ -91,6 +91,8 @@ instead:
 - an operation, a certificate, or timestamping that the server does not permit;
 - a document larger than the server's `maxFileSize` (100 MB by default), with the limit named in the
   message when the app can read it from the server;
+- a document that takes the server too much
+  [computing time](/server/security#computing-time) to check;
 - too many requests from your network address;
 - a timestamp the server could not obtain;
 - when you validate, a file that is not a PDF, is too damaged to read, or needs a password to open;

@@ -219,9 +219,11 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is SigningError.LockedDocument -> HttpStatusCode.UnprocessableEntity to "LOCKED_DOCUMENT"
 		is SigningError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
 		is SigningError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is SigningError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 
 		is ValidationError.InvalidDocument -> HttpStatusCode.BadRequest to "INVALID_DOCUMENT"
 		is ValidationError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is ValidationError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 		is ValidationError.InvalidPolicy -> HttpStatusCode.InternalServerError to "INVALID_POLICY"
 		is ValidationError.ValidationFailed -> HttpStatusCode.InternalServerError to "VALIDATION_FAILED"
 
@@ -232,6 +234,7 @@ private suspend fun ApplicationCall.respondOperationError(error: OperationError,
 		is ArchivingError.EncryptedDocument -> HttpStatusCode.UnprocessableEntity to "ENCRYPTED_DOCUMENT"
 		is ArchivingError.MalformedDocument -> HttpStatusCode.BadRequest to "MALFORMED_DOCUMENT"
 		is ArchivingError.OversizedDocument -> HttpStatusCode.UnprocessableEntity to "OVERSIZED_DOCUMENT"
+		is ArchivingError.DocumentTooCostly -> HttpStatusCode.UnprocessableEntity to "DOCUMENT_TOO_COSTLY"
 
 		is ConfigurationError.LoadFailed -> HttpStatusCode.InternalServerError to "CONFIG_LOAD_FAILED"
 		is ConfigurationError.SaveFailed -> HttpStatusCode.InternalServerError to "CONFIG_SAVE_FAILED"

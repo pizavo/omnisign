@@ -309,8 +309,10 @@ paths:
             reads from one document (`OVERSIZED_DOCUMENT`), a level above `PADES_BASELINE_B`, which
             carries a timestamp, while TIMESTAMP is disabled, the hash
             algorithm is past its expiration date under a FAIL level, the signing key is of a type
-            and size past theirs under such a level (`EXPIRED_KEY`), or the revocation data shows
-            the signing certificate, or a certificate above it in its chain, revoked or suspended.
+            and size past theirs under such a level (`EXPIRED_KEY`), the revocation data shows
+            the signing certificate, or a certificate above it in its chain, revoked or suspended,
+            or checking the signatures the document already has takes more than the minute of computing
+            time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -443,8 +445,9 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            Invalid resolved configuration, or a document whose compressed data unpacks to more than
-            the server reads from one document (`OVERSIZED_DOCUMENT`).
+            Invalid resolved configuration, a document whose compressed data unpacks to more than
+            the server reads from one document (`OVERSIZED_DOCUMENT`), or one that takes more than the
+            minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
@@ -454,6 +457,8 @@ paths:
                   value: { error: INVALID_CONFIGURATION, message: "..." }
                 oversized:
                   value: { error: OVERSIZED_DOCUMENT, message: "The document holds compressed data that would take up too much memory once unpacked, so it was not processed" }
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -553,12 +558,16 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           description: >
-            Invalid resolved configuration, an encrypted document, or a document whose compressed data
-            unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`).
+            Invalid resolved configuration, an encrypted document, a document whose compressed data
+            unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`), or one that
+            takes more than the minute of computing time that one document may (`DOCUMENT_TOO_COSTLY`).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiError'
+              examples:
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -651,9 +660,10 @@ paths:
         '422':
           description: >
             The PDF needs a password to open (`ENCRYPTED_DOCUMENT`), the requested profile's
-            configuration does not resolve (`INVALID_CONFIGURATION`), or the compressed data in the
-            document unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`).
-            An encrypted PDF that opens without a password is inspected.
+            configuration does not resolve (`INVALID_CONFIGURATION`), the compressed data in the
+            document unpacks to more than the server reads from one document (`OVERSIZED_DOCUMENT`), or
+            the document takes more than the minute of computing time that one document may
+            (`DOCUMENT_TOO_COSTLY`). An encrypted PDF that opens without a password is inspected.
           content:
             application/json:
               schema:
@@ -661,6 +671,8 @@ paths:
               examples:
                 encryptedDocument:
                   value: { error: ENCRYPTED_DOCUMENT, message: "The PDF is encrypted or password-protected and cannot be extended", details: "Cannot decrypt PDF, the password is incorrect" }
+                documentTooCostly:
+                  value: { error: DOCUMENT_TOO_COSTLY, message: "The document takes too much computing time to check", details: "It takes more than 1m of computing time to check this document." }
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':

@@ -353,7 +353,7 @@ class DssServiceFactory(
 		alertFactory: () -> StatusAlert,
 		reportMissingRevocationData: Boolean,
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier()
+		val cv = newVerifier()
 		if (config?.validation?.allowExpiredCertificate == true) {
 			cv.alertOnExpiredCertificate = null
 		}
@@ -430,7 +430,7 @@ class DssServiceFactory(
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor> = emptyList(),
 		alertFactory: () -> StatusAlert = { LogOnStatusAlert(Level.WARN) },
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier()
+		val cv = newVerifier()
 		cv.silenceAlertsCoveredByTheReport()
 		val proxy = proxyFor(config)
 		cv.aiaSource = buildAiaSource(aiaTimeout(config), proxy)
@@ -495,7 +495,7 @@ class DssServiceFactory(
 	 *
 	 * The anchors also decide whose OCSP answers count: [cv] gets an [OcspResponderVerifier], so that an
 	 * answer whose signer may not answer for the certificate does not keep newer revocation data from being
-	 * downloaded.
+	 * downloaded. It checks the current [DocumentWork] as well.
 	 *
 	 * @return The loading warnings of the trusted lists [config] uses; none without a config.
 	 */
@@ -554,7 +554,7 @@ class DssServiceFactory(
 		config: ResolvedConfig?,
 		directAnchors: List<cz.pizavo.omnisign.domain.model.trust.ResolvedTrustAnchor> = emptyList(),
 	): CertificateVerifierResult {
-		val cv = CommonCertificateVerifier().apply {
+		val cv = newVerifier().apply {
 			silenceAlertsCoveredByTheReport()
 			alertOnUncoveredPOE = null
 			alertOnNoRevocationAfterBestSignatureTime = null
@@ -649,6 +649,13 @@ class DssServiceFactory(
 	}
 
 	/**
+	 * A verifier with DSS's defaults, through which DSS checks the current [DocumentWork] on its way. The one of
+	 * its parts that also depends on the trust anchors comes from [composeTrust].
+	 */
+	private fun newVerifier(): CommonCertificateVerifier =
+		CommonCertificateVerifier().apply { addAdjunctCertSources(WorkCheckingCertificateSource()) }
+
+	/**
 	 * Have every timestamp [parameters] may request — the signature timestamp of B-T, the document
 	 * timestamp of an extension and the archive timestamp of B-LTA — digest what it timestamps with
 	 * [hashAlgorithm], the [TimestampServerConfig.hashAlgorithm] of the server that will answer.
@@ -666,7 +673,7 @@ class DssServiceFactory(
 	/**
 	 * Build a memory-efficient [PdfBoxNativeObjectFactory] that spills large documents to a
 	 * temporary file once the in-heap limit is exceeded, and whose services check a document's
-	 * permissions with a [SignatureRestrictionChecker].
+	 * permissions with a [SignatureRestrictionChecker] and the current [DocumentWork] as they read it.
 	 *
 	 * DSS would draw the pages of a signed document to compare how they look now with their signed
 	 * state, with whatever memory they ask for. The factory turns that off. Only a validation report
@@ -674,7 +681,7 @@ class DssServiceFactory(
 	 * nothing: [PageComparison][cz.pizavo.omnisign.data.pdf.PageComparison].
 	 */
 	fun buildPdfObjectFactory(): PdfBoxNativeObjectFactory =
-		PdfBoxNativeObjectFactory().apply {
+		WorkCheckingPdfObjectFactory().apply {
 			setPdfMemoryUsageSetting(
 				PdfMemoryUsageSetting.mixed(MEMORY_LIMIT_BYTES, TEMP_FILE_LIMIT_BYTES)
 			)

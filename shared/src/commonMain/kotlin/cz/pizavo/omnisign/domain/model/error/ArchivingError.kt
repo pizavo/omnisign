@@ -101,7 +101,22 @@ sealed interface ArchivingError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : ArchivingError
 
+	/**
+	 * Checking or extending the document takes more computing time than one document may, so it was stopped. The
+	 * document is at fault: it holds far more certificates, revocation data, signatures or references than an
+	 * honest one does.
+	 */
+	data class DocumentTooCostly(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ArchivingError
+
 	companion object {
+
+		/** Checking or extending the document takes more computing time than one document may. */
+		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
+			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
 
 		/** Extension target level is not higher than the document's current level. */
 		fun targetLevelNotHigher(): ExtensionFailed =

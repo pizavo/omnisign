@@ -128,7 +128,22 @@ sealed interface SigningError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : SigningError
 
+	/**
+	 * Checking what the document to sign already holds takes more computing time than one document may, so it was
+	 * stopped. The document is at fault: it holds far more certificates, revocation data, signatures or references
+	 * than an honest one does.
+	 */
+	data class DocumentTooCostly(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : SigningError
+
 	companion object {
+
+		/** Checking what the document to sign already holds takes more computing time than one document may. */
+		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
+			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
 
 		/** Token discovery failed unexpectedly. */
 		fun discoverTokensFailed(details: String? = null, cause: Throwable? = null): TokenAccessError =

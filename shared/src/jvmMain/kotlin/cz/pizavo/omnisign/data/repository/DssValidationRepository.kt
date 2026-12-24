@@ -139,6 +139,7 @@ class DssValidationRepository(
 	private val trustStore: TrustStore,
 	private val warningSanitizer: DssWarningSanitizer,
 	private val documentInputErrorDetector: DocumentInputErrorDetector,
+	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : ValidationRepository {
 	
 	private val adeSPolicy = AdESPolicy()
@@ -199,6 +200,9 @@ class DssValidationRepository(
 	 * [ValidationError.InvalidDocument] (see [DocumentInputErrorDetector.isUnreadable]), and one whose streams unpack
 	 * to too much data a [ValidationError.OversizedDocument] (see [withinUnpackingLimits]).
 	 *
+	 * A document that takes more computing time than [workLimits] allow gives a
+	 * [ValidationError.DocumentTooCostly] (see [DocumentWork]).
+	 *
 	 * A JVM [Error], which [Either.catch] lets pass, is returned as a [ValidationError] (see [loggedDetailsOf]).
 	 */
 	override suspend fun validateDocument(parameters: ValidationParameters): OperationResult<ValidationReport> =
@@ -228,7 +232,8 @@ class DssValidationRepository(
 				parameters.resolvedConfig, storedTrust.anchors
 			) { statusAlert }
 			cv.rememberDownloads()
-			val validator = validatorFor(document, policy)
+			val work = DocumentWork(workLimits)
+			val validator = work.run { validatorFor(document, policy) }
 				.apply {
 					setCertificateVerifier(cv)
 					setValidationContextExecutor(validationContextExecutor)
@@ -256,7 +261,7 @@ class DssValidationRepository(
 
 			/** What DSS makes of the document as the validator is set up now, as DSS's reports and as ours. */
 			fun judge(): Pair<Reports, ValidationReport> {
-				val reports = validator.validateDocument(policy)
+				val reports = work.run { validator.validateDocument(policy) }
 				val verifierMessages = statusAlert.drain()
 				val summariesConcerning: ((String?) -> Boolean) -> List<LocalizableText> = { concerns ->
 					warningSanitizer.sanitize(verifierMessages, concerns = concerns)
@@ -334,7 +339,9 @@ class DssValidationRepository(
 				notices = trustStoreNotice + revocationDownloads.warnings() + report.notices,
 			)
 		}.mapLeft { exception ->
-			if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
+			if (exception is DocumentTooCostlyError) {
+				ValidationError.documentTooCostly(details = exception.message, cause = exception)
+			} else if (documentInputErrorDetector.isUnreadable(exception, parameters.inputBytes)) {
 				ValidationError.invalidDocument(details = exception.message, cause = exception)
 			} else {
 				ValidationError.validationFailed(details = exception.message, cause = exception)

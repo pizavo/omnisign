@@ -261,6 +261,24 @@ of it is judged, signed or timestamped.
 Pages and pictures don't count, because the server never unpacks or draws them. To tell whether a page
 is as it was when the document was signed, a validation compares the compressed data it is made of.
 
+## Computing time {/* #computing-time */}
+
+What a document holds decides how long checking it takes, and a small file can hold enough to keep a
+processor busy for hours. The server therefore spends at most **one minute of computing time** on one
+document, whether it validates, signs, extends or inspects it. Only what the processor does for the
+document counts. Waiting for a timestamp server or for revocation data doesn't, and neither does
+waiting for a processor that is busy with other requests.
+
+A document that needs more is refused with `422` and the code `DOCUMENT_TOO_COSTLY`, and the server logs
+a warning. There is no partial report, because one that leaves something out could mislead. An ordinary
+document stays far below the limit: on a recent processor, one signature takes about a tenth of a
+second, and a contract with twenty signatures and ten archive timestamps less than twenty seconds.
+Resending a refused document doesn't help. The desktop app and the CLI spend up to 15 minutes on a
+document, so check a refused one there if you trust where it comes from.
+
+No setting changes the limit. It bounds how long one document holds a turn; how the server shares the
+turns among its clients is described under [Other hardening](#other-hardening).
+
 ## Other hardening
 
 - **Strict config parsing** — unknown `server.yml` keys fail startup so a typo can't silently disable

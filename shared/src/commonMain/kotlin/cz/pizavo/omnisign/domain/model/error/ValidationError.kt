@@ -55,7 +55,21 @@ sealed interface ValidationError : OperationError, LocalizableError {
 		override val cause: Throwable? = null,
 	) : ValidationError
 
+	/**
+	 * Checking the document takes more computing time than one document may, so it was stopped. The document is at
+	 * fault: it holds far more certificates, revocation data, signatures or references than an honest one does.
+	 */
+	data class DocumentTooCostly(
+		override val text: LocalizableText,
+		override val details: String? = null,
+		override val cause: Throwable? = null,
+	) : ValidationError
+
 	companion object {
+
+		/** Checking the document takes more computing time than one document may. */
+		fun documentTooCostly(details: String? = null, cause: Throwable? = null): DocumentTooCostly =
+			DocumentTooCostly(LocalizableText.of(MessageKey.DOCUMENT_TOO_COSTLY), details, cause)
 
 		/** Local (DSS-backed) document validation failed for an unclassified reason. */
 		fun validationFailed(details: String? = null, cause: Throwable? = null): ValidationFailed =

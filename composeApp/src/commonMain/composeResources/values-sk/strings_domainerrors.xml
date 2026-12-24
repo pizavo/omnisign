@@ -74,6 +74,7 @@
 	<string name="err_timestamp_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s</string>
 	<string name="err_timestamp_hash_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma %3$s, hašovací algoritmus nastavený pre server časových pečiatok; nastavte algoritmus, ktorý podporuje, napríklad SHA256.</string>
 	<string name="err_timestamp_sha256_rejected">Server časových pečiatok (%1$s) požiadavku odmietol: %2$s. Server neprijíma SHA256, hašovací algoritmus nastavený pre server časových pečiatok; nastavte iný algoritmus, ktorý podporuje.</string>
+	<string name="err_document_too_costly">Kontrola dokumentu vyžaduje príliš veľa výpočtového času</string>
 	<string name="err_validation_validation_failed">Validácia zlyhala</string>
 	<string name="err_validation_remote_validation_failed">Vzdialená validácia zlyhala</string>
 	<string name="err_validation_invalid_document">Súbor sa nepodarilo prečítať: nie je to platný dokument PDF, je poškodený alebo je na jeho otvorenie potrebné heslo</string>

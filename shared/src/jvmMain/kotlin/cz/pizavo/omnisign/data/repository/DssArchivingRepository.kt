@@ -94,7 +94,8 @@ private val logger = KotlinLogging.logger {}
  * of the document. A JVM [Error] is returned as an [ArchivingError] (see [loggedDetailsOf]).
  *
  * A document whose streams unpack to too much data gives an [ArchivingError.OversizedDocument] from every
- * operation (see [withinUnpackingLimits]).
+ * operation (see [withinUnpackingLimits]), and one that takes more computing time than [workLimits] allow
+ * an [ArchivingError.DocumentTooCostly] (see [DocumentWork]).
  */
 class DssArchivingRepository(
 	private val configRepository: ConfigRepository,
@@ -108,6 +109,7 @@ class DssArchivingRepository(
 	private val signatureSpaceErrorDetector: SignatureSpaceErrorDetector,
 	private val logCapture: DssLogCapture,
 	private val timestampHashAlgorithmGuard: TimestampHashAlgorithmGuard,
+	private val workLimits: DocumentWorkLimits = DocumentWorkLimits.FOR_ANYONES_DOCUMENTS,
 ) : ArchivingRepository {
 	
 	private val adesPolicy = AdESPolicy()
@@ -174,9 +176,10 @@ class DssArchivingRepository(
 			}
 			val logSession = logCapture.start()
 			try {
-				val extendedDocument = service.extendDocument(
-					InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams,
-				)
+				val work = DocumentWork(workLimits)
+				val extendedDocument = work.run {
+					service.extendDocument(InMemoryDocument(parameters.inputBytes, parameters.inputName), extendParams)
+				}
 
 				val warnings = statusAlert.drain() + logSession.stop()
 
@@ -184,14 +187,18 @@ class DssArchivingRepository(
 					extendedDocument.openStream().use { it.readAllBytes() }
 				}
 
-				val achieved = readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-				val reached = achieved
-					?: readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				val achieved = work.run {
+					readPadesLevel(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				}
+				val reached = achieved ?: work.run {
+					readLevelOfAdditions(outputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+				}
 				val fallsShort = reached == null || reached < parameters.targetLevel
 				val needsRevocationData = parameters.targetLevel >= SignatureLevel.PADES_BASELINE_LT
-				val finished = if (needsRevocationData) diagnosticDataOrNull(outputBytes, verifier) else null
+				val finished =
+					if (needsRevocationData) work.run { diagnosticDataOrNull(outputBytes, verifier) } else null
 				val unusableRevocation = finished?.let(::signingCertificatesWithUnusableRevocation).orEmpty()
-				val refused = finished?.let { refusedAnswers(it, verifier, anchors) }.orEmpty()
+				val refused = finished?.let { work.run { refusedAnswers(it, verifier, anchors) } }.orEmpty()
 				val sanitized = warningSanitizer.sanitize(
 					warnings,
 					suppressedCategories = if (needsRevocationData) emptySet() else TIMESTAMP_SUPPRESSED_CATEGORIES,
@@ -204,7 +211,9 @@ class DssArchivingRepository(
 					embeddedFor = finished?.let { certificatesWithUsableRevocation(it, refused) }.orEmpty(),
 					staleFor = finished?.let { certificatesWithStaleRevocation(it, parameters.targetLevel, refused) }.orEmpty(),
 					obtainedFor = { certificates ->
-						certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier, refused)
+						work.run {
+							certificatesWithNewRevocation(certificates, finished, parameters.inputBytes, verifier, refused)
+						}
 					},
 				).let { if (fallsShort) it.withLevelShortfall(reached, parameters.targetLevel) else it }
 
@@ -250,6 +259,8 @@ class DssArchivingRepository(
 			} else {
 				ArchivingError.extensionFailed(details = details, cause = e).left()
 			}
+		} catch (e: DocumentTooCostlyError) {
+			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.extensionFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -334,7 +345,7 @@ class DssArchivingRepository(
 				setPdfObjFactory(dssServiceFactory.buildPdfObjectFactory())
 				setTokenExtractionStrategy(TokenExtractionStrategy.EXTRACT_CERTIFICATES_ONLY)
 			}
-			val diagnosticData = validator.validateDocument().diagnosticData
+			val diagnosticData = DocumentWork(workLimits).run { validator.validateDocument().diagnosticData }
 			val signatures = diagnosticData.signatures
 
 			if (signatures.isEmpty()) {
@@ -364,6 +375,8 @@ class DssArchivingRepository(
 			throw e
 		} catch (e: Exception) {
 			ArchivingError.renewalCheckFailed(details = e.message, cause = e).left()
+		} catch (e: DocumentTooCostlyError) {
+			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.renewalCheckFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
@@ -946,22 +959,7 @@ class DssArchivingRepository(
 			val resolved = resolvedConfig ?: activeResolvedConfig()
 			val anchors = inspectionAnchors(resolved).getOrElse { return it.left() }
 			val verifier = levelInspection(resolved, anchors).verifier
-			Loader.loadPDF(inputBytes).use { pdf ->
-				val hasDocumentTimestamp = pdf.signatureDictionaries.any { sig ->
-					sig.subFilter == PADES_TIMESTAMP_SUBFILTER
-				}
-
-				val level = readPadesLevel(inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
-				val containsLtData = level != null && level >= SignatureLevel.PADES_BASELINE_LT
-
-				DocumentTimestampInfo(
-					hasDocumentTimestamp = hasDocumentTimestamp,
-					containsLtData = containsLtData,
-					hasSignatureTimestamp = detectSignatureTimestamp(inputBytes, verifier),
-					level = level,
-					ltMaterialUsable = !containsLtData || hasUsableLtMaterial(inputBytes, verifier, anchors),
-				).right()
-			}
+			DocumentWork(workLimits).run { timestampInfoOf(inputBytes, verifier, anchors) }.right()
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -973,9 +971,34 @@ class DssArchivingRepository(
 
 				else -> ArchivingError.timestampInspectFailed(details = e.message, cause = e)
 			}.left()
+		} catch (e: DocumentTooCostlyError) {
+			ArchivingError.documentTooCostly(details = e.message, cause = e).left()
 		} catch (e: Error) {
 			ArchivingError.timestampInspectFailed(details = loggedDetailsOf(e), cause = e).left()
 		}
+	}
+
+	/**
+	 * What [getDocumentTimestampInfo] tells of [inputBytes], judged under [verifier], which was built with
+	 * [anchors].
+	 */
+	private fun timestampInfoOf(
+		inputBytes: ByteArray,
+		verifier: CertificateVerifier,
+		anchors: List<ResolvedTrustAnchor>,
+	): DocumentTimestampInfo {
+		val hasDocumentTimestamp = Loader.loadPDF(inputBytes).use { pdf ->
+			pdf.signatureDictionaries.any { sig -> sig.subFilter == PADES_TIMESTAMP_SUBFILTER }
+		}
+		val level = readPadesLevel(inputBytes, verifier, dssServiceFactory.buildPdfObjectFactory())
+		val containsLtData = level != null && level >= SignatureLevel.PADES_BASELINE_LT
+		return DocumentTimestampInfo(
+			hasDocumentTimestamp = hasDocumentTimestamp,
+			containsLtData = containsLtData,
+			hasSignatureTimestamp = detectSignatureTimestamp(inputBytes, verifier),
+			level = level,
+			ltMaterialUsable = !containsLtData || hasUsableLtMaterial(inputBytes, verifier, anchors),
+		)
 	}
 
 	/**

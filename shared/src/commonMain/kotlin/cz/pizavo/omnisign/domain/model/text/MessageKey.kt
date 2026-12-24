@@ -280,6 +280,9 @@ enum class MessageKey {
 	 */
 	TIMESTAMP_SHA256_REJECTED,
 
+	/** Checking the document takes more computing time than one document may. */
+	DOCUMENT_TOO_COSTLY,
+
 	/** Local (DSS-backed) document validation failed for an unclassified reason. */
 	VALIDATION_VALIDATION_FAILED,
 
