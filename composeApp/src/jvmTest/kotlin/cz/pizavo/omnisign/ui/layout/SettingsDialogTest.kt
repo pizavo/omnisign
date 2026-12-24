@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
@@ -34,11 +36,17 @@ import cz.pizavo.omnisign.ui.model.PendingTrustedCert
 import cz.pizavo.omnisign.ui.model.ProxyEditState
 import cz.pizavo.omnisign.ui.model.SettingsCategory
 import cz.pizavo.omnisign.ui.model.SettingsError
+import cz.pizavo.omnisign.ui.platform.readCertificateFileBytesFromPath
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.mockk.coEvery
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.CompletableDeferred
 import omnisign.composeapp.generated.resources.Res
+import omnisign.composeapp.generated.resources.action_save
 import omnisign.composeapp.generated.resources.customtl_build_button
 import omnisign.composeapp.generated.resources.err_config_password_name_invalid
 import omnisign.composeapp.generated.resources.hint_password_stored
@@ -62,11 +70,15 @@ import omnisign.composeapp.generated.resources.settingscat_config_backup
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc
 import omnisign.composeapp.generated.resources.settingscat_config_backup_desc_server
 import omnisign.composeapp.generated.resources.settingscat_config_backup_server
+import omnisign.composeapp.generated.resources.settingscat_custom_trusted_lists
 import omnisign.composeapp.generated.resources.settingscat_network
+import omnisign.composeapp.generated.resources.trustedcerts_cd_add
 import omnisign.composeapp.generated.resources.trustedcerts_cd_undo_removal
+import omnisign.composeapp.generated.resources.trustedcerts_label_certificate_file
 import omnisign.composeapp.generated.resources.warning_timestamp_password_in_clear
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
+import java.io.IOException
 import java.util.Locale
 import kotlin.time.Instant
 
@@ -79,8 +91,8 @@ import kotlin.time.Instant
  * configuration names the trusted lists the last refresh could not download below the time of that
  * refresh, and offers the proxy settings, which a configuration the server owns leaves out. Undoing the
  * staged removal of a certificate keeps the certificate as it was, so its staged addition in another role
- * is dropped too. The validation policies to choose from and the example paths in the empty fields are in
- * the app's language.
+ * is dropped too. While a certificate file is read, nothing can be saved, since the certificate would be left out.
+ * The validation policies to choose from and the example paths in the empty fields are in the app's language.
  */
 @OptIn(ExperimentalTestApi::class)
 class SettingsDialogTest : FunSpec({
@@ -529,6 +541,89 @@ class SettingsDialogTest : FunSpec({
 			onNodeWithText("evil.example").assertExists()
 			onNodeWithText(reason).assertExists()
 			onNodeWithText(kept).assertDoesNotExist()
+		}
+	}
+
+	/**
+	 * Show [SettingsDialog] on the trusted certificates, with something to save, and add the certificate of a file
+	 * that is read as [read] says. Then run [check], with Save's label and the list of what the dialog has asked for
+	 * since: `staged` for a certificate and `saved` for a save.
+	 */
+	suspend fun addCertificateReadAs(
+		read: suspend () -> ByteArray?,
+		check: ComposeUiTest.(save: String, events: List<String>) -> Unit,
+	) {
+		val save = getString(Res.string.action_save)
+		val add = getString(Res.string.trustedcerts_cd_add)
+		val label = getString(Res.string.trustedcerts_label_certificate_file)
+		val events = mutableListOf<String>()
+		mockkStatic(::readCertificateFileBytesFromPath)
+		try {
+			coEvery { readCertificateFileBytesFromPath("ca.pem") } coAnswers { read() }
+			runComposeUiTest {
+				setContent {
+					LumoTheme {
+						SettingsDialog(
+							state = GlobalConfigEditState(trustedCertsAvailable = true),
+							hasChanges = true,
+							onFieldChange = {},
+							onSave = { events += "saved" },
+							onDismiss = {},
+							initialCategory = SettingsCategory.TrustedCertificates,
+							onStageTrustedCert = { _, _, _ -> events += "staged" },
+						)
+					}
+				}
+				onNodeWithText(save).assertIsEnabled()
+				onNode(hasSetTextAction() and hasText(label)).performScrollTo().performTextInput("ca.pem")
+				onNodeWithContentDescription(add).performScrollTo().performClick()
+				waitForIdle()
+				check(save, events)
+			}
+		} finally {
+			unmockkStatic(::readCertificateFileBytesFromPath)
+		}
+	}
+
+	test("while a certificate file is read, nothing can be saved, and once it is staged, it can") {
+		val read = CompletableDeferred<ByteArray?>()
+
+		addCertificateReadAs({ read.await() }) { save, events ->
+			onNodeWithText(save).assertIsNotEnabled().performClick()
+			waitForIdle()
+			events.shouldBeEmpty()
+
+			read.complete(byteArrayOf(1))
+			waitUntil(timeoutMillis = 5_000) { events.isNotEmpty() }
+
+			onNodeWithText(save).assertIsEnabled().performClick()
+			waitForIdle()
+			events shouldBe listOf("staged", "saved")
+		}
+	}
+
+	test("a certificate file that cannot be read leaves the other settings to save") {
+		addCertificateReadAs({ throw IOException("The network path was not found") }) { save, events ->
+			onNodeWithText(save).assertIsEnabled().performClick()
+			waitForIdle()
+
+			events shouldBe listOf("saved")
+		}
+	}
+
+	test("leaving the certificates gives up a file still being read, and the other settings can be saved") {
+		val trustedLists = getString(Res.string.settingscat_custom_trusted_lists)
+		val read = CompletableDeferred<ByteArray?>()
+
+		addCertificateReadAs({ read.await() }) { save, events ->
+			onNodeWithText(trustedLists).performClick()
+			waitForIdle()
+
+			onNodeWithText(save).assertIsEnabled().performClick()
+			read.complete(byteArrayOf(1))
+			waitForIdle()
+
+			events shouldBe listOf("saved")
 		}
 	}
 })

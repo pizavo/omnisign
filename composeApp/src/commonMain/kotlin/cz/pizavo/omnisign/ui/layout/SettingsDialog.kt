@@ -123,7 +123,8 @@ private const val MaxPortDigits = 5
  *   navigation, the Backup panel and the **Language & Region** panel stay as they are.
  * @param onStageTrustedCert Called with the picked certificate bytes, type, and source path to stage
  *   a global-scope trusted-certificate addition. The certificate is parsed and deduplicated by the
- *   ViewModel before it is staged; the change is committed to the store on Save.
+ *   ViewModel before it is staged; the change is committed to the store on Save, which is disabled
+ *   while the certificate's file is read.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region
  *   panel. This is a runtime UI preference threaded separately from [GlobalConfigEditState]; it
  *   applies live as a preview while the dialog is open, and the host persists it on Save and reverts
@@ -162,6 +163,7 @@ fun SettingsDialog(
 	var selectedCategory by remember(initialCategory) {
 		mutableStateOf(initialCategory ?: SettingsCategory.SigningDefaults)
 	}
+	var readingCertificate by remember { mutableStateOf(false) }
 
 	val visibleGroups = remember(state.showNativeTitleBarOption, readOnly) {
 		SettingsCategory.groups.filter { group ->
@@ -210,6 +212,7 @@ fun SettingsDialog(
 						backupEnabled = backupEnabled,
 						readOnly = readOnly,
 						onStageTrustedCert = onStageTrustedCert,
+						onReadingCertificateChange = { readingCertificate = it },
 						languageTag = languageTag,
 						dateFormat = dateFormat,
 						onLanguageChange = onLanguageChange,
@@ -220,7 +223,14 @@ fun SettingsDialog(
 
 			HorizontalDivider()
 			
-			SettingsFooter(saving = state.saving, hasChanges = hasChanges, onCancel = onDismiss, onSave = onSave, readOnly = readOnly)
+			SettingsFooter(
+				saving = state.saving,
+				hasChanges = hasChanges,
+				readingCertificate = readingCertificate,
+				onCancel = onDismiss,
+				onSave = onSave,
+				readOnly = readOnly,
+			)
 		}
 	}
 }
@@ -441,6 +451,7 @@ private fun NavLeafItem(
  * @param readOnly Whether the configuration is the server's, as [SettingsDialog] takes it: the trusted
  *   lists are then said to be refreshed by the server, and the Backup panel is named for and offers the
  *   export alone.
+ * @param onReadingCertificateChange Called with whether the file of a certificate to trust is being read.
  * @param languageTag The active UI language tag (`null` = system default) for the Language & Region panel.
  * @param dateFormat The active UI date format for the Language & Region panel.
  * @param onLanguageChange Called with the chosen language tag (`null` = system default).
@@ -462,6 +473,7 @@ private fun SettingsContentPanel(
 	backupEnabled: Boolean = false,
 	readOnly: Boolean,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit = { _, _, _ -> },
+	onReadingCertificateChange: (Boolean) -> Unit,
 	languageTag: String? = null,
 	dateFormat: DateFormat = DateFormat.SYSTEM,
 	onLanguageChange: (String?) -> Unit = {},
@@ -532,6 +544,7 @@ private fun SettingsContentPanel(
 				state = state,
 				onFieldChange = onFieldChange,
 				onStageTrustedCert = onStageTrustedCert,
+				onReadingChange = onReadingCertificateChange,
 			)
 
 			SettingsCategory.CustomTrustedLists -> CustomTrustedListsSection(
@@ -596,6 +609,8 @@ private fun SettingsContentPanel(
  * @param saving Whether a save operation is currently in progress.
  * @param hasChanges Whether Save has something to do: a persistable field differs from the state last
  *   loaded or saved, or the OS scheduler job is missing where Save can register it.
+ * @param readingCertificate Whether the file of a certificate to trust is being read. Save is disabled
+ *   meanwhile, since the save would leave the certificate out.
  * @param onCancel Callback invoked when Cancel is clicked.
  * @param onSave Callback invoked when Save is clicked.
  * @param readOnly When `true`, the Save button is hidden unless there are pending [hasChanges] — so
@@ -606,6 +621,7 @@ private fun SettingsContentPanel(
 private fun SettingsFooter(
 	saving: Boolean,
 	hasChanges: Boolean,
+	readingCertificate: Boolean,
 	onCancel: () -> Unit,
 	onSave: () -> Unit,
 	readOnly: Boolean = false,
@@ -625,7 +641,7 @@ private fun SettingsFooter(
 			Button(
 				text = stringResource(Res.string.action_save),
 				variant = ButtonVariant.Primary,
-				enabled = hasChanges && !saving,
+				enabled = hasChanges && !saving && !readingCertificate,
 				loading = saving,
 				onClick = onSave,
 			)
@@ -1379,12 +1395,14 @@ private fun AlgorithmConstraintsSection(
  * @param onFieldChange Called with a transform to update the staged certificate fields.
  * @param onStageTrustedCert Called with the picked certificate bytes, type, and source to parse and
  *   stage a global addition (dedup-checked by the ViewModel).
+ * @param onReadingChange Called with whether a certificate file is being read.
  */
 @Composable
 private fun TrustedCertificatesSettingsSection(
 	state: GlobalConfigEditState,
 	onFieldChange: ((GlobalConfigEditState) -> GlobalConfigEditState) -> Unit,
 	onStageTrustedCert: (ByteArray, TrustedCertificateType, String) -> Unit,
+	onReadingChange: (Boolean) -> Unit,
 ) {
 	if (!state.trustedCertsAvailable) {
 		Text(
@@ -1405,6 +1423,7 @@ private fun TrustedCertificatesSettingsSection(
 		pendingAdditions = state.pendingTrustedCertAdds,
 		pendingRemovals = state.pendingTrustedCertRemovals,
 		onStageAddition = onStageTrustedCert,
+		onReadingChange = onReadingChange,
 		onStageRemoval = { fingerprint ->
 			onFieldChange { it.copy(pendingTrustedCertRemovals = it.pendingTrustedCertRemovals + fingerprint) }
 		},

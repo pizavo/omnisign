@@ -287,11 +287,13 @@ For each certificate, choose a **trust role** — **CA**, **TSA**, or **ANY** (t
 then pick a `.pem` / `.der` / `.crt` / `.cer` file (or type its path). Additions and removals are
 **staged**: a new certificate shows a **Pending** badge and a removed one stays visible marked
 **Removing** (with an undo button) until you click **Save**; closing the dialog without saving
-discards the staged changes. Adding a certificate whose fingerprint is already trusted in this
-scope is rejected, unless you have staged its removal: to change a certificate's role, remove it
-and add it again in the other role. Undoing the removal keeps the certificate as it was and drops
-that new addition. The read-only [Trusted Certificates panel](trusted-certificates.mdx) shows the
-resulting global and active-profile certificates.
+discards the staged changes. While a file is being read, which can take a while on a network drive,
+**Save** is disabled; closing the dialog or opening another category gives up the reading. Adding a
+certificate whose fingerprint is already trusted in this scope is rejected, unless you have staged
+its removal: to change a certificate's role, remove it and add it again in the other role. Undoing
+the removal keeps the certificate as it was and drops that new addition. The read-only
+[Trusted Certificates panel](trusted-certificates.mdx) shows the resulting global and active-profile
+certificates.
 
 ![Global Trusted Certificates settings](/img/desktop/settings-trusted-certs.avif)
 

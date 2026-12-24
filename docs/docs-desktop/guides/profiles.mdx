@@ -141,7 +141,8 @@ Add CA and TSA certificates scoped to this profile. Choose a **trust role** for 
 **TSA**, or **ANY** (trusted for both) — then pick a `.pem` / `.der` / `.crt` / `.cer` file or
 type its path. Additions and removals are **staged**: a new certificate shows a **Pending** badge, 
 and a removed one stays visible marked **Removing** (with an undo button) until you **Save** the
-profile; closing without saving discards the staged changes. To change a certificate's role,
+profile; closing without saving discards the staged changes. **Save** is disabled while a file is
+being read, which can take a while on a network drive. To change a certificate's role,
 remove it and add it again in the other role; undoing the removal keeps the certificate as it was
 and drops that new addition. Profile certificates are merged with
 the global trusted certificates during config resolution. Deleting the profile removes them too,
