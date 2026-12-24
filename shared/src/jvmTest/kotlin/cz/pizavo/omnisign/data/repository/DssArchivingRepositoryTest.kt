@@ -721,6 +721,17 @@ class DssArchivingRepositoryTest : FunSpec({
 		repository.needsRenewal(timestamps, renewalThreshold, cryptographicSuite) shouldBe RenewalDecision.NEEDED
 	}
 
+	test("needsRenewal judges a signature digest alone when DSS does not know the size of the key") {
+		val timestamps = listOf(
+			timestamp(
+				"sig", TimestampType.SIGNATURE_TIMESTAMP, expiry = freshCert,
+				signatureDigest = DigestAlgorithm.SHA1, signatureEncryption = EncryptionAlgorithm.RSA,
+				signatureKeyLength = "?",
+			),
+		)
+		repository.needsRenewal(timestamps, renewalThreshold, cryptographicSuite) shouldBe RenewalDecision.NEEDED
+	}
+
 	test("needsRenewal does not trigger for a current strong digest") {
 		val timestamps = listOf(
 			timestamp(

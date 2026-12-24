@@ -29,7 +29,6 @@ import eu.europa.esig.dss.diagnostic.RevocationWrapper
 import eu.europa.esig.dss.diagnostic.SignatureWrapper
 import eu.europa.esig.dss.diagnostic.TimestampWrapper
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
-import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.enumerations.TimestampType
 import eu.europa.esig.dss.model.FileDocument
 import eu.europa.esig.dss.model.InMemoryDocument
@@ -39,7 +38,6 @@ import eu.europa.esig.dss.pades.signature.PAdESService
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.spi.validation.CertificateVerifier
 import eu.europa.esig.dss.spi.validation.CertificateVerifierBuilder
-import eu.europa.esig.dss.validation.policy.CryptographicSuiteUtils
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -302,10 +300,10 @@ class DssArchivingRepository(
 					assessLt(filePath, signatures)
 
 				else -> assessArchival(
-					filePath, file, diagnosticData.getTimestampList(), renewalThreshold,
+					filePath, file, diagnosticData.getTimestampList(), now, renewalThreshold,
 					profile, algorithmDates, cacheable,
 				)
-			}
+			}.map { it.copy(unreadPolicyFile = algorithmDates.unreadPolicyFile) }
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -330,7 +328,11 @@ class DssArchivingRepository(
 			?.let { it.customPolicyPath.orEmpty() }
 		return algorithmDatesByPolicy.computeIfAbsent(constraints to customPolicy) {
 			val default = runCatching { adesPolicy.cryptographicSuite(constraints) }.getOrNull()
-			RenewalAlgorithmDates(listOf(default) + listOfNotNull(customPolicy).map { customSuite(it, constraints) })
+			val custom = customPolicy?.let { customSuite(it, constraints) }
+			RenewalAlgorithmDates(
+				suites = if (customPolicy == null) listOf(default) else listOf(default, custom),
+				unreadPolicyFile = customPolicy.takeIf { custom == null },
+			)
 		}
 	}
 
@@ -547,8 +549,12 @@ class DssArchivingRepository(
 	/**
 	 * Assess a B-LTA document with the coverage-aware timestamp rule — the aging case, and the only
 	 * one where waiting until a deadline approaches is correct, because the protection is complete
-	 * and merely needs renewing before it ages out.
+	 * and merely needs renewing before it ages out. An algorithm one of the policies refuses leaves the
+	 * assessment without a deadline when that policy gives it no date, since the document is overdue then
+	 * and the certificate's expiry says nothing about it.
 	 *
+	 * @param now The instant that decides whether an algorithm is refused already
+	 *   ([RenewalAssessment.algorithmRefused]) rather than only before [renewalThreshold].
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   verdict.
 	 * @param algorithmDates The dates the timestamps' algorithms are held to, recorded with it too. The
@@ -560,6 +566,7 @@ class DssArchivingRepository(
 		filePath: String,
 		file: File,
 		timestamps: List<TimestampWrapper>,
+		now: Instant,
 		renewalThreshold: Instant,
 		profile: String?,
 		algorithmDates: RenewalAlgorithmDates,
@@ -567,7 +574,8 @@ class DssArchivingRepository(
 	): OperationResult<RenewalAssessment> {
 		val suites = algorithmDates.suites
 		val decisions = suites.map { needsRenewal(timestamps, renewalThreshold, it) }
-		val due = suites.mapNotNull { earliestRenewalAt(timestamps, it) }.minOrNull()
+		val deadlines = suites.map { earliestRenewalAt(timestamps, it) }
+		val due = if (null in deadlines) null else deadlines.filterNotNull().min()
 		return when (decisions.find { it == RenewalDecision.NEEDED } ?: decisions.first()) {
 			RenewalDecision.NEEDED -> {
 				renewalCheckCache.remove(filePath)
@@ -576,7 +584,8 @@ class DssArchivingRepository(
 				} else {
 					RenewalReason.TIMESTAMP_EXPIRING
 				}
-				RenewalAssessment.needed(reason, due).right()
+				val refused = suites.any { algorithmsDriveRenewal(timestamps, it, now) }
+				RenewalAssessment.needed(reason, due, algorithmRefused = refused).right()
 			}
 			RenewalDecision.NOT_NEEDED -> {
 				if (due != null && cacheable) {
@@ -601,13 +610,14 @@ class DssArchivingRepository(
 
 	/**
 	 * Whether it is a weakening algorithm, rather than an expiring certificate, that drives renewal
-	 * for [timestamps] under [suite]. Used only to label the reason; [needsRenewal] has already decided.
+	 * for [timestamps] under [suite]: one it refuses, or that expires before [deadline]. Used only to
+	 * say why a renewal is due; [needsRenewal] has already decided.
 	 */
 	private fun algorithmsDriveRenewal(
 		timestamps: List<TimestampWrapper>,
 		suite: CryptographicSuite?,
-		renewalThreshold: Instant,
-	): Boolean = relevantTimestamps(timestamps).any { algorithmsExpireBefore(it, suite, renewalThreshold) }
+		deadline: Instant,
+	): Boolean = relevantTimestamps(timestamps).any { algorithmsExpireBefore(it, suite, deadline) }
 
 	/**
 	 * Decide whether [timestamps] — the full timestamp list of a validated PAdES document — call
@@ -698,81 +708,68 @@ class DssArchivingRepository(
 	 * size. The severity the configuration gives an expired algorithm makes no difference: validation
 	 * may only warn about it, but the document needs a stronger timestamp all the same. When [suite] is
 	 * null the algorithms cannot be judged and this returns false, leaving the certificate-expiry rule
-	 * to decide. A custom policy that does not limit the algorithms refuses none, as in validation.
+	 * to decide. A question a custom policy does not ask refuses nothing, as in validation.
 	 */
 	private fun algorithmsExpireBefore(
 		timestamp: TimestampWrapper,
 		suite: CryptographicSuite?,
 		renewalThreshold: Instant,
-	): Boolean {
+	): Boolean = refusesAlgorithms(timestamp, suite) ||
+		algorithmExpiries(timestamp, suite).any { it < renewalThreshold }
+
+	/**
+	 * Whether [suite] does not accept an algorithm protecting [timestamp], or its key size, at all: it is
+	 * refused on every date, so no date tells since when. A null [suite] refuses none.
+	 */
+	private fun refusesAlgorithms(timestamp: TimestampWrapper, suite: CryptographicSuite?): Boolean {
 		if (suite == null) return false
-		val digests = listOfNotNull(timestamp.messageImprint?.digestMethod, timestamp.digestAlgorithm)
 		val signatureAlgorithm = timestamp.signatureAlgorithm
-		return digests.any { digestExpiresBefore(suite, it, renewalThreshold) } ||
-			(signatureAlgorithm != null &&
-				signatureAlgorithmExpiresBefore(
-					suite, signatureAlgorithm, timestamp.keyLengthUsedToSignThisToken, renewalThreshold,
-				))
+		return digestsJudgedAlone(timestamp).any { suite.refuses(it) } ||
+			(signatureAlgorithm != null && suite.refuses(signatureAlgorithm, signingKeySize(timestamp)))
 	}
 
-	/**
-	 * Whether [digest] is no longer acceptable under [suite], or its expiration date precedes
-	 * [renewalThreshold].
-	 */
-	private fun digestExpiresBefore(
-		suite: CryptographicSuite,
-		digest: DigestAlgorithm,
-		renewalThreshold: Instant,
-	): Boolean =
-		(suite.limitsDigestAlgorithms() && !CryptographicSuiteUtils.isDigestAlgorithmReliable(suite, digest)) ||
-			(CryptographicSuiteUtils.getExpirationDate(suite, digest)?.toKotlinInstant()
-				?.let { it < renewalThreshold } == true)
-
-	/**
-	 * Whether [signatureAlgorithm] at [keyLength] bits is no longer acceptable under [suite], or its
-	 * expiration date precedes [renewalThreshold]. DSS judges the encryption and digest algorithms
-	 * as one pair, so the pair's expiry is capped by its digest's. A missing or non-numeric
-	 * [keyLength] cannot be judged and is treated as not expiring.
-	 */
-	private fun signatureAlgorithmExpiresBefore(
-		suite: CryptographicSuite,
-		signatureAlgorithm: SignatureAlgorithm,
-		keyLength: String?,
-		renewalThreshold: Instant,
-	): Boolean {
-		val keySize = keyLength?.toIntOrNull()?.takeIf { it > 0 } ?: return false
-		return (suite.limitsSignatureAlgorithms() &&
-			!CryptographicSuiteUtils.isSignatureAlgorithmWithKeySizeReliable(suite, signatureAlgorithm, keySize)) ||
-			(CryptographicSuiteUtils.getExpirationDate(suite, signatureAlgorithm, keySize)?.toKotlinInstant()
-				?.let { it < renewalThreshold } == true)
-	}
-	
 	/**
 	 * The expiration instants of [timestamp]'s cryptographic algorithms under [suite] — the
-	 * message-imprint digest, the TSA signature digest, and the TSA signature algorithm with its key
-	 * size — for those that have a defined expiry. Algorithms with no expiry are omitted, and a null
-	 * [suite] yields an empty list.
+	 * message-imprint digest, and the TSA signature algorithm with its key size — for those that have
+	 * a defined expiry. DSS judges the encryption and digest algorithms of a signature as one pair, so
+	 * the pair's expiry is capped by its digest's. Algorithms with no expiry are omitted, and a null
+	 * [suite] yields an empty list. A key whose size DSS does not know is treated as not expiring.
 	 */
 	private fun algorithmExpiries(timestamp: TimestampWrapper, suite: CryptographicSuite?): List<Instant> {
 		if (suite == null) return emptyList()
-		val instants = mutableListOf<Instant>()
-		for (digest in listOfNotNull(timestamp.messageImprint?.digestMethod, timestamp.digestAlgorithm)) {
-			CryptographicSuiteUtils.getExpirationDate(suite, digest)?.toKotlinInstant()?.let { instants += it }
-		}
 		val signatureAlgorithm = timestamp.signatureAlgorithm
-		val keySize = timestamp.keyLengthUsedToSignThisToken?.toIntOrNull()?.takeIf { it > 0 }
-		if (signatureAlgorithm != null && keySize != null) {
-			CryptographicSuiteUtils.getExpirationDate(suite, signatureAlgorithm, keySize)?.toKotlinInstant()
-				?.let { instants += it }
+		val keySize = signingKeySize(timestamp)
+		val signatureExpiry = if (signatureAlgorithm != null && keySize != null) {
+			suite.expirationOf(signatureAlgorithm, keySize)
+		} else {
+			null
 		}
-		return instants
+		return digestsJudgedAlone(timestamp).mapNotNull { suite.expirationOf(it) } + listOfNotNull(signatureExpiry)
 	}
+
+	/**
+	 * The digest algorithms protecting [timestamp] that are judged apart from a signature algorithm: that
+	 * of its message imprint, which binds it to the data, and that of its signature when the pair it makes
+	 * with the key cannot be judged, because DSS does not know the encryption algorithm or the key size.
+	 */
+	private fun digestsJudgedAlone(timestamp: TimestampWrapper): List<DigestAlgorithm> {
+		val pairIsKnown = timestamp.signatureAlgorithm != null && signingKeySize(timestamp) != null
+		return listOfNotNull(
+			timestamp.messageImprint?.digestMethod,
+			timestamp.digestAlgorithm.takeUnless { pairIsKnown },
+		)
+	}
+
+	/** The size in bits of the key that signed [timestamp], or `null` when DSS does not know it. */
+	private fun signingKeySize(timestamp: TimestampWrapper): Int? =
+		timestamp.keyLengthUsedToSignThisToken?.toIntOrNull()?.takeIf { it > 0 }
 
 	/**
 	 * The earliest instant at which [timestamps] will need archival renewal: the soonest expiry —
 	 * signing-certificate or algorithm — among the uncovered, renewal-relevant timestamps, judged
-	 * with [suite]. Returns `null` when no determinable due date exists: either nothing drives
-	 * renewal, or a relevant timestamp's signing certificate is unresolvable. Used to cache how long
+	 * with [suite]. Returns `null` when no determinable due date exists: nothing drives renewal, a
+	 * relevant timestamp's signing certificate is unresolvable, or [suite] does not accept an algorithm of
+	 * one at all, so that it is overdue without a date to tell since when. Used to cache how long
 	 * a not-yet-due document may be skipped; stays consistent with [needsRenewal], which reports
 	 * renewal as needed once the renewal threshold reaches this instant.
 	 */
@@ -782,6 +779,7 @@ class DssArchivingRepository(
 		if (relevant.isEmpty()) return null
 		return relevant.minOf { timestamp ->
 			val notAfter = signingCertificateNotAfter(timestamp) ?: return null
+			if (refusesAlgorithms(timestamp, suite)) return null
 			(listOf(notAfter) + algorithmExpiries(timestamp, suite)).min()
 		}
 	}

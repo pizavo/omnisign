@@ -272,8 +272,9 @@ sets it to today, as the CLI's `config set` does. Saving keeps the
 [expiration date overrides](/cli/configuration/overview#expiration-date-overrides) set with the CLI,
 which this dialog does not show. [Renewal jobs](#renewal-jobs) go by those dates as well, whatever
 the severities here, and with a custom validation policy by the dates in its file too: the earlier of
-the file's date and the default policy's applies. While the file cannot be read, renewal goes by the
-default policy alone and says so in the log.
+the file's date and the default policy's applies, and a document whose archival timestamp relies on an
+algorithm the file does not accept at all is due at once. While the file cannot be read, renewal goes
+by the default policy alone and says so in the log and in each job's log file.
 
 #### Trusted Certificates
 

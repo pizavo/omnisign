@@ -217,8 +217,8 @@ policy file given with `--validation-policy DEFAULT_ETSI`, and saves nothing the
 `CUSTOM_FILE` without a file of their own. [`validate -p`](../commands/validate) validates one
 document against another policy file.
 
-[`renew`](../commands/renew#what-needs-renewal-means) goes by the algorithm dates in the policy file
-as well as by those of the default policy, whichever come first.
+[`renew`](../commands/renew#what-needs-renewal-means) goes by the algorithms, key sizes and dates in
+the policy file as well as by those of the default policy, whichever refuse a timestamp first.
 
 The policy file's own expiration severities apply until `--algo-expiration-level` or
 `--algo-expiration-level-after-update` sets one, in the configuration or in a profile. A severity

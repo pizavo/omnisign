@@ -38,11 +38,17 @@ import eu.europa.esig.dss.diagnostic.jaxb.XmlTimestamp
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
 import eu.europa.esig.dss.enumerations.DigestMatcherType
 import eu.europa.esig.dss.enumerations.EncryptionAlgorithm
+import eu.europa.esig.dss.enumerations.Indication
+import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.enumerations.SignatureLevel
 import eu.europa.esig.dss.enumerations.TimestampType
+import eu.europa.esig.dss.i18n.I18nProvider
+import eu.europa.esig.dss.i18n.MessageTag
 import eu.europa.esig.dss.pades.validation.PDFDocumentValidator
 import eu.europa.esig.dss.pdf.pdfbox.PdfBoxNativeObjectFactory
 import eu.europa.esig.dss.spi.validation.CommonCertificateVerifier
+import eu.europa.esig.dss.validation.process.bbb.aov.cc.DigestAlgorithmCryptographicChecker
+import eu.europa.esig.dss.validation.process.bbb.aov.cc.SignatureAlgorithmCryptographicChecker
 import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
@@ -68,6 +74,7 @@ import org.apache.pdfbox.pdmodel.PDPage
 import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.Date
+import java.util.Locale
 import ch.qos.logback.classic.Level as LogLevel
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -124,6 +131,27 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		val entry = if (days == null) "<Algo>$digest</Algo>" else "<Algo Date=\"${inDays(days)}\">$digest</Algo>"
 		defaultPolicy.drop(dates) shouldContain from
 		return defaultPolicy.take(dates) + defaultPolicy.drop(dates).replace(from, entry)
+	}
+
+	val cryptographicConstraints = Regex("(?s)<Cryptographic Level=\"FAIL\">.*</Cryptographic>")
+
+	/** A policy file that is the default policy with [constraints] as its algorithm constraints. */
+	fun policyWith(constraints: String): File {
+		defaultPolicy shouldContain cryptographicConstraints
+		return policyFile(cryptographicConstraints.replace(defaultPolicy, Regex.escapeReplacement(constraints)))
+	}
+
+	/** Whether DSS's own checks refuse an algorithm of the archive timestamp today under the policy [file]. */
+	fun dssRefuses(file: File): Boolean {
+		val suite = AdESPolicy().cryptographicSuite(policyFile = file).shouldNotBeNull()
+		val i18n = I18nProvider(Locale.ENGLISH)
+		val position = MessageTag.ACCM_POS_TST_SIG
+		return listOf(
+			DigestAlgorithmCryptographicChecker(i18n, DigestAlgorithm.SHA512, Date(), position, suite),
+			SignatureAlgorithmCryptographicChecker(
+				i18n, SignatureAlgorithm.RSA_SHA256, "4096", Date(), position, suite,
+			),
+		).any { it.execute().conclusion.indication != Indication.PASSED }
 	}
 
 	/** This configuration, validating under the policy file at [path]. */
@@ -241,6 +269,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 						repository(newCache()).assess(file, config) shouldBe RenewalAssessment.needed(
 							RenewalReason.ALGORITHM_WEAKENING,
 							Instant.parse("${inDays(days)}T00:00:00Z"),
+							algorithmRefused = days < 0,
 						)
 					}
 				}
@@ -427,6 +456,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 				repository(newCache()).assess(file, config) shouldBe RenewalAssessment.needed(
 					RenewalReason.ALGORITHM_WEAKENING,
 					Instant.parse("${inDays(days)}T00:00:00Z"),
+					algorithmRefused = days < 0,
 				)
 			}
 		}
@@ -447,6 +477,7 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 				repository(newCache()).assess(file, config) shouldBe RenewalAssessment.needed(
 					RenewalReason.ALGORITHM_WEAKENING,
 					Instant.parse("2012-08-01T00:00:00Z"),
+					algorithmRefused = true,
 				)
 			}
 		}
@@ -482,25 +513,157 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 			RenewalNeed.NOT_NEEDED
 	}
 
-	test("a custom policy file that does not limit the algorithms refuses none, and one that does not list one does") {
-		val file = document("custom-unlimited.pdf")
-		val constraints = Regex("(?s)<Cryptographic Level=\"FAIL\">.*</Cryptographic>")
-		defaultPolicy shouldContain constraints
-		val digests = "<AcceptableDigestAlgo Level=\"FAIL\"><Algo>SHA256</Algo><Algo>SHA512</Algo>" +
-			"</AcceptableDigestAlgo>"
+	test("a document is due where a check the custom policy file asks for refuses its timestamp, as in validation") {
+		val file = document("custom-questions.pdf")
+		val keys = "<AcceptableEncryptionAlgo><Algo>RSA</Algo></AcceptableEncryptionAlgo>"
+		val digests = "<AcceptableDigestAlgo><Algo>SHA256</Algo><Algo>SHA512</Algo></AcceptableDigestAlgo>"
+		val largeKeys = "<MiniPublicKeySize Level=\"FAIL\"><Algo Size=\"8192\">RSA</Algo></MiniPublicKeySize>"
+		val limited = digests.replace("Algo><Algo>SHA256", "Algo Level=\"FAIL\"><Algo>SHA256")
+		val dates = "<AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\"><Algo>SHA512</Algo></AlgoExpirationDate>"
+		val policies = mapOf(
+			"" to false,
+			"<Cryptographic>$limited</Cryptographic>" to false,
+			"<Cryptographic>${limited.replace("SHA512", "SHA384")}</Cryptographic>" to true,
+			"<Cryptographic>${limited.replace("<Algo>SHA256</Algo>", "")}</Cryptographic>" to false,
+			"<Cryptographic Level=\"FAIL\">$limited</Cryptographic>" to true,
+			"<Cryptographic>$keys$largeKeys$digests</Cryptographic>" to true,
+			"<Cryptographic>$keys${largeKeys.replace("8192", "4096")}$digests</Cryptographic>" to false,
+			"<Cryptographic>$keys${largeKeys.replace(" Level=\"FAIL\"", "")}$digests</Cryptographic>" to false,
+			"<Cryptographic>$keys${digests.replace("SHA512", "SHA384")}$dates</Cryptographic>" to true,
+			"<Cryptographic>$keys$digests$dates</Cryptographic>" to false,
+			"<Cryptographic>$dates</Cryptographic>" to true,
+			"<Cryptographic Level=\"IGNORE\">$keys${digests.replace("SHA512", "SHA384")}</Cryptographic>" to false,
+			"<Cryptographic>$keys${largeKeys.replace("FAIL", "IGNORE")}$digests</Cryptographic>" to false,
+			"<Cryptographic>${dates.replace("FAIL", "IGNORE")}</Cryptographic>" to false,
+			"<Cryptographic>${dates.replace(" Level=\"FAIL\"", "")}</Cryptographic>" to false,
+		)
+		for ((constraints, refused) in policies) {
+			withClue(constraints.ifEmpty { "no algorithm constraints" }) {
+				val custom = policyWith(constraints)
+				val cache = newCache()
 
-		/** What the repository says of the document under a policy with [replacement] as its algorithm constraints. */
-		suspend fun needUnder(replacement: String): RenewalNeed {
-			val custom = policyFile(constraints.replace(defaultPolicy, Regex.escapeReplacement(replacement)))
-			val cache = newCache()
-			return repository(cache).assess(file, configWith().under(custom)).need
-				.also { (cache.get(file.absolutePath) != null) shouldBe (it == RenewalNeed.NOT_NEEDED) }
+				dssRefuses(custom) shouldBe refused
+				repository(cache).assess(file, configWith().under(custom)) shouldBe if (refused) {
+					RenewalAssessment.needed(RenewalReason.ALGORITHM_WEAKENING, dueAt = null, algorithmRefused = true)
+				} else {
+					RenewalAssessment.notNeeded()
+				}
+				(cache.get(file.absolutePath) != null) shouldBe !refused
+			}
+		}
+	}
+
+	test("a date in the custom policy file counts only where the policy asks for it") {
+		val file = document("custom-dates-unasked.pdf")
+		val lists = "<AcceptableEncryptionAlgo><Algo>RSA</Algo></AcceptableEncryptionAlgo>" +
+			"<AcceptableDigestAlgo><Algo>SHA256</Algo><Algo>SHA512</Algo></AcceptableDigestAlgo>"
+
+		/** What the repository says under a policy that dates SHA-512 [days] from now, with [levels] for the dates. */
+		suspend fun needWith(levels: String, days: Int): RenewalNeed {
+			val dates = "<AlgoExpirationDate Format=\"yyyy-MM-dd\" UpdateDate=\"${inDays(-60)}\"$levels>" +
+				"<Algo Date=\"${inDays(days)}\">SHA512</Algo></AlgoExpirationDate>"
+			val custom = policyWith("<Cryptographic>$lists$dates</Cryptographic>")
+			return repository(newCache()).assess(file, configWith().under(custom)).need
 		}
 
-		needUnder("") shouldBe RenewalNeed.NOT_NEEDED
-		needUnder("<Cryptographic>$digests</Cryptographic>") shouldBe RenewalNeed.NOT_NEEDED
-		needUnder("<Cryptographic>${digests.replace("SHA512", "SHA384")}</Cryptographic>") shouldBe RenewalNeed.NEEDED
-		needUnder("<Cryptographic Level=\"FAIL\">$digests</Cryptographic>") shouldBe RenewalNeed.NEEDED
+		listOf(-90, -30, 30).map { needWith("", it) } shouldBe List(3) { RenewalNeed.NOT_NEEDED }
+		listOf(-90, -30, 30).map { needWith(" Level=\"FAIL\"", it) } shouldBe List(3) { RenewalNeed.NEEDED }
+		listOf(-90, -30, 30).map { needWith(" Level=\"IGNORE\"", it) } shouldBe List(3) { RenewalNeed.NEEDED }
+		listOf(-90, -30, 30).map { needWith(" LevelAfterUpdate=\"FAIL\"", it) } shouldBe
+			listOf(RenewalNeed.NOT_NEEDED, RenewalNeed.NEEDED, RenewalNeed.NEEDED)
+	}
+
+	test("an algorithm the configuration tells validation to ignore is due only once the check is asked again") {
+		val file = document("custom-ignored.pdf")
+		val custom = policyWith(
+			"<Cryptographic><AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\"><Algo>SHA512</Algo>" +
+				"</AlgoExpirationDate></Cryptographic>",
+		)
+		val cache = newCache()
+
+		repository(cache).assess(file, configWith(level = AlgorithmConstraintLevel.IGNORE).under(custom)) shouldBe
+			RenewalAssessment.notNeeded()
+		cache.get(file.absolutePath).shouldNotBeNull()
+		for (level in AlgorithmConstraintLevel.entries - AlgorithmConstraintLevel.IGNORE + null) {
+			withClue(level) {
+				repository(cache).assess(file, configWith(level = level).under(custom)) shouldBe
+					RenewalAssessment.needed(
+						RenewalReason.ALGORITHM_WEAKENING, dueAt = null, algorithmRefused = true,
+					)
+			}
+		}
+	}
+
+	test("a refused algorithm leaves no deadline, whatever the certificate and the default policy say") {
+		val file = document("custom-refused.pdf")
+		val withoutSha512 = policyFile(defaultPolicy.replace("<Algo>SHA512</Algo>", ""))
+		val refused = RenewalAssessment.needed(
+			RenewalReason.ALGORITHM_WEAKENING, dueAt = null, algorithmRefused = true,
+		)
+
+		repository(newCache()).assess(file, configWith().under(withoutSha512)) shouldBe refused
+		repository(newCache()).assess(file, configWith(mapOf("SHA256" to inDays(30))).under(withoutSha512)) shouldBe
+			refused
+		repository(newCache()).assess(file, configWith(mapOf("SHA256" to inDays(30)))) shouldBe
+			RenewalAssessment.needed(
+				RenewalReason.ALGORITHM_WEAKENING, Instant.parse("${inDays(30)}T00:00:00Z"),
+			)
+	}
+
+	test("two configurations with the same dates and different policy files are each judged by their own file") {
+		val file = document("custom-two-files.pdf")
+		val lenient = configWith().under(policyFile())
+		val strict = configWith().under(policyFile(dated("SHA512", -30)))
+		val gone = configWith().under(File(tempdir(), "gone.xml"))
+		val repo = repository(newCache())
+
+		for (round in 1..2) {
+			withClue("round $round") {
+				repo.assess(file, lenient) shouldBe RenewalAssessment.notNeeded()
+				repo.assess(file, strict).need shouldBe RenewalNeed.NEEDED
+				repo.assess(file, gone).unreadPolicyFile shouldBe gone.validation.customPolicyPath
+				repo.assess(file, configWith()) shouldBe RenewalAssessment.notNeeded()
+			}
+		}
+	}
+
+	test("the jobs of one run judge the same document by the policy files of their own profiles") {
+		val dir = tempdir()
+		val file = document("two-policies.pdf").copyTo(File(dir, "two-policies.pdf"))
+		val policies = mapOf("strict" to policyFile(dated("SHA512", -30)), "lenient" to policyFile())
+		val jobs = listOf("lenient", "strict", "lenient", "strict", null).mapIndexed { index, profile ->
+			RenewalJob(
+				name = "job$index", globs = listOf(dir.absolutePath.replace('\\', '/') + "/*.pdf"), profile = profile,
+			)
+		}
+		val configRepository = mockk<ConfigRepository>()
+		coEvery { configRepository.loadConfig() } returns AppConfig(
+			global = GlobalConfig(validation = constraints(rsaDates)),
+			profiles = policies.mapValues { (name, policy) ->
+				ProfileConfig(
+					name = name,
+					validation = ValidationConfig(
+						policyType = ValidationPolicyType.CUSTOM_FILE, customPolicyPath = policy.absolutePath,
+					),
+				)
+			},
+			renewalJobs = jobs.associateBy { it.name },
+		).right()
+		val lock = mockk<RenewalLock> { every { tryAcquire() } returns AutoCloseable {} }
+		val batch = RenewBatchUseCase(
+			CheckArchivalRenewalUseCase(repository(newCache())), mockk(), configRepository, lock,
+			mockk<RenewalRunRecordStore>(relaxed = true),
+		)
+
+		val result = batch(dryRun = true).shouldNotBeNull()
+
+		result.jobs.map { job -> job.files.single().let { File(it.path) to it.status } } shouldBe listOf(
+			file to RenewFileStatus.Status.SKIPPED,
+			file to RenewFileStatus.Status.DRY_RUN,
+			file to RenewFileStatus.Status.SKIPPED,
+			file to RenewFileStatus.Status.DRY_RUN,
+			file to RenewFileStatus.Status.SKIPPED,
+		)
 	}
 
 	test("a custom policy file that cannot be read leaves renewal to the default policy, and nothing is cached") {
@@ -523,10 +686,13 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 				val logged = warningsLoggedDuring {
 					for (file in files) {
 						validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA))
-						repo.assess(file, config) shouldBe RenewalAssessment.notNeeded()
+						repo.assess(file, config) shouldBe
+							RenewalAssessment.notNeeded().copy(unreadPolicyFile = path.orEmpty())
 						cache.get(file.absolutePath).shouldBeNull()
 						validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA), DigestAlgorithm.SHA1)
-						repo.assess(file, config).reason shouldBe RenewalReason.ALGORITHM_WEAKENING
+						val due = repo.assess(file, config)
+						due.reason shouldBe RenewalReason.ALGORITHM_WEAKENING
+						due.unreadPolicyFile shouldBe path.orEmpty()
 					}
 				}
 				logged.single() shouldContain "The custom validation policy file '${path.orEmpty()}' cannot be read"
@@ -569,9 +735,10 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		listOf(
 			nextRun(before) { custom.writeText(dated("SHA512", 399)) },
 			nextRun(before) { custom.writeText(defaultPolicy) },
+			nextRun(before) { custom.writeText(dated("SHA512", 400).replace("graphic Level=\"FAIL\"", "graphic")) },
 			nextRun(before) { custom.delete() },
 			nextRun(configWith()),
-		) shouldBe List(4) { RenewalNeed.NO_SIGNATURE }
+		) shouldBe List(5) { RenewalNeed.NO_SIGNATURE }
 	}
 
 	test("a custom policy file counts only while the configuration selects it") {

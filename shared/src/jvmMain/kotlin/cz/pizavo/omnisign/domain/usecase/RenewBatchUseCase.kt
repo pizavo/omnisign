@@ -686,14 +686,20 @@ class RenewBatchUseCase(
             val fileStatuses = unreachable.toMutableList()
 
             /**
-             * The latest deadline among the seals this job's timestamp server issued in this run that
-             * were due for renewal on arrival, because its certificate or key does not outlast the
-             * renewal buffer. A server normally signs every request with the same certificate and key,
-             * so its next seal would fall due no later; an aging document whose own deadline is no
-             * earlier cannot gain from it and is failed without calling the server. `null` until the
-             * job has seen such a seal.
+             * The assessment of the best seal this job's timestamp server issued in this run that was due
+             * for renewal on arrival, because its certificate or key does not outlast the renewal buffer or
+             * the validation policy refuses an algorithm of it. A server normally signs every request with
+             * the same certificate and key, so its next seal would be no better; an aging document that
+             * cannot gain from this one is failed without calling the server. `null` until the job has seen
+             * such a seal.
              */
-            var tsaSealsDueAt: Instant? = null
+            var bestDueSeal: RenewalAssessment? = null
+
+            /**
+             * Whether the job's log already says that the custom validation policy file of the job's
+             * configuration could not be read ([noteUnreadPolicy]).
+             */
+            var unreadPolicyNoted = false
 
             /**
              * The copy of the document being renewed that [processFile] made before calling the timestamp
@@ -708,15 +714,56 @@ class RenewBatchUseCase(
             var unwrittenCopy: File? = null
 
             /**
-             * Note the deadline of a seal the job's timestamp server has just issued, assessed as
-             * [seal], when that seal was already due for renewal on arrival. Only the latest such
-             * deadline is kept, so a document is passed over only when no seal seen so far would have
-             * extended its protection.
+             * Note a seal the job's timestamp server has just issued, assessed as [seal], when it was
+             * already due for renewal on arrival. Only the best such seal is kept, by the rule
+             * [renewalShortfall] judges a renewal by, so a document is passed over only when no seal seen
+             * so far would have extended its protection.
              */
-            fun learnSealDeadline(seal: RenewalAssessment) {
-                val dueAt = seal.dueAt ?: return
+            fun learnDueSeal(seal: RenewalAssessment) {
                 if (seal.need != RenewalNeed.NEEDED || !ages(seal.reason)) return
-                tsaSealsDueAt = tsaSealsDueAt?.let { maxOf(it, dueAt) } ?: dueAt
+                if (seal.dueAt == null && !seal.algorithmRefused) return
+                val best = bestDueSeal
+                if (best == null || renewalShortfall(best, seal, tsaUrl, job.renewalBufferDays) == null) {
+                    bestDueSeal = seal
+                }
+            }
+
+            /**
+             * Why another seal from the job's timestamp server cannot extend the protection of a document
+             * assessed as [assessment], going by the best of the due seals it issued earlier in this run
+             * ([learnDueSeal]), or `null` when it may, or when the document lacks more than a new seal.
+             */
+            fun noGainFromSeals(assessment: RenewalAssessment): String? {
+                val seal = bestDueSeal ?: return null
+                if (renewalShortfall(assessment, seal, tsaUrl, job.renewalBufferDays) == null) return null
+                val dueAt = assessment.dueAt
+                val sealDueAt = seal.dueAt
+                val (until, cause) = when {
+                    dueAt != null && sealDueAt != null ->
+                        ", which lasts until $dueAt" to "fall due for renewal by $sealDueAt"
+
+                    seal.algorithmRefused -> "" to refusedCause()
+
+                    else -> return null
+                }
+                return "renewing through ${timestampServer(tsaUrl)} cannot extend this document's protection$until: " +
+                    "the timestamps it issued earlier in this run $cause, so this run did not call it again; the " +
+                    "original was left unchanged"
+            }
+
+            /**
+             * Say in the job's log, once in a run, that the custom validation policy [file] of the job's
+             * configuration could not be read. A document reported as current is so by the default policy
+             * alone then, which no other line of the log tells.
+             */
+            fun noteUnreadPolicy(file: String) {
+                if (unreadPolicyNoted) return
+                unreadPolicyNoted = true
+                appendLog(
+                    job.logFile,
+                    "[WARN] The custom validation policy file '$file' could not be read, so this run judged the " +
+                        "documents by the algorithm dates of the default policy alone",
+                )
             }
 
             /**
@@ -791,6 +838,7 @@ class RenewBatchUseCase(
                     },
                     ifRight = { assessment ->
                         assessedPaths += path
+                        assessment.unreadPolicyFile?.let(::noteUnreadPolicy)
                         when (assessment.need) {
                             RenewalNeed.NOT_NEEDED -> {
                                 totalSkipped++
@@ -869,21 +917,16 @@ class RenewBatchUseCase(
                             return@fold
                         }
 
-                        val sealsDueAt = tsaSealsDueAt
-                        val dueAt = assessment.dueAt
-                        if (ages(assessment.reason) && sealsDueAt != null && dueAt != null && dueAt >= sealsDueAt) {
+                        val noGain = noGainFromSeals(assessment)
+                        if (noGain != null) {
                             totalErrors++
                             jobErrors++
-                            val reason = "renewing through ${timestampServer(tsaUrl)} cannot extend this " +
-                                "document's protection, which lasts until $dueAt: the timestamps it issued " +
-                                "earlier in this run fall due for renewal by $sealsDueAt, so this run did not " +
-                                "call it again; the original was left unchanged"
-                            logFileError(job.logFile, path, reason)
+                            logFileError(job.logFile, path, noGain)
                             fileStatuses.add(
                                 RenewFileStatus(
                                     path = path,
                                     status = RenewFileStatus.Status.ERROR,
-                                    message = reason,
+                                    message = noGain,
                                     reason = assessment.reason,
                                 )
                             )
@@ -1024,7 +1067,7 @@ class RenewBatchUseCase(
                                 val renewed = assessRenewedOutput(
                                     file, result.outputBytes, resolvedConfig, job.renewalBufferDays,
                                 )
-                                    .onRight { if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) learnSealDeadline(it) }
+                                    .onRight { if (targetLevel == SignatureLevel.PADES_BASELINE_LTA) learnDueSeal(it) }
                                 val shortfall = renewed.fold(
                                     ifLeft = { it },
                                     ifRight = { renewalShortfall(assessment, it, tsaUrl, job.renewalBufferDays) },
@@ -1061,7 +1104,7 @@ class RenewBatchUseCase(
                                     ifRight = { resetTimestampFailures() },
                                 )
                                 val sealed = sealing?.getOrNull()
-                                sealed?.let { learnSealDeadline(it.assessment) }
+                                sealed?.let { learnDueSeal(it.assessment) }
                                 val finalBytes = sealed?.bytes ?: result.outputBytes
                                 val completedReason = if (sealed != null) {
                                     RenewalReason.LT_NOT_SEALED
@@ -1917,6 +1960,11 @@ class RenewBatchUseCase(
      * on every run, growing each time and gaining nothing; and a step that does reach further, but
      * not past the buffer, would be thrown away although it extends the protection.
      *
+     * An algorithm the validation policy refuses already ([RenewalAssessment.algorithmRefused]) may have
+     * no date to compare. A new timestamp the policy accepts is always progress where it seals one the
+     * policy refuses, whatever the dates of the two, and one it refuses is none, unless both timestamps
+     * have a date and the new one's is later.
+     *
      * @param tsaUrl The timestamp server the step used, named in the explanation.
      * @param bufferDays The job's renewal buffer, named in the explanation.
      */
@@ -1929,15 +1977,21 @@ class RenewBatchUseCase(
         if (after.need != RenewalNeed.NEEDED) return null
         val beforeDue = before.dueAt
         val afterDue = after.dueAt
+        val aging = ages(before.reason) && ages(after.reason)
+        val noGain = "${bornDueCause(after, tsaUrl, bufferDays)}, so renewing through it cannot extend the " +
+            "protection; the original was left unchanged"
         return when {
-            ages(before.reason) && ages(after.reason) && beforeDue != null && afterDue != null ->
+            aging && before.algorithmRefused && !after.algorithmRefused -> null
+
+            aging && beforeDue != null && afterDue != null ->
                 if (afterDue > beforeDue) {
                     null
                 } else {
                     "the new timestamp would be due for renewal by $afterDue, no later than the document's " +
-                        "current deadline ($beforeDue): ${bornDueCause(after.reason, tsaUrl, bufferDays)}, " +
-                        "so renewing through it cannot extend the protection; the original was left unchanged"
+                        "current deadline ($beforeDue): $noGain"
                 }
+
+            aging && after.algorithmRefused -> "the new timestamp would be due for renewal at once: $noGain"
 
             after.reason == before.reason ->
                 "the renewed document still reports the same need (${before.reason?.name})"
@@ -1956,29 +2010,40 @@ class RenewBatchUseCase(
      * than when the refusals start.
      */
     private fun bornDueWarning(seal: RenewalAssessment, tsaUrl: String?, bufferDays: Int): String? {
-        val dueAt = seal.dueAt
-        if (seal.need != RenewalNeed.NEEDED || !ages(seal.reason) || dueAt == null) return null
-        return "the new timestamp is itself due for renewal by $dueAt: " +
-            "${bornDueCause(seal.reason, tsaUrl, bufferDays)}, so the next run cannot extend the protection " +
-            "through it; use a timestamp server whose certificate and signing key outlast the renewal buffer"
+        if (seal.need != RenewalNeed.NEEDED || !ages(seal.reason)) return null
+        if (seal.dueAt == null && !seal.algorithmRefused) return null
+        val due = seal.dueAt?.let { "by $it" } ?: "at once"
+        val remedy = if (seal.algorithmRefused) {
+            "use a timestamp server, and a hash algorithm for it, that the validation policy accepts"
+        } else {
+            "use a timestamp server whose certificate and signing key outlast the renewal buffer"
+        }
+        return "the new timestamp is itself due for renewal $due: ${bornDueCause(seal, tsaUrl, bufferDays)}, so the " +
+            "next run cannot extend the protection through it; $remedy"
     }
 
     /**
-     * Why a timestamp from [tsaUrl] is due for renewal as soon as it is issued, given the aging
-     * [reason] its assessment reports.
+     * Why a timestamp from [tsaUrl], assessed as [seal], is due for renewal as soon as it is issued.
      *
      * [RenewalReason.ALGORITHM_WEAKENING] is worded without blaming the server alone: besides the
      * server's signature algorithm and key size it covers the message-imprint digest, which the
      * requester chooses.
      */
-    private fun bornDueCause(reason: RenewalReason?, tsaUrl: String?, bufferDays: Int): String =
-        if (reason == RenewalReason.ALGORITHM_WEAKENING) {
+    private fun bornDueCause(seal: RenewalAssessment, tsaUrl: String?, bufferDays: Int): String = when {
+        seal.algorithmRefused -> "the timestamps from ${timestampServer(tsaUrl)} ${refusedCause()}"
+
+        seal.reason == RenewalReason.ALGORITHM_WEAKENING ->
             "the timestamps from ${timestampServer(tsaUrl)} rely on an algorithm or key size that stops " +
                 "being acceptable within the $bufferDays-day renewal buffer"
-        } else {
+
+        else ->
             "${timestampServer(tsaUrl)} signs with a certificate that expires within the " +
                 "$bufferDays-day renewal buffer"
-        }
+    }
+
+    /** What a message says of timestamps the validation policy refuses, for their algorithms or key size. */
+    private fun refusedCause(): String =
+        "rely on an algorithm or key size that the validation policy does not accept"
 
     /**
      * How a message names the timestamp server at [tsaUrl], which is unknown when `null`. The messages reach the

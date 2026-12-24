@@ -55,7 +55,8 @@ interface ArchivingRepository {
 	 *   **coverage-aware** rule applies: renewal is due when a timestamp that no current document
 	 *   timestamp seals approaches its signing (TSA) certificate's expiry
 	 *   ([RenewalReason.TIMESTAMP_EXPIRING]) or its algorithms age out
-	 *   ([RenewalReason.ALGORITHM_WEAKENING]). Timestamps already covered by a current document
+	 *   ([RenewalReason.ALGORITHM_WEAKENING]), or are refused already
+	 *   ([RenewalAssessment.algorithmRefused]). Timestamps already covered by a current document
 	 *   timestamp are ignored, so a document is not re-timestamped on every run once an inner
 	 *   timestamp ages.
 	 *
@@ -68,7 +69,9 @@ interface ArchivingRepository {
 	 * [resolvedConfig]: the configuration of the extension the assessment decides on, such as a
 	 * renewal job's profile. Judged under other anchors, a conformant B-LT document can read as B-T
 	 * and be assessed against the wrong deadline. The algorithms age out by that configuration's dates
-	 * too, its expiration date overrides included, so that renewal and validation agree on them.
+	 * too, its expiration date overrides included, so that renewal and validation agree on them. A custom
+	 * policy file it names that cannot be read is reported with the assessment
+	 * ([RenewalAssessment.unreadPolicyFile]).
 	 *
 	 * @param filePath Absolute path to the PAdES document to inspect.
 	 * @param renewalBufferDays Number of days before a timestamp certificate's expiry at which

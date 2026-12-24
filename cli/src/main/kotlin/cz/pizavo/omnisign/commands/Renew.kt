@@ -251,7 +251,7 @@ class Renew : CliktCommand(name = "renew"), KoinComponent {
 		RenewalReason.TIMESTAMP_EXPIRING ->
 			"would be re-timestamped (→ B-LTA), as the certificate of its timestamp has expired or soon will"
 		RenewalReason.ALGORITHM_WEAKENING ->
-			"would be re-timestamped (→ B-LTA), as an algorithm of its timestamp has expired or soon will"
+			"would be re-timestamped (→ B-LTA), as an algorithm of its timestamp is not accepted or soon will not be"
 		null -> "would be renewed"
 	}
 

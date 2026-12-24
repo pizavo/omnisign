@@ -310,7 +310,7 @@ class RenewTest : FunSpec({
 			"[RENEWED] /tmp/TIMESTAMP_EXPIRING.pdf — would be re-timestamped (→ B-LTA), as the certificate of its " +
 				"timestamp has expired or soon will",
 			"[RENEWED] /tmp/ALGORITHM_WEAKENING.pdf — would be re-timestamped (→ B-LTA), as an algorithm of its " +
-				"timestamp has expired or soon will",
+				"timestamp is not accepted or soon will not be",
 		)
 	}
 

@@ -13,19 +13,31 @@ import kotlin.time.Instant
  * @property reason Why, when [need] is [RenewalNeed.NEEDED] or [RenewalNeed.UNRECOVERABLE]. `null`
  *   for the outcomes that call for nothing.
  * @property dueAt The deadline that drove the verdict: the instant by which the step has to happen
- *   while it still can. `null` when no deadline applies or none could be determined.
+ *   while it still can. `null` when no deadline applies or none could be determined, and when the
+ *   validation policy does not accept an algorithm at all ([algorithmRefused]) and so gives no date.
  * @property deadlineIsFinal Whether passing [dueAt] closes the window **for good**. Only the signing
  *   certificate's expiry does that, because revocation data for it stops being obtainable at that
  *   point and nothing brings it back. Every other deadline here is a horizon rather than a wall: a
  *   revocation response's `nextUpdate` lies in the past for any document that has been sitting for a
  *   while, and simply means newer data should be fetched. A caller deciding whether a failure is
  *   permanent must consult this and never infer it from [dueAt] being in the past.
+ * @property algorithmRefused Whether the validation policy already refuses an algorithm or key size of
+ *   a timestamp that calls for the renewal, because it does not accept it at all, which leaves [dueAt]
+ *   `null`, or because its date has passed, rather than only from a date still to come. Sealing such a
+ *   timestamp with one the policy accepts is progress whatever the dates of the two are. No instant in
+ *   [dueAt] could say so: one such as now would be later at every assessment, and look like progress
+ *   each time.
+ * @property unreadPolicyFile The custom validation policy file the document should have been judged
+ *   by too, when it could not be read, so that only the default policy's algorithm dates counted;
+ *   `null` when every policy was read.
  */
 data class RenewalAssessment(
     val need: RenewalNeed,
     val reason: RenewalReason? = null,
     val dueAt: Instant? = null,
     val deadlineIsFinal: Boolean = false,
+    val algorithmRefused: Boolean = false,
+    val unreadPolicyFile: String? = null,
 ) {
     companion object {
         /** The document needs no action; nothing is due. */
@@ -36,12 +48,16 @@ data class RenewalAssessment(
          *
          * @param deadlineIsFinal `true` only when [dueAt] is the signing certificate's expiry, after
          *   which the step becomes impossible rather than merely overdue.
+         * @param algorithmRefused `true` when the validation policy refuses an algorithm of the
+         *   document's timestamp already.
          */
         fun needed(
             reason: RenewalReason,
             dueAt: Instant? = null,
             deadlineIsFinal: Boolean = false,
-        ): RenewalAssessment = RenewalAssessment(RenewalNeed.NEEDED, reason, dueAt, deadlineIsFinal)
+            algorithmRefused: Boolean = false,
+        ): RenewalAssessment =
+            RenewalAssessment(RenewalNeed.NEEDED, reason, dueAt, deadlineIsFinal, algorithmRefused)
 
         /**
          * The step implied by [reason] can no longer be performed, its deadline [dueAt] having
