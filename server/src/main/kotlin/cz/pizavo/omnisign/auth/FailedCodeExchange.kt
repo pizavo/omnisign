@@ -23,9 +23,18 @@ private const val ERROR_CODE_LABEL = "(error code = "
  */
 private val LOGGABLE_ERROR_CODE = Regex("[A-Za-z0-9_.-]{1,64}")
 
+/** What stands before the text of the exception in all that Ktor hands over of an exchange that gave no error code. */
+private const val EXCEPTION_LABEL = "Failed to request OAuth2 access token due to "
+
+/** The text of the exception with which Ktor reports an answer with an error status, up to that status. */
+private val ERROR_STATUS = Regex("^${EXCEPTION_LABEL}\\S+: Access token query failed with http status (\\d{3})\\b")
+
+/** The name of an exception's class, which stands at the start of its text, with the simple name in a group. */
+private val EXCEPTION_NAME = Regex("^${EXCEPTION_LABEL}(?:\\w+[.\$])*(\\w+)(?=:|\$)")
+
 /**
- * Say for the log that the identity provider did not redeem the code of a login, with the error code it gave and the
- * settings to check.
+ * Say for the log that the identity provider did not redeem the code of a login, with the error code it gave, or with
+ * what went wrong when it gave none (see [kindOf]), and the settings to check.
  *
  * Nothing else of the provider's answer is repeated: Ktor's text of [failure] can hold all of it.
  *
@@ -38,7 +47,9 @@ internal fun failedCodeExchangeWarning(providerName: String, failure: Authentica
     val outcome = when {
         code != null -> "refused the authorization code of a login ($code)"
         sent != null -> "refused the authorization code of a login with an error code of a form that is not logged"
-        else -> "did not redeem the authorization code of a login and named no error code"
+        else ->
+            "did not redeem the authorization code of a login and named no error code" +
+                kindOf(failure)?.let { " ($it)" }.orEmpty()
     }
     val advice = when (code) {
         in CODE_ERRORS ->
@@ -73,3 +84,15 @@ private fun errorCodeOf(failure: AuthenticationFailedCause.Error): String? = whe
     ERROR_CODE_LABEL !in failure.message -> null
     else -> failure.message.substringAfterLast(ERROR_CODE_LABEL).removeSuffix(")")
 }
+
+/**
+ * What went wrong with an exchange for which the token endpoint gave no error code: `HTTP 503` for an answer with an
+ * error status, and otherwise the simple name of the exception's class, such as `UnresolvedAddressException`,
+ * `SSLHandshakeException` or `MissingAccessToken`. `null` when Ktor's text has neither where it is expected.
+ *
+ * Both are read from the start of the text, which Ktor and the JVM write. Whatever follows may hold the provider's
+ * answer or an address, and is left out.
+ */
+private fun kindOf(failure: AuthenticationFailedCause.Error): String? =
+    ERROR_STATUS.find(failure.message)?.let { "HTTP ${it.groupValues[1]}" }
+        ?: EXCEPTION_NAME.find(failure.message)?.let { it.groupValues[1] }

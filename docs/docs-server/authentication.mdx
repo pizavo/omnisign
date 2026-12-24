@@ -245,7 +245,9 @@ completes the login as for any other provider. A user who hides their address si
    a warning there, with the IdP's error code and the settings to check: `clientId` and the client
    secret for `invalid_client`, the redirect URI registered at the IdP and `OMNISIGN_EXTERNAL_URL` for
    `redirect_uri_mismatch`, and that redirect URI and the clocks of both sides when every login ends
-   with `invalid_grant`. A login that began without `returnTo` gets the status and the JSON as before,
+   with `invalid_grant`. When the IdP gave no error code, the warning names the HTTP status it answered
+   with, or the kind of failure, such as `UnresolvedAddressException` for a host name nobody knows.
+   A login that began without `returnTo` gets the status and the JSON as before,
    and so does one whose `returnTo` the list lacks. An unexpected error of the server's own, such as a
    sessions database it cannot write, sends the browser back with `OAUTH_FAILED` too, with the
    exception in the log; without a `returnTo`, the answer is `500 INTERNAL_ERROR`.
