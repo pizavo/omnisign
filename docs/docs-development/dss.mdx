@@ -205,6 +205,13 @@ before each exchange, so a loader given only the connect and socket timeouts wou
 default of 60 seconds for an answer. The OCSP loader takes the OCSP timeout and the CRL loader the
 CRL timeout; the AIA loader keeps the shorter of the two and sets its timeouts itself.
 
+No loader lets a server decide how long it waits. HttpClient sends a request that was answered with
+`429` or `503` once more, after the pause the `Retry-After` header asks for, however long that is, and
+none of its timeouts covers the pause. `ProxyAuthDataLoader` sets a `ShortRetryStrategy`, which makes
+a pause of at most 5 seconds, and never one longer than the loader's timeout; when the server asks for
+more, there is no second try and the answer counts as the failure it is. A loader also follows at most
+5 redirects.
+
 The OCSP and the CRL loader are each a `RevocationDataLoader`, which keeps servers that no longer
 exist from holding up an operation. DSS asks the URLs one after another, those of the certificate and
 those of the trusted lists, and starts over for the next certificate, and a server that leaves a
@@ -382,6 +389,12 @@ was refused and the remedy, and `classify` makes it `TimestampFailureKind.UNSUPP
 trips the renewal breaker, since every later request to that server with that algorithm would be refused
 too. Before any request, `TimestampHashAlgorithmGuard` holds the algorithm to the disabled list and the
 expiration dates, as the signature's is held.
+
+A server that answers with `429` or `503` has no time for the request. `TimestampReplyResponseHandler`
+turns that into a `TimestampServerBusyException`, with the time `Retry-After` names, and
+`TspErrorDetector` into a message that says so and into `TimestampFailureKind.BUSY`. That trips the
+renewal breaker as an unreachable server does: the rest of a batch would only add to the server's
+load.
 
 A timestamp failure can be non-fatal: DSS may retry and succeed, in which case it survives only as
 a logged warning that `DssLogCapture` picks up. That is why `TSP_FAILURE` exists as a warning category

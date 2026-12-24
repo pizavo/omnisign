@@ -8,6 +8,7 @@ import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.model.text.shownUrl
 import org.bouncycastle.asn1.cmp.PKIFailureInfo
 import java.net.URISyntaxException
+import kotlin.time.Instant
 
 /**
  * Detects TSP (Time-Stamp Protocol) related exceptions thrown by the EU DSS library
@@ -165,6 +166,14 @@ class TspErrorDetector {
 		generateSequence(exception) { it.cause }.firstNotNullOfOrNull { it as? TimestampRequestException }
 
 	/**
+	 * The answer of a timestamp server that had no time for the request, which a [TimestampRequestException]
+	 * holds itself and which is otherwise among the causes of [exception], or `null` when that is not why the
+	 * request failed.
+	 */
+	private fun busyServer(exception: Throwable): TimestampServerBusyException? =
+		failedRequest(exception)?.busyServer ?: exception.busyServer()
+
+	/**
 	 * Whether a message in the [exception] cause chain names [tsaUrl] between the square brackets
 	 * DSS's data loader puts around the address of a request it could not complete. Matching the
 	 * brackets too keeps a longer address that starts with [tsaUrl], such as a CRL the timestamp
@@ -189,9 +198,9 @@ class TspErrorDetector {
 	 * the server again is worth anything, which
 	 * [TimestampFailureKind.isServerWide][cz.pizavo.omnisign.domain.model.error.isServerWide] answers.
 	 * An operator asks which problem it was, since [TimestampFailureKind.UNREACHABLE] is an outage to
-	 * wait out while [TimestampFailureKind.MALFORMED_RESPONSE] is usually a URL that does not point at
-	 * an RFC 3161 endpoint, and [TimestampFailureKind.UNSUPPORTED_ALGORITHM] a hash algorithm the
-	 * server does not support.
+	 * wait out, as [TimestampFailureKind.BUSY] is, while [TimestampFailureKind.MALFORMED_RESPONSE] is
+	 * usually a URL that does not point at an RFC 3161 endpoint, and
+	 * [TimestampFailureKind.UNSUPPORTED_ALGORITHM] a hash algorithm the server does not support.
 	 *
 	 * [TimestampFailureKind.MALFORMED_RESPONSE] additionally requires wording from
 	 * [TSP_SOURCE_MARKERS], so that an ASN.1 parse failure coming from a revocation response is not
@@ -205,6 +214,7 @@ class TspErrorDetector {
 	 * @return The kind of failure [exception] represents.
 	 */
 	fun classify(exception: Throwable, tsaUrl: String?): TimestampFailureKind = when {
+		busyServer(exception) != null -> TimestampFailureKind.BUSY
 		isServerUnreachable(exception, tsaUrl) -> TimestampFailureKind.UNREACHABLE
 		isMalformedResponse(exception) && isAttributableToTsp(exception) ->
 			TimestampFailureKind.MALFORMED_RESPONSE
@@ -239,6 +249,8 @@ class TspErrorDetector {
 	 * because the server sends the message to its clients, and the failures the timestamp server
 	 * named, if any, as [parsePkiFailureReason] describes them. When the response is malformed
 	 * (e.g., the TSA returned HTML instead of an ASN.1 timestamp token), a dedicated hint is produced.
+	 * A server that has no time for the request is named as busy, with the time after which it wants to be
+	 * asked again when its answer gives one.
 	 *
 	 * When a proxy kept the request from the server, because it could not be reached itself or did not
 	 * pass the request on, the message says so. It does not name the proxy, which clients of the server
@@ -256,6 +268,12 @@ class TspErrorDetector {
 	 */
 	fun userMessage(exception: Throwable, tsaUrl: String, hashAlgorithm: HashAlgorithm? = null): LocalizableText.Keyed {
 		val server = shownUrl(tsaUrl)
+		busyServer(exception)?.let { busy ->
+			val time = busy.askAgainAt ?: return LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, server)
+			return LocalizableText.of(
+				MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, server, Instant.fromEpochSeconds(time.epochSeconds).toString(),
+			)
+		}
 		val notReached = when (transportFailure(exception, tsaUrl)) {
 			TransportFailure.SERVER_UNREACHABLE -> MessageKey.TIMESTAMP_SERVER_UNREACHABLE
 			TransportFailure.PROXY_UNREACHABLE -> MessageKey.TIMESTAMP_PROXY_UNREACHABLE

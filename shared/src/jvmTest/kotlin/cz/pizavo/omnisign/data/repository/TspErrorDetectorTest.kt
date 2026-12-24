@@ -35,6 +35,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
+import kotlin.time.Instant
 
 /**
  * Unit tests for [TspErrorDetector] verifying TSP exception detection,
@@ -186,6 +187,24 @@ class TspErrorDetectorTest : FunSpec({
 		detector.classify(refusal(0), tsa).isServerWide shouldBe true
 		detector.classify(refusal(0, 15), tsa) shouldBe TimestampFailureKind.UNSUPPORTED_ALGORITHM
 		detector.classify(refusal(15), tsa) shouldBe TimestampFailureKind.REJECTED
+	}
+
+	test("a server that has no time for the request is busy, which stops a batch, and the message says until when") {
+		/** The failure DSS reports for a busy server that wants to be asked again at [askAgainAt]. */
+		fun busy(askAgainAt: Instant?) = DSSExternalResourceException(
+			"Unable to process POST call for url [$tsa]. Reason : [IOException : Not acceptable HTTP Status]",
+			TimestampServerBusyException(IOException("Not acceptable HTTP Status"), askAgainAt),
+		)
+		val time = Instant.parse("2026-03-01T12:00:00.789Z")
+
+		listOf(null, time).forEach { askAgainAt ->
+			detector.isTimestampRequestFailure(busy(askAgainAt), tsa) shouldBe true
+			detector.classify(busy(askAgainAt), tsa) shouldBe TimestampFailureKind.BUSY
+			detector.classify(busy(askAgainAt), tsa).isServerWide shouldBe true
+		}
+		detector.userMessage(busy(null), tsa) shouldBe LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, tsa)
+		detector.userMessage(busy(time), tsa) shouldBe
+			LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, tsa, "2026-03-01T12:00:00Z")
 	}
 
 	test("a failure info that sets no bit names no failure") {

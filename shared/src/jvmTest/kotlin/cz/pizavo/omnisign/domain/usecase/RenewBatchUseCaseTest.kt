@@ -31,6 +31,7 @@ import cz.pizavo.omnisign.domain.model.result.RenewalReason
 import cz.pizavo.omnisign.domain.model.result.RenewalRunOutcome
 import cz.pizavo.omnisign.domain.model.result.RenewalRunRecord
 import cz.pizavo.omnisign.domain.model.text.LocalizableText
+import cz.pizavo.omnisign.domain.model.text.MessageKey
 import cz.pizavo.omnisign.domain.port.RenewalAlertSink
 import cz.pizavo.omnisign.domain.port.RenewalCheckCache
 import cz.pizavo.omnisign.domain.port.RenewalLock
@@ -3860,6 +3861,31 @@ class RenewBatchUseCaseTest : FunSpec({
         coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) { archivingRepository.extendDocument(any()) }
         result.errors shouldBe 5
         result.jobs.single().files.last().message.shouldNotBeNull() shouldContain "did not return a valid timestamp"
+    }
+
+    test("a timestamp server that is too busy trips the breaker, and the reason says so") {
+        val dir = subDir("tsa-busy")
+        listOf("a", "b", "c", "d", "e").forEach { name ->
+            val file = File(dir, "$name.pdf").also { it.createNewFile() }
+            coEvery {
+                archivingRepository.needsArchivalRenewal(file.absolutePath, any(), any())
+            } returns RenewalAssessment.needed(RenewalReason.TIMESTAMP_EXPIRING).right()
+        }
+        coEvery { archivingRepository.extendDocument(any()) } returns ArchivingError.TimestampFailed(
+            text = LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, "https://tsa.example.com"),
+            kind = TimestampFailureKind.BUSY,
+        ).left()
+
+        val job = RenewalJob(name = "j", globs = listOf(globDir(dir)))
+        val uc = useCaseWith(baseConfig.copy(renewalJobs = mapOf("j" to job)))
+        val result = uc()
+
+        result.shouldNotBeNull()
+        coVerify(exactly = RenewBatchUseCase.TSA_FAILURE_LIMIT) { archivingRepository.extendDocument(any()) }
+        result.errors shouldBe 5
+        val reason = result.jobs.single().files.last().message.shouldNotBeNull()
+        reason shouldContain "was too busy to make a timestamp"
+        reason shouldContain "the next run will try again"
     }
 
     test("the breaker's reason distinguishes an unreachable server from a misconfigured one") {

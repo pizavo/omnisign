@@ -49,7 +49,8 @@ class DocumentOperations(
 	timeoutMillis: Int = 5_000,
 ) {
 
-	private val config = ResolvedConfig(
+	/** The configuration of every operation. */
+	val config = ResolvedConfig(
 		hashAlgorithm = HashAlgorithm.SHA256,
 		encryptionAlgorithm = null,
 		signatureLevel = SignatureLevel.PADES_BASELINE_LT,

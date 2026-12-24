@@ -11,7 +11,6 @@ import org.apache.hc.client5.http.SystemDefaultDnsResolver
 import org.apache.hc.client5.http.classic.methods.HttpGet
 import org.apache.hc.client5.http.classic.methods.HttpUriRequestBase
 import org.apache.hc.client5.http.config.ConnectionConfig
-import org.apache.hc.client5.http.config.RequestConfig
 import org.apache.hc.client5.http.impl.ChainElement
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
@@ -49,7 +48,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * - [timeoutMillis] bounds the whole download, whatever it waits for: the name lookup, the connection,
  *   a server that answers a byte at a time, or the pause a server asks for before another try. Connecting
  *   to one address gets at most [RevocationDataLoader.MAX_CONNECT_TIMEOUT_MILLIS] of it.
- * - A download follows at most [MAX_REDIRECTS] redirects.
+ * - A download follows at most five redirects, as a request of every [ProxyAuthDataLoader] does.
  * - A body larger than [maxResponseBytes] ends the download, without reading the rest.
  * - Unless [allowPrivateAddresses] is set, a host is reached only on its public addresses (see
  *   [PublicAddressDnsResolver]), which holds for every redirect as well.
@@ -119,14 +118,6 @@ class AiaDataLoader(
 		/** Default [maxResponseBytes]: 1 MiB, a few hundred times the size of a typical issuer bundle. */
 		const val MAX_RESPONSE_BYTES = 1024 * 1024
 
-		/**
-		 * How many redirects one download follows. HttpClient follows 50 unless told otherwise, so one address
-		 * could send the loader to as many others. An authority that has moved its certificates redirects once
-		 * or twice, to another name or to `https`, and five is what an earlier version of HTTP recommended as
-		 * the maximum (RFC 9110, section 15.4).
-		 */
-		private const val MAX_REDIRECTS = 5
-
 		/** Size of each read from a response body. */
 		private const val READ_CHUNK_BYTES = 8 * 1024
 
@@ -178,10 +169,6 @@ class AiaDataLoader(
 			if (allowPrivateAddresses) return builder
 			return builder.setRoutePlanner(PublicTargetRoutePlanner(proxy?.let(::ProxyConfigSelector), resolver))
 		}
-
-		/** The request configuration [CommonsDataLoader] sets up, with at most [MAX_REDIRECTS] redirects. */
-		override fun getRequestConfigBuilder(): RequestConfig.Builder =
-			super.getRequestConfigBuilder().setMaxRedirects(MAX_REDIRECTS)
 
 		/**
 		 * Download [urlString] within [timeoutMillis] and what is left of [budget], refusing anything but

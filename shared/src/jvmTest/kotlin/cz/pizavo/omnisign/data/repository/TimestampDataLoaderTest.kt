@@ -29,7 +29,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  * exception of a server whose URL holds none is the one DSS raised. The request itself goes to the whole URL.
  *
  * The timestamp server is an HTTP server on the loopback interface, which refuses every request, those to `/reply`
- * with a timestamp reply, or a port of that interface on which nothing listens.
+ * with a timestamp reply and those to `/busy` because it has no time for an hour, or a port of that interface on
+ * which nothing listens.
  */
 class TimestampDataLoaderTest : FunSpec({
 
@@ -45,6 +46,11 @@ class TimestampDataLoaderTest : FunSpec({
 			exchange.responseHeaders.set("Content-Type", "application/timestamp-reply")
 			exchange.sendResponseHeaders(400, 5)
 			exchange.responseBody.use { it.write("reply".toByteArray()) }
+		}
+		createContext("/busy") { exchange ->
+			exchange.responseHeaders.set("Retry-After", "3600")
+			exchange.sendResponseHeaders(503, -1)
+			exchange.close()
 		}
 		start()
 	}
@@ -101,6 +107,20 @@ class TimestampDataLoaderTest : FunSpec({
 			detector.classify(failure, unreachableUrl) shouldBe TimestampFailureKind.UNREACHABLE
 			detector.userMessage(failure, unreachableUrl) shouldBe
 				LocalizableText.of(MessageKey.TIMESTAMP_SERVER_UNREACHABLE, "http://$closed/path?...")
+		}
+	}
+
+	test("the failure still tells that the server has no time, and until when") {
+		val url = "http://$refusing/busy?key=token"
+		val busy = failureOf(url)
+
+		shouldHideSecrets(busy)
+		listOf(busy, RuntimeException("wrapped", busy)).forEach { failure ->
+			detector.isServerUnreachable(failure, url) shouldBe false
+			detector.classify(failure, url) shouldBe TimestampFailureKind.BUSY
+			val message = detector.userMessage(failure, url)
+			message.key shouldBe MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL
+			message.args.first() shouldBe "http://$refusing/busy?..."
 		}
 	}
 

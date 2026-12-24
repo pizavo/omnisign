@@ -19,6 +19,12 @@ enum class TimestampFailureKind {
     UNREACHABLE,
 
     /**
+     * The server answered that it has no time for the request, with the HTTP status 429 or 503. The next
+     * request of a batch would only add to its load.
+     */
+    BUSY,
+
+    /**
      * The server answered, but with something that is not a timestamp token: an error page from a
      * reverse proxy, a truncated stream, or an endpoint that does not speak RFC 3161.
      */

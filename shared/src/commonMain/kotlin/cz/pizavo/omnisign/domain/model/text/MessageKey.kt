@@ -235,6 +235,15 @@ enum class MessageKey {
 	/** The proxy did not pass the timestamp request on (arg: the timestamp server's URL). */
 	TIMESTAMP_PROXY_REFUSED,
 
+	/** The timestamp server has no time for the request at the moment (arg: its URL). */
+	TIMESTAMP_SERVER_BUSY,
+
+	/**
+	 * The timestamp server has no time for the request at the moment (args: its URL, the time after which it
+	 * wants to be asked again).
+	 */
+	TIMESTAMP_SERVER_BUSY_UNTIL,
+
 	/** The timestamp server answered with something other than an RFC 3161 timestamp token (arg: its URL). */
 	TIMESTAMP_MALFORMED_RESPONSE,
 

@@ -182,6 +182,15 @@ yourself, in the JDK's `java.security` file or as a system property, OmniSign se
 repository `http://cacerts.digicert.com` alone, which the Irish trusted list's server needs. A list
 you have set is kept as it is, so add that repository to it if the server should download that list.
 
+## Busy servers {/* #busy-servers */}
+
+A server that is asked for a timestamp, revocation data, a trusted list or an issuer can answer that
+it is busy, with the status `429` or `503`, and say in `Retry-After` when it wants to be asked again.
+OmniSign asks once more when that is within 5 seconds and within the timeout set for the request.
+Otherwise the request has failed at once, so no answer can hold up an operation. The error of a
+signature or a timestamp then says that the timestamp server is busy and, where the server said so,
+until when.
+
 ## Revocation addresses {/* #revocation-addresses */}
 
 A certificate also names the addresses of its revocation data: an OCSP responder, a certificate

@@ -13,9 +13,14 @@ import eu.europa.esig.dss.spi.exception.DSSExternalResourceException
  *   ([TspErrorDetector.details]).
  * @property transportFailure What that exception says kept the request from the server
  *   ([Throwable.transportFailure]), which this one has no causes to tell, or `null` when the server answered.
+ * @property busyServer The answer of a server that had no time for the request ([Throwable.busyServer]), or
+ *   `null` when that is not why the request failed.
  */
-class TimestampRequestException(message: String?, val transportFailure: TransportFailure?) :
-	DSSExternalResourceException(message)
+class TimestampRequestException(
+	message: String?,
+	val transportFailure: TransportFailure?,
+	val busyServer: TimestampServerBusyException?,
+) : DSSExternalResourceException(message)
 
 /**
  * The result of [request], which needs the URL [url] of a timestamp server. An exception it throws is
@@ -26,5 +31,5 @@ internal inline fun <T> hidingTimestampUrl(url: String, request: () -> T): T = t
 	request()
 } catch (e: Exception) {
 	throw if (shownUrl(url) == url) e
-	else TimestampRequestException(TspErrorDetector().details(e, url), e.transportFailure())
+	else TimestampRequestException(TspErrorDetector().details(e, url), e.transportFailure(), e.busyServer())
 }

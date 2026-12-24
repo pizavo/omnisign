@@ -3,9 +3,12 @@ package cz.pizavo.omnisign.data.repository
 import cz.pizavo.omnisign.domain.model.value.Sensitive
 import eu.europa.esig.dss.service.http.commons.CommonsDataLoader
 import eu.europa.esig.dss.service.http.proxy.ProxyProperties
+import org.apache.hc.client5.http.config.RequestConfig
 import org.apache.hc.client5.http.impl.ChainElement
 import org.apache.hc.client5.http.impl.classic.HttpClientBuilder
 import java.net.ProxySelector
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * A DSS [CommonsDataLoader] whose client answers a proxy's challenge in whichever of `NTLM`,
@@ -36,6 +39,10 @@ import java.net.ProxySelector
  * answer of its own through it ([ProxyTunnelRequestExecutor]). Nor does the loader follow a redirect
  * from `https` to `http` ([HttpsKeepingRedirectStrategy]), unless [followsToHttp] says that its
  * downloads need no protection on their way.
+ *
+ * A server cannot hold up an operation with an answer that only asks for more requests: the loader makes
+ * a pause of at most [LONGEST_RETRY_PAUSE] before a second try ([ShortRetryStrategy]), and never one
+ * longer than its own timeout, and follows at most [MAX_REDIRECTS] redirects.
  *
  * Every DSS loader [DssServiceFactory] and [TrustedSourceRegistry] build is one, with the content
  * type of the request it sends: [OCSP_REQUEST] for OCSP, [TIMESTAMP_QUERY] for a timestamp server,
@@ -78,6 +85,7 @@ open class ProxyAuthDataLoader(
 			.setDefaultCredentialsProvider(ProxyCredentialsProvider(credentialsProvider))
 			.setRequestExecutor(ProxyTunnelRequestExecutor(ProxyLoginRequestExecutor()))
 			.setConnectionReuseStrategy(ProxyConnectionReuseStrategy())
+			.setRetryStrategy(ShortRetryStrategy(minOf(LONGEST_RETRY_PAUSE, timeoutResponse.milliseconds)))
 			.addExecInterceptorBefore(
 				ChainElement.RETRY.name, "tunnel-login", ProxyTunnelExec(ProxyTunnelExec.Position.BEFORE_LOGIN)
 			)
@@ -101,6 +109,10 @@ open class ProxyAuthDataLoader(
 			)
 	}
 
+	/** The request settings of DSS's loader, with at most [MAX_REDIRECTS] redirects for one request. */
+	override fun getRequestConfigBuilder(): RequestConfig.Builder =
+		super.getRequestConfigBuilder().setMaxRedirects(MAX_REDIRECTS)
+
 	/**
 	 * The logins of the proxies the loader goes through: those of the proxies the configuration sets
 	 * that have a username and a password or, when it sets none, those [selector] knows.
@@ -116,6 +128,20 @@ open class ProxyAuthDataLoader(
 
 		/** The content type of a timestamp request, as DSS's own timestamp loader sends it. */
 		const val TIMESTAMP_QUERY = "application/timestamp-query"
+
+		/**
+		 * The longest pause a loader makes before it sends a request a second time. A server that is busy for a
+		 * moment asks for a second or two, and nobody should have to watch a dialog for a longer pause.
+		 */
+		private val LONGEST_RETRY_PAUSE = 5.seconds
+
+		/**
+		 * The number of redirects a loader follows for one request. One or two lead from an old address to the
+		 * new one and from `http` to `https`, and five is what an earlier version of HTTP recommended as the
+		 * maximum (RFC 9110, section 15.4). HttpClient follows 50, each with the timeouts and the second try of a
+		 * request of its own, so one address in a document could send a loader to as many others.
+		 */
+		private const val MAX_REDIRECTS = 5
 
 		/** The login these proxy settings give their proxy, or `null` without a username and a password. */
 		private fun ProxyProperties.login(): ProxyLogin? {

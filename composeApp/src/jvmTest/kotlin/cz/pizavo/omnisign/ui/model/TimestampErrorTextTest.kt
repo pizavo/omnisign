@@ -33,6 +33,8 @@ class TimestampErrorTextTest : FunSpec({
 		LocalizableText.of(MessageKey.TIMESTAMP_ALGORITHM_EXPIRED, "RIPEMD160", "2014-08-01"),
 		LocalizableText.of(MessageKey.TIMESTAMP_PROXY_UNREACHABLE, "http://tsa.example"),
 		LocalizableText.of(MessageKey.TIMESTAMP_PROXY_REFUSED, "http://tsa.example"),
+		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY, "http://tsa.example"),
+		LocalizableText.of(MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL, "http://tsa.example", "2026-03-01T12:00:00Z"),
 	)
 
 	/**
@@ -83,6 +85,8 @@ class TimestampErrorTextTest : FunSpec({
 		czech[9] shouldContain "Proxy server se nepodařilo kontaktovat"
 		czech[9] shouldContain "server časových razítek (http://tsa.example)"
 		czech[10] shouldContain "Proxy server nepředal požadavek serveru časových razítek (http://tsa.example)."
+		czech[12] shouldContain "Server časových razítek (http://tsa.example) je právě přetížený"
+		czech[12] shouldContain "nepřišel dříve než 2026-03-01T12:00:00Z."
 	}
 
 	test("the texts about the proxy name it as the cause in each language, and the server they were for") {

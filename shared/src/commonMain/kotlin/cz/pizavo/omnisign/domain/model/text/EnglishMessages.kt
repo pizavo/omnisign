@@ -196,6 +196,11 @@ internal object EnglishMessages {
 		MessageKey.TIMESTAMP_PROXY_REFUSED ->
 			"The proxy did not pass the request on to the timestamp server (%1\$s). " +
 				"Check the proxy settings, and that the proxy allows and can reach this server."
+		MessageKey.TIMESTAMP_SERVER_BUSY ->
+			"Timestamp server (%1\$s) is too busy to make a timestamp now. Try again later."
+		MessageKey.TIMESTAMP_SERVER_BUSY_UNTIL ->
+			"Timestamp server (%1\$s) is too busy to make a timestamp now. " +
+				"It asks for no further request before %2\$s."
 		MessageKey.TIMESTAMP_MALFORMED_RESPONSE ->
 			"Timestamp server (%1\$s) returned a malformed response. " +
 				"The server may be temporarily unavailable, returning an error page, " +

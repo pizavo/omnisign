@@ -89,6 +89,12 @@ class AiaDataLoaderTest : FunSpec({
 			exchange.sendResponseHeaders(503, -1)
 			exchange.close()
 		}
+		createContext("/late-and-busy") { exchange ->
+			Thread.sleep(LATE_MILLIS)
+			exchange.responseHeaders.add("Retry-After", "1")
+			exchange.sendResponseHeaders(503, -1)
+			exchange.close()
+		}
 		createContext("/declared-large") { exchange ->
 			exchange.sendResponseHeaders(200, LARGE_BYTES.toLong())
 			streamUntilClosed(exchange) { it.write(ByteArray(LARGE_BYTES)) }
@@ -287,9 +293,9 @@ class AiaDataLoaderTest : FunSpec({
 		}
 	}
 
-	test("a server that asks for an hour's pause before another try is given up on when the time is over") {
+	test("a server that asks for an hour's pause before another try is not asked again") {
 		failureOf { loader(timeoutMillis = RETRY_TIMEOUT_MILLIS).get("$base/busy") } shouldContain
-			"took longer than $RETRY_TIMEOUT_MILLIS ms"
+			"HTTP status code : 503"
 	}
 
 	test("a download that is given up on closes its connection and ends its thread soon after") {
@@ -314,7 +320,7 @@ class AiaDataLoaderTest : FunSpec({
 	test("a download that is given up on during the pause before another try ends its thread soon after") {
 		val before = downloadThreads()
 		val failure = CompletableFuture.supplyAsync {
-			failureOf { loader(timeoutMillis = RETRY_TIMEOUT_MILLIS).get("$base/busy") }
+			failureOf { loader(timeoutMillis = RETRY_TIMEOUT_MILLIS).get("$base/late-and-busy") }
 		}
 		eventually(ACCEPT_GRACE) { downloadThreads() - before shouldHaveSize 1 }
 
@@ -536,8 +542,11 @@ class AiaDataLoaderTest : FunSpec({
 		/** Time limit for the tests that wait for it to pass, long enough for a loopback connection. */
 		private const val SHORT_TIMEOUT_MILLIS = 600
 
-		/** Time limit for the `/busy` test. HttpClient makes no pause at all when it is shorter than a second. */
+		/** Time limit for the tests with a busy server, longer than the second `/late-and-busy` asks to wait. */
 		private const val RETRY_TIMEOUT_MILLIS = 1_500
+
+		/** How long `/late-and-busy` takes to answer, so that the time is over during the pause it asks for. */
+		private const val LATE_MILLIS = 800L
 
 		/** What the message of an address says that was not asked, as its server did not answer before. */
 		private const val SKIPPED = "did not answer in time earlier in this operation"
