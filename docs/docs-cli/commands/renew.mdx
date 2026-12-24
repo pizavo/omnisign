@@ -37,6 +37,13 @@ profile or the global configuration, as in validation. The date counts whatever 
 algorithm has there, so a document is renewed also when validation would only warn. Once a date
 changes, the next run judges every document again.
 
+Where that configuration validates under a
+[policy file of your own](../configuration/overview#custom-validation-policy), the dates in the file
+count too, and the earlier of the two applies: a later date in the file, or none, puts no renewal off,
+since others may validate the document under the default policy. A policy file that cannot be read
+stops no renewal. The run then goes by the default policy, says so in the log, and judges every
+document again until the file can be read.
+
 A signature's first timestamp is the earliest proof that it existed: its signature timestamp when it
 was signed at B-T or higher, or the document timestamp added when it was extended from B-B.
 Revocation data issued before that moment says nothing about the certificate's status when the

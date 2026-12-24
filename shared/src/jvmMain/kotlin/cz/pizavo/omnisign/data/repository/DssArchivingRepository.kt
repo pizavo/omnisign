@@ -4,11 +4,13 @@ import arrow.core.getOrElse
 import arrow.core.left
 import arrow.core.right
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
+import cz.pizavo.omnisign.data.file.isDataFile
 import cz.pizavo.omnisign.data.util.toKotlinInstant
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.enums.HashAlgorithm
 import cz.pizavo.omnisign.domain.model.config.enums.SignatureLevel
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.config.enums.toDomainOrNull
 import cz.pizavo.omnisign.domain.model.config.enums.toDss
 import cz.pizavo.omnisign.domain.model.config.service.TimestampServerConfig
@@ -46,6 +48,7 @@ import java.io.File
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.io.path.Path
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
@@ -92,10 +95,11 @@ class DssArchivingRepository(
 
 	/**
 	 * The dates that decide whether a timestamp's algorithms have aged out, for each set of algorithm
-	 * constraints a document was judged under so far, since the renewal jobs of one run may name
-	 * profiles with different dates. Read through [algorithmDates].
+	 * constraints and path of a custom policy file a document was judged under so far, since the renewal
+	 * jobs of one run may name profiles with different ones. Read through [algorithmDates].
 	 */
-	private val algorithmDatesByConstraints = ConcurrentHashMap<AlgorithmConstraintsConfig, RenewalAlgorithmDates>()
+	private val algorithmDatesByPolicy =
+		ConcurrentHashMap<Pair<AlgorithmConstraintsConfig, String?>, RenewalAlgorithmDates>()
 
 	@Suppress("TooGenericExceptionCaught", "ReturnCount")
 	override suspend fun extendDocument(parameters: ArchivingParameters): OperationResult<ArchivingResult> {
@@ -271,7 +275,8 @@ class DssArchivingRepository(
 
 			val anchors = inspectionAnchors(resolved)
 			val inspection = levelInspection(resolved, anchors.orEmpty())
-			val cacheable = anchors != null && inspection.tlWarnings.isEmpty()
+			val cacheable =
+				anchors != null && inspection.tlWarnings.isEmpty() && algorithmDates.fingerprint != null
 			val document = FileDocument(file)
 			val validator = PDFDocumentValidator(document).apply {
 				setCertificateVerifier(inspection.verifier)
@@ -312,16 +317,41 @@ class DssArchivingRepository(
 
 	/**
 	 * The dates the algorithms of a document's timestamps are held to when it is judged under
-	 * [resolved]: the validation policy's, with the expiration date overrides of that configuration, as
-	 * validation applies them. The policy is loaded once for each set of constraints and not for each
-	 * file. Without a configuration, its own dates apply.
+	 * [resolved]: the default validation policy's and those of the custom policy file that configuration
+	 * validates under, if it does, each with its expiration date overrides, as validation applies them.
+	 * The default policy counts beside a custom one because the document is validated elsewhere too. The
+	 * policies are loaded once for each set of constraints and file, and not for each document. Without a
+	 * configuration, the default policy's own dates apply.
 	 */
-	private fun algorithmDates(resolved: ResolvedConfig?): RenewalAlgorithmDates =
-		algorithmDatesByConstraints.computeIfAbsent(
-			resolved?.validation?.algorithmConstraints ?: AlgorithmConstraintsConfig(),
-		) { constraints ->
-			RenewalAlgorithmDates(runCatching { adesPolicy.cryptographicSuite(constraints) }.getOrNull())
+	private fun algorithmDates(resolved: ResolvedConfig?): RenewalAlgorithmDates {
+		val validation = resolved?.validation
+		val constraints = validation?.algorithmConstraints ?: AlgorithmConstraintsConfig()
+		val customPolicy = validation?.takeIf { it.policyType == ValidationPolicyType.CUSTOM_FILE }
+			?.let { it.customPolicyPath.orEmpty() }
+		return algorithmDatesByPolicy.computeIfAbsent(constraints to customPolicy) {
+			val default = runCatching { adesPolicy.cryptographicSuite(constraints) }.getOrNull()
+			RenewalAlgorithmDates(listOf(default) + listOfNotNull(customPolicy).map { customSuite(it, constraints) })
 		}
+	}
+
+	/**
+	 * The cryptographic suite of the validation policy file at [path] with [constraints], or `null`,
+	 * with a warning in the log, when there is no such file or it cannot be read as a policy: renewal then
+	 * goes by the default policy alone rather than not at all, and caches no verdict. DSS reads a policy's
+	 * dates only when it is asked for its algorithms, so they are asked for here, where a date format it
+	 * cannot use fails as any other fault in the file does.
+	 */
+	private fun customSuite(path: String, constraints: AlgorithmConstraintsConfig): CryptographicSuite? =
+		runCatching {
+			require(Path(path).isDataFile()) { "there is no such file, or it is not a file that holds data" }
+			checkNotNull(adesPolicy.cryptographicSuite(constraints, File(path))) { "DSS reads no algorithms in it" }
+				.also { it.acceptableSignatureAlgorithms }
+		}.onFailure {
+			logger.warn(it) {
+				"The custom validation policy file '$path' cannot be read, so renewal goes by the algorithm " +
+					"dates of the default policy alone, and checks every document again until it can be"
+			}
+		}.getOrNull()
 
 	/**
 	 * Assess a document that carries no usable long-term validation material.
@@ -339,8 +369,8 @@ class DssArchivingRepository(
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   terminal verdict.
 	 * @param algorithmDates The dates the configuration holds algorithms to, recorded with it too.
-	 * @param cacheable Whether the level was judged with every trust anchor the configuration
-	 *   provides; a terminal verdict reached short of some is not cached.
+	 * @param cacheable Whether the document was judged with every trust anchor and validation policy the
+	 *   configuration provides; a terminal verdict reached short of some is not cached.
 	 */
 	private fun assessBelowLt(
 		filePath: String,
@@ -521,9 +551,10 @@ class DssArchivingRepository(
 	 *
 	 * @param profile The profile whose trust anchors judged the level, recorded with a cached
 	 *   verdict.
-	 * @param algorithmDates The dates the timestamps' algorithms are held to, recorded with it too.
-	 * @param cacheable Whether the level was judged with every trust anchor the configuration
-	 *   provides; a verdict reached short of some is not cached.
+	 * @param algorithmDates The dates the timestamps' algorithms are held to, recorded with it too. The
+	 *   earliest date any of its policies gives counts.
+	 * @param cacheable Whether the document was judged with every trust anchor and validation policy the
+	 *   configuration provides; a verdict reached short of some is not cached.
 	 */
 	private fun assessArchival(
 		filePath: String,
@@ -533,12 +564,14 @@ class DssArchivingRepository(
 		profile: String?,
 		algorithmDates: RenewalAlgorithmDates,
 		cacheable: Boolean,
-	): OperationResult<RenewalAssessment> =
-		when (needsRenewal(timestamps, renewalThreshold, algorithmDates.suite)) {
+	): OperationResult<RenewalAssessment> {
+		val suites = algorithmDates.suites
+		val decisions = suites.map { needsRenewal(timestamps, renewalThreshold, it) }
+		val due = suites.mapNotNull { earliestRenewalAt(timestamps, it) }.minOrNull()
+		return when (decisions.find { it == RenewalDecision.NEEDED } ?: decisions.first()) {
 			RenewalDecision.NEEDED -> {
 				renewalCheckCache.remove(filePath)
-				val due = earliestRenewalAt(timestamps, algorithmDates.suite)
-				val reason = if (algorithmsDriveRenewal(timestamps, algorithmDates.suite, renewalThreshold)) {
+				val reason = if (suites.any { algorithmsDriveRenewal(timestamps, it, renewalThreshold) }) {
 					RenewalReason.ALGORITHM_WEAKENING
 				} else {
 					RenewalReason.TIMESTAMP_EXPIRING
@@ -546,7 +579,6 @@ class DssArchivingRepository(
 				RenewalAssessment.needed(reason, due).right()
 			}
 			RenewalDecision.NOT_NEEDED -> {
-				val due = earliestRenewalAt(timestamps, algorithmDates.suite)
 				if (due != null && cacheable) {
 					renewalCheckCache.put(
 						filePath,
@@ -565,6 +597,7 @@ class DssArchivingRepository(
 				ArchivingError.renewalStatusUndeterminable(details = "$filePath has a renewal-relevant timestamp whose signing (TSA) certificate — and thus its expiry — DSS could not resolve; the document may be missing the LT/LTA validation material required to assess it").left()
 			}
 		}
+	}
 
 	/**
 	 * Whether it is a weakening algorithm, rather than an expiring certificate, that drives renewal
@@ -665,7 +698,7 @@ class DssArchivingRepository(
 	 * size. The severity the configuration gives an expired algorithm makes no difference: validation
 	 * may only warn about it, but the document needs a stronger timestamp all the same. When [suite] is
 	 * null the algorithms cannot be judged and this returns false, leaving the certificate-expiry rule
-	 * to decide.
+	 * to decide. A custom policy that does not limit the algorithms refuses none, as in validation.
 	 */
 	private fun algorithmsExpireBefore(
 		timestamp: TimestampWrapper,
@@ -691,7 +724,7 @@ class DssArchivingRepository(
 		digest: DigestAlgorithm,
 		renewalThreshold: Instant,
 	): Boolean =
-		!CryptographicSuiteUtils.isDigestAlgorithmReliable(suite, digest) ||
+		(suite.limitsDigestAlgorithms() && !CryptographicSuiteUtils.isDigestAlgorithmReliable(suite, digest)) ||
 			(CryptographicSuiteUtils.getExpirationDate(suite, digest)?.toKotlinInstant()
 				?.let { it < renewalThreshold } == true)
 
@@ -708,7 +741,8 @@ class DssArchivingRepository(
 		renewalThreshold: Instant,
 	): Boolean {
 		val keySize = keyLength?.toIntOrNull()?.takeIf { it > 0 } ?: return false
-		return !CryptographicSuiteUtils.isSignatureAlgorithmWithKeySizeReliable(suite, signatureAlgorithm, keySize) ||
+		return (suite.limitsSignatureAlgorithms() &&
+			!CryptographicSuiteUtils.isSignatureAlgorithmWithKeySizeReliable(suite, signatureAlgorithm, keySize)) ||
 			(CryptographicSuiteUtils.getExpirationDate(suite, signatureAlgorithm, keySize)?.toKotlinInstant()
 				?.let { it < renewalThreshold } == true)
 	}

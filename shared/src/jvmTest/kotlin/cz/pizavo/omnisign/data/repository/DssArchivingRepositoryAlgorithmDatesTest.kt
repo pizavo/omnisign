@@ -1,6 +1,9 @@
 package cz.pizavo.omnisign.data.repository
 
 import arrow.core.right
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.data.service.FileRenewalCheckCache
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
@@ -11,6 +14,7 @@ import cz.pizavo.omnisign.domain.model.config.RenewalJob
 import cz.pizavo.omnisign.domain.model.config.ResolvedConfig
 import cz.pizavo.omnisign.domain.model.config.ValidationConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
+import cz.pizavo.omnisign.domain.model.config.enums.ValidationPolicyType
 import cz.pizavo.omnisign.domain.model.result.RenewFileStatus
 import cz.pizavo.omnisign.domain.model.result.RenewalAssessment
 import cz.pizavo.omnisign.domain.model.result.RenewalNeed
@@ -43,8 +47,11 @@ import io.kotest.assertions.arrow.core.shouldBeRight
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -58,16 +65,18 @@ import kotlinx.datetime.todayIn
 import kotlinx.serialization.json.JsonPrimitive
 import org.apache.pdfbox.pdmodel.PDDocument
 import org.apache.pdfbox.pdmodel.PDPage
+import org.slf4j.LoggerFactory
 import java.io.File
 import java.util.Date
+import ch.qos.logback.classic.Level as LogLevel
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Instant
 
 /**
  * Verifies that [DssArchivingRepository] judges when the algorithms of an archive timestamp age out by the
- * expiration dates of the configuration the document is judged under, and that a cached verdict counts only under
- * the dates it was reached with.
+ * expiration dates of the configuration the document is judged under, those in a custom policy file included, and
+ * that a cached verdict counts only under the dates it was reached with.
  *
  * DSS's validator is replaced by one that finds a B-LTA document whose archive timestamp has a SHA-512 message
  * imprint and a signature with SHA-256 and a 4096-bit RSA key, and whose certificate outlasts every date used here.
@@ -104,8 +113,29 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		operationOverrides = null,
 	).shouldBeRight()
 
-	/** An archive timestamp as described on the class. */
-	fun archiveTimestamp() = TimestampWrapper(
+	val defaultPolicy = AdESPolicy::class.java.getResource("/policy/constraint.xml").shouldNotBeNull().readText()
+
+	/** A policy file with [xml], which is the default policy unless another is given. */
+	fun policyFile(xml: String = defaultPolicy): File = File(tempdir(), "policy.xml").apply { writeText(xml) }
+
+	/** The default policy with [from], its date entry for [digest], replaced by one of [days] from now, or by none. */
+	fun dated(digest: String, days: Int?, from: String = "<Algo>$digest</Algo>"): String {
+		val dates = defaultPolicy.indexOf("<AlgoExpirationDate")
+		val entry = if (days == null) "<Algo>$digest</Algo>" else "<Algo Date=\"${inDays(days)}\">$digest</Algo>"
+		defaultPolicy.drop(dates) shouldContain from
+		return defaultPolicy.take(dates) + defaultPolicy.drop(dates).replace(from, entry)
+	}
+
+	/** This configuration, validating under the policy file at [path]. */
+	fun ResolvedConfig.under(path: String?): ResolvedConfig = copy(
+		validation = validation.copy(policyType = ValidationPolicyType.CUSTOM_FILE, customPolicyPath = path),
+	)
+
+	/** This configuration, validating under the policy [file]. */
+	fun ResolvedConfig.under(file: File): ResolvedConfig = under(file.absolutePath)
+
+	/** An archive timestamp as described on the class, with an [imprint] of that digest. */
+	fun archiveTimestamp(imprint: DigestAlgorithm) = TimestampWrapper(
 		XmlTimestamp().apply {
 			id = "archive"
 			type = TimestampType.DOCUMENT_TIMESTAMP
@@ -123,18 +153,21 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 			digestMatchers.add(
 				XmlDigestMatcher().apply {
 					type = DigestMatcherType.MESSAGE_IMPRINT
-					digestMethod = DigestAlgorithm.SHA512
+					digestMethod = imprint
 				}
 			)
 		}
 	)
 
-	/** Have the validator find [signature] in a document from now on, or none when it is `null`. */
-	fun validatorFinds(signature: SignatureWrapper?) {
+	/**
+	 * Have the validator find [signature] in a document from now on, or none when it is `null`, and an archive
+	 * timestamp with an [imprint] of that digest.
+	 */
+	fun validatorFinds(signature: SignatureWrapper?, imprint: DigestAlgorithm = DigestAlgorithm.SHA512) {
 		every { anyConstructed<PDFDocumentValidator>().validateDocument() } returns mockk {
 			every { diagnosticData } returns mockk {
 				every { signatures } returns listOfNotNull(signature)
-				every { timestampList } returns listOf(archiveTimestamp())
+				every { timestampList } returns listOf(archiveTimestamp(imprint))
 			}
 		}
 	}
@@ -177,6 +210,22 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 	/** What this repository says of [file] under [config], with a renewal window of 90 days. */
 	suspend fun DssArchivingRepository.assess(file: File, config: ResolvedConfig): RenewalAssessment =
 		needsArchivalRenewal(file.absolutePath, 90, config).shouldBeRight()
+
+	/** Run [block] and return the warnings the repository logged meanwhile. */
+	suspend fun warningsLoggedDuring(block: suspend () -> Unit): List<String> {
+		val logger = LoggerFactory.getLogger("cz.pizavo.omnisign.data.repository.DssArchivingRepository") as Logger
+		val appender = ListAppender<ILoggingEvent>().also {
+			it.start()
+			logger.addAppender(it)
+		}
+		try {
+			block()
+		} finally {
+			logger.detachAppender(appender)
+			appender.stop()
+		}
+		return appender.list.filter { it.level == LogLevel.WARN }.map { it.formattedMessage }
+	}
 
 	beforeSpec { mockkConstructor(PDFDocumentValidator::class) }
 	beforeTest { validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA)) }
@@ -284,7 +333,11 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 				repo.assess(file, configWith()).need shouldBe RenewalNeed.NOT_NEEDED
 				repo.assess(file, configWith(profile = mapOf("SHA512" to inDays(-30)))).need shouldBe RenewalNeed.NEEDED
 			}
-			verify(exactly = 2) { anyConstructed<AdESPolicy>().cryptographicSuite(any()) }
+			verify(exactly = 2) { anyConstructed<AdESPolicy>().cryptographicSuite(any(), any()) }
+
+			val custom = policyFile()
+			for (file in files) repo.assess(file, configWith().under(custom)).need shouldBe RenewalNeed.NOT_NEEDED
+			verify(exactly = 1) { anyConstructed<AdESPolicy>().cryptographicSuite(any(), custom) }
 		} finally {
 			unmockkConstructor(AdESPolicy::class)
 		}
@@ -356,12 +409,178 @@ class DssArchivingRepositoryAlgorithmDatesTest : FunSpec({
 		val cache = newCache()
 		mockkConstructor(AdESPolicy::class)
 		try {
-			every { anyConstructed<AdESPolicy>().cryptographicSuite(any()) } returns null
+			every { anyConstructed<AdESPolicy>().cryptographicSuite(any(), any()) } returns null
 			repository(cache).assess(file, configWith()).need shouldBe RenewalNeed.NOT_NEEDED
+			cache.get(file.absolutePath).shouldBeNull()
 			validatorFinds(signature = null)
 			repository(cache).assess(file, configWith()).need shouldBe RenewalNeed.NO_SIGNATURE
 		} finally {
 			unmockkConstructor(AdESPolicy::class)
 		}
+	}
+
+	test("an earlier date in the custom policy file ages an algorithm out") {
+		val file = document("custom-earlier.pdf")
+		for (days in listOf(-30, 30)) {
+			withClue("in $days days") {
+				val config = configWith().under(policyFile(dated("SHA512", days)))
+				repository(newCache()).assess(file, config) shouldBe RenewalAssessment.needed(
+					RenewalReason.ALGORITHM_WEAKENING,
+					Instant.parse("${inDays(days)}T00:00:00Z"),
+				)
+			}
+		}
+		val cache = newCache()
+		val config = configWith().under(policyFile(dated("SHA512", 400)))
+		repository(cache).assess(file, config) shouldBe RenewalAssessment.notNeeded()
+		cache.get(file.absolutePath).shouldNotBeNull().earliestRenewalAt shouldBe
+			Instant.parse("${inDays(400)}T00:00:00Z")
+	}
+
+	test("a later date in the custom policy file, or none, puts nothing off") {
+		val file = document("custom-later.pdf")
+		validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA), DigestAlgorithm.SHA1)
+		val expired = "<Algo Date=\"2012-08-01\">SHA1</Algo>"
+		for (days in listOf(400, null)) {
+			withClue("in $days days") {
+				val config = configWith().under(policyFile(dated("SHA1", days, expired)))
+				repository(newCache()).assess(file, config) shouldBe RenewalAssessment.needed(
+					RenewalReason.ALGORITHM_WEAKENING,
+					Instant.parse("2012-08-01T00:00:00Z"),
+				)
+			}
+		}
+	}
+
+	test("the date overrides hold for the custom policy file as well") {
+		val file = document("custom-overridden.pdf")
+		val custom = policyFile(dated("SHA512", -30))
+		val repo = repository(newCache())
+
+		repo.assess(file, configWith(mapOf("SHA512" to inDays(400))).under(custom)).need shouldBe RenewalNeed.NOT_NEEDED
+		repo.assess(file, configWith(mapOf("SHA256" to inDays(400))).under(custom)).need shouldBe RenewalNeed.NEEDED
+		repo.assess(file, configWith(mapOf("SHA512" to inDays(30))).under(custom)).dueAt shouldBe
+			Instant.parse("${inDays(30)}T00:00:00Z")
+	}
+
+	test("a date the custom policy file sets for timestamps alone counts") {
+		val file = document("custom-timestamps.pdf")
+
+		/** The default policy with a date 30 days ago for SHA-512 among the constraints of [element] alone. */
+		fun datedFor(element: String): File {
+			val section = defaultPolicy.indexOf("<$element>")
+			val ending = Regex("<Cryptographic />(\\s*</BasicSignatureConstraints>)")
+			val constraint = "<Cryptographic><AlgoExpirationDate Level=\"FAIL\" Format=\"yyyy-MM-dd\">" +
+				"<Algo Date=\"${inDays(-30)}\">SHA512</Algo></AlgoExpirationDate></Cryptographic>"
+			val changed = ending.replaceFirst(defaultPolicy.drop(section), Regex.escapeReplacement(constraint) + "$1")
+			changed shouldContain constraint
+			return policyFile(defaultPolicy.take(section) + changed)
+		}
+
+		repository(newCache()).assess(file, configWith().under(datedFor("Timestamp"))).need shouldBe RenewalNeed.NEEDED
+		repository(newCache()).assess(file, configWith().under(datedFor("SignatureConstraints"))).need shouldBe
+			RenewalNeed.NOT_NEEDED
+	}
+
+	test("a custom policy file that does not limit the algorithms refuses none, and one that does not list one does") {
+		val file = document("custom-unlimited.pdf")
+		val constraints = Regex("(?s)<Cryptographic Level=\"FAIL\">.*</Cryptographic>")
+		defaultPolicy shouldContain constraints
+		val digests = "<AcceptableDigestAlgo Level=\"FAIL\"><Algo>SHA256</Algo><Algo>SHA512</Algo>" +
+			"</AcceptableDigestAlgo>"
+
+		/** What the repository says of the document under a policy with [replacement] as its algorithm constraints. */
+		suspend fun needUnder(replacement: String): RenewalNeed {
+			val custom = policyFile(constraints.replace(defaultPolicy, Regex.escapeReplacement(replacement)))
+			val cache = newCache()
+			return repository(cache).assess(file, configWith().under(custom)).need
+				.also { (cache.get(file.absolutePath) != null) shouldBe (it == RenewalNeed.NOT_NEEDED) }
+		}
+
+		needUnder("") shouldBe RenewalNeed.NOT_NEEDED
+		needUnder("<Cryptographic>$digests</Cryptographic>") shouldBe RenewalNeed.NOT_NEEDED
+		needUnder("<Cryptographic>${digests.replace("SHA512", "SHA384")}</Cryptographic>") shouldBe RenewalNeed.NEEDED
+		needUnder("<Cryptographic Level=\"FAIL\">$digests</Cryptographic>") shouldBe RenewalNeed.NEEDED
+	}
+
+	test("a custom policy file that cannot be read leaves renewal to the default policy, and nothing is cached") {
+		val files = listOf(document("custom-unreadable.pdf"), document("custom-unreadable-too.pdf"))
+		val badFormat = defaultPolicy.replace("Format=\"yyyy-MM-dd\"", "Format=\"bogus\"")
+		badFormat shouldNotBe defaultPolicy
+		val unreadable = mapOf(
+			"missing" to File(tempdir(), "gone.xml").absolutePath,
+			"a folder" to tempdir().absolutePath,
+			"no path" to null,
+			"no valid path" to "policy\u0000.xml",
+			"no policy" to policyFile("<NotAPolicy/>").absolutePath,
+			"a date format DSS cannot use" to policyFile(badFormat).absolutePath,
+		)
+		for ((what, path) in unreadable) {
+			withClue(what) {
+				val cache = newCache()
+				val repo = repository(cache)
+				val config = configWith().under(path)
+				val logged = warningsLoggedDuring {
+					for (file in files) {
+						validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA))
+						repo.assess(file, config) shouldBe RenewalAssessment.notNeeded()
+						cache.get(file.absolutePath).shouldBeNull()
+						validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA), DigestAlgorithm.SHA1)
+						repo.assess(file, config).reason shouldBe RenewalReason.ALGORITHM_WEAKENING
+					}
+				}
+				logged.single() shouldContain "The custom validation policy file '${path.orEmpty()}' cannot be read"
+			}
+		}
+	}
+
+	test("a date format DSS cannot use in the custom policy file stops no renewal without date overrides either") {
+		val file = document("custom-format.pdf")
+		validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA), DigestAlgorithm.SHA1)
+		val custom = policyFile(defaultPolicy.replace("Format=\"yyyy-MM-dd\"", "Format=\"bogus\""))
+		val config = ResolvedConfig.resolve(global = GlobalConfig(), profile = null, operationOverrides = null)
+			.shouldBeRight().under(custom)
+
+		val logged = warningsLoggedDuring {
+			repository(newCache()).assess(file, config).reason shouldBe RenewalReason.ALGORITHM_WEAKENING
+		}
+
+		logged.single() shouldContain "The custom validation policy file '${custom.absolutePath}' cannot be read"
+	}
+
+	test("a cached verdict is judged again once a date in the custom policy file changed, or the file is another") {
+		val file = document("custom-cached.pdf")
+		val custom = policyFile(dated("SHA512", 400))
+		val before = configWith().under(custom)
+
+		/** The verdict under [config] in the run after one that found the document not due under the first dates. */
+		suspend fun nextRun(config: ResolvedConfig, change: () -> Unit = {}): RenewalNeed {
+			val cache = newCache()
+			custom.writeText(dated("SHA512", 400))
+			validatorFinds(signatureAt(SignatureLevel.PAdES_BASELINE_LTA))
+			repository(cache).assess(file, before) shouldBe RenewalAssessment.notNeeded()
+			change()
+			validatorFinds(signature = null)
+			return repository(cache).assess(file, config).need
+		}
+
+		nextRun(before) shouldBe RenewalNeed.NOT_NEEDED
+		nextRun(configWith().under(policyFile(dated("SHA512", 400)))) shouldBe RenewalNeed.NOT_NEEDED
+		listOf(
+			nextRun(before) { custom.writeText(dated("SHA512", 399)) },
+			nextRun(before) { custom.writeText(defaultPolicy) },
+			nextRun(before) { custom.delete() },
+			nextRun(configWith()),
+		) shouldBe List(4) { RenewalNeed.NO_SIGNATURE }
+	}
+
+	test("a custom policy file counts only while the configuration selects it") {
+		val file = document("custom-not-selected.pdf")
+		val config = configWith().under(policyFile(dated("SHA512", -30)))
+		val unselected = config.copy(
+			validation = config.validation.copy(policyType = ValidationPolicyType.DEFAULT_ETSI),
+		)
+
+		repository(newCache()).assess(file, unselected).need shouldBe RenewalNeed.NOT_NEEDED
 	}
 })

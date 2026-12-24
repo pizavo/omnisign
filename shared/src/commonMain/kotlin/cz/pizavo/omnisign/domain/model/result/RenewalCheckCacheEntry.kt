@@ -24,9 +24,10 @@ import kotlin.time.Instant
  * @property profileRecorded Whether the entry records [profile]. An entry written before profiles
  *   were recorded reads as `false` and is never replayed, since nothing says which anchors judged it.
  * @property algorithmDates Stands for the dates the file's algorithms were held to: those of the
- *   validation policy with the expiration date overrides of the configuration. [earliestRenewalAt]
- *   follows from them, so the entry is replayed only for an assessment under the same dates. `null` in
- *   an entry written before they were recorded, which is never replayed.
+ *   default validation policy and of any custom policy file, with the expiration date overrides of the
+ *   configuration. [earliestRenewalAt] follows from them, so the entry is replayed only for an
+ *   assessment under the same dates. `null` in an entry written before they were recorded, which is
+ *   never replayed.
  */
 @Serializable
 data class RenewalCheckCacheEntry(

@@ -4,6 +4,7 @@ import cz.pizavo.omnisign.ades.policy.AdESPolicy
 import cz.pizavo.omnisign.domain.model.config.AlgorithmConstraintsConfig
 import cz.pizavo.omnisign.domain.model.config.enums.AlgorithmConstraintLevel
 import eu.europa.esig.dss.enumerations.DigestAlgorithm
+import eu.europa.esig.dss.enumerations.Level
 import eu.europa.esig.dss.enumerations.SignatureAlgorithm
 import eu.europa.esig.dss.model.policy.CryptographicSuite
 import eu.europa.esig.dss.model.policy.crypto.CryptographicSuiteEvaluation
@@ -25,7 +26,7 @@ class RenewalAlgorithmDatesTest : FunSpec({
 
 	/** The fingerprint of the bundled policy's suite under [config]. */
 	fun fingerprintOf(config: AlgorithmConstraintsConfig): String =
-		RenewalAlgorithmDates(AdESPolicy().cryptographicSuite(config)).fingerprint.shouldNotBeNull()
+		RenewalAlgorithmDates(listOf(AdESPolicy().cryptographicSuite(config))).fingerprint.shouldNotBeNull()
 
 	/** The fingerprint of the bundled policy's suite with [overrides] as its dates. */
 	fun withDates(vararg overrides: Pair<String, String>): String =
@@ -45,17 +46,24 @@ class RenewalAlgorithmDatesTest : FunSpec({
 			validityEnd = end?.let(::Date)
 		}
 
+	/** A policy that accepts [digest] and [signature], each as given, and sets the levels given for them. */
+	fun suiteAccepting(
+		digest: Pair<DigestAlgorithm, Set<CryptographicSuiteEvaluation>>,
+		signature: Pair<SignatureAlgorithm, Set<CryptographicSuiteEvaluation>>,
+		digestLevel: Level? = Level.FAIL,
+		signatureLevel: Level? = Level.FAIL,
+	): CryptographicSuite = mockk {
+		every { acceptableDigestAlgorithms } returns mapOf(digest)
+		every { acceptableSignatureAlgorithms } returns mapOf(signature)
+		every { acceptableDigestAlgorithmsLevel } returns digestLevel
+		every { acceptableSignatureAlgorithmsLevel } returns signatureLevel
+	}
+
 	/** The fingerprint of a policy that accepts [digest] and [signature], each as given. */
 	fun accepting(
 		digest: Pair<DigestAlgorithm, Set<CryptographicSuiteEvaluation>>,
 		signature: Pair<SignatureAlgorithm, Set<CryptographicSuiteEvaluation>>,
-	): String {
-		val suite = mockk<CryptographicSuite> {
-			every { acceptableDigestAlgorithms } returns mapOf(digest)
-			every { acceptableSignatureAlgorithms } returns mapOf(signature)
-		}
-		return RenewalAlgorithmDates(suite).fingerprint.shouldNotBeNull()
-	}
+	): String = RenewalAlgorithmDates(listOf(suiteAccepting(digest, signature))).fingerprint.shouldNotBeNull()
 
 	test("a policy loaded again has the same fingerprint, whatever severity an expired algorithm has") {
 		withDates() shouldBe withDates()
@@ -112,7 +120,39 @@ class RenewalAlgorithmDatesTest : FunSpec({
 			accepting(digest, SignatureAlgorithm.RSA_SHA256 to linkedSetOf(late, early))
 	}
 
-	test("without a policy there is no fingerprint") {
-		RenewalAlgorithmDates(suite = null).fingerprint.shouldBeNull()
+	test("each of two policies changes the fingerprint, and so does one that joins the other") {
+		val digest = DigestAlgorithm.SHA256 to setOf(evaluation())
+		val early = suiteAccepting(digest, SignatureAlgorithm.RSA_SHA256 to setOf(evaluation(end = 2)))
+		val late = suiteAccepting(digest, SignatureAlgorithm.RSA_SHA256 to setOf(evaluation(end = 3)))
+
+		listOf(listOf(early), listOf(late), listOf(early, early), listOf(early, late), listOf(late, late))
+			.map { RenewalAlgorithmDates(it).fingerprint.shouldNotBeNull() }
+			.shouldBeUnique()
+	}
+
+	test("whether a policy limits the algorithms at all changes the fingerprint, but not how severely") {
+		val digest = DigestAlgorithm.SHA256 to setOf(evaluation())
+		val signature = SignatureAlgorithm.RSA_SHA256 to setOf(evaluation())
+
+		/** The fingerprint of a policy that sets [digestLevel] and [signatureLevel] for the same algorithms. */
+		fun limitedAt(digestLevel: Level?, signatureLevel: Level?): String = RenewalAlgorithmDates(
+			listOf(suiteAccepting(digest, signature, digestLevel, signatureLevel))
+		).fingerprint.shouldNotBeNull()
+
+		listOf(
+			limitedAt(Level.FAIL, Level.FAIL),
+			limitedAt(null, Level.FAIL),
+			limitedAt(Level.FAIL, null),
+			limitedAt(null, null),
+		).shouldBeUnique()
+		limitedAt(Level.WARN, Level.IGNORE) shouldBe limitedAt(Level.FAIL, Level.FAIL)
+	}
+
+	test("without one of the policies there is no fingerprint") {
+		val suite = AdESPolicy().cryptographicSuite()
+
+		RenewalAlgorithmDates(listOf(null)).fingerprint.shouldBeNull()
+		RenewalAlgorithmDates(listOf(suite, null)).fingerprint.shouldBeNull()
+		RenewalAlgorithmDates(listOf(null, suite)).fingerprint.shouldBeNull()
 	}
 })
