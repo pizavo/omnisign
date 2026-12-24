@@ -4,7 +4,23 @@ description: 'Sets up Temurin JDK 25 (Gradle launcher) and configures Gradle wit
 runs:
   using: composite
   steps:
+    # setup-java looks for a Java the runner already has under the architecture aarch64, but the macOS image keeps
+    # its own under arm64. It would ask Adoptium for the same version again and download it in every macOS job.
+    - name: Use the JDK 25 of the macOS image
+      id: image-jdk
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        home="${JAVA_HOME_25_arm64:-}"
+        if [ -n "$home" ] && [ -x "$home/bin/java" ]; then
+          "$home/bin/java" -version
+          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+          echo "$home/bin" >> "$GITHUB_PATH"
+          echo "found=true" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Set up JDK 25
+      if: steps.image-jdk.outputs.found != 'true'
       uses: actions/setup-java@v6
       with:
         distribution: 'temurin'
